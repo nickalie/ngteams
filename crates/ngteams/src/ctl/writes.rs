@@ -10,10 +10,12 @@
 //!   a forward's) kept as the box keeps it.
 //! - `delete`, `react`, `unreact`: a message by its id, a reaction by its key (`like`, `heart`, …).
 //! - `read`: the chat marked read up to its newest message a read receipt can name (someone else's, counted unread,
-//!   not deleted), as the chat view sends one; nothing to do (`done`) when the account read that far already. A
+//!   not deleted), as the chat view sends one. A chat read that far but marked unread gets the chat list's "Mark as
+//!   read", which ends the mark. Nothing to do (`done`) when the account read that far already. A
 //!   channel is refused, as the chat view sends no receipt there (no capture showed a channel's).
 //! - `new-chat`: the people by MRI, or by UPN as the service's people search finds them (New message's directory
-//!   suggestions); their 1:1 chat for one, a new group chat for more. The row names the chat made once it went out.
+//!   suggestions); their 1:1 chat for one, a new group chat for more, named `topic` when one is given (New
+//!   message's "Add group name"; a 1:1 chat takes no name). The row names the chat made once it went out.
 //! - `resend`: an outbox row sent again ([`Core::resend`]), as the window's "Send again" does.
 //! - `status get`: what the account's own presence reports ([`reporting_name`]) and the status chosen in the
 //!   settings. `status set`: chosen as the account menu's status menu chooses it (`Shell::choose_status`), its own
@@ -292,9 +294,9 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntr
             Some(action) => action,
             None => return Ok(None),
         },
-        Request::NewChat { people, .. } => Action::CreateChat {
+        Request::NewChat { people, topic, .. } => Action::CreateChat {
             others: others(core, people).await?,
-            topic: None,
+            topic: topic.clone(),
         },
         Request::Resend { row, .. } => return core.resend(*row).await.map(Some).map_err(|error| engine_error(&error)),
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a message write")),
@@ -363,12 +365,19 @@ async fn read_upto(core: &dyn Core, chat: &str) -> Result<Option<Action>, CtlErr
         .await
         .map_err(|error| engine_error(&error))?
         .map(|horizon| horizon.last_read_arrival);
-    Ok(newest_unread(core, &chat, horizon)
-        .await?
-        .map(|message_id| Action::Read {
+    if let Some(message_id) = newest_unread(core, &chat, horizon).await? {
+        return Ok(Some(Action::Read {
             conversation: chat.id,
             message_id,
-        }))
+        }));
+    }
+    // read up to there but marked unread: the chat list's "Mark as read" ends the mark
+    let marked = core
+        .unread_count(chat.id.clone())
+        .await
+        .map_err(|error| engine_error(&error))?
+        > 0;
+    Ok(marked.then_some(Action::MarkRead { conversation: chat.id }))
 }
 
 /// The newest message of `chat` a read receipt can name: someone else's, counted unread, not deleted, carrying the

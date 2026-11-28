@@ -309,6 +309,7 @@ fn steps(nodes: &mut Nodes, a: &mut Instance, b: &mut Instance, odd: &[String], 
 fn chat_both_ways(a: &mut Instance, b: &mut Instance) -> SandboxResult<String> {
     let chat = match a.ctl(Request::NewChat {
         people: vec![b.upn.to_owned()],
+        topic: None,
         wait: true,
     })? {
         Response::Outbox(row) => row
@@ -354,7 +355,11 @@ fn chat_both_ways(a: &mut Instance, b: &mut Instance) -> SandboxResult<String> {
 fn crowd_group(a: &mut Instance, b: &mut Instance, crowd: &[String], chat: &str) -> SandboxResult {
     let mut people = vec![b.upn.to_owned()];
     people.extend(crowd.iter().take(CROWD_GROUP).cloned());
-    let group = match a.ctl(Request::NewChat { people, wait: true })? {
+    let group = match a.ctl(Request::NewChat {
+        people,
+        topic: None,
+        wait: true,
+    })? {
         Response::Outbox(row) => row
             .chat
             .clone()
@@ -819,7 +824,11 @@ fn group_call(nodes: &Nodes, a: &mut Instance, b: &mut Instance, odd: &[String])
     c.shot("signed-in")?;
     let mut people = vec![b.upn.to_owned(), c.upn.to_owned()];
     people.extend(odd.iter().cloned());
-    let group = match a.ctl(Request::NewChat { people, wait: true })? {
+    let group = match a.ctl(Request::NewChat {
+        people,
+        topic: None,
+        wait: true,
+    })? {
         Response::Outbox(row) => row
             .chat
             .clone()

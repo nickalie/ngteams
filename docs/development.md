@@ -428,6 +428,8 @@ ngteamsctl people <words…> [--limit N]      # as the search's People tab finds
 ngteamsctl person <mri|upn|email|name>     # the profile card, with presence
 ngteamsctl presence <mri|upn|email|name>…  # as the presence badges read it; 20 people at most
 ngteamsctl activity [--filter unread|mentions|reactions|missed-calls|replies|voicemail|apps] [--search <words>] [--limit N] [--since T] [--until T]
+ngteamsctl activity read <item-id> | --all [--wait]   # mark an item read, or "Mark all as read"
+ngteamsctl activity unread <item-id> [--wait]
 ngteamsctl calendar [--today | --from YYYY-MM-DD [--to YYYY-MM-DD]]
 ngteamsctl calendar show <event-id>         # the event card's details: attendees, answers, join link, series, text
 
@@ -445,7 +447,10 @@ ngteamsctl edit <chat> <message-id> '<text>' [--wait]
 ngteamsctl delete <chat> <message-id> [--wait]
 ngteamsctl react|unreact <chat> <message-id> like|heart|laugh|surprised|sad|angry [--wait]
 ngteamsctl read <chat> [--wait]             # mark read up to the newest message
-ngteamsctl new-chat <mri|upn>… [--wait]     # a 1:1 chat for one person, a group chat for more
+ngteamsctl new-chat <mri|upn>… [--topic <name>] [--wait]   # a 1:1 chat for one person, a group chat for more
+ngteamsctl rename <chat> '<name>' [--wait]  # name a group chat; '' takes the name off
+ngteamsctl add-people <chat> <mri|upn|email|name>… [--history none|all|DAYS] [--wait]
+ngteamsctl mark-unread <chat> [--from <message-id>] [--wait]
 ngteamsctl resend <row> [--wait]
 ngteamsctl status get
 ngteamsctl status set available|busy|dnd|away|reset
@@ -500,8 +505,17 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   mentions aren't parsed. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
   `<channel>;messageid=<post>`, it replies in the post's thread, as "Reply in thread" does. A reply's id names its
   post's thread. The post must be in the store (`messages` or `thread` on the channel syncs it), else `bad_request`;
-  a chat with a post is `bad_request` too. `status set` chooses as the status menu does, kept in the settings; `reset` hands the
+  a chat with a post is `bad_request` too. `new-chat --topic` names a new group chat as "Add group name" does.
+  `status set` chooses as the status menu does, kept in the settings; `reset` hands the
   status back to the app.
+- **Chat admin**: `rename` names a group chat as "Name group chat" does, and `add-people` adds people as "Add
+  people" does. Each person is named as `person` names them. `--history` gives them none of the history (the
+  default), all of it, or that of the past days. A 1:1 chat, a meeting's chat or a channel is `not_a_group_chat`,
+  and a person in the chat already is `bad_request`. `mark-unread` marks a chat unread as the chat list's "Mark as
+  unread" does, or from a message on with `--from`. A chat that is unread already answers `done`, and a channel is
+  `bad_request`. `read` ends the mark, as "Mark as read" does. `activity read` and `activity unread` mark an item
+  by the id that `activity` lists, and `activity read --all` is "Mark all as read". An id that the feed does not
+  have is `unknown_activity`.
 - **Cards**: `messages`, `search` and the `message` event give a card's text, not Teams' "Sent a card": one line
   for each text, fact (`title: value`) or button (a link's button as `title (link)`), in the order of the card,
   containers and columns too. This includes Adaptive, hero, thumbnail and Office 365 connector (`MessageCard`) cards,
@@ -569,8 +583,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
   `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
   `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
-  `unknown_person`, `ambiguous_person`. The protocol is version 3 (version 2 had no `reply_to` on `send`, version 1
-  no attachments and no `download`).
+  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 4 (version 3
+  had no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

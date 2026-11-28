@@ -120,8 +120,8 @@ pub async fn answer(
 }
 
 /// A person named and found: their MRI, and what the people search said of them when it found them.
-struct Named {
-    mri: String,
+pub(super) struct Named {
+    pub(super) mri: String,
     name: Option<String>,
     found: Option<FoundPerson>,
 }
@@ -146,7 +146,7 @@ fn is_mri(who: &str) -> bool {
 }
 
 /// The person `who` names (see the module docs).
-async fn resolve(core: &dyn Core, who: &str) -> Result<Named, CtlError> {
+pub(super) async fn resolve(core: &dyn Core, who: &str) -> Result<Named, CtlError> {
     let who = who.trim();
     if who.is_empty() {
         return Err(CtlError::new(ErrorCode::BadRequest, "name the person"));

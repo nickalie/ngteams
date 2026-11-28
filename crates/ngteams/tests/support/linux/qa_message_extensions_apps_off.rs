@@ -61,6 +61,7 @@ fn first_start(sandbox: &Sandbox, env: &[(&'static str, String)], dir: &Path) ->
         thread::sleep(SETTLE * 2);
         run.request(Request::NewChat {
             people: vec![OWN_B.to_owned()],
+            topic: None,
             wait: true,
         })?;
         let rows = run.until_in("list", "the chat made", |state| {

@@ -22,7 +22,7 @@ pub mod people;
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// How long a write asked to `wait` waits for its outbox row to settle before it answers [`ErrorCode::Timeout`]: past
 /// the outbox's own retries of a send that keeps failing for a while.
@@ -262,9 +262,51 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         wait: bool,
     },
-    /// Start a chat with these people (UPNs or MRIs).
+    /// Start a chat with these people (UPNs or MRIs). A group chat gets the name `topic` when one is given, as New
+    /// message's "Add group name" names it; a 1:1 chat takes no name.
     NewChat {
         people: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        topic: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        wait: bool,
+    },
+    /// Name a group chat, as "Name group chat" does; an empty name takes the name off.
+    RenameChat {
+        chat: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        wait: bool,
+    },
+    /// Add people to a group chat (each as [`Request::Person`] names them), as "Add people" does: they see as much of
+    /// the chat's history as `history` says.
+    AddPeople {
+        chat: String,
+        people: Vec<String>,
+        #[serde(default)]
+        history: SharedHistory,
+        #[serde(default, skip_serializing_if = "is_false")]
+        wait: bool,
+    },
+    /// Mark a chat unread, as the chat list's "Mark as unread" does; from the message `from` on, as a message's
+    /// "Mark as unread" does.
+    MarkUnread {
+        chat: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        wait: bool,
+    },
+    /// Mark an item of the activity feed read (or `unread`), by its id as `activity` lists it.
+    ActivityRead {
+        item: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        unread: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        wait: bool,
+    },
+    /// Mark every item of the activity feed read, as the Activity pane's "Mark all as read" does.
+    ActivityAllRead {
         #[serde(default, skip_serializing_if = "is_false")]
         wait: bool,
     },
@@ -365,6 +407,19 @@ pub enum Request {
     /// The presence of these people (each as [`Request::Person`] names them), as the presence badges read it; at most
     /// [`PRESENCE_MOST`].
     Presence { people: Vec<String> },
+}
+
+/// How much of a group chat's history the people [`Request::AddPeople`] adds see, as "Add people" offers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedHistory {
+    /// "Don't include chat history", the default.
+    #[default]
+    None,
+    /// "Include history from the past number of days": this many days (at least 1).
+    Days(u32),
+    /// "Include all chat history".
+    All,
 }
 
 /// How a calendar date is spelled on the wire and the command line.
@@ -1321,6 +1376,10 @@ pub enum ErrorCode {
     UnknownPerson,
     /// Several people have the name given ([`CtlError::candidates`]).
     AmbiguousPerson,
+    /// The chat isn't a group chat: a 1:1 chat, a meeting's chat or a channel takes no name and no added people.
+    NotAGroupChat,
+    /// The activity feed has no item of the id given.
+    UnknownActivity,
 }
 
 impl ErrorCode {
@@ -1353,6 +1412,8 @@ impl ErrorCode {
             Self::FileExists => "file_exists",
             Self::UnknownPerson => "unknown_person",
             Self::AmbiguousPerson => "ambiguous_person",
+            Self::NotAGroupChat => "not_a_group_chat",
+            Self::UnknownActivity => "unknown_activity",
         }
     }
 }

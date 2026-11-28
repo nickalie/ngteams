@@ -511,6 +511,7 @@ fn new_chat_makes_a_group_chat_and_resend_sends_a_failed_row_again_never_a_sent_
 
     let row = lab.row(Request::NewChat {
         people: vec![LAB_B.to_owned(), format!(" {LAB_C} "), String::new()],
+        topic: None,
         wait: true,
     });
     assert_eq!(
@@ -529,12 +530,14 @@ fn new_chat_makes_a_group_chat_and_resend_sends_a_failed_row_again_never_a_sent_
     );
     let nobody = lab.refused(Request::NewChat {
         people: vec![" ".to_owned()],
+        topic: None,
         wait: false,
     });
     assert_eq!(nobody.code, ErrorCode::BadRequest);
     // a UPN is looked for by the service's people search, which the mock doesn't serve
     let unknown = lab.refused(Request::NewChat {
         people: vec!["nobody@lab.example.test".to_owned()],
+        topic: None,
         wait: false,
     });
     assert_eq!(unknown.code, ErrorCode::Engine, "{unknown:?}");
@@ -619,6 +622,7 @@ fn the_read_only_app_refuses_every_write_and_sends_nothing() {
         },
         Request::NewChat {
             people: vec![LAB_B.to_owned()],
+            topic: None,
             wait: false,
         },
         Request::Resend { row: 1, wait: false },

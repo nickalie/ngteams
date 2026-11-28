@@ -1168,6 +1168,7 @@ impl AppRun {
     fn new_chat(&mut self, people: &[&str]) -> SandboxResult {
         self.request(Request::NewChat {
             people: people.iter().map(|&person| person.to_owned()).collect(),
+            topic: None,
             wait: true,
         })
     }

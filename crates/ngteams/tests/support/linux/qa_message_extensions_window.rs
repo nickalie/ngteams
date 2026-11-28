@@ -1588,6 +1588,7 @@ fn own_server(sandbox: &Sandbox, dir: &Path) -> SandboxResult {
         thread::sleep(SETTLE * 2);
         run.request(Request::NewChat {
             people: vec![OWN_B.to_owned()],
+            topic: None,
             wait: true,
         })?;
         let rows = run.until_in("list", "the chat made", |state| {

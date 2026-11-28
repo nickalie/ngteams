@@ -30,6 +30,7 @@
 pub mod address;
 pub mod calendar;
 pub mod calls;
+pub mod chat_admin;
 pub mod dispatch;
 pub mod download;
 pub mod events;

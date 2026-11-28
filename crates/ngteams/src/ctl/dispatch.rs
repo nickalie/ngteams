@@ -10,6 +10,8 @@
 //! - the UI commands ([`ui`]): the window, the views it opens, the account it shows and the actions dispatched to it.
 //! - the message writes ([`writes`]): through the account addressed, its outbox; its own status as its status menu
 //!   chooses it, and `sync`, its catch-up now.
+//! - the chat admin writes ([`chat_admin`]): a group chat named or given people, a chat marked unread, the activity
+//!   feed marked, through the account addressed, its outbox.
 //! - the call commands ([`calls`]): through the account addressed, or the one ringing or in the call, asked as the call
 //!   buttons ask.
 //! - the calendar commands ([`calendar`]): the account's events through the account addressed, and its meetings
@@ -32,7 +34,7 @@ use teams_ui::{Account, Bridge, Desktop, Engine, Link, Status};
 
 use super::address::{self, Addressed};
 use super::listener::Answer;
-use super::{calendar, calls, download, events, links, people, reads, ui, writes};
+use super::{calendar, calls, chat_admin, download, events, links, people, reads, ui, writes};
 use crate::app::Running;
 
 /// The app's version, as `hello` and `status` tell it.
@@ -68,6 +70,8 @@ enum Step {
     Write(Addressed),
     /// A catch-up of the account addressed, awaited.
     Sync(Addressed),
+    /// A chat admin write of the account addressed, awaited.
+    Admin(Addressed),
 }
 
 async fn ask(
@@ -115,6 +119,7 @@ async fn ask(
             | Request::Members { .. }
             | Request::Activity { .. } => Step::Read(address::account(running, account, cx)?),
             _ if writes::serves(request) => Step::Write(address::account(running, account, cx)?),
+            _ if chat_admin::serves(request) => Step::Admin(address::account(running, account, cx)?),
             Request::Sync => Step::Sync(address::account(running, account, cx)?),
             _ => Step::Answered(Err(CtlError::new(
                 ErrorCode::BadRequest,
@@ -126,6 +131,7 @@ async fn ask(
         Step::Answered(answer) => answer,
         Step::Read(addressed) => reads::answer(request, &addressed, cx).await,
         Step::Write(addressed) => writes::answer(request, &addressed, cx).await,
+        Step::Admin(addressed) => chat_admin::answer(request, &addressed, cx).await,
         Step::Sync(addressed) => writes::sync(&addressed, cx).await,
     }
 }

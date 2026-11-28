@@ -69,9 +69,14 @@ fn request_index(request: &Request) -> usize {
         Request::RespondEvent { .. } => 46,
         Request::CreateEvent(_) => 47,
         Request::CancelEvent { .. } => 48,
+        Request::RenameChat { .. } => 49,
+        Request::AddPeople { .. } => 50,
+        Request::MarkUnread { .. } => 51,
+        Request::ActivityRead { .. } => 52,
+        Request::ActivityAllRead { .. } => 53,
     }
 }
-const REQUESTS: usize = 49;
+const REQUESTS: usize = 54;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -155,6 +160,18 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":77,"cmd":"create_event","subject":"","start":"2026-11-02T10:00","repeat":"yearly"}"#,
     r#"{"id":78,"cmd":"cancel_event","event":"AAMk-synthetic","note":"Moved","series":true}"#,
     r#"{"id":79,"cmd":"cancel_event","event":"AAMk-synthetic"}"#,
+    r#"{"id":80,"cmd":"new_chat","people":["8:orgid:b","8:orgid:c"],"topic":"Lab plans","wait":true}"#,
+    r#"{"id":81,"cmd":"rename_chat","chat":"19:x@thread.v2","name":"Lab plans","wait":true}"#,
+    r#"{"id":82,"cmd":"rename_chat","chat":"Lab plans","name":""}"#,
+    r#"{"id":83,"cmd":"add_people","chat":"Lab plans","people":["8:orgid:d","Lab E"],"history":"none"}"#,
+    r#"{"id":84,"cmd":"add_people","chat":"19:x@thread.v2","people":["d@lab.invalid"],"history":"all","wait":true}"#,
+    r#"{"id":85,"cmd":"add_people","chat":"19:x@thread.v2","people":["d@lab.invalid"],"history":{"days":7}}"#,
+    r#"{"id":86,"cmd":"mark_unread","chat":"Lab B"}"#,
+    r#"{"id":87,"cmd":"mark_unread","chat":"19:x@thread.v2","from":"1700000000000","wait":true}"#,
+    r#"{"id":88,"cmd":"activity_read","item":"1700000000001"}"#,
+    r#"{"id":89,"cmd":"activity_read","item":"1700000000001","unread":true,"wait":true}"#,
+    r#"{"id":90,"cmd":"activity_all_read"}"#,
+    r#"{"id":91,"cmd":"activity_all_read","wait":true}"#,
 ];
 
 /// `text` read as a `T` and written again: the same JSON.
@@ -369,7 +386,7 @@ fn every_response_round_trips_through_its_line() {
     );
 }
 
-const CODES: [ErrorCode; 25] = [
+const CODES: [ErrorCode; 27] = [
     ErrorCode::UnknownAccount,
     ErrorCode::UnknownChat,
     ErrorCode::AmbiguousChat,
@@ -395,6 +412,8 @@ const CODES: [ErrorCode; 25] = [
     ErrorCode::FileExists,
     ErrorCode::UnknownPerson,
     ErrorCode::AmbiguousPerson,
+    ErrorCode::NotAGroupChat,
+    ErrorCode::UnknownActivity,
 ];
 
 #[test]

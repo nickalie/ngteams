@@ -12,7 +12,8 @@
 //!   `--wait` waits for it to settle: sent, failed, or `unknown` (it may have arrived), [`WRITE_WAIT`] more at most.
 //!   `read` with nothing to mark answers done. The client waits a little past the app's bounds ([`answer_time`]);
 //!   a write still unanswered then, or that the app timed out, may still go out, and the error says where to look.
-//!   `send` and `edit` read their text from stdin when it is `-`.
+//!   `send` and `edit` read their text from stdin when it is `-`. The chat admin writes ([`ChatAdminCommand`],
+//!   [`ActivityCommand`]) name a group chat, add people to it, mark a chat unread and mark the activity feed.
 //! - **Own status**: `status` alone is the app's; `status get` tells the account's reported status and the one
 //!   chosen, `status set` chooses one as the status menu does. `sync` answers with what its catch-up did, the app
 //!   answering within [`SYNC_ANSWER`].
@@ -66,8 +67,10 @@ use crate::protocol::{
 };
 use crate::render;
 
+mod chat_admin;
 mod people;
 
+pub use chat_admin::{ActivityCommand, ActivityReadArgs, ChatAdminCommand};
 pub use people::PeopleCommand;
 
 #[derive(Debug, Parser)]
@@ -159,8 +162,12 @@ pub enum Command {
         /// The chat's id or title.
         chat: String,
     },
-    /// The account's activity feed, the newest first, as the Activity pane lists it.
+    /// The account's activity feed, the newest first, as the Activity pane lists it; `activity read` and
+    /// `activity unread` mark its items.
+    #[command(args_conflicts_with_subcommands = true)]
     Activity {
+        #[command(subcommand)]
+        command: Option<ActivityCommand>,
         /// Only the items one of the pane's chips keeps.
         #[arg(long, value_name = "CHIP", value_parser = [
             "all", "unread", "mentions", "reactions", "missed-calls", "replies", "voicemail", "apps",
@@ -224,6 +231,8 @@ pub enum Command {
     },
     #[command(flatten)]
     Write(WriteCommand),
+    #[command(flatten)]
+    ChatAdmin(ChatAdminCommand),
     #[command(flatten)]
     Call(CallCommand),
     #[command(flatten)]
@@ -342,6 +351,9 @@ pub enum WriteCommand {
         /// The people, by MRI or UPN.
         #[arg(required = true, num_args = 1..)]
         people: Vec<String>,
+        /// The group chat's name, as New message's "Add group name" gives it (a 1:1 chat takes none).
+        #[arg(long, value_name = "NAME")]
+        topic: Option<String>,
         #[command(flatten)]
         wait: WaitArg,
     },
@@ -989,15 +1001,8 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
             .map_err(|error| io::Error::new(error.kind(), format!("stdin couldn't be read: {error}")))?,
         Command::Call(call) => call_request(call),
         Command::People(people) => people.request(),
-        Command::Status { command: None } => Request::Status,
-        Command::Status {
-            command: Some(StatusCommand::Get),
-        } => Request::GetStatus,
-        Command::Status {
-            command: Some(StatusCommand::Set { status }),
-        } => Request::SetStatus {
-            status: status_choice(*status),
-        },
+        Command::ChatAdmin(admin) => admin.request(),
+        Command::Status { command } => status_request(command.as_ref()),
         Command::Sync => Request::Sync,
         Command::Accounts => Request::Accounts,
         Command::Chats { unread, limit } => Request::Chats {
@@ -1017,10 +1022,15 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
         Command::Search { query, limit, window } => search_request(query, *limit, *window),
         Command::Members { chat } => Request::Members { chat: chat.clone() },
         Command::Activity {
+            command: Some(activity),
+            ..
+        } => activity.request(),
+        Command::Activity {
             filter,
             search,
             limit,
             window,
+            ..
         } => activity_request(filter.as_ref(), search.as_ref(), *limit, *window),
         Command::Window { op } => Request::Window { op: window_op(*op) },
         Command::Open { target } => Request::Open {
@@ -1055,6 +1065,17 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
             filter: filter.filter(vec![kind.clone()]),
         },
     }))
+}
+
+/// The request `status` asks: the app's status, or the account's own with `get` and `set`.
+fn status_request(command: Option<&StatusCommand>) -> Request {
+    match command {
+        None => Request::Status,
+        Some(StatusCommand::Get) => Request::GetStatus,
+        Some(StatusCommand::Set { status }) => Request::SetStatus {
+            status: status_choice(*status),
+        },
+    }
 }
 
 /// The request `messages` asks.
@@ -1180,8 +1201,9 @@ fn write_request(write: &WriteCommand, stdin: &mut dyn FnMut() -> io::Result<Str
             chat: chat.clone(),
             wait,
         },
-        WriteCommand::NewChat { people, .. } => Request::NewChat {
+        WriteCommand::NewChat { people, topic, .. } => Request::NewChat {
             people: people.clone(),
+            topic: topic.clone(),
             wait,
         },
         WriteCommand::Resend { row, .. } => Request::Resend { row: *row, wait },
@@ -1296,7 +1318,7 @@ fn open_target(target: &OpenArg) -> OpenTarget {
 /// Ask `request` and print its answer, waiting for it as long as [`answer_time`] says.
 fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
     let unanswered = match &cli.command {
-        Command::Write(_) => Some(UNANSWERED_WRITE),
+        command if write_waits(command).is_some() => Some(UNANSWERED_WRITE),
         command if writes_calendar(command) => Some(UNANSWERED_EVENT_WRITE),
         _ => None,
     };
@@ -1320,8 +1342,8 @@ fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err
 pub fn answer_time(command: &Command) -> Duration {
     let slack = Timeouts::default().read;
     match command {
-        Command::Write(write) if write.waits() => WRITE_ANSWER + WRITE_WAIT + slack,
-        Command::Write(_) => WRITE_ANSWER + slack,
+        command if write_waits(command) == Some(true) => WRITE_ANSWER + WRITE_WAIT + slack,
+        command if write_waits(command).is_some() => WRITE_ANSWER + slack,
         Command::Sync => SYNC_ANSWER + slack,
         Command::Call(CallCommand::Calls) => slack,
         Command::Call(_) => CALL_ANSWER + slack,
@@ -1354,7 +1376,20 @@ pub fn ask_failed(err: &mut dyn Write, error: &ClientError, unanswered: Option<&
 }
 
 fn waits(command: &Command) -> bool {
-    matches!(command, Command::Write(write) if write.waits())
+    write_waits(command) == Some(true)
+}
+
+/// For a write, whether it waits for its row to settle; `None` for a command that isn't a write.
+fn write_waits(command: &Command) -> Option<bool> {
+    match command {
+        Command::Write(write) => Some(write.waits()),
+        Command::ChatAdmin(admin) => Some(admin.waits()),
+        Command::Activity {
+            command: Some(activity),
+            ..
+        } => Some(activity.waits()),
+        _ => None,
+    }
 }
 
 /// Print an answer's line: its response on `out`, its error on `err` (both on `out` with `--json`). A write's row

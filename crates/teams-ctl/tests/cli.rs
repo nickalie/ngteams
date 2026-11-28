@@ -31,7 +31,7 @@ use teams_ctl::protocol::{
     EventFilter, EventLine, EventWritten, HISTORY_LOAD, Hello, HistoryEnd, ManualStatus, MemberRow, MessageRow,
     MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER, PRESENCE_WAIT,
     PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RepeatChoice, Request, RequestLine, Response, ResponseLine,
-    RsvpChoice, SYNC_ANSWER, SavedFile, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle,
+    RsvpChoice, SYNC_ANSWER, SavedFile, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle,
     UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp,
     WindowState,
 };
@@ -754,10 +754,22 @@ fn chat_write_cases() -> Vec<Case> {
             account: None,
             request: Request::NewChat {
                 people: vec![s("b@lab.invalid"), s("8:orgid:c")],
+                topic: None,
                 wait: false,
             },
             response: outbox(8, "create_chat", OutboxState::Sent),
             shows: &["#8 create_chat 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["new-chat", "8:orgid:b", "8:orgid:c", "--topic", "Lab plans", "--wait"],
+            account: None,
+            request: Request::NewChat {
+                people: vec![s("8:orgid:b"), s("8:orgid:c")],
+                topic: Some(s("Lab plans")),
+                wait: true,
+            },
+            response: outbox(9, "create_chat", OutboxState::Sent),
+            shows: &["#9 create_chat 19:lab@thread.v2 sent 1700000000000"],
         },
         Case {
             args: &["resend", "8", "--wait"],
@@ -765,6 +777,137 @@ fn chat_write_cases() -> Vec<Case> {
             request: Request::Resend { row: 8, wait: true },
             response: outbox(8, "send", OutboxState::Sent),
             shows: &["#8 send 19:lab@thread.v2 sent 1700000000000"],
+        },
+    ]
+}
+
+fn chat_admin_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["rename", "Lab chat", "Lab plans", "--wait"],
+            account: None,
+            request: Request::RenameChat {
+                chat: s("Lab chat"),
+                name: s("Lab plans"),
+                wait: true,
+            },
+            response: outbox(10, "rename_chat", OutboxState::Sent),
+            shows: &["#10 rename_chat 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["--account", "1", "rename", "Lab plans", ""],
+            account: Some("1"),
+            request: Request::RenameChat {
+                chat: s("Lab plans"),
+                name: String::new(),
+                wait: false,
+            },
+            response: outbox(11, "rename_chat", OutboxState::Queued),
+            shows: &["#11 rename_chat 19:lab@thread.v2 queued 1700000000000"],
+        },
+        Case {
+            args: &["add-people", "Lab chat", "8:orgid:d", "Lab E"],
+            account: None,
+            request: Request::AddPeople {
+                chat: s("Lab chat"),
+                people: vec![s("8:orgid:d"), s("Lab E")],
+                history: SharedHistory::None,
+                wait: false,
+            },
+            response: outbox(12, "add_members", OutboxState::Sent),
+            shows: &["#12 add_members 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["add-people", "Lab chat", "d@lab.invalid", "--history", "all", "--wait"],
+            account: None,
+            request: Request::AddPeople {
+                chat: s("Lab chat"),
+                people: vec![s("d@lab.invalid")],
+                history: SharedHistory::All,
+                wait: true,
+            },
+            response: outbox(13, "add_members", OutboxState::Sent),
+            shows: &["#13 add_members 19:lab@thread.v2 sent 1700000000000"],
+        },
+    ]
+}
+
+fn chat_admin_more_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["add-people", "Lab chat", "d@lab.invalid", "--history", "7"],
+            account: None,
+            request: Request::AddPeople {
+                chat: s("Lab chat"),
+                people: vec![s("d@lab.invalid")],
+                history: SharedHistory::Days(7),
+                wait: false,
+            },
+            response: outbox(14, "add_members", OutboxState::Sent),
+            shows: &["#14 add_members 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["add-people", "Lab chat", "d@lab.invalid", "--history", "none"],
+            account: None,
+            request: Request::AddPeople {
+                chat: s("Lab chat"),
+                people: vec![s("d@lab.invalid")],
+                history: SharedHistory::None,
+                wait: false,
+            },
+            response: outbox(15, "add_members", OutboxState::Sent),
+            shows: &["#15 add_members 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["mark-unread", "Lab chat"],
+            account: None,
+            request: Request::MarkUnread {
+                chat: s("Lab chat"),
+                from: None,
+                wait: false,
+            },
+            response: Response::Done,
+            shows: &[],
+        },
+        Case {
+            args: &["mark-unread", "Lab chat", "--from", "1700000000000", "--wait"],
+            account: None,
+            request: Request::MarkUnread {
+                chat: s("Lab chat"),
+                from: Some(s("1700000000000")),
+                wait: true,
+            },
+            response: outbox(16, "unread_mark", OutboxState::Sent),
+            shows: &["#16 unread_mark 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["activity", "read", "1700000000001"],
+            account: None,
+            request: Request::ActivityRead {
+                item: s("1700000000001"),
+                unread: false,
+                wait: false,
+            },
+            response: outbox(17, "activity_read", OutboxState::Sent),
+            shows: &["#17 activity_read 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["activity", "unread", "1700000000001", "--wait"],
+            account: None,
+            request: Request::ActivityRead {
+                item: s("1700000000001"),
+                unread: true,
+                wait: true,
+            },
+            response: outbox(18, "activity_read", OutboxState::Sent),
+            shows: &["#18 activity_read 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &["activity", "read", "--all", "--wait"],
+            account: None,
+            request: Request::ActivityAllRead { wait: true },
+            response: outbox(19, "feed_read", OutboxState::Sent),
+            shows: &["#19 feed_read 19:lab@thread.v2 sent 1700000000000"],
         },
     ]
 }
@@ -1724,6 +1867,12 @@ fn a_write_s_answer_is_waited_for_past_the_app_s_own_bound_on_it() {
         &["read", "Lab chat"],
         &["new-chat", "8:orgid:b"],
         &["resend", "3"],
+        &["rename", "Lab chat", "Lab plans"],
+        &["add-people", "Lab chat", "8:orgid:d"],
+        &["mark-unread", "Lab chat"],
+        &["activity", "read", "1"],
+        &["activity", "read", "--all"],
+        &["activity", "unread", "1"],
     ] {
         let waited = answer_time(&parsed(args).command);
         assert!(waited > WRITE_ANSWER, "{args:?}: {waited:?}");
@@ -1778,6 +1927,8 @@ fn each_command_asks_its_request_and_prints_its_answer() {
         .chain(ui_cases())
         .chain(message_write_cases())
         .chain(chat_write_cases())
+        .chain(chat_admin_cases())
+        .chain(chat_admin_more_cases())
         .chain(status_cases())
         .chain(call_cases())
     {
@@ -1875,6 +2026,11 @@ fn a_usage_error_exits_2() {
         &["window", "sideways"],
         &["action"],
         &["--lab", "a", "--read-only", "status"],
+        &["activity", "read"],
+        &["activity", "read", "1", "--all"],
+        &["add-people", "Lab chat"],
+        &["add-people", "Lab chat", "8:orgid:d", "--history", "0"],
+        &["add-people", "Lab chat", "8:orgid:d", "--history", "some"],
     ] {
         let run = ctl(home.path(), &nobody, args);
         assert_eq!(run.code, 2, "{args:?}");

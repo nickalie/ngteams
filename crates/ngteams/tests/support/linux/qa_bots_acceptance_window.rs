@@ -786,7 +786,11 @@ impl<'a> Walk<'a> {
     /// `srv-a`'s window shows the answers.
     fn group_chat(&mut self, samples: &[Sample]) -> SandboxResult {
         let people = vec![self.a.app.upn.to_owned(), C_UPN.to_owned()];
-        let group = match self.b.ctl(Request::NewChat { people, wait: true })? {
+        let group = match self.b.ctl(Request::NewChat {
+            people,
+            topic: None,
+            wait: true,
+        })? {
             Response::Outbox(row) => row
                 .chat
                 .clone()
