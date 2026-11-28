@@ -223,3 +223,118 @@ async fn the_mock_answers_the_scheduling_form_endpoints_and_keeps_a_created_even
     let zone: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
     assert_eq!(zone["local"]["timeZone"], "UTC");
 }
+
+/// The made-up events of the week around now, as the calendar view gives them.
+async fn this_week(mock: &ChatServiceMock) -> Vec<Value> {
+    let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let from = now.div_euclid(DAY) * DAY;
+    let view = CalendarView::between(from, from + 7 * DAY).unwrap();
+    let query = view
+        .endpoint()
+        .query()
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let response = request(mock, Method::GET, &format!("{VIEW}?{query}"), Value::Null).await;
+    let answer: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+    answer["value"].as_array().unwrap().clone()
+}
+
+async fn read(mock: &ChatServiceMock, id: &str) -> Response {
+    request(
+        mock,
+        Method::GET,
+        &format!("v2.0/me/calendars/events/{id}"),
+        Value::Null,
+    )
+    .await
+}
+
+async fn read_json(mock: &ChatServiceMock, id: &str) -> Value {
+    serde_json::from_slice(&read(mock, id).await.bytes().await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn later_reads_give_each_answer_cancellation_deletion_and_creation() {
+    let mock = ChatServiceMock::start().await.unwrap();
+    let week = this_week(&mock).await;
+    let syncs: Vec<&str> = week
+        .iter()
+        .filter(|event| event["subject"] == "Weekly sync")
+        .map(|event| event["objectId"].as_str().unwrap())
+        .collect();
+    let (first, other) = (syncs[0], syncs[1]);
+    let respond = |id: String, response: &'static str| {
+        let mock = &mock;
+        async move {
+            let endpoint = format!("v2.0/me/calendars/events/{id}/respond");
+            let body = json!({"responseType": response, "sendResponse": true});
+            assert_eq!(request(mock, Method::PUT, &endpoint, body).await.status(), 204);
+        }
+    };
+    respond(first.to_owned(), "Decline").await;
+    assert_eq!(read_json(&mock, first).await["myResponseType"], "Declined");
+    respond("AAMkMadeUpSeriessync".to_owned(), "TentativelyAccept").await;
+    respond(first.to_owned(), "Unknown").await;
+    assert_eq!(read_json(&mock, other).await["myResponseType"], "Tentative");
+    assert_eq!(
+        read_json(&mock, "AAMkMadeUpSeriessync").await["myResponseType"],
+        "Tentative"
+    );
+    assert_eq!(read_json(&mock, first).await["myResponseType"], "Declined");
+    respond(other.to_owned(), "Accept").await;
+    assert_eq!(read_json(&mock, other).await["myResponseType"], "Accepted");
+
+    let cancel = "v2.0/me/calendars/events/AAMkMadeUpSeriesreview/cancel";
+    assert_eq!(request(&mock, Method::PUT, cancel, json!({})).await.status(), 204);
+    let reviews: Vec<Value> = this_week(&mock)
+        .await
+        .into_iter()
+        .filter(|event| event["subject"] == "Code review")
+        .collect();
+    assert!(!reviews.is_empty());
+    assert!(reviews.iter().all(|event| event["isCancelled"] == true), "{reviews:?}");
+
+    let delete = format!("v2.0/me/calendars/events/{first}");
+    assert_eq!(request(&mock, Method::DELETE, &delete, Value::Null).await.status(), 204);
+    assert_eq!(read(&mock, first).await.status(), 404);
+    assert!(this_week(&mock).await.iter().all(|event| event["objectId"] != first));
+
+    let week = this_week(&mock).await;
+    let (start, end) = (week[0]["startTime"].clone(), week[0]["endTime"].clone());
+    for (index, (subject, attendees)) in [
+        (
+            "Focus",
+            json!([{"address": "a@synthetic.example", "type": "Organizer"}]),
+        ),
+        ("Pairing", json!([{"address": "avery@example.com", "type": "Required"}])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = json!({"subject": subject, "attendees": attendees, "startTime": start, "endTime": end});
+        let response = request(
+            &mock,
+            Method::POST,
+            "v2.0/me/calendars/default/events",
+            json!({"calendarEvent": event}),
+        )
+        .await;
+        let created: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        let id = if index == 0 {
+            "AAMkMadeUpCreated".to_owned()
+        } else {
+            format!("AAMkMadeUpCreated{}", index + 1)
+        };
+        assert_eq!(created["value"][0]["objectId"], id.as_str());
+        assert_eq!(created["value"][0].get("attendees").is_some(), index == 1, "{created}");
+    }
+    let week = this_week(&mock).await;
+    for id in ["AAMkMadeUpCreated", "AAMkMadeUpCreated2"] {
+        assert!(week.iter().any(|event| event["objectId"] == id), "{id}: {week:?}");
+    }
+    let delete = "v2.0/me/calendars/events/AAMkMadeUpCreated";
+    assert_eq!(request(&mock, Method::DELETE, delete, Value::Null).await.status(), 204);
+    assert_eq!(read(&mock, "AAMkMadeUpCreated").await.status(), 404);
+}

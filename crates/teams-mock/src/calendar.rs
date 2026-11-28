@@ -6,7 +6,7 @@
 //! meeting with its join link; every event that starts inside the window asked for. A request without a token the mock
 //! handed out is a 401; another path or query under the base, or a window that doesn't read, a 404.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
@@ -136,7 +136,7 @@ pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<Resp
     if token.and_then(|token| state.account_by_token(token)).is_none() {
         return Some(status(401));
     }
-    if let Some(answer) = writes(request, rest, &mut state.created_events) {
+    if let Some(answer) = writes(request, rest, &mut state.calendar_writes) {
         return Some(answer);
     }
     let query: Vec<(String, String)> = request.url.query_pairs().into_owned().collect();
@@ -157,79 +157,140 @@ pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<Resp
             200,
             &json!({
                 "type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent",
-                "value": events(start, end),
+                "value": state.calendar_writes.window(start, end),
             }),
         ),
         _ => status(404),
     })
 }
 
+/// What the scheduling form's writes changed, so that a later read gives it as the service does: the events created
+/// (by id, as a read of one gives them), each answer and cancellation by the event it went to (an occurrence, or a
+/// series' master for all its occurrences), and the events deleted.
+#[derive(Default)]
+pub(crate) struct Kept {
+    created: BTreeMap<String, Value>,
+    made: usize,
+    changes: BTreeMap<String, serde_json::Map<String, Value>>,
+    deleted: BTreeSet<String>,
+}
+
+impl Kept {
+    /// `event` as a read gives it after the writes: `None` when it, or its series, was deleted.
+    fn applied(&self, mut event: Value) -> Option<Value> {
+        let id = event["objectId"].as_str().unwrap_or_default().to_owned();
+        let master = event["seriesMasterId"].as_str().map(str::to_owned);
+        let keys: Vec<&String> = master.iter().chain(std::iter::once(&id)).collect();
+        if keys.iter().any(|key| self.deleted.contains(*key)) {
+            return None;
+        }
+        for change in keys.iter().filter_map(|key| self.changes.get(*key)) {
+            for (field, value) in change {
+                event[field] = value.clone();
+            }
+        }
+        Some(event)
+    }
+
+    fn change(&mut self, id: &str, field: &str, value: Value) {
+        self.changes
+            .entry(id.to_owned())
+            .or_default()
+            .insert(field.to_owned(), value);
+    }
+
+    /// The window's events: the made-up week's and the created ones that start in `[start, end)` (a created series
+    /// as its one created event), after the writes.
+    fn window(&self, start: i64, end: i64) -> Vec<Value> {
+        let created = self.created.values().filter(|event| {
+            event["startTime"]
+                .as_str()
+                .and_then(wire_ms)
+                .is_some_and(|begins| (start..end).contains(&begins))
+        });
+        events(start, end)
+            .into_iter()
+            .chain(created.cloned())
+            .filter_map(|event| self.applied(event))
+            .collect()
+    }
+
+    /// The creation of the event in `body`: kept with the next id, and answered as a read of it gives it.
+    fn create(&mut self, body: &Value) -> ResponseTemplate {
+        let mut event = body.get("calendarEvent").cloned().unwrap_or_else(|| json!({}));
+        let id = self.next_id();
+        event["objectId"] = json!(id);
+        let read = as_read(&event, body.get("schedulingServiceEvent"));
+        self.created.insert(id, read.clone());
+        answer(
+            201,
+            &json!({"type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent", "value": [read]}),
+        )
+    }
+
+    /// The id of the next created event: [`CREATED`] first, then `CREATED2`, `CREATED3`, ….
+    fn next_id(&mut self) -> String {
+        self.made += 1;
+        if self.made == 1 {
+            CREATED.to_owned()
+        } else {
+            format!("{CREATED}{}", self.made)
+        }
+    }
+}
+
+/// The answer an invitation's `responseType` leaves as the attendee's `myResponseType`.
+fn answer_left(response_type: &str) -> Option<&'static str> {
+    match response_type {
+        "Accept" => Some("Accepted"),
+        "TentativelyAccept" => Some("Tentative"),
+        "Decline" => Some("Declined"),
+        _ => None,
+    }
+}
+
 /// The scheduling form's requests (`docs/protocol/calendar.md`, "Writing an event"), answered as the service did: an
-/// event's creation (its body's event back with a made-up id as a read of it gives it, and kept in `created`: the
-/// account its organizer, a Teams meeting's join link and chat from its online meeting), a change, a cancellation, an answer
-/// to an invitation and a delete (`204`), one event read whole (from the made-up weeks around now, its attendees with
-/// their answers; a made-up series' master with its weekly recurrence), a Teams meeting's online meeting, the time
-/// zone's name, and the Scheduler's free/busy reads (made-up busy times, and the half hours they leave free). `None`
-/// for any other request.
-fn writes(request: &Request, rest: &[String], created: &mut BTreeMap<String, Value>) -> Option<ResponseTemplate> {
+/// event's creation (its body's event back with a made-up id as a read of it gives it, and kept: the account its
+/// organizer, a Teams meeting's join link and chat from its online meeting), a change, a cancellation, an answer to an
+/// invitation and a delete (`204`, each but the change kept for later reads), one event read whole (from the made-up
+/// weeks around now, its attendees with their answers; a made-up series' master with its weekly recurrence), a Teams
+/// meeting's online meeting, the time zone's name, and the Scheduler's free/busy reads (made-up busy times, and the
+/// half hours they leave free). `None` for any other request.
+fn writes(request: &Request, rest: &[String], kept: &mut Kept) -> Option<ResponseTemplate> {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     Some(match (request.method.as_str(), rest.as_slice()) {
         ("PUT", ["v2.0", "me", "calendars", "findMeetingTimes"]) => answer(200, &free_busy::meeting_times(&body)),
         ("PUT", ["v2.0", "me", "calendars", "schedules"]) => answer(200, &free_busy::schedules(&body)),
         ("GET", ["v2.0", "me", "calendars", "events", id]) if id.starts_with(SERIES_PREFIX) => {
-            match series_master(&id[SERIES_PREFIX.len()..]) {
+            match series_master(&id[SERIES_PREFIX.len()..]).and_then(|master| kept.applied(master)) {
                 Some(master) => answer(200, &master),
                 None => status(404),
             }
         }
-        ("POST", ["v2.0", "me", "calendars", "default", "events"]) => {
-            let mut event = body.get("calendarEvent").cloned().unwrap_or_else(|| json!({}));
-            event["objectId"] = json!(CREATED);
-            let read = as_read(&event, body.get("schedulingServiceEvent"));
-            created.insert(CREATED.to_owned(), read.clone());
-            answer(
-                201,
-                &json!({"type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent", "value": [read]}),
-            )
+        ("POST", ["v2.0", "me", "calendars", "default", "events"]) => kept.create(&body),
+        ("PUT", ["v2.0", "me", "calendars", "events", id, "respond"]) => {
+            if let Some(left) = body["responseType"].as_str().and_then(answer_left) {
+                kept.change(id, "myResponseType", json!(left));
+            }
+            status(204)
         }
-        (
-            "PUT",
-            ["v2.0", "me", "calendars", "events", _] | ["v2.0", "me", "calendars", "events", _, "cancel" | "respond"],
-        )
-        | ("DELETE", ["v2.0", "me", "calendars", "events", _]) => status(204),
-        ("GET", ["v2.0", "me", "calendars", "events", id]) if created.contains_key(*id) => {
-            answer(200, created.get(*id).unwrap_or(&Value::Null))
+        ("PUT", ["v2.0", "me", "calendars", "events", id, "cancel"]) => {
+            kept.change(id, "isCancelled", json!(true));
+            status(204)
         }
-        ("GET", ["v2.0", "me", "calendars", "events", id]) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
-            let start = now.div_euclid(DAY_MS) * DAY_MS - 35 * DAY_MS;
-            match events(start, start + 70 * DAY_MS)
-                .into_iter()
-                .find(|event| event["objectId"] == *id)
-            {
-                Some(mut event) => {
-                    event["bodyContentType"] = json!("html");
-                    event["bodyContent"] = json!("<div>Made-up notes</div>");
-                    // at fixed UTC times of the real week, a reminder's card would cover a window test run then
-                    event["isReminderSet"] = json!(false);
-                    event["reminderMinutesBeforeStart"] = json!(15);
-                    // read whole, an event names each attendee's answer, as the service gives its organizer
-                    event["attendees"] = json!([
-                        {"name": "Avery Example", "address": "avery@example.com", "status": {"response": "Accepted"}},
-                        {"name": "Lab Account A", "address": "a@example.com", "status": {"response": "Accepted"}},
-                        {"name": "Riley Placeholder", "address": "riley@example.com",
-                         "status": {"response": "TentativelyAccepted"}},
-                        {"name": "Casey Madeup", "address": "casey@example.com", "type": "Optional",
-                         "status": {"response": "None"}},
-                    ]);
-                    answer(200, &event)
-                }
+        ("PUT", ["v2.0", "me", "calendars", "events", _]) => status(204),
+        ("DELETE", ["v2.0", "me", "calendars", "events", id]) => {
+            kept.deleted.insert((*id).to_owned());
+            status(204)
+        }
+        ("GET", ["v2.0", "me", "calendars", "events", id]) if kept.created.contains_key(*id) => {
+            match kept.created.get(*id).cloned().and_then(|event| kept.applied(event)) {
+                Some(event) => answer(200, &event),
                 None => status(404),
             }
         }
+        ("GET", ["v2.0", "me", "calendars", "events", id]) => week_event(kept, id),
         (
             "POST",
             [
@@ -256,14 +317,54 @@ fn writes(request: &Request, rest: &[String], created: &mut BTreeMap<String, Val
     })
 }
 
+/// One event of the made-up weeks around now read whole, after the writes: its text, its reminder and each
+/// attendee's answer.
+fn week_event(kept: &Kept, id: &str) -> ResponseTemplate {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
+    let start = now.div_euclid(DAY_MS) * DAY_MS - 35 * DAY_MS;
+    match events(start, start + 70 * DAY_MS)
+        .into_iter()
+        .find(|event| event["objectId"] == *id)
+        .and_then(|event| kept.applied(event))
+    {
+        Some(mut event) => {
+            event["bodyContentType"] = json!("html");
+            event["bodyContent"] = json!("<div>Made-up notes</div>");
+            // at fixed UTC times of the real week, a reminder's card would cover a window test run then
+            event["isReminderSet"] = json!(false);
+            event["reminderMinutesBeforeStart"] = json!(15);
+            // read whole, an event names each attendee's answer, as the service gives its organizer
+            event["attendees"] = json!([
+                {"name": "Avery Example", "address": "avery@example.com", "status": {"response": "Accepted"}},
+                {"name": "Lab Account A", "address": "a@example.com", "status": {"response": "Accepted"}},
+                {"name": "Riley Placeholder", "address": "riley@example.com",
+                 "status": {"response": "TentativelyAccepted"}},
+                {"name": "Casey Madeup", "address": "casey@example.com", "type": "Optional",
+                 "status": {"response": "None"}},
+            ]);
+            answer(200, &event)
+        }
+        None => status(404),
+    }
+}
+
 /// The id the mock gives each event created.
 const CREATED: &str = "AAMkMadeUpCreated";
 
 /// The created `event` as a read of it gives it: the account its organizer, a Teams meeting's join link and chat from
-/// its online meeting (`meeting`), when it has one.
+/// its online meeting (`meeting`), when it has one, and no `attendees` when it invites nobody (`docs/protocol/
+/// calendar.md`, "A series").
 fn as_read(event: &Value, meeting: Option<&Value>) -> Value {
     let mut read = event.clone();
     read["myResponseType"] = json!("Organizer");
+    let invites_nobody = read["attendees"]
+        .as_array()
+        .is_some_and(|attendees| attendees.iter().all(|attendee| attendee["type"] == "Organizer"));
+    if let Some(fields) = read.as_object_mut().filter(|_| invites_nobody) {
+        fields.remove("attendees");
+    }
     if let Some(meeting) = meeting {
         read["isOnlineMeeting"] = json!(true);
         if let Some(join) = meeting.pointer("/links/join") {
@@ -525,6 +626,22 @@ fn iso_ms(text: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * DAY_MS + hour * HOUR_MS + minute * 60_000 + second * 1000)
 }
 
+/// An event's time as the form writes it (`2026-11-02T10:00:00+01:00`, or UTC with `Z`) in ms since the epoch.
+fn wire_ms(text: &str) -> Option<i64> {
+    if text.ends_with('Z') {
+        return iso_ms(text);
+    }
+    let (local, offset) = text.split_at_checked(text.len().checked_sub(6)?)?;
+    let sign = match offset.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (hours, minutes) = offset.get(1..)?.split_once(':')?;
+    let shift = hours.parse::<i64>().ok()? * HOUR_MS + minutes.parse::<i64>().ok()? * 60_000;
+    Some(iso_ms(&format!("{local}Z"))? - sign * shift)
+}
+
 /// Days since 1970-01-01 of a proleptic Gregorian date.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -555,13 +672,17 @@ fn civil(days: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{events, iso, iso_ms};
+    use super::{events, iso, iso_ms, wire_ms};
 
     #[test]
     fn times_round_trip() {
         let ms = iso_ms("2026-10-26T00:00:00.000Z").unwrap();
         assert_eq!(iso(ms), "2026-10-26T00:00:00.0000000Z");
         assert_eq!(iso(ms + 90 * 60_000), "2026-10-26T01:30:00.0000000Z");
+        assert_eq!(wire_ms("2026-10-26T03:00:00+03:00"), Some(ms));
+        assert_eq!(wire_ms("2026-10-25T21:30:00-02:30"), Some(ms));
+        assert_eq!(wire_ms("2026-10-26T00:00:00.0000000Z"), Some(ms));
+        assert_eq!(wire_ms("2026-10-26T00:00:00"), None);
     }
 
     #[test]

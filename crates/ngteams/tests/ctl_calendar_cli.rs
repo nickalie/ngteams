@@ -21,6 +21,17 @@
 //!   master's state only (or not at all when the master doesn't read).
 //! - **refusals**: the read-only app refuses each write and sends nothing; an unknown event id is `unknown_event`.
 //!
+//! QA round 1 of task 1040 adds what a person reads after a write (the mock keeps each answer, cancellation, deletion
+//! and creation for later reads):
+//!
+//! - **respond**: a later `calendar show` gives each new answer, for the occurrence and for the series; an answer to a
+//!   cancelled event, to a channel's meeting and to the series of a single event is refused.
+//! - **create**: with `--end`, all day over several days and as a weekly series with `--until`, then found in
+//!   `calendar` and `calendar show`; bad times are refused and send nothing.
+//! - **cancel**: a cancelled series shows cancelled, and a deleted event is gone.
+//! - **unknown outcome**: an answer, a creation and a cancellation whose answer cannot be read give `outcome_unknown`,
+//!   and each goes out once only.
+//!
 //! Every id, name, address, link and text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
@@ -948,4 +959,403 @@ fn the_read_only_app_refuses_each_calendar_write_and_sends_nothing() {
         assert_eq!(error["message"], "the read-only app writes nothing", "{args:?}");
     }
     assert_eq!(lab.calendar_writes(), 0);
+}
+
+impl Lab {
+    /// The ids of this week's events called `subject`, in the order the calendar lists them.
+    fn ids_of(&self, subject: &str) -> Vec<String> {
+        self.week()
+            .iter()
+            .filter(|event| event["subject"] == subject)
+            .filter_map(|event| event["id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The `--json` rows of `calendar` from `from` to `to`.
+    fn days(&self, from: &str, to: &str) -> Vec<Value> {
+        let answer = self.ctl(&["--json", "calendar", "--from", from, "--to", to]).json();
+        answer["events"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no events: {answer}"))
+            .clone()
+    }
+
+    /// The `--json` answer of `calendar show <id>`.
+    fn show(&self, id: &str) -> Value {
+        self.ctl(&["--json", "calendar", "show", id]).json()
+    }
+
+    /// The next answer to `method` of a path that ends with `end`: a body too large to read, so the outcome of a
+    /// write is not known.
+    fn too_large_next(&self, method: &str, end: &str) {
+        self.runtime.block_on(
+            self.mock.mount(
+                wiremock::Mock::given(wiremock::matchers::method(method))
+                    .and(wiremock::matchers::path_regex(format!("{}$", regex_escape(end))))
+                    .respond_with(wiremock::ResponseTemplate::new(200).set_body_bytes(vec![b' '; 5 * 1024 * 1024]))
+                    .up_to_n_times(1)
+                    .with_priority(1),
+            ),
+        );
+    }
+}
+
+fn regex_escape(text: &str) -> String {
+    text.chars()
+        .flat_map(|letter| {
+            let special = !letter.is_ascii_alphanumeric() && letter != '/';
+            special.then_some('\\').into_iter().chain(std::iter::once(letter))
+        })
+        .collect()
+}
+
+#[test]
+fn a_later_show_gives_each_new_answer_for_the_occurrence_and_the_series() {
+    let lab = Lab::start();
+    let syncs = lab.ids_of("Weekly sync");
+    assert!(syncs.len() >= 2, "{syncs:?}");
+    let (first, other) = (syncs[0].as_str(), syncs[1].as_str());
+    assert_eq!(lab.show(first)["response"], "tentative");
+
+    for (answer, shown) in [
+        ("accept", "accepted"),
+        ("decline", "declined"),
+        ("tentative", "tentative"),
+    ] {
+        let run = lab.ctl(&["calendar", "respond", first, answer, "--note", "Made-up note"]);
+        assert_eq!(run.text(), format!("{shown} {first}\n"));
+        assert_eq!(lab.show(first)["response"], shown, "after {answer}");
+    }
+    let quiet = lab
+        .ctl(&["--json", "calendar", "respond", first, "decline", "--no-send"])
+        .json();
+    assert_eq!(quiet["action"], "declined", "{quiet}");
+    let run = lab.ctl(&["calendar", "show", first]);
+    assert_eq!(values(run.text(), "response"), ["declined"]);
+
+    let series = lab
+        .ctl(&["--json", "calendar", "respond", other, "accept", "--series"])
+        .json();
+    assert_eq!(
+        series,
+        json!({"kind": "event_written", "action": "accepted", "id": "AAMkMadeUpSeriessync"})
+    );
+    assert_eq!(lab.show("AAMkMadeUpSeriessync")["response"], "accepted");
+    assert_eq!(lab.show(other)["response"], "accepted");
+    assert_eq!(
+        lab.show(first)["response"],
+        "declined",
+        "the occurrence keeps its own answer"
+    );
+}
+
+/// A channel's meeting that the account scheduled, made up.
+fn channel_meeting() -> Value {
+    json!({
+        "objectId": CHANNEL_MEETING, "subject": "Channel review", "startTime": "2026-11-02T10:00:00.0000000Z",
+        "endTime": "2026-11-02T10:30:00.0000000Z", "eventType": "Single", "isOrganizer": false,
+        "myResponseType": "NotResponded", "iCalUID": "040000008200E00074C5B7101A82E008",
+        "skypeTeamsData": json!({"cid": "19:MadeUpChannel@thread.tacv2", "uid": LAB_A}).to_string(),
+    })
+}
+
+const CHANNEL_MEETING: &str = "AAMkMadeUpChannelMeeting";
+
+#[test]
+fn an_answer_to_a_cancelled_event_a_channel_meeting_or_a_single_event_s_series_is_refused() {
+    let lab = Lab::start();
+    let lookback = lab.id_of("Canceled: Engineering lookback");
+    let error = refused(&lab.ctl(&["--json", "calendar", "respond", &lookback, "accept"]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("not_offered"),
+            &json!("Canceled: Engineering lookback is cancelled: it takes no answer")
+        )
+    );
+    let run = lab.ctl(&["calendar", "respond", &lookback, "decline", "--no-send"]);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert_eq!(
+        run.stderr,
+        "ngteamsctl: not_offered: Canceled: Engineering lookback is cancelled: it takes no answer\n"
+    );
+
+    let answer = || {
+        lab.runtime.block_on(lab.mock.answer_next(
+            "GET",
+            &format!("/events/{CHANNEL_MEETING}"),
+            200,
+            &channel_meeting(),
+        ));
+    };
+    answer();
+    let error = refused(&lab.ctl(&["--json", "calendar", "respond", CHANNEL_MEETING, "tentative"]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("not_offered"),
+            &json!("you organize Channel review: only its attendees answer it")
+        )
+    );
+    answer();
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", CHANNEL_MEETING]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("not_offered"),
+            &json!("Channel review is a channel's meeting: cancel it in the app, from its channel's calendar")
+        )
+    );
+
+    let all_hands = lab.id_of("Product all hands");
+    let error = refused(&lab.ctl(&["--json", "calendar", "respond", &all_hands, "accept", "--series"]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("not_offered"),
+            &json!("Product all hands is no part of a series")
+        )
+    );
+    assert_eq!(lab.calendar_writes(), 0);
+}
+
+/// The local time (`YYYY-MM-DDTHH:MM:SS`) of `key` in `event`, as the form wrote it.
+fn local(event: &Value, key: &str) -> String {
+    event[key]
+        .as_str()
+        .unwrap_or_default()
+        .get(..19)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The ids of `rows`.
+fn ids(rows: &[Value]) -> Vec<&str> {
+    rows.iter().filter_map(|row| row["id"].as_str()).collect()
+}
+
+/// "Retro" made with `--end`, then found in `calendar`.
+fn creates_with_an_end(lab: &Lab) {
+    let posted = |index: usize| lab.sent("POST", "/calendars/default/events")[index]["calendarEvent"].clone();
+    let run = lab.ctl(&[
+        "calendar",
+        "create",
+        "--title",
+        "Retro",
+        "--start",
+        "2026-11-03T15:00",
+        "--end",
+        "2026-11-03T16:30",
+    ]);
+    let text = run.text();
+    assert!(text.starts_with("created AAMkMadeUpCreated\n"), "{text}");
+    assert_eq!(values(text, "subject"), ["Retro"]);
+    let event = posted(0);
+    assert_eq!(
+        (local(&event, "startTime"), local(&event, "endTime")),
+        ("2026-11-03T15:00:00".to_owned(), "2026-11-03T16:30:00".to_owned()),
+        "{event}"
+    );
+    let rows = lab.days("2026-11-03", "2026-11-03");
+    let retro = rows
+        .iter()
+        .find(|row| row["id"] == "AAMkMadeUpCreated")
+        .unwrap_or_else(|| panic!("{rows:?}"));
+    assert_eq!(retro["subject"], "Retro", "{retro}");
+    assert_eq!(
+        retro["end"].as_i64().unwrap_or_default() - retro["start"].as_i64().unwrap_or_default(),
+        90 * 60_000,
+        "{retro}"
+    );
+}
+
+/// "Offsite" made all day over three days, then found in `calendar` and `calendar show`.
+fn creates_all_day_over_days(lab: &Lab) {
+    let posted = |index: usize| lab.sent("POST", "/calendars/default/events")[index]["calendarEvent"].clone();
+    let offsite = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "create",
+            "--title",
+            "Offsite",
+            "--all-day",
+            "--start",
+            "2026-11-09",
+            "--end",
+            "2026-11-11",
+        ])
+        .json();
+    assert_eq!(offsite["id"], "AAMkMadeUpCreated2", "{offsite}");
+    assert_eq!(offsite["event"]["all_day"], true, "{offsite}");
+    let event = posted(1);
+    assert_eq!(event["isAllDayEvent"], true, "{event}");
+    assert_eq!(
+        (local(&event, "startTime"), local(&event, "endTime")),
+        ("2026-11-09T00:00:00".to_owned(), "2026-11-12T00:00:00".to_owned()),
+        "{event}"
+    );
+    let shown = lab.show("AAMkMadeUpCreated2");
+    assert_eq!(
+        (&shown["subject"], &shown["all_day"]),
+        (&json!("Offsite"), &json!(true))
+    );
+    assert!(ids(&lab.days("2026-11-09", "2026-11-11")).contains(&"AAMkMadeUpCreated2"));
+}
+
+/// "Book club" made as a weekly series with `--until`, then read with `calendar show`.
+fn creates_a_series_until(lab: &Lab) {
+    let posted = |index: usize| lab.sent("POST", "/calendars/default/events")[index]["calendarEvent"].clone();
+    let club = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "create",
+            "--title",
+            "Book club",
+            "--start",
+            "2026-11-04T12:00",
+            "--repeat",
+            "weekly",
+            "--until",
+            "2026-12-30",
+        ])
+        .json();
+    assert_eq!(club["id"], "AAMkMadeUpCreated3", "{club}");
+    let event = posted(2);
+    assert_eq!(event["eventType"], "RecurringMaster", "{event}");
+    assert_eq!(
+        event["eventRecurrencePattern"],
+        json!({"patternType": 2, "weekly": {"interval": 1, "daysOfTheWeek": [3]}})
+    );
+    assert_eq!(
+        local(&event["eventRecurrenceRange"], "endDate"),
+        "2026-12-30T00:00:00",
+        "{event}"
+    );
+    let shown = lab.show("AAMkMadeUpCreated3");
+    assert_eq!(
+        (&shown["subject"], &shown["recurrence"]),
+        (
+            &json!("Book club"),
+            &json!("Occurs every Wednesday starting 11/4/2026 until 12/30/2026")
+        )
+    );
+}
+
+#[test]
+fn a_person_creates_events_with_an_end_over_several_days_and_as_a_series_and_finds_them() {
+    let lab = Lab::start();
+    creates_with_an_end(&lab);
+    creates_all_day_over_days(&lab);
+    creates_a_series_until(&lab);
+}
+
+#[test]
+fn bad_times_are_refused_and_nothing_goes_out() {
+    let lab = Lab::start();
+    for times in [
+        &["--start", "tomorrow"][..],
+        &["--start", "2026-11-02 10:00"],
+        &["--start", "2026-11-02T10:00", "--end", "2026-11-02T09:30"],
+        &["--start", "2026-11-02T10:00", "--end", "2026-11-02T10:00"],
+        &["--start", "2026-11-02T10:00", "--end", "2026-11-02T25:00"],
+        &["--start", "2026-11-02T10:00", "--duration", "0"],
+        &["--all-day", "--start", "2026-11-02T10:00"],
+        &["--all-day", "--start", "2026-11-05", "--end", "2026-11-04"],
+        &[
+            "--start",
+            "2026-11-02T10:00",
+            "--repeat",
+            "daily",
+            "--until",
+            "2026-11-01",
+        ],
+    ] {
+        let args: Vec<&str> = ["calendar", "create", "--title", "Bad"]
+            .into_iter()
+            .chain(times.iter().copied())
+            .collect();
+        let run = lab.ctl(&args);
+        assert_ne!(run.code, 0, "{times:?}: {run:?}");
+        assert!(!run.stderr.is_empty(), "{times:?}: {run:?}");
+    }
+    assert_eq!(lab.calendar_writes(), 0);
+}
+
+#[test]
+fn an_unknown_outcome_is_told_and_never_sent_again() {
+    let lab = Lab::start();
+    let id = lab.id_of("Weekly sync");
+    let respond = format!("/events/{id}/respond");
+    lab.too_large_next("PUT", &respond);
+    let error = refused(&lab.ctl(&["--json", "calendar", "respond", &id, "accept"]));
+    assert_eq!(error["code"], "outcome_unknown", "{error}");
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(message.contains("may have been saved"), "{error}");
+    assert!(message.contains("calendar show"), "{error}");
+
+    lab.too_large_next("POST", "/calendars/default/events");
+    let run = lab.ctl(&[
+        "calendar",
+        "create",
+        "--title",
+        "Planning",
+        "--start",
+        "2026-11-02T10:00",
+    ]);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(run.stderr.starts_with("ngteamsctl: outcome_unknown: "), "{run:?}");
+
+    let review = lab.id_of("Code review");
+    let cancel = format!("/events/{review}/cancel");
+    lab.too_large_next("PUT", &cancel);
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", &review, "--note", "Moved"]));
+    assert_eq!(error["code"], "outcome_unknown", "{error}");
+
+    for _ in 0..3 {
+        assert_eq!(lab.show(&id)["id"], id.as_str());
+        lab.cx.run_until_parked();
+    }
+    assert_eq!(lab.sent("PUT", &respond).len(), 1, "the answer went once");
+    assert_eq!(
+        lab.sent("POST", "/calendars/default/events").len(),
+        1,
+        "the creation went once"
+    );
+    assert_eq!(lab.sent("PUT", &cancel).len(), 1, "the cancellation went once");
+}
+
+#[test]
+fn a_cancelled_series_shows_cancelled_and_a_deleted_event_is_gone() {
+    let lab = Lab::start();
+    let review = lab.id_of("Code review");
+    let run = lab.ctl(&["calendar", "cancel", &review, "--series", "--note", "No more reviews"]);
+    assert_eq!(run.text(), format!("cancelled {REVIEW_SERIES}\n"));
+    assert_eq!(lab.show(&review)["cancelled"], true);
+    assert_eq!(lab.show(REVIEW_SERIES)["cancelled"], true);
+    let week = lab.week();
+    let row = week
+        .iter()
+        .find(|row| row["id"] == review.as_str())
+        .unwrap_or_else(|| panic!("{week:?}"));
+    assert_eq!(row["cancelled"], true, "{row}");
+
+    let focus = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "create",
+            "--title",
+            "Focus",
+            "--start",
+            "2026-11-05T09:00",
+        ])
+        .json();
+    assert_eq!(focus["id"], "AAMkMadeUpCreated", "{focus}");
+    let run = lab.ctl(&["calendar", "cancel", "AAMkMadeUpCreated"]);
+    assert_eq!(run.text(), "deleted AAMkMadeUpCreated\n");
+    let error = refused(&lab.ctl(&["--json", "calendar", "show", "AAMkMadeUpCreated"]));
+    assert_eq!(error["code"], "unknown_event", "{error}");
+    assert!(!ids(&lab.days("2026-11-05", "2026-11-05")).contains(&"AAMkMadeUpCreated"));
 }
