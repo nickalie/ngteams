@@ -1040,7 +1040,7 @@ enum Query {
         query: String,
         /// The conversations to look in; every one when `None`.
         within: Option<Vec<String>>,
-        /// Only the messages that arrived before it (ms), with `within`.
+        /// Only the messages that arrived before it (ms).
         before: Option<i64>,
         limit: usize,
         reply: Responder<Vec<SearchHit>>,

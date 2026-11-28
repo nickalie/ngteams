@@ -429,8 +429,9 @@ async fn read_back(
     let mut names = Names::default();
     let mut walk = Walk::from(start.clone());
     loop {
+        // a page of one tells `--limit 0` whether an older row remains
         let page = core
-            .messages(conversation.to_owned(), walk.cursor.clone(), limit)
+            .messages(conversation.to_owned(), walk.cursor.clone(), limit.max(1))
             .await
             .map_err(|error| engine_error(&error))?;
         for message in &page.messages {
@@ -1213,7 +1214,7 @@ mod tests {
             .await
             .unwrap();
         assert!(read.rows.is_empty());
-        assert_eq!(read.stop, Stop::Store);
+        assert_eq!(read.stop, Stop::Limit, "a stored row remains");
         assert_eq!(core.service.lock().unwrap().len(), 1, "no page loaded");
     }
 }
