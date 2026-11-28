@@ -16,8 +16,8 @@
 //! - **respond**: each answer to the attendee's copy of "Weekly sync", with and without a note, without telling the
 //!   organizer, for the occurrence and for its series; an answer to an own meeting refused.
 //! - **create**: an event with attendees, an optional one and a Teams meeting, then read with `calendar show`.
-//! - **cancel**: the own "Code review" with a note, its whole series, an own event with no attendees (deleted), and
-//!   the refusal for another organizer's event.
+//! - **cancel**: the own "Code review" with a note, its whole series, an own event with no attendees (deleted), the
+//!   refusal for another organizer's event, and another organizer's series removed by its master's state only.
 //! - **refusals**: the read-only app refuses each write and sends nothing; an unknown event id is `unknown_event`.
 //!
 //! Every id, name, address, link and text is made up.
@@ -837,6 +837,56 @@ fn a_cancel_of_another_organizer_s_meeting_is_refused_and_sends_nothing() {
         "{run:?}"
     );
     assert_eq!(lab.calendar_writes(), 0);
+}
+
+/// A made-up event of Jordan Sample's series, with `kind`, `id` and whether it is cancelled.
+fn standup(kind: &str, id: &str, cancelled: bool) -> Value {
+    let mut event = json!({
+        "objectId": id, "subject": "Team standup", "startTime": "2026-11-02T10:00:00.0000000Z",
+        "endTime": "2026-11-02T10:15:00.0000000Z", "eventType": kind, "isCancelled": cancelled,
+        "isOrganizer": false, "myResponseType": "Accepted", "organizerName": "Jordan Sample",
+        "organizerAddress": "someone@example.com",
+        "attendees": [{"name": "Jordan Sample", "address": "someone@example.com"},
+                      {"name": "Lab Account A", "address": "a@example.com"}],
+    });
+    if kind == "Occurrence" {
+        event["seriesMasterId"] = json!(STANDUP_SERIES);
+    }
+    event
+}
+
+const STANDUP: &str = "AAMkMadeUpStandupOccurrence";
+const STANDUP_SERIES: &str = "AAMkMadeUpSeriesgone";
+
+#[test]
+fn a_series_of_another_organizer_is_removed_by_its_master_s_state_only() {
+    let lab = Lab::start();
+    let answer = |id: &str, event: &Value| {
+        lab.runtime
+            .block_on(lab.mock.answer_next("GET", &format!("/events/{id}"), 200, event));
+    };
+
+    answer(STANDUP, &standup("Occurrence", STANDUP, true));
+    answer(STANDUP_SERIES, &standup("RecurringMaster", STANDUP_SERIES, false));
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", STANDUP, "--series"]));
+    assert_eq!(error["code"], "not_offered", "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("Jordan Sample organizes Team standup")),
+        "{error}"
+    );
+    assert_eq!(lab.calendar_writes(), 0);
+
+    answer(STANDUP, &standup("Occurrence", STANDUP, false));
+    answer(STANDUP_SERIES, &standup("RecurringMaster", STANDUP_SERIES, true));
+    let deleted = lab.ctl(&["--json", "calendar", "cancel", STANDUP, "--series"]).json();
+    assert_eq!(
+        deleted,
+        json!({"kind": "event_written", "action": "deleted", "id": STANDUP_SERIES})
+    );
+    assert_eq!(lab.sent("DELETE", &format!("/events/{STANDUP_SERIES}")).len(), 1);
+    assert_eq!(lab.calendar_writes(), 1);
 }
 
 #[test]

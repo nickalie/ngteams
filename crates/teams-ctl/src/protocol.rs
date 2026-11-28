@@ -1286,8 +1286,8 @@ pub enum ErrorCode {
     /// The calendar has no event of the id given.
     UnknownEvent,
     /// The app offers no such write for the event: a cancel of another organizer's or a channel's meeting that still
-    /// stands, an answer to an own, cancelled or unasked one, or a whole series for an event of none or for one
-    /// cancelled occurrence of another organizer's series.
+    /// stands (with a whole series, its master), an answer to an own, cancelled or unasked one, or a whole series
+    /// for an event of none.
     NotOffered,
     /// The write went out, but its outcome isn't known: it may have been saved ([`UNANSWERED_EVENT_WRITE`]).
     OutcomeUnknown,

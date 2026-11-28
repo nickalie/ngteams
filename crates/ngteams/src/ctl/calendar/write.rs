@@ -10,14 +10,13 @@
 //!   doesn't take (busy, a reminder 15 minutes before, not private, no category, the desktop's time zone). An
 //!   address is taken as the form takes a typed one ([`typed_attendee`]); one twice is invited once, as the form
 //!   does. Answered with the new event's row.
-//! - `calendar cancel`: the event read whole, then removed as its card's removal ([`card_removal`]) does, the whole
-//!   series by its master with `series`: cancelled with the note as Cancel meeting does, or deleted as Delete does
-//!   (an own event with no attendees, one cancelled already, or another organizer's meeting that its organizer
-//!   cancelled, as Remove from calendar does). With `series`, another organizer's cancelled meeting is deleted only
-//!   when its whole series is cancelled: the master of a series that still stands isn't deleted for one cancelled
-//!   occurrence. Another organizer's meeting that still stands is refused, as its card
-//!   offers only Decline there; `respond … decline` is named only where the card offers it. A channel's meeting that
-//!   still stands is refused too, as its card cancels it through its channel.
+//! - `calendar cancel`: the event read whole, then removed as its card's removal ([`card_removal`]) does: cancelled
+//!   with the note as Cancel meeting does, or deleted as Delete does (an own event with no attendees, one cancelled
+//!   already, or another organizer's meeting that its organizer cancelled, as Remove from calendar does). With
+//!   `series`, the series' master is read and removed as the master's card removes it, so the state of one
+//!   occurrence never removes a series that still stands. Another organizer's meeting that still stands is refused,
+//!   as its card offers only Decline there; `respond … decline` is named only where the card offers it. A channel's
+//!   meeting that still stands is refused too, as its card cancels it through its channel.
 //!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
@@ -84,7 +83,12 @@ pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Resul
                 .calendar_event(event.clone())
                 .await
                 .map_err(|error| unread(event, &error))?;
-            cancel(&full.event, core.me(), note.as_deref(), *series)?
+            let removed = if *series {
+                series_master(core, full.event).await?
+            } else {
+                full.event
+            };
+            cancel(&removed, core.me(), note.as_deref(), *series)?
         }
         Request::CreateEvent(new) => (EventWrite::Create(draft(new)?), EventAction::Created),
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a calendar write")),
@@ -133,12 +137,28 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
     Ok((write, action))
 }
 
-/// The cancellation of `event`, an event of the account `me` (its MRI), with `message`, as its card cancels it (see the
-/// module docs).
+/// The master of `event`'s series, read whole (a master is its own).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, `series` for an
-/// event of no series, or `series` for one cancelled occurrence of another organizer's series.
+/// [`ErrorCode::NotOffered`] for an event of no series, or a master that doesn't read.
+async fn series_master(core: &dyn Core, event: CalendarEvent) -> Result<CalendarEvent, CtlError> {
+    let master = scope(&event, true)?;
+    if master == event.id {
+        return Ok(event);
+    }
+    let full = core
+        .calendar_event(master.clone())
+        .await
+        .map_err(|error| unread(&master, &error))?;
+    Ok(full.event)
+}
+
+/// The cancellation of `event`, an event of the account `me` (its MRI), with `message`, as its card cancels it (see the
+/// module docs); with `series`, `event` is its series' master ([`series_master`]).
+///
+/// # Errors
+/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, or `series` for an
+/// event of no series.
 pub fn cancel(
     event: &CalendarEvent,
     me: &str,
@@ -149,11 +169,6 @@ pub fn cancel(
     let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
     let delete = match card_removal(event, me) {
         Some(CardRemoval::CancelMeeting) => false,
-        Some(CardRemoval::RemoveFromCalendar) if series && !matches!(event.kind, EventKind::RecurringMaster) => {
-            return refused(format!(
-                "{title} is one cancelled occurrence of a series that still stands: remove it without `--series`"
-            ));
-        }
         Some(CardRemoval::Delete | CardRemoval::RemoveFromCalendar) => true,
         Some(CardRemoval::CancelChannel) => {
             return refused(format!(
@@ -481,25 +496,31 @@ mod tests {
     }
 
     #[test]
-    fn a_series_of_another_organizer_is_deleted_only_when_its_master_is_cancelled() {
-        let mut occurrence = event("Occurrence", "Accepted");
-        occurrence.cancelled = true;
-        let error = cancel(&occurrence, ME, None, true).unwrap_err();
+    fn a_whole_series_is_removed_as_its_master_s_card_removes_it() {
+        let mut single = event("Single", "Accepted");
+        single.cancelled = true;
+        let error = cancel(&single, ME, None, true).unwrap_err();
         assert_eq!(
             (error.code, error.message.as_str()),
-            (
-                ErrorCode::NotOffered,
-                "Canceled: Made-up is one cancelled occurrence of a series that still stands: remove it without `--series`"
-            )
+            (ErrorCode::NotOffered, "Canceled: Made-up is no part of a series")
         );
-        let mut master = occurrence.clone();
+        let mut master = event("Occurrence", "Accepted");
         master.kind = EventKind::RecurringMaster;
         master.id = "AAMkMadeUpSeries".to_owned();
+        let error = cancel(&master, ME, None, true).unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotOffered);
+        master.cancelled = true;
         let (write, action) = cancel(&master, ME, None, true).unwrap();
         assert_eq!(
             (write, action),
             (EventWrite::Delete { id: master.id.clone() }, EventAction::Deleted)
         );
+        let mut own = event("Occurrence", "Organizer");
+        own.kind = EventKind::RecurringMaster;
+        own.id = "AAMkMadeUpSeries".to_owned();
+        let (write, action) = cancel(&own, ME, Some("note"), true).unwrap();
+        assert_eq!(action, EventAction::Cancelled);
+        assert!(matches!(write, EventWrite::Cancel { id, .. } if id == own.id));
     }
 
     #[test]

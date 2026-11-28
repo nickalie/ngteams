@@ -450,6 +450,7 @@ pub enum CalendarCommand {
     /// Cancel a meeting that you organize, as its card's Cancel meeting does: each attendee is told. An own event with
     /// no attendees or one cancelled already, and a meeting that its organizer cancelled, is deleted, as its card's
     /// Delete or Remove from calendar does. Another organizer's or a channel's meeting that still stands is refused.
+    /// With `--series`, the series' master decides: one cancelled occurrence never removes a series that still stands.
     Cancel {
         /// The event's id, as `calendar` lists it.
         event: String,

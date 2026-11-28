@@ -554,9 +554,9 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `--duration`. The answer gives the new event's row (`event`). `calendar cancel` cancels a meeting that the account
   organizes, with `--note` to its attendees; an own event with no attendees, or one cancelled already, is deleted,
   as its card's Delete does, and a meeting that another organizer cancelled is deleted, as "Remove from calendar"
-  does. With `--series`, that deletes the whole series only when its master is cancelled; one cancelled occurrence
-  of a series that still stands gives `not_offered`. Another organizer's meeting and a channel's meeting that still
-  stand give `not_offered`. An outcome
+  does. With `--series`, the series' master is read and removed by its own state: an occurrence of a series that
+  still stands does not delete the series, even when that occurrence is cancelled. Another organizer's meeting and
+  a channel's meeting that still stand give `not_offered`. An outcome
   that is not known gives `outcome_unknown`: the write may have been saved, so look at `calendar` or `calendar show`
   before you write it again. The app answers within 3 minutes.
 - **Calls** are asked as the call buttons ask them (the one-call rule, the call window and devices apply) and answer
