@@ -5,7 +5,9 @@
 //!
 //! The rows ([`ctl_marks_seed`]): an alert bot's card with reactions of several kinds and the account's own, an
 //! outgoing webhook's reply, each kind of system line, a message that a tenant policy blocked and a link's preview; as
-//! `--json` and as the table. `chats` shows each chat's preview in the table too. Every id, name and text is made up.
+//! `--json` and as the table. `chats` shows each chat's preview in the table too. `thread` gives a channel thread's
+//! rows the same marks, `search` rows of a chat keep the text and the marks of `messages`, and the `calendar` table shows each
+//! event's organizer and location. Every id, name and text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -22,7 +24,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use ctl_marks_seed::{FILE_TYPE_BLOCKED, HOOK_NAME, LINK, LINK_TITLE, Posted, post};
+use ctl_marks_seed::{FILE_TYPE_BLOCKED, HOOK_NAME, LINK, LINK_TITLE, Posted, WORKFLOW, post};
 use ctl_support::{pump_until_done, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
@@ -39,7 +41,11 @@ use teams_core::engine::{self, EngineHandle, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
-use teams_mock::{AB_CHAT, ABC_CHAT, CHANNEL, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, MIDDLE_TIER_BASE, TENANT};
+use teams_ctl::protocol::local_today;
+use teams_mock::{
+    AB_CHAT, ABC_CHAT, CHANNEL, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, MIDDLE_TIER_BASE, TENANT,
+};
+use teams_proto::chat::card::{CARD_TYPE, CONNECTOR};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -379,4 +385,171 @@ fn a_person_reads_the_marks_of_a_chat_as_a_table_and_the_previews_of_chats() {
         let shown = line(chats, id);
         assert!(shown.ends_with(&preview.replace('\n', " ↵ ")), "{shown}");
     }
+}
+
+/// The ids of the replies that [`reply_in_the_hook_s_thread`] adds.
+struct Replies {
+    alert: String,
+    linked: String,
+}
+
+/// A bot's card with reactions and a person's link, as replies in the thread of the hook's post.
+fn reply_in_the_hook_s_thread(mock: &ChatServiceMock, posted: &Posted) -> Replies {
+    let chain = format!("{CHANNEL};messageid={}", posted.hook);
+    let alert = mock
+        .add_message_with(&chain, WORKFLOW, CARD_TYPE, &thread_alert(), |message| {
+            message["properties"]["emotions"] = json!([{"key": "like", "users": [
+                {"mri": LAB_A, "time": 1_700_000_001_000_u64, "value": "1700000001000"}]}]);
+        })
+        .unwrap();
+    let linked = mock
+        .add_message_with(
+            &chain,
+            (LAB_B, "Lab B"),
+            "RichText/Html",
+            &format!("<p>see {LINK}</p>"),
+            |message| {
+                message["properties"]["links"] = json!(
+                json!([{"@type": "http://schema.skype.com/HyperLink", "url": LINK, "preview": {"title": LINK_TITLE}}])
+                    .to_string()
+            );
+            },
+        )
+        .unwrap();
+    Replies { alert, linked }
+}
+
+fn thread_alert() -> String {
+    use base64::Engine as _;
+    let activity = json!({"type": "message/card", "attachments": [{"contentType": CONNECTOR,
+        "content": {"@type": "MessageCard", "title": "Synthetic queue full"}}]});
+    let b64 = base64::engine::general_purpose::STANDARD.encode(activity.to_string());
+    format!("<URIObject type=\"SWIFT.1\">Card <Swift b64=\"{b64}\"></Swift></URIObject>")
+}
+
+#[test]
+fn a_person_reads_the_marks_of_a_channel_thread() {
+    let (_runtime, _dir, mock, lab, posted) = started_lab();
+    let replies = reply_in_the_hook_s_thread(&mock, &posted);
+    // the hook is found once the team is known: the Teams list's read, as in the app
+    lab.ctl(&["teams"]).table();
+
+    let answer = lab.ctl(&["--json", "thread", CHANNEL, &posted.hook]).json();
+    let hook = row(&answer, &posted.hook);
+    assert_eq!(
+        (&hook["bot"], &hook["app"], &hook["sender_name"]),
+        (&json!(true), &json!(true), &json!(HOOK_NAME)),
+        "{hook}"
+    );
+    let alert = row(&answer, &replies.alert);
+    assert_eq!((&alert["bot"], alert.get("app")), (&json!(true), None), "{alert}");
+    assert_eq!(alert["sender_name"], WORKFLOW.1, "{alert}");
+    assert_eq!(
+        alert["reactions"],
+        json!([{"reaction": "like", "count": 1, "mine": true}]),
+        "{alert}"
+    );
+    let linked = row(&answer, &replies.linked);
+    assert_eq!(
+        (&linked["links"][0]["url"], &linked["links"][0]["title"]),
+        (&json!(LINK), &json!(LINK_TITLE)),
+        "{linked}"
+    );
+    for field in ["bot", "app", "system", "reactions", "policy"] {
+        assert!(linked.get(field).is_none(), "a person is not marked: {field}: {linked}");
+    }
+
+    let run = lab.ctl(&["thread", CHANNEL, &posted.hook]);
+    let table = run.table();
+    assert!(
+        line(table, &posted.hook).contains(&format!(" {HOOK_NAME} (app) ")),
+        "{table}"
+    );
+    let alert = line(table, &replies.alert);
+    assert!(
+        alert.contains(" Workflows (bot) ") && alert.ends_with(" {likex1*}"),
+        "{alert}"
+    );
+    let linked = line(table, &replies.linked);
+    assert!(linked.ends_with(&format!(" <{LINK_TITLE} {LINK}>")), "{linked}");
+    assert!(!linked.contains("(bot)") && !linked.contains("(app)"), "{linked}");
+}
+
+#[test]
+fn a_person_s_row_in_a_chat_has_no_mark() {
+    let (_runtime, _dir, _mock, lab, posted) = started_lab();
+    let run = lab.ctl(&["messages", AB_CHAT]);
+    let linked = line(run.table(), &posted.linked);
+    for mark in ["(bot)", "(app)", "(system)", "(policy", "{"] {
+        assert!(!linked.contains(mark), "{mark}: {linked}");
+    }
+}
+
+/// The `search` row of message `id`, which must be among the hits of `query`.
+fn hit(lab: &Lab, query: &str, id: &str) -> Value {
+    let found = lab.ctl(&["--json", "search", query]).json();
+    row(&found, id).clone()
+}
+
+#[test]
+fn a_person_finds_marked_messages_and_their_rows_keep_their_text() {
+    let (_runtime, _dir, _mock, lab, posted) = started_lab();
+    let chat = lab.ctl(&["--json", "messages", AB_CHAT]).json();
+
+    for (query, id) in [
+        ("Disk full", &posted.alert),
+        ("blocked words", &posted.blocked),
+        ("synthetic-page", &posted.linked),
+    ] {
+        let found = hit(&lab, query, id);
+        let shown = row(&chat, id);
+        for field in ["text", "bot", "app", "reactions", "policy", "links"] {
+            assert_eq!(
+                found.get(field),
+                shown.get(field),
+                "{query}: {field}: {found} / {shown}"
+            );
+        }
+    }
+    let run = lab.ctl(&["search", "Disk full"]);
+    let alert = line(run.table(), &posted.alert);
+    assert!(
+        alert.contains(" Workflows (bot) ") && alert.ends_with(" {likex2* heartx1}"),
+        "{alert}"
+    );
+}
+
+#[test]
+fn a_person_reads_the_organizer_and_the_location_of_the_week_s_events() {
+    let (_runtime, _dir, _mock, lab, _posted) = started_lab();
+    let today = local_today();
+    let last = (0..6).fold(today, |day, _| day.succ_opt().unwrap());
+    let (from, to) = (
+        today.format("%Y-%m-%d").to_string(),
+        last.format("%Y-%m-%d").to_string(),
+    );
+
+    let run = lab.ctl(&["calendar", "--from", &from, "--to", &to]);
+    let table = run.table();
+    let header = table.lines().next().unwrap();
+    assert!(
+        header.contains(" ORGANIZER ") && header.ends_with(" LOCATION"),
+        "{table}"
+    );
+    let all_hands = table
+        .lines()
+        .find(|line| line.contains(" Product all hands "))
+        .unwrap_or_else(|| panic!("no all hands:\n{table}"));
+    assert!(
+        all_hands.contains(" Riley Placeholder ") && all_hands.ends_with(" Microsoft Teams Meeting"),
+        "{all_hands}"
+    );
+    let release = table
+        .lines()
+        .find(|line| line.contains(" Release day"))
+        .unwrap_or_else(|| panic!("no release day:\n{table}"));
+    assert!(
+        release.trim_end().ends_with(" Release day"),
+        "an empty location is blank: {release}"
+    );
 }
