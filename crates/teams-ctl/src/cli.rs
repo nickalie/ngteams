@@ -65,7 +65,7 @@ pub use people::PeopleCommand;
 #[derive(Debug, Parser)]
 #[command(
     name = "ngteamsctl",
-    version,
+    version = teams_platform::VERSION,
     about = "Drive the running ngteams: read chats and messages, open views, and follow what happens."
 )]
 pub struct Cli {

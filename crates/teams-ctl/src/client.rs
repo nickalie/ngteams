@@ -111,7 +111,7 @@ impl Client {
             None,
             Request::Hello {
                 protocol: PROTOCOL_VERSION,
-                client: env!("CARGO_PKG_VERSION").to_owned(),
+                client: teams_platform::VERSION.to_owned(),
             },
         )?;
         let Response::Hello(hello) = hello else {

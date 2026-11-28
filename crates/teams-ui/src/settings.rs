@@ -449,7 +449,7 @@ impl SettingsModel {
     /// Where the "copy diagnostics" text comes from, and the level it names when no log is installed.
     fn diagnostics_source(&self) -> (DiagnosticsSource, LogLevel) {
         let source = self.diagnostics.clone().unwrap_or_else(|| DiagnosticsSource {
-            app: format!("teams {}", env!("CARGO_PKG_VERSION")),
+            app: format!("teams {}", teams_platform::VERSION),
             log_file: None,
             log_problem: None,
         });

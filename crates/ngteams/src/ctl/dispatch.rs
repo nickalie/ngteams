@@ -36,7 +36,7 @@ use super::{calendar, calls, download, events, links, people, reads, ui, writes}
 use crate::app::Running;
 
 /// The app's version, as `hello` and `status` tell it.
-pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_VERSION: &str = teams_platform::VERSION;
 
 /// `line` answered (see the module docs).
 pub async fn answer(running: &WeakEntity<Running>, line: RequestLine, cx: &mut AsyncApp) -> Answer {

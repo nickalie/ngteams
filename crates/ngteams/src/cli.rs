@@ -35,6 +35,7 @@ pub fn shell_arguments(args: impl Iterator<Item = std::ffi::OsString>) -> impl I
 #[derive(Debug, Parser)]
 #[command(
     name = "ngteams",
+    version = teams_platform::VERSION,
     about = "Microsoft Teams for your accounts. Prints no token.",
     args_conflicts_with_subcommands = true
 )]

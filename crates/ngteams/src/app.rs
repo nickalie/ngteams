@@ -129,9 +129,9 @@ pub fn install_log(dir: PathBuf, setting: LogLevel) -> DiagnosticsSource {
             (None, Some(error.to_string()))
         }
     };
-    log::info!("teams {} starting", env!("CARGO_PKG_VERSION"));
+    log::info!("teams {} starting", teams_platform::VERSION);
     DiagnosticsSource {
-        app: format!("teams {}", env!("CARGO_PKG_VERSION")),
+        app: format!("teams {}", teams_platform::VERSION),
         log_file,
         log_problem,
     }

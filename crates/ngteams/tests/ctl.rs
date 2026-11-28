@@ -79,7 +79,7 @@ fn hello_tells_the_app_s_version_and_another_protocol_is_refused() {
     let path = socket.clone();
     let hello = pumped(&cx, move || connect(&path).map(|client| client.hello().clone())).unwrap();
     assert_eq!(hello.protocol, PROTOCOL_VERSION);
-    assert_eq!(hello.app, env!("CARGO_PKG_VERSION"));
+    assert_eq!(hello.app, teams_platform::VERSION);
 
     let answers = raw(
         &cx,
@@ -112,7 +112,7 @@ fn status_tells_the_accounts_the_window_and_no_call() {
     }
 
     let status = status(&cx, &socket);
-    assert_eq!(status.app, env!("CARGO_PKG_VERSION"));
+    assert_eq!(status.app, teams_platform::VERSION);
     assert_eq!(status.window, WindowState::Shown);
     assert_eq!(status.call, None, "no call is up or rings");
     let [account] = status.accounts.as_slice() else {

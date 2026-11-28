@@ -281,6 +281,13 @@ fn the_build_marker_flag_names_the_marker_packaging_reads() {
     assert!(Cli::try_parse_from(["ngteams", "--build-marker", "--build-identity"]).is_err());
 }
 
+#[test]
+fn version_prints_the_release_version() {
+    let shown = Cli::try_parse_from(["ngteams", "--version"]).unwrap_err();
+    assert_eq!(shown.kind(), clap::error::ErrorKind::DisplayVersion);
+    assert_eq!(shown.to_string().trim(), format!("ngteams {}", teams_platform::VERSION));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn a_macos_lab_window_needs_the_console_runner() {
