@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use rusqlite::types::Value;
 use rusqlite::vtab::array::Array;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
 use crate::messages::{MESSAGE_COLUMNS, message_from_row};
 use crate::{Message, Store, StoreError, sql_limit};
@@ -251,7 +251,17 @@ impl Store {
     ///
     /// [`StoreError::Sqlite`] when the read fails.
     pub fn search_in(&self, input: &str, conversations: &[String], limit: usize) -> Result<Vec<SearchHit>, StoreError> {
-        self.find(input, Some(within_array(conversations)), None, limit)
+        self.find(input, Some(&within_array(conversations)), None, limit)
+    }
+
+    /// As [`Store::search`], of the messages that arrived before `before` (ms) only: the newer ones are left out
+    /// before the hits are counted.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the read fails.
+    pub fn search_before(&self, input: &str, before: i64, limit: usize) -> Result<Vec<SearchHit>, StoreError> {
+        self.find(input, None, Some(before), limit)
     }
 
     /// As [`Store::search_in`], of the messages that arrived before `before` (ms) only: the newer ones are left out
@@ -267,24 +277,30 @@ impl Store {
         before: i64,
         limit: usize,
     ) -> Result<Vec<SearchHit>, StoreError> {
-        self.find(input, Some(within_array(conversations)), Some(before), limit)
+        self.find(input, Some(&within_array(conversations)), Some(before), limit)
     }
 
     fn find(
         &self,
         input: &str,
-        within: Option<Array>,
+        within: Option<&Array>,
         before: Option<i64>,
         limit: usize,
     ) -> Result<Vec<SearchHit>, StoreError> {
         let Some(expression) = match_expression(input) else {
             return Ok(Vec::new());
         };
-        let only = match (&within, before) {
-            (Some(_), Some(_)) => "AND entry.conversation_id IN rarray(?3) AND message.arrival_time < ?4",
-            (Some(_), None) => "AND entry.conversation_id IN rarray(?3)",
-            (None, _) => "",
-        };
+        let limit = sql_limit(limit);
+        let mut values: Vec<(&str, &dyn ToSql)> = vec![(":expression", &expression), (":limit", &limit)];
+        let mut only = String::new();
+        if let Some(within) = within {
+            values.push((":within", within));
+            only.push_str(" AND entry.conversation_id IN rarray(:within)");
+        }
+        if let Some(before) = &before {
+            values.push((":before", before));
+            only.push_str(" AND message.arrival_time < :before");
+        }
         // a call's media message (`RichText/Media_Call…`: a recording's or a transcript's record, ids in it) is never a
         // hit, even one an earlier build indexed: its content isn't text (`teams_proto::chat::is_call_media`)
         let sql = format!(
@@ -295,9 +311,9 @@ impl Store {
              JOIN search_entries AS entry ON entry.id = message_search.rowid
              JOIN messages AS message
                ON message.conversation_id = entry.conversation_id AND message.id = entry.message_id
-             WHERE message_search MATCH ?1 {only}
+             WHERE message_search MATCH :expression {only}
                AND substr(message.message_type, 1, 19) <> 'RichText/Media_Call'
-             ORDER BY message.arrival_time DESC, message.id DESC LIMIT ?2"
+             ORDER BY message.arrival_time DESC, message.id DESC LIMIT :limit"
         );
         let hit = |row: &rusqlite::Row<'_>| {
             Ok(SearchHit {
@@ -310,14 +326,9 @@ impl Store {
             })
         };
         let mut statement = self.conn.prepare_cached(&sql)?;
-        let hits = match (within, before) {
-            (Some(within), Some(before)) => {
-                statement.query_map(params![expression, sql_limit(limit), within, before], hit)?
-            }
-            (Some(within), None) => statement.query_map(params![expression, sql_limit(limit), within], hit)?,
-            (None, _) => statement.query_map(params![expression, sql_limit(limit)], hit)?,
-        }
-        .collect::<Result<Vec<_>, _>>()?;
+        let hits = statement
+            .query_map(values.as_slice(), hit)?
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(hits)
     }
 }

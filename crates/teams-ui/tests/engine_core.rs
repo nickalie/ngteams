@@ -87,6 +87,11 @@ struct Lab {
 
 impl Lab {
     fn start() -> Self {
+        Self::start_on(|_| {})
+    }
+
+    /// As [`Lab::start`], over a store that `seed` filled first.
+    fn start_on(seed: impl FnOnce(&mut Store)) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -100,9 +105,11 @@ impl Lab {
         let origin = mock.origin();
         let http = || HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin).unwrap();
         let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("lab.sqlite")).unwrap();
+        seed(&mut store);
         let handle = engine::start(Parts {
             calls: None,
-            store: Store::open(&dir.path().join("lab.sqlite")).unwrap(),
+            store,
             client: Arc::new(Client::new(http())),
             outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(LAB_A), "Lab account")),
             push: None,
@@ -184,6 +191,61 @@ fn the_app_s_core_answers_the_views_from_the_engine_s_store() {
     assert!(answer(core.glossary(AB_CHAT.into(), "de".into())).unwrap().is_empty());
     answer(core.keep_glossary(Vec::new())).unwrap();
     answer(core.conversation(AB_CHAT.into())).unwrap();
+    lab.handle.shutdown();
+}
+
+/// A made-up chat the mock doesn't know, so no sync touches its messages.
+const SEARCHED: &str = "19:synthetic-search@thread.v2";
+
+fn searched_message(id: &str, arrival_time: i64) -> teams_store::Message {
+    teams_store::Message {
+        conversation_id: SEARCHED.to_owned(),
+        id: id.to_owned(),
+        version: 1,
+        client_message_id: None,
+        sender: Some(LAB_B.to_owned()),
+        sender_name: Some("Lab account".to_owned()),
+        message_type: "Text".to_owned(),
+        content: "a zeppelin".to_owned(),
+        properties: None,
+        arrival_time,
+        compose_time: Some(arrival_time),
+        edit_time: None,
+        delete_time: None,
+    }
+}
+
+#[test]
+fn the_app_s_core_searches_before_a_time_in_the_engine_s_store() {
+    let lab = Lab::start_on(|store| {
+        store
+            .upsert_conversation(&teams_store::Conversation {
+                id: SEARCHED.to_owned(),
+                kind: teams_store::ConversationKind::Group,
+                topic: None,
+                version: 1,
+                last_activity: None,
+            })
+            .unwrap();
+        for (id, at) in [("1", 1_000), ("2", 2_000)] {
+            store
+                .upsert_message_indexed(&searched_message(id, at), None, |message| message.content.clone())
+                .unwrap();
+        }
+    });
+    let core: Arc<dyn Core> = Arc::new(lab.handle.requests());
+    let ids =
+        |hits: Vec<teams_store::SearchHit>| -> Vec<String> { hits.into_iter().map(|hit| hit.message_id).collect() };
+    let within = || vec![SEARCHED.to_owned()];
+    assert_eq!(
+        ids(answer(core.search("zeppelin".into(), within(), 10)).unwrap()),
+        ["2", "1"]
+    );
+    assert_eq!(
+        ids(answer(core.search_before("zeppelin".into(), within(), 2_000, 10)).unwrap()),
+        ["1"],
+        "the store leaves out the newer hit"
+    );
     lab.handle.shutdown();
 }
 

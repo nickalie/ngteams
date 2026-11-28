@@ -474,7 +474,8 @@ impl<C: Credentials + 'static> Inbox<C> {
                 match (within, before) {
                     (Some(within), Some(before)) => store.search_in_before(&query, &within, before, limit),
                     (Some(within), None) => store.search_in(&query, &within, limit),
-                    (None, _) => store.search(&query, limit),
+                    (None, Some(before)) => store.search_before(&query, before, limit),
+                    (None, None) => store.search(&query, limit),
                 },
             ),
         }

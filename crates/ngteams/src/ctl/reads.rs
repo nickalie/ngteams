@@ -457,7 +457,8 @@ async fn read_back(
         if page.next.is_some() {
             continue;
         }
-        let Some(older) = older.as_deref_mut() else {
+        // a page of no rows (`--limit 0`) shows nothing that an older page could add to
+        let Some(older) = older.as_deref_mut().filter(|_| limit > 0) else {
             return Ok(walk.rows.done(Stop::Store));
         };
         if !older.load().await {
@@ -1197,5 +1198,22 @@ mod tests {
         assert_eq!(read(5, 5).await, Stop::Kept, "the next message is older than since");
         assert_eq!(read(5, 0).await, Stop::Limit, "an older row remains");
         assert_eq!(read(10, 0).await, Stop::Store, "nothing older");
+    }
+
+    #[gpui::test]
+    async fn a_read_of_no_rows_loads_nothing_from_the_service(cx: &mut TestAppContext) {
+        let core = Paged {
+            stored: Mutex::new(messages(10..20)),
+            service: Mutex::new(vec![messages(0..10)]),
+        };
+        let cx = cx.to_async();
+        let mut older = Older::new(&core, CHAT, &cx);
+        let span = Span { cursor: None, limit: 0 };
+        let read = read_back(&core, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+            .await
+            .unwrap();
+        assert!(read.rows.is_empty());
+        assert_eq!(read.stop, Stop::Store);
+        assert_eq!(core.service.lock().unwrap().len(), 1, "no page loaded");
     }
 }

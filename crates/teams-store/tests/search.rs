@@ -381,6 +381,11 @@ fn a_search_before_a_time_counts_only_the_older_hits_however_many_newer_match() 
         ids(store.search_in_before("zeppelin", &[GROUP.to_owned()], 3_005, 5)?),
         ["2001"]
     );
+    assert_eq!(
+        ids(store.search_before("zeppelin", 3_000, 5)?),
+        ["2001", "1001"],
+        "before with no chats"
+    );
     Ok(())
 }
 
