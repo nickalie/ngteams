@@ -287,6 +287,10 @@ pub fn sync_report(report: &CatchUpReport) -> SyncReport {
 
 /// The rows of `actions`, each given to the engine before any reply is awaited: an answer that times out mid-way
 /// leaves none of them unqueued.
+///
+/// # Errors
+/// The first failed reply's ([`engine_error`]). The later actions are queued all the same and still go out; the
+/// error names none of their rows.
 pub(super) async fn write_all(core: &dyn Core, actions: Vec<Action>) -> Result<Vec<OutboxEntry>, CtlError> {
     let replies: Vec<_> = actions.into_iter().map(|action| core.write(action)).collect();
     let mut rows = Vec::with_capacity(replies.len());
@@ -599,4 +603,104 @@ pub fn row_of(entry: &OutboxEntry) -> OutboxRow {
         row.chat.clone_from(&row.message);
     }
     row
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::task::{Context, Waker};
+
+    use teams_core::sync::Synced;
+    use teams_core::{
+        Answer, Availability, CalendarEvent, CallAction, CallId, ChatListing, EngineError, FileStream, Person,
+        PictureBytes, Reply, Strip, Transient, TransientSent,
+    };
+    use teams_store::{Member, Message, MessagePage, PageCursor, Reaction, ReadHorizon, SearchHit, Team};
+
+    use super::*;
+
+    const CHAT: &str = "19:made-up@thread.v2";
+    const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
+
+    /// An engine that keeps each write and holds its reply back.
+    #[derive(Default)]
+    struct Held {
+        written: Mutex<Vec<Action>>,
+        answers: Mutex<Vec<Answer<OutboxEntry>>>,
+    }
+
+    macro_rules! stopped {
+        ($($name:ident($($arg:ty),*) -> $out:ty;)*) => {
+            $(fn $name(&self, $(_: $arg),*) -> Reply<$out> {
+                Reply::ready(Err(EngineError::Stopped))
+            })*
+        };
+    }
+
+    impl Core for Held {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        fn write(&self, action: Action) -> Reply<OutboxEntry> {
+            self.written.lock().unwrap().push(action);
+            let (answer, reply) = Reply::later();
+            self.answers.lock().unwrap().push(answer);
+            reply
+        }
+
+        stopped! {
+            resend(i64) -> OutboxEntry;
+            transient(Transient) -> TransientSent;
+            own_availability(teams_core::OwnStatus) -> TransientSent;
+            sync() -> CatchUpReport;
+            load_older(String) -> Option<Synced>;
+            conversations(usize) -> Vec<Conversation>;
+            messages(String, Option<PageCursor>, usize) -> MessagePage;
+            message(String, String) -> Option<Message>;
+            reactions(String, String) -> Vec<Reaction>;
+            members(String) -> Vec<Member>;
+            unread_count(String) -> u64;
+            person(String) -> Person;
+            presence(String) -> Availability;
+            reaction_animation(String) -> Option<Strip>;
+            message_picture(String) -> Option<PictureBytes>;
+            file_thumbnail(String) -> Option<PictureBytes>;
+            file_stream(String, u64, u64) -> FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<OutboxEntry>;
+            outbox_unsettled(String) -> Vec<OutboxEntry>;
+            left_by_earlier_runs() -> Vec<OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<SearchHit>;
+            teams() -> Option<Vec<Team>>;
+            chat_listing() -> ChatListing;
+            sync_conversation(String) -> Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(CallAction) -> CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
+    #[test]
+    fn every_action_is_queued_before_a_reply_is_awaited() {
+        let core = Held::default();
+        let actions = vec![
+            Action::Read {
+                conversation: CHAT.to_owned(),
+                message_id: "1".to_owned(),
+            },
+            Action::EndUnreadMark {
+                conversation: CHAT.to_owned(),
+            },
+        ];
+        let mut rows = pin!(write_all(&core, actions.clone()));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(rows.as_mut().poll(&mut context).is_pending());
+        assert_eq!(*core.written.lock().unwrap(), actions);
+    }
 }
