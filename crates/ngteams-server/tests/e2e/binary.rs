@@ -447,8 +447,12 @@ async fn restart_flow(backend: Backend, tls: bool) {
     check_persisted_session(&node, &upn, &session, &old, skype.skype_id).await;
     if backend == Backend::Postgres {
         database_outage(&deployment, &node).await;
+        // without the database, the stop waits in series: the bot senders' read (10 s checkout), the hook senders
+        // (timeout_ms + 2 s) and the store clears
+        node.stop_within(Duration::from_secs(25)).await;
+    } else {
+        node.stop().await;
     }
-    node.stop().await;
 }
 
 async fn restart_node(node: &mut Node) {

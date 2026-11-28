@@ -246,6 +246,11 @@ impl Node {
     }
 
     pub async fn stop(&mut self) {
+        self.stop_within(Duration::from_secs(10)).await;
+    }
+
+    /// Stops the process with `SIGTERM` and fails if it does not exit within `limit`.
+    pub async fn stop_within(&mut self, limit: Duration) {
         let Some(mut process) = self.process.take() else { return };
         assert!(
             Command::new("kill")
@@ -254,8 +259,7 @@ impl Node {
                 .unwrap()
                 .success()
         );
-        // in a database outage, a sender finishes its read first: that takes up to the 10 s checkout timeout
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+        let deadline = tokio::time::Instant::now() + limit;
         while tokio::time::Instant::now() < deadline {
             if let Some(status) = process.try_wait().unwrap() {
                 assert!(status.success(), "SIGTERM failed");
