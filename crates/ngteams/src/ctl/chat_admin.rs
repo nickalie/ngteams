@@ -27,7 +27,7 @@ use teams_ui::Core;
 
 use super::address::{self, Addressed, engine_error};
 use super::people;
-use super::writes::answer_rows;
+use super::writes::{answer_rows, write_all};
 
 /// Whether `request` is a chat admin write (see the module docs).
 #[must_use]
@@ -81,11 +81,7 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>,
         Request::ActivityAllRead { .. } => vec![Action::ActivityAllRead],
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a chat admin write")),
     };
-    let mut rows = Vec::with_capacity(actions.len());
-    for action in actions {
-        rows.push(core.write(action).await.map_err(|error| engine_error(&error))?);
-    }
-    Ok(rows)
+    write_all(core, actions).await
 }
 
 /// The group chat `wanted` names (see the module docs).

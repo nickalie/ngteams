@@ -285,6 +285,17 @@ pub fn sync_report(report: &CatchUpReport) -> SyncReport {
     }
 }
 
+/// The rows of `actions`, each given to the engine before any reply is awaited: an answer that times out mid-way
+/// leaves none of them unqueued.
+pub(super) async fn write_all(core: &dyn Core, actions: Vec<Action>) -> Result<Vec<OutboxEntry>, CtlError> {
+    let replies: Vec<_> = actions.into_iter().map(|action| core.write(action)).collect();
+    let mut rows = Vec::with_capacity(replies.len());
+    for reply in replies {
+        rows.push(reply.await.map_err(|error| engine_error(&error))?);
+    }
+    Ok(rows)
+}
+
 /// The rows `request` made; none for a `read` with nothing to mark.
 async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>, CtlError> {
     let action = match request {
@@ -321,13 +332,7 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>,
             message_id: message.clone(),
             key: reaction_key(reaction)?,
         },
-        Request::MarkRead { chat, .. } => {
-            let mut rows = Vec::new();
-            for action in read_upto(core, chat).await? {
-                rows.push(core.write(action).await.map_err(|error| engine_error(&error))?);
-            }
-            return Ok(rows);
-        }
+        Request::MarkRead { chat, .. } => return write_all(core, read_upto(core, chat).await?).await,
         Request::NewChat { people, topic, .. } => {
             let others = others(core, people).await?;
             let named = topic.as_deref().is_some_and(|topic| !topic.trim().is_empty());

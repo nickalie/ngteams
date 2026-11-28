@@ -461,6 +461,25 @@ fn mark_unread_marks_a_read_chat_unread_and_a_chat_unread_already_is_done() {
     );
     assert_eq!(lab.chat(&chat).unread, 0, "read, the mark ended");
     assert_eq!(lab.not_reads()[before..].len(), 2, "the receipt and the mark's end");
+
+    // a refused receipt under the mark: the answer is the receipt's row, not the mark's end
+    lab.sent(unread(true), "unread_mark");
+    lab.mock.post_as(LAB_B, &chat, "<p>newest from b</p>").unwrap();
+    lab.requests.sync_conversation(chat.clone()).blocking_wait().unwrap();
+    lab.runtime.block_on(
+        lab.mock.mount(
+            wiremock::Mock::given(wiremock::matchers::method("PUT"))
+                .and(wiremock::matchers::query_param("name", "consumptionhorizon"))
+                .respond_with(wiremock::ResponseTemplate::new(403))
+                .up_to_n_times(1)
+                .with_priority(1),
+        ),
+    );
+    let refused = lab.ask(Request::MarkRead { chat, wait: true });
+    assert!(
+        matches!(&refused, Ok(Response::Outbox(row)) if row.write == "read_receipt" && row.state != OutboxState::Sent),
+        "{refused:?}"
+    );
 }
 
 #[test]
