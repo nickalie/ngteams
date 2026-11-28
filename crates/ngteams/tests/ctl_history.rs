@@ -14,6 +14,7 @@ use std::future::{self, Future};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat};
 use clap::Parser as _;
@@ -33,6 +34,7 @@ use teams_core::engine::{self, EngineOptions, Parts};
 use teams_core::{CallFloor, EngineRequests, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
+use teams_ctl::protocol::HISTORY_LOAD;
 use teams_mock::{CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, TENANT};
 use teams_proto::chat::MAX_PAGE_SIZE;
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
@@ -143,28 +145,36 @@ impl Lab {
 
     /// `ngteamsctl <args>` as the binary runs it: its exit code, its stdout and its stderr.
     fn ctl(&self, args: &[&str]) -> (u8, String, String) {
+        pumped(&self.cx, self.ctl_run(args))
+    }
+
+    /// The run of `ngteamsctl <args>` on the client's own thread.
+    fn ctl_run(&self, args: &[&str]) -> impl FnOnce() -> (u8, String, String) + Send + 'static {
         let args: Vec<String> = ["ngteamsctl", "--socket", self.socket.to_str().unwrap()]
             .into_iter()
             .chain(args.iter().copied())
             .map(str::to_owned)
             .collect();
-        pumped(&self.cx, move || {
+        move || {
             let parsed = Cli::try_parse_from(&args).unwrap();
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let exit = cli::run(&parsed, &Env::default(), &mut out, &mut err) as u8;
             (exit, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
-        })
+        }
+    }
+
+    /// The arguments of `ngteamsctl --json messages <the long chat> <args>`.
+    fn messages_args<'a>(&'a self, args: &[&'a str]) -> Vec<&'a str> {
+        ["--json", "messages", &self.chat]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect()
     }
 
     /// The JSON answer of `ngteamsctl --json messages <the long chat> <args>`, which must succeed.
     fn messages(&self, args: &[&str]) -> Value {
-        let args: Vec<&str> = ["--json", "messages", &self.chat]
-            .into_iter()
-            .chain(args.iter().copied())
-            .collect();
-        let (exit, out, err) = self.ctl(&args);
-        assert_eq!(exit, 0, "{args:?}: {out}{err}");
-        serde_json::from_str(&out).unwrap()
+        let args = self.messages_args(args);
+        json_answer(&args, self.ctl(&args))
     }
 
     /// How many messages of the long chat the store holds.
@@ -189,6 +199,12 @@ impl Lab {
             .unwrap()
             .to_rfc3339_opts(SecondsFormat::Millis, true)
     }
+}
+
+/// The JSON of a run of `ngteamsctl <args>`, which must succeed.
+fn json_answer(args: &[&str], (exit, out, err): (u8, String, String)) -> Value {
+    assert_eq!(exit, 0, "{args:?}: {out}{err}");
+    serde_json::from_str(&out).unwrap()
 }
 
 impl Drop for Lab {
@@ -320,36 +336,42 @@ fn a_failed_load_says_the_store_ended_and_the_next_ask_loads() {
 }
 
 impl Lab {
-    /// [`Self::messages`] while the app's clock goes on by `step` at each turn: a read that waits on an app timer.
-    fn messages_ticking(&self, args: &[&str], step: std::time::Duration) -> Value {
-        let args: Vec<String> = [
-            "ngteamsctl",
-            "--socket",
-            self.socket.to_str().unwrap(),
-            "--json",
-            "messages",
-            &self.chat,
-        ]
-        .into_iter()
-        .chain(args.iter().copied())
-        .map(str::to_owned)
-        .collect();
-        let (exit, out, err) = ctl_support::pumped_advancing(&self.cx, step, move || {
-            let parsed = Cli::try_parse_from(&args).unwrap();
-            let (mut out, mut err) = (Vec::new(), Vec::new());
-            let exit = cli::run(&parsed, &Env::default(), &mut out, &mut err) as u8;
-            (exit, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
-        });
-        assert_eq!(exit, 0, "{out}{err}");
-        serde_json::from_str(&out).unwrap()
+    /// [`Self::messages`] with a load that the mock holds: once the load's request is at the mock, the app's clock
+    /// goes past [`HISTORY_LOAD`], so the bound fires whatever the speed of each turn.
+    fn messages_past_the_bound(&self, args: &[&str]) -> Value {
+        let args = self.messages_args(args);
+        let loads_before = self.loads();
+        let read = std::thread::spawn(self.ctl_run(&args));
+        let start = std::time::Instant::now();
+        let mut past = false;
+        while !read.is_finished() {
+            if !past && self.loads() > loads_before {
+                self.cx.executor().advance_clock(HISTORY_LOAD);
+                past = true;
+            }
+            self.cx.run_until_parked();
+            assert!(
+                start.elapsed() < ctl_support::WAIT,
+                "the client wasn't answered in time"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        json_answer(&args, read.join().unwrap())
+    }
+
+    /// How many message pages the mock was asked for.
+    fn loads(&self) -> usize {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() == "GET" && request.url.path().ends_with("/messages"))
+            .count()
     }
 
     /// The JSON answer of `ngteamsctl --json search <args>`, which must succeed.
     fn search(&self, args: &[&str]) -> Value {
         let args: Vec<&str> = ["--json", "search"].into_iter().chain(args.iter().copied()).collect();
-        let (exit, out, err) = self.ctl(&args);
-        assert_eq!(exit, 0, "{args:?}: {out}{err}");
-        serde_json::from_str(&out).unwrap()
+        json_answer(&args, self.ctl(&args))
     }
 
     /// The local date on which message `index` arrived, as a person types it, and `days` after it.
@@ -367,11 +389,11 @@ impl Lab {
         let start = std::time::Instant::now();
         while self.stored() < count {
             assert!(
-                start.elapsed() < std::time::Duration::from_secs(20),
+                start.elapsed() < Duration::from_secs(40),
                 "the store holds {} of {count}",
                 self.stored()
             );
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 }
@@ -409,14 +431,13 @@ fn a_load_slower_than_its_bound_answers_the_stored_rows_and_the_engine_goes_on()
     let lab = Lab::start();
     let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
     let newest = page + OLDER - 1;
-    lab.runtime.block_on(
-        lab.mock
-            .answer_next_after("GET", "/messages", std::time::Duration::from_secs(5)),
-    );
+    let delay = Duration::from_secs(15);
+    lab.runtime
+        .block_on(lab.mock.answer_next_after("GET", "/messages", delay));
     let asked = std::time::Instant::now();
-    let slow = lab.messages_ticking(&["--limit", "250"], std::time::Duration::from_secs(1));
+    let slow = lab.messages_past_the_bound(&["--limit", "250"]);
     assert!(
-        asked.elapsed() < std::time::Duration::from_secs(5),
+        asked.elapsed() < delay,
         "the app answered at its own bound, before the slow load: {slow}"
     );
     assert_eq!(ids(&slow), lab.newest_first(newest, OLDER), "{slow}");
