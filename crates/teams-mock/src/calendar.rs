@@ -165,8 +165,8 @@ pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<Resp
 }
 
 /// What the scheduling form's writes changed, so that a later read gives it as the service does: the events created
-/// (by id, as a read of one gives them), each answer and cancellation by the event it went to (an occurrence, or a
-/// series' master for all its occurrences), and the events deleted.
+/// (by id, as a read of one gives them), each answer by the event it went to (an occurrence, or a series' master for
+/// all its occurrences), and the events deleted or cancelled (the organizer's calendar holds neither).
 #[derive(Default)]
 pub(crate) struct Kept {
     created: BTreeMap<String, Value>,
@@ -180,6 +180,7 @@ impl Kept {
     fn applied(&self, mut event: Value) -> Option<Value> {
         let id = event["objectId"].as_str().unwrap_or_default().to_owned();
         let master = event["seriesMasterId"].as_str().map(str::to_owned);
+        // no capture shows which answer wins after a series answer: the mock lets an occurrence's own answer win
         let keys: Vec<&String> = master.iter().chain(std::iter::once(&id)).collect();
         if keys.iter().any(|key| self.deleted.contains(*key)) {
             return None;
@@ -252,7 +253,8 @@ fn answer_left(response_type: &str) -> Option<&'static str> {
 /// The scheduling form's requests (`docs/protocol/calendar.md`, "Writing an event"), answered as the service did: an
 /// event's creation (its body's event back with a made-up id as a read of it gives it, and kept: the account its
 /// organizer, a Teams meeting's join link and chat from its online meeting), a change, a cancellation, an answer to an
-/// invitation and a delete (`204`, each but the change kept for later reads), one event read whole (from the made-up
+/// invitation and a delete (`204`, each but the change kept for later reads; the organizer's cancellation takes the
+/// event, or a master's whole series, off its calendar as a delete does), one event read whole (from the made-up
 /// weeks around now, its attendees with their answers; a made-up series' master with its weekly recurrence), a Teams
 /// meeting's online meeting, the time zone's name, and the Scheduler's free/busy reads (made-up busy times, and the
 /// half hours they leave free). `None` for any other request.
@@ -275,12 +277,9 @@ fn writes(request: &Request, rest: &[String], kept: &mut Kept) -> Option<Respons
             }
             status(204)
         }
-        ("PUT", ["v2.0", "me", "calendars", "events", id, "cancel"]) => {
-            kept.change(id, "isCancelled", json!(true));
-            status(204)
-        }
         ("PUT", ["v2.0", "me", "calendars", "events", _]) => status(204),
-        ("DELETE", ["v2.0", "me", "calendars", "events", id]) => {
+        ("PUT", ["v2.0", "me", "calendars", "events", id, "cancel"])
+        | ("DELETE", ["v2.0", "me", "calendars", "events", id]) => {
             kept.deleted.insert((*id).to_owned());
             status(204)
         }

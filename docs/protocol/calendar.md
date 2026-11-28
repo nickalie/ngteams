@@ -187,7 +187,9 @@ Meeting"`).
   `updateMeetingResponse`, which also may send `attendance`; read from the web client's code kept with the lab's
   references). The id is an occurrence's for that occurrence, its series master's for the whole series. `204`.
   Checked live on 2026-11-06 by the native client: c accepted a's weekly series (by its master, with a note), and a's
-  event read whole then gave c's `status.response` `Accepted` on each occurrence.
+  event read whole then gave c's `status.response` `Accepted` on each occurrence. No capture shows which answer an
+  occurrence gives after a series answer when it had an answer of its own; the mock keeps the occurrence's answer.
+  Examine this at the next lab calendar write.
 
 Checked live on 2026-11-06 by the native client (lab accounts a and c only): the change (`204`), the organizer's
 cancellation of one occurrence and of the whole series by its master's id, each with `cancellationMessage` (`204`; the

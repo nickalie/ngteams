@@ -274,27 +274,26 @@ async fn later_reads_give_each_answer_cancellation_deletion_and_creation() {
         }
     };
     respond(first.to_owned(), "Decline").await;
+    respond(first.to_owned(), "Unknown").await;
     assert_eq!(read_json(&mock, first).await["myResponseType"], "Declined");
     respond("AAMkMadeUpSeriessync".to_owned(), "TentativelyAccept").await;
-    respond(first.to_owned(), "Unknown").await;
     assert_eq!(read_json(&mock, other).await["myResponseType"], "Tentative");
     assert_eq!(
         read_json(&mock, "AAMkMadeUpSeriessync").await["myResponseType"],
         "Tentative"
     );
-    assert_eq!(read_json(&mock, first).await["myResponseType"], "Declined");
     respond(other.to_owned(), "Accept").await;
     assert_eq!(read_json(&mock, other).await["myResponseType"], "Accepted");
 
     let cancel = "v2.0/me/calendars/events/AAMkMadeUpSeriesreview/cancel";
     assert_eq!(request(&mock, Method::PUT, cancel, json!({})).await.status(), 204);
-    let reviews: Vec<Value> = this_week(&mock)
-        .await
-        .into_iter()
-        .filter(|event| event["subject"] == "Code review")
-        .collect();
-    assert!(!reviews.is_empty());
-    assert!(reviews.iter().all(|event| event["isCancelled"] == true), "{reviews:?}");
+    assert!(
+        this_week(&mock)
+            .await
+            .iter()
+            .all(|event| event["subject"] != "Code review")
+    );
+    assert_eq!(read(&mock, "AAMkMadeUpSeriesreview").await.status(), 404);
 
     let delete = format!("v2.0/me/calendars/events/{first}");
     assert_eq!(request(&mock, Method::DELETE, &delete, Value::Null).await.status(), 204);

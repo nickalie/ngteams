@@ -28,7 +28,7 @@
 //!   cancelled event, to a channel's meeting and to the series of a single event is refused.
 //! - **create**: with `--end`, all day over several days and as a weekly series with `--until`, then found in
 //!   `calendar` and `calendar show`; bad times are a usage error (exit 2) before the app is asked, and send nothing.
-//! - **cancel**: a cancelled series shows cancelled, and a deleted event is gone.
+//! - **cancel**: a cancelled series and a deleted event are gone from the organizer's calendar.
 //! - **unknown outcome**: an answer, a creation and a cancellation whose answer cannot be read give `outcome_unknown`,
 //!   and each goes out once only.
 //!
@@ -808,7 +808,9 @@ fn a_person_cancels_an_own_meeting_its_series_and_deletes_an_event_for_nobody() 
         lab.sent("PUT", &format!("/events/{id}/cancel")),
         [json!({"conversationId": "19:meeting_MadeUpMeeting05@thread.v2", "cancellationMessage": "Moved to Friday"})]
     );
-    let run = lab.ctl(&["calendar", "cancel", &id, "--series"]);
+    // the cancelled occurrence is gone from the organizer's calendar: the series goes by a later one
+    let later = lab.later_id_of("Code review");
+    let run = lab.ctl(&["calendar", "cancel", &later, "--series"]);
     assert_eq!(run.text(), format!("cancelled {REVIEW_SERIES}\n"));
     assert_eq!(
         lab.sent("PUT", &format!("/events/{REVIEW_SERIES}/cancel")),
@@ -971,6 +973,18 @@ impl Lab {
             .collect()
     }
 
+    /// The id of `subject` in the week after this one.
+    fn later_id_of(&self, subject: &str) -> String {
+        let from = (0..7).fold(local_today(), |day, _| day.succ_opt().unwrap());
+        let to = (0..6).fold(from, |day, _| day.succ_opt().unwrap());
+        let rows = self.days(&from.format("%Y-%m-%d").to_string(), &to.format("%Y-%m-%d").to_string());
+        rows.iter()
+            .find(|row| row["subject"] == subject)
+            .and_then(|row| row["id"].as_str())
+            .unwrap_or_else(|| panic!("no {subject} next week: {rows:?}"))
+            .to_owned()
+    }
+
     /// The `--json` rows of `calendar` from `from` to `to`.
     fn days(&self, from: &str, to: &str) -> Vec<Value> {
         let answer = self.ctl(&["--json", "calendar", "--from", from, "--to", to]).json();
@@ -1042,11 +1056,6 @@ fn a_later_show_gives_each_new_answer_for_the_occurrence_and_the_series() {
     );
     assert_eq!(lab.show("AAMkMadeUpSeriessync")["response"], "accepted");
     assert_eq!(lab.show(other)["response"], "accepted");
-    assert_eq!(
-        lab.show(first)["response"],
-        "declined",
-        "the occurrence keeps its own answer"
-    );
 }
 
 /// A channel's meeting that the account scheduled, made up.
@@ -1337,19 +1346,17 @@ fn an_unknown_outcome_is_told_and_never_sent_again() {
 }
 
 #[test]
-fn a_cancelled_series_shows_cancelled_and_a_deleted_event_is_gone() {
+fn a_cancelled_series_and_a_deleted_event_are_gone() {
     let lab = Lab::start();
     let review = lab.id_of("Code review");
     let run = lab.ctl(&["calendar", "cancel", &review, "--series", "--note", "No more reviews"]);
     assert_eq!(run.text(), format!("cancelled {REVIEW_SERIES}\n"));
-    assert_eq!(lab.show(&review)["cancelled"], true);
-    assert_eq!(lab.show(REVIEW_SERIES)["cancelled"], true);
+    for id in [review.as_str(), REVIEW_SERIES] {
+        let error = refused(&lab.ctl(&["--json", "calendar", "show", id]));
+        assert_eq!(error["code"], "unknown_event", "{id}: {error}");
+    }
     let week = lab.week();
-    let row = week
-        .iter()
-        .find(|row| row["id"] == review.as_str())
-        .unwrap_or_else(|| panic!("{week:?}"));
-    assert_eq!(row["cancelled"], true, "{row}");
+    assert!(week.iter().all(|row| row["subject"] != "Code review"), "{week:?}");
 
     let focus = lab
         .ctl(&[
