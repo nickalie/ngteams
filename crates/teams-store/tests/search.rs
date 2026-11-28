@@ -356,6 +356,35 @@ fn a_search_in_some_chats_counts_only_their_hits_however_many_others_match() -> 
 }
 
 #[test]
+fn a_search_before_a_time_counts_only_the_older_hits_however_many_newer_match() -> Result<(), StoreError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = with_chats(&dir)?;
+    store_indexed(&mut store, &message(CHAT, "1001", 1, "the zeppelin plan", 1_000))?;
+    store_indexed(&mut store, &message(GROUP, "2001", 1, "a zeppelin in the group", 2_000))?;
+    for at in 0..20 {
+        let id = (3_000 + at).to_string();
+        store_indexed(&mut store, &message(CHAT, &id, 1, "a newer zeppelin", 3_000 + at))?;
+    }
+    let ids =
+        |hits: Vec<teams_store::SearchHit>| -> Vec<String> { hits.into_iter().map(|hit| hit.message_id).collect() };
+    let chats = [CHAT.to_owned(), GROUP.to_owned()];
+    assert_eq!(
+        ids(store.search_in_before("zeppelin", &chats, 3_000, 2)?),
+        ["2001", "1001"]
+    );
+    assert_eq!(
+        ids(store.search_in_before("zeppelin", &chats, 2_000, 5)?),
+        ["1001"],
+        "before is exclusive"
+    );
+    assert_eq!(
+        ids(store.search_in_before("zeppelin", &[GROUP.to_owned()], 3_005, 5)?),
+        ["2001"]
+    );
+    Ok(())
+}
+
+#[test]
 fn the_match_expression_quotes_each_term_as_a_prefix() {
     assert_eq!(match_expression("hello"), Some(r#""hello"*"#.to_owned()));
     assert_eq!(match_expression("  two  words "), Some(r#""two"* "words"*"#.to_owned()));

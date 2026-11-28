@@ -1040,6 +1040,8 @@ enum Query {
         query: String,
         /// The conversations to look in; every one when `None`.
         within: Option<Vec<String>>,
+        /// Only the messages that arrived before it (ms), with `within`.
+        before: Option<i64>,
         limit: usize,
         reply: Responder<Vec<SearchHit>>,
     },
@@ -2101,6 +2103,7 @@ impl EngineRequests {
         self.query(|reply| Query::Search {
             query,
             within: None,
+            before: None,
             limit,
             reply,
         })
@@ -2113,6 +2116,26 @@ impl EngineRequests {
         self.query(|reply| Query::Search {
             query,
             within: Some(within),
+            before: None,
+            limit,
+            reply,
+        })
+    }
+
+    /// As [`EngineRequests::search_in`], of the messages that arrived before `before` (ms) only
+    /// ([`Store::search_in_before`]): the newer ones are left out before the hits are counted.
+    pub fn search_in_before(
+        &self,
+        query: impl Into<String>,
+        within: Vec<String>,
+        before: i64,
+        limit: usize,
+    ) -> Reply<Vec<SearchHit>> {
+        let query = query.into();
+        self.query(|reply| Query::Search {
+            query,
+            within: Some(within),
+            before: Some(before),
             limit,
             reply,
         })

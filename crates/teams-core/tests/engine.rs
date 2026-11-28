@@ -2623,6 +2623,13 @@ async fn a_message_is_found_once_stored_and_its_edit_and_delete_change_what_find
             .is_empty(),
         "a search in other chats only"
     );
+    let before = |at| b.handle.search_in_before("zeppelin", vec![AB_CHAT.to_owned()], at, 10);
+    assert_eq!(
+        hit_ids(&before(i64::MAX).await.unwrap()),
+        expected,
+        "before a later time"
+    );
+    assert!(before(0).await.unwrap().is_empty(), "before the message arrived");
     let hit = b.handle.search("zeppelin", 10).await.unwrap().remove(0);
     assert_eq!(hit.sender.as_deref(), Some(LAB_A));
     assert!(hit.snippet.contains("\u{e000}zeppelin\u{e001}"), "{hit:?}");

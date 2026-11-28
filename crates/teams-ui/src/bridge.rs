@@ -315,6 +315,12 @@ pub trait Core: Send + Sync + 'static {
     /// newest first: the store's own index, never the service's search. The other conversations' messages are left
     /// out before the hits are counted.
     fn search(&self, query: String, within: Vec<String>, limit: usize) -> Reply<Vec<SearchHit>>;
+    /// As [`Core::search`], of the messages that arrived before `before` (ms) only: the newer ones are left out before
+    /// the hits are counted. A fake answers [`Core::search`]'s hits, the newer ones too.
+    fn search_before(&self, query: String, within: Vec<String>, before: i64, limit: usize) -> Reply<Vec<SearchHit>> {
+        let _ = before;
+        self.search(query, within, limit)
+    }
     /// The account's teams with their channels, from the store (`None` before a read settled them); a read starts in
     /// the background when they are missing or old, and a change comes as `Event::Teams` (M2 Task 16).
     fn teams(&self) -> Reply<Option<Vec<Team>>>;
@@ -1141,6 +1147,10 @@ impl Core for EngineRequests {
 
     fn search(&self, query: String, within: Vec<String>, limit: usize) -> Reply<Vec<SearchHit>> {
         EngineRequests::search_in(self, query, within, limit)
+    }
+
+    fn search_before(&self, query: String, within: Vec<String>, before: i64, limit: usize) -> Reply<Vec<SearchHit>> {
+        EngineRequests::search_in_before(self, query, within, before, limit)
     }
 
     fn teams(&self) -> Reply<Option<Vec<Team>>> {

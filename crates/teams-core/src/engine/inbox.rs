@@ -466,13 +466,15 @@ impl<C: Credentials + 'static> Inbox<C> {
             Query::Search {
                 query,
                 within,
+                before,
                 limit,
                 reply,
             } => give(
                 reply,
-                match within {
-                    Some(within) => store.search_in(&query, &within, limit),
-                    None => store.search(&query, limit),
+                match (within, before) {
+                    (Some(within), Some(before)) => store.search_in_before(&query, &within, before, limit),
+                    (Some(within), None) => store.search_in(&query, &within, limit),
+                    (None, _) => store.search(&query, limit),
                 },
             ),
         }

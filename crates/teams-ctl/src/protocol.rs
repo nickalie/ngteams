@@ -622,7 +622,7 @@ pub enum HistoryEnd {
     /// (its post).
     Beginning,
     /// The store holds no older message, but the service can hold more: its load failed, took longer than
-    /// [`HISTORY_LOAD`], or the conversation was never synced.
+    /// [`HISTORY_LOAD`], read its 20 pages, or the conversation was never synced.
     Store,
     /// The next older message arrived before the request's `since`.
     Since,

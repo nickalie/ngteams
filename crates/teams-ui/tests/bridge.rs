@@ -46,6 +46,7 @@ fn a_signed_out_account_rejects_chat_presence_media_and_call_operations() {
     stopped(core.outbox_unsettled(chat.into()));
     stopped(core.left_by_earlier_runs());
     stopped(core.search("synthetic".into(), vec![chat.into()], 10));
+    stopped(core.search_before("synthetic".into(), vec![chat.into()], 1, 10));
     stopped(core.teams());
     stopped(core.chat_listing());
     stopped(core.sync_conversation(chat.into()));

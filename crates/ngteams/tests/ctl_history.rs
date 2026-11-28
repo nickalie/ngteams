@@ -288,6 +288,17 @@ fn since_and_until_keep_a_window_and_since_past_the_store_loads_until_it() {
     let window = lab.messages(&["--since", &lab.time_of(100), "--until", &lab.time_of(110)]);
     assert_eq!(ids(&window), lab.newest_first(109, 100), "{window}");
     assert_eq!(stop(&window), (&Value::from("since"), &Value::Null));
+    // as many rows as the limit, and the next message is older than since: no older row remains
+    let full = lab.messages(&[
+        "--since",
+        &lab.time_of(100),
+        "--until",
+        &lab.time_of(110),
+        "--limit",
+        "10",
+    ]);
+    assert_eq!(ids(&full), lab.newest_first(109, 100), "{full}");
+    assert_eq!(stop(&full), (&Value::from("since"), &Value::Null), "{full}");
 
     // until before the store's oldest message, and before with until: the earlier of the two
     let until = lab.messages(&["--until", &lab.time_of(5), "--before", &lab.ids[150]]);

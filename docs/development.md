@@ -481,8 +481,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   view does on a scroll back, for up to 60 s and 20 pages. The answer tells why it stopped. `cut` is `limit` or
   `line` (the 8 MiB line was full): older messages remain, and `--before <last id>` gives them. Else `end` is
   `beginning` (the first message of the chat, channel or thread: the service said that nothing is older), `since`
-  (the next message is older than `--since`) or `store` (the load failed or took too long, or the chat was never
-  synced, and the service can hold more). `thread` reads only the store.
+  (the next message is older than `--since`) or `store` (the load failed, took too long or read its 20 pages, or
+  the chat was never synced, and the service can hold more). `thread` reads only the store.
 - **Time window**: `--since` and `--until` on `messages`, `search` and `activity` take an RFC 3339 time
   (`2026-11-20T09:00:00Z`) or a local date (`2026-11-20`). `--since` keeps what arrived at that time or later,
   `--until` what arrived before it (a date includes that day). `messages --since` loads older history until it

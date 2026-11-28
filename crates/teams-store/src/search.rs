@@ -241,7 +241,7 @@ impl Store {
     ///
     /// [`StoreError::Sqlite`] when the read fails.
     pub fn search(&self, input: &str, limit: usize) -> Result<Vec<SearchHit>, StoreError> {
-        self.find(input, None, limit)
+        self.find(input, None, None, limit)
     }
 
     /// As [`Store::search`], in the conversations of `conversations` only: the others' messages are left out before
@@ -251,18 +251,39 @@ impl Store {
     ///
     /// [`StoreError::Sqlite`] when the read fails.
     pub fn search_in(&self, input: &str, conversations: &[String], limit: usize) -> Result<Vec<SearchHit>, StoreError> {
-        let within: Array = Rc::new(conversations.iter().cloned().map(Value::Text).collect());
-        self.find(input, Some(within), limit)
+        self.find(input, Some(within_array(conversations)), None, limit)
     }
 
-    fn find(&self, input: &str, within: Option<Array>, limit: usize) -> Result<Vec<SearchHit>, StoreError> {
+    /// As [`Store::search_in`], of the messages that arrived before `before` (ms) only: the newer ones are left out
+    /// before the hits are counted.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the read fails.
+    pub fn search_in_before(
+        &self,
+        input: &str,
+        conversations: &[String],
+        before: i64,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, StoreError> {
+        self.find(input, Some(within_array(conversations)), Some(before), limit)
+    }
+
+    fn find(
+        &self,
+        input: &str,
+        within: Option<Array>,
+        before: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<SearchHit>, StoreError> {
         let Some(expression) = match_expression(input) else {
             return Ok(Vec::new());
         };
-        let only = if within.is_some() {
-            "AND entry.conversation_id IN rarray(?3)"
-        } else {
-            ""
+        let only = match (&within, before) {
+            (Some(_), Some(_)) => "AND entry.conversation_id IN rarray(?3) AND message.arrival_time < ?4",
+            (Some(_), None) => "AND entry.conversation_id IN rarray(?3)",
+            (None, _) => "",
         };
         // a call's media message (`RichText/Media_Call…`: a recording's or a transcript's record, ids in it) is never a
         // hit, even one an earlier build indexed: its content isn't text (`teams_proto::chat::is_call_media`)
@@ -289,11 +310,18 @@ impl Store {
             })
         };
         let mut statement = self.conn.prepare_cached(&sql)?;
-        let hits = match within {
-            Some(within) => statement.query_map(params![expression, sql_limit(limit), within], hit)?,
-            None => statement.query_map(params![expression, sql_limit(limit)], hit)?,
+        let hits = match (within, before) {
+            (Some(within), Some(before)) => {
+                statement.query_map(params![expression, sql_limit(limit), within, before], hit)?
+            }
+            (Some(within), None) => statement.query_map(params![expression, sql_limit(limit), within], hit)?,
+            (None, _) => statement.query_map(params![expression, sql_limit(limit)], hit)?,
         }
         .collect::<Result<Vec<_>, _>>()?;
         Ok(hits)
     }
+}
+
+fn within_array(conversations: &[String]) -> Array {
+    Rc::new(conversations.iter().cloned().map(Value::Text).collect())
 }

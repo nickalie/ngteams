@@ -35,6 +35,7 @@ use teams_core::{CallFloor, EngineRequests, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
 use teams_mock::{CHANNEL, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, TEAM_CHANNEL, TENANT};
+use teams_proto::chat::MAX_PAGE_SIZE;
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -343,6 +344,40 @@ fn messages_syncs_a_channel_named_by_its_team_and_tells_posts_from_replies() {
     assert_eq!([ids(&page), ids(&older)].concat(), ids(&answer));
 
     table_of_the_channel(&lab);
+}
+
+#[test]
+fn replies_loaded_from_the_service_name_their_post() {
+    let lab = Lab::start();
+    // newer posts than the sync's first page holds: the posts and replies of the file are only on the service
+    let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
+    for index in 0..page {
+        lab.mock
+            .add_message(
+                TEAM_CHANNEL,
+                (LAB_B, "bot-b"),
+                "RichText/Html",
+                &format!("<p>Post {index}</p>"),
+            )
+            .unwrap();
+    }
+    let newest = lab.json(&["messages", TEAM_CHANNEL, "--limit", "1"]);
+    assert_eq!(newest["ok"]["synced"], true, "{newest}");
+    let stored = lab.requests.messages(TEAM_CHANNEL, None, 1000).blocking_wait().unwrap();
+    assert!(
+        stored
+            .messages
+            .iter()
+            .all(|message| message.id != POST && message.id != REPLY),
+        "the sync stored only the newest page"
+    );
+
+    let answer = lab.json(&["messages", TEAM_CHANNEL, "--limit", "1000"]);
+    assert_eq!(answer["ok"]["end"], "beginning", "{answer}");
+    assert_eq!(row(&answer, POST)["replies"], 2, "{answer}");
+    for reply in [REPLY, PLAIN_REPLY] {
+        assert_eq!(row(&answer, reply)["post"], POST, "{answer}");
+    }
 }
 
 #[test]

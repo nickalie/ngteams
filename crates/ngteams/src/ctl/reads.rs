@@ -259,7 +259,7 @@ impl<'a> Older<'a> {
             core,
             conversation,
             executor: cx.background_executor().clone(),
-            deadline: Instant::now() + HISTORY_LOAD,
+            deadline: cx.background_executor().now() + HISTORY_LOAD,
             pages: 0,
         }
     }
@@ -286,7 +286,7 @@ impl<'a> Older<'a> {
 
     /// `work`'s answer, unless the load's time is over first.
     async fn within<T>(&self, work: impl Future<Output = Result<T, CtlError>>) -> Result<T, CtlError> {
-        let left = self.deadline.saturating_duration_since(Instant::now());
+        let left = self.deadline.saturating_duration_since(self.executor.now());
         super::writes::within(left, "", work, &self.executor).await
     }
 }
@@ -423,51 +423,101 @@ async fn read_back(
     mut older: Option<&mut Older<'_>>,
     keep: impl Fn(&Message) -> Keep,
 ) -> Result<ReadBack, CtlError> {
-    let Span { mut cursor, limit } = span;
+    let Span { cursor: start, limit } = span;
+    // a loaded page brings its replies' posts: the rows after it name them
+    let mut loaded_posts: Option<Posts> = None;
     let mut names = Names::default();
-    let mut rows = Fitting::new(Response::Messages {
-        messages: Vec::new(),
-        synced: Some(false),
-        end: Some(HistoryEnd::Beginning),
-        cut: Some(Cut::Limit),
-    });
+    let mut walk = Walk::from(start.clone());
     loop {
         let page = core
-            .messages(conversation.to_owned(), cursor.clone(), limit)
+            .messages(conversation.to_owned(), walk.cursor.clone(), limit)
             .await
             .map_err(|error| engine_error(&error))?;
         for message in &page.messages {
-            if rows.rows.len() == limit {
-                return Ok(rows.done(Stop::Limit));
-            }
-            cursor = Some(PageCursor {
-                arrival_time: message.arrival_time,
-                id: message.id.clone(),
-            });
+            walk.passed(message);
             let last = match keep(message) {
                 Keep::Skip => continue,
-                Keep::Stop => return Ok(rows.done(Stop::Kept)),
+                Keep::Stop => return Ok(walk.rows.done(Stop::Kept)),
                 Keep::Row => false,
                 Keep::Last => true,
             };
-            if let Some(text) = text_of(message)
-                && !rows.push(names.row(core, message, text, posts).await)
-            {
-                return Ok(rows.done(Stop::Line));
+            if let Some(text) = text_of(message) {
+                if walk.rows.rows.len() == limit {
+                    return Ok(walk.rows.done(Stop::Limit));
+                }
+                let posts = loaded_posts.as_ref().or(posts);
+                if !walk.rows.push(names.row(core, message, text, posts).await) {
+                    return Ok(walk.rows.done(Stop::Line));
+                }
             }
             if last {
-                return Ok(rows.done(Stop::Last));
+                return Ok(walk.rows.done(Stop::Last));
             }
         }
-        if page.next.is_none() {
-            let loaded = match older.as_deref_mut() {
-                Some(older) => older.load().await,
-                None => false,
-            };
-            if !loaded {
-                return Ok(rows.done(Stop::Store));
-            }
+        if page.next.is_some() {
+            continue;
         }
+        let Some(older) = older.as_deref_mut() else {
+            return Ok(walk.rows.done(Stop::Store));
+        };
+        if !older.load().await {
+            return Ok(walk.rows.done(Stop::Store));
+        }
+        if posts.is_some() {
+            loaded_posts = Some(Posts::read(core, conversation).await?);
+        }
+        if !walk.unchanged(core, conversation, start.as_ref()).await? {
+            walk = Walk::from(start.clone());
+        }
+    }
+}
+
+/// How far a [`read_back`] went: the messages it passed, the newest first, and its rows.
+struct Walk {
+    cursor: Option<PageCursor>,
+    passed: Vec<String>,
+    rows: Fitting,
+}
+
+impl Walk {
+    /// Nothing passed yet, from `cursor` (the newest without it).
+    fn from(cursor: Option<PageCursor>) -> Self {
+        Self {
+            cursor,
+            passed: Vec::new(),
+            rows: Fitting::new(Response::Messages {
+                messages: Vec::new(),
+                synced: Some(false),
+                end: Some(HistoryEnd::Beginning),
+                cut: Some(Cut::Limit),
+            }),
+        }
+    }
+
+    fn passed(&mut self, message: &Message) {
+        self.cursor = Some(PageCursor {
+            arrival_time: message.arrival_time,
+            id: message.id.clone(),
+        });
+        self.passed.push(message.id.clone());
+    }
+
+    /// Whether the store still holds, from `start`, just the messages this walk passed: a page of a sync answer's
+    /// gap lands among them, newer than the walk's cursor, and the walk must start again to give it.
+    async fn unchanged(
+        &self,
+        core: &dyn Core,
+        conversation: &str,
+        start: Option<&PageCursor>,
+    ) -> Result<bool, CtlError> {
+        if self.passed.is_empty() {
+            return Ok(true);
+        }
+        let stored = core
+            .messages(conversation.to_owned(), start.cloned(), self.passed.len())
+            .await
+            .map_err(|error| engine_error(&error))?;
+        Ok(stored.messages.iter().map(|message| &message.id).eq(self.passed.iter()))
     }
 }
 
@@ -581,25 +631,30 @@ async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window)
         .map(|conversation| conversation.id)
         .collect();
     let limit = count(limit, MAX_HITS, MAX_MESSAGES);
-    // the window leaves hits out: the store is asked for its most, the limit counted here
     let asked = if window.any() { MAX_MESSAGES } else { limit };
-    let hits = core
-        .search(query.to_owned(), within, asked)
-        .await
-        .map_err(|error| engine_error(&error))?;
+    let query = query.to_owned();
+    let hits = match window.until {
+        Some(until) => core.search_before(query, within, until, asked),
+        None => core.search(query, within, asked),
+    }
+    .await
+    .map_err(|error| engine_error(&error))?;
     let mut names = Names::default();
     let mut messages = Fitting::new(Response::Search { messages: Vec::new() });
     for hit in hits {
+        // the hits come the newest first: the rest arrived before `since` too
+        if messages.rows.len() == limit || window.since.is_some_and(|since| hit.arrival_time < since) {
+            break;
+        }
+        if !window.holds(hit.arrival_time) {
+            continue;
+        }
         let message = core
             .message(hit.conversation_id.clone(), hit.message_id.clone())
             .await
             .map_err(|error| engine_error(&error))?;
-        if messages.rows.len() == limit {
-            break;
-        }
         // a hit is a stored message: one gone since is left out
         if let Some(message) = message
-            && window.holds(message.arrival_time)
             && let Some(text) = text_of(&message)
             && !messages.push(names.row(core, &message, text, None).await)
         {
@@ -838,8 +893,13 @@ impl Posts {
         if !target.channel {
             return Ok(None);
         }
+        Self::read(core, &target.id).await.map(Some)
+    }
+
+    /// The posts of channel `channel`'s stored messages.
+    async fn read(core: &dyn Core, channel: &str) -> Result<Self, CtlError> {
         let roots: HashMap<String, String> = core
-            .reply_roots(target.id.clone())
+            .reply_roots(channel.to_owned())
             .await
             .map_err(|error| engine_error(&error))?
             .into_iter()
@@ -849,7 +909,7 @@ impl Posts {
         for post in roots.values() {
             *replies.entry(post.clone()).or_default() += 1;
         }
-        Ok(Some(Self { roots, replies }))
+        Ok(Self { roots, replies })
     }
 
     /// The post that message `id` belongs to: its own id for a post.
@@ -954,5 +1014,188 @@ fn team_row(team: &Team) -> TeamRow {
                 archived: channel.about.archived,
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use gpui::TestAppContext;
+    use teams_core::sync::{CatchUpReport, Synced};
+    use teams_core::{
+        Action, Availability, CalendarEvent, CallAction, CallId, ChatListing, EngineError, FileStream, OwnStatus,
+        Person, PictureBytes, Reply, Strip, Transient, TransientSent,
+    };
+    use teams_store::{Conversation, Member, MessagePage, OutboxEntry, Reaction, ReadHorizon, SearchHit, Team};
+
+    use super::*;
+
+    const CHAT: &str = "19:made-up@thread.v2";
+    const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
+
+    /// A store of one chat's messages and the service's older pages, each loaded as a whole.
+    struct Paged {
+        stored: Mutex<Vec<Message>>,
+        service: Mutex<Vec<Vec<Message>>>,
+    }
+
+    fn message(at: i64) -> Message {
+        Message {
+            conversation_id: CHAT.to_owned(),
+            id: at.to_string(),
+            version: 1,
+            client_message_id: None,
+            sender: None,
+            sender_name: None,
+            message_type: "Text".to_owned(),
+            content: format!("Message {at}"),
+            properties: None,
+            arrival_time: at,
+            compose_time: None,
+            edit_time: None,
+            delete_time: None,
+        }
+    }
+
+    fn messages(times: impl Iterator<Item = i64>) -> Vec<Message> {
+        times.map(message).collect()
+    }
+
+    fn stopped<T>() -> Reply<T> {
+        Reply::ready(Err(EngineError::Stopped))
+    }
+
+    macro_rules! stopped {
+        ($($name:ident($($arg:ty),*) -> $out:ty;)*) => {
+            $(fn $name(&self, $(_: $arg),*) -> Reply<$out> {
+                stopped()
+            })*
+        };
+    }
+
+    impl Core for Paged {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        fn messages(&self, _: String, before: Option<PageCursor>, limit: usize) -> Reply<MessagePage> {
+            let mut older: Vec<Message> = self
+                .stored
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|message| {
+                    before.as_ref().is_none_or(|before| {
+                        (message.arrival_time, message.id.as_str()) < (before.arrival_time, before.id.as_str())
+                    })
+                })
+                .cloned()
+                .collect();
+            older.sort_by_key(|message| std::cmp::Reverse(message.arrival_time));
+            let more = older.len() > limit;
+            older.truncate(limit);
+            let next = more.then(|| older.last()).flatten().map(|message| PageCursor {
+                arrival_time: message.arrival_time,
+                id: message.id.clone(),
+            });
+            Reply::ready(Ok(MessagePage { messages: older, next }))
+        }
+
+        fn load_older(&self, _: String) -> Reply<Option<Synced>> {
+            let mut service = self.service.lock().unwrap();
+            if service.is_empty() {
+                return Reply::ready(Ok(None));
+            }
+            self.stored.lock().unwrap().extend(service.remove(0));
+            Reply::ready(Ok(Some(Synced::default())))
+        }
+
+        stopped! {
+            write(Action) -> OutboxEntry;
+            resend(i64) -> OutboxEntry;
+            transient(Transient) -> TransientSent;
+            own_availability(OwnStatus) -> TransientSent;
+            sync() -> CatchUpReport;
+            conversations(usize) -> Vec<Conversation>;
+            message(String, String) -> Option<Message>;
+            reactions(String, String) -> Vec<Reaction>;
+            members(String) -> Vec<Member>;
+            unread_count(String) -> u64;
+            person(String) -> Person;
+            presence(String) -> Availability;
+            reaction_animation(String) -> Option<Strip>;
+            message_picture(String) -> Option<PictureBytes>;
+            file_thumbnail(String) -> Option<PictureBytes>;
+            file_stream(String, u64, u64) -> FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<OutboxEntry>;
+            outbox_unsettled(String) -> Vec<OutboxEntry>;
+            left_by_earlier_runs() -> Vec<OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<SearchHit>;
+            teams() -> Option<Vec<Team>>;
+            chat_listing() -> ChatListing;
+            sync_conversation(String) -> Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(CallAction) -> CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
+    #[gpui::test]
+    async fn a_loaded_page_newer_than_the_read_starts_it_again(cx: &mut TestAppContext) {
+        // a gap between the newest and the older stored messages, then the older history
+        let core = Paged {
+            stored: Mutex::new([messages(100..110), messages(10..20)].concat()),
+            service: Mutex::new(vec![messages(50..60), messages(0..10)]),
+        };
+        let cx = cx.to_async();
+        let mut older = Older::new(&core, CHAT, &cx);
+        let span = Span {
+            cursor: None,
+            limit: MAX_MESSAGES,
+        };
+        let read = read_back(&core, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+            .await
+            .unwrap();
+        let ids: Vec<i64> = read.rows.iter().map(|row| row.at).collect();
+        let all: Vec<i64> = (0..20).chain(50..60).chain(100..110).rev().collect();
+        assert_eq!(ids, all, "the gap's messages too, in order");
+        assert_eq!(read.stop, Stop::Store);
+    }
+
+    #[gpui::test]
+    async fn the_limit_cuts_only_before_an_older_row(cx: &mut TestAppContext) {
+        let core = Paged {
+            stored: Mutex::new(messages(0..10)),
+            service: Mutex::new(Vec::new()),
+        };
+        let cx = cx.to_async();
+        let read = |limit, since: i64| {
+            let core = &core;
+            let cx = &cx;
+            async move {
+                let mut older = Older::new(core, CHAT, cx);
+                let span = Span { cursor: None, limit };
+                read_back(core, CHAT, span, None, Some(&mut older), |message| {
+                    if message.arrival_time < since {
+                        Keep::Stop
+                    } else {
+                        Keep::Row
+                    }
+                })
+                .await
+                .unwrap()
+                .stop
+            }
+        };
+        assert_eq!(read(5, 5).await, Stop::Kept, "the next message is older than since");
+        assert_eq!(read(5, 0).await, Stop::Limit, "an older row remains");
+        assert_eq!(read(10, 0).await, Stop::Store, "nothing older");
     }
 }
