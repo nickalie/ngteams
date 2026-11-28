@@ -125,6 +125,8 @@ fn messages_before(cx: &TestAppContext, socket: &Path, chat: &str, before: Optio
         chat: chat.to_owned(),
         limit: None,
         before: before.map(str::to_owned),
+        since: None,
+        until: None,
     };
     match ask(cx, socket, None, request).unwrap() {
         Response::Messages { messages, .. } => messages,
@@ -257,6 +259,8 @@ fn the_bot_reads_of_one_answer_share_one_bound() {
             chat: AB_CHAT.to_owned(),
             limit: None,
             before: None,
+            since: None,
+            until: None,
         };
         std::thread::spawn(move || connect(&socket).unwrap().request(None, request))
     };

@@ -212,8 +212,11 @@ async fn messages(
         core,
         &mut names,
         &target.id,
-        Span { cursor, limit },
-        posts.as_ref(),
+        Span {
+            cursor,
+            limit,
+            posts: posts.as_ref(),
+        },
         Some(&mut older),
         |message| {
             if since.is_some_and(|since| message.arrival_time < since) {
@@ -351,8 +354,11 @@ async fn thread(
         core,
         &mut names,
         &target.id,
-        Span { cursor, limit },
-        Some(&posts),
+        Span {
+            cursor,
+            limit,
+            posts: Some(&posts),
+        },
         None,
         |message| {
             if message.id == post {
@@ -425,10 +431,12 @@ struct ReadBack {
     stop: Stop,
 }
 
-/// Where a read starts (before `cursor`, the newest without it) and the most rows it takes.
-struct Span {
+/// Where a read starts (before `cursor`, the newest without it), the most rows it takes, and a channel's `posts`,
+/// which name each row's post or replies.
+struct Span<'p> {
     cursor: Option<PageCursor>,
     limit: usize,
+    posts: Option<&'p Posts>,
 }
 
 /// The stored messages of `conversation` before `cursor` (the newest without it), the newest first, kept as `keep`
@@ -438,12 +446,15 @@ async fn read_back(
     core: &dyn Core,
     names: &mut Names,
     conversation: &str,
-    span: Span,
-    posts: Option<&Posts>,
+    span: Span<'_>,
     mut older: Option<&mut Older<'_>>,
     keep: impl Fn(&Message) -> Keep,
 ) -> Result<ReadBack, CtlError> {
-    let Span { cursor: start, limit } = span;
+    let Span {
+        cursor: start,
+        limit,
+        posts,
+    } = span;
     // a loaded page brings its replies' posts: the rows after it name them
     let mut loaded_posts: Option<Posts> = None;
     // as the chat view, which draws a call's recap cards only in a 1:1 or group chat
@@ -1434,9 +1445,10 @@ mod tests {
         let span = Span {
             cursor: None,
             limit: MAX_MESSAGES,
+            posts: None,
         };
         let mut names = Names::new(&cx, None);
-        let read = read_back(&core, &mut names, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+        let read = read_back(&core, &mut names, CHAT, span, Some(&mut older), |_| Keep::Row)
             .await
             .unwrap();
         let ids: Vec<i64> = read.rows.iter().map(|row| row.at).collect();
@@ -1457,9 +1469,13 @@ mod tests {
             let cx = &cx;
             async move {
                 let mut older = Older::new(core, CHAT, cx);
-                let span = Span { cursor: None, limit };
+                let span = Span {
+                    cursor: None,
+                    limit,
+                    posts: None,
+                };
                 let mut names = Names::new(cx, None);
-                read_back(core, &mut names, CHAT, span, None, Some(&mut older), |message| {
+                read_back(core, &mut names, CHAT, span, Some(&mut older), |message| {
                     if message.arrival_time < since {
                         Keep::Stop
                     } else {
@@ -1484,9 +1500,13 @@ mod tests {
         };
         let cx = cx.to_async();
         let mut older = Older::new(&core, CHAT, &cx);
-        let span = Span { cursor: None, limit: 0 };
+        let span = Span {
+            cursor: None,
+            limit: 0,
+            posts: None,
+        };
         let mut names = Names::new(&cx, None);
-        let read = read_back(&core, &mut names, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+        let read = read_back(&core, &mut names, CHAT, span, Some(&mut older), |_| Keep::Row)
             .await
             .unwrap();
         assert!(read.rows.is_empty());
