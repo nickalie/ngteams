@@ -547,7 +547,11 @@ fn the_calendar_list_keeps_its_rows_and_an_unknown_event_is_a_clear_error() {
     let table = run.text();
     let mut lines = table.lines();
     let header: Vec<&str> = lines.next().unwrap_or_default().split_whitespace().collect();
-    assert_eq!(header, ["ID", "START", "END", "FLAGS", "SUBJECT"], "{table}");
+    assert_eq!(
+        header,
+        ["ID", "START", "END", "FLAGS", "ORGANIZER", "SUBJECT", "LOCATION"],
+        "{table}"
+    );
     assert_eq!(lines.count(), 15, "{table}");
     for detail in [
         "attendee",

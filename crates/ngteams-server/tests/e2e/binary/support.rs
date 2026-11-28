@@ -254,7 +254,8 @@ impl Node {
                 .unwrap()
                 .success()
         );
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        // in a database outage, a sender finishes its read first: that takes up to the 10 s checkout timeout
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
         while tokio::time::Instant::now() < deadline {
             if let Some(status) = process.try_wait().unwrap() {
                 assert!(status.success(), "SIGTERM failed");
