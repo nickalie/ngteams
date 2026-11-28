@@ -13,7 +13,9 @@
 //! - `calendar cancel`: the event read whole, then removed as its card's removal ([`card_removal`]) does, the whole
 //!   series by its master with `series`: cancelled with the note as Cancel meeting does, or deleted as Delete does
 //!   (an own event with no attendees, one cancelled already, or another organizer's meeting that its organizer
-//!   cancelled, as Remove from calendar does). Another organizer's meeting that still stands is refused, as its card
+//!   cancelled, as Remove from calendar does). With `series`, another organizer's cancelled meeting is deleted only
+//!   when its whole series is cancelled: the master of a series that still stands isn't deleted for one cancelled
+//!   occurrence. Another organizer's meeting that still stands is refused, as its card
 //!   offers only Decline there; `respond … decline` is named only where the card offers it. A channel's meeting that
 //!   still stands is refused too, as its card cancels it through its channel.
 //!
@@ -135,8 +137,8 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
 /// module docs).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, or `series` for an
-/// event of no series.
+/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, `series` for an
+/// event of no series, or `series` for one cancelled occurrence of another organizer's series.
 pub fn cancel(
     event: &CalendarEvent,
     me: &str,
@@ -147,6 +149,11 @@ pub fn cancel(
     let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
     let delete = match card_removal(event, me) {
         Some(CardRemoval::CancelMeeting) => false,
+        Some(CardRemoval::RemoveFromCalendar) if series && !matches!(event.kind, EventKind::RecurringMaster) => {
+            return refused(format!(
+                "{title} is one cancelled occurrence of a series that still stands: remove it without `--series`"
+            ));
+        }
         Some(CardRemoval::Delete | CardRemoval::RemoveFromCalendar) => true,
         Some(CardRemoval::CancelChannel) => {
             return refused(format!(
@@ -471,6 +478,28 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_series_of_another_organizer_is_deleted_only_when_its_master_is_cancelled() {
+        let mut occurrence = event("Occurrence", "Accepted");
+        occurrence.cancelled = true;
+        let error = cancel(&occurrence, ME, None, true).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                ErrorCode::NotOffered,
+                "Canceled: Made-up is one cancelled occurrence of a series that still stands: remove it without `--series`"
+            )
+        );
+        let mut master = occurrence.clone();
+        master.kind = EventKind::RecurringMaster;
+        master.id = "AAMkMadeUpSeries".to_owned();
+        let (write, action) = cancel(&master, ME, None, true).unwrap();
+        assert_eq!(
+            (write, action),
+            (EventWrite::Delete { id: master.id.clone() }, EventAction::Deleted)
+        );
     }
 
     #[test]

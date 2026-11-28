@@ -1209,7 +1209,7 @@ pub enum EventAction {
     Created,
     /// The meeting was cancelled: its attendees were told.
     Cancelled,
-    /// An own event with no attendees was deleted, as its card's Delete does.
+    /// The event was deleted, as its card's Delete or Remove from calendar does.
     Deleted,
 }
 
@@ -1285,8 +1285,9 @@ pub enum ErrorCode {
     NoMeeting,
     /// The calendar has no event of the id given.
     UnknownEvent,
-    /// The app offers no such write for the event: a cancel of another organizer's event, an answer to an own,
-    /// cancelled or unasked one, or a whole series for an event of none.
+    /// The app offers no such write for the event: a cancel of another organizer's or a channel's meeting that still
+    /// stands, an answer to an own, cancelled or unasked one, or a whole series for an event of none or for one
+    /// cancelled occurrence of another organizer's series.
     NotOffered,
     /// The write went out, but its outcome isn't known: it may have been saved ([`UNANSWERED_EVENT_WRITE`]).
     OutcomeUnknown,
