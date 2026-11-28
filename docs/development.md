@@ -553,7 +553,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   15 minutes before, not private, no category). Times are local, and an event lasts 30 minutes without `--end` or
   `--duration`. The answer gives the new event's row (`event`). `calendar cancel` cancels a meeting that the account
   organizes, with `--note` to its attendees; an own event with no attendees, or one cancelled already, is deleted,
-  as its card's Delete does. Another organizer's event and a channel's meeting give `not_offered`. An outcome
+  as its card's Delete does, and a meeting that another organizer cancelled is deleted, as "Remove from calendar"
+  does. Another organizer's meeting and a channel's meeting that still stand give `not_offered`. An outcome
   that is not known gives `outcome_unknown`: the write may have been saved, so look at `calendar` or `calendar show`
   before you write it again. The app answers within 3 minutes.
 - **Calls** are asked as the call buttons ask them (the one-call rule, the call window and devices apply) and answer

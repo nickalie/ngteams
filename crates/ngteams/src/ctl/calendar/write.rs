@@ -12,9 +12,10 @@
 //!   does. Answered with the new event's row.
 //! - `calendar cancel`: the event read whole, then removed as its card's removal ([`card_removal`]) does, the whole
 //!   series by its master with `series`: cancelled with the note as Cancel meeting does, or deleted as Delete does
-//!   (an own event with no attendees, or one cancelled already). Another organizer's event is refused, as its card
-//!   offers only Decline or Remove from calendar there; `respond … decline` is named only where the card offers it.
-//!   A channel's meeting is refused too, as its card cancels it through its channel.
+//!   (an own event with no attendees, one cancelled already, or another organizer's meeting that its organizer
+//!   cancelled, as Remove from calendar does). Another organizer's meeting that still stands is refused, as its card
+//!   offers only Decline there; `respond … decline` is named only where the card offers it. A channel's meeting that
+//!   still stands is refused too, as its card cancels it through its channel.
 //!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
@@ -134,8 +135,8 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
 /// module docs).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for another organizer's event, a channel's meeting, or `series` for an event of no
-/// series.
+/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, or `series` for an
+/// event of no series.
 pub fn cancel(
     event: &CalendarEvent,
     me: &str,
@@ -146,13 +147,13 @@ pub fn cancel(
     let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
     let delete = match card_removal(event, me) {
         Some(CardRemoval::CancelMeeting) => false,
-        Some(CardRemoval::Delete) => true,
+        Some(CardRemoval::Delete | CardRemoval::RemoveFromCalendar) => true,
         Some(CardRemoval::CancelChannel) => {
             return refused(format!(
                 "{title} is a channel's meeting: cancel it in the app, from its channel's calendar"
             ));
         }
-        Some(CardRemoval::RemoveFromCalendar) | None => {
+        None => {
             let organizer = event
                 .organizer_name
                 .as_deref()
@@ -439,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_of_another_organizer_s_event_is_refused_and_an_own_cancelled_one_deleted() {
+    fn a_cancel_of_another_organizer_s_standing_event_is_refused_and_a_cancelled_one_deleted() {
         let error = cancel(&event("Single", "Accepted"), ME, None, false).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotOffered);
         assert_eq!(
@@ -447,38 +448,33 @@ mod tests {
             "Avery Example organizes Made-up: only the organizer cancels it. `ngteamsctl calendar respond \
              AAMkMadeUpOccurrence decline` declines it"
         );
-        for (response, cancelled) in [("Accepted", true), ("None", false)] {
-            let mut unanswerable = event("Single", response);
-            unanswerable.cancelled = cancelled;
-            let error = cancel(&unanswerable, ME, None, false).unwrap_err();
+        let unanswerable = event("Single", "None");
+        let error = cancel(&unanswerable, ME, None, false).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                ErrorCode::NotOffered,
+                "Avery Example organizes Made-up: only the organizer cancels it"
+            )
+        );
+        for response in ["Organizer", "Accepted"] {
+            let mut cancelled = event("Single", response);
+            cancelled.cancelled = true;
+            let (write, action) = cancel(&cancelled, ME, Some("note"), false).unwrap();
             assert_eq!(
-                (error.code, error.message.as_str()),
+                (write, action),
                 (
-                    ErrorCode::NotOffered,
-                    format!(
-                        "Avery Example organizes {}: only the organizer cancels it",
-                        event_title(&unanswerable)
-                    )
-                    .as_str()
+                    EventWrite::Delete {
+                        id: cancelled.id.clone()
+                    },
+                    EventAction::Deleted
                 )
             );
         }
-        let mut cancelled = event("Single", "Organizer");
-        cancelled.cancelled = true;
-        let (write, action) = cancel(&cancelled, ME, Some("note"), false).unwrap();
-        assert_eq!(
-            (write, action),
-            (
-                EventWrite::Delete {
-                    id: cancelled.id.clone()
-                },
-                EventAction::Deleted
-            )
-        );
     }
 
     #[test]
-    fn a_channel_s_meeting_the_account_scheduled_is_neither_answered_nor_cancelled() {
+    fn a_channel_s_meeting_the_account_scheduled_is_neither_answered_nor_cancelled_until_it_is_cancelled() {
         let fields = format!(
             r#"{{"objectId": "AAMkMadeUpChannelMeeting", "subject": "Made-up", "eventType": "Single",
             "startTime": "2026-11-02T10:00:00Z", "endTime": "2026-11-02T10:30:00Z", "isOrganizer": false,
@@ -502,6 +498,13 @@ mod tests {
                 ErrorCode::NotOffered,
                 "Made-up is a channel's meeting: cancel it in the app, from its channel's calendar"
             )
+        );
+        let mut cancelled = meeting.clone();
+        cancelled.cancelled = true;
+        let (write, action) = cancel(&cancelled, ME, None, false).unwrap();
+        assert_eq!(
+            (write, action),
+            (EventWrite::Delete { id: meeting.id.clone() }, EventAction::Deleted)
         );
     }
 
