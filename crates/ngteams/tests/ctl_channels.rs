@@ -758,3 +758,135 @@ fn a_chat_reads_as_before_beside_the_channels() {
     assert_eq!(exit, 0, "{err}");
     assert!(!out.contains("(reply to") && !out.contains("not synced"), "{out}");
 }
+
+#[test]
+fn send_takes_the_team_slash_channel_and_the_name_forms_and_shows_the_chain_to_a_person() {
+    let lab = Lab::start();
+    lab.json(&["messages", TEAM_CHANNEL]);
+    let slash = format!("{TEAM}/{OTHER}");
+    let chain = format!("{TEAM_CHANNEL};messageid={POST}");
+    let slash_chain = format!("{slash};messageid={POST}");
+    for (place, text) in [
+        (
+            vec![slash.as_str(), "--reply-to", POST],
+            "A made-up reply by team/channel",
+        ),
+        (vec![slash_chain.as_str()], "A made-up reply by a team/channel chain"),
+    ] {
+        let args: Vec<&str> = place.iter().copied().chain([text]).collect();
+        assert_eq!(sent_row(&lab, &args)["ok"]["chat"], json!(chain), "{args:?}");
+    }
+    let (exit, out, err) = lab.ctl(&[
+        "send",
+        OTHER,
+        "A made-up reply for a person",
+        "--reply-to",
+        POST,
+        "--wait",
+    ]);
+    assert_eq!(exit, 0, "{err}");
+    assert!(out.contains(&format!("send {chain} sent")), "{out}");
+    let thread = lab.json(&["thread", &slash, POST]);
+    for text in [
+        "A made-up reply by team/channel",
+        "A made-up reply by a team/channel chain",
+        "A made-up reply for a person",
+    ] {
+        assert_eq!(row_with(&thread, text)["post"], POST, "{thread}");
+    }
+
+    for (place, text) in [
+        (slash.as_str(), "A made-up post by team/channel"),
+        (OTHER, "A made-up post by the channel name"),
+    ] {
+        assert_eq!(sent_row(&lab, &[place, text])["ok"]["chat"], TEAM_CHANNEL);
+    }
+    let answer = lab.json(&["messages", &slash]);
+    for text in ["A made-up post by team/channel", "A made-up post by the channel name"] {
+        assert!(row_with(&answer, text).get("post").is_none(), "{answer}");
+    }
+    let chat = sent_row(&lab, &[teams_mock::AB_CHAT, "A made-up chat text after the replies"]);
+    assert_eq!(chat["ok"]["chat"], teams_mock::AB_CHAT, "{chat}");
+}
+
+#[test]
+fn a_reply_to_a_post_not_synced_yet_is_refused_until_a_read_syncs_the_channel() {
+    let lab = Lab::start();
+    let before = lab.posts_sent();
+    let (exit, _, err) = lab.ctl(&["send", TEAM_CHANNEL, "a made-up text", "--reply-to", POST]);
+    assert_eq!(exit, 1, "{err}");
+    assert!(
+        err.contains(&format!(
+            "bad_request: the channel holds no post {POST}: `ngteamsctl messages <channel>` syncs it"
+        )),
+        "{err}"
+    );
+    assert_eq!(lab.posts_sent(), before, "nothing went to the service");
+
+    let first = lab.json(&["messages", TEAM_CHANNEL]);
+    assert_eq!(first["ok"]["synced"], true, "{first}");
+    sent_row(
+        &lab,
+        &[TEAM_CHANNEL, "A made-up reply after the sync", "--reply-to", POST],
+    );
+
+    let late_post = lab
+        .mock
+        .add_message(
+            TEAM_CHANNEL,
+            (LAB_B, "bot-b"),
+            "RichText/Html",
+            &format!("<p>{LATE_POST}</p>"),
+        )
+        .unwrap();
+    let chain = format!("{TEAM_CHANNEL};messageid={late_post}");
+    let before = lab.posts_sent();
+    let (exit, _, err) = lab.ctl(&["send", &chain, "a made-up text"]);
+    assert_eq!(exit, 1, "{err}");
+    assert!(
+        err.contains(&format!("bad_request: the channel holds no post {late_post}")),
+        "{err}"
+    );
+    assert_eq!(lab.posts_sent(), before, "nothing went to the service");
+
+    lab.json(&["messages", TEAM_CHANNEL]);
+    let answer = sent_row(&lab, &[&chain, "A made-up reply to the late post"]);
+    assert_eq!(answer["ok"]["chat"], json!(chain), "{answer}");
+    let thread = lab.json(&["thread", TEAM_CHANNEL, &late_post]);
+    assert_eq!(
+        row_with(&thread, "A made-up reply to the late post")["post"],
+        json!(late_post),
+        "{thread}"
+    );
+}
+
+#[test]
+fn a_blank_post_or_an_ambiguous_channel_in_a_chain_is_refused_and_sends_nothing() {
+    let lab = Lab::start();
+    lab.json(&["messages", TEAM_CHANNEL]);
+    let before = lab.posts_sent();
+    let empty_chain = format!("{TEAM_CHANNEL};messageid=");
+    let general_chain = format!("General;messageid={POST}");
+    let refused: [(Vec<&str>, &str); 4] = [
+        (
+            vec![TEAM_CHANNEL, "--reply-to", ""],
+            "bad_request: name the post to reply to",
+        ),
+        (
+            vec![TEAM_CHANNEL, "--reply-to", "  "],
+            "bad_request: name the post to reply to",
+        ),
+        (vec![&empty_chain], "bad_request: name the post to reply to"),
+        (vec![&general_chain], "ambiguous_chat: 2 channels are called General"),
+    ];
+    for (place, error) in &refused {
+        let args: Vec<&str> = std::iter::once("send")
+            .chain(place.iter().copied())
+            .chain(["a made-up text"])
+            .collect();
+        let (exit, out, err) = lab.ctl(&args);
+        assert_eq!((exit, out.as_str()), (1, ""), "{args:?}: {err}");
+        assert!(err.contains(error), "{args:?}: {err}");
+    }
+    assert_eq!(lab.posts_sent(), before, "nothing went to the service");
+}
