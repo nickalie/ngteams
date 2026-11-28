@@ -229,6 +229,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
     let sent_a_card = ReadText {
         text: "Sent a card".to_owned(),
         card: true,
+        system: false,
     };
     assert_eq!(read(CARD_TYPE, &picture, None), Some(sent_a_card.clone()));
     assert_eq!(
@@ -244,6 +245,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
         Some(ReadText {
             text: "see this\nA video title".to_owned(),
             card: true,
+            system: false,
         })
     );
     let empty_app_card =
@@ -253,6 +255,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
         Some(ReadText {
             text: "plain".to_owned(),
             card: true,
+            system: false,
         })
     );
     assert_eq!(
@@ -260,6 +263,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
         Some(ReadText {
             text: "only text".to_owned(),
             card: false,
+            system: false,
         })
     );
 }

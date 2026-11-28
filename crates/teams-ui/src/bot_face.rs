@@ -36,6 +36,12 @@ pub fn is_bot(mri: &str) -> bool {
 /// The app of `bot` (`28:<id>`) with its icon, as the engine finds it; `None` when no app names it or the account's
 /// cloud serves neither apps nor outgoing webhooks. Without apps, only a webhook the engine read names it.
 pub async fn bot_app(core: &dyn Core, bot: &str) -> Option<BotApp> {
+    let app = store_app(core, bot).await?;
+    Some(with_picture(core, app).await)
+}
+
+/// The app of `bot` as [`bot_app`] finds it, without its icon.
+pub async fn store_app(core: &dyn Core, bot: &str) -> Option<StoreApp> {
     let served = core.capabilities();
     if !(served.apps || served.outgoing_webhooks) || !is_bot(bot) {
         return None;
@@ -45,8 +51,23 @@ pub async fn bot_app(core: &dyn Core, bot: &str) -> Option<BotApp> {
     } else {
         core.known_bot_app(bot.to_owned())
     };
-    let app = app.await.ok().flatten()?;
-    Some(with_picture(core, app).await)
+    app.await.ok().flatten()
+}
+
+/// Whether the outgoing webhooks of `conversation`'s team are read before its bots are looked up: a channel, on a
+/// cloud that serves outgoing webhooks.
+#[must_use]
+pub fn reads_webhooks(core: &dyn Core, conversation: &str) -> bool {
+    core.capabilities().outgoing_webhooks
+        && teams_proto::is_team_thread_id(conversation.split(';').next().unwrap_or_default())
+}
+
+/// Reads the outgoing webhooks of the team of the channel `conversation`, so the bot index knows their replies'
+/// senders.
+pub async fn read_webhooks(core: &dyn Core, conversation: &str) {
+    if let Some(team) = crate::compose::channel_team(core, conversation).await {
+        let _ = core.outgoing_webhooks(team).await;
+    }
 }
 
 /// [`bot_app`] for the other one a 1:1 chat's id names, which may be a person: only an app the engine already knows

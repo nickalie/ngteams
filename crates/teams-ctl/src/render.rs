@@ -2,11 +2,14 @@
 //! record, one line per event, and an error with an ambiguous chat's candidates.
 //!
 //! Times are local (`YYYY-MM-DD HH:MM` in tables, `HH:MM:SS` on event lines). A message's line breaks are shown as
-//! ` ↵ `, so each message keeps to its row. The attachments of a message follow its text, each as
-//! `[<index>: <name>, <type>]`. In a channel, a reply's text starts with `(reply to <post>)`, a post's ends with its
-//! count of replies, and a post's subject comes before its text, after its email's origin. Under a `messages` table,
-//! a line says when the channel was not synced and when nothing older is stored. Any other control character is shown escaped (`\u{1b}`), so text from
-//! the app never drives the terminal. `--json` skips all of this ([`crate::cli`]): JSON escapes them itself.
+//! ` ↵ `, so each message keeps to its row. A message's marks go before its text (`(system)`, `(policy: <notice>)`,
+//! …); its attachments follow its text, each as `[<index>: <name>, <type>]`, then its links' previews, each as
+//! `<<title> <url>>`, then its reactions as `{<kind>x<count>[*] …}` (`*`: the account gave it). A bot's name is
+//! followed by `(bot)`, or by `(app)` where the app shows Teams' "App" mark. In a channel, a reply's text starts with
+//! `(reply to <post>)`, a post's ends with its count of replies, and a post's subject comes before its text, after its
+//! email's origin. Under a `messages` table, a line says when the channel was not synced and when nothing older is
+//! stored. Any other control character is shown escaped (`\u{1b}`), so text from the app never drives the terminal.
+//! `--json` skips all of this ([`crate::cli`]): JSON escapes them itself.
 
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -310,9 +313,10 @@ fn chat_table(chats: &[ChatRow]) -> String {
             chat.last_activity.map_or_else(|| "-".to_owned(), stamp),
             chat.chat_type.clone(),
             chat.title.clone(),
+            one_line(chat.preview.as_deref().unwrap_or_default()),
         ]
     });
-    table(&["ID", "UNREAD", "LAST", "TYPE", "TITLE"], rows)
+    table(&["ID", "UNREAD", "LAST", "TYPE", "TITLE", "PREVIEW"], rows)
 }
 
 fn message_table(messages: &[MessageRow], with_chat: bool) -> String {
@@ -339,11 +343,17 @@ fn sender(message: &MessageRow) -> String {
         .as_deref()
         .or(message.sender.as_deref())
         .unwrap_or("-");
-    if message.from_me {
-        format!("{who} (me)")
-    } else {
-        who.to_owned()
+    let mut who = who.to_owned();
+    for (on, mark) in [
+        (message.app, " (app)"),
+        (message.bot && !message.app, " (bot)"),
+        (message.from_me, " (me)"),
+    ] {
+        if on {
+            who.push_str(mark);
+        }
     }
+    who
 }
 
 fn message_text(message: &MessageRow) -> String {
@@ -356,10 +366,14 @@ fn message_text(message: &MessageRow) -> String {
         (message.edited, "(edited) "),
         (message.mentions_me, "(@me) "),
         (message.card, "(card) "),
+        (message.system, "(system) "),
     ] {
         if on {
             text.push_str(flag);
         }
+    }
+    if let Some(policy) = &message.policy {
+        let _ = write!(text, "(policy: {}) ", one_line(policy));
     }
     if let Some(email) = &message.email {
         let _ = write!(text, "({}) ", email_label(email));
@@ -377,6 +391,12 @@ fn message_text(message: &MessageRow) -> String {
     }
     for attachment in &message.attachments {
         let _ = write!(text, " [{}]", attachment_label(attachment));
+    }
+    for link in &message.links {
+        let _ = write!(text, " <{} {}>", one_line(&link.title), one_line(&link.url));
+    }
+    if !message.reactions.is_empty() {
+        let _ = write!(text, " {{{}}}", reaction_list(&message.reactions));
     }
     text
 }
@@ -612,10 +632,15 @@ fn calendar_table(events: &[CalendarRow]) -> String {
             stamp(event.start),
             stamp(event.end),
             calendar_flags(event),
-            event.subject.clone(),
+            event.organizer.clone().unwrap_or_else(|| "-".to_owned()),
+            one_line(&event.subject),
+            one_line(event.location.as_deref().unwrap_or_default()),
         ]
     });
-    table(&["ID", "START", "END", "FLAGS", "SUBJECT"], rows)
+    table(
+        &["ID", "START", "END", "FLAGS", "ORGANIZER", "SUBJECT", "LOCATION"],
+        rows,
+    )
 }
 
 /// One event: its row's fields, then what `calendar show` read whole (each when there is one), each attendee on a line

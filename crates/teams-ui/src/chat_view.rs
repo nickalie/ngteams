@@ -716,6 +716,18 @@ pub enum NameMark {
     App,
 }
 
+impl NameMark {
+    /// The mark of a message whose sender is the bot of `app`: the App mark on an outgoing webhook's.
+    #[must_use]
+    pub fn of(app: Option<&teams_proto::StoreApp>) -> Self {
+        if app.is_some_and(|app| app.definition.outgoing_webhook().is_some()) {
+            Self::App
+        } else {
+            Self::Plain
+        }
+    }
+}
+
 /// Where a message stands in a channel's threads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threaded {
@@ -3255,15 +3267,12 @@ impl ChatView {
         self.asks = ask;
         let core = Arc::clone(&self.core);
         // a channel's webhooks are read first, so the bot index knows their replies' senders
-        let webhooks = (core.capabilities().outgoing_webhooks
-            && teams_proto::is_team_thread_id(self.conversation.split(';').next().unwrap_or_default())
+        let webhooks = (crate::bot_face::reads_webhooks(core.as_ref(), &self.conversation)
             && asked.iter().any(|mri| crate::bot_face::is_bot(mri)))
         .then(|| self.conversation.clone());
         cx.spawn(async move |this, cx: &mut AsyncApp| {
-            if let Some(channel) = webhooks
-                && let Some(team) = crate::compose::channel_team(core.as_ref(), &channel).await
-            {
-                let _ = core.outgoing_webhooks(team).await;
+            if let Some(channel) = webhooks {
+                crate::bot_face::read_webhooks(core.as_ref(), &channel).await;
             }
             let mut found = Vec::new();
             let mut bots = Vec::new();
@@ -3373,12 +3382,13 @@ impl ChatView {
 
     /// What `message`'s sender's name carries: the App mark when an outgoing webhook sent it.
     fn name_mark(&self, message: &Message) -> NameMark {
-        let webhook = message
-            .sender
-            .as_deref()
-            .and_then(|sender| self.bot_faces.apps.get(sender))
-            .is_some_and(|app| app.app.definition.outgoing_webhook().is_some());
-        if webhook { NameMark::App } else { NameMark::Plain }
+        NameMark::of(
+            message
+                .sender
+                .as_deref()
+                .and_then(|sender| self.bot_faces.apps.get(sender))
+                .map(|app| &app.app),
+        )
     }
 
     /// A message's sender's name and whether it is a name (not an MRI): a bot's app's, else their profile's, else

@@ -32,6 +32,8 @@
 //!   `thread` reads one of its threads; the app syncs the channel first, within [`CHANNEL_SYNC`].
 //! - **History**: `messages` loads older history from the service when the store holds too few, within
 //!   [`HISTORY_LOAD`]. `--since` and `--until` ([`TimeArg`]) keep a time window, on `search` and `activity` too.
+//! - **Rows**: a `messages` row marks a bot's or an app's sender, a system line, a tenant policy's notice, its links'
+//!   previews and its reactions, as the chat view shows them ([`crate::render`] for the table).
 //! - **Downloads**: `messages` lists the attachments of each message. `download` asks the app to save them in the
 //!   folder `--out` names (the current folder without it), sent as an absolute path. The app reads the files, so the
 //!   client gets no token. `--name`, `--index` or `--all` selects them, and an existing file is replaced only with
@@ -115,7 +117,9 @@ pub enum Command {
     /// A chat's or a channel's messages, the newest first. A channel is synced first, as the app syncs it when it
     /// opens; each of its rows tells a post from a reply. When the store holds too few, the app loads older history
     /// from the service, as the chat view does on a scroll back. A card's text is the text on the card: each text,
-    /// fact and button.
+    /// fact and button. A row marks a bot `(bot)` or an app `(app)`, a system line `(system)`, a tenant policy's
+    /// notice `(policy: …)`, and gives the links' previews `<title url>` and the reactions `{kindxcount}` (`*`: the
+    /// account's own).
     Messages {
         /// The chat's id or title, or the channel's id, `<team> > <channel>` or name (`ngteamsctl teams`).
         chat: String,

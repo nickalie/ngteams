@@ -512,6 +512,15 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   watch of 20 people: each new person asked about drops the badge asked about longest ago, which shows unknown until
   its view asks again. It waits up to 20 s
   for someone the app did not know yet, then says `unknown`. The app reads no status message, so none is shown.
+- **Rows**: each `messages` row tells what the chat view shows with the message. In the table, a bot's or an app's
+  name is followed by `(bot)`, or by `(app)` where the app shows Teams' "App" mark (an outgoing webhook's reply). A
+  system line (a call that started, ended or was missed, people added, left or removed, a new chat name) has the text
+  that the chat view draws and starts with `(system)`. A tenant policy's notice starts the row as
+  `(policy: <notice>)`. After the text and the attachments come the links' previews, each `<<title> <url>>`, then the
+  reactions, `{<kind>x<count> …}`, with `*` on the account's own. In JSON the row has `bot`, `app`, `system`,
+  `policy`, `links` (`url`, `title`, `description`) and `reactions` (`reaction`, `count`, `mine`), each only when
+  there is one. The table of `chats` ends with each chat's preview line; the table of `calendar` shows the organizer
+  and the location.
 - **Downloads**: `messages` lists the attachments of each message after its text, `[<index>: <name>, <type>]`
   (in JSON, `attachments` with `index`, `name`, `kind` `file` or `picture`, and `file_type`; files first, then the
   pictures in the text). `download` saves them in `--out` (the current folder without it; made when it is not there). The app

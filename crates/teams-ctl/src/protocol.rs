@@ -724,6 +724,25 @@ pub struct MessageRow {
     /// The email that a channel post came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<EmailRow>,
+    /// The sender is a bot, an app or a service (`28:`), not a person. Left out when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bot: bool,
+    /// The app shows Teams' "App" mark beside the sender's name: an outgoing webhook's reply. Left out when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub app: bool,
+    /// A line that Teams says in the chat (a call that started, ended or was missed, people added, left or removed, a
+    /// new chat name), not a message that someone wrote. Its text is the line. Left out when `false`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub system: bool,
+    /// Its reactions as the chat shows them under it: each kind with how many gave it, in the order first given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<ReactionRow>,
+    /// What a tenant's policy did to it, in the words of Teams over its text ("This message was blocked.").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    /// The previews of the links it carries, as the cards under its text, in their order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkRow>,
 }
 
 /// The email that a channel post came from, as the post's card names it.
@@ -749,6 +768,15 @@ pub struct EmailPerson {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+}
+
+/// The preview of a link that a message carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkRow {
+    pub url: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 /// A file or a picture that a message carries.

@@ -2,17 +2,19 @@
 //!
 //! - `chats`: the chats the chat list lists, the latest activity first, each named, previewed and counted as its row
 //!   is ([`chat_list::build_row`]); `unread_only` keeps those with anything unread.
-//! - `messages`: a chat's or a channel's messages, the newest first, as plain text: the text messages and the lines
-//!   Teams says in a chat ("Meeting started", …) as the chat list's preview reads them ([`system_message::preview`]);
-//!   a card's text is the text on it, one line for each text, fact or button
-//!   (`teams_proto::chat::card::card_message_text`); the rest (a thread's events, a call's records) left out. `before`
-//!   pages back from a message; `since` and `until` keep a time window. When the store holds too few, the older pages
-//!   come from the service ([`Core::load_older`]), as the chat view loads them on a scroll back, within
-//!   [`HISTORY_LOAD`] and [`OLDER_PAGES`]; a read starts no sync of a chat never synced. The answer stops before a
-//!   message that would take its line over the wire's cap ([`MAX_LINE`]): fewer than asked, the client pages on from
-//!   the last one. The answer says why it stopped: `cut` at the limit or the cap, else `end`: the beginning only once
-//!   the service said nothing is older, `since` at the window's start, else `store`. Each row lists the message's
-//!   attachments as `download` names them ([`super::download`]).
+//! - `messages`: a chat's or a channel's messages, the newest first, as plain text: the text messages, and the lines
+//!   Teams says in a chat (a call's start and end, a missed call, people added, left or removed, a new chat name, …)
+//!   as the chat view draws them ([`system_message::shown`]), each marked `system`; a card's text is the text on it,
+//!   one line for each text, fact or button (`teams_proto::chat::card::card_message_text`); the rest (what the view
+//!   draws nothing for, a channel's own events) left out. `before` pages back from a message; `since` and `until`
+//!   keep a time window. When the store holds too few, the older pages come from the service
+//!   ([`Core::load_older`]), as the chat view loads them on a scroll back, within [`HISTORY_LOAD`] and
+//!   [`OLDER_PAGES`]; a read starts no sync of a chat never synced. The answer stops before a message that would take
+//!   its line over the wire's cap ([`MAX_LINE`]): fewer than asked, the client pages on from the last one. The answer
+//!   says why it stopped: `cut` at the limit or the cap, else `end`: the beginning only once the service said nothing
+//!   is older, `since` at the window's start, else `store`. Each row lists the message's attachments as `download`
+//!   names them ([`super::download`]), its reactions ([`chat_view::count_reactions`]), the notice of a tenant's policy
+//!   ([`policy_notice`]) and its links' previews ([`link_preview::previews_of`]), as the chat view shows them.
 //! - **A channel** ([`address::conversation`]): synced first, as the channel view syncs it when it opens
 //!   ([`Core::sync_conversation`]; a channel other than a team's general one is in no conversation list, so no
 //!   catch-up reads it), within [`CHANNEL_SYNC`]; a sync that fails or takes longer leaves the store's rows, with
@@ -33,7 +35,9 @@
 //!   is built) there is nothing to tell yet: the answer waits for it, up to [`FIRST_COUNT`], then says `timeout`
 //!   rather than 0.
 //!
-//! A sender's name is the engine's ([`Core::person`]), else the one the message carried.
+//! A sender's name is the engine's ([`Core::person`]), else the one the message carried; a bot's is its app's, when
+//! the engine finds one ([`bot_face::store_app`]). A bot's row is marked `bot`, and `app` where the chat view marks its
+//! name with "App" ([`NameMark::of`]).
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -45,19 +49,24 @@ use teams_core::activity::{ActivityFilter, ActivityItem, ActivityKind};
 use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
     ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, Cut, EmailPerson, EmailRow, ErrorCode, HISTORY_LOAD,
-    HistoryEnd, MemberRow, MessageRow, Outcome, Request, Response, ResponseLine, TEAMS_ANSWER, TeamRow, Unread,
-    UnreadRow,
+    HistoryEnd, LinkRow, MemberRow, MessageRow, Outcome, ReactionRow, Request, Response, ResponseLine, TEAMS_ANSWER,
+    TeamRow, Unread, UnreadRow,
 };
+use teams_proto::StoreApp;
 use teams_proto::chat::card::{CARD_TYPE, message_cards_text};
 use teams_proto::chat::parse_html;
 use teams_proto::chat::{EmailDetails, EmailUser};
-use teams_store::{ChannelKind, Message, PageCursor, Team};
+use teams_store::{ChannelKind, Message, PageCursor, Reaction, Team};
 use teams_ui::activity_view;
+use teams_ui::bot_face;
 use teams_ui::card_view::SENT_A_CARD;
 use teams_ui::chat_list;
+use teams_ui::chat_view::{self, NameMark, channel::THREAD_EVENT};
+use teams_ui::link_preview;
+use teams_ui::policy_notice;
 use teams_ui::rich_text::Mentions;
 use teams_ui::search::{self, MAX_HITS};
-use teams_ui::system_message::{self, Preview};
+use teams_ui::system_message::{self, Naming, Preview, Shown};
 use teams_ui::{Chats, Core, Tray};
 
 use super::address::{self, Addressed, Target, engine_error};
@@ -427,6 +436,7 @@ async fn read_back(
     // a loaded page brings its replies' posts: the rows after it name them
     let mut loaded_posts: Option<Posts> = None;
     let mut names = Names::default();
+    names.read_webhooks(core, conversation).await;
     let mut walk = Walk::from(start.clone());
     loop {
         // a page of one tells `--limit 0` whether an older row remains
@@ -442,7 +452,7 @@ async fn read_back(
                 Keep::Row => false,
                 Keep::Last => true,
             };
-            if let Some(text) = text_of(message) {
+            if let Some(text) = names.text(core, message).await {
                 if walk.rows.rows.len() == limit {
                     return Ok(walk.rows.done(Stop::Limit));
                 }
@@ -586,17 +596,23 @@ pub fn text_of(message: &Message) -> Option<ReadText> {
     }
     match system_message::preview(&message.message_type, &message.content, &message.conversation_id) {
         Preview::Skipped => None,
-        Preview::Said(text) => Some(ReadText { text, card: false }),
+        Preview::Said(text) => Some(ReadText {
+            text,
+            card: false,
+            system: true,
+        }),
         Preview::Text if !chat_list::is_text(message) => None,
         Preview::Text => Some(plain_text(message)),
     }
 }
 
-/// A message's text, and whether it carries cards: a card message, or a text message with a link's app cards.
+/// A message's text, whether it carries cards (a card message, or a text message with a link's app cards), and whether
+/// it is a line that Teams says in the chat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadText {
     pub text: String,
     pub card: bool,
+    pub system: bool,
 }
 
 /// A text message's whole text, read from its sanitized rich text (as it came for a `Text` message), without the
@@ -620,7 +636,38 @@ fn plain_text(message: &Message) -> ReadText {
     ReadText {
         text,
         card: cards.is_some() || message.message_type == CARD_TYPE,
+        system: false,
     }
+}
+
+/// Whether `conversation` is a channel (or a post's thread in one), whose own events the chat view leaves out.
+fn in_channel(conversation: &str) -> bool {
+    teams_proto::is_team_thread_id(conversation.split(';').next().unwrap_or(conversation))
+}
+
+/// A message's reactions as the wire gives them, as the chat view counts them ([`chat_view::count_reactions`]).
+#[must_use]
+pub fn reaction_rows(reactions: &[Reaction], me: &str) -> Vec<ReactionRow> {
+    chat_view::count_reactions(reactions, me)
+        .into_iter()
+        .map(|reaction| ReactionRow {
+            count: u64::try_from(reaction.count()).unwrap_or(u64::MAX),
+            reaction: reaction.key,
+            mine: reaction.mine,
+        })
+        .collect()
+}
+
+/// The previews of a message's links as the wire gives them.
+fn link_rows(message: &Message) -> Vec<LinkRow> {
+    link_preview::previews_of(message.properties.as_deref())
+        .into_iter()
+        .map(|preview| LinkRow {
+            url: preview.url,
+            title: preview.title,
+            description: preview.description,
+        })
+        .collect()
 }
 
 async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window) -> Result<Response, CtlError> {
@@ -833,18 +880,18 @@ fn not_counted() -> CtlError {
     CtlError::new(ErrorCode::Timeout, "the unread badge hasn't counted yet")
 }
 
-/// People's names as the engine has them, each asked once.
+/// People's names and bots' apps as the engine has them, each asked once.
 #[derive(Default)]
-struct Names(HashMap<String, Option<String>>);
+struct Names {
+    people: HashMap<String, Option<String>>,
+    apps: HashMap<String, Option<StoreApp>>,
+}
 
 impl Names {
     /// `mri`'s name: the engine's, else `carried` (the one a message of theirs carried).
     async fn name(&mut self, core: &dyn Core, mri: &str, carried: Option<&str>) -> Option<String> {
-        if !self.0.contains_key(mri) {
-            let name = core.person(mri.to_owned()).await.ok().and_then(|person| person.name);
-            self.0.insert(mri.to_owned(), name);
-        }
-        self.0
+        self.ask(core, mri).await;
+        self.people
             .get(mri)
             .cloned()
             .flatten()
@@ -852,14 +899,97 @@ impl Names {
             .filter(|name| !name.trim().is_empty())
     }
 
+    /// Asks the engine for `mri`'s name, once.
+    async fn ask(&mut self, core: &dyn Core, mri: &str) {
+        if !self.people.contains_key(mri) {
+            let name = core.person(mri.to_owned()).await.ok().and_then(|person| person.name);
+            self.people.insert(mri.to_owned(), name);
+        }
+    }
+
+    /// The app of the bot `mri`, once asked of the engine; `None` for a person.
+    async fn app(&mut self, core: &dyn Core, mri: &str) -> Option<&StoreApp> {
+        if !bot_face::is_bot(mri) {
+            return None;
+        }
+        if !self.apps.contains_key(mri) {
+            let app = bot_face::store_app(core, mri).await;
+            self.apps.insert(mri.to_owned(), app);
+        }
+        self.apps.get(mri).and_then(Option::as_ref)
+    }
+
+    /// Reads the outgoing webhooks of the channel `conversation`'s team, as the chat view does before it looks up a
+    /// bot: the bot index then knows their replies' senders.
+    async fn read_webhooks(&self, core: &dyn Core, conversation: &str) {
+        if bot_face::reads_webhooks(core, conversation) {
+            bot_face::read_webhooks(core, conversation).await;
+        }
+    }
+
+    /// A message's text as `messages` gives it (see the module docs): a text or card message's as [`text_of`] reads
+    /// it, a system message's line as the chat view draws it; `None` for one it leaves out.
+    async fn text(&mut self, core: &dyn Core, message: &Message) -> Option<ReadText> {
+        let preview = system_message::preview(&message.message_type, &message.content, &message.conversation_id);
+        if message.delete_time.is_some() || preview == Preview::Text {
+            return text_of(message);
+        }
+        if in_channel(&message.conversation_id) && message.message_type.starts_with(THREAD_EVENT) {
+            return None;
+        }
+        for mri in system_message::people(&message.message_type, &message.content) {
+            self.ask(core, &mri).await;
+        }
+        let names = Known {
+            me: core.me(),
+            names: &self.people,
+        };
+        let shown = system_message::shown(
+            &message.message_type,
+            &message.content,
+            &message.conversation_id,
+            message.sender.as_deref(),
+            &names,
+        );
+        match shown {
+            Some(Shown::Line(line) | Shown::TimedLine(line)) => Some(ReadText {
+                text: line.text(),
+                card: false,
+                system: true,
+            }),
+            Some(Shown::Nothing) => None,
+            Some(Shown::Transcript) | None => text_of(message),
+        }
+    }
+
     /// `message` as a row, its text `text`; a channel's (`posts`) with its post or its replies, its subject and its
     /// email.
     async fn row(&mut self, core: &dyn Core, message: &Message, text: ReadText, posts: Option<&Posts>) -> MessageRow {
         let me = core.me();
-        let sender_name = match &message.sender {
-            Some(sender) => self.name(core, sender, message.sender_name.as_deref()).await,
-            None => message.sender_name.clone(),
+        let app = match message.sender.as_deref() {
+            Some(sender) => self.app(core, sender).await.cloned(),
+            None => None,
         };
+        let sender_name = match (&message.sender, &app) {
+            (Some(_), Some(app)) => Some(app.app.name.clone()),
+            (Some(sender), None) => self.name(core, sender, message.sender_name.as_deref()).await,
+            (None, _) => message.sender_name.clone(),
+        };
+        let own = message.sender.as_deref() == Some(me);
+        let reactions = if message.delete_time.is_some() {
+            Vec::new()
+        } else {
+            let reactions = core
+                .reactions(message.conversation_id.clone(), message.id.clone())
+                .await
+                .unwrap_or_default();
+            reaction_rows(&reactions, me)
+        };
+        // the view's text message: a policy's notice and the links' cards go with its text
+        let shows_text = !text.system && message.delete_time.is_none() && message.message_type != CARD_TYPE;
+        let policy = shows_text
+            .then(|| policy_notice::of(message.properties.as_deref(), own))
+            .flatten();
         MessageRow {
             id: message.id.clone(),
             chat: message.conversation_id.clone(),
@@ -868,14 +998,21 @@ impl Names {
             at: message.arrival_time,
             text: text.text,
             card: text.card,
-            edited: message.edit_time.is_some(),
+            // the verdict's own update sets an edit time Teams doesn't show
+            edited: message.edit_time.is_some() && policy.is_none(),
             deleted: message.delete_time.is_some(),
-            from_me: message.sender.as_deref() == Some(me),
+            from_me: own,
             mentions_me: Mentions::of_message(message, me).names_me(),
             attachments: super::download::attachments(message)
                 .into_iter()
                 .map(|attachment| attachment.row)
                 .collect(),
+            bot: message.sender.as_deref().is_some_and(bot_face::is_bot),
+            app: NameMark::of(app.as_ref()) == NameMark::App,
+            system: text.system,
+            reactions,
+            policy: policy.map(|notice| policy_notice::words(notice, own).to_owned()),
+            links: if shows_text { link_rows(message) } else { Vec::new() },
             ..posts.map(|posts| posts.parts(message)).unwrap_or_default()
         }
     }
@@ -1016,6 +1153,27 @@ fn team_row(team: &Team) -> TeamRow {
                 archived: channel.about.archived,
             })
             .collect(),
+    }
+}
+
+/// How a system message names people in `messages`: by the names the engine gave, as the chat view names them.
+struct Known<'n> {
+    me: &'n str,
+    names: &'n HashMap<String, Option<String>>,
+}
+
+impl Naming for Known<'_> {
+    fn is_me(&self, mri: &str) -> bool {
+        mri == self.me
+    }
+
+    fn name(&self, mri: &str, carried: Option<&str>) -> String {
+        self.names
+            .get(mri)
+            .cloned()
+            .flatten()
+            .or_else(|| carried.map(str::to_owned))
+            .unwrap_or_else(|| chat_list::unnamed(mri).to_owned())
     }
 }
 

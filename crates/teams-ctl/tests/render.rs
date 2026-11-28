@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 
 use teams_ctl::protocol::{
     AccountRow, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChannelRow, ChatRow, Connection,
-    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, Hello, HistoryEnd, ManualStatus,
-    MessageRow, MessageSource, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile,
-    SyncReport, TeamRow, UiState, View, WindowState,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, Hello, HistoryEnd, LinkRow,
+    ManualStatus, MessageRow, MessageSource, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response,
+    SavedFile, SyncReport, TeamRow, UiState, View, WindowState,
 };
 use teams_ctl::render::{error, event, kinds, text};
 
@@ -89,16 +89,27 @@ fn the_answers_of_later_commands_read_plainly() {
          call-1  a@lab.invalid  19:lab@thread.v2  connected (ringing from Lab B) muted camera\n"
     );
     assert!(text(&Response::Call(call_row(false))).ends_with("connected muted camera\n"));
+    let located = CalendarRow {
+        location: Some(s("Room\u{1b} 4\neast")),
+        ..calendar_row(true)
+    };
+    let unorganized = CalendarRow {
+        organizer: None,
+        ..calendar_row(false)
+    };
     let calendar = text(&Response::Calendar {
-        events: vec![calendar_row(true), calendar_row(false)],
+        events: vec![located, unorganized],
     });
     let rows: Vec<&str> = calendar.lines().collect();
     assert!(
-        rows[0].starts_with("ID") && rows[0].ends_with("FLAGS            SUBJECT"),
+        rows[0].starts_with("ID") && rows[0].ends_with("FLAGS            ORGANIZER  SUBJECT  LOCATION"),
         "{calendar}"
     );
-    assert!(rows[1].ends_with("online,joinable  Standup"), "{calendar}");
-    assert!(rows[2].ends_with("-                Standup"), "{calendar}");
+    assert!(
+        rows[1].ends_with("online,joinable  Lab B      Standup  Room\\u{1b} 4 ↵ east"),
+        "{calendar}"
+    );
+    assert!(rows[2].ends_with("-                -          Standup"), "{calendar}");
     let event = text(&Response::CalendarEvent(Box::new(calendar_row(true))));
     assert!(
         event.contains("subject:   Standup\n") && event.contains("location:  -\n"),
@@ -965,4 +976,97 @@ fn the_notes_tell_why_an_answer_stopped() {
         ["(the line was full: --before <last id> gives older messages)"]
     );
     assert!(notes(None, None).is_empty());
+}
+
+#[test]
+fn a_chat_s_table_ends_with_its_preview() {
+    let previewed = text(&Response::Chats {
+        chats: vec![ChatRow {
+            id: s("19:x"),
+            title: s("X"),
+            chat_type: s("group"),
+            unread: 2,
+            last_activity: None,
+            preview: Some(s("B: see\nyou\u{7}")),
+        }],
+    });
+    assert!(
+        previewed.starts_with("ID    UNREAD  LAST  TYPE   TITLE  PREVIEW\n"),
+        "{previewed}"
+    );
+    assert!(
+        previewed.ends_with("\n19:x  2       -     group  X      B: see ↵ you\\u{7}\n"),
+        "{previewed}"
+    );
+}
+
+#[test]
+fn a_message_shows_its_sender_kind_system_mark_policy_links_and_reactions() {
+    let row = |sender_name: &str, text: &str| MessageRow {
+        id: s("7"),
+        chat: s("19:lab@thread.v2"),
+        sender: Some(s("28:synthetic-bot")),
+        sender_name: Some(s(sender_name)),
+        at: 1_700_000_000_000,
+        text: s(text),
+        ..MessageRow::default()
+    };
+    let reaction = |key: &str, count, mine| ReactionRow {
+        reaction: s(key),
+        count,
+        mine,
+    };
+    let rows = vec![
+        MessageRow {
+            bot: true,
+            reactions: vec![reaction("like", 2, true), reaction("heart", 1, false)],
+            ..row("Alerts", "disk full")
+        },
+        MessageRow {
+            bot: true,
+            app: true,
+            ..row("Build bot", "passed")
+        },
+        MessageRow {
+            system: true,
+            ..row("Lab B", "Lab B added Lab C to the chat.")
+        },
+        MessageRow {
+            from_me: true,
+            policy: Some(s("This message was blocked.")),
+            ..row("Lab A", "secret")
+        },
+        MessageRow {
+            links: vec![LinkRow {
+                url: s("https://example.invalid/page"),
+                title: s("A made-up\npage"),
+                description: Some(s("not shown")),
+            }],
+            ..row("Lab B", "see")
+        },
+    ];
+    let table = text(&Response::Messages {
+        messages: rows,
+        synced: None,
+        end: None,
+        cut: None,
+    });
+    let lines: Vec<&str> = table.lines().skip(1).collect();
+    assert!(
+        lines[0].ends_with("Alerts (bot)     disk full {likex2* heartx1}"),
+        "{table}"
+    );
+    assert!(lines[1].ends_with("Build bot (app)  passed"), "{table}");
+    assert!(
+        lines[2].ends_with("Lab B            (system) Lab B added Lab C to the chat."),
+        "{table}"
+    );
+    assert!(
+        lines[3].ends_with("Lab A (me)       (policy: This message was blocked.) secret"),
+        "{table}"
+    );
+    assert!(
+        lines[4].ends_with("Lab B            see <A made-up ↵ page https://example.invalid/page>"),
+        "{table}"
+    );
 }

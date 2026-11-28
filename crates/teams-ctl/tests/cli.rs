@@ -306,8 +306,8 @@ fn read_cases() -> Vec<Case> {
                 }],
             },
             shows: &[
-                "ID                UNREAD  LAST              TYPE   TITLE",
-                "19:lab@thread.v2  3       2023-11-14 22:13  group  Lab chat",
+                "ID                UNREAD  LAST              TYPE   TITLE     PREVIEW",
+                "19:lab@thread.v2  3       2023-11-14 22:13  group  Lab chat  hi",
             ],
         },
         Case {
@@ -961,7 +961,11 @@ fn calendar_cases() -> Vec<Case> {
             account: None,
             request: today.clone(),
             response: listed(),
-            shows: &["AAMk-sync", "online,joinable  Weekly sync", "Release day"],
+            shows: &[
+                "AAMk-sync",
+                "online,joinable  Avery Example  Weekly sync  Microsoft Teams Meeting",
+                "Release day",
+            ],
         },
         Case {
             args: &["calendar", "--today"],
