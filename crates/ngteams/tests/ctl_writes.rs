@@ -790,7 +790,7 @@ fn sync_answers_what_the_catch_up_stored() {
     let Response::Messages { messages, .. } = lab
         .ask(Request::Messages {
             chat: AB_CHAT.to_owned(),
-            limit: Some(5),
+            limit: Some(10),
             before: None,
             since: None,
             until: None,
