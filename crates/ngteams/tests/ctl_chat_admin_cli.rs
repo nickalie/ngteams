@@ -3,10 +3,11 @@
 //! runs in this process, lab account a's engine on the mock (`teams-mock`, loopback only).
 //!
 //! - `rename`, `add-people`, `mark-unread`, `activity read|unread` and `new-chat --topic`: each changes what a later
-//!   `chats`, `members` or `activity` shows.
-//! - The errors: `not_a_group_chat`, `unknown_chat`, `unknown_person` and `unknown_activity`, each with exit 1; a
-//!   usage error with exit 2.
-//! - The read-only app refuses each write with `refused_read_only`.
+//!   `chats`, `messages`, `members` or `activity` shows, with and without `--wait`, in the text and the `--json` form.
+//! - `add-people --history`: each choice goes out as its `shareHistoryTime`; `read` ends each unread mark.
+//! - The errors: `not_a_group_chat`, `unknown_chat`, `unknown_person`, `ambiguous_person`, `bad_request` and
+//!   `unknown_activity`, each with exit 1 and nothing sent; a usage error with exit 2.
+//! - The read-only app refuses each write with `refused_read_only` and sends nothing.
 //!
 //! Every name, address and id is made up.
 
@@ -41,7 +42,7 @@ use teams_core::engine::{self, EngineHandle, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
-use teams_mock::{AB_CHAT, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, TENANT};
+use teams_mock::{AB_CHAT, CHANNEL, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, TENANT};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -59,6 +60,7 @@ const CHILD_TEST: &str = "ngteamsctl_child";
 
 const UPN: &str = "bot-a@lab.example.test";
 const C_MAIL: &str = "cee@lab.example.test";
+const MEETING_CHAT: &str = "19:meeting_madeupcli@thread.v2";
 
 /// When this binary runs as `ngteamsctl` (see the module docs), it does what the `ngteamsctl` binary does.
 #[test]
@@ -117,20 +119,25 @@ impl Credentials for Tokens {
     }
 }
 
-/// The people search's answer: c for a query that c's name or mail holds.
+/// The people search's answer: b and c, each for a query that their name or mail holds.
 fn directory_answer(request: &Asked) -> ResponseTemplate {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
     let query = body["EntityRequests"][0]["query"]["queryString"]
         .as_str()
         .unwrap_or_default()
         .to_lowercase();
-    let results: Vec<Value> = if "cee example".contains(&query) || C_MAIL.contains(&query) {
-        vec![json!({ "Type": "People", "Source": {
-            "DisplayName": "Cee Example", "MRI": LAB_C, "UserPrincipalName": C_MAIL, "EmailAddresses": [C_MAIL],
-        }})]
-    } else {
-        Vec::new()
-    };
+    let results: Vec<Value> = [
+        (LAB_B, "Bee Example", "bee@lab.example.test"),
+        (LAB_C, "Cee Example", C_MAIL),
+    ]
+    .iter()
+    .filter(|(_, name, mail)| name.to_lowercase().contains(&query) || mail.contains(&query))
+    .map(|(mri, name, mail)| {
+        json!({ "Type": "People", "Source": {
+            "DisplayName": name, "MRI": mri, "UserPrincipalName": mail, "EmailAddresses": [mail],
+        }})
+    })
+    .collect();
     let answer = json!({ "EntitySets": [{ "ResultSets": [{ "Results": results, "MoreResultsAvailable": false }] }] });
     ResponseTemplate::new(200).set_body_raw(answer.to_string(), "application/json")
 }
@@ -143,7 +150,7 @@ struct Lab {
     /// The group chat of a and b, "Lab plans".
     group: String,
     dir: tempfile::TempDir,
-    _runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
 }
 
 impl Lab {
@@ -165,6 +172,7 @@ impl Lab {
             mock
         });
         let group = mock.add_group("Lab plans", &[LAB_A, LAB_B]).unwrap();
+        assert!(mock.add_meeting_chat(MEETING_CHAT, "Made-up sync", &[LAB_A, LAB_B]));
         let dir = tempfile::tempdir().unwrap();
         let handle = {
             let _entered = runtime.enter();
@@ -198,7 +206,7 @@ impl Lab {
             mock,
             group,
             dir,
-            _runtime: runtime,
+            runtime,
         };
         lab.ngteamsctl(&["sync"]).ok();
         lab
@@ -248,6 +256,71 @@ impl Lab {
             .cloned()
             .unwrap_or_else(|| panic!("{id} is listed: {chats}"))
     }
+
+    /// Asks `done` again until it holds: a write without `--wait` goes out after its answer.
+    fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
+        for _ in 0..50 {
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("{what}: not in time");
+    }
+
+    /// The chat `id`'s unread count, as `chats --json` shows it.
+    fn unread(&self, id: &str) -> u64 {
+        self.chat(id)["unread"].as_u64().unwrap_or(0)
+    }
+
+    /// The members' MRIs of `chat`, sorted, as `members --json` shows them.
+    fn members(&self, chat: &str) -> Vec<String> {
+        let members = self.ngteamsctl(&["--json", "members", chat]).json();
+        let mut mris: Vec<String> = members["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|member| member["mri"].as_str().map(str::to_owned))
+            .collect();
+        mris.sort();
+        mris
+    }
+
+    /// The writes the mock received: every request but a read or a people search.
+    fn writes(&self) -> Vec<String> {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() != "GET" && !request.url.path().contains("searchservice"))
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+
+    /// Each `shareHistoryTime` that an add of people to `chat` sent, by the MRI added, in the order sent.
+    fn share_times(&self, chat: &str) -> Vec<(String, i64)> {
+        let members = format!("/threads/{chat}/members");
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() == "PUT" && request.url.path().ends_with(&members))
+            .flat_map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap_or_default();
+                body["members"].as_array().cloned().unwrap_or_default()
+            })
+            .map(|member| {
+                (
+                    member["id"].as_str().unwrap_or_default().to_owned(),
+                    member["shareHistoryTime"].as_i64().unwrap_or(i64::MIN),
+                )
+            })
+            .collect()
+    }
+}
+
+fn sorted(mris: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = mris.iter().map(|&mri| mri.to_owned()).collect();
+    all.sort();
+    all
 }
 
 impl Drop for Lab {
@@ -415,4 +488,269 @@ fn the_read_only_app_refuses_each_chat_admin_write() {
         let error = lab.ngteamsctl(args).json_error();
         assert_eq!(error["code"], "refused_read_only", "{args:?}: {error}");
     }
+}
+
+#[test]
+fn a_renamed_chat_is_listed_and_read_by_its_new_name_and_the_old_name_is_gone() {
+    let lab = Lab::start(false);
+    let group = lab.group.clone();
+
+    let sent = lab.ngteamsctl(&["rename", "lab plans", "Lab roadmap"]);
+    assert!(sent.ok().contains(&format!("rename_chat {group}")), "{sent:?}");
+    lab.until("the new name is listed", |lab| {
+        lab.chat(&group)["title"] == "Lab roadmap"
+    });
+    let chats = lab.ngteamsctl(&["chats"]);
+    assert!(chats.ok().contains("Lab roadmap"), "{chats:?}");
+    let messages = lab.ngteamsctl(&["messages", "Lab roadmap"]);
+    assert!(messages.ok().contains("Lab roadmap"), "the name's line: {messages:?}");
+    let old = lab.ngteamsctl(&["--json", "messages", "Lab plans"]).json_error();
+    assert_eq!(old["code"], "unknown_chat", "{old}");
+
+    let off = lab.ngteamsctl(&["--json", "rename", &group, "", "--wait"]).json();
+    assert_eq!(
+        (off["write"].as_str(), off["state"].as_str()),
+        (Some("rename_chat"), Some("sent")),
+        "{off}"
+    );
+    assert_ne!(
+        lab.chat(&group)["title"],
+        "Lab roadmap",
+        "the chat is called by its people again"
+    );
+}
+
+#[test]
+fn add_people_sends_each_history_choice_and_members_shows_who_was_added() {
+    let lab = Lab::start(false);
+    let none = lab.mock.add_group("Lab none", &[LAB_A, LAB_B]).unwrap();
+    let all = lab.mock.add_group("Lab all", &[LAB_A, LAB_B]).unwrap();
+    let days = lab.mock.add_group("Lab days", &[LAB_A, LAB_B]).unwrap();
+    let alone = lab.mock.add_group("Lab alone", &[LAB_A]).unwrap();
+    lab.ngteamsctl(&["sync"]).ok();
+
+    lab.ngteamsctl(&["add-people", &lab.group, C_MAIL, "--wait"]).ok();
+    lab.ngteamsctl(&["add-people", &none, LAB_C, "--history", "none", "--wait"])
+        .ok();
+    lab.ngteamsctl(&["add-people", &all, "cee example", "--history", "all", "--wait"])
+        .ok();
+    let before = teams_now_ms();
+    let row = lab
+        .ngteamsctl(&["--json", "add-people", &days, LAB_C, "--history", "3", "--wait"])
+        .json();
+    assert_eq!(
+        (row["write"].as_str(), row["state"].as_str()),
+        (Some("add_members"), Some("sent")),
+        "{row}"
+    );
+    lab.ngteamsctl(&["add-people", &alone, LAB_B, C_MAIL, "--history", "all", "--wait"])
+        .ok();
+
+    let c = LAB_C.to_owned();
+    assert_eq!(
+        lab.share_times(&lab.group),
+        vec![(c.clone(), -1)],
+        "the default is none"
+    );
+    assert_eq!(lab.share_times(&none), vec![(c.clone(), -1)]);
+    assert_eq!(lab.share_times(&all), vec![(c.clone(), 0)]);
+    let three_days = 3 * 86_400_000;
+    let since = lab.share_times(&days);
+    assert!(
+        matches!(since.as_slice(), [(mri, at)] if *mri == c && (before - three_days - 60_000..=teams_now_ms() - three_days).contains(at)),
+        "three days back from now: {since:?}"
+    );
+    assert_eq!(lab.share_times(&alone), vec![(LAB_B.to_owned(), 0), (c, 0)]);
+
+    lab.ngteamsctl(&["sync"]).ok();
+    for chat in [&lab.group, &none, &all, &days] {
+        assert_eq!(lab.members(chat), sorted(&[LAB_A, LAB_B, LAB_C]), "{chat}");
+    }
+    assert_eq!(lab.members(&alone), sorted(&[LAB_A, LAB_B, LAB_C]));
+}
+
+fn teams_now_ms() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn each_refusal_of_a_chat_or_a_person_has_its_code_sends_nothing_and_the_text_form_tells_it() {
+    let lab = Lab::start(false);
+    let group = lab.group.clone();
+    lab.ngteamsctl(&["add-people", &group, LAB_C, "--wait"]).ok();
+    let before = lab.writes();
+    let error = |args: &[&str]| {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        lab.ngteamsctl(&all).json_error()
+    };
+    let ambiguous = error(&["add-people", &group, "example"]);
+    assert_eq!(ambiguous["candidates"].as_array().map(Vec::len), Some(2), "{ambiguous}");
+    for (args, code) in [
+        (&["rename", MEETING_CHAT, "Name"][..], "not_a_group_chat"),
+        (&["add-people", MEETING_CHAT, LAB_C], "not_a_group_chat"),
+        (&["rename", CHANNEL, "Name"], "not_a_group_chat"),
+        (&["add-people", CHANNEL, LAB_C], "not_a_group_chat"),
+        (&["mark-unread", CHANNEL], "bad_request"),
+        (&["add-people", &group, "example"], "ambiguous_person"),
+        // a part of a name
+        (&["add-people", &group, "Cee"], "ambiguous_person"),
+        // the account itself, and a member already
+        (&["add-people", &group, LAB_A], "bad_request"),
+        (&["add-people", &group, C_MAIL], "bad_request"),
+        (&["add-people", &group, "No Such Person"], "unknown_person"),
+        (&["mark-unread", AB_CHAT, "--from", "1"], "bad_request"),
+        // a 1:1 chat takes no name
+        (&["new-chat", LAB_B, "--topic", "Name"], "bad_request"),
+        (&["activity", "unread", "1"], "unknown_activity"),
+    ] {
+        assert_eq!(error(args)["code"], code, "{args:?}");
+    }
+
+    let text = lab.ngteamsctl(&["add-people", &group, "example", "--wait"]);
+    assert_eq!(text.code, 1, "{text:?}");
+    assert!(
+        text.stderr.contains("ambiguous_person") && text.stdout.is_empty(),
+        "{text:?}"
+    );
+    assert_eq!(lab.writes(), before, "nothing went out");
+}
+
+#[test]
+fn mark_unread_from_a_message_and_from_the_newest_shows_in_chats_and_read_ends_each_mark() {
+    let lab = Lab::start(false);
+    let group = lab.group.clone();
+    let first = lab.mock.post_as(LAB_B, &group, "<p>first from b</p>").unwrap();
+    lab.mock.post_as(LAB_B, &group, "<p>second from b</p>").unwrap();
+    lab.ngteamsctl(&["sync"]).ok();
+    lab.ngteamsctl(&["read", &group, "--wait"]).ok();
+    assert_eq!(lab.unread(&group), 0);
+
+    let from = lab.ngteamsctl(&["mark-unread", &group, "--from", &first, "--wait"]);
+    assert!(from.ok().contains(&format!("unread_mark {group} sent")), "{from:?}");
+    assert_eq!(lab.unread(&group), 2, "unread from b's first message on");
+    let listed = lab.ngteamsctl(&["--json", "chats", "--unread"]).json();
+    assert!(
+        listed["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|chat| chat["id"] == group.as_str()),
+        "{listed}"
+    );
+
+    lab.ngteamsctl(&["read", &group, "--wait"]).ok();
+    assert_eq!(lab.unread(&group), 0, "read ends the mark");
+
+    let newest = lab.ngteamsctl(&["mark-unread", "Lab plans"]);
+    assert!(newest.ok().contains("unread_mark"), "{newest:?}");
+    lab.until("unread from the newest message", |lab| lab.unread(&group) > 0);
+
+    lab.ngteamsctl(&["read", "Lab plans", "--wait"]).ok();
+    assert_eq!(lab.unread(&group), 0, "read ends the mark again");
+    let listed = lab.ngteamsctl(&["--json", "chats", "--unread"]).json();
+    assert!(
+        !listed["chats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|chat| chat["id"] == group.as_str()),
+        "{listed}"
+    );
+}
+
+#[test]
+fn activity_read_unread_and_read_all_in_the_text_form_show_in_a_later_activity() {
+    let lab = Lab::start(false);
+    let first = lab.mock.add_activity(LAB_A, &mention(31), false).unwrap();
+    let second = lab.mock.add_activity(LAB_A, &mention(32), false).unwrap();
+    lab.ngteamsctl(&["sync"]).ok();
+
+    let read = lab.ngteamsctl(&["activity", "read", &first, "--wait"]);
+    assert!(read.ok().contains("activity_read"), "{read:?}");
+    assert!(item_read(&lab, &first), "marked read");
+    assert!(!item_read(&lab, &second), "the other item stays unread");
+    let unread_only = lab.ngteamsctl(&["--json", "activity", "--filter", "unread"]).json();
+    let ids: Vec<&str> = unread_only["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert!(
+        ids.contains(&second.as_str()) && !ids.contains(&first.as_str()),
+        "{unread_only}"
+    );
+
+    // the item marked unread in the json form, the other one still read
+    let again = lab
+        .ngteamsctl(&["--json", "activity", "unread", &first, "--wait"])
+        .json();
+    assert_eq!(
+        (again["write"].as_str(), again["state"].as_str()),
+        (Some("activity_read"), Some("sent")),
+        "{again}"
+    );
+    assert!(!item_read(&lab, &first), "marked unread again");
+    lab.ngteamsctl(&["activity", "read", &second, "--wait"]).ok();
+    assert!(
+        item_read(&lab, &second) && !item_read(&lab, &first),
+        "only the second item is read"
+    );
+
+    // without --wait: the row's answer first, the feed read a moment later
+    let all = lab.ngteamsctl(&["activity", "read", "--all"]);
+    assert!(all.ok().contains("feed_read"), "{all:?}");
+    lab.until("all read", |lab| item_read(lab, &first) && item_read(lab, &second));
+}
+
+#[test]
+fn a_usage_error_of_a_chat_admin_command_exits_2_and_sends_nothing() {
+    let lab = Lab::start(false);
+    let group = lab.group.clone();
+    let before = lab.writes();
+    for args in [
+        &["rename", &group][..],
+        &["rename"],
+        &["add-people", &group],
+        &["add-people", &group, LAB_C, "--history", "0"],
+        &["add-people", &group, LAB_C, "--history", "some"],
+        &["add-people", &group, LAB_C, "--history"],
+        &["mark-unread"],
+        &["mark-unread", &group, "--from"],
+        &["activity", "read", "1", "--all"],
+        &["activity", "unread"],
+        &["activity", "unread", "--all"],
+        &["new-chat", LAB_B, LAB_C, "--topic"],
+    ] {
+        let run = lab.ngteamsctl(args);
+        assert_eq!(run.code, 2, "{args:?}: {run:?}");
+        assert!(run.stdout.is_empty() && !run.stderr.is_empty(), "{args:?}: {run:?}");
+    }
+    assert_eq!(lab.writes(), before, "nothing went out");
+}
+
+#[test]
+fn the_read_only_app_refuses_each_chat_admin_write_in_the_text_form_and_with_wait_and_sends_nothing() {
+    let lab = Lab::start(true);
+    let group = lab.group.clone();
+    for args in [
+        &["rename", &group, "Name", "--wait"][..],
+        &["add-people", &group, LAB_C, "--history", "all", "--wait"],
+        &["mark-unread", AB_CHAT, "--from", "1", "--wait"],
+        &["activity", "read", "--all", "--wait"],
+        &["activity", "unread", "1", "--wait"],
+        &["new-chat", LAB_B, LAB_C, "--topic", "Name", "--wait"],
+    ] {
+        let run = lab.ngteamsctl(args);
+        assert_eq!(run.code, 1, "{args:?}: {run:?}");
+        assert!(run.stderr.contains("refused_read_only"), "{args:?}: {run:?}");
+    }
+    assert_eq!(lab.writes(), Vec::<String>::new());
 }
