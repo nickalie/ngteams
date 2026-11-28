@@ -66,6 +66,17 @@ pub const CALL_ANSWER: std::time::Duration = std::time::Duration::from_secs(60);
 /// and when that runs out the event is still told, as part of a series.
 pub const CALENDAR_ANSWER: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// How long the app takes at most to answer a calendar write (`calendar respond`, `create`, `cancel`): the event's
+/// read whole first ([`CALENDAR_ANSWER`]), then the write, one attempt and one more after a token renewed or a short
+/// throttle ([`WRITE_ANSWER`]). Past it the app answers [`ErrorCode::Timeout`], and the write may still go out
+/// ([`UNANSWERED_EVENT_WRITE`]).
+pub const EVENT_WRITE_ANSWER: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// What to do about a calendar write whose outcome isn't known: it may have been saved, so the calendar is read before
+/// it is written again.
+pub const UNANSWERED_EVENT_WRITE: &str = "`ngteamsctl calendar` and `ngteamsctl calendar show <id>` show what the \
+                                          calendar holds: look there before writing it again";
+
 /// How long the app takes at most to answer a `download`: the files are read and written one after the other, a big
 /// file at the speed of the network. Past it the app answers [`ErrorCode::Timeout`], and the download continues to
 /// its end in the app, also with the files after the one it reads then.
@@ -300,6 +311,29 @@ pub enum Request {
         #[serde(default)]
         now: bool,
     },
+    /// Answer the invitation of event `event` as the event card's buttons do: its whole series with `series` (the
+    /// series' master answered), told to the organizer with `note` unless `no_send`.
+    RespondEvent {
+        event: String,
+        answer: RsvpChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        no_send: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        series: bool,
+    },
+    /// Create an event as the New event form saves it.
+    CreateEvent(Box<NewEvent>),
+    /// Cancel the account's own event `event` as its card's Cancel does (its whole series with `series`), `note` sent
+    /// with the cancellation.
+    CancelEvent {
+        event: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        series: bool,
+    },
     /// Open a Teams link (a meeting's join link) as the app would.
     OpenLink { url: String },
     /// Save attachments of a message in the folder `dir` (an absolute path), each file by the name it has in the
@@ -335,6 +369,131 @@ pub enum Request {
 
 /// How a calendar date is spelled on the wire and the command line.
 pub const DATE_FORMAT: &str = "%Y-%m-%d";
+
+/// How a local time of an event is spelled on the wire and the command line.
+pub const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M";
+
+/// An answer to an invitation, as the event card's buttons give it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RsvpChoice {
+    Accept,
+    Tentative,
+    Decline,
+}
+
+/// How a new event repeats: the choices of the New event form's repeat drop-down, each from the start's day.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepeatChoice {
+    /// Every weekday (Mon - Fri).
+    Weekdays,
+    Daily,
+    /// On the start's weekday.
+    Weekly,
+    /// On the start's week of the month.
+    Monthly,
+    /// On the start's date.
+    Yearly,
+}
+
+/// A new event, with the fields of the New event form.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewEvent {
+    #[serde(default)]
+    pub subject: String,
+    /// The local start ([`TIME_FORMAT`]); for an all-day event its first day ([`DATE_FORMAT`]).
+    pub start: String,
+    /// The local end ([`TIME_FORMAT`]); for an all-day event its last day, included ([`DATE_FORMAT`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// How long it lasts, in minutes, instead of `end`; 30 without either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub all_day: bool,
+    /// The required attendees' addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attendees: Vec<String>,
+    /// The optional attendees' addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// Its text, plain: each line a paragraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// A Teams meeting.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub online: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<RepeatChoice>,
+    /// The series' last day ([`DATE_FORMAT`]); it never ends without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
+}
+
+/// The longest event [`event_times`] takes, in days: a year.
+const LONGEST_EVENT_DAYS: i64 = 366;
+
+/// A new event's local start and end, and the last day of its series, read from `event` (see [`NewEvent`]): an
+/// all-day event from the midnight of its first day to the one after its last.
+///
+/// # Errors
+/// [`ErrorCode::BadRequest`] for a time or date that doesn't read, an end not after the start, a length of more than
+/// [`LONGEST_EVENT_DAYS`] days, minutes for an all-day event, or a last day of a series before its start or without a
+/// repeat.
+pub fn event_times(
+    event: &NewEvent,
+) -> Result<(chrono::NaiveDateTime, chrono::NaiveDateTime, Option<chrono::NaiveDate>), CtlError> {
+    let bad = |message: String| CtlError::new(ErrorCode::BadRequest, message);
+    let date = |text: &str| {
+        chrono::NaiveDate::parse_from_str(text.trim(), DATE_FORMAT)
+            .map_err(|_| bad(format!("{text:?} isn't a date (YYYY-MM-DD)")))
+    };
+    let time = |text: &str| {
+        chrono::NaiveDateTime::parse_from_str(text.trim(), TIME_FORMAT)
+            .map_err(|_| bad(format!("{text:?} isn't a local time (YYYY-MM-DDTHH:MM)")))
+    };
+    let (start, end) = if event.all_day {
+        if event.minutes.is_some() {
+            return Err(bad("an all-day event takes days, not minutes".to_owned()));
+        }
+        let first = date(&event.start)?;
+        let last = event.end.as_deref().map(date).transpose()?.unwrap_or(first);
+        let after = last
+            .succ_opt()
+            .ok_or_else(|| bad(format!("{last} is the calendar's last day")))?;
+        (
+            first.and_time(chrono::NaiveTime::MIN),
+            after.and_time(chrono::NaiveTime::MIN),
+        )
+    } else {
+        let start = time(&event.start)?;
+        let end = match (&event.end, event.minutes) {
+            (Some(end), _) => time(end)?,
+            (None, minutes) => start
+                .checked_add_signed(chrono::TimeDelta::minutes(i64::from(minutes.unwrap_or(30))))
+                .ok_or_else(|| bad("the event ends after the calendar's last day".to_owned()))?,
+        };
+        (start, end)
+    };
+    if end <= start {
+        return Err(bad(format!("the event's end ({end}) isn't after its start ({start})")));
+    }
+    if end - start > chrono::TimeDelta::days(LONGEST_EVENT_DAYS) {
+        return Err(bad(format!("the event lasts more than {LONGEST_EVENT_DAYS} days")));
+    }
+    let until = event.until.as_deref().map(date).transpose()?;
+    match until {
+        Some(_) if event.repeat.is_none() => Err(bad("a last day needs a repeat".to_owned())),
+        Some(until) if until < start.date() => Err(bad(format!(
+            "the series' last day ({until}) is before its start ({})",
+            start.date()
+        ))),
+        _ => Ok((start, end, until)),
+    }
+}
 
 /// The window [`Request::Calendar`] reads, in ms since the epoch: from the local midnight starting `from` to the one
 /// ending `to`, both days included. Without `from` it starts `today`; without `to` it ends with its first day.
@@ -536,6 +695,8 @@ pub enum Response {
         events: Vec<CalendarRow>,
     },
     CalendarEvent(Box<CalendarRow>),
+    /// A calendar write that the engine confirmed.
+    EventWritten(EventWritten),
     /// The files a `download` saved, in the order of the message.
     Downloaded {
         files: Vec<SavedFile>,
@@ -1025,6 +1186,33 @@ pub struct CalendarRow {
     pub body: Option<String>,
 }
 
+/// A calendar write that the engine confirmed: what it did, and to which event.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EventWritten {
+    pub action: EventAction,
+    /// The event written: the one answered (a series' master for a whole series), cancelled or deleted, or the new
+    /// one. Absent only for a new event whose answer didn't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The new event's row, as `calendar` lists it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<Box<CalendarRow>>,
+}
+
+/// What a calendar write did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventAction {
+    Accepted,
+    Tentative,
+    Declined,
+    Created,
+    /// The meeting was cancelled: its attendees were told.
+    Cancelled,
+    /// An own event with no attendees was deleted, as its card's Delete does.
+    Deleted,
+}
+
 /// Someone an event invites.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttendeeRow {
@@ -1097,6 +1285,11 @@ pub enum ErrorCode {
     NoMeeting,
     /// The calendar has no event of the id given.
     UnknownEvent,
+    /// The app offers no such write for the event: a cancel of another organizer's event, an answer to an own,
+    /// cancelled or unasked one, or a whole series for an event of none.
+    NotOffered,
+    /// The write went out, but its outcome isn't known: it may have been saved ([`UNANSWERED_EVENT_WRITE`]).
+    OutcomeUnknown,
     /// No tray item to hide the window to.
     NoTray,
     /// The main window is closed.
@@ -1140,6 +1333,8 @@ impl ErrorCode {
             Self::NoVideo => "no_video",
             Self::NoMeeting => "no_meeting",
             Self::UnknownEvent => "unknown_event",
+            Self::NotOffered => "not_offered",
+            Self::OutcomeUnknown => "outcome_unknown",
             Self::NoTray => "no_tray",
             Self::NoWindow => "no_window",
             Self::UnknownAction => "unknown_action",

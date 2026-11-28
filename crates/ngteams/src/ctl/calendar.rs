@@ -21,7 +21,11 @@
 //! `/meet/` link alone, which the calendar opens in the browser) is [`ErrorCode::NoMeeting`], its link told.
 //! **An event's row** says `joinable` for such an event in an app that shows calls and isn't read-only.
 //!
-//! An id the service has no event of is [`ErrorCode::UnknownEvent`] (`calendar show`, `join meeting`).
+//! - `calendar respond`, `create` and `cancel`: the calendar's writes, as its event card and its New event form write
+//!   it ([`write`]), answered within [`EVENT_WRITE_ANSWER`].
+//!
+//! An id the service has no event of is [`ErrorCode::UnknownEvent`] (`calendar show`, `join meeting`, `calendar
+//! respond` and `cancel`).
 //!
 //! **The account**: the one `--account` names, otherwise the one the window shows (an event is its account's own).
 //! A join while a call is up, rings or is being set up there or on another account is refused ([`ErrorCode::Busy`]),
@@ -36,8 +40,8 @@ use std::pin::{Pin, pin};
 use gpui::{App, AsyncApp, WeakEntity};
 use teams_core::{CalendarEvent, EngineError, EventResponse, FullEvent};
 use teams_ctl::protocol::{
-    AttendeeRow, CALENDAR_ANSWER, CALL_ANSWER, CalendarRow, CtlError, ErrorCode, EventAnswer, Request, Response,
-    calendar_window, local_today,
+    AttendeeRow, CALENDAR_ANSWER, CALL_ANSWER, CalendarRow, CtlError, EVENT_WRITE_ANSWER, ErrorCode, EventAnswer,
+    Request, Response, UNANSWERED_EVENT_WRITE, calendar_window, local_today,
 };
 use teams_proto::MAX_CALENDAR_WINDOW_MS;
 use teams_proto::chat::parse_html;
@@ -53,13 +57,15 @@ use super::dispatch::alive;
 use super::writes::{before, within};
 use crate::app::Running;
 
+pub mod write;
+
 /// Whether `request` is a calendar command (see the module docs).
 #[must_use]
 pub fn serves(request: &Request) -> bool {
     matches!(
         request,
         Request::Calendar { .. } | Request::CalendarEvent { .. } | Request::JoinMeeting { .. }
-    )
+    ) || write::serves(request)
 }
 
 /// `request`, a calendar command, answered for `account` (see the module docs).
@@ -93,6 +99,19 @@ pub async fn answer(
     })?;
     let core = &*addressed.core;
     let executor = cx.background_executor().clone();
+    if write::serves(request) {
+        let late = format!(
+            "the event write wasn't answered in {}s: it may still go out. {UNANSWERED_EVENT_WRITE}",
+            EVENT_WRITE_ANSWER.as_secs()
+        );
+        return within(
+            EVENT_WRITE_ANSWER,
+            &late,
+            write::answer(core, request, joinable),
+            &executor,
+        )
+        .await;
+    }
     let late = format!("the calendar wasn't read in {}s", CALENDAR_ANSWER.as_secs());
     match request {
         Request::Calendar { from, to } => {

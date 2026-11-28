@@ -615,6 +615,33 @@ async fn invalid_changes_and_uncertain_or_refused_writes_are_never_resent() {
 }
 
 #[tokio::test]
+async fn a_write_whose_outcome_is_not_known_is_uncertain_and_not_sent_again() {
+    let rig = running_engine(true).await;
+    identity(&rig.server).await;
+    let respond = format!("{EVENT}/respond");
+    Mock::given(method("PUT"))
+        .and(path(respond.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![b' '; 5 * 1024 * 1024]))
+        .mount(&rig.server)
+        .await;
+    let answered = rig
+        .handle
+        .write_event(EventWrite::Respond {
+            id: "MadeUpEvent".to_owned(),
+            answer: teams_core::RsvpAnswer::Accept,
+            send: true,
+            comment: None,
+        })
+        .await;
+    assert!(
+        matches!(answered, Err(EngineError::EventUncertain { kind: "answer", .. })),
+        "{answered:?}"
+    );
+    assert_eq!(requests(&rig.server, "PUT", &respond).await.len(), 1, "one attempt");
+    rig.handle.shutdown();
+}
+
+#[tokio::test]
 async fn an_engine_without_the_middle_tier_saves_no_event_and_sends_nothing() {
     let rig = running_engine(false).await;
     let refused = rig.handle.write_event(EventWrite::Create(draft())).await;

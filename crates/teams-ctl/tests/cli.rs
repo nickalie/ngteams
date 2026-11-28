@@ -27,11 +27,13 @@ use teams_ctl::codec::{LineReader, decode_request};
 use teams_ctl::path::Env;
 use teams_ctl::protocol::{
     AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, ChannelRow,
-    ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, ErrorCode, EventFilter, EventLine, HISTORY_LOAD, Hello,
-    HistoryEnd, ManualStatus, MemberRow, MessageRow, MessageSource, OpenTarget, OutboxRow, OutboxState, Outcome,
-    OwnStatus, PEOPLE_ANSWER, PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, Request,
-    RequestLine, Response, ResponseLine, SYNC_ANSWER, SavedFile, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow,
-    Toggle, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
+    ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
+    EventFilter, EventLine, EventWritten, HISTORY_LOAD, Hello, HistoryEnd, ManualStatus, MemberRow, MessageRow,
+    MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER, PRESENCE_WAIT,
+    PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RepeatChoice, Request, RequestLine, Response, ResponseLine,
+    RsvpChoice, SYNC_ANSWER, SavedFile, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle,
+    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp,
+    WindowState,
 };
 
 fn accept(listener: &UnixListener) -> teams_ctl::transport::Stream {
@@ -1013,6 +1015,195 @@ fn calendar_cases() -> Vec<Case> {
     ]
 }
 
+fn written(action: EventAction, id: &str) -> Response {
+    Response::EventWritten(EventWritten {
+        action,
+        id: Some(s(id)),
+        event: None,
+    })
+}
+
+/// The calendar writes: each one's request, and what its answer shows.
+fn calendar_write_cases() -> Vec<Case> {
+    calendar_respond_cases()
+        .into_iter()
+        .chain(calendar_create_cases())
+        .chain(calendar_cancel_cases())
+        .collect()
+}
+
+/// `calendar respond`, each answer, with a note, for the series and unsent.
+fn calendar_respond_cases() -> Vec<Case> {
+    let respond = |answer, note: Option<&str>, no_send, series| Request::RespondEvent {
+        event: s("AAMk-sync"),
+        answer,
+        note: note.map(s),
+        no_send,
+        series,
+    };
+    vec![
+        Case {
+            args: &["calendar", "respond", "AAMk-sync", "accept"],
+            account: None,
+            request: respond(RsvpChoice::Accept, None, false, false),
+            response: written(EventAction::Accepted, "AAMk-sync"),
+            shows: &["accepted AAMk-sync"],
+        },
+        Case {
+            args: &[
+                "calendar",
+                "respond",
+                "AAMk-sync",
+                "tentative",
+                "--note",
+                "Maybe",
+                "--series",
+            ],
+            account: None,
+            request: respond(RsvpChoice::Tentative, Some("Maybe"), false, true),
+            response: written(EventAction::Tentative, "AAMk-series"),
+            shows: &["tentative AAMk-series"],
+        },
+        Case {
+            args: &[
+                "--account",
+                "1",
+                "calendar",
+                "respond",
+                "AAMk-sync",
+                "decline",
+                "--no-send",
+            ],
+            account: Some("1"),
+            request: respond(RsvpChoice::Decline, None, true, false),
+            response: written(EventAction::Declined, "AAMk-sync"),
+            shows: &["declined AAMk-sync"],
+        },
+    ]
+}
+
+/// A new event with each field of the form.
+fn planning() -> NewEvent {
+    NewEvent {
+        subject: s("Planning"),
+        start: s("2026-11-02T10:00"),
+        end: Some(s("2026-11-02T11:00")),
+        attendees: vec![s("avery@example.com"), s("riley@example.com")],
+        optional: vec![s("casey@example.com")],
+        location: Some(s("Room 1")),
+        body: Some(s("Agenda")),
+        online: true,
+        repeat: Some(RepeatChoice::Weekly),
+        until: Some(s("2026-11-30")),
+        ..NewEvent::default()
+    }
+}
+
+/// `calendar create`, with each field, all day, and with a length.
+fn calendar_create_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &[
+                "calendar",
+                "create",
+                "--title",
+                "Planning",
+                "--start",
+                "2026-11-02T10:00",
+                "--end",
+                "2026-11-02T11:00",
+                "--attendee",
+                "avery@example.com,riley@example.com",
+                "--optional",
+                "casey@example.com",
+                "--location",
+                "Room 1",
+                "--body",
+                "Agenda",
+                "--teams-meeting",
+                "--repeat",
+                "weekly",
+                "--until",
+                "2026-11-30",
+            ],
+            account: None,
+            request: Request::CreateEvent(Box::new(planning())),
+            response: Response::EventWritten(EventWritten {
+                action: EventAction::Created,
+                id: Some(s("AAMk-new")),
+                event: Some(Box::new(calendar_row("AAMk-new", "Planning", true))),
+            }),
+            shows: &[
+                "created AAMk-new",
+                "subject:   Planning",
+                "location:  Microsoft Teams Meeting",
+            ],
+        },
+        Case {
+            args: &[
+                "calendar",
+                "create",
+                "--start",
+                "2026-11-02",
+                "--all-day",
+                "--location",
+                " ",
+            ],
+            account: None,
+            request: Request::CreateEvent(Box::new(NewEvent {
+                start: s("2026-11-02"),
+                all_day: true,
+                ..NewEvent::default()
+            })),
+            response: Response::EventWritten(EventWritten {
+                action: EventAction::Created,
+                id: None,
+                event: None,
+            }),
+            shows: &["created"],
+        },
+        Case {
+            args: &["calendar", "create", "--start", "2026-11-02T10:00", "--duration", "45"],
+            account: None,
+            request: Request::CreateEvent(Box::new(NewEvent {
+                start: s("2026-11-02T10:00"),
+                minutes: Some(45),
+                ..NewEvent::default()
+            })),
+            response: written(EventAction::Created, "AAMk-new"),
+            shows: &["created AAMk-new"],
+        },
+    ]
+}
+
+/// `calendar cancel`, of a series with a note, and of an event for nobody.
+fn calendar_cancel_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["calendar", "cancel", "AAMk-review", "--note", "Moved", "--series"],
+            account: None,
+            request: Request::CancelEvent {
+                event: s("AAMk-review"),
+                note: Some(s("Moved")),
+                series: true,
+            },
+            response: written(EventAction::Cancelled, "AAMk-series"),
+            shows: &["cancelled AAMk-series"],
+        },
+        Case {
+            args: &["calendar", "cancel", "AAMk-quiet"],
+            account: None,
+            request: Request::CancelEvent {
+                event: s("AAMk-quiet"),
+                note: None,
+                series: false,
+            },
+            response: written(EventAction::Deleted, "AAMk-quiet"),
+            shows: &["deleted AAMk-quiet"],
+        },
+    ]
+}
+
 /// `join meeting`, with and without `--now`.
 fn join_meeting_cases() -> Vec<Case> {
     let join = |now| Request::JoinMeeting {
@@ -1219,7 +1410,11 @@ fn a_download_is_waited_for_past_the_app_s_own_bound_on_it() {
 
 #[test]
 fn each_calendar_command_asks_its_request_and_prints_its_answer() {
-    for case in calendar_cases().into_iter().chain(join_meeting_cases()) {
+    for case in calendar_cases()
+        .into_iter()
+        .chain(calendar_write_cases())
+        .chain(join_meeting_cases())
+    {
         let args = case.args;
         let (run, request) = run_one(Server::answering(case.response), args);
         assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
@@ -1248,6 +1443,56 @@ fn a_calendar_date_that_does_not_read_or_a_join_without_a_chat_is_a_usage_error(
         &["calendar", "show"],
         &["join"],
         &["join", "meeting"],
+        &["calendar", "respond", "AAMk"],
+        &["calendar", "respond", "AAMk", "maybe"],
+        &["calendar", "respond", "AAMk", "accept", "--note", "x", "--no-send"],
+        &["calendar", "create", "--title", "No start"],
+        &[
+            "calendar",
+            "create",
+            "--start",
+            "2026-11-02",
+            "--all-day",
+            "--duration",
+            "30",
+        ],
+        &[
+            "calendar",
+            "create",
+            "--start",
+            "2026-11-02T10:00",
+            "--end",
+            "2026-11-02T11:00",
+            "--duration",
+            "30",
+        ],
+        &[
+            "calendar",
+            "create",
+            "--start",
+            "2026-11-02T10:00",
+            "--until",
+            "2026-11-30",
+        ],
+        &[
+            "calendar",
+            "create",
+            "--start",
+            "2026-11-02T10:00",
+            "--repeat",
+            "hourly",
+        ],
+        &[
+            "calendar",
+            "create",
+            "--start",
+            "2026-11-02T10:00",
+            "--repeat",
+            "daily",
+            "--until",
+            "soon",
+        ],
+        &["calendar", "cancel"],
     ] {
         let run = ctl(home.path(), &home.path().join("nobody.sock"), args);
         assert_eq!(run.code, 2, "{args:?}: {}", run.stderr);
@@ -1265,6 +1510,17 @@ fn a_meeting_s_join_is_waited_for_as_a_call_command_and_a_calendar_read_past_its
         assert_eq!(
             answer_time(&parsed(args).command),
             CALENDAR_ANSWER + default,
+            "{args:?}"
+        );
+    }
+    for args in [
+        &["calendar", "respond", "AAMk", "accept"][..],
+        &["calendar", "create", "--start", "2026-11-02T10:00"],
+        &["calendar", "cancel", "AAMk"],
+    ] {
+        assert_eq!(
+            answer_time(&parsed(args).command),
+            EVENT_WRITE_ANSWER + default,
             "{args:?}"
         );
     }
@@ -1428,22 +1684,26 @@ fn a_write_s_answer_is_waited_for_past_the_app_s_own_bound_on_it() {
 
 #[test]
 fn a_write_left_unanswered_says_it_may_still_go_out_and_where_to_look() {
-    let told = |error: &ClientError, write: bool| {
+    let told = |error: &ClientError, unanswered: Option<&str>| {
         let mut err = Vec::new();
-        let exit = ask_failed(&mut err, error, write);
+        let exit = ask_failed(&mut err, error, unanswered);
         (exit, String::from_utf8(err).unwrap())
     };
-    let (exit, write) = told(&ClientError::Timeout, true);
+    let (exit, write) = told(&ClientError::Timeout, Some(UNANSWERED_WRITE));
     assert_eq!(exit, Exit::Error);
     assert!(write.contains("may still go out"), "{write}");
     assert!(write.contains("--kind outbox"), "{write}");
+    let (exit, event) = told(&ClientError::Timeout, Some(UNANSWERED_EVENT_WRITE));
+    assert_eq!(exit, Exit::Error);
+    assert!(event.contains("may still go out"), "{event}");
+    assert!(event.contains("`ngteamsctl calendar show <id>`"), "{event}");
     // a read that timed out wrote nothing; a write the app closed on or refused is told as any other
     for (error, write) in [
-        (ClientError::Timeout, false),
-        (ClientError::Closed, true),
+        (ClientError::Timeout, None),
+        (ClientError::Closed, Some(UNANSWERED_WRITE)),
         (
             ClientError::Server(CtlError::new(ErrorCode::Engine, "the engine stopped")),
-            true,
+            Some(UNANSWERED_WRITE),
         ),
     ] {
         let (exit, said) = told(&error, write);

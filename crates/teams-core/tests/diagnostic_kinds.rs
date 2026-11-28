@@ -104,6 +104,13 @@ fn request_errors_are_named_without_message_ids_or_failure_text() {
             },
             "event not saved",
         ),
+        (
+            EngineError::EventUncertain {
+                kind: "creation",
+                why: PRIVATE.to_owned(),
+            },
+            "event outcome unknown",
+        ),
         (EngineError::SearchFailed, "search failed"),
     ] {
         assert_eq!(error.kind(), kind);

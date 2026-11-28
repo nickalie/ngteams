@@ -13,8 +13,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use teams_ctl::codec::{BadLine, decode_request};
 use teams_ctl::protocol::{
-    ChatRef, CtlError, CtlEvent, ErrorCode, EventFilter, EventLine, Hello, OpenTarget, Outcome, Request, RequestLine,
-    Response, ResponseLine, calendar_window, local_today, midnight_in,
+    ChatRef, CtlError, CtlEvent, ErrorCode, EventFilter, EventLine, Hello, NewEvent, OpenTarget, Outcome, RepeatChoice,
+    Request, RequestLine, Response, ResponseLine, calendar_window, event_times, local_today, midnight_in,
 };
 
 /// The variant's place: exhaustive, so a new request fails to compile here until it has a sample.
@@ -66,9 +66,12 @@ fn request_index(request: &Request) -> usize {
         Request::People { .. } => 43,
         Request::Person { .. } => 44,
         Request::Presence { .. } => 45,
+        Request::RespondEvent { .. } => 46,
+        Request::CreateEvent(_) => 47,
+        Request::CancelEvent { .. } => 48,
     }
 }
-const REQUESTS: usize = 46;
+const REQUESTS: usize = 49;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -142,6 +145,16 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":67,"cmd":"people","query":"b@lab.invalid"}"#,
     r#"{"id":68,"cmd":"person","who":"8:orgid:b"}"#,
     r#"{"id":69,"cmd":"presence","people":["8:orgid:b","c@lab.invalid","Lab D"]}"#,
+    r#"{"id":70,"cmd":"respond_event","event":"AAMk-synthetic","answer":"accept","note":"See you","series":true}"#,
+    r#"{"id":71,"cmd":"respond_event","event":"AAMk-synthetic","answer":"tentative"}"#,
+    r#"{"id":72,"cmd":"respond_event","event":"AAMk-synthetic","answer":"decline","no_send":true}"#,
+    r#"{"id":73,"cmd":"create_event","subject":"Planning","start":"2026-11-02T10:00","end":"2026-11-02T11:00","attendees":["b@lab.invalid"],"optional":["c@lab.invalid"],"location":"Room 1","body":"Agenda","online":true,"repeat":"weekdays","until":"2026-11-30"}"#,
+    r#"{"id":74,"cmd":"create_event","subject":"","start":"2026-11-02","all_day":true,"repeat":"daily"}"#,
+    r#"{"id":75,"cmd":"create_event","subject":"Short","start":"2026-11-02T10:00","minutes":15,"repeat":"weekly"}"#,
+    r#"{"id":76,"cmd":"create_event","subject":"","start":"2026-11-02T10:00","repeat":"monthly"}"#,
+    r#"{"id":77,"cmd":"create_event","subject":"","start":"2026-11-02T10:00","repeat":"yearly"}"#,
+    r#"{"id":78,"cmd":"cancel_event","event":"AAMk-synthetic","note":"Moved","series":true}"#,
+    r#"{"id":79,"cmd":"cancel_event","event":"AAMk-synthetic"}"#,
 ];
 
 /// `text` read as a `T` and written again: the same JSON.
@@ -272,9 +285,10 @@ fn response_index(response: &Response) -> usize {
         Response::People { .. } => 23,
         Response::Person(_) => 24,
         Response::Presence { .. } => 25,
+        Response::EventWritten(_) => 26,
     }
 }
-const RESPONSES: usize = 26;
+const RESPONSES: usize = 27;
 
 /// One `ok` answer of each kind (and of each value of their enums).
 const RESPONSE_LINES: &[&str] = &[
@@ -325,6 +339,13 @@ const RESPONSE_LINES: &[&str] = &[
     r#"{"id":44,"ok":{"kind":"person","mri":"8:orgid:b","name":"Lab B","upn":"b@lab.invalid","emails":["b@lab.invalid"],"user_type":"Member","job_title":"Tester","department":"Lab","office":"1","company":"Lab Inc","mobile_phone":"+1 555 0100","business_phones":["+1 555 0101"],"presence":"busy","last_active":1700000000000,"out_of_office":false,"free_busy":"busy","next_free_busy":"free","free_busy_until":1700000900000,"managers":[{"mri":"8:orgid:c","name":"Lab C","email":"c@lab.invalid"}],"direct_reports":[{"mri":"8:orgid:d"}],"works_with":[{"mri":"8:orgid:a","name":"Lab A"}]}}"#,
     r#"{"id":45,"ok":{"kind":"person","mri":"28:made-up-bot"}}"#,
     r#"{"id":46,"ok":{"kind":"presence","people":[{"mri":"8:orgid:b","name":"Lab B","availability":"do-not-disturb"},{"mri":"8:orgid:c","availability":"unknown"}]}}"#,
+    r#"{"id":47,"ok":{"kind":"event_written","action":"accepted","id":"AAMk-synthetic"}}"#,
+    r#"{"id":48,"ok":{"kind":"event_written","action":"tentative","id":"AAMk-series"}}"#,
+    r#"{"id":49,"ok":{"kind":"event_written","action":"declined","id":"AAMk-synthetic"}}"#,
+    r#"{"id":50,"ok":{"kind":"event_written","action":"created","id":"AAMk-new","event":{"id":"AAMk-new","subject":"Planning","start":1,"end":2,"all_day":false,"cancelled":false,"online":true,"joinable":true}}}"#,
+    r#"{"id":51,"ok":{"kind":"event_written","action":"created"}}"#,
+    r#"{"id":52,"ok":{"kind":"event_written","action":"cancelled","id":"AAMk-synthetic"}}"#,
+    r#"{"id":53,"ok":{"kind":"event_written","action":"deleted","id":"AAMk-synthetic"}}"#,
 ];
 
 #[test]
@@ -348,7 +369,7 @@ fn every_response_round_trips_through_its_line() {
     );
 }
 
-const CODES: [ErrorCode; 23] = [
+const CODES: [ErrorCode; 25] = [
     ErrorCode::UnknownAccount,
     ErrorCode::UnknownChat,
     ErrorCode::AmbiguousChat,
@@ -359,6 +380,8 @@ const CODES: [ErrorCode; 23] = [
     ErrorCode::NoVideo,
     ErrorCode::NoMeeting,
     ErrorCode::UnknownEvent,
+    ErrorCode::NotOffered,
+    ErrorCode::OutcomeUnknown,
     ErrorCode::NoTray,
     ErrorCode::NoWindow,
     ErrorCode::UnknownAction,
@@ -540,6 +563,113 @@ fn a_calendar_window_refuses_a_date_that_does_not_read_and_days_the_wrong_way_ro
     // no day after the last one there is
     let last = calendar_window(None, None, chrono::NaiveDate::MAX).unwrap_err();
     assert_eq!(last.code, ErrorCode::BadRequest);
+}
+
+fn new_event(start: &str, end: Option<&str>, minutes: Option<u32>, all_day: bool) -> NewEvent {
+    NewEvent {
+        start: start.to_owned(),
+        end: end.map(str::to_owned),
+        minutes,
+        all_day,
+        ..NewEvent::default()
+    }
+}
+
+fn local(text: &str) -> chrono::NaiveDateTime {
+    chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").unwrap()
+}
+
+#[test]
+fn a_new_event_s_times_read_as_the_form_takes_them() {
+    let times = |event: &NewEvent| {
+        let (start, end, until) = event_times(event).unwrap();
+        (start, end, until)
+    };
+    assert_eq!(
+        times(&new_event("2026-11-02T10:00", None, None, false)),
+        (local("2026-11-02T10:00"), local("2026-11-02T10:30"), None)
+    );
+    assert_eq!(
+        times(&new_event(" 2026-11-02T10:00 ", None, Some(90), false)).1,
+        local("2026-11-02T11:30")
+    );
+    assert_eq!(
+        times(&new_event("2026-11-02T23:30", Some("2026-11-03T01:00"), None, false)).1,
+        local("2026-11-03T01:00")
+    );
+    assert_eq!(
+        times(&new_event("2026-11-02", None, None, true)),
+        (local("2026-11-02T00:00"), local("2026-11-03T00:00"), None)
+    );
+    assert_eq!(
+        times(&new_event("2026-11-02", Some("2026-11-04"), None, true)).1,
+        local("2026-11-05T00:00")
+    );
+    let series = NewEvent {
+        repeat: Some(RepeatChoice::Daily),
+        until: Some("2026-11-02".to_owned()),
+        ..new_event("2026-11-02T10:00", None, None, false)
+    };
+    assert_eq!(times(&series).2, Some(day("2026-11-02")));
+}
+
+#[test]
+fn a_new_event_s_times_that_do_not_read_are_a_bad_request() {
+    let repeats = |until: &str, repeat| NewEvent {
+        repeat,
+        until: Some(until.to_owned()),
+        ..new_event("2026-11-02T10:00", None, None, false)
+    };
+    for (event, why) in [
+        (
+            new_event("2026-11-02 10:00", None, None, false),
+            r#""2026-11-02 10:00" isn't a local time (YYYY-MM-DDTHH:MM)"#,
+        ),
+        (
+            new_event("2026-11-02T10:00", Some("noon"), None, false),
+            r#""noon" isn't a local time (YYYY-MM-DDTHH:MM)"#,
+        ),
+        (
+            new_event("2026-11-02T10:00", None, None, true),
+            r#""2026-11-02T10:00" isn't a date (YYYY-MM-DD)"#,
+        ),
+        (
+            new_event("2026-11-02", None, Some(30), true),
+            "an all-day event takes days, not minutes",
+        ),
+        (
+            new_event("2026-11-02T10:00", Some("2026-11-02T10:00"), None, false),
+            "the event's end (2026-11-02 10:00:00) isn't after its start (2026-11-02 10:00:00)",
+        ),
+        (
+            new_event("2026-11-02T10:00", None, Some(0), false),
+            "the event's end (2026-11-02 10:00:00) isn't after its start (2026-11-02 10:00:00)",
+        ),
+        (
+            new_event("2026-11-04", Some("2026-11-02"), None, true),
+            "the event's end (2026-11-03 00:00:00) isn't after its start (2026-11-04 00:00:00)",
+        ),
+        (
+            new_event("2026-01-01", Some("2027-01-02"), None, true),
+            "the event lasts more than 366 days",
+        ),
+        (repeats("2026-11-30", None), "a last day needs a repeat"),
+        (
+            repeats("2026-11-01", Some(RepeatChoice::Weekly)),
+            "the series' last day (2026-11-01) is before its start (2026-11-02)",
+        ),
+        (
+            repeats("soon", Some(RepeatChoice::Weekly)),
+            r#""soon" isn't a date (YYYY-MM-DD)"#,
+        ),
+    ] {
+        let error = event_times(&event).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (ErrorCode::BadRequest, why),
+            "{event:?}"
+        );
+    }
 }
 
 #[test]

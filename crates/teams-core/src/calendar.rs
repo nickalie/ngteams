@@ -14,7 +14,8 @@
 //! - **Writes** ([`EventWrite`]): an event created, changed, cancelled or deleted, each a sealed `teams-proto` write
 //!   through the outbox's calendar kind ([`Outbox::try_calendar`]): no row, nothing sent again by a later run; one more attempt only after a 401 or a short
 //!   throttle ([`CallRetries`]), never after an unknown outcome (an invitation sent twice is worse than a failed save).
-//!   A write that wasn't answered with a 2xx is [`EngineError::EventNotSaved`], saying why. Once a write is over, and
+//!   A write that wasn't answered with a 2xx is [`EngineError::EventNotSaved`], saying why, and one whose outcome isn't
+//!   known [`EngineError::EventUncertain`]. Once a write is over, and
 //!   before its asker hears of it, the engine settles what the store kept ([`settle_write`]): every kept copy of an
 //!   event it touched ([`Touched`]: the event, a series' occurrences by their master, a channel's meeting by its
 //!   team's id) is forgotten in every window, and a new event is kept, so no window drawn from the store afterwards
@@ -1036,7 +1037,11 @@ where
             CallTried::Answered(answer) if (200..300).contains(&answer.status()) => Ok(answer.body().to_vec()),
             CallTried::Answered(answer) => Err(not_saved(kind, &format!("the service answered {}", answer.status()))),
             CallTried::Denied(reason) => Err(not_saved(kind, &format!("refused: {reason}"))),
-            CallTried::NotSent(why) | CallTried::Uncertain(why) => Err(not_saved(kind, &why)),
+            CallTried::NotSent(why) => Err(not_saved(kind, &why)),
+            CallTried::Uncertain(why) => {
+                log::info!("the event's {kind} may have been saved: {why}");
+                Err(EngineError::EventUncertain { kind, why })
+            }
             CallTried::Throttled(_) => Err(not_saved(kind, "the service is busy")),
         };
     }

@@ -10,6 +10,16 @@
 //! - **calendar**: the list rows have no field of `calendar show`.
 //! - **errors**: an unknown event id, and a blank id.
 //!
+//! QA of task 1040: a person answers, creates and cancels events with `ngteamsctl calendar respond`, `create` and
+//! `cancel`, against the same app; the requests the mock took show what went out.
+//!
+//! - **respond**: each answer to the attendee's copy of "Weekly sync", with and without a note, without telling the
+//!   organizer, for the occurrence and for its series; an answer to an own meeting refused.
+//! - **create**: an event with attendees, an optional one and a Teams meeting, then read with `calendar show`.
+//! - **cancel**: the own "Code review" with a note, its whole series, an own event that invites nobody (deleted), and
+//!   the refusal for another organizer's event.
+//! - **refusals**: the read-only app refuses each write and sends nothing; an unknown event id is `unknown_event`.
+//!
 //! Every id, name, address, link and text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
@@ -164,15 +174,17 @@ impl Credentials for Tokens {
     }
 }
 
-/// a's engine on the mock without a push channel or calling, its calendar read from the mock's middle tier.
-fn a_engine(mock: &ChatServiceMock, store: &Path) -> EngineHandle {
+/// a's engine on the mock without a push channel or calling, its calendar read from the mock's middle tier; its
+/// transports read-only when `read_only`, as `ngteams --read-only` runs.
+fn a_engine(mock: &ChatServiceMock, store: &Path, read_only: bool) -> EngineHandle {
     let tokens = Arc::new(Tokens(mock.token(LAB_A).unwrap()));
     let origin = mock.origin();
     let http = || {
-        HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
+        let http = HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
             .unwrap()
             .with_middle_tier(MIDDLE_TIER_BASE)
-            .unwrap()
+            .unwrap();
+        if read_only { http.read_only() } else { http }
     };
     engine::start(Parts {
         calls: None,
@@ -217,6 +229,11 @@ struct Lab {
 
 impl Lab {
     fn start() -> Self {
+        Self::start_with(false)
+    }
+
+    /// The app, read-only when `read_only`.
+    fn start_with(read_only: bool) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -226,14 +243,15 @@ impl Lab {
         let dir = tempfile::tempdir().unwrap();
         let handle = {
             let _entered = runtime.enter();
-            a_engine(&mock, &dir.path().join("a.sqlite"))
+            a_engine(&mock, &dir.path().join("a.sqlite"), read_only)
         };
         let socket = dir.path().join("run/ngteams/ctl.sock");
         let cx = TestAppContext::single();
+        let settings = app::settings(SettingsFile::new(dir.path().join("settings.toml")), None);
         let launch = Launch {
             first: started(handle),
             others: Vec::new(),
-            settings: app::settings(SettingsFile::new(dir.path().join("settings.toml")), None),
+            settings: if read_only { settings.read_only() } else { settings },
             bus: Err(BusError::NotGiven),
             sign_in_again: Rc::new(|_| Rc::new(|_| {})),
             runner: Runner {
@@ -241,7 +259,7 @@ impl Lab {
                 floor: CallFloor::new(),
                 devices: None,
             },
-            read_only: false,
+            read_only,
             trace: Arc::new(ViewTrace::off()),
             ctl: Some(socket.clone()),
         };
@@ -273,6 +291,28 @@ impl Lab {
             .as_array()
             .unwrap_or_else(|| panic!("no events: {answer}"))
             .clone()
+    }
+
+    /// The bodies of the calendar requests of `method` whose path ends with `end`, in the order the mock took them.
+    fn sent(&self, method: &str, end: &str) -> Vec<Value> {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .into_iter()
+            .filter(|request| request.method.as_str() == method && request.url.path().ends_with(end))
+            .map(|request| serde_json::from_slice(&request.body).unwrap_or(Value::Null))
+            .collect()
+    }
+
+    /// The calendar writes the mock took: each `PUT`, `POST` or `DELETE` under the middle tier's events.
+    fn calendar_writes(&self) -> usize {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() != "GET" && request.url.path().contains("/calendars/"))
+            .filter(|request| {
+                !request.url.path().ends_with("/schedules") && !request.url.path().ends_with("/findMeetingTimes")
+            })
+            .count()
     }
 
     /// The id of the first event of this week called `subject`.
@@ -535,4 +575,303 @@ fn a_blank_event_id_is_an_unknown_event() {
         let line: Value = serde_json::from_str(&run.stdout).unwrap_or_else(|error| panic!("{error}: {run:?}"));
         assert_eq!(line["error"]["code"], "unknown_event", "{line}");
     }
+}
+
+/// The error line of a `--json` run that failed.
+fn refused(run: &Run) -> Value {
+    assert_eq!(run.code, 1, "{run:?}");
+    let line: Value = serde_json::from_str(&run.stdout).unwrap_or_else(|error| panic!("{error}: {run:?}"));
+    line["error"].clone()
+}
+
+#[test]
+fn a_person_answers_an_invitation_each_way_for_the_occurrence_and_the_series() {
+    let lab = Lab::start();
+    let id = lab.id_of("Weekly sync");
+    let respond = format!("/events/{id}/respond");
+
+    let accepted = lab.ctl(&["--json", "calendar", "respond", &id, "accept"]).json();
+    assert_eq!(
+        accepted,
+        json!({"kind": "event_written", "action": "accepted", "id": id})
+    );
+    let run = lab.ctl(&["calendar", "respond", &id, "tentative", "--note", "Running late"]);
+    assert_eq!(run.text(), format!("tentative {id}\n"));
+    let declined = lab
+        .ctl(&["--json", "calendar", "respond", &id, "decline", "--no-send"])
+        .json();
+    assert_eq!(declined["action"], "declined", "{declined}");
+    let declined = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "respond",
+            &id,
+            "decline",
+            "--note",
+            "Away that day",
+        ])
+        .json();
+    assert_eq!(declined["id"], id.as_str(), "{declined}");
+    assert_eq!(
+        lab.sent("PUT", &respond),
+        [
+            json!({"responseType": "Accept", "sendResponse": true}),
+            json!({"responseType": "TentativelyAccept", "sendResponse": true, "comment": "Running late"}),
+            json!({"responseType": "Decline", "sendResponse": false}),
+            json!({"responseType": "Decline", "sendResponse": true, "comment": "Away that day"}),
+        ]
+    );
+
+    let series = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "respond",
+            &id,
+            "accept",
+            "--series",
+            "--note",
+            "Every week",
+        ])
+        .json();
+    assert_eq!(series["id"], "AAMkMadeUpSeriessync", "{series}");
+    assert_eq!(
+        lab.sent("PUT", "/events/AAMkMadeUpSeriessync/respond"),
+        [json!({"responseType": "Accept", "sendResponse": true, "comment": "Every week"})]
+    );
+
+    let own = lab.id_of("Code review");
+    let error = refused(&lab.ctl(&["--json", "calendar", "respond", &own, "accept"]));
+    assert_eq!(error["code"], "not_offered", "{error}");
+    assert_eq!(
+        error["message"],
+        "you organize Code review: only its attendees answer it"
+    );
+    assert!(lab.sent("PUT", &format!("/events/{own}/respond")).is_empty());
+}
+
+/// The one creation the mock took: the fields of "Planning", its attendees and its online meeting.
+fn the_creation_went_out(lab: &Lab) {
+    let posted = lab.sent("POST", "/calendars/default/events");
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    let event = &posted[0]["calendarEvent"];
+    assert_eq!(event["subject"], "Planning", "{event}");
+    assert_eq!(event["location"], "Room 1", "{event}");
+    assert_eq!(event["bodyContent"], "<div>Agenda</div><div>Notes</div>", "{event}");
+    // local times, in the zone of the app (this process)
+    let at = |key: &str| {
+        event[key]
+            .as_str()
+            .unwrap_or_default()
+            .get(..19)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(at("startTime"), "2026-11-02T10:00:00", "{event}");
+    assert_eq!(at("endTime"), "2026-11-02T10:45:00", "{event}");
+    assert!(
+        posted[0]["schedulingServiceEvent"]["links"]["join"].is_string(),
+        "{posted:?}"
+    );
+    let invited: Vec<(&str, &str)> = event["attendees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{event}"))
+        .iter()
+        .filter(|attendee| attendee["type"] != "Organizer")
+        .map(|attendee| {
+            (
+                attendee["address"].as_str().unwrap_or_default(),
+                attendee["type"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        invited,
+        [
+            ("avery@example.com", "Required"),
+            ("riley@example.com", "Required"),
+            ("casey@example.com", "Optional"),
+        ]
+    );
+}
+
+/// "Planning" as `calendar show` reads it back.
+fn it_reads_back(lab: &Lab) {
+    let shown = lab.ctl(&["--json", "calendar", "show", "AAMkMadeUpCreated"]).json();
+    assert_eq!(shown["subject"], "Planning", "{shown}");
+    assert_eq!(shown["response"], "organizer", "{shown}");
+    assert_eq!(shown["body"], "Agenda\nNotes", "{shown}");
+    assert!(
+        shown["join_url"]
+            .as_str()
+            .is_some_and(|link| link.starts_with("https://teams.microsoft.com/l/meetup-join/")),
+        "{shown}"
+    );
+    let addresses: Vec<(&str, bool)> = shown["attendees"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{shown}"))
+        .iter()
+        .map(|attendee| {
+            (
+                attendee["address"].as_str().unwrap_or_default(),
+                attendee["optional"].as_bool().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        addresses,
+        [
+            ("avery@example.com", false),
+            ("riley@example.com", false),
+            ("casey@example.com", true),
+        ],
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_person_creates_a_teams_meeting_with_attendees_and_reads_it_back() {
+    let lab = Lab::start();
+    let created = lab
+        .ctl(&[
+            "--json",
+            "calendar",
+            "create",
+            "--title",
+            "Planning",
+            "--start",
+            "2026-11-02T10:00",
+            "--duration",
+            "45",
+            "--attendee",
+            "avery@example.com,riley@example.com",
+            "--optional",
+            "casey@example.com",
+            "--location",
+            "Room 1",
+            "--body",
+            "Agenda\nNotes",
+            "--teams-meeting",
+        ])
+        .json();
+    assert_eq!(created["action"], "created", "{created}");
+    assert_eq!(created["id"], "AAMkMadeUpCreated", "{created}");
+    assert_eq!(created["event"]["subject"], "Planning", "{created}");
+    assert_eq!(created["event"]["online"], true, "{created}");
+
+    the_creation_went_out(&lab);
+    it_reads_back(&lab);
+
+    let error = refused(&lab.ctl(&[
+        "--json",
+        "calendar",
+        "create",
+        "--start",
+        "2026-11-02T10:00",
+        "--attendee",
+        "avery",
+    ]));
+    assert_eq!(error["code"], "bad_request", "{error}");
+    assert_eq!(
+        lab.sent("POST", "/calendars/default/events").len(),
+        1,
+        "nothing more went out"
+    );
+}
+
+#[test]
+fn a_person_cancels_an_own_meeting_its_series_and_deletes_an_event_for_nobody() {
+    let lab = Lab::start();
+    let id = lab.id_of("Code review");
+
+    let cancelled = lab
+        .ctl(&["--json", "calendar", "cancel", &id, "--note", "Moved to Friday"])
+        .json();
+    assert_eq!(
+        cancelled,
+        json!({"kind": "event_written", "action": "cancelled", "id": id})
+    );
+    assert_eq!(
+        lab.sent("PUT", &format!("/events/{id}/cancel")),
+        [json!({"conversationId": "19:meeting_MadeUpMeeting05@thread.v2", "cancellationMessage": "Moved to Friday"})]
+    );
+    let run = lab.ctl(&["calendar", "cancel", &id, "--series"]);
+    assert_eq!(run.text(), format!("cancelled {REVIEW_SERIES}\n"));
+    assert_eq!(
+        lab.sent("PUT", &format!("/events/{REVIEW_SERIES}/cancel")),
+        [json!({"conversationId": "19:meeting_MadeUpMeeting05@thread.v2"})]
+    );
+
+    let bare = json!({
+        "objectId": BARE, "subject": "Quiet time", "startTime": "2026-11-02T10:00:00.0000000Z",
+        "endTime": "2026-11-02T11:00:00.0000000Z", "eventType": "Single", "isOrganizer": true,
+        "myResponseType": "Organizer", "organizerName": "Lab Account A", "organizerAddress": "a@example.com",
+        "attendees": [{"name": "Lab Account A", "address": "a@example.com", "status": {"response": "Organizer"}}],
+    });
+    lab.runtime
+        .block_on(lab.mock.answer_next("GET", &format!("/events/{BARE}"), 200, &bare));
+    let deleted = lab.ctl(&["--json", "calendar", "cancel", BARE]).json();
+    assert_eq!(deleted["action"], "deleted", "{deleted}");
+    assert_eq!(lab.sent("DELETE", &format!("/events/{BARE}")).len(), 1);
+}
+
+#[test]
+fn a_cancel_of_another_organizer_s_meeting_is_refused_and_sends_nothing() {
+    let lab = Lab::start();
+    let id = lab.id_of("Weekly sync");
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", &id, "--note", "No"]));
+    assert_eq!(error["code"], "not_offered", "{error}");
+    assert_eq!(
+        error["message"],
+        format!(
+            "Avery Example organizes Weekly sync: only the organizer cancels it. `ngteamsctl calendar respond {id} \
+             decline` declines it"
+        )
+    );
+    let run = lab.ctl(&["calendar", "cancel", &id]);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(
+        run.stderr
+            .starts_with("ngteamsctl: not_offered: Avery Example organizes Weekly sync"),
+        "{run:?}"
+    );
+    assert_eq!(lab.calendar_writes(), 0);
+}
+
+#[test]
+fn an_unknown_event_is_neither_answered_nor_cancelled() {
+    let lab = Lab::start();
+    for args in [
+        &["--json", "calendar", "respond", "AAMkNoSuchEvent", "accept"][..],
+        &["--json", "calendar", "cancel", "AAMkNoSuchEvent"],
+        &["--json", "calendar", "respond", " ", "decline"],
+    ] {
+        let error = refused(&lab.ctl(args));
+        assert_eq!(error["code"], "unknown_event", "{args:?}: {error}");
+    }
+    assert_eq!(lab.calendar_writes(), 0);
+}
+
+#[test]
+fn the_read_only_app_refuses_each_calendar_write_and_sends_nothing() {
+    let lab = Lab::start_with(true);
+    for args in [
+        &["--json", "calendar", "respond", "AAMkMadeUpAny", "accept"][..],
+        &[
+            "--json",
+            "calendar",
+            "create",
+            "--title",
+            "Planning",
+            "--start",
+            "2026-11-02T10:00",
+        ],
+        &["--json", "calendar", "cancel", "AAMkMadeUpAny", "--note", "No"],
+    ] {
+        let error = refused(&lab.ctl(args));
+        assert_eq!(error["code"], "refused_read_only", "{args:?}: {error}");
+        assert_eq!(error["message"], "the read-only app writes nothing", "{args:?}");
+    }
+    assert_eq!(lab.calendar_writes(), 0);
 }

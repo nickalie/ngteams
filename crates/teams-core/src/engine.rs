@@ -651,6 +651,10 @@ pub enum EngineError {
     /// happened (refused, the service's answer, no answer).
     #[error("the event's {kind} wasn't saved: {why}")]
     EventNotSaved { kind: &'static str, why: String },
+    /// An event's write went out but its outcome isn't known ([`crate::calendar`]): it may have been saved, and it is
+    /// not sent again.
+    #[error("the event's {kind} may have been saved: {why}")]
+    EventUncertain { kind: &'static str, why: String },
     /// A team's channel wasn't made ([`crate::channels`]): `why` is Teams' reason for it.
     #[error("the channel wasn't made: {why:?}")]
     ChannelNotCreated { why: ChannelProblem },
@@ -705,6 +709,7 @@ impl EngineError {
             Self::RecapUnread => "recap unread",
             Self::ProfileUnread => "profile unread",
             Self::EventNotSaved { .. } => "event not saved",
+            Self::EventUncertain { .. } => "event outcome unknown",
             Self::ChannelNotCreated { .. } => "channel not created",
             Self::TeamNotChanged { .. } => "team not changed",
             Self::SearchFailed => "search failed",

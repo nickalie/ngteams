@@ -450,6 +450,12 @@ ngteamsctl resend <row> [--wait]
 ngteamsctl status get
 ngteamsctl status set available|busy|dnd|away|reset
 ngteamsctl sync
+ngteamsctl calendar respond <event-id> accept|tentative|decline [--note <text> | --no-send] [--series]
+ngteamsctl calendar create --start YYYY-MM-DDTHH:MM [--end YYYY-MM-DDTHH:MM | --duration MIN] [--title <text>]
+    [--attendee <address>,…] [--optional <address>,…] [--location <text>] [--body <text>] [--teams-meeting]
+    [--repeat weekdays|daily|weekly|monthly|yearly [--until YYYY-MM-DD]]
+ngteamsctl calendar create --all-day --start YYYY-MM-DD [--end YYYY-MM-DD] …   # the last day included
+ngteamsctl calendar cancel <event-id> [--note <text>] [--series]
 
 ngteamsctl calls
 ngteamsctl call <chat>
@@ -536,7 +542,20 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   the answer of each attendee, so the other copies give no attendee answers. In JSON, these are the optional fields
   `organizer_address`, `response`, `attendees` (`name`, `address`, `optional`, `response`), `join_url`, `series`,
   `recurrence` and `body`. An answer is `organizer`, `accepted`, `tentative`, `declined` or `not_responded`. An
-  event id that the calendar doesn't have gives `unknown_event` (`calendar show` and `join meeting`).
+  event id that the calendar doesn't have gives `unknown_event` (`calendar show`, `join meeting`, `calendar respond`
+  and `calendar cancel`).
+- **Calendar writes** go through the outbox as the calendar's own writes do: one attempt, and nothing is sent again
+  after an unknown outcome. Each answers `event_written` with `action` (`accepted`, `tentative`, `declined`,
+  `created`, `cancelled` or `deleted`) and the event's `id`. `calendar respond` answers an invitation as the event
+  card's buttons do: `--series` answers the whole series, `--no-send` does not tell the organizer, as "Email
+  organizer" unticked. It answers only someone else's invitation that asks for an answer and is not cancelled.
+  `calendar create` saves the fields of the New event form, with the form's defaults for the rest (busy, a reminder
+  15 minutes before, not private, no category). Times are local, and an event lasts 30 minutes without `--end` or
+  `--duration`. The answer gives the new event's row (`event`). `calendar cancel` cancels a meeting that the account
+  organizes, with `--note` to its attendees; an own event that invites nobody else is deleted, as its card's Delete
+  does. Another organizer's event, a channel's meeting and an event cancelled already give `not_offered`. An outcome
+  that is not known gives `outcome_unknown`: the write may have been saved, so look at `calendar` or `calendar show`
+  before you write it again. The app answers within 3 minutes.
 - **Calls** are asked as the call buttons ask them (the one-call rule, the call window and devices apply) and answer
   with the call's row once the engine took it. `mute` and `camera` with `on`/`off` change only what differs.
   `join meeting` opens the pre-join as the calendar's Join does; `--now` joins at once (microphone on, camera off).
@@ -545,9 +564,10 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `{"id":N,"ok":{"kind":"…",…}}` or `{"id":N,"error":{"code":"…","message":"…"}}`, after a `hello` that checks the
   protocol version; the types are in `crates/teams-ctl/src/protocol.rs`. Error codes: `unknown_account`,
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
-  `unknown_event`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`, `stopped`, `timeout`, `bad_request`,
-  `version_mismatch`, `engine`, `no_attachment`, `file_exists`, `unknown_person`, `ambiguous_person`. The protocol is
-  version 3 (version 2 had no `reply_to` on `send`, version 1 no attachments and no `download`).
+  `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
+  `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
+  `unknown_person`, `ambiguous_person`. The protocol is version 3 (version 2 had no `reply_to` on `send`, version 1
+  no attachments and no `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

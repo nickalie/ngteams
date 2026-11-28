@@ -65,8 +65,8 @@ use crate::trace::{TraceLine, ViewTrace};
 use crate::window::KitRoot;
 
 pub use channel::MeetingPlace;
-pub use model::Slot;
-use model::{CATEGORIES, Fields, REMINDERS};
+use model::{CATEGORIES, REMINDERS};
+pub use model::{Fields, Slot, text_html, typed_attendee};
 use repeat::{Custom, Repeat};
 
 /// How the window opens, px.

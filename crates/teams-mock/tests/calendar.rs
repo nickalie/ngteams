@@ -166,7 +166,7 @@ async fn the_scheduler_returns_each_person_s_busy_times_and_avoids_attendee_conf
 }
 
 #[tokio::test]
-async fn the_mock_answers_the_existing_scheduling_form_endpoints_without_storing_an_event() {
+async fn the_mock_answers_the_scheduling_form_endpoints_and_keeps_a_created_event_for_its_read() {
     let mock = ChatServiceMock::start().await.unwrap();
     let event = json!({"subject": "Made-up appointment", "startTime": "2026-11-02T08:00:00Z", "endTime": "2026-11-02T08:30:00Z"});
     let response = request(
@@ -180,6 +180,18 @@ async fn the_mock_answers_the_existing_scheduling_form_endpoints_without_storing
     let created: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
     assert_eq!(created["value"][0]["objectId"], "AAMkMadeUpCreated");
     assert_eq!(created["value"][0]["subject"], "Made-up appointment");
+    let read = request(
+        &mock,
+        Method::GET,
+        "v2.0/me/calendars/events/AAMkMadeUpCreated",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(read.status(), 200);
+    let read: Value = serde_json::from_slice(&read.bytes().await.unwrap()).unwrap();
+    assert_eq!(read["subject"], "Made-up appointment");
+    assert_eq!(read["myResponseType"], "Organizer");
+    assert!(read.get("skypeTeamsMeetingUrl").is_none(), "no Teams meeting: {read}");
     for (method, endpoint) in [
         (Method::PUT, "v2.0/me/calendars/events/AAMkMadeUpCreated"),
         (Method::PUT, "v2.0/me/calendars/events/AAMkMadeUpCreated/cancel"),

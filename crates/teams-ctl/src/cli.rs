@@ -20,8 +20,11 @@
 //!   `hangup`, `mute` and `camera` answer with the call's row as the app shows it once the engine took the ask, the
 //!   app answering within [`CALL_ANSWER`]. They default to the account ringing or in the call.
 //! - **Calendar**: `calendar` lists the account's events of today, or of the days `--from` and `--to` name;
-//!   `calendar show <id>` one event read whole, as the event card shows it. `join meeting <id>` opens a meeting's pre-join as the calendar's Join does, and
-//!   with `--now` joins it as the pre-join's Join now does, answering with the call's row as `join` does.
+//!   `calendar show <id>` one event read whole, as the event card shows it. `calendar respond`, `create` and `cancel`
+//!   write the calendar as the event card and the New event form do, the app answering within [`EVENT_WRITE_ANSWER`];
+//!   one still unanswered then may still go out ([`UNANSWERED_EVENT_WRITE`]). `join meeting <id>` opens a meeting's
+//!   pre-join as the calendar's Join does, and with `--now` joins it as the pre-join's Join now does, answering with
+//!   the call's row as `join` does.
 //! - **Events**: `events --follow` prints every event the filters let through until the app closes the stream;
 //!   without `--follow`, `events` prints the first one and exits. `wait <kind>` prints the first event of that kind
 //!   whose JSON line matches `--match`, within `--timeout` (which the connect and the subscribe spend too). A kind
@@ -56,9 +59,10 @@ use regex::Regex;
 use crate::client::{Client, ClientError, Events, Refused, Timeouts};
 use crate::path::{Env, Mode};
 use crate::protocol::{
-    CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EventFilter, EventLine,
-    HISTORY_LOAD, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT, Request, Response, ResponseLine,
-    SYNC_ANSWER, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
+    CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
+    EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
+    RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, StatusChoice, TEAMS_ANSWER, Toggle,
+    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
 };
 use crate::render;
 
@@ -203,7 +207,7 @@ pub enum Command {
     /// Bring the window to the front.
     Activate,
     /// The account's calendar events: today's, or those of the days `--from` and `--to` name; `calendar show <id>`
-    /// one event.
+    /// one event; `respond`, `create` and `cancel` write the calendar.
     #[command(args_conflicts_with_subcommands = true)]
     Calendar {
         #[command(subcommand)]
@@ -419,13 +423,132 @@ pub enum JoinCommand {
     },
 }
 
-/// `calendar show`.
+/// `calendar show`, `respond`, `create` and `cancel`.
 #[derive(Debug, Subcommand)]
 pub enum CalendarCommand {
     /// One event, by its id as `calendar` lists it, read whole as the event card shows it: the organizer and your
     /// answer, how its series repeats, its join link, its text, who it invites (optional ones marked) and, on your own
     /// meeting, how each answered.
     Show { event: String },
+    /// Answer an invitation as the event card's Accept, Tentative and Decline do.
+    Respond {
+        /// The event's id, as `calendar` lists it.
+        event: String,
+        answer: RsvpArg,
+        /// A message to the organizer with the answer.
+        #[arg(long, value_name = "TEXT", conflicts_with = "no_send")]
+        note: Option<String>,
+        /// Do not tell the organizer ("Email organizer" not ticked).
+        #[arg(long)]
+        no_send: bool,
+        /// Answer all events in the series, not only this occurrence.
+        #[arg(long)]
+        series: bool,
+    },
+    /// Create an event as the New event form saves it: its invitation goes to each attendee. Prints the new event.
+    Create(CreateArgs),
+    /// Cancel a meeting that you organize, as its card's Cancel meeting does: each attendee is told. An own event with
+    /// no attendees is deleted, as its card's Delete does.
+    Cancel {
+        /// The event's id, as `calendar` lists it.
+        event: String,
+        /// A message to the attendees with the cancellation.
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Cancel all events in the series, not only this occurrence.
+        #[arg(long)]
+        series: bool,
+    },
+}
+
+/// An answer to an invitation.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum RsvpArg {
+    Accept,
+    Tentative,
+    Decline,
+}
+
+/// How a new event repeats, from its start's day.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum RepeatArg {
+    /// Every weekday (Mon - Fri).
+    Weekdays,
+    Daily,
+    /// On the start's weekday.
+    Weekly,
+    /// On the start's week of the month.
+    Monthly,
+    /// On the start's date.
+    Yearly,
+}
+
+/// `calendar create`: the fields of the New event form.
+#[derive(Debug, Args)]
+pub struct CreateArgs {
+    /// The event's title.
+    #[arg(long, default_value = "")]
+    pub title: String,
+    /// The local start (YYYY-MM-DDTHH:MM); with `--all-day` the first day (YYYY-MM-DD).
+    #[arg(long, value_name = "TIME")]
+    pub start: String,
+    /// The local end (YYYY-MM-DDTHH:MM); with `--all-day` the last day, included (YYYY-MM-DD).
+    #[arg(long, value_name = "TIME", conflicts_with = "duration")]
+    pub end: Option<String>,
+    /// How long it lasts, in minutes (30 without `--end`).
+    #[arg(long, value_name = "MINUTES", conflicts_with = "all_day")]
+    pub duration: Option<u32>,
+    /// It lasts whole days.
+    #[arg(long)]
+    pub all_day: bool,
+    /// A required attendee's address; repeat it or separate them with commas.
+    #[arg(long = "attendee", value_name = "ADDRESS", value_delimiter = ',')]
+    pub attendees: Vec<String>,
+    /// An optional attendee's address; repeat it or separate them with commas.
+    #[arg(long = "optional", value_name = "ADDRESS", value_delimiter = ',')]
+    pub optional: Vec<String>,
+    #[arg(long)]
+    pub location: Option<String>,
+    /// Its text, plain: each line a paragraph.
+    #[arg(long, value_name = "TEXT")]
+    pub body: Option<String>,
+    /// Make it a Teams meeting, with a join link.
+    #[arg(long)]
+    pub teams_meeting: bool,
+    /// How it repeats, from the start's day.
+    #[arg(long)]
+    pub repeat: Option<RepeatArg>,
+    /// The series' last day (YYYY-MM-DD); it never ends without it.
+    #[arg(long, value_name = "DATE", value_parser = date, requires = "repeat")]
+    pub until: Option<String>,
+}
+
+impl CreateArgs {
+    /// The request's event.
+    #[must_use]
+    pub fn event(&self) -> NewEvent {
+        let filled = |text: &Option<String>| text.clone().filter(|text| !text.trim().is_empty());
+        NewEvent {
+            subject: self.title.clone(),
+            start: self.start.clone(),
+            end: self.end.clone(),
+            minutes: self.duration,
+            all_day: self.all_day,
+            attendees: self.attendees.clone(),
+            optional: self.optional.clone(),
+            location: filled(&self.location),
+            body: filled(&self.body),
+            online: self.teams_meeting,
+            repeat: self.repeat.map(|repeat| match repeat {
+                RepeatArg::Weekdays => RepeatChoice::Weekdays,
+                RepeatArg::Daily => RepeatChoice::Daily,
+                RepeatArg::Weekly => RepeatChoice::Weekly,
+                RepeatArg::Monthly => RepeatChoice::Monthly,
+                RepeatArg::Yearly => RepeatChoice::Yearly,
+            }),
+            until: self.until.clone(),
+        }
+    }
 }
 
 /// A switch set on, off, or to the other state.
@@ -910,9 +1033,9 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
         },
         Command::Activate => Request::Activate,
         Command::Calendar {
-            command: Some(CalendarCommand::Show { event }),
+            command: Some(calendar),
             ..
-        } => Request::CalendarEvent { event: event.clone() },
+        } => calendar_request(calendar),
         Command::Calendar { from, to, .. } => Request::Calendar {
             from: from.clone(),
             to: to.clone(),
@@ -1097,6 +1220,48 @@ fn window_op(op: WindowArg) -> WindowOp {
     }
 }
 
+fn calendar_request(command: &CalendarCommand) -> Request {
+    match command {
+        CalendarCommand::Show { event } => Request::CalendarEvent { event: event.clone() },
+        CalendarCommand::Respond {
+            event,
+            answer,
+            note,
+            no_send,
+            series,
+        } => Request::RespondEvent {
+            event: event.clone(),
+            answer: match answer {
+                RsvpArg::Accept => RsvpChoice::Accept,
+                RsvpArg::Tentative => RsvpChoice::Tentative,
+                RsvpArg::Decline => RsvpChoice::Decline,
+            },
+            note: note.clone(),
+            no_send: *no_send,
+            series: *series,
+        },
+        CalendarCommand::Create(create) => Request::CreateEvent(Box::new(create.event())),
+        CalendarCommand::Cancel { event, note, series } => Request::CancelEvent {
+            event: event.clone(),
+            note: note.clone(),
+            series: *series,
+        },
+    }
+}
+
+/// Whether `command` writes the calendar.
+fn writes_calendar(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Calendar {
+            command: Some(
+                CalendarCommand::Respond { .. } | CalendarCommand::Create(_) | CalendarCommand::Cancel { .. }
+            ),
+            ..
+        }
+    )
+}
+
 fn status_choice(status: StatusArg) -> StatusChoice {
     match status {
         StatusArg::Available => StatusChoice::Available,
@@ -1122,22 +1287,26 @@ fn open_target(target: &OpenArg) -> OpenTarget {
 
 /// Ask `request` and print its answer, waiting for it as long as [`answer_time`] says.
 fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
-    let write = matches!(cli.command, Command::Write(_));
+    let unanswered = match &cli.command {
+        Command::Write(_) => Some(UNANSWERED_WRITE),
+        command if writes_calendar(command) => Some(UNANSWERED_EVENT_WRITE),
+        _ => None,
+    };
     match client
         .set_read_timeout(answer_time(&cli.command))
         .and_then(|()| client.request_line(cli.account.as_deref(), request))
     {
         Ok(line) => answered(cli, line, out, err),
-        Err(error) => ask_failed(err, &error, write),
+        Err(error) => ask_failed(err, &error, unanswered),
     }
 }
 
 /// How long `command`'s answer is waited for: a write's past the app's own bound on it ([`WRITE_ANSWER`], and
 /// [`WRITE_WAIT`] more with `--wait`), a `sync`'s past [`SYNC_ANSWER`], a call command's (`join meeting` too) past
-/// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`], `messages` past a channel's sync ([`CHANNEL_SYNC`])
-/// and the load of older history ([`HISTORY_LOAD`]), `thread` past a channel's sync, `teams` past the teams' first
-/// read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`] ([`PRESENCE_WAIT`] more for `presence` and
-/// `person`), so the app's answer (its own timeout too) comes first;
+/// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`] and a calendar write's past [`EVENT_WRITE_ANSWER`],
+/// `messages` past a channel's sync ([`CHANNEL_SYNC`]) and the load of older history ([`HISTORY_LOAD`]), `thread` past
+/// a channel's sync, `teams` past the teams' first read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`]
+/// ([`PRESENCE_WAIT`] more for `presence` and `person`), so the app's answer (its own timeout too) comes first;
 /// any other's the client's default.
 #[must_use]
 pub fn answer_time(command: &Command) -> Duration {
@@ -1148,6 +1317,7 @@ pub fn answer_time(command: &Command) -> Duration {
         Command::Sync => SYNC_ANSWER + slack,
         Command::Call(CallCommand::Calls) => slack,
         Command::Call(_) => CALL_ANSWER + slack,
+        command if writes_calendar(command) => EVENT_WRITE_ANSWER + slack,
         Command::Calendar { .. } => CALENDAR_ANSWER + slack,
         Command::Download(_) => DOWNLOAD_ANSWER + slack,
         Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,
@@ -1161,14 +1331,15 @@ pub fn answer_time(command: &Command) -> Duration {
     }
 }
 
-/// The exit a request that got no answer ends with, told on `err` as [`failed`] tells it; a `write` whose answer
-/// didn't come in time is told it may still go out, which an exit of 1 alone wouldn't tell.
-pub fn ask_failed(err: &mut dyn Write, error: &ClientError, write: bool) -> Exit {
-    if write && matches!(error, ClientError::Timeout) {
+/// The exit a request that got no answer ends with, told on `err` as [`failed`] tells it; a write whose answer didn't
+/// come in time is told it may still go out, which an exit of 1 alone wouldn't tell, and `unanswered` (a write's
+/// hint: [`UNANSWERED_WRITE`], [`UNANSWERED_EVENT_WRITE`]) where to look.
+pub fn ask_failed(err: &mut dyn Write, error: &ClientError, unanswered: Option<&str>) -> Exit {
+    if let (Some(hint), ClientError::Timeout) = (unanswered, error) {
         return told(
             err,
             Exit::Error,
-            &format!("the app didn't answer the write in time: it may still go out. {UNANSWERED_WRITE}"),
+            &format!("the app didn't answer the write in time: it may still go out. {hint}"),
         );
     }
     failed(err, error)

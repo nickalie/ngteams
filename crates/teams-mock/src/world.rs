@@ -134,6 +134,8 @@ pub(crate) struct State {
     pub(crate) notes: BTreeMap<String, Conversation>,
     /// The accounts whose Favorites list their notes first in CSA's answer, as Teams lists them.
     pub(crate) notes_in_favorites: Vec<String>,
+    /// The events the scheduling form created, by id, as a read of one gives them (`calendar.rs`).
+    pub(crate) created_events: BTreeMap<String, Value>,
     clock: u64,
     groups_made: u64,
 }
@@ -278,6 +280,7 @@ impl State {
             outgoing_webhooks: crate::outgoing_webhooks::Hooks::default(),
             notes: BTreeMap::new(),
             notes_in_favorites: Vec::new(),
+            created_events: BTreeMap::new(),
             clock: CLOCK_START,
             groups_made: 0,
         })

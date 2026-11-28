@@ -379,8 +379,8 @@ pub trait Core: Send + Sync + 'static {
         Reply::ready(Err(teams_core::EngineError::CalendarUnread))
     }
     /// Creates, changes, cancels or deletes an event of the account's calendar, through the outbox
-    /// (`teams_core::calendar`); only the user's Save, Cancel meeting or Delete asks for one. A fake core saves
-    /// nothing.
+    /// (`teams_core::calendar`); only the user's Save, Cancel meeting, Delete or answer asks for one, in the window or
+    /// through `ngteamsctl`. A fake core saves nothing.
     fn write_event(&self, write: EventWrite) -> Reply<EventWritten> {
         Reply::ready(Err(teams_core::EngineError::EventNotSaved {
             kind: write.kind(),

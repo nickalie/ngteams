@@ -6,6 +6,8 @@
 //! meeting with its join link; every event that starts inside the window asked for. A request without a token the mock
 //! handed out is a 401; another path or query under the base, or a window that doesn't read, a 404.
 
+use std::collections::BTreeMap;
+
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 use wiremock::{Request, ResponseTemplate};
@@ -110,7 +112,7 @@ const WEEK: [Planned; 15] = [
 ];
 
 /// The answer to `request` when it is under the middle-tier base; `None` for any other path.
-pub(crate) fn calendar_view(state: &State, request: &Request) -> Option<ResponseTemplate> {
+pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<ResponseTemplate> {
     let segments: Vec<String> = request
         .url
         .path_segments()?
@@ -134,7 +136,7 @@ pub(crate) fn calendar_view(state: &State, request: &Request) -> Option<Response
     if token.and_then(|token| state.account_by_token(token)).is_none() {
         return Some(status(401));
     }
-    if let Some(answer) = writes(request, rest) {
+    if let Some(answer) = writes(request, rest, &mut state.created_events) {
         return Some(answer);
     }
     let query: Vec<(String, String)> = request.url.query_pairs().into_owned().collect();
@@ -162,13 +164,14 @@ pub(crate) fn calendar_view(state: &State, request: &Request) -> Option<Response
     })
 }
 
-/// The scheduling form's requests (`docs/protocol/calendar.md`, "Writing an event"), answered as the service did and
-/// kept nowhere: an event's creation (its body's event back with a made-up id), a change, a cancellation, an answer
+/// The scheduling form's requests (`docs/protocol/calendar.md`, "Writing an event"), answered as the service did: an
+/// event's creation (its body's event back with a made-up id as a read of it gives it, and kept in `created`: the
+/// account its organizer, a Teams meeting's join link and chat from its online meeting), a change, a cancellation, an answer
 /// to an invitation and a delete (`204`), one event read whole (from the made-up weeks around now, its attendees with
 /// their answers; a made-up series' master with its weekly recurrence), a Teams meeting's online meeting, the time
 /// zone's name, and the Scheduler's free/busy reads (made-up busy times, and the half hours they leave free). `None`
 /// for any other request.
-fn writes(request: &Request, rest: &[String]) -> Option<ResponseTemplate> {
+fn writes(request: &Request, rest: &[String], created: &mut BTreeMap<String, Value>) -> Option<ResponseTemplate> {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
     Some(match (request.method.as_str(), rest.as_slice()) {
@@ -182,10 +185,12 @@ fn writes(request: &Request, rest: &[String]) -> Option<ResponseTemplate> {
         }
         ("POST", ["v2.0", "me", "calendars", "default", "events"]) => {
             let mut event = body.get("calendarEvent").cloned().unwrap_or_else(|| json!({}));
-            event["objectId"] = json!("AAMkMadeUpCreated");
+            event["objectId"] = json!(CREATED);
+            let read = as_read(&event, body.get("schedulingServiceEvent"));
+            created.insert(CREATED.to_owned(), read.clone());
             answer(
                 201,
-                &json!({"type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent", "value": [event]}),
+                &json!({"type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent", "value": [read]}),
             )
         }
         (
@@ -193,6 +198,9 @@ fn writes(request: &Request, rest: &[String]) -> Option<ResponseTemplate> {
             ["v2.0", "me", "calendars", "events", _] | ["v2.0", "me", "calendars", "events", _, "cancel" | "respond"],
         )
         | ("DELETE", ["v2.0", "me", "calendars", "events", _]) => status(204),
+        ("GET", ["v2.0", "me", "calendars", "events", id]) if created.contains_key(*id) => {
+            answer(200, created.get(*id).unwrap_or(&Value::Null))
+        }
         ("GET", ["v2.0", "me", "calendars", "events", id]) => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -246,6 +254,26 @@ fn writes(request: &Request, rest: &[String]) -> Option<ResponseTemplate> {
         ),
         _ => return None,
     })
+}
+
+/// The id the mock gives each event created.
+const CREATED: &str = "AAMkMadeUpCreated";
+
+/// The created `event` as a read of it gives it: the account its organizer, a Teams meeting's join link and chat from
+/// its online meeting (`meeting`), when it has one.
+fn as_read(event: &Value, meeting: Option<&Value>) -> Value {
+    let mut read = event.clone();
+    read["myResponseType"] = json!("Organizer");
+    if let Some(meeting) = meeting {
+        read["isOnlineMeeting"] = json!(true);
+        if let Some(join) = meeting.pointer("/links/join") {
+            read["skypeTeamsMeetingUrl"] = join.clone();
+        }
+        if let Some(thread) = meeting.pointer("/groupContext/threadId") {
+            read["skypeTeamsData"] = Value::String(json!({"cid": thread, "type": 0}).to_string());
+        }
+    }
+    read
 }
 
 /// The made-up week's events that start in `[start, end)`.

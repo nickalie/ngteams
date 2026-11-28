@@ -20,9 +20,9 @@ mod people;
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
-    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAnswer, EventLine, HistoryEnd, MemberRow, MessageRow,
-    OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile, SyncReport, TeamRow, UiState,
-    Unread, View, WindowState,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAction, EventAnswer, EventLine, EventWritten, HistoryEnd,
+    MemberRow, MessageRow, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile, SyncReport,
+    TeamRow, UiState, Unread, View, WindowState,
 };
 
 /// Print `response` for a person.
@@ -75,6 +75,7 @@ fn unescaped(response: &Response) -> String {
         Response::Call(call) => call_table(std::slice::from_ref(call)),
         Response::Calendar { events } => calendar_table(events),
         Response::CalendarEvent(event) => calendar_event(event),
+        Response::EventWritten(written) => event_written(written),
         Response::Downloaded { files } => saved(files),
         Response::People { people } => people::people_table(people),
         Response::Person(card) => people::person_card(card),
@@ -672,6 +673,26 @@ fn calendar_event(event: &CalendarRow) -> String {
     let mut text = record(&fields);
     if let Some(body) = event.body.as_deref().map(str::trim).filter(|body| !body.is_empty()) {
         let _ = writeln!(text, "\n{}", shown(body, true));
+    }
+    text
+}
+
+/// A calendar write's answer: what it did and the event's id, then a new event's fields as `calendar show` gives them.
+fn event_written(written: &EventWritten) -> String {
+    let action = match written.action {
+        EventAction::Accepted => "accepted",
+        EventAction::Tentative => "tentative",
+        EventAction::Declined => "declined",
+        EventAction::Created => "created",
+        EventAction::Cancelled => "cancelled",
+        EventAction::Deleted => "deleted",
+    };
+    let mut text = match &written.id {
+        Some(id) => format!("{action} {}\n", shown(id, false)),
+        None => format!("{action}\n"),
+    };
+    if let Some(event) = &written.event {
+        text.push_str(&calendar_event(event));
     }
     text
 }
