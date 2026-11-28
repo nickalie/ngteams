@@ -639,15 +639,15 @@ fn a_new_event_s_times_that_do_not_read_are_a_bad_request() {
         ),
         (
             new_event("2026-11-02T10:00", Some("2026-11-02T10:00"), None, false),
-            "the event's end (2026-11-02 10:00:00) isn't after its start (2026-11-02 10:00:00)",
+            "the event's end (2026-11-02T10:00) isn't after its start (2026-11-02T10:00)",
         ),
         (
             new_event("2026-11-02T10:00", None, Some(0), false),
-            "the event's end (2026-11-02 10:00:00) isn't after its start (2026-11-02 10:00:00)",
+            "the event's end (2026-11-02T10:00) isn't after its start (2026-11-02T10:00)",
         ),
         (
             new_event("2026-11-04", Some("2026-11-02"), None, true),
-            "the event's end (2026-11-03 00:00:00) isn't after its start (2026-11-04 00:00:00)",
+            "the last day (2026-11-02) is before the first day (2026-11-04)",
         ),
         (
             new_event("2026-01-01", Some("2027-01-02"), None, true),

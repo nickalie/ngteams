@@ -440,9 +440,9 @@ const LONGEST_EVENT_DAYS: i64 = 366;
 /// all-day event from the midnight of its first day to the one after its last.
 ///
 /// # Errors
-/// [`ErrorCode::BadRequest`] for a time or date that doesn't read, an end not after the start, a length of more than
-/// [`LONGEST_EVENT_DAYS`] days, minutes for an all-day event, or a last day of a series before its start or without a
-/// repeat.
+/// [`ErrorCode::BadRequest`] for a time or date that doesn't read, an end not after the start (a last day before the
+/// first for an all-day event), a length of more than [`LONGEST_EVENT_DAYS`] days, minutes for an all-day event, or a
+/// last day of a series before its start or without a repeat.
 pub fn event_times(
     event: &NewEvent,
 ) -> Result<(chrono::NaiveDateTime, chrono::NaiveDateTime, Option<chrono::NaiveDate>), CtlError> {
@@ -461,6 +461,9 @@ pub fn event_times(
         }
         let first = date(&event.start)?;
         let last = event.end.as_deref().map(date).transpose()?.unwrap_or(first);
+        if last < first {
+            return Err(bad(format!("the last day ({last}) is before the first day ({first})")));
+        }
         let after = last
             .succ_opt()
             .ok_or_else(|| bad(format!("{last} is the calendar's last day")))?;
@@ -479,6 +482,7 @@ pub fn event_times(
         (start, end)
     };
     if end <= start {
+        let (end, start) = (end.format(TIME_FORMAT), start.format(TIME_FORMAT));
         return Err(bad(format!("the event's end ({end}) isn't after its start ({start})")));
     }
     if end - start > chrono::TimeDelta::days(LONGEST_EVENT_DAYS) {

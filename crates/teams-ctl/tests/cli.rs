@@ -1500,6 +1500,60 @@ fn a_calendar_date_that_does_not_read_or_a_join_without_a_chat_is_a_usage_error(
 }
 
 #[test]
+fn a_new_event_s_bad_times_are_a_usage_error_told_before_any_app_is_asked() {
+    let home = tempfile::tempdir().unwrap();
+    for (times, why) in [
+        (
+            &["--start", "tomorrow"][..],
+            r#""tomorrow" isn't a local time (YYYY-MM-DDTHH:MM)"#,
+        ),
+        (
+            &["--start", "2026-11-02T10:00", "--end", "2026-11-02T09:30"],
+            "the event's end (2026-11-02T09:30) isn't after its start (2026-11-02T10:00)",
+        ),
+        (
+            &["--start", "2026-11-02T10:00", "--end", "2026-11-02T25:00"],
+            r#""2026-11-02T25:00" isn't a local time (YYYY-MM-DDTHH:MM)"#,
+        ),
+        (
+            &["--start", "2026-11-02T10:00", "--duration", "0"],
+            "the event's end (2026-11-02T10:00) isn't after its start (2026-11-02T10:00)",
+        ),
+        (
+            &["--all-day", "--start", "2026-11-02T10:00"],
+            r#""2026-11-02T10:00" isn't a date (YYYY-MM-DD)"#,
+        ),
+        (
+            &["--all-day", "--start", "2026-11-05", "--end", "2026-11-04"],
+            "the last day (2026-11-04) is before the first day (2026-11-05)",
+        ),
+        (
+            &[
+                "--start",
+                "2026-11-02T10:00",
+                "--repeat",
+                "daily",
+                "--until",
+                "2026-11-01",
+            ],
+            "the series' last day (2026-11-01) is before its start (2026-11-02)",
+        ),
+    ] {
+        let args: Vec<&str> = ["calendar", "create"]
+            .into_iter()
+            .chain(times.iter().copied())
+            .collect();
+        // no app runs on this socket: the error is the time's, not the missing app's
+        let run = ctl(home.path(), &home.path().join("nobody.sock"), &args);
+        assert_eq!(
+            (run.code, run.stderr.as_str()),
+            (2, format!("ngteamsctl: {why}\n").as_str()),
+            "{times:?}"
+        );
+    }
+}
+
+#[test]
 fn a_meeting_s_join_is_waited_for_as_a_call_command_and_a_calendar_read_past_its_read() {
     let parsed = |args: &[&str]| Cli::try_parse_from([&["ngteamsctl"][..], args].concat()).unwrap();
     let default = Timeouts::default().read;

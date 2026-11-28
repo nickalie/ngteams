@@ -62,7 +62,7 @@ use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
     EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
     RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, StatusChoice, TEAMS_ANSWER, Toggle,
-    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
+    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times,
 };
 use crate::render;
 
@@ -741,6 +741,12 @@ pub fn run(cli: &Cli, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> Ex
         Ok(None) => return local(&cli.command, out),
         Err(error) => return told(err, Exit::NoApp, &format!("the command couldn't be read: {error}")),
     };
+    // a time the app would refuse is a usage error, told before any app is asked
+    if let Request::CreateEvent(event) = &request
+        && let Err(error) = event_times(event)
+    {
+        return told(err, Exit::NoApp, &error.message);
+    }
     let path = match socket(cli, env) {
         Ok(path) => path,
         Err(error) => return told(err, Exit::NoApp, &format!("no socket to talk to: {error}")),

@@ -27,7 +27,7 @@
 //! - **respond**: a later `calendar show` gives each new answer, for the occurrence and for the series; an answer to a
 //!   cancelled event, to a channel's meeting and to the series of a single event is refused.
 //! - **create**: with `--end`, all day over several days and as a weekly series with `--until`, then found in
-//!   `calendar` and `calendar show`; bad times are refused and send nothing.
+//!   `calendar` and `calendar show`; bad times are a usage error (exit 2) before the app is asked, and send nothing.
 //! - **cancel**: a cancelled series shows cancelled, and a deleted event is gone.
 //! - **unknown outcome**: an answer, a creation and a cancellation whose answer cannot be read give `outcome_unknown`,
 //!   and each goes out once only.
@@ -1277,8 +1277,18 @@ fn bad_times_are_refused_and_nothing_goes_out() {
             .chain(times.iter().copied())
             .collect();
         let run = lab.ctl(&args);
-        assert_ne!(run.code, 0, "{times:?}: {run:?}");
-        assert!(!run.stderr.is_empty(), "{times:?}: {run:?}");
+        assert_eq!(run.code, 2, "a usage error: {times:?}: {run:?}");
+        assert!(run.stderr.starts_with("ngteamsctl: "), "{times:?}: {run:?}");
+        assert!(
+            !run.stderr.contains("bad_request"),
+            "told before the app: {times:?}: {run:?}"
+        );
+        let alone = ngteamsctl(&lab.cx, &lab.socket.with_file_name("nobody.sock"), &args);
+        assert_eq!(
+            (alone.code, &alone.stderr),
+            (2, &run.stderr),
+            "no app needed: {times:?}"
+        );
     }
     assert_eq!(lab.calendar_writes(), 0);
 }
