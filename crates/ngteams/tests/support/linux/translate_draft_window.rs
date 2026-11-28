@@ -13,8 +13,9 @@
 //! The child opens views where a user's click on a list row would (a chat, the team's channel, a post's thread) and
 //! answers the parent's questions about the boxes through a file in the sandbox dir; everything else comes from the
 //! sandbox's virtual pointer and keyboard. Buttons are found on the screen: Send's lit disc, "+" left of it by the
-//! pointer resting on it (a ghost button's hover), the AI tools' rows of its menu over it, the line over the box by
-//! its dark text, a menu's row by the keys' highlight, the settings' rows from their selected segment.
+//! pointer resting on it (a ghost button's hover), the AI tools' rows of its menu over it (the keys take them in the
+//! flyout that "+" of a chat's box opens while the cloud serves apps), the line over the box by its dark text, a
+//! menu's row by the keys' highlight, the settings' rows from their selected segment.
 //!
 //! - **The language menu**: the language row of "+" opens it with the language chosen first; typing filters it,
 //!   Enter or a click picks one, any other language can be typed and is offered as "Use …"; Escape closes it.
@@ -418,6 +419,18 @@ struct Toolbar {
 const TRANSLATE_ROW: u32 = 1;
 const LANGUAGE_ROW: u32 = 2;
 
+/// The selectors of the AI tools' rows in the flyout of "+", in the order of the rows above.
+const AI_ROWS: [&str; 3] = ["compose-correct-row", "compose-translate-row", "compose-language-row"];
+
+/// The open flyout of "+" in any box (Actions and apps, in a chat's box while the cloud serves apps).
+fn open_flyout(state: &Value) -> Option<&Value> {
+    state["boxes"]
+        .as_object()?
+        .values()
+        .map(|boxed| &boxed["flyout"])
+        .find(|flyout| !flyout.is_null())
+}
+
 impl Toolbar {
     /// Where the AI tools' row `row` is: the menu opens over the button, its right edge at the button's, rows 28 px
     /// high, "Customize toolbar" the last one, 33 px over the button's middle, and 36 px under the language row (a
@@ -664,13 +677,37 @@ impl<'a> User<'a> {
         Ok(Toolbar { send, ai })
     }
 
-    /// Opens the menu of "+", then clicks its AI tools' row `row`.
+    /// Opens "+", then takes its AI tools' row `row`: a click on the row of its menu, or in the flyout of a chat's
+    /// box (Actions and apps, which lists its rows over a varied number of apps) Down to the row and Enter.
     fn ai_row(&mut self, bar: Toolbar, row: u32) -> SandboxResult {
+        if open_flyout(&self.state()?).is_some() {
+            self.key(keys::ESC)?;
+            self.until("the flyout closed", |state| open_flyout(state).is_none())?;
+        }
         self.click(bar.ai.center())?;
         self.park()?;
         thread::sleep(SETTLE);
-        self.click(bar.row(row))?;
-        self.park()
+        if open_flyout(&self.state()?).is_none() {
+            self.click(bar.row(row))?;
+            return self.park();
+        }
+        let selector = AI_ROWS[usize::try_from(row)?];
+        let state = self.until("the flyout's apps read", |state| {
+            open_flyout(state).is_some_and(|flyout| flyout["loaded"] == true)
+        })?;
+        let at = open_flyout(&state)
+            .and_then(|flyout| {
+                flyout["actions"]
+                    .as_array()?
+                    .iter()
+                    .position(|action| action == selector)
+            })
+            .ok_or_else(|| format!("the flyout has no {selector}: {state}"))?;
+        // the flyout opens with its first row lit
+        for _ in 0..at {
+            self.key(keys::DOWN)?;
+        }
+        self.key(keys::ENTER)
     }
 
     /// The buttons and words of the line over the box, right to left, as runs of dark pixels: the line's
@@ -2416,5 +2453,12 @@ fn box_state(compose: &Entity<Compose>, window: &Window, cx: &App) -> Value {
         "narrow": compose.is_narrow(),
         "mentioning": compose.picker().map_or(0, |picker| picker.matches.len()),
         "menu": menu,
+        "flyout": compose.apps_flyout().map(|flyout| {
+            let flyout = flyout.read(cx);
+            json!({
+                "actions": flyout.actions().iter().map(|action| action.selector.to_string()).collect::<Vec<_>>(),
+                "loaded": flyout.loaded(),
+            })
+        }),
     })
 }
