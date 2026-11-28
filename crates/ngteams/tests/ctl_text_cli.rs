@@ -332,6 +332,30 @@ fn started_lab() -> (tokio::runtime::Runtime, tempfile::TempDir, ChatServiceMock
     (runtime, dir, mock, lab, posted)
 }
 
+/// The mention's MRI and the forward's origin in the `--json` answer of `messages`.
+fn check_mention_and_forward(answer: &Value, posted: &Posted) {
+    let mention = row(answer, &posted.mention);
+    assert_eq!(mention["text"], "look @bot-a");
+    assert_eq!(
+        mention["mentions"],
+        json!([{"name": "bot-a", "mri": LAB_A, "kind": "person"}])
+    );
+    assert_eq!(mention["mentions_me"], true);
+
+    let forward = row(answer, &posted.forward);
+    let from = forward["forwarded"]["sender_name"].as_str().unwrap_or(LAB_A).to_owned();
+    assert_eq!(
+        forward["text"],
+        format!("> Forwarded from {from}:\n> the forwarded words"),
+        "{forward}"
+    );
+    assert_eq!(forward["forwarded"]["sender"], LAB_A);
+    assert_eq!(forward["forwarded"]["at"], 1_795_165_200_000_i64);
+    assert_eq!(forward["forwarded"]["chat"], AB_CHAT);
+    assert_eq!(forward["forwarded"]["message"], "1763629200000");
+    assert!(forward.get("quotes").is_none(), "{forward}");
+}
+
 #[test]
 fn a_person_reads_the_structure_of_messages_as_json() {
     let (_runtime, _dir, _mock, lab, posted) = started_lab();
@@ -364,26 +388,7 @@ fn a_person_reads_the_structure_of_messages_as_json() {
         "```bash\necho synthetic\nexit 0\n```"
     );
 
-    let mention = row(&answer, &posted.mention);
-    assert_eq!(mention["text"], "look @bot-a");
-    assert_eq!(
-        mention["mentions"],
-        json!([{"name": "bot-a", "mri": LAB_A, "kind": "person"}])
-    );
-    assert_eq!(mention["mentions_me"], true);
-
-    let forward = row(&answer, &posted.forward);
-    let from = forward["forwarded"]["sender_name"].as_str().unwrap_or(LAB_A).to_owned();
-    assert_eq!(
-        forward["text"],
-        format!("> Forwarded from {from}:\n> the forwarded words"),
-        "{forward}"
-    );
-    assert_eq!(forward["forwarded"]["sender"], LAB_A);
-    assert_eq!(forward["forwarded"]["at"], 1_795_165_200_000_i64);
-    assert_eq!(forward["forwarded"]["chat"], AB_CHAT);
-    assert_eq!(forward["forwarded"]["message"], "1763629200000");
-    assert!(forward.get("quotes").is_none(), "{forward}");
+    check_mention_and_forward(&answer, &posted);
 
     let cut = row(&answer, &posted.cut);
     assert_eq!(cut["truncated"], true);

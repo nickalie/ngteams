@@ -31,7 +31,7 @@ use teams_auth::token::{EntraConfig, TokenClient, TokenError};
 use teams_core::account::AccountEngine;
 use teams_core::engine::{self, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
-use teams_ctl::protocol::{MessageRow, Request, Response};
+use teams_ctl::protocol::{MessageRow, Request, Response, TextParts};
 use teams_mock::{AB_CHAT, CHANNEL, CHAT_BASE, ChatServiceMock, LAB_A, TENANT};
 use teams_proto::chat::card::{ADAPTIVE, CARD_TYPE, CONNECTOR};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
@@ -230,7 +230,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
         text: "Sent a card".to_owned(),
         card: true,
         system: false,
-        parts: Default::default(),
+        parts: TextParts::default(),
     };
     assert_eq!(read(CARD_TYPE, &picture, None), Some(sent_a_card.clone()));
     assert_eq!(
@@ -247,7 +247,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
             text: "see this\nA video title".to_owned(),
             card: true,
             system: false,
-            parts: Default::default(),
+            parts: TextParts::default(),
         })
     );
     let empty_app_card =
@@ -258,7 +258,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
             text: "plain".to_owned(),
             card: true,
             system: false,
-            parts: Default::default(),
+            parts: TextParts::default(),
         })
     );
     assert_eq!(
@@ -267,7 +267,7 @@ fn a_card_without_text_says_sent_a_card_and_a_link_s_app_card_follows_the_text()
             text: "only text".to_owned(),
             card: false,
             system: false,
-            parts: Default::default(),
+            parts: TextParts::default(),
         })
     );
 }

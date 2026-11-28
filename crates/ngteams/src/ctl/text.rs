@@ -8,7 +8,7 @@
 use serde_json::{Map, Value, json};
 use teams_ctl::protocol::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 use teams_proto::chat::{
-    EVERYONE_MENTION_NAME, Field, Forwarded, Mention, MentionKind, Node, Quote, RichText, Table, parse_html,
+    Code, EVERYONE_MENTION_NAME, Field, Forwarded, List, Mention, MentionKind, Node, Quote, RichText, Table, parse_html,
 };
 use teams_store::Message;
 
@@ -112,30 +112,25 @@ impl Writer<'_> {
                 Node::Image(image) => out.push_str(image.alt.as_deref().unwrap_or_default()),
                 Node::Sticker(sticker) => out.push_str(sticker.label.as_deref().unwrap_or_default()),
                 Node::Quote(quote) => self.quote(quote, out, quoted),
-                Node::Code(code) => {
-                    new_line(out);
-                    out.push_str("```");
-                    out.push_str(code.language.as_deref().unwrap_or_default());
-                    out.push('\n');
-                    out.push_str(&code.text());
-                    new_line(out);
-                    out.push_str("```\n");
-                }
-                Node::List(list) => {
-                    new_line(out);
-                    for (number, item) in (list.start..).zip(&list.items) {
-                        let mut text = String::new();
-                        self.walk(item, &mut text, quoted);
-                        let mark = if list.ordered {
-                            format!("{number}. ")
-                        } else {
-                            "- ".to_owned()
-                        };
-                        push_hanging(out, &mark, text.trim_end_matches('\n'));
-                    }
-                }
+                Node::Code(code) => code_block(code, out),
+                Node::List(list) => self.list(list, out, quoted),
                 Node::Table(table) => self.table(table, out, quoted),
             }
+        }
+    }
+
+    /// A list's items, each after its mark, a nested list indented under its item's text.
+    fn list(&mut self, list: &List, out: &mut String, quoted: bool) {
+        new_line(out);
+        for (number, item) in (list.start..).zip(&list.items) {
+            let mut text = String::new();
+            self.walk(item, &mut text, quoted);
+            let mark = if list.ordered {
+                format!("{number}. ")
+            } else {
+                "- ".to_owned()
+            };
+            push_hanging(out, &mark, text.trim_end_matches('\n'));
         }
     }
 
@@ -242,6 +237,17 @@ impl Writer<'_> {
             }
         }
     }
+}
+
+/// A block of code in a fence that names its language.
+fn code_block(code: &Code, out: &mut String) {
+    new_line(out);
+    out.push_str("```");
+    out.push_str(code.language.as_deref().unwrap_or_default());
+    out.push('\n');
+    out.push_str(&code.text());
+    new_line(out);
+    out.push_str("```\n");
 }
 
 /// Whether a link's text `shown` is its URL `href` already (a mail link's address too).
