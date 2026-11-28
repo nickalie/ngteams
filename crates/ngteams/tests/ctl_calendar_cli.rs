@@ -16,8 +16,9 @@
 //! - **respond**: each answer to the attendee's copy of "Weekly sync", with and without a note, without telling the
 //!   organizer, for the occurrence and for its series; an answer to an own meeting refused.
 //! - **create**: an event with attendees, an optional one and a Teams meeting, then read with `calendar show`.
-//! - **cancel**: the own "Code review" with a note, its whole series, an own event with no attendees (deleted), the
-//!   refusal for another organizer's event, and another organizer's series removed by its master's state only.
+//! - **cancel**: the own "Code review" with a note, its whole series, an own event with no attendees (deleted) and
+//!   its `--series` refused, the refusal for another organizer's event, and another organizer's series removed by its
+//!   master's state only (or not at all when the master doesn't read).
 //! - **refusals**: the read-only app refuses each write and sends nothing; an unknown event id is `unknown_event`.
 //!
 //! Every id, name, address, link and text is made up.
@@ -811,6 +812,14 @@ fn a_person_cancels_an_own_meeting_its_series_and_deletes_an_event_for_nobody() 
     });
     lab.runtime
         .block_on(lab.mock.answer_next("GET", &format!("/events/{BARE}"), 200, &bare));
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", BARE, "--series"]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (&json!("not_offered"), &json!("Quiet time is no part of a series"))
+    );
+    assert_eq!(lab.calendar_writes(), 2);
+    lab.runtime
+        .block_on(lab.mock.answer_next("GET", &format!("/events/{BARE}"), 200, &bare));
     let deleted = lab.ctl(&["--json", "calendar", "cancel", BARE]).json();
     assert_eq!(deleted["action"], "deleted", "{deleted}");
     assert_eq!(lab.sent("DELETE", &format!("/events/{BARE}")).len(), 1);
@@ -886,6 +895,21 @@ fn a_series_of_another_organizer_is_removed_by_its_master_s_state_only() {
         json!({"kind": "event_written", "action": "deleted", "id": STANDUP_SERIES})
     );
     assert_eq!(lab.sent("DELETE", &format!("/events/{STANDUP_SERIES}")).len(), 1);
+    assert_eq!(lab.calendar_writes(), 1);
+
+    answer(STANDUP, &standup("Occurrence", STANDUP, true));
+    lab.runtime
+        .block_on(lab.mock.refuse_next("GET", &format!("/events/{STANDUP_SERIES}"), 404));
+    let error = refused(&lab.ctl(&["--json", "calendar", "cancel", STANDUP, "--series"]));
+    assert_eq!(
+        (&error["code"], &error["message"]),
+        (
+            &json!("unknown_event"),
+            &json!(format!(
+                "the series of {STANDUP} couldn't be read (the calendar has no such event)"
+            ))
+        )
+    );
     assert_eq!(lab.calendar_writes(), 1);
 }
 

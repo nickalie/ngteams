@@ -88,7 +88,7 @@ pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Resul
             } else {
                 full.event
             };
-            cancel(&removed, core.me(), note.as_deref(), *series)?
+            cancel(&removed, core.me(), note.as_deref())?
         }
         Request::CreateEvent(new) => (EventWrite::Create(draft(new)?), EventAction::Created),
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a calendar write")),
@@ -140,31 +140,27 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
 /// The master of `event`'s series, read whole (a master is its own).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for an event of no series, or a master that doesn't read.
+/// [`ErrorCode::NotOffered`] for an event of no series; a master that doesn't read gives its read's code
+/// ([`unread`]), with a message that names `event`.
 async fn series_master(core: &dyn Core, event: CalendarEvent) -> Result<CalendarEvent, CtlError> {
     let master = scope(&event, true)?;
     if master == event.id {
         return Ok(event);
     }
-    let full = core
-        .calendar_event(master.clone())
-        .await
-        .map_err(|error| unread(&master, &error))?;
+    let full = core.calendar_event(master.clone()).await.map_err(|error| {
+        let mut failed = unread(&master, &error);
+        failed.message = format!("the series of {} couldn't be read ({error})", event.id);
+        failed
+    })?;
     Ok(full.event)
 }
 
 /// The cancellation of `event`, an event of the account `me` (its MRI), with `message`, as its card cancels it (see the
-/// module docs); with `series`, `event` is its series' master ([`series_master`]).
+/// module docs); a whole series is cancelled through its master ([`series_master`]).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands, or `series` for an
-/// event of no series.
-pub fn cancel(
-    event: &CalendarEvent,
-    me: &str,
-    message: Option<&str>,
-    series: bool,
-) -> Result<(EventWrite, EventAction), CtlError> {
+/// [`ErrorCode::NotOffered`] for another organizer's or a channel's meeting that still stands.
+pub fn cancel(event: &CalendarEvent, me: &str, message: Option<&str>) -> Result<(EventWrite, EventAction), CtlError> {
     let title = event_title(event);
     let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
     let delete = match card_removal(event, me) {
@@ -191,7 +187,7 @@ pub fn cancel(
             ));
         }
     };
-    let id = scope(event, series)?;
+    let id = event.id.clone();
     if delete {
         return Ok((EventWrite::Delete { id }, EventAction::Deleted));
     }
@@ -427,7 +423,7 @@ mod tests {
     #[test]
     fn an_own_meeting_is_cancelled_with_its_note_and_an_own_event_alone_is_deleted() {
         let own = event("Occurrence", "Organizer");
-        let (write, action) = cancel(&own, ME, Some(" Moved "), false).unwrap();
+        let (write, action) = cancel(&own, ME, Some(" Moved ")).unwrap();
         assert_eq!(action, EventAction::Cancelled);
         assert_eq!(
             write,
@@ -437,13 +433,11 @@ mod tests {
                 message: Some("Moved".to_owned()),
             }
         );
-        let (write, _) = cancel(&own, ME, None, true).unwrap();
-        assert!(matches!(&write, EventWrite::Cancel { id, message: None, .. } if id == "AAMkMadeUpSeries"));
         let mut with_organizer = own.clone();
         with_organizer
             .attendees
             .retain(|attendee| attendee.address.as_deref() == Some("avery@example.com"));
-        let (write, action) = cancel(&with_organizer, ME, Some("Moved"), false).unwrap();
+        let (write, action) = cancel(&with_organizer, ME, Some("Moved")).unwrap();
         assert_eq!(
             action,
             EventAction::Cancelled,
@@ -451,7 +445,7 @@ mod tests {
         );
         let mut alone = own.clone();
         alone.attendees.clear();
-        let (write, action) = cancel(&alone, ME, Some("nobody reads it"), false).unwrap();
+        let (write, action) = cancel(&alone, ME, Some("nobody reads it")).unwrap();
         assert_eq!(action, EventAction::Deleted);
         assert_eq!(
             write,
@@ -463,7 +457,7 @@ mod tests {
 
     #[test]
     fn a_cancel_of_another_organizer_s_standing_event_is_refused_and_a_cancelled_one_deleted() {
-        let error = cancel(&event("Single", "Accepted"), ME, None, false).unwrap_err();
+        let error = cancel(&event("Single", "Accepted"), ME, None).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotOffered);
         assert_eq!(
             error.message,
@@ -471,7 +465,7 @@ mod tests {
              AAMkMadeUpOccurrence decline` declines it"
         );
         let unanswerable = event("Single", "None");
-        let error = cancel(&unanswerable, ME, None, false).unwrap_err();
+        let error = cancel(&unanswerable, ME, None).unwrap_err();
         assert_eq!(
             (error.code, error.message.as_str()),
             (
@@ -482,7 +476,7 @@ mod tests {
         for response in ["Organizer", "Accepted"] {
             let mut cancelled = event("Single", response);
             cancelled.cancelled = true;
-            let (write, action) = cancel(&cancelled, ME, Some("note"), false).unwrap();
+            let (write, action) = cancel(&cancelled, ME, Some("note")).unwrap();
             assert_eq!(
                 (write, action),
                 (
@@ -499,7 +493,8 @@ mod tests {
     fn a_whole_series_is_removed_as_its_master_s_card_removes_it() {
         let mut single = event("Single", "Accepted");
         single.cancelled = true;
-        let error = cancel(&single, ME, None, true).unwrap_err();
+        single.series_master_id = None;
+        let error = scope(&single, true).unwrap_err();
         assert_eq!(
             (error.code, error.message.as_str()),
             (ErrorCode::NotOffered, "Canceled: Made-up is no part of a series")
@@ -507,10 +502,10 @@ mod tests {
         let mut master = event("Occurrence", "Accepted");
         master.kind = EventKind::RecurringMaster;
         master.id = "AAMkMadeUpSeries".to_owned();
-        let error = cancel(&master, ME, None, true).unwrap_err();
+        let error = cancel(&master, ME, None).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotOffered);
         master.cancelled = true;
-        let (write, action) = cancel(&master, ME, None, true).unwrap();
+        let (write, action) = cancel(&master, ME, None).unwrap();
         assert_eq!(
             (write, action),
             (EventWrite::Delete { id: master.id.clone() }, EventAction::Deleted)
@@ -518,7 +513,7 @@ mod tests {
         let mut own = event("Occurrence", "Organizer");
         own.kind = EventKind::RecurringMaster;
         own.id = "AAMkMadeUpSeries".to_owned();
-        let (write, action) = cancel(&own, ME, Some("note"), true).unwrap();
+        let (write, action) = cancel(&own, ME, Some("note")).unwrap();
         assert_eq!(action, EventAction::Cancelled);
         assert!(matches!(write, EventWrite::Cancel { id, .. } if id == own.id));
     }
@@ -541,7 +536,7 @@ mod tests {
                 "you organize Made-up: only its attendees answer it"
             )
         );
-        let error = cancel(&meeting, ME, None, false).unwrap_err();
+        let error = cancel(&meeting, ME, None).unwrap_err();
         assert_eq!(
             (error.code, error.message.as_str()),
             (
@@ -551,7 +546,7 @@ mod tests {
         );
         let mut cancelled = meeting.clone();
         cancelled.cancelled = true;
-        let (write, action) = cancel(&cancelled, ME, None, false).unwrap();
+        let (write, action) = cancel(&cancelled, ME, None).unwrap();
         assert_eq!(
             (write, action),
             (EventWrite::Delete { id: meeting.id.clone() }, EventAction::Deleted)
