@@ -38,8 +38,8 @@
 //! A sender's name is the engine's ([`Core::person`]), else the one the message carried; a bot's is its app's, when
 //! the engine finds one ([`bot_face::store_app`]). A bot's row is marked `bot`, and `app` where the chat view marks its
 //! name with "App" ([`NameMark::of`]). In a channel, its team's outgoing webhooks are read before its first bot is looked up, as the
-//! chat view reads them. All of one answer's such reads wait up to [`BOT_READ`] together; once that time is spent,
-//! the rows of the bots not yet found stay plain.
+//! chat view reads them. All of one answer's such reads wait up to [`BOT_READ`] together, from the start of the first;
+//! once that time is spent, the rows of the bots not yet found stay plain.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -82,8 +82,8 @@ pub const MAX_MESSAGES: usize = 1000;
 pub const OLDER_PAGES: usize = 20;
 /// How long `unread` waits for the badge's first count: well past its delay, inside a client's read timeout.
 pub const FIRST_COUNT: Duration = Duration::from_secs(5);
-/// How long one answer waits for its bots' apps and a channel's outgoing webhooks, all its reads together; after that,
-/// the next bots' rows stay plain.
+/// How long one answer waits for its bots' apps and a channel's outgoing webhooks, all its reads together from the start
+/// of the first; after that, the next bots' rows stay plain.
 pub const BOT_READ: Duration = Duration::from_secs(5);
 
 /// `request`, a read, answered for `account`.
@@ -959,8 +959,8 @@ struct Names {
     /// as the chat view does; taken at that first bot, and `None` for rows that aren't one conversation's messages.
     webhooks: Option<String>,
     executor: BackgroundExecutor,
-    /// When the bot reads' [`BOT_READ`] is spent: no more are tried after it.
-    deadline: Instant,
+    /// When the bot reads' [`BOT_READ`] is spent, set at the first: no more are tried after it.
+    deadline: Option<Instant>,
 }
 
 impl Names {
@@ -970,7 +970,7 @@ impl Names {
             people: HashMap::new(),
             apps: HashMap::new(),
             webhooks: conversation.map(str::to_owned),
-            deadline: cx.background_executor().now() + BOT_READ,
+            deadline: None,
             executor: cx.background_executor().clone(),
         }
     }
@@ -1022,8 +1022,12 @@ impl Names {
     }
 
     /// `read`'s answer within what is left of [`BOT_READ`]; `None` for one that takes longer, and once it is spent.
-    async fn bounded<T>(&self, read: impl Future<Output = Result<T, CtlError>>) -> Option<T> {
-        let left = self.deadline.saturating_duration_since(self.executor.now());
+    async fn bounded<T>(&mut self, read: impl Future<Output = Result<T, CtlError>>) -> Option<T> {
+        let now = self.executor.now();
+        let left = self
+            .deadline
+            .get_or_insert(now + BOT_READ)
+            .saturating_duration_since(now);
         if left.is_zero() {
             return None;
         }

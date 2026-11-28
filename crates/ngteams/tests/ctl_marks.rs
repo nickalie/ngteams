@@ -1,7 +1,8 @@
 //! The marks on the rows of the control socket's `messages` (`ctl::reads`), through the real protocol and server, over
 //! lab account a's engine on the mock chat service (`teams-mock`, loopback only): a bot's and an outgoing webhook's
 //! sender, the system lines of a 1:1 and a group chat, reactions of several kinds with the account's own, a message
-//! that a tenant policy blocked and a link's preview ([`ctl_marks_seed`]). Every id, name and text is made up.
+//! that a tenant policy blocked and a link's preview ([`ctl_marks_seed`]); and the one [`BOT_READ`] that all the bot reads of one answer
+//! share. Every id, name and text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -14,13 +15,15 @@ use std::future::{self, Future};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use ctl_marks_seed::{FILE_TYPE_BLOCKED, HOOK_NAME, LINK, LINK_DESCRIPTION, LINK_TITLE, Posted, post};
-use ctl_support::{ask, quit};
+use ctl_support::{WAIT, ask, connect, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
 use ngteams::app::{self, Launch};
+use ngteams::ctl::reads::BOT_READ;
 use ngteams::setup::Setup;
 use teams_auth::authz::{AuthzClient, Region};
 use teams_auth::secrets::{MemorySecretStore, Secret};
@@ -37,6 +40,7 @@ use teams_ui::bus::BusError;
 use teams_ui::{SettingsFile, ViewTrace};
 
 const UPN: &str = "bot-a@lab.example.test";
+const OTHER_BOT: (&str, &str) = ("28:00000000-0000-4000-8000-00000000f10f", "Another bot");
 
 struct Tokens(String);
 
@@ -70,11 +74,11 @@ fn started(handle: engine::EngineHandle) -> Started<MemorySecretStore> {
     }
 }
 
-/// a's app on `mock`, synced, serving its control socket at `socket`.
-fn launch(cx: &TestAppContext, mock: &ChatServiceMock, dir: &Path, socket: &Path) {
+/// a's app on `mock`, reached at `origin`, synced, serving its control socket at `socket`.
+fn launch(cx: &TestAppContext, mock: &ChatServiceMock, origin: &str, dir: &Path, socket: &Path) {
     let http = || {
         let tokens = Arc::new(Tokens(mock.token(LAB_A).unwrap()));
-        HttpTransport::with_mock_origin(tokens, CHAT_BASE, &mock.origin()).unwrap()
+        HttpTransport::with_mock_origin(tokens, CHAT_BASE, origin).unwrap()
     };
     let handle = engine::start(Parts {
         calls: None,
@@ -191,10 +195,11 @@ fn messages_mark_bots_apps_system_lines_reactions_policy_and_links() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("run").join("ngteams").join("ctl.sock");
     let cx = TestAppContext::single();
-    launch(&cx, &mock, dir.path(), &socket);
+    launch(&cx, &mock, &mock.origin(), dir.path(), &socket);
 
     check_chat(&messages(&cx, &socket, AB_CHAT), &posted);
     let older = messages_before(&cx, &socket, AB_CHAT, Some(&posted.recording));
+    row(&older, &posted.linked);
     assert!(
         older.iter().all(|row| row.id != posted.held_transcript),
         "a page below the recording still knows it: {older:#?}"
@@ -224,5 +229,61 @@ fn messages_mark_bots_apps_system_lines_reactions_policy_and_links() {
         (hook.sender_name.as_deref(), hook.text.as_str()),
         (Some(HOOK_NAME), "Build 42 passed.")
     );
+    quit(&cx);
+}
+
+#[test]
+fn the_bot_reads_of_one_answer_share_one_bound() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let mock = runtime.block_on(ChatServiceMock::start()).unwrap();
+    let front = mock.start_front().unwrap();
+    let posted = post(&mock);
+    let other = mock
+        .add_message(AB_CHAT, OTHER_BOT, "RichText/Html", "<p>a made-up note</p>")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("run").join("ngteams").join("ctl.sock");
+    let cx = TestAppContext::single();
+    launch(&cx, &mock, front.origin(), dir.path(), &socket);
+
+    let apps = mock.hold(|target| target.contains("/apps/"));
+    let asking = {
+        let socket = socket.clone();
+        let request = Request::Messages {
+            chat: AB_CHAT.to_owned(),
+            limit: None,
+            before: None,
+        };
+        std::thread::spawn(move || connect(&socket).unwrap().request(None, request))
+    };
+    let start = Instant::now();
+    while !apps.wait_entered(Duration::from_millis(5)) {
+        cx.run_until_parked();
+        assert!(start.elapsed() < WAIT, "no bot's app was read");
+    }
+    cx.executor().advance_clock(BOT_READ);
+    // well short of the mock's own release of a held read
+    let spent = Instant::now();
+    while !asking.is_finished() {
+        cx.run_until_parked();
+        assert!(
+            spent.elapsed() < Duration::from_secs(10),
+            "the second bot's read waited a bound of its own"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let rows = match asking.join().unwrap().unwrap() {
+        Response::Messages { messages, .. } => messages,
+        other => panic!("not messages: {other:?}"),
+    };
+    for id in [&posted.alert, &other] {
+        let bot = row(&rows, id);
+        assert!(bot.bot && !bot.app, "{bot:?}");
+    }
+    drop(apps);
     quit(&cx);
 }
