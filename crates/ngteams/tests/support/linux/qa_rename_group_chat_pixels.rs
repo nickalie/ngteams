@@ -135,7 +135,8 @@ fn mark(image: &RgbImage, (start, end): (u32, u32), (top, bottom): (u32, u32), b
 }
 
 /// The pencil after the chat's name: the mark right before the widest gap of the header (the actions sit far right).
-pub fn pencil(image: &RgbImage, border: Rgb) -> Option<Blob> {
+/// When the header shows "Apps in this chat" (`apps`), that "+" is the mark before the gap, and the pencil is before it.
+pub fn pencil(image: &RgbImage, border: Rgb, apps: bool) -> Option<Blob> {
     let marks = header_marks(image, border)?;
     if marks.len() < 3 {
         return None;
@@ -145,8 +146,9 @@ pub fn pencil(image: &RgbImage, border: Rgb) -> Option<Blob> {
         .enumerate()
         .max_by_key(|(_, pair)| pair[1].x0 - pair[0].x1)
         .map(|(index, _)| index)?;
+    let at = widest.checked_sub(usize::from(apps))?;
     // past the avatar and the name at the least
-    (widest >= 2).then(|| marks[widest])
+    (at >= 2).then(|| marks[at])
 }
 
 /// `blob`'s pixels.

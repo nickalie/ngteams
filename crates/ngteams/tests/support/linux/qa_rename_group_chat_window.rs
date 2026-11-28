@@ -409,9 +409,10 @@ impl<'a> User<'a> {
 
     /// The header's pencil on the screen now: the mark right after the chat's name.
     fn pencil(&mut self) -> SandboxResult<Blob> {
+        let apps = self.state()?["chat_apps"] == true;
         let image = self.image()?;
         let border = self.colour("border")?;
-        pixels::pencil(&image, border).ok_or_else(|| "no mark after the chat's name in the header".into())
+        pixels::pencil(&image, border, apps).ok_or_else(|| "no mark after the chat's name in the header".into())
     }
 
     /// Whether the header shows `pencil` (a crop of the pencil drawn in a group chat's header in the same look).
