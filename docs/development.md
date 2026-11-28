@@ -542,6 +542,16 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `policy`, `links` (`url`, `title`, `description`) and `reactions` (`reaction`, `count`, `mine`), each only when
   there is one. The table of `chats` ends with each chat's preview line; the table of `calendar` shows the organizer
   and the location.
+- **Text**: `messages`, `thread`, `search` and the `message` event give the text with the structure that the chat
+  view draws, read from the same sanitized rich text. A quote is a block of `> ` lines under `> <name> wrote:`; a
+  forwarded message's block is under `> Forwarded from <name>:`. A link whose text is not its URL is
+  `<text> (<url>)`, and a mention is `@<name>`. A list item starts with `- ` or `<n>. ` (a nested list is indented),
+  a table row is `| <cell> | <cell> |` (a header row has a `| --- |` row after it), and a block of code is in a
+  ```` ``` ```` fence with its language. A message longer than the 64 KiB that the app reads ends with the line
+  `[cut: the app reads only the first 64 KiB of a message]`. In JSON, each of these has optional fields: `quotes`
+  (`message`, `sender`, `sender_name`, `text`), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`),
+  `forwarded` (`sender`, `sender_name`, `at`, `chat`, `message`) and `truncated`. In the `message` event, a forward
+  names its original sender by MRI.
 - **Downloads**: `messages` lists the attachments of each message after its text, `[<index>: <name>, <type>]`
   (in JSON, `attachments` with `index`, `name`, `kind` `file` or `picture`, and `file_type`; files first, then the
   pictures in the text). `download` saves them in `--out` (the current folder without it; made when it is not there). The app
@@ -597,7 +607,7 @@ ends. Each line is `{"event":"<kind>","account":"<upn>","at":<ms>,…}` and carr
 
 | group | kinds |
 |---|---|
-| messages | `message` (chat, message, sender, plain text, `from_me`, `mentions_me`, `source`: push, catch_up or replay; new messages only, never older history), `message_edited`, `message_deleted`, `reaction` (with `--detail`, the message's current reactions), `typing`, `read` (the account's read horizon moved) |
+| messages | `message` (chat, message, sender, text with its structure (see **Text**), `from_me`, `mentions_me`, `source`: push, catch_up or replay; new messages only, never older history), `message_edited`, `message_deleted`, `reaction` (with `--detail`, the message's current reactions), `typing`, `read` (the account's read horizon moved) |
 | chats | `chat_changed`, `teams_changed`, `unread` (a chat's count and the account's total, as the badge counts) |
 | people | `presence` (MRI, availability), `own_status` (the account's reported status, whoever changed it) |
 | outbox | `outbox` (row id, write, chat, state: queued, sent, failed, unknown) |

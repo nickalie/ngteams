@@ -18,8 +18,10 @@
 use serde::{Deserialize, Serialize};
 
 pub mod people;
+pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
+pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
 pub const PROTOCOL_VERSION: u32 = 4;
@@ -963,6 +965,9 @@ pub struct MessageRow {
     /// The previews of the links it carries, as the cards under its text, in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<LinkRow>,
+    /// The quotes, links, mentions and origin in its text ([`TextParts`]).
+    #[serde(flatten)]
+    pub parts: TextParts,
 }
 
 /// The email that a channel post came from, as the post's card names it.
@@ -1532,6 +1537,9 @@ pub enum CtlEvent {
         from_me: bool,
         mentions_me: bool,
         source: MessageSource,
+        /// The quotes, links, mentions and origin in its text ([`TextParts`]).
+        #[serde(flatten)]
+        parts: Box<TextParts>,
     },
     MessageEdited {
         chat: String,

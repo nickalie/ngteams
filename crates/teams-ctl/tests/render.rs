@@ -227,6 +227,7 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
                 from_me: true,
                 mentions_me: true,
                 source: MessageSource::CatchUp,
+                parts: Default::default(),
             },
             "message 19:x 1 8:orgid:b: a ↵ b [me] [@me] [catch-up]",
         ),
@@ -240,6 +241,7 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
                 from_me: false,
                 mentions_me: false,
                 source: MessageSource::Replay,
+                parts: Default::default(),
             },
             "message 19:x 2 ?: again [replay]",
         ),
@@ -567,6 +569,7 @@ fn control_characters_from_the_app_are_shown_escaped() {
         from_me: false,
         mentions_me: false,
         source: MessageSource::Push,
+        parts: Default::default(),
     }));
     assert_eq!(
         untimed(&said),

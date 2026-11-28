@@ -1,0 +1,510 @@
+//! A message's text as `ngteamsctl` gives it: plain text that keeps the structure the chat view draws, and that
+//! structure as [`TextParts`] (the marks are in `teams_ctl::protocol::text`'s docs).
+//!
+//! It is read from the sanitized [`RichText`] that the view draws, never from the raw content, so that the text tells
+//! a reader what the view shows: a quote is someone else's words, a link opens its URL, a mention names a person.
+//! The mentions' MRIs and a forward's origin come from the message's `properties`, as the view reads them.
+
+use serde_json::{Map, Value, json};
+use teams_ctl::protocol::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
+use teams_proto::chat::{
+    EVERYONE_MENTION_NAME, Field, Forwarded, Mention, MentionKind, Node, Quote, RichText, Table, parse_html,
+};
+use teams_store::Message;
+
+/// A message's text and its structure.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Marked {
+    pub text: String,
+    pub parts: TextParts,
+}
+
+/// The text of `message`, a message with rich content; `forward_name` is the name of a forwarded message's original
+/// sender, when the caller knows it (else the header names their MRI).
+#[must_use]
+pub fn of_message(message: &Message, forward_name: Option<&str>) -> Marked {
+    let (mentions, forwarded) = read_properties(message.properties.as_deref());
+    let origin = forwarded.map(|forwarded| origin(&forwarded, forward_name));
+    marked(&parse_html(&message.content), &mentions, origin)
+}
+
+/// `rich` as text with its marks, its mentions named as `mentions` list them, a forward's header from `origin`.
+#[must_use]
+pub fn marked(rich: &RichText, mentions: &[Mention], origin: Option<ForwardedRow>) -> Marked {
+    let mut writer = Writer {
+        mentions,
+        parts: TextParts {
+            forwarded: origin,
+            truncated: rich.truncated,
+            ..TextParts::default()
+        },
+    };
+    let mut text = String::new();
+    writer.walk(&rich.nodes, &mut text, false);
+    let mut text = text.trim_end().to_owned();
+    if rich.truncated {
+        new_line(&mut text);
+        text.push_str(CUT_MARK);
+    }
+    Marked {
+        text,
+        parts: writer.parts,
+    }
+}
+
+/// A forward's origin as the wire gives it, the original's sender named `name` when known.
+fn origin(forwarded: &Forwarded, name: Option<&str>) -> ForwardedRow {
+    ForwardedRow {
+        sender: forwarded.sender.clone(),
+        sender_name: name.map(str::to_owned),
+        at: forwarded.sent_time_ms(),
+        chat: forwarded.thread_id.clone(),
+        message: forwarded.message_id.clone(),
+    }
+}
+
+/// The mentions and the forward's origin that `properties` (a stored message's, JSON text) give, read as
+/// `teams-proto` reads them; a form no capture showed gives none.
+fn read_properties(properties: Option<&str>) -> (Vec<Mention>, Option<Forwarded>) {
+    let Some(properties) = properties.and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok()) else {
+        return (Vec::new(), None);
+    };
+    let Ok(message) =
+        serde_json::from_value::<teams_proto::chat::Message>(json!({ "id": "0", "properties": properties }))
+    else {
+        return (Vec::new(), None);
+    };
+    let mentions = match message.mentions() {
+        Field::Known(mentions) => mentions,
+        _ => Vec::new(),
+    };
+    let forwarded = match message.forwarded() {
+        Field::Known(forwarded) => Some(forwarded),
+        _ => None,
+    };
+    (mentions, forwarded)
+}
+
+struct Writer<'a> {
+    mentions: &'a [Mention],
+    parts: TextParts,
+}
+
+impl Writer<'_> {
+    /// Writes `nodes` to `out`; `quoted` inside a reply's or a plain quote, whose mentions are another message's.
+    fn walk(&mut self, nodes: &[Node], out: &mut String, quoted: bool) {
+        for node in nodes {
+            match node {
+                Node::Text { text, .. } => out.push_str(text),
+                Node::Break => out.push('\n'),
+                Node::Mention { item_id, text } => {
+                    out.push('@');
+                    out.push_str(&self.mention(item_id, text, quoted));
+                }
+                Node::Paragraph(children) | Node::Heading { children, .. } | Node::Indented { children, .. } => {
+                    new_line(out);
+                    self.walk(children, out, quoted);
+                    out.push('\n');
+                }
+                Node::Span { children, .. } => self.walk(children, out, quoted),
+                Node::Link { href, children } => self.link(href, children, out, quoted),
+                Node::Rule => new_line(out),
+                Node::Image(image) => out.push_str(image.alt.as_deref().unwrap_or_default()),
+                Node::Sticker(sticker) => out.push_str(sticker.label.as_deref().unwrap_or_default()),
+                Node::Quote(quote) => self.quote(quote, out, quoted),
+                Node::Code(code) => {
+                    new_line(out);
+                    out.push_str("```");
+                    out.push_str(code.language.as_deref().unwrap_or_default());
+                    out.push('\n');
+                    out.push_str(&code.text());
+                    new_line(out);
+                    out.push_str("```\n");
+                }
+                Node::List(list) => {
+                    new_line(out);
+                    for (number, item) in (list.start..).zip(&list.items) {
+                        let mut text = String::new();
+                        self.walk(item, &mut text, quoted);
+                        let mark = if list.ordered {
+                            format!("{number}. ")
+                        } else {
+                            "- ".to_owned()
+                        };
+                        push_hanging(out, &mark, text.trim_end_matches('\n'));
+                    }
+                }
+                Node::Table(table) => self.table(table, out, quoted),
+            }
+        }
+    }
+
+    /// The name that mention `item_id` shows (Teams' own for a mention of everyone), recorded with whom it names.
+    fn mention(&mut self, item_id: &str, text: &str, quoted: bool) -> String {
+        let listed = (!quoted)
+            .then(|| self.mentions.iter().find(|mention| mention.item_id == item_id))
+            .flatten();
+        let name = match listed {
+            Some(mention) if mention.kind == MentionKind::Everyone => EVERYONE_MENTION_NAME.to_owned(),
+            _ => text.to_owned(),
+        };
+        if !quoted {
+            self.parts.mentions.push(MentionRow {
+                name: name.clone(),
+                mri: listed.and_then(|mention| mention.mri.clone()),
+                kind: listed
+                    .map(|mention| mention.kind.as_str().to_owned())
+                    .filter(|kind| !kind.is_empty()),
+            });
+        }
+        name
+    }
+
+    fn link(&mut self, href: &str, children: &[Node], out: &mut String, quoted: bool) {
+        let mut text = String::new();
+        self.walk(children, &mut text, quoted);
+        let shown = text.trim();
+        if shown.is_empty() {
+            out.push_str(href);
+        } else if shows_url(shown, href) {
+            out.push_str(&text);
+        } else {
+            out.push_str(&text);
+            out.push_str(" (");
+            out.push_str(href);
+            out.push(')');
+        }
+        self.parts.hyperlinks.push(HyperlinkRow {
+            text: shown.to_owned(),
+            url: href.to_owned(),
+        });
+    }
+
+    /// A quote as a block of `> ` lines under a line that names whose words they are.
+    fn quote(&mut self, quote: &Quote, out: &mut String, quoted: bool) {
+        let mut body = String::new();
+        self.walk(&quote.body, &mut body, quoted || !quote.forward);
+        let body = body.trim_end_matches('\n');
+        let header = if quote.forward {
+            let from = self
+                .parts
+                .forwarded
+                .as_ref()
+                .and_then(|origin| origin.sender_name.clone().or_else(|| origin.sender.clone()));
+            Some(from.map_or_else(|| "Forwarded:".to_owned(), |from| format!("Forwarded from {from}:")))
+        } else {
+            self.parts.quotes.push(QuoteRow {
+                message: quote.message_id.clone(),
+                sender: quote.sender.clone(),
+                sender_name: quote.sender_name.clone(),
+                text: body.to_owned(),
+            });
+            quote
+                .sender_name
+                .as_deref()
+                .filter(|name| !name.trim().is_empty())
+                .or(quote.sender.as_deref())
+                .map(|name| format!("{name} wrote:"))
+        };
+        new_line(out);
+        for line in header.as_deref().into_iter().chain(body.split('\n')) {
+            out.push('>');
+            if !line.is_empty() {
+                out.push(' ');
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+    }
+
+    /// A table as `| a | b |` rows, a header row followed by a `| --- |` rule.
+    fn table(&mut self, table: &Table, out: &mut String, quoted: bool) {
+        new_line(out);
+        for (index, row) in table.rows.iter().enumerate() {
+            out.push('|');
+            for cell in row {
+                let mut text = String::new();
+                self.walk(&cell.nodes, &mut text, quoted);
+                let text = text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .replace('|', "\\|");
+                out.push(' ');
+                out.push_str(&text);
+                out.push_str(" |");
+            }
+            out.push('\n');
+            if index == 0 && table.rows.len() > 1 && !row.is_empty() && row.iter().all(|cell| cell.header) {
+                out.push('|');
+                out.push_str(&" --- |".repeat(row.len()));
+                out.push('\n');
+            }
+        }
+    }
+}
+
+/// Whether a link's text `shown` is its URL `href` already (a mail link's address too).
+fn shows_url(shown: &str, href: &str) -> bool {
+    let bare = |url: &str| url.trim_end_matches('/').to_owned();
+    bare(shown) == bare(href) || href.strip_prefix("mailto:") == Some(shown)
+}
+
+/// Starts a new line in `out`, unless it is empty or at a line's start.
+fn new_line(out: &mut String) {
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+/// `text` after `mark`, its next lines indented under the first's text.
+fn push_hanging(out: &mut String, mark: &str, text: &str) {
+    let indent = " ".repeat(mark.chars().count());
+    for (index, line) in text.split('\n').enumerate() {
+        if index == 0 {
+            out.push_str(mark);
+        } else if !line.is_empty() {
+            out.push_str(&indent);
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(html: &str) -> Marked {
+        marked(&parse_html(html), &[], None)
+    }
+
+    #[test]
+    fn a_reply_quote_is_a_marked_block_that_names_its_sender() {
+        let html = concat!(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="1700000000000">"#,
+            r#"<strong itemprop="mri" itemid="8:orgid:aaaa">Ann Example</strong>"#,
+            r#"<span itemprop="time" itemid="1700000000000"></span>"#,
+            r#"<p itemprop="preview">the quoted words</p></blockquote><p>my answer</p>"#,
+        );
+        let marked = text(html);
+        assert_eq!(marked.text, "> Ann Example wrote:\n> the quoted words\nmy answer");
+        assert_eq!(
+            marked.parts.quotes,
+            vec![QuoteRow {
+                message: Some("1700000000000".to_owned()),
+                sender: Some("8:orgid:aaaa".to_owned()),
+                sender_name: Some("Ann Example".to_owned()),
+                text: "the quoted words".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_plain_quote_has_no_header() {
+        let marked = text("<blockquote><p>one</p><p></p><p>two</p></blockquote>");
+        assert_eq!(marked.text, "> one\n>\n> two");
+        assert_eq!(marked.parts.quotes.len(), 1);
+    }
+
+    #[test]
+    fn a_link_shows_its_url_when_its_text_is_not_the_url() {
+        let marked = text(concat!(
+            r#"<p><a href="https://example.com/doc">the doc</a> and "#,
+            r#"<a href="https://example.com/">https://example.com</a> and "#,
+            r#"<a href="mailto:a@example.com">a@example.com</a></p>"#,
+        ));
+        assert_eq!(
+            marked.text,
+            "the doc (https://example.com/doc) and https://example.com and a@example.com"
+        );
+        assert_eq!(marked.parts.hyperlinks.len(), 3);
+        assert_eq!(marked.parts.hyperlinks[0].url, "https://example.com/doc");
+        assert_eq!(marked.parts.hyperlinks[0].text, "the doc");
+    }
+
+    #[test]
+    fn a_link_with_no_text_is_its_url() {
+        let marked = marked(
+            &RichText {
+                nodes: vec![Node::Link {
+                    href: "https://example.com/x".to_owned(),
+                    children: Vec::new(),
+                }],
+                truncated: false,
+            },
+            &[],
+            None,
+        );
+        assert_eq!(marked.text, "https://example.com/x");
+    }
+
+    #[test]
+    fn lists_have_marks_and_nest() {
+        let marked = text(concat!(
+            "<ul><li>one<ul><li>inner</li></ul></li><li>two</li></ul>",
+            r#"<ol start="3"><li>three</li><li>four<br>more</li></ol>"#,
+        ));
+        assert_eq!(marked.text, "- one\n  - inner\n- two\n3. three\n4. four\n   more");
+    }
+
+    #[test]
+    fn a_table_keeps_its_rows_and_cells() {
+        let marked = text(concat!(
+            "<table><tr><th>name</th><th>state</th></tr>",
+            "<tr><td>a|b</td><td>up\nnow</td></tr></table>",
+        ));
+        assert_eq!(marked.text, "| name | state |\n| --- | --- |\n| a\\|b | up now |");
+    }
+
+    #[test]
+    fn a_table_with_no_header_row_has_no_rule() {
+        assert_eq!(text("<table><tr><td>a</td><td>b</td></tr></table>").text, "| a | b |");
+    }
+
+    #[test]
+    fn a_code_block_is_fenced() {
+        let marked = text(concat!(
+            r#"<p>see</p><pre class="language-json" itemid="codeBlockEditor-1">"#,
+            r#"<code>{"a": 1}</code></pre><p>end</p>"#,
+        ));
+        assert_eq!(marked.text, "see\n```json\n{\"a\": 1}\n```\nend");
+    }
+
+    #[test]
+    fn a_mention_names_its_mri_and_everyone_is_teams_word() {
+        let html = concat!(
+            r#"<p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Bo</span> "#,
+            r#"<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="1">Alle</span> "#,
+            r#"<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="9">Cy</span></p>"#,
+        );
+        let properties = r#"{"mentions":[
+            {"itemid":"0","mri":"8:orgid:bbbb","mentionType":"person","displayName":"Bo"},
+            {"itemid":"1","mri":"19:chat@thread.v2","mentionType":"everyone","displayName":"Alle"}]}"#;
+        let (mentions, forwarded) = read_properties(Some(properties));
+        assert!(forwarded.is_none());
+        let marked = marked(&parse_html(html), &mentions, None);
+        assert_eq!(marked.text, "@Bo @Everyone @Cy");
+        assert_eq!(
+            marked.parts.mentions,
+            vec![
+                MentionRow {
+                    name: "Bo".to_owned(),
+                    mri: Some("8:orgid:bbbb".to_owned()),
+                    kind: Some("person".to_owned()),
+                },
+                MentionRow {
+                    name: "Everyone".to_owned(),
+                    mri: Some("19:chat@thread.v2".to_owned()),
+                    kind: Some("everyone".to_owned()),
+                },
+                MentionRow {
+                    name: "Cy".to_owned(),
+                    mri: None,
+                    kind: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mention_in_a_reply_quote_is_not_the_message_s_own() {
+        let html = concat!(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Reply" itemid="5">"#,
+            r#"<p itemprop="preview"><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">"#,
+            r#"Bo</span> hi</p></blockquote>"#,
+        );
+        let marked = text(html);
+        assert_eq!(marked.text, "> @Bo hi");
+        assert!(marked.parts.mentions.is_empty());
+    }
+
+    #[test]
+    fn a_forward_names_its_origin() {
+        let html = concat!(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Forward" itemid="0">"#,
+            r#"<p>the original words</p></blockquote>"#,
+        );
+        let properties = r#"{"originalMessageContext":{"originalSender":"8:orgid:cccc",
+            "originalSentTime":"2026-11-20T09:00:00.000Z","messageId":"1763629200000",
+            "originalThreadId":"19:abc@thread.v2","threadType":"chat"}}"#;
+        let (_, forwarded) = read_properties(Some(properties));
+        let origin = forwarded.map(|forwarded| super::origin(&forwarded, Some("Cy Example")));
+        let marked = marked(&parse_html(html), &[], origin);
+        assert_eq!(marked.text, "> Forwarded from Cy Example:\n> the original words");
+        assert_eq!(
+            marked.parts.forwarded,
+            Some(ForwardedRow {
+                sender: Some("8:orgid:cccc".to_owned()),
+                sender_name: Some("Cy Example".to_owned()),
+                at: Some(1_795_165_200_000),
+                chat: Some("19:abc@thread.v2".to_owned()),
+                message: Some("1763629200000".to_owned()),
+            })
+        );
+        assert!(marked.parts.quotes.is_empty());
+    }
+
+    #[test]
+    fn a_forward_with_no_name_or_origin_says_what_it_knows() {
+        let html = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Forward"><p>w</p></blockquote>"#;
+        assert_eq!(text(html).text, "> Forwarded:\n> w");
+        let origin = ForwardedRow {
+            sender: Some("8:orgid:cccc".to_owned()),
+            ..ForwardedRow::default()
+        };
+        assert_eq!(
+            marked(&parse_html(html), &[], Some(origin)).text,
+            "> Forwarded from 8:orgid:cccc:\n> w"
+        );
+    }
+
+    #[test]
+    fn a_cut_message_ends_with_the_mark() {
+        let marked = text(&format!("<p>{}</p>", "x".repeat(teams_proto::chat::MAX_CONTENT + 10)));
+        assert!(marked.parts.truncated);
+        assert!(
+            marked.text.ends_with(&format!("\n{CUT_MARK}")),
+            "{}",
+            &marked.text[marked.text.len() - 80..]
+        );
+    }
+
+    #[test]
+    fn the_rest_reads_as_the_plain_text() {
+        let marked = text(r#"<h1>title</h1><p>a<br>b</p><hr><p><img alt="pic" src="https://example.com/p.png">"#);
+        assert_eq!(marked.text, "title\na\nb\npic");
+        assert_eq!(marked.parts, TextParts::default());
+    }
+
+    #[test]
+    fn properties_in_another_form_give_nothing() {
+        assert_eq!(read_properties(None).0.len(), 0);
+        assert_eq!(read_properties(Some("not json")).0.len(), 0);
+        assert!(read_properties(Some(r#"{"mentions":"[{]"}"#)).0.is_empty());
+        assert!(read_properties(Some(r#"{"originalMessageContext":"x"}"#)).1.is_none());
+    }
+
+    #[test]
+    fn of_message_reads_the_content_and_the_properties() {
+        let message = Message {
+            conversation_id: "19:chat@thread.v2".to_owned(),
+            id: "1".to_owned(),
+            version: 1,
+            client_message_id: None,
+            sender: None,
+            sender_name: None,
+            message_type: "RichText/Html".to_owned(),
+            content: r#"<p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Bo</span></p>"#
+                .to_owned(),
+            properties: Some(r#"{"mentions":[{"itemid":"0","mri":"8:orgid:bbbb","mentionType":"person"}]}"#.to_owned()),
+            arrival_time: 1,
+            compose_time: None,
+            edit_time: None,
+            delete_time: None,
+        };
+        let marked = of_message(&message, None);
+        assert_eq!(marked.text, "@Bo");
+        assert_eq!(marked.parts.mentions[0].mri.as_deref(), Some("8:orgid:bbbb"));
+    }
+}

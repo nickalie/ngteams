@@ -511,15 +511,17 @@ fn new_message(message: &Message, applied: Applied, source: Source, me: &str, cu
     if applied != Applied::Inserted || (source != MessageSource::Push && message.arrival_time <= cutoff) {
         return None;
     }
+    let read = text_of(message)?;
     Some(CtlEvent::Message {
         chat: message.conversation_id.clone(),
         message: message.id.clone(),
         sender: message.sender.clone(),
         sender_name: message.sender_name.clone().filter(|name| !name.trim().is_empty()),
-        text: text_of(message)?.text,
+        text: read.text,
         from_me: message.sender.as_deref() == Some(me),
         mentions_me: Mentions::of_message(message, me).names_me(),
         source,
+        parts: Box::new(read.parts),
     })
 }
 

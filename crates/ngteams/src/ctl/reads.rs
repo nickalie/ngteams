@@ -52,11 +52,11 @@ use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
     ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, Cut, EmailPerson, EmailRow, ErrorCode, HISTORY_LOAD,
     HistoryEnd, LinkRow, MemberRow, MessageRow, Outcome, ReactionRow, Request, Response, ResponseLine, TEAMS_ANSWER,
-    TeamRow, Unread, UnreadRow,
+    TeamRow, TextParts, Unread, UnreadRow,
 };
 use teams_proto::StoreApp;
 use teams_proto::chat::card::{CARD_TYPE, message_cards_text};
-use teams_proto::chat::{ChatEvent, chat_event, parse_html};
+use teams_proto::chat::{ChatEvent, chat_event};
 use teams_proto::chat::{EmailDetails, EmailUser};
 use teams_store::{ChannelKind, Message, PageCursor, Reaction, Team};
 use teams_ui::activity_view;
@@ -73,6 +73,7 @@ use teams_ui::system_message::{self, Naming, Preview, Shown};
 use teams_ui::{Chats, Core, Tray};
 
 use super::address::{self, Addressed, Target, engine_error};
+use super::text::{self, Marked};
 
 /// How many messages `messages` gives without a limit.
 pub const MESSAGES: usize = 50;
@@ -637,9 +638,10 @@ pub fn text_of(message: &Message) -> Option<ReadText> {
             text,
             card: false,
             system: true,
+            parts: TextParts::default(),
         }),
         Preview::Text if !chat_list::is_text(message) => None,
-        Preview::Text => Some(plain_text(message)),
+        Preview::Text => Some(plain_text(message, None)),
     }
 }
 
@@ -650,19 +652,24 @@ pub struct ReadText {
     pub text: String,
     pub card: bool,
     pub system: bool,
+    pub parts: TextParts,
 }
 
-/// A text message's whole text, read from its sanitized rich text (as it came for a `Text` message), without the
-/// line breaks that end it, then the text of its cards ([`message_cards_text`]); Teams' "Sent a card" for a card
-/// message whose cards give no text.
-fn plain_text(message: &Message) -> ReadText {
+/// A text message's whole text, read from its sanitized rich text with the marks of its structure ([`text::of_message`];
+/// as it came for a `Text` message), without the line breaks that end it, then the text of its cards
+/// ([`message_cards_text`]); Teams' "Sent a card" for a card message whose cards give no text. `forward_name` names a
+/// forwarded message's original sender.
+fn plain_text(message: &Message, forward_name: Option<&str>) -> ReadText {
     let cards = message_cards_text(&message.message_type, &message.content, message.properties.as_deref());
-    let own = if message.message_type == CARD_TYPE {
-        String::new()
+    let Marked { text: own, parts } = if message.message_type == CARD_TYPE {
+        Marked::default()
     } else if message.message_type == "Text" {
-        message.content.trim_end().to_owned()
+        Marked {
+            text: message.content.trim_end().to_owned(),
+            parts: TextParts::default(),
+        }
     } else {
-        parse_html(&message.content).plain_text().trim_end().to_owned()
+        text::of_message(message, forward_name)
     };
     let text = match cards.as_deref().filter(|cards| !cards.is_empty()) {
         Some(cards) if own.is_empty() => cards.to_owned(),
@@ -674,6 +681,7 @@ fn plain_text(message: &Message) -> ReadText {
         text,
         card: cards.is_some() || message.message_type == CARD_TYPE,
         system: false,
+        parts,
     }
 }
 
@@ -1080,6 +1088,7 @@ impl Names {
                 text: line.text(),
                 card: false,
                 system: true,
+                parts: TextParts::default(),
             }),
             Some(Shown::Nothing) => None,
             Some(Shown::Transcript) if !cards.contains_key(&message.id) => None,
@@ -1087,10 +1096,23 @@ impl Names {
         }
     }
 
+    /// `text` with a forwarded message's header naming the original's sender by the engine's name for them.
+    async fn forward_named(&mut self, core: &dyn Core, message: &Message, text: ReadText) -> ReadText {
+        let sender = text.parts.forwarded.as_ref().and_then(|origin| origin.sender.clone());
+        let Some(sender) = sender else {
+            return text;
+        };
+        match self.name(core, &sender, None).await {
+            Some(name) => plain_text(message, Some(&name)),
+            None => text,
+        }
+    }
+
     /// `message` as a row, its text `text`; a channel's (`posts`) with its post or its replies, its subject and its
     /// email.
     async fn row(&mut self, core: &dyn Core, message: &Message, text: ReadText, posts: Option<&Posts>) -> MessageRow {
         let me = core.me();
+        let text = self.forward_named(core, message, text).await;
         let app = match message.sender.as_deref() {
             Some(sender) => self.app(core, sender).await.cloned(),
             None => None,
@@ -1139,6 +1161,7 @@ impl Names {
             reactions,
             policy: policy.map(|notice| policy_notice::words(notice, own).to_owned()),
             links: if shows_text { link_rows(message) } else { Vec::new() },
+            parts: text.parts,
             ..posts.map(|posts| posts.parts(message)).unwrap_or_default()
         }
     }

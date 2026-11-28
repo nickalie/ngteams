@@ -168,6 +168,7 @@ fn message_event(event: &CtlEvent) -> Option<String> {
         from_me,
         mentions_me,
         source,
+        ..
     } = event
     else {
         return None;

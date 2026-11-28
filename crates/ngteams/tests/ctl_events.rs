@@ -659,6 +659,7 @@ fn a_new_message_is_told_once_and_never_older_history_or_a_catch_up_from_before_
                 from_me,
                 mentions_me,
                 source,
+                parts: Box::default(),
             },
         )
         .collect();

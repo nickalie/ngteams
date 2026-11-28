@@ -9,6 +9,7 @@
 //! - [`dispatch`]: each request answered on GPUI's foreground, over the app's accounts as they run.
 //! - [`address`]: the account and the chat a request names.
 //! - [`reads`]: the read commands, through the account's `Core`.
+//! - [`text`]: a message's text as the reads give it, with the marks of its quotes, links, lists and the rest.
 //! - [`ui`]: the UI commands (the window, the views it opens, the account it shows) and the actions dispatched to it.
 //! - [`writes`]: the message writes, through the account's `Core::write`, its outbox.
 //! - [`thread_reply`]: where a `send` goes: a chat, a channel, or a channel post's thread.
@@ -38,6 +39,7 @@ pub mod links;
 pub mod listener;
 pub mod people;
 pub mod reads;
+pub mod text;
 pub mod thread_reply;
 pub mod ticker;
 pub mod ui;
