@@ -295,6 +295,7 @@ fn a_person_reads_the_marks_of_a_chat_as_json() {
             assert!(plain.get(field).is_none(), "{field}: {plain}");
         }
     }
+    check_transcripts_json(&answer, &posted);
 
     let group = lab.ctl(&["--json", "messages", ABC_CHAT]).json();
     for (id, text) in &posted.lines()[3..] {
@@ -305,6 +306,20 @@ fn a_person_reads_the_marks_of_a_chat_as_json() {
     check_channel_json(&lab, &posted);
 }
 
+/// A transcript is a row only where the chat view draws its card: not when its call's recording holds it.
+fn check_transcripts_json(answer: &Value, posted: &Posted) {
+    let ids: Vec<&Value> = answer["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["id"])
+        .collect();
+    assert!(!ids.contains(&&json!(posted.held_transcript)), "{answer}");
+    for shown in [&posted.recording, &posted.lone_transcript] {
+        row(answer, shown);
+    }
+}
+
 /// The channel's rows as JSON: the hook's app, and no row for the channel's own event.
 fn check_channel_json(lab: &Lab, posted: &Posted) {
     // the hook is found once the team is known: the Teams list's read, as in the app
@@ -312,7 +327,8 @@ fn check_channel_json(lab: &Lab, posted: &Posted) {
     let channel = lab.ctl(&["--json", "messages", CHANNEL]).json();
     let ids = channel["messages"].as_array().unwrap().iter().map(|row| &row["id"]);
     assert!(
-        ids.into_iter().all(|id| id != posted.channel_event.as_str()),
+        ids.into_iter()
+            .all(|id| id != posted.channel_event.as_str() && id != posted.channel_transcript.as_str()),
         "{channel}"
     );
     let hook = row(&channel, &posted.hook);

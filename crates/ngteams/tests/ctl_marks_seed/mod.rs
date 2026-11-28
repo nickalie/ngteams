@@ -2,8 +2,9 @@
 //! bot's card with reactions of several kinds (the account's own among them), an outgoing webhook's reply in the
 //! team's channel, the system lines of a 1:1 chat (a call that started, ended and was missed) and of a group chat
 //! (people added, left and removed, a new chat name), a channel's own event that no row shows, a message that a tenant
-//! policy blocked (with the verdict's edit time), an edited message that was then deleted and one with a link's
-//! preview. Every id, name, link and text is made up.
+//! policy blocked (with the verdict's edit time), an edited message that was then deleted, one with a link's preview,
+//! and the transcripts of two calls in the 1:1 chat (one held by its call's recording saved after it, one held by
+//! none) and of a call in the channel. Every id, name, link and text is made up.
 
 use serde_json::{Value, json};
 use teams_mock::{AB_CHAT, ABC_CHAT, CHANNEL, ChatServiceMock, LAB_A, LAB_B};
@@ -31,6 +32,10 @@ pub struct Posted {
     pub removed: String,
     pub named: String,
     pub channel_event: String,
+    pub held_transcript: String,
+    pub recording: String,
+    pub lone_transcript: String,
+    pub channel_transcript: String,
 }
 
 impl Posted {
@@ -106,6 +111,29 @@ fn members(kind: &str, initiator: &str, targets: &[&str]) -> String {
         .collect::<Vec<_>>()
         .concat();
     format!("<{kind}><eventtime>1</eventtime><initiator>{initiator}</initiator>{targets}</{kind}>")
+}
+
+const HELD_CALL: &str = "00000000-0000-4000-8000-0000000000c1";
+const LONE_CALL: &str = "00000000-0000-4000-8000-0000000000c2";
+const CHANNEL_CALL: &str = "00000000-0000-4000-8000-0000000000c3";
+const TRANSCRIPT: &str = "RichText/Media_CallTranscript";
+const RECORDING_LINK: &str = "https://example.invalid/synthetic-recording";
+
+fn transcript(call: &str) -> String {
+    format!(r#"{{"callId":"{call}","isDeleted":false}}"#)
+}
+
+/// The recording of `call` saved, its transcript in it.
+fn recording(call: &str) -> String {
+    format!(
+        "<URIObject type=\"Video.2/CallRecording.1\"><RecordingStatus status=\"Success\" code=\"200\" />\
+         <Title>Synthetic call</Title><a href=\"{RECORDING_LINK}\">Play</a>\
+         <RecordingInitiatorId value=\"{LAB_A}\" isAutoRecording=\"False\" />\
+         <Identifiers><Id type=\"callId\" value=\"{call}\" /></Identifiers>\
+         <RecordingContent contentTypes=\"Recording+Transcript\" timestamp=\"2026-01-01T12:01:00.0000000Z\" \
+         duration=\"0:00:51.5\"><item type=\"onedriveForBusinessVideo\" uri=\"{RECORDING_LINK}\" /></RecordingContent>\
+         </URIObject>"
+    )
 }
 
 fn links() -> Value {
@@ -189,5 +217,9 @@ pub fn post(mock: &ChatServiceMock) -> Posted {
             "ThreadActivity/AddMember",
             &members("addmember", LAB_A, &[LAB_B]),
         ),
+        held_transcript: add(AB_CHAT, b, TRANSCRIPT, &transcript(HELD_CALL)),
+        recording: add(AB_CHAT, b, "RichText/Media_CallRecording", &recording(HELD_CALL)),
+        lone_transcript: add(AB_CHAT, b, TRANSCRIPT, &transcript(LONE_CALL)),
+        channel_transcript: add(CHANNEL, b, TRANSCRIPT, &transcript(CHANNEL_CALL)),
     }
 }

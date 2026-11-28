@@ -113,10 +113,14 @@ fn launch(cx: &TestAppContext, mock: &ChatServiceMock, dir: &Path, socket: &Path
 }
 
 fn messages(cx: &TestAppContext, socket: &Path, chat: &str) -> Vec<MessageRow> {
+    messages_before(cx, socket, chat, None)
+}
+
+fn messages_before(cx: &TestAppContext, socket: &Path, chat: &str, before: Option<&str>) -> Vec<MessageRow> {
     let request = Request::Messages {
         chat: chat.to_owned(),
         limit: None,
-        before: None,
+        before: before.map(str::to_owned),
     };
     match ask(cx, socket, None, request).unwrap() {
         Response::Messages { messages, .. } => messages,
@@ -169,6 +173,10 @@ fn check_chat(rows: &[MessageRow], posted: &Posted) {
     for plain in [blocked, linked] {
         assert!(plain.reactions.is_empty() && !plain.app, "{plain:?}");
     }
+    // the chat view tells a transcript by its call's recording's card when the recording holds it
+    assert!(rows.iter().all(|row| row.id != posted.held_transcript), "{rows:#?}");
+    row(rows, &posted.recording);
+    row(rows, &posted.lone_transcript);
 }
 
 #[test]
@@ -186,6 +194,11 @@ fn messages_mark_bots_apps_system_lines_reactions_policy_and_links() {
     launch(&cx, &mock, dir.path(), &socket);
 
     check_chat(&messages(&cx, &socket, AB_CHAT), &posted);
+    let older = messages_before(&cx, &socket, AB_CHAT, Some(&posted.recording));
+    assert!(
+        older.iter().all(|row| row.id != posted.held_transcript),
+        "a page below the recording still knows it: {older:#?}"
+    );
 
     let group = messages(&cx, &socket, ABC_CHAT);
     for (id, text) in &posted.lines()[3..] {
@@ -200,6 +213,10 @@ fn messages_mark_bots_apps_system_lines_reactions_policy_and_links() {
     assert!(
         channel.iter().all(|row| row.id != posted.channel_event),
         "a channel's own event is no row: {channel:#?}"
+    );
+    assert!(
+        channel.iter().all(|row| row.id != posted.channel_transcript),
+        "the channel view draws no transcript card: {channel:#?}"
     );
     let hook = row(&channel, &posted.hook);
     assert!(hook.bot && hook.app && !hook.system, "{hook:?}");

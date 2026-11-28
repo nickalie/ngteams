@@ -38,8 +38,8 @@
 //! A sender's name is the engine's ([`Core::person`]), else the one the message carried; a bot's is its app's, when
 //! the engine finds one ([`bot_face::store_app`]). A bot's row is marked `bot`, and `app` where the chat view marks its
 //! name with "App" ([`NameMark::of`]). In a channel, its team's outgoing webhooks are read before its first bot is looked up, as the
-//! chat view reads them. Each of those reads waits up to [`BOT_READ`]; after one that takes longer, the rows of the
-//! bots not yet found stay plain.
+//! chat view reads them. All of one answer's such reads wait up to [`BOT_READ`] together; once that time is spent,
+//! the rows of the bots not yet found stay plain.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -82,8 +82,8 @@ pub const MAX_MESSAGES: usize = 1000;
 pub const OLDER_PAGES: usize = 20;
 /// How long `unread` waits for the badge's first count: well past its delay, inside a client's read timeout.
 pub const FIRST_COUNT: Duration = Duration::from_secs(5);
-/// How long a read waits for a bot's app or a channel's outgoing webhooks; after one slow read, the next bots' rows
-/// stay plain.
+/// How long one answer waits for its bots' apps and a channel's outgoing webhooks, all its reads together; after that,
+/// the next bots' rows stay plain.
 pub const BOT_READ: Duration = Duration::from_secs(5);
 
 /// `request`, a read, answered for `account`.
@@ -446,7 +446,11 @@ async fn read_back(
     let Span { cursor: start, limit } = span;
     // a loaded page brings its replies' posts: the rows after it name them
     let mut loaded_posts: Option<Posts> = None;
+    // as the chat view, which draws a call's recap cards only in a 1:1 or group chat
+    let plain_chat = !in_channel(conversation) && !system_message::is_meeting_chat(conversation);
     let mut recaps = Vec::new();
+    // a page back from a message has not read the newer recordings that may hold its transcripts
+    let mut newer = start.clone().filter(|_| plain_chat);
     let mut walk = Walk::from(start.clone());
     loop {
         // a page of one tells `--limit 0` whether an older row remains
@@ -454,8 +458,15 @@ async fn read_back(
             .messages(conversation.to_owned(), walk.cursor.clone(), limit.max(1))
             .await
             .map_err(|error| engine_error(&error))?;
-        recaps.extend(page.messages.iter().filter(|message| is_recap(message)).cloned());
-        let cards = meeting_recap::call_cards(&recaps);
+        let cards = if plain_chat {
+            recaps.extend(page.messages.iter().filter(|message| is_recap(message)).cloned());
+            if let Some(from) = newer.take_if(|_| page.messages.iter().any(is_transcript)) {
+                recaps.extend(newer_recaps(core, conversation, &from).await?);
+            }
+            meeting_recap::call_cards(&recaps)
+        } else {
+            HashMap::new()
+        };
         for message in &page.messages {
             walk.passed(message);
             let last = match keep(message) {
@@ -493,6 +504,7 @@ async fn read_back(
         if !walk.unchanged(core, conversation, start.as_ref()).await? {
             walk = Walk::from(start.clone());
             recaps.clear();
+            newer = start.clone().filter(|_| plain_chat);
         }
     }
 }
@@ -660,6 +672,37 @@ fn is_recap(message: &Message) -> bool {
         chat_event(&message.message_type, &message.content),
         Some(ChatEvent::Recording(_) | ChatEvent::Transcript(_))
     )
+}
+
+fn is_transcript(message: &Message) -> bool {
+    matches!(
+        chat_event(&message.message_type, &message.content),
+        Some(ChatEvent::Transcript(_))
+    )
+}
+
+/// The recordings and transcripts of `conversation` from the message `from` up to the newest.
+async fn newer_recaps(core: &dyn Core, conversation: &str, from: &PageCursor) -> Result<Vec<Message>, CtlError> {
+    let mut recaps = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = core
+            .messages(conversation.to_owned(), cursor, MAX_MESSAGES)
+            .await
+            .map_err(|error| engine_error(&error))?;
+        for message in &page.messages {
+            if (message.arrival_time, message.id.as_str()) < (from.arrival_time, from.id.as_str()) {
+                return Ok(recaps);
+            }
+            if is_recap(message) {
+                recaps.push(message.clone());
+            }
+        }
+        cursor = page.next;
+        if cursor.is_none() {
+            return Ok(recaps);
+        }
+    }
 }
 
 /// Whether `conversation` is a channel (or a post's thread in one), whose own events the chat view leaves out.
@@ -912,12 +955,12 @@ fn not_counted() -> CtlError {
 struct Names {
     people: HashMap<String, Option<String>>,
     apps: HashMap<String, Option<StoreApp>>,
-    /// The channel whose outgoing webhooks are read before its first bot is looked up, as the chat view does; `None`
-    /// once read, and for a chat.
+    /// The conversation whose team's outgoing webhooks are read, if it is a channel, before its first bot is looked up,
+    /// as the chat view does; taken at that first bot, and `None` for rows that aren't one conversation's messages.
     webhooks: Option<String>,
     executor: BackgroundExecutor,
-    /// A bot's read took longer than [`BOT_READ`]: no more are tried.
-    slow: bool,
+    /// When the bot reads' [`BOT_READ`] is spent: no more are tried after it.
+    deadline: Instant,
 }
 
 impl Names {
@@ -927,8 +970,8 @@ impl Names {
             people: HashMap::new(),
             apps: HashMap::new(),
             webhooks: conversation.map(str::to_owned),
+            deadline: cx.background_executor().now() + BOT_READ,
             executor: cx.background_executor().clone(),
-            slow: false,
         }
     }
 
@@ -978,14 +1021,13 @@ impl Names {
         self.apps.get(mri).and_then(Option::as_ref)
     }
 
-    /// `read`'s answer within [`BOT_READ`]; `None` for one that takes longer, and for each read after it.
-    async fn bounded<T>(&mut self, read: impl Future<Output = Result<T, CtlError>>) -> Option<T> {
-        if self.slow {
+    /// `read`'s answer within what is left of [`BOT_READ`]; `None` for one that takes longer, and once it is spent.
+    async fn bounded<T>(&self, read: impl Future<Output = Result<T, CtlError>>) -> Option<T> {
+        let left = self.deadline.saturating_duration_since(self.executor.now());
+        if left.is_zero() {
             return None;
         }
-        let answer = super::writes::within(BOT_READ, "", read, &self.executor).await;
-        self.slow = answer.is_err();
-        answer.ok()
+        super::writes::within(left, "", read, &self.executor).await.ok()
     }
 
     /// A message's text as `messages` gives it (see the module docs): a text or card message's as [`text_of`] reads
