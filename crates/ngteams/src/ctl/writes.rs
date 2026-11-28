@@ -10,8 +10,9 @@
 //!   a forward's) kept as the box keeps it.
 //! - `delete`, `react`, `unreact`: a message by its id, a reaction by its key (`like`, `heart`, …).
 //! - `read`: the chat marked read up to its newest message a read receipt can name (someone else's, counted unread,
-//!   not deleted), as the chat view sends one. A chat marked unread gets the chat list's "Mark as read" instead, which
-//!   ends the mark and reads up to the newest message. Nothing to do (`done`) when the account read that far already. A
+//!   not deleted), as the chat view sends one. A chat marked unread also gets its mark ended, as the chat list's "Mark as
+//!   read" ends it (a receipt leaves it in place): two rows. Nothing to do (`done`) when the account read that far
+//!   already and the chat has no mark. A
 //!   channel is refused, as the chat view sends no receipt there (no capture showed a channel's).
 //! - `new-chat`: the people by MRI, or by UPN as the service's people search finds them (New message's directory
 //!   suggestions); their 1:1 chat for one, a new group chat for more, named `topic` when one is given (New
@@ -94,8 +95,7 @@ fn waits(request: &Request) -> bool {
 /// isn't found, the engine refused or failed ([`engine_error`]), or the row didn't settle in time.
 pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -> Result<Response, CtlError> {
     let core = &*account.core;
-    let rows = async { Ok::<Vec<OutboxEntry>, CtlError>(written(core, request).await?.into_iter().collect()) };
-    answer_rows(rows, waits(request), account, cx).await
+    answer_rows(written(core, request), waits(request), account, cx).await
 }
 
 /// The rows `written` made for `account`, answered as the module docs tell: the read-only mode refuses them, `written`
@@ -133,8 +133,7 @@ pub async fn answer_rows(
 
 /// The row that tells how a write went: the first one not sent (a write of several rows went only as far as its
 /// worst row), else the last; none when nothing was written.
-#[must_use]
-pub fn answered(rows: Vec<OutboxEntry>) -> Option<OutboxEntry> {
+fn answered(rows: Vec<OutboxEntry>) -> Option<OutboxEntry> {
     let unsent = rows.iter().position(|row| row.state != OutboxState::Sent);
     let mut rows = rows;
     match unsent {
@@ -286,8 +285,8 @@ pub fn sync_report(report: &CatchUpReport) -> SyncReport {
     }
 }
 
-/// The row `request` made; none for a `read` with nothing to mark.
-async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntry>, CtlError> {
+/// The rows `request` made; none for a `read` with nothing to mark.
+async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>, CtlError> {
     let action = match request {
         Request::Send {
             chat, text, reply_to, ..
@@ -322,10 +321,13 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntr
             message_id: message.clone(),
             key: reaction_key(reaction)?,
         },
-        Request::MarkRead { chat, .. } => match read_upto(core, chat).await? {
-            Some(action) => action,
-            None => return Ok(None),
-        },
+        Request::MarkRead { chat, .. } => {
+            let mut rows = Vec::new();
+            for action in read_upto(core, chat).await? {
+                rows.push(core.write(action).await.map_err(|error| engine_error(&error))?);
+            }
+            return Ok(rows);
+        }
         Request::NewChat { people, topic, .. } => {
             let others = others(core, people).await?;
             let named = topic.as_deref().is_some_and(|topic| !topic.trim().is_empty());
@@ -341,10 +343,19 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntr
                 topic: topic.clone(),
             }
         }
-        Request::Resend { row, .. } => return core.resend(*row).await.map(Some).map_err(|error| engine_error(&error)),
+        Request::Resend { row, .. } => {
+            return core
+                .resend(*row)
+                .await
+                .map(|row| vec![row])
+                .map_err(|error| engine_error(&error));
+        }
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a message write")),
     };
-    core.write(action).await.map(Some).map_err(|error| engine_error(&error))
+    core.write(action)
+        .await
+        .map(|row| vec![row])
+        .map_err(|error| engine_error(&error))
 }
 
 /// `text`, plain, as a message's text after `quotes`, as the compose box makes it.
@@ -394,8 +405,10 @@ fn reaction_key(reaction: &str) -> Result<String, CtlError> {
 }
 
 /// The read receipt that marks `chat` read up to its newest message one can name, unless the account read that far
-/// already (see the module docs). A channel's is refused, as the chat view sends none: no capture showed one.
-async fn read_upto(core: &dyn Core, chat: &str) -> Result<Option<Action>, CtlError> {
+/// already, then the end of its unread mark if it has one (see the module docs). Two writes, not the engine's
+/// [`Action::MarkRead`], so the answer and the wait cover the receipt's row too. A channel's is refused, as the chat
+/// view sends none: no capture showed one.
+async fn read_upto(core: &dyn Core, chat: &str) -> Result<Vec<Action>, CtlError> {
     let chat = address::chat(core, chat).await?;
     if chat.kind == ConversationKind::Channel || teams_proto::is_team_thread_id(&chat.id) {
         return Err(CtlError::new(
@@ -403,26 +416,29 @@ async fn read_upto(core: &dyn Core, chat: &str) -> Result<Option<Action>, CtlErr
             "a channel isn't marked read from here, only a chat",
         ));
     }
-    // a mark is ended only by the chat list's "Mark as read", which also reads up to the newest message
+    // a read receipt leaves a mark in place
     let marked = core
         .unread_mark(chat.id.clone())
         .await
         .map_err(|error| engine_error(&error))?
         .is_some();
-    if marked {
-        return Ok(Some(Action::MarkRead { conversation: chat.id }));
-    }
     let horizon = core
         .read_horizon(chat.id.clone())
         .await
         .map_err(|error| engine_error(&error))?
         .map(|horizon| horizon.last_read_arrival);
-    Ok(newest_unread(core, &chat, horizon)
+    let mut actions: Vec<Action> = newest_unread(core, &chat, horizon)
         .await?
         .map(|message_id| Action::Read {
-            conversation: chat.id,
+            conversation: chat.id.clone(),
             message_id,
-        }))
+        })
+        .into_iter()
+        .collect();
+    if marked {
+        actions.push(Action::EndUnreadMark { conversation: chat.id });
+    }
+    Ok(actions)
 }
 
 /// The newest message of `chat` a read receipt can name: someone else's, counted unread, not deleted, carrying the

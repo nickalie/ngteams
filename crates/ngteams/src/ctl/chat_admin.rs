@@ -209,42 +209,6 @@ async fn activity_items(core: &dyn Core, id: &str) -> Result<Vec<String>, CtlErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ctl::writes::answered;
-    use teams_store::OutboxState;
-
-    fn entry(id: i64, state: OutboxState) -> OutboxEntry {
-        OutboxEntry {
-            id,
-            run_id: 1,
-            client_message_id: id.to_string(),
-            conversation_id: None,
-            kind: teams_store::OutboxKind::ActivityRead,
-            payload: String::new(),
-            state,
-            attempts: 1,
-            attempts_at_resend: 0,
-            failed_checks: 0,
-            not_before: None,
-            last_error: None,
-            message_id: None,
-            created_at: 1,
-            updated_at: 1,
-            unreadable_seen_at: None,
-        }
-    }
-
-    #[test]
-    fn the_answer_is_the_first_row_not_sent_else_the_last() {
-        assert!(answered(Vec::new()).is_none());
-        let sent = answered(vec![entry(1, OutboxState::Sent), entry(2, OutboxState::Sent)]);
-        assert_eq!(sent.map(|row| row.id), Some(2));
-        let failed = answered(vec![
-            entry(1, OutboxState::Sent),
-            entry(2, OutboxState::Failed),
-            entry(3, OutboxState::Pending),
-        ]);
-        assert_eq!(failed.map(|row| row.id), Some(2));
-    }
 
     #[test]
     fn each_shared_history_is_the_engine_s_own() {

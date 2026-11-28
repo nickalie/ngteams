@@ -22,6 +22,7 @@ use gpui::{App, AsyncApp, Entity, TestAppContext};
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
 use ngteams::app::{self, Launch};
+use ngteams::ctl::address::Addressed;
 use ngteams::ctl::writes::{self, is_settled};
 use ngteams::setup::Setup;
 use teams_auth::authz::{AuthzClient, Region};
@@ -709,6 +710,81 @@ fn a_wait_ends_when_the_engine_tells_the_row_settled_or_at_its_bound() {
     let error = told.try_recv().unwrap().unwrap_err();
     assert_eq!(error.code, ErrorCode::Timeout);
     assert!(error.message.contains("it is queued"), "{error:?}");
+}
+
+/// `writes::answer_rows` of `rows` for a, run on the app's foreground; its outcome once it has one.
+fn answering(lab: &Lab, rows: Vec<OutboxEntry>, wait: bool) -> mpsc::Receiver<Result<Response, CtlError>> {
+    let bridge = lab.bridge();
+    let account = lab.cx.read(|cx| {
+        let bridge = bridge.read(cx);
+        Addressed {
+            upn: UPN.to_owned(),
+            mri: LAB_A.to_owned(),
+            core: bridge.core(),
+            tray: None,
+            chats: bridge.models().chats.clone(),
+        }
+    });
+    let (tell, told) = mpsc::channel();
+    lab.cx.update(|cx| {
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let _ = tell.send(writes::answer_rows(future::ready(Ok(rows)), wait, &account, cx).await);
+        })
+        .detach();
+    });
+    lab.cx.run_until_parked();
+    told
+}
+
+fn answered_id(told: &mpsc::Receiver<Result<Response, CtlError>>) -> i64 {
+    match told.try_recv().unwrap().unwrap() {
+        Response::Outbox(row) => row.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_write_of_several_rows_answers_its_first_row_not_sent_else_its_last() {
+    use teams_store::OutboxState as Stored;
+
+    let lab = Lab::start(false);
+    let nothing = answering(&lab, Vec::new(), false);
+    assert_eq!(nothing.try_recv().unwrap().unwrap(), Response::Done);
+    let sent = answering(&lab, vec![entry(1, Stored::Sent), entry(2, Stored::Sent)], false);
+    assert_eq!(answered_id(&sent), 2);
+    let rows = vec![
+        entry(1, Stored::Sent),
+        entry(2, Stored::Failed),
+        entry(3, Stored::Pending),
+    ];
+    assert_eq!(answered_id(&answering(&lab, rows, false)), 2);
+}
+
+#[test]
+fn the_rows_of_one_write_share_one_wait() {
+    use teams_store::OutboxState as Stored;
+
+    let lab = Lab::start(false);
+    let told = answering(
+        &lab,
+        vec![entry(911, Stored::Pending), entry(912, Stored::Pending)],
+        true,
+    );
+    lab.cx
+        .executor()
+        .advance_clock(WRITE_WAIT.checked_sub(Duration::from_secs(1)).unwrap());
+    let bridge = lab.bridge();
+    lab.cx.update(|cx| {
+        bridge.update(cx, |bridge, cx| {
+            bridge.tell(Event::Outbox(entry(911, Stored::Sent)), cx);
+        });
+    });
+    lab.cx.run_until_parked();
+    assert!(told.try_recv().is_err(), "the second row waits what is left");
+    lab.cx.executor().advance_clock(Duration::from_secs(1));
+    lab.cx.run_until_parked();
+    let error = told.try_recv().unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::Timeout, "{error:?}");
 }
 
 /// `writes::within_answer` of `write` run on the app's foreground; its outcome once it has one.

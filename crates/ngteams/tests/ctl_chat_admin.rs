@@ -451,6 +451,7 @@ fn mark_unread_marks_a_read_chat_unread_and_a_chat_unread_already_is_done() {
     // a newer message under the mark: one read ends the mark too
     lab.mock.post_as(LAB_B, &chat, "<p>newer from b</p>").unwrap();
     lab.requests.sync_conversation(chat.clone()).blocking_wait().unwrap();
+    let before = lab.not_reads().len();
     lab.sent(
         Request::MarkRead {
             chat: chat.clone(),
@@ -459,6 +460,7 @@ fn mark_unread_marks_a_read_chat_unread_and_a_chat_unread_already_is_done() {
         "unread_mark",
     );
     assert_eq!(lab.chat(&chat).unread, 0, "read, the mark ended");
+    assert_eq!(lab.not_reads()[before..].len(), 2, "the receipt and the mark's end");
 }
 
 #[test]
