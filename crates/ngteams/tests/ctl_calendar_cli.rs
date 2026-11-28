@@ -808,7 +808,9 @@ fn a_person_cancels_an_own_meeting_its_series_and_deletes_an_event_for_nobody() 
         lab.sent("PUT", &format!("/events/{id}/cancel")),
         [json!({"conversationId": "19:meeting_MadeUpMeeting05@thread.v2", "cancellationMessage": "Moved to Friday"})]
     );
-    // the cancelled occurrence is gone from the organizer's calendar: the series goes by a later one
+    let gone = refused(&lab.ctl(&["--json", "calendar", "show", &id]));
+    assert_eq!(gone["code"], "unknown_event", "{gone}");
+    assert!(!lab.ids_of("Code review").contains(&id));
     let later = lab.later_id_of("Code review");
     let run = lab.ctl(&["calendar", "cancel", &later, "--series"]);
     assert_eq!(run.text(), format!("cancelled {REVIEW_SERIES}\n"));
