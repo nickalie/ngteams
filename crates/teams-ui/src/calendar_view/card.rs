@@ -15,7 +15,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Disableable as _, Sizable as _};
 use teams_core::{CalendarEvent, EventResponse};
 
-use super::{CalendarView, CalendarViewEvent, Removal, Shown, mix, time_text};
+use super::{CalendarView, CalendarViewEvent, CardRemoval, Removal, Shown, mix, time_text};
 use crate::calls::MeetingToJoin;
 use crate::clock::{self, HourCycle};
 use crate::icons::{Glyph, icon_button, selected_by};
@@ -157,27 +157,20 @@ impl CalendarView {
         if self.core.read_only() {
             return None;
         }
-        // a channel's meeting the account scheduled is its own, though its calendar holds an attendee's copy of it
-        let in_channel = super::own_channel_meeting(event, self.core.me());
-        let own = event.is_organizer || in_channel;
-        let meeting = own && (in_channel || !event.attendees.is_empty()) && !event.cancelled;
+        let kind = super::card_removal(event, self.core.me())?;
+        let own = kind != CardRemoval::RemoveFromCalendar;
+        let meeting = matches!(kind, CardRemoval::CancelChannel | CardRemoval::CancelMeeting);
         // an occurrence's card acts on that occurrence alone, as Teams' card says (its series is changed in the form)
         let occurrence = matches!(
             event.kind,
             teams_core::EventKind::Occurrence | teams_core::EventKind::Exception
         );
-        let removal = if meeting && occurrence {
-            "Cancel occurrence"
-        } else if meeting {
-            "Cancel meeting"
-        } else if own && occurrence {
-            "Delete occurrence"
-        } else if own {
-            "Delete"
-        } else if event.cancelled {
-            "Remove from calendar"
-        } else {
-            return None;
+        let removal = match (kind, occurrence) {
+            (CardRemoval::CancelChannel | CardRemoval::CancelMeeting, true) => "Cancel occurrence",
+            (CardRemoval::CancelChannel | CardRemoval::CancelMeeting, false) => "Cancel meeting",
+            (CardRemoval::Delete, true) => "Delete occurrence",
+            (CardRemoval::Delete, false) => "Delete",
+            (CardRemoval::RemoveFromCalendar, _) => "Remove from calendar",
         };
         let edit = (own && !event.cancelled).then(|| {
             let id = event.id.clone();

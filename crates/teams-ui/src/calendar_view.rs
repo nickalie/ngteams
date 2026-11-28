@@ -711,7 +711,10 @@ impl CalendarView {
     pub fn remove_carded(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = &self.card else { return };
         let event = &shown.event;
-        if own_channel_meeting(event, self.core.me()) && !event.cancelled {
+        let Some(removal) = card_removal(event, self.core.me()) else {
+            return;
+        };
+        if removal == CardRemoval::CancelChannel {
             return self.cancel_channel_carded(cx);
         }
         // the whole series is its master's to cancel or delete
@@ -719,7 +722,7 @@ impl CalendarView {
             Some(master) if self.removal_series => master.clone(),
             _ => event.id.clone(),
         };
-        let write = if event.is_organizer && !event.attendees.is_empty() && !event.cancelled {
+        let write = if removal == CardRemoval::CancelMeeting {
             let message = self
                 .removal_note
                 .as_ref()
@@ -1025,6 +1028,33 @@ pub fn own_channel_meeting(event: &CalendarEvent, me: &str) -> bool {
         .channel_meeting
         .as_ref()
         .is_some_and(|channel_meeting| channel_meeting.organized_by(me))
+}
+
+/// What an event's card removes it with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardRemoval {
+    /// Cancel meeting for a channel's meeting the account scheduled, sent through its channel.
+    CancelChannel,
+    /// Cancel meeting for the account's own meeting with attendees.
+    CancelMeeting,
+    /// Delete for the account's own appointment, or its own event cancelled already.
+    Delete,
+    /// Remove from calendar for a meeting its organizer cancelled.
+    RemoveFromCalendar,
+}
+
+/// The removal `event`'s card offers the account `me` (its MRI); none for someone else's meeting that still stands.
+#[must_use]
+pub fn card_removal(event: &CalendarEvent, me: &str) -> Option<CardRemoval> {
+    let in_channel = own_channel_meeting(event, me);
+    let own = event.is_organizer || in_channel;
+    Some(match (own, event.cancelled) {
+        (true, false) if in_channel => CardRemoval::CancelChannel,
+        (true, false) if !event.attendees.is_empty() => CardRemoval::CancelMeeting,
+        (true, _) => CardRemoval::Delete,
+        (false, true) => CardRemoval::RemoveFromCalendar,
+        (false, false) => return None,
+    })
 }
 
 /// Where the channel `channel` holds a meeting, as the account's teams name it: its team's mailbox and the names the

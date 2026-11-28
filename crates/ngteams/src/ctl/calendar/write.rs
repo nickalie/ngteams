@@ -10,10 +10,11 @@
 //!   doesn't take (busy, a reminder 15 minutes before, not private, no category, the desktop's time zone). An
 //!   address is taken as the form takes a typed one ([`typed_attendee`]); one twice is invited once, as the form
 //!   does. Answered with the new event's row.
-//! - `calendar cancel`: the event read whole, then cancelled with the note as its card's Cancel meeting does, the
-//!   whole series by its master with `series`; an own event with no attendees deleted, as its card's Delete does.
-//!   Another organizer's event, a channel's meeting and an event cancelled already are refused, as the card offers
-//!   only Decline or Remove from calendar there. `respond … decline` is named only where the card offers it.
+//! - `calendar cancel`: the event read whole, then removed as its card's removal ([`card_removal`]) does, the whole
+//!   series by its master with `series`: cancelled with the note as Cancel meeting does, or deleted as Delete does
+//!   (an own event with no attendees, or one cancelled already). Another organizer's event is refused, as its card
+//!   offers only Decline or Remove from calendar there; `respond … decline` is named only where the card offers it.
+//!   A channel's meeting is refused too, as its card cancels it through its channel.
 //!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
@@ -27,7 +28,7 @@ use teams_ctl::protocol::{
 };
 use teams_ui::Core;
 use teams_ui::calendar::event_title;
-use teams_ui::calendar_view::{answerable, own_channel_meeting};
+use teams_ui::calendar_view::{CardRemoval, answerable, card_removal, own_channel_meeting};
 use teams_ui::event_form::repeat::{Preset, Repeat};
 use teams_ui::event_form::{Fields, Slot, text_html, typed_attendee};
 
@@ -133,8 +134,8 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
 /// module docs).
 ///
 /// # Errors
-/// [`ErrorCode::NotOffered`] for another organizer's event, a channel's meeting, an event cancelled already, or
-/// `series` for an event of no series.
+/// [`ErrorCode::NotOffered`] for another organizer's event, a channel's meeting, or `series` for an event of no
+/// series.
 pub fn cancel(
     event: &CalendarEvent,
     me: &str,
@@ -143,31 +144,32 @@ pub fn cancel(
 ) -> Result<(EventWrite, EventAction), CtlError> {
     let title = event_title(event);
     let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
-    if own_channel_meeting(event, me) {
-        return refused(format!(
-            "{title} is a channel's meeting: cancel it in the app, from its channel's calendar"
-        ));
-    }
-    if !event.is_organizer {
-        let organizer = event
-            .organizer_name
-            .as_deref()
-            .or(event.organizer_address.as_deref())
-            .unwrap_or("someone else");
-        let why = format!("{organizer} organizes {title}: only the organizer cancels it");
-        if !answerable(event, me) {
-            return refused(why);
+    let delete = match card_removal(event, me) {
+        Some(CardRemoval::CancelMeeting) => false,
+        Some(CardRemoval::Delete) => true,
+        Some(CardRemoval::CancelChannel) => {
+            return refused(format!(
+                "{title} is a channel's meeting: cancel it in the app, from its channel's calendar"
+            ));
         }
-        return refused(format!(
-            "{why}. `ngteamsctl calendar respond {} decline` declines it",
-            event.id
-        ));
-    }
-    if event.cancelled {
-        return refused(format!("{title} is cancelled already"));
-    }
+        Some(CardRemoval::RemoveFromCalendar) | None => {
+            let organizer = event
+                .organizer_name
+                .as_deref()
+                .or(event.organizer_address.as_deref())
+                .unwrap_or("someone else");
+            let why = format!("{organizer} organizes {title}: only the organizer cancels it");
+            if !answerable(event, me) {
+                return refused(why);
+            }
+            return refused(format!(
+                "{why}. `ngteamsctl calendar respond {} decline` declines it",
+                event.id
+            ));
+        }
+    };
     let id = scope(event, series)?;
-    if event.attendees.is_empty() {
+    if delete {
         return Ok((EventWrite::Delete { id }, EventAction::Deleted));
     }
     let write = EventWrite::Cancel {
@@ -437,7 +439,7 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_of_another_organizer_s_or_a_cancelled_event_is_refused() {
+    fn a_cancel_of_another_organizer_s_event_is_refused_and_an_own_cancelled_one_deleted() {
         let error = cancel(&event("Single", "Accepted"), ME, None, false).unwrap_err();
         assert_eq!(error.code, ErrorCode::NotOffered);
         assert_eq!(
@@ -463,10 +465,15 @@ mod tests {
         }
         let mut cancelled = event("Single", "Organizer");
         cancelled.cancelled = true;
-        let error = cancel(&cancelled, ME, None, false).unwrap_err();
+        let (write, action) = cancel(&cancelled, ME, Some("note"), false).unwrap();
         assert_eq!(
-            (error.code, error.message.as_str()),
-            (ErrorCode::NotOffered, "Canceled: Made-up is cancelled already")
+            (write, action),
+            (
+                EventWrite::Delete {
+                    id: cancelled.id.clone()
+                },
+                EventAction::Deleted
+            )
         );
     }
 
