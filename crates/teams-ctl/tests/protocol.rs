@@ -100,6 +100,7 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":26,"cmd":"subscribe","filter":{"mentions_me":false,"detail":false}}"#,
     r#"{"id":27,"cmd":"activate"}"#,
     r#"{"id":28,"cmd":"send","chat":"19:x@thread.v2","text":"two\nlines"}"#,
+    r#"{"id":28,"cmd":"send","chat":"Team > General","text":"in the thread","reply_to":"1700000000000","wait":true}"#,
     r#"{"id":29,"cmd":"edit","chat":"19:x@thread.v2","message":"1700000000000","text":"fixed","wait":true}"#,
     r#"{"id":30,"cmd":"delete","chat":"19:x@thread.v2","message":"1700000000000"}"#,
     r#"{"id":31,"cmd":"react","chat":"19:x@thread.v2","message":"1700000000000","reaction":"like"}"#,

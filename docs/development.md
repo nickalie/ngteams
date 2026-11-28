@@ -439,7 +439,8 @@ ngteamsctl ui state
 ngteamsctl action list
 ngteamsctl action ShowCalendar              # any registered teams_ui:: action, full or unique short name
 
-ngteamsctl send <chat> '<text>' [--wait]    # '-' reads the text from stdin; each line a paragraph
+ngteamsctl send <chat|channel> '<text>' [--reply-to <post-id>] [--wait]   # '-' reads stdin; each line a paragraph
+ngteamsctl send '<channel>;messageid=<post-id>' '<text>' [--wait]          # a reply in the post's thread
 ngteamsctl edit <chat> <message-id> '<text>' [--wait]
 ngteamsctl delete <chat> <message-id> [--wait]
 ngteamsctl react|unreact <chat> <message-id> like|heart|laugh|surprised|sad|angry [--wait]
@@ -469,7 +470,7 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   list shows it (the topic, otherwise the other members' names), in any case; a title several chats share is
   `ambiguous_chat`, listing their ids. A channel is its id, `<team> > <channel>` (as `teams` titles it),
   `<team>/<channel>` or its name; a channel's name where only a chat is taken answers `unknown_chat` that points to
-  `teams`. A settings page is its key or title.
+  `teams`. `send` takes a channel too. A settings page is its key or title.
 - **Channels**: `teams` lists the teams and their channels as the Teams list shows them (in JSON, `teams` with
   `channels`: `id`, `name`, `title`, `general`, `channel_type`, `hidden`, `archived`). `messages` on a channel first
   syncs it as the channel view does when it opens (`synced`: false when the sync failed or took more than 30 s, and
@@ -482,7 +483,10 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `--wait` waits up to a minute more for it to settle (`sent`, `failed`, or `unknown`: it may have arrived, and only
   `resend` sends it again). A write the app didn't answer in time may still go out: check
   `events --follow --kind outbox` or `messages <chat>` before writing it again. `send` takes plain text; markdown and
-  mentions aren't parsed. `status set` chooses as the status menu does, kept in the settings; `reset` hands the
+  mentions aren't parsed. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
+  `<channel>;messageid=<post>`, it replies in the post's thread, as "Reply in thread" does. A reply's id names its
+  post's thread. The post must be in the store (`messages` or `thread` on the channel syncs it), else `bad_request`;
+  a chat with a post is `bad_request` too. `status set` chooses as the status menu does, kept in the settings; `reset` hands the
   status back to the app.
 - **Cards**: `messages`, `search` and the `message` event give a card's text, not Teams' "Sent a card": one line
   for each text, fact (`title: value`) or button (a link's button as `title (link)`), in the order of the card,

@@ -11,6 +11,7 @@
 //! - [`reads`]: the read commands, through the account's `Core`.
 //! - [`ui`]: the UI commands (the window, the views it opens, the account it shows) and the actions dispatched to it.
 //! - [`writes`]: the message writes, through the account's `Core::write`, its outbox.
+//! - [`thread_reply`]: where a `send` goes: a chat, a channel, or a channel post's thread.
 //! - [`calls`]: the call commands, asked of the account's calls as the call buttons ask them.
 //! - [`calendar`]: the account's calendar, and its meetings joined as the calendar's Join joins them.
 //! - [`download`]: the attachments of a message saved in a folder, read by the account's engine.
@@ -36,6 +37,7 @@ pub mod links;
 pub mod listener;
 pub mod people;
 pub mod reads;
+pub mod thread_reply;
 pub mod ticker;
 pub mod ui;
 pub mod watch;

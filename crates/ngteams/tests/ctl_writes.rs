@@ -209,6 +209,7 @@ fn send(text: &str, wait: bool) -> Request {
     Request::Send {
         chat: AB_CHAT.to_owned(),
         text: text.to_owned(),
+        reply_to: None,
         wait,
     }
 }
@@ -289,6 +290,7 @@ fn the_account_s_own_notes_take_a_send_an_edit_a_reaction_and_a_delete_as_a_chat
         &lab.row(Request::Send {
             chat: NOTES.to_owned(),
             text: "a note to self".to_owned(),
+            reply_to: None,
             wait: false,
         }),
         "send",
@@ -400,6 +402,7 @@ fn a_text_that_shows_nothing_or_is_too_long_and_a_message_not_there_are_refused_
     let error = lab.refused(Request::Send {
         chat: "no such chat".to_owned(),
         text: "hi".to_owned(),
+        reply_to: None,
         wait: false,
     });
     assert_eq!(error.code, ErrorCode::UnknownChat);
@@ -540,6 +543,7 @@ fn new_chat_makes_a_group_chat_and_resend_sends_a_failed_row_again_never_a_sent_
     let failed = lab.row(Request::Send {
         chat: NOTIFICATIONS.to_owned(),
         text: "again".to_owned(),
+        reply_to: None,
         wait: true,
     });
     assert_eq!(
@@ -574,6 +578,18 @@ fn the_read_only_app_refuses_every_write_and_sends_nothing() {
     let chat = || AB_CHAT.to_owned();
     let writes = [
         send("hi", false),
+        Request::Send {
+            chat: format!("{CHANNEL};messageid=1"),
+            text: "hi".to_owned(),
+            reply_to: None,
+            wait: false,
+        },
+        Request::Send {
+            chat: CHANNEL.to_owned(),
+            text: "hi".to_owned(),
+            reply_to: Some("1".to_owned()),
+            wait: false,
+        },
         Request::Edit {
             chat: chat(),
             message: message(),

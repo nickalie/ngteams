@@ -175,7 +175,8 @@ pub enum Request {
     },
     /// Bring the window to the front (a second launch hands off with it).
     Activate,
-    /// Send plain text (line breaks kept) to a chat.
+    /// Send plain text (line breaks kept) to a chat, a channel (a new post), or a channel post's thread: by
+    /// `<channel>;messageid=<post>` or with `reply_to` (a post's id or a reply's).
     ///
     /// Each write answers with its outbox row as its first attempt left it ([`WRITE_ANSWER`] at most), or with `wait`
     /// once the row settled: sent, failed, or `unknown` (it may have arrived, and only a `resend` sends it again);
@@ -184,6 +185,8 @@ pub enum Request {
     Send {
         chat: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         wait: bool,
     },

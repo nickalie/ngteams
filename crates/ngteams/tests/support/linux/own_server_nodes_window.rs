@@ -324,6 +324,7 @@ fn chat_both_ways(a: &mut Instance, b: &mut Instance) -> SandboxResult<String> {
     a.ctl(Request::Send {
         chat: chat.clone(),
         text: "hi srv-b 👋".to_owned(),
+        reply_to: None,
         wait: true,
     })?;
     wait_for_chat(b, &chat)?;
@@ -365,6 +366,7 @@ fn crowd_group(a: &mut Instance, b: &mut Instance, crowd: &[String], chat: &str)
     a.ctl(Request::Send {
         chat: group.clone(),
         text: "hello, crowd 👋".to_owned(),
+        reply_to: None,
         wait: true,
     })?;
     wait_for_chat(b, &group)?;
@@ -440,6 +442,7 @@ fn send_shown(from: &mut Instance, to: &mut Instance, chat: &str, text: &str) ->
     let id = match from.ctl(Request::Send {
         chat: chat.to_owned(),
         text: text.to_owned(),
+        reply_to: None,
         wait: false,
     })? {
         Response::Outbox(row) => row.message,
@@ -857,6 +860,7 @@ fn killed_node(nodes: &mut Nodes, a: &mut Instance, b: &mut Instance, chat: &str
         let id = match a.ctl(Request::Send {
             chat: chat.to_owned(),
             text: format!("while srv-b's node is down #{n}"),
+            reply_to: None,
             wait: true,
         })? {
             Response::Outbox(row) => row.message.clone().ok_or_else(|| format!("no id: {row:?}"))?,

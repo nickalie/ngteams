@@ -602,6 +602,7 @@ fn message_write_cases() -> Vec<Case> {
             request: Request::Send {
                 chat: chat(),
                 text: s("one\ntwo"),
+                reply_to: None,
                 wait: false,
             },
             response: outbox(3, "send", OutboxState::Sent),
@@ -659,6 +660,25 @@ fn message_write_cases() -> Vec<Case> {
 
 fn chat_write_cases() -> Vec<Case> {
     vec![
+        Case {
+            args: &[
+                "send",
+                "Team > General",
+                "in the thread",
+                "--reply-to",
+                "1700000000000",
+                "--wait",
+            ],
+            account: None,
+            request: Request::Send {
+                chat: s("Team > General"),
+                text: s("in the thread"),
+                reply_to: Some(s("1700000000000")),
+                wait: true,
+            },
+            response: outbox(3, "send", OutboxState::Sent),
+            shows: &["#3 send 19:lab@thread.v2 sent 1700000000000"],
+        },
         Case {
             args: &["read", "Lab chat"],
             account: None,
@@ -1272,6 +1292,7 @@ fn send_reads_its_text_from_stdin_with_a_dash() {
         [&Request::Send {
             chat: s("Lab chat"),
             text: s("piped\nlines\n"),
+            reply_to: None,
             wait: false,
         }]
     );

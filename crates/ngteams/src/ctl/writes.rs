@@ -2,7 +2,7 @@
 //! row, sends it and applies its retries and its unknown-outcome checks as for the window's own writes. Nothing here
 //! builds a request.
 //!
-//! - `send`: plain text, each line a paragraph, made into the message's text as the compose box makes it
+//! - `send`: to a chat, a channel or a channel post's thread ([`thread_reply`]); plain text, each line a paragraph, made into the message's text as the compose box makes it
 //!   ([`compose::message_of`] of [`compose::plain_doc`]), so its sanitizing and its length limit hold. Text that shows
 //!   nothing is refused, as the box sends nothing then; a text `teams-proto` refuses (too long, …) is refused with
 //!   its reason.
@@ -46,6 +46,7 @@ use teams_ui::{Chats, Core, compose};
 
 use super::address::{self, Addressed, engine_error};
 use super::events::outbox_row;
+use super::thread_reply;
 use super::watch::reporting_name;
 use crate::app::Running;
 
@@ -254,8 +255,10 @@ pub fn sync_report(report: &CatchUpReport) -> SyncReport {
 /// The row `request` made; none for a `read` with nothing to mark.
 async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntry>, CtlError> {
     let action = match request {
-        Request::Send { chat, text, .. } => Action::Send {
-            conversation: address::chat(core, chat).await?.id,
+        Request::Send {
+            chat, text, reply_to, ..
+        } => Action::Send {
+            conversation: thread_reply::send_target(core, chat, reply_to.as_deref()).await?,
             text: message_text(text, &[])?,
         },
         Request::Edit {

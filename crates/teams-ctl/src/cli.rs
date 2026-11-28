@@ -259,12 +259,15 @@ pub enum ShellArg {
 /// with nothing to mark with done.
 #[derive(Debug, Subcommand)]
 pub enum WriteCommand {
-    /// Send plain text to a chat, each line a paragraph.
+    /// Send plain text to a chat, each line a paragraph; to a channel, a new post or a reply in a post's thread.
     Send {
-        /// The chat's id or title.
+        /// The chat's id or title; a channel's id or `<team> > <channel>`; a thread as `<channel>;messageid=<post>`.
         chat: String,
         /// The text; `-` reads it from stdin.
         text: String,
+        /// Reply in the thread of this post of the channel (a reply's id names its post).
+        #[arg(long, value_name = "POST")]
+        reply_to: Option<String>,
         #[command(flatten)]
         wait: WaitArg,
     },
@@ -874,9 +877,15 @@ fn write_request(write: &WriteCommand, stdin: &mut dyn FnMut() -> io::Result<Str
         if text == "-" { stdin() } else { Ok(text.to_owned()) }
     };
     Ok(match write {
-        WriteCommand::Send { chat, text: given, .. } => Request::Send {
+        WriteCommand::Send {
+            chat,
+            text: given,
+            reply_to,
+            ..
+        } => Request::Send {
             chat: chat.clone(),
             text: text(given, stdin)?,
+            reply_to: reply_to.clone(),
             wait,
         },
         WriteCommand::Edit {

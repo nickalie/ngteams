@@ -409,6 +409,7 @@ impl Chat {
             Request::Send {
                 chat: self.conversation.to_owned(),
                 text: "On my way".to_owned(),
+                reply_to: None,
                 wait: true,
             },
         )?;
