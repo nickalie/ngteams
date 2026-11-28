@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use clap::Parser as _;
-use ctl_marks_seed::{FILE_TYPE_BLOCKED, HOOK_NAME, LINK, LINK_TITLE, Posted, WORKFLOW, post};
+use ctl_marks_seed::{FILE_TYPE_BLOCKED, HOOK_NAME, LINK, LINK_TITLE, Posted, WORKFLOW, card, links, post};
 use ctl_support::{pump_until_done, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
@@ -409,10 +409,7 @@ fn reply_in_the_hook_s_thread(mock: &ChatServiceMock, posted: &Posted) -> Replie
             "RichText/Html",
             &format!("<p>see {LINK}</p>"),
             |message| {
-                message["properties"]["links"] = json!(
-                json!([{"@type": "http://schema.skype.com/HyperLink", "url": LINK, "preview": {"title": LINK_TITLE}}])
-                    .to_string()
-            );
+                message["properties"]["links"] = links();
             },
         )
         .unwrap();
@@ -420,11 +417,8 @@ fn reply_in_the_hook_s_thread(mock: &ChatServiceMock, posted: &Posted) -> Replie
 }
 
 fn thread_alert() -> String {
-    use base64::Engine as _;
-    let activity = json!({"type": "message/card", "attachments": [{"contentType": CONNECTOR,
-        "content": {"@type": "MessageCard", "title": "Synthetic queue full"}}]});
-    let b64 = base64::engine::general_purpose::STANDARD.encode(activity.to_string());
-    format!("<URIObject type=\"SWIFT.1\">Card <Swift b64=\"{b64}\"></Swift></URIObject>")
+    card(&json!([{"contentType": CONNECTOR,
+        "content": {"@type": "MessageCard", "title": "Synthetic queue full"}}]))
 }
 
 #[test]
@@ -523,7 +517,8 @@ fn a_person_finds_marked_messages_and_their_rows_keep_their_text() {
 fn a_person_reads_the_organizer_and_the_location_of_the_week_s_events() {
     let (_runtime, _dir, _mock, lab, _posted) = started_lab();
     let today = local_today();
-    let last = (0..6).fold(today, |day, _| day.succ_opt().unwrap());
+    // 8 local days hold the mock's 7 UTC days in each time zone, also across a clock change
+    let last = (0..7).fold(today, |day, _| day.succ_opt().unwrap());
     let (from, to) = (
         today.format("%Y-%m-%d").to_string(),
         last.format("%Y-%m-%d").to_string(),

@@ -54,7 +54,7 @@ impl Posted {
 }
 
 /// A card message's `content` with `attachments`, as the chat service gives it.
-fn card(attachments: &Value) -> String {
+pub fn card(attachments: &Value) -> String {
     use base64::Engine as _;
     let activity = json!({"type": "message/card", "attachments": attachments});
     let b64 = base64::engine::general_purpose::STANDARD.encode(activity.to_string());
@@ -136,7 +136,8 @@ fn recording(call: &str) -> String {
     )
 }
 
-fn links() -> Value {
+/// `properties.links`: a link to [`LINK`] with its preview.
+pub fn links() -> Value {
     json!(
         json!([{"@type": "http://schema.skype.com/HyperLink", "url": LINK,
             "preview": {"title": LINK_TITLE, "description": LINK_DESCRIPTION}}])
