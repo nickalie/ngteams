@@ -40,7 +40,7 @@ pub async fn send_target(core: &dyn Core, chat: &str, reply_to: Option<&str>) ->
             format!("{place} is a chat: only a channel's post has a thread to reply in"),
         ));
     }
-    let post = post_of(core, &target.id, post.trim()).await?;
+    let post = post_of(core, &target, post.trim()).await?;
     teams_proto::reply_chain_id(&target.id, &post).ok_or_else(|| no_post(&post))
 }
 
@@ -57,20 +57,16 @@ fn split<'a>(chat: &'a str, reply_to: Option<&'a str>) -> Result<(&'a str, Optio
 }
 
 /// The post of the channel's message `id`: its own id for a post, a reply's post for a reply.
-async fn post_of(core: &dyn Core, channel: &str, id: &str) -> Result<String, CtlError> {
+async fn post_of(core: &dyn Core, channel: &Target, id: &str) -> Result<String, CtlError> {
     if id.is_empty() {
         return Err(CtlError::new(ErrorCode::BadRequest, "name the post to reply to"));
     }
     let message = core
-        .message(channel.to_owned(), id.to_owned())
+        .message(channel.id.clone(), id.to_owned())
         .await
         .map_err(|error| engine_error(&error))?
         .ok_or_else(|| no_post(id))?;
-    let channel = Target {
-        id: channel.to_owned(),
-        channel: true,
-    };
-    let posts = Posts::of(core, &channel).await?.unwrap_or_default();
+    let posts = Posts::of(core, channel).await?.unwrap_or_default();
     Ok(posts.post_of(&message.id).to_owned())
 }
 
