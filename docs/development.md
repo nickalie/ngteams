@@ -505,14 +505,15 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   mentions aren't parsed. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
   `<channel>;messageid=<post>`, it replies in the post's thread, as "Reply in thread" does. A reply's id names its
   post's thread. The post must be in the store (`messages` or `thread` on the channel syncs it), else `bad_request`;
-  a chat with a post is `bad_request` too. `new-chat --topic` names a new group chat as "Add group name" does.
+  a chat with a post is `bad_request` too. `new-chat --topic` names a new group chat as "Add group name" does; a name with fewer than two people is `bad_request`.
   `status set` chooses as the status menu does, kept in the settings; `reset` hands the
   status back to the app.
 - **Chat admin**: `rename` names a group chat as "Name group chat" does, and `add-people` adds people as "Add
-  people" does. Each person is named as `person` names them. `--history` gives them none of the history (the
+  people" does. Each person is named as `person` names them, but only by MRI, address or whole name: a part of a name is
+  `ambiguous_person`, with the people it can be. `--history` gives them none of the history (the
   default), all of it, or that of the past days. A 1:1 chat, a meeting's chat or a channel is `not_a_group_chat`,
   and a person in the chat already is `bad_request`. `mark-unread` marks a chat unread as the chat list's "Mark as
-  unread" does, or from a message on with `--from`. A chat that is unread already answers `done`, and a channel is
+  unread" does, or from a message on with `--from`. Without `--from`, a chat that is unread already answers `done`; a channel is
   `bad_request`. `read` ends the mark, as "Mark as read" does. `activity read` and `activity unread` mark an item
   by the id that `activity` lists, and `activity read --all` is "Mark all as read". An id that the feed does not
   have is `unknown_activity`.

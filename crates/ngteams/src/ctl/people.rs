@@ -147,6 +147,22 @@ fn is_mri(who: &str) -> bool {
 
 /// The person `who` names (see the module docs).
 pub(super) async fn resolve(core: &dyn Core, who: &str) -> Result<Named, CtlError> {
+    resolve_as(core, who, Naming::Loose).await
+}
+
+/// The person `who` names exactly, for a write: by MRI, by an address of theirs or by their whole name. A part of a
+/// name is [`ErrorCode::AmbiguousPerson`], with each person that the search found for it.
+pub(super) async fn resolve_exact(core: &dyn Core, who: &str) -> Result<Named, CtlError> {
+    resolve_as(core, who, Naming::Exact).await
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Naming {
+    Loose,
+    Exact,
+}
+
+async fn resolve_as(core: &dyn Core, who: &str, naming: Naming) -> Result<Named, CtlError> {
     let who = who.trim();
     if who.is_empty() {
         return Err(CtlError::new(ErrorCode::BadRequest, "name the person"));
@@ -164,6 +180,11 @@ pub(super) async fn resolve(core: &dyn Core, who: &str) -> Result<Named, CtlErro
         .filter_map(|person| Some((person.mri.clone()?, person)))
         .collect();
     let exact = matching(who, &found);
+    if naming == Naming::Exact && !exact.is_empty() && !named_exactly(who, exact[0]) {
+        let mut error = ambiguous(who, &exact);
+        error.message = format!("{who} is only a part of a name: name one by their whole name, MRI or email");
+        return Err(error);
+    }
     match exact.as_slice() {
         [] => Err(CtlError::new(
             ErrorCode::UnknownPerson,
@@ -178,18 +199,20 @@ pub(super) async fn resolve(core: &dyn Core, who: &str) -> Result<Named, CtlErro
     }
 }
 
+/// Whether `who` is an address of `person`, or (without `@`) their whole name.
+fn named_exactly(who: &str, (_, person): &(String, FoundPerson)) -> bool {
+    if who.contains('@') {
+        person.addresses.iter().any(|address| address.eq_ignore_ascii_case(who))
+    } else {
+        person.name.to_lowercase() == who.to_lowercase()
+    }
+}
+
 /// The people of `found` that `who` names, each MRI once: by an address that the search gives for them, else by
 /// name, else (for a name only) each person found.
 fn matching<'a>(who: &str, found: &'a [(String, FoundPerson)]) -> Vec<&'a (String, FoundPerson)> {
     let by_address = who.contains('@');
-    let named = |(_, person): &&(String, FoundPerson)| {
-        if by_address {
-            person.addresses.iter().any(|address| address.eq_ignore_ascii_case(who))
-        } else {
-            person.name.to_lowercase() == who.to_lowercase()
-        }
-    };
-    let mut exact: Vec<&(String, FoundPerson)> = found.iter().filter(named).collect();
+    let mut exact: Vec<&(String, FoundPerson)> = found.iter().filter(|person| named_exactly(who, person)).collect();
     if exact.is_empty() && !by_address {
         exact = found.iter().collect();
     }

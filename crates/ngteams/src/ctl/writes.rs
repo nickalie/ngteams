@@ -10,12 +10,13 @@
 //!   a forward's) kept as the box keeps it.
 //! - `delete`, `react`, `unreact`: a message by its id, a reaction by its key (`like`, `heart`, …).
 //! - `read`: the chat marked read up to its newest message a read receipt can name (someone else's, counted unread,
-//!   not deleted), as the chat view sends one. A chat read that far but marked unread gets the chat list's "Mark as
-//!   read", which ends the mark. Nothing to do (`done`) when the account read that far already. A
+//!   not deleted), as the chat view sends one. A chat marked unread gets the chat list's "Mark as read" instead, which
+//!   ends the mark and reads up to the newest message. Nothing to do (`done`) when the account read that far already. A
 //!   channel is refused, as the chat view sends no receipt there (no capture showed a channel's).
 //! - `new-chat`: the people by MRI, or by UPN as the service's people search finds them (New message's directory
 //!   suggestions); their 1:1 chat for one, a new group chat for more, named `topic` when one is given (New
-//!   message's "Add group name"; a 1:1 chat takes no name). The row names the chat made once it went out.
+//!   message's "Add group name"; a name with fewer than two people is refused, as a 1:1 chat takes none). The row
+//!   names the chat made once it went out.
 //! - `resend`: an outbox row sent again ([`Core::resend`]), as the window's "Send again" does.
 //! - `status get`: what the account's own presence reports ([`reporting_name`]) and the status chosen in the
 //!   settings. `status set`: chosen as the account menu's status menu chooses it (`Shell::choose_status`), its own
@@ -93,22 +94,53 @@ fn waits(request: &Request) -> bool {
 /// isn't found, the engine refused or failed ([`engine_error`]), or the row didn't settle in time.
 pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -> Result<Response, CtlError> {
     let core = &*account.core;
-    if core.read_only() {
+    let rows = async { Ok::<Vec<OutboxEntry>, CtlError>(written(core, request).await?.into_iter().collect()) };
+    answer_rows(rows, waits(request), account, cx).await
+}
+
+/// The rows `written` made for `account`, answered as the module docs tell: the read-only mode refuses them, `written`
+/// gets [`WRITE_ANSWER`] at most, and asked to `wait`, all its rows get [`WRITE_WAIT`] at most to settle. The answer
+/// is the row that [`answered`] gives, `done` for no row.
+///
+/// # Errors
+/// The read-only mode, `written`'s own, or the timeouts.
+pub async fn answer_rows(
+    written: impl Future<Output = Result<Vec<OutboxEntry>, CtlError>>,
+    wait: bool,
+    account: &Addressed,
+    cx: &mut AsyncApp,
+) -> Result<Response, CtlError> {
+    if account.core.read_only() {
         return Err(CtlError::new(
             ErrorCode::RefusedReadOnly,
             "the read-only app writes nothing",
         ));
     }
     let executor = cx.background_executor().clone();
-    let Some(entry) = within_answer(written(core, request), &executor).await? else {
-        return Ok(Response::Done);
-    };
-    let entry = if waits(request) {
-        settled(&account.chats, entry, cx).await?
+    let entries = within_answer(written, &executor).await?;
+    let mut rows = Vec::with_capacity(entries.len());
+    if wait {
+        let until = executor.now() + WRITE_WAIT;
+        for entry in entries {
+            let left = until.saturating_duration_since(executor.now());
+            rows.push(settled(&account.chats, entry, left, cx).await?);
+        }
     } else {
-        entry
-    };
-    Ok(Response::Outbox(row_of(&entry)))
+        rows = entries;
+    }
+    Ok(answered(rows).map_or(Response::Done, |entry| Response::Outbox(row_of(&entry))))
+}
+
+/// The row that tells how a write went: the first one not sent (a write of several rows went only as far as its
+/// worst row), else the last; none when nothing was written.
+#[must_use]
+pub fn answered(rows: Vec<OutboxEntry>) -> Option<OutboxEntry> {
+    let unsent = rows.iter().position(|row| row.state != OutboxState::Sent);
+    let mut rows = rows;
+    match unsent {
+        Some(at) => Some(rows.swap_remove(at)),
+        None => rows.pop(),
+    }
 }
 
 /// `write`'s answer, unless it takes longer than [`WRITE_ANSWER`] (an engine busy with something else first, a
@@ -294,10 +326,21 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Option<OutboxEntr
             Some(action) => action,
             None => return Ok(None),
         },
-        Request::NewChat { people, topic, .. } => Action::CreateChat {
-            others: others(core, people).await?,
-            topic: topic.clone(),
-        },
+        Request::NewChat { people, topic, .. } => {
+            let others = others(core, people).await?;
+            let named = topic.as_deref().is_some_and(|topic| !topic.trim().is_empty());
+            let distinct: std::collections::HashSet<&str> = others.iter().map(Mri::as_str).collect();
+            if named && distinct.len() < 2 {
+                return Err(CtlError::new(
+                    ErrorCode::BadRequest,
+                    "a group name needs two people or more: a 1:1 chat takes no name",
+                ));
+            }
+            Action::CreateChat {
+                others,
+                topic: topic.clone(),
+            }
+        }
         Request::Resend { row, .. } => return core.resend(*row).await.map(Some).map_err(|error| engine_error(&error)),
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a message write")),
     };
@@ -360,24 +403,26 @@ async fn read_upto(core: &dyn Core, chat: &str) -> Result<Option<Action>, CtlErr
             "a channel isn't marked read from here, only a chat",
         ));
     }
+    // a mark is ended only by the chat list's "Mark as read", which also reads up to the newest message
+    let marked = core
+        .unread_mark(chat.id.clone())
+        .await
+        .map_err(|error| engine_error(&error))?
+        .is_some();
+    if marked {
+        return Ok(Some(Action::MarkRead { conversation: chat.id }));
+    }
     let horizon = core
         .read_horizon(chat.id.clone())
         .await
         .map_err(|error| engine_error(&error))?
         .map(|horizon| horizon.last_read_arrival);
-    if let Some(message_id) = newest_unread(core, &chat, horizon).await? {
-        return Ok(Some(Action::Read {
+    Ok(newest_unread(core, &chat, horizon)
+        .await?
+        .map(|message_id| Action::Read {
             conversation: chat.id,
             message_id,
-        }));
-    }
-    // read up to there but marked unread: the chat list's "Mark as read" ends the mark
-    let marked = core
-        .unread_count(chat.id.clone())
-        .await
-        .map_err(|error| engine_error(&error))?
-        > 0;
-    Ok(marked.then_some(Action::MarkRead { conversation: chat.id }))
+        }))
 }
 
 /// The newest message of `chat` a read receipt can name: someone else's, counted unread, not deleted, carrying the
@@ -470,11 +515,16 @@ pub fn is_settled(entry: &OutboxEntry) -> bool {
     ) || entry.may_have_arrived()
 }
 
-/// `entry` once it settled, as the engine tells its row to the account's models, [`WRITE_WAIT`] at most.
+/// `entry` once it settled, as the engine tells its row to the account's models, `wait` at most.
 ///
 /// # Errors
 /// [`ErrorCode::Timeout`], naming where the row stands then.
-pub async fn settled(chats: &Entity<Chats>, entry: OutboxEntry, cx: &mut AsyncApp) -> Result<OutboxEntry, CtlError> {
+pub async fn settled(
+    chats: &Entity<Chats>,
+    entry: OutboxEntry,
+    wait: std::time::Duration,
+    cx: &mut AsyncApp,
+) -> Result<OutboxEntry, CtlError> {
     if is_settled(&entry) {
         return Ok(entry);
     }
@@ -496,7 +546,7 @@ pub async fn settled(chats: &Entity<Chats>, entry: OutboxEntry, cx: &mut AsyncAp
     if let Some(row) = already {
         return Ok(row);
     }
-    let timer = cx.background_executor().timer(WRITE_WAIT);
+    let timer = cx.background_executor().timer(wait);
     // dropped (cancelled) once the row settled first
     let _timeout = cx.background_executor().spawn(async move {
         timer.await;

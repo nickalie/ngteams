@@ -668,7 +668,7 @@ fn settling(lab: &Lab, entry: OutboxEntry) -> mpsc::Receiver<Result<OutboxEntry,
     let (tell, told) = mpsc::channel();
     lab.cx.update(|cx| {
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let _ = tell.send(writes::settled(&chats, entry, cx).await);
+            let _ = tell.send(writes::settled(&chats, entry, WRITE_WAIT, cx).await);
         })
         .detach();
     });

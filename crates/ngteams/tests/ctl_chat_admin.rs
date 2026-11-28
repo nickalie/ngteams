@@ -33,7 +33,7 @@ use teams_ctl::ClientError;
 use teams_ctl::protocol::{
     ActivityRow, ChatRow, CtlError, ErrorCode, OutboxRow, OutboxState, Request, Response, SharedHistory,
 };
-use teams_mock::{AB_CHAT, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, TENANT};
+use teams_mock::{AB_CHAT, CHANNEL, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, TENANT};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -349,7 +349,7 @@ fn add_people_adds_them_by_mri_email_and_name_and_members_shows_them() {
 fn a_chat_that_is_not_a_group_chat_or_not_there_and_a_person_not_found_are_refused_with_their_codes() {
     let lab = Lab::start(false);
     let before = lab.not_reads();
-    for chat in [AB_CHAT, MEETING_CHAT] {
+    for chat in [AB_CHAT, MEETING_CHAT, CHANNEL] {
         assert_eq!(
             lab.refused(rename(chat, "Name")).code,
             ErrorCode::NotAGroupChat,
@@ -361,6 +361,12 @@ fn a_chat_that_is_not_a_group_chat_or_not_there_and_a_person_not_found_are_refus
             "{chat}"
         );
     }
+    let channel = lab.refused(Request::MarkUnread {
+        chat: CHANNEL.to_owned(),
+        from: None,
+        wait: false,
+    });
+    assert_eq!(channel.code, ErrorCode::BadRequest, "{channel:?}");
     for request in [rename("No such chat", "Name"), add("No such chat", &[LAB_C])] {
         assert_eq!(lab.refused(request).code, ErrorCode::UnknownChat);
     }
@@ -368,6 +374,19 @@ fn a_chat_that_is_not_a_group_chat_or_not_there_and_a_person_not_found_are_refus
     assert_eq!(nobody.code, ErrorCode::UnknownPerson, "{nobody:?}");
     let ambiguous = lab.refused(add(&lab.group, &["example"]));
     assert_eq!(ambiguous.code, ErrorCode::AmbiguousPerson, "{ambiguous:?}");
+    // one person found for a part of a name is still not named
+    let part = lab.refused(add(&lab.group, &["Cee"]));
+    assert_eq!(
+        (part.code, part.candidates.len()),
+        (ErrorCode::AmbiguousPerson, 1),
+        "{part:?}"
+    );
+    let named_one = lab.refused(Request::NewChat {
+        people: vec![LAB_B.to_owned()],
+        topic: Some("Name".to_owned()),
+        wait: false,
+    });
+    assert_eq!(named_one.code, ErrorCode::BadRequest, "{named_one:?}");
     let empty = lab.refused(add(&lab.group, &[" "]));
     assert_eq!(empty.code, ErrorCode::BadRequest, "{empty:?}");
     let unread = lab.refused(Request::MarkUnread {
@@ -428,6 +447,18 @@ fn mark_unread_marks_a_read_chat_unread_and_a_chat_unread_already_is_done() {
     assert_eq!(lab.chat(&chat).unread, 0, "read again");
     lab.sent(unread(true), "unread_mark");
     assert!(lab.chat(&chat).unread > 0, "the chat is unread again");
+
+    // a newer message under the mark: one read ends the mark too
+    lab.mock.post_as(LAB_B, &chat, "<p>newer from b</p>").unwrap();
+    lab.requests.sync_conversation(chat.clone()).blocking_wait().unwrap();
+    lab.sent(
+        Request::MarkRead {
+            chat: chat.clone(),
+            wait: true,
+        },
+        "unread_mark",
+    );
+    assert_eq!(lab.chat(&chat).unread, 0, "read, the mark ended");
 }
 
 #[test]

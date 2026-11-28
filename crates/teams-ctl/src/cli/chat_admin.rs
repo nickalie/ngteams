@@ -1,6 +1,7 @@
 //! The chat admin writes: `rename` names a group chat, `add-people` adds people to one, `mark-unread` marks a chat
 //! unread, and `activity read` and `activity unread` mark the activity feed. Each is a write: it answers with its
-//! outbox row, and `--wait` waits for the row to settle.
+//! outbox row, and `--wait` waits for the row to settle. `mark-unread` without `--from` on a chat that is unread
+//! already writes nothing and answers done.
 
 use clap::{Args, Subcommand};
 

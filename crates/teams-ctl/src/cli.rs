@@ -10,10 +10,11 @@
 //!   `wait` times out.
 //! - **Writes** answer with their outbox row as its first attempt left it (the app answers within [`WRITE_ANSWER`]);
 //!   `--wait` waits for it to settle: sent, failed, or `unknown` (it may have arrived), [`WRITE_WAIT`] more at most.
-//!   `read` with nothing to mark answers done. The client waits a little past the app's bounds ([`answer_time`]);
-//!   a write still unanswered then, or that the app timed out, may still go out, and the error says where to look.
-//!   `send` and `edit` read their text from stdin when it is `-`. The chat admin writes ([`ChatAdminCommand`],
-//!   [`ActivityCommand`]) name a group chat, add people to it, mark a chat unread and mark the activity feed.
+//!   `read` with nothing to mark, and `mark-unread` without `--from` on a chat that is unread already, answer done.
+//!   The client waits a little past the app's bounds ([`answer_time`]); a write still unanswered then, or that the
+//!   app timed out, may still go out, and the error says where to look. `send` and `edit` read their text from stdin
+//!   when it is `-`. The chat admin writes ([`ChatAdminCommand`], [`ActivityCommand`]) name a group chat, add people
+//!   to it, mark a chat unread and mark the activity feed.
 //! - **Own status**: `status` alone is the app's; `status get` tells the account's reported status and the one
 //!   chosen, `status set` chooses one as the status menu does. `sync` answers with what its catch-up did, the app
 //!   answering within [`SYNC_ANSWER`].

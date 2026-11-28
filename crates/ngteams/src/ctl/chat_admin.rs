@@ -4,10 +4,11 @@
 //! - `rename_chat`: a group chat named, as "Name group chat" names it ([`Action::RenameChat`]): trimmed, and an empty
 //!   name takes the name off.
 //! - `add_people`: people added to a group chat, as "Add people" adds them ([`Action::AddMembers`]), each named as
-//!   `person` names them ([`people::resolve`]). A person in the chat already, or the account itself, is refused.
+//!   `person` names them, but only exactly ([`people::resolve_exact`]): a part of a name is
+//!   [`ErrorCode::AmbiguousPerson`]. A person in the chat already, or the account itself, is refused.
 //! - `mark_unread`: a chat marked unread, as the chat list's "Mark as unread" marks it ([`Action::MarkUnread`]), or from
-//!   a message on, as the message's "Mark as unread" does. A chat that is unread already is `done`, as the row's menu
-//!   offers "Mark as read" then. A channel is refused, as its row has no such menu.
+//!   a message on, as the message's "Mark as unread" does. Without `from`, a chat that is unread already is `done`, as
+//!   the row's menu offers "Mark as read" then. A channel is refused, as its row has no such menu.
 //! - `activity_read`: an item of the activity feed marked read or unread, as its menu marks it
 //!   ([`Action::ActivityRead`], one for each feed message the item stands for). `activity_all_read`: "Mark all as
 //!   read" ([`Action::ActivityAllRead`]).
@@ -15,18 +16,18 @@
 //! Only a group chat takes a name or added people, as only its header offers them: a 1:1 chat, a meeting's chat or a
 //! channel is [`ErrorCode::NotAGroupChat`]. An id that the feed has no item of is [`ErrorCode::UnknownActivity`]. The
 //! read-only mode refuses each write ([`ErrorCode::RefusedReadOnly`]). The answer is the row as
-//! `super::writes` gives it.
+//! `super::writes::answer_rows` gives it, or `done` when nothing was written.
 
 use gpui::AsyncApp;
 use teams_core::{Action, ChatHistory};
 use teams_ctl::protocol::{CtlError, ErrorCode, Request, Response, SharedHistory};
 use teams_proto::Mri;
-use teams_store::{Conversation, ConversationKind, OutboxEntry, OutboxState};
+use teams_store::{Conversation, ConversationKind, OutboxEntry};
 use teams_ui::Core;
 
 use super::address::{self, Addressed, engine_error};
 use super::people;
-use super::writes::{row_of, settled, within_answer};
+use super::writes::answer_rows;
 
 /// Whether `request` is a chat admin write (see the module docs).
 #[must_use]
@@ -56,41 +57,12 @@ fn waits(request: &Request) -> bool {
 ///
 /// # Errors
 /// The read-only mode, the chat, person or activity item named isn't one, the chat isn't a group chat, the engine
-/// refused or failed ([`engine_error`]), or the row didn't settle in time.
+/// refused or failed ([`engine_error`]), or the rows didn't settle in time.
 pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -> Result<Response, CtlError> {
-    let core = &*account.core;
-    if core.read_only() {
-        return Err(CtlError::new(
-            ErrorCode::RefusedReadOnly,
-            "the read-only app writes nothing",
-        ));
-    }
-    let executor = cx.background_executor().clone();
-    let entries = within_answer(written(core, request), &executor).await?;
-    let mut rows = Vec::with_capacity(entries.len());
-    for entry in entries {
-        rows.push(if waits(request) {
-            settled(&account.chats, entry, cx).await?
-        } else {
-            entry
-        });
-    }
-    Ok(answered(rows).map_or(Response::Done, |entry| Response::Outbox(row_of(&entry))))
+    answer_rows(written(&*account.core, request), waits(request), account, cx).await
 }
 
-/// The row that tells how the write went: the first one not sent (a write of several rows went only as far as its
-/// worst row), else the last; none when nothing was written.
-#[must_use]
-pub fn answered(rows: Vec<OutboxEntry>) -> Option<OutboxEntry> {
-    let unsent = rows.iter().position(|row| row.state != OutboxState::Sent);
-    let mut rows = rows;
-    match unsent {
-        Some(at) => Some(rows.swap_remove(at)),
-        None => rows.pop(),
-    }
-}
-
-/// The rows `request` made; none for a chat that is unread already.
+/// The rows `request` made; none for a chat that is unread already, without `from`.
 async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>, CtlError> {
     let actions = match request {
         Request::RenameChat { chat, name, .. } => vec![Action::RenameChat {
@@ -159,7 +131,7 @@ async fn add_people(
         .map_err(|error| engine_error(&error))?;
     let mut members: Vec<Mri> = Vec::with_capacity(named.len());
     for who in named {
-        let mri = people::resolve(core, who).await?.mri;
+        let mri = people::resolve_exact(core, who).await?.mri;
         if mri == core.me() || present.iter().any(|member| member.mri == mri) {
             return Err(CtlError::new(
                 ErrorCode::BadRequest,
@@ -237,6 +209,8 @@ async fn activity_items(core: &dyn Core, id: &str) -> Result<Vec<String>, CtlErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ctl::writes::answered;
+    use teams_store::OutboxState;
 
     fn entry(id: i64, state: OutboxState) -> OutboxEntry {
         OutboxEntry {
