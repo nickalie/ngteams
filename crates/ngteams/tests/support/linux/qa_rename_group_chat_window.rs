@@ -833,8 +833,8 @@ fn after_restart(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
-/// The read-only mode shows no pencil, and a click on its place (`place`) opens nothing. While the header shows "Apps
-/// in this chat", its "+" moves into that place, so the click is left out.
+/// The read-only mode shows no pencil, and a click on its place (`place`) does not open the rename popup. While the
+/// header shows "Apps in this chat", its "+" is in that place: the click can open the apps dialog, but not rename.
 fn read_only(user: &mut User<'_>, pencil: &RgbImage, place: (u32, u32)) -> SandboxResult {
     user.until("a shown", |state| state["shown"] == "a")?;
     user.ask(&format!("open-chat {ABC_CHAT}"))?;
@@ -845,8 +845,7 @@ fn read_only(user: &mut User<'_>, pencil: &RgbImage, place: (u32, u32)) -> Sandb
         "the read-only mode shows the pencil".to_owned()
     })?;
     if state["chat_apps"] == true {
-        note("read-only: no pencil; the \"+\" of the chat's apps is in its place");
-        return Ok(());
+        note("read-only: the \"+\" of the chat's apps is in the pencil's place");
     }
     user.click(place)?;
     thread::sleep(SETTLE);

@@ -128,11 +128,6 @@ pub fn ready(maintained: &str) -> Result<Vec<Sample>, String> {
             short,
         });
     }
-    if wanted.len() < 2 {
-        return Err(format!(
-            "{MAINTAINED_ENV} names no sample of a maintained SDK: {maintained}"
-        ));
-    }
     Ok(wanted)
 }
 
