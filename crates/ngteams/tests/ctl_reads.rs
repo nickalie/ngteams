@@ -853,3 +853,69 @@ fn since_and_until_keep_a_time_window_of_messages_search_hits_and_activity() {
     assert_eq!(items(Some(7000), Some(9000)), [8000, 7000]);
     app.quit();
 }
+
+impl App {
+    /// The `at` of each row of `ngteamsctl --json <args>` against the app, which must succeed.
+    fn times(&self, rows: &str, args: &[&str]) -> Vec<i64> {
+        use clap::Parser as _;
+        let args: Vec<String> = ["ngteamsctl", "--socket", self.socket.to_str().unwrap(), "--json"]
+            .into_iter()
+            .chain(args.iter().copied())
+            .map(str::to_owned)
+            .collect();
+        let (exit, out, err) = ctl_support::pumped(&self.cx, move || {
+            let parsed = teams_ctl::cli::Cli::try_parse_from(&args).unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let exit = teams_ctl::cli::run(&parsed, &teams_ctl::path::Env::default(), &mut out, &mut err) as u8;
+            (exit, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+        });
+        assert_eq!(exit, 0, "{out}{err}");
+        let answer: serde_json::Value = serde_json::from_str(&out).unwrap();
+        answer["ok"][rows]
+            .as_array()
+            .unwrap_or_else(|| panic!("no {rows}: {answer}"))
+            .iter()
+            .map(|row| row["at"].as_i64().unwrap())
+            .collect()
+    }
+}
+
+// the seeded times are on 1970-01-01 UTC: in every time zone that day is before 1970-01-02 and ends after them
+#[test]
+fn search_and_activity_by_a_person_keep_the_window_of_an_rfc_3339_time_or_a_date() {
+    let app = App::seeded(seed_activity);
+    assert_eq!(
+        app.times(
+            "items",
+            &[
+                "activity",
+                "--since",
+                "1970-01-01T00:00:07Z",
+                "--until",
+                "1970-01-01T00:00:09Z"
+            ]
+        ),
+        [8000, 7000]
+    );
+    assert_eq!(
+        app.times("items", &["activity", "--until", "1970-01-01"]),
+        [9000, 8000, 7000, 6000, 5500]
+    );
+    assert_eq!(
+        app.times("items", &["activity", "--since", "1970-01-02"]),
+        Vec::<i64>::new()
+    );
+    assert_eq!(
+        app.times("messages", &["search", "trio", "--since", "1970-01-01T00:00:00.350Z"]),
+        [400]
+    );
+    assert_eq!(
+        app.times("messages", &["search", "trio", "--until", "1970-01-01"]),
+        [400, 300]
+    );
+    assert_eq!(
+        app.times("messages", &["search", "trio", "--since", "1970-01-02"]),
+        Vec::<i64>::new()
+    );
+    app.quit();
+}

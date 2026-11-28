@@ -388,13 +388,17 @@ fn thread_reads_a_post_and_its_replies_by_the_post_or_a_reply() {
         let answer = lab.json(&["thread", &channel, named]);
         assert_eq!(ids(&answer), [PLAIN_REPLY, REPLY, POST], "{answer}");
         assert_eq!(
-            (&answer["ok"]["synced"], &answer["ok"]["end"]),
-            (&json!(true), &json!("beginning"))
+            (&answer["ok"]["synced"], &answer["ok"]["end"], answer["ok"].get("cut")),
+            (&json!(true), &json!("beginning"), None)
         );
     }
     let newest = lab.json(&["thread", &channel, POST, "--limit", "1"]);
     assert_eq!(ids(&newest), [PLAIN_REPLY], "{newest}");
-    assert_eq!(newest["ok"].get("end"), None, "{newest}");
+    assert_eq!(
+        (newest["ok"].get("end"), &newest["ok"]["cut"]),
+        (None, &json!("limit")),
+        "older replies remain: {newest}"
+    );
     let older = lab.json(&["thread", &channel, POST, "--before", PLAIN_REPLY]);
     assert_eq!(ids(&older), [REPLY, POST], "{older}");
     assert_eq!(
@@ -616,6 +620,12 @@ fn thread_prints_a_post_and_its_replies_for_a_person() {
         assert!(lines[3].contains(POST) && lines[3].contains("(2 replies)"), "{out}");
         assert_eq!(lines[4], "(the first message: there is nothing older)", "{out}");
     }
+    let (exit, out, err) = lab.ctl(&["thread", OTHER, REPLY, "--limit", "2"]);
+    assert_eq!(exit, 0, "{err}");
+    assert!(
+        out.ends_with("(the limit cut the answer: --before <last id> gives older messages)\n"),
+        "{out}"
+    );
     let (exit, out, err) = lab.ctl(&["thread", OTHER, SECOND_POST]);
     assert_eq!(exit, 0, "{err}");
     let lines: Vec<&str> = out.lines().collect();

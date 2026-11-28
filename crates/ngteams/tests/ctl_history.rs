@@ -318,3 +318,217 @@ fn a_failed_load_says_the_store_ended_and_the_next_ask_loads() {
     assert_eq!(ids(&loaded), lab.newest_first(OLDER - 1, 0), "{loaded}");
     assert_eq!(stop(&loaded), (&Value::from("beginning"), &Value::Null));
 }
+
+impl Lab {
+    /// [`Self::messages`] while the app's clock goes on by `step` at each turn: a read that waits on an app timer.
+    fn messages_ticking(&self, args: &[&str], step: std::time::Duration) -> Value {
+        let args: Vec<String> = [
+            "ngteamsctl",
+            "--socket",
+            self.socket.to_str().unwrap(),
+            "--json",
+            "messages",
+            &self.chat,
+        ]
+        .into_iter()
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect();
+        let (exit, out, err) = ctl_support::pumped_advancing(&self.cx, step, move || {
+            let parsed = Cli::try_parse_from(&args).unwrap();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let exit = cli::run(&parsed, &Env::default(), &mut out, &mut err) as u8;
+            (exit, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+        });
+        assert_eq!(exit, 0, "{out}{err}");
+        serde_json::from_str(&out).unwrap()
+    }
+
+    /// The JSON answer of `ngteamsctl --json search <args>`, which must succeed.
+    fn search(&self, args: &[&str]) -> Value {
+        let args: Vec<&str> = ["--json", "search"].into_iter().chain(args.iter().copied()).collect();
+        let (exit, out, err) = self.ctl(&args);
+        assert_eq!(exit, 0, "{args:?}: {out}{err}");
+        serde_json::from_str(&out).unwrap()
+    }
+
+    /// The local date on which message `index` arrived, as a person types it, and `days` after it.
+    fn date_of(&self, index: usize, days: i64) -> String {
+        let ms = self.ids[index].parse().unwrap();
+        let day = DateTime::from_timestamp_millis(ms)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .date_naive();
+        (day + chrono::TimeDelta::days(days)).format("%Y-%m-%d").to_string()
+    }
+
+    /// Waits until the store holds `count` messages of the long chat.
+    fn wait_stored(&self, count: usize) {
+        let start = std::time::Instant::now();
+        while self.stored() < count {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(20),
+                "the store holds {} of {count}",
+                self.stored()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+#[test]
+fn a_limit_past_the_store_loads_and_a_failed_load_answers_the_stored_rows() {
+    let lab = Lab::start();
+    let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
+    let newest = page + OLDER - 1;
+
+    lab.runtime.block_on(lab.mock.refuse_next("GET", "/messages", 500));
+    let refused = lab.messages(&["--limit", "250"]);
+    assert_eq!(ids(&refused), lab.newest_first(newest, OLDER), "{refused}");
+    assert_eq!(stop(&refused), (&Value::from("store"), &Value::Null), "{refused}");
+    lab.runtime.block_on(lab.mock.refuse_next("GET", "/messages", 500));
+    let (exit, table, err) = lab.ctl(&["messages", &lab.chat, "--limit", "250"]);
+    assert_eq!(exit, 0, "{err}");
+    assert_eq!(
+        table.lines().count(),
+        1 + page + 1,
+        "a heading, the stored rows and a note: {table}"
+    );
+    assert!(
+        !table.contains("nothing older") && !table.contains("the limit cut"),
+        "{table}"
+    );
+
+    let loaded = lab.messages(&["--limit", "250"]);
+    assert_eq!(ids(&loaded), lab.newest_first(newest, newest - 249), "{loaded}");
+    assert_eq!(stop(&loaded), (&Value::Null, &Value::from("limit")), "{loaded}");
+}
+
+#[test]
+fn a_load_slower_than_its_bound_answers_the_stored_rows_and_the_engine_goes_on() {
+    let lab = Lab::start();
+    let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
+    let newest = page + OLDER - 1;
+    lab.runtime.block_on(
+        lab.mock
+            .answer_next_after("GET", "/messages", std::time::Duration::from_secs(5)),
+    );
+    let asked = std::time::Instant::now();
+    let slow = lab.messages_ticking(&["--limit", "250"], std::time::Duration::from_secs(1));
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(5),
+        "the app answered at its own bound, before the slow load: {slow}"
+    );
+    assert_eq!(ids(&slow), lab.newest_first(newest, OLDER), "{slow}");
+    assert_eq!(stop(&slow), (&Value::from("store"), &Value::Null), "{slow}");
+
+    lab.wait_stored(page + OLDER);
+    let all = lab.messages(&["--limit", "1000"]);
+    assert_eq!(ids(&all), lab.newest_first(newest, 0), "{all}");
+    assert_eq!(stop(&all), (&Value::from("beginning"), &Value::Null), "{all}");
+}
+
+#[test]
+fn a_limit_of_zero_or_of_the_whole_chat_says_what_remains() {
+    let lab = Lab::start();
+    let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
+    let total = page + OLDER;
+
+    let none = lab.messages(&["--limit", "0"]);
+    assert_eq!(ids(&none), Vec::<&str>::new(), "{none}");
+    assert_eq!(stop(&none), (&Value::Null, &Value::from("limit")), "{none}");
+    assert_eq!(lab.stored(), page, "a limit of 0 loads nothing");
+
+    // exactly as many rows as the chat holds: the answer reaches its start, nothing is cut
+    let whole = lab.messages(&["--limit", &total.to_string()]);
+    assert_eq!(ids(&whole), lab.newest_first(total - 1, 0), "{whole}");
+    assert_eq!(stop(&whole), (&Value::from("beginning"), &Value::Null), "{whole}");
+    let one_short = lab.messages(&["--limit", &(total - 1).to_string()]);
+    assert_eq!(ids(&one_short), lab.newest_first(total - 1, 1), "{one_short}");
+    assert_eq!(stop(&one_short), (&Value::Null, &Value::from("limit")), "{one_short}");
+}
+
+#[test]
+fn dates_keep_a_window_of_messages_through_the_history_on_the_service() {
+    let lab = Lab::start();
+    let page = usize::try_from(MAX_PAGE_SIZE).unwrap();
+    let newest = page + OLDER - 1;
+
+    // a date: since its start, through the history on the service too
+    let today = lab.messages(&["--since", &lab.date_of(0, 0), "--limit", "1000"]);
+    assert_eq!(ids(&today), lab.newest_first(newest, 0), "{today}");
+    assert_eq!(stop(&today), (&Value::from("beginning"), &Value::Null), "{today}");
+    let before = lab.messages(&["--until", &lab.date_of(0, -1)]);
+    assert_eq!(ids(&before), Vec::<&str>::new(), "{before}");
+    assert_eq!(stop(&before), (&Value::from("beginning"), &Value::Null), "{before}");
+    let through = lab.messages(&["--until", &lab.date_of(newest, 0)]);
+    assert_eq!(
+        ids(&through),
+        lab.newest_first(newest, newest - 49),
+        "the date includes its day: {through}"
+    );
+    assert_eq!(stop(&through), (&Value::Null, &Value::from("limit")), "{through}");
+}
+
+#[test]
+fn dates_and_times_keep_a_window_of_search_hits_in_the_running_app() {
+    let lab = Lab::start();
+    let newest = usize::try_from(MAX_PAGE_SIZE).unwrap() + OLDER - 1;
+
+    // the mock's other chats hold messages that match too: only the long chat's hits count here
+    let hits = |args: &[&str]| -> Vec<String> {
+        let answer = lab.search(args);
+        answer["ok"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["chat"] == lab.chat.as_str())
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let owned =
+        |from: usize, to: usize| -> Vec<String> { lab.newest_first(from, to).into_iter().map(str::to_owned).collect() };
+    assert_eq!(
+        hits(&["Message", "--since", &lab.time_of(250), "--limit", "1000"]),
+        owned(newest, 250)
+    );
+    assert_eq!(
+        hits(&[
+            "Message",
+            "--since",
+            &lab.time_of(100),
+            "--until",
+            &lab.time_of(105),
+            "--limit",
+            "1000"
+        ]),
+        owned(104, 100)
+    );
+    assert_eq!(hits(&["Message", "--until", &lab.date_of(0, -1)]), Vec::<String>::new());
+    assert_eq!(
+        hits(&["Message", "--since", &lab.date_of(newest, 1)]),
+        Vec::<String>::new()
+    );
+    let window = [
+        "Message",
+        "--since",
+        &lab.time_of(100),
+        "--until",
+        &lab.time_of(200),
+        "--limit",
+        "3",
+    ];
+    assert_eq!(lab.search(&window)["ok"]["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        hits(&window),
+        owned(199, 197),
+        "the limit counts the hits in the window"
+    );
+    let (exit, table, err) = lab.ctl(&["search", "Message", "--since", &lab.time_of(258)]);
+    assert_eq!(exit, 0, "{err}");
+    assert!(
+        table.contains("Message 259") && table.contains("Message 258"),
+        "{table}"
+    );
+    assert!(!table.contains("Message 257"), "{table}");
+}
