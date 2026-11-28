@@ -673,6 +673,31 @@ fn a_new_event_s_times_that_do_not_read_are_a_bad_request() {
 }
 
 #[test]
+fn a_new_event_past_the_calendar_s_last_day_is_a_bad_request() {
+    let last = chrono::NaiveDate::MAX;
+    let all_day = new_event(&last.format("%Y-%m-%d").to_string(), None, None, true);
+    let late = last
+        .and_hms_opt(23, 50, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M")
+        .to_string();
+    for (event, why) in [
+        (all_day, format!("{last} is the calendar's last day")),
+        (
+            new_event(&late, None, Some(30), false),
+            "the event ends after the calendar's last day".to_owned(),
+        ),
+    ] {
+        let error = event_times(&event).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (ErrorCode::BadRequest, why.as_str()),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
 fn today_s_window_holds_now() {
     let (start, end) = calendar_window(None, None, local_today()).unwrap();
     let now = chrono::Utc::now().timestamp_millis();
