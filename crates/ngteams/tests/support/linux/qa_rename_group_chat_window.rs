@@ -833,16 +833,21 @@ fn after_restart(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
-/// The read-only mode shows no pencil, and a click on its place (`place`) opens nothing.
+/// The read-only mode shows no pencil, and a click on its place (`place`) opens nothing. While the header shows "Apps
+/// in this chat", its "+" moves into that place, so the click is left out.
 fn read_only(user: &mut User<'_>, pencil: &RgbImage, place: (u32, u32)) -> SandboxResult {
     user.until("a shown", |state| state["shown"] == "a")?;
     user.ask(&format!("open-chat {ABC_CHAT}"))?;
-    user.until("the group chat open", |state| state["chat"] == ABC_CHAT)?;
+    let state = user.until("the group chat open", |state| state["chat"] == ABC_CHAT)?;
     thread::sleep(SETTLE);
     user.shot("15-read-only")?;
     ensure(!user.shows_pencil(pencil)?, || {
         "the read-only mode shows the pencil".to_owned()
     })?;
+    if state["chat_apps"] == true {
+        note("read-only: no pencil; the \"+\" of the chat's apps is in its place");
+        return Ok(());
+    }
     user.click(place)?;
     thread::sleep(SETTLE);
     let state = user.state()?;

@@ -136,7 +136,11 @@ fn parent() -> SandboxResult {
     let Some(binary) = own_server_binary::binary()? else {
         return skip("no ngteams-server binary (cargo build -p ngteams-server, or NGTEAMS_QA_SERVER_BIN)");
     };
-    let unnamed = bots::unnamed();
+    let maintained = match bots::maintained_sample() {
+        Ok(maintained) => maintained,
+        Err(why) => return skip(&why),
+    };
+    let unnamed = bots::unnamed(&maintained);
     if !unnamed.is_empty() {
         say(&format!(
             "skipped: NGTEAMS_SERVER_BOT_IMAGES does not name {}",
@@ -144,7 +148,7 @@ fn parent() -> SandboxResult {
         ));
         return Ok(());
     }
-    let samples = match bots::ready() {
+    let samples = match bots::ready(&maintained) {
         Ok(samples) => samples,
         Err(why) => return skip(&why),
     };

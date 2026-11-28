@@ -24,6 +24,8 @@ const MAINTAINED_ENV: &str = "QA_BOTS_MAINTAINED";
 /// The scope a bot asks its token for: the server's `bots.scope` by default.
 const SCOPE: &str = "https://api.botframework.com";
 const LISTENING: Duration = Duration::from_secs(90);
+/// The botbuilder sample, which the test runs with the maintained SDK's one.
+const BOTBUILDER: &str = "botbuilder-python";
 
 /// One sample: its directory, its image, the name it signs its answers with, and the made-up ids of its app and bot.
 pub struct Sample {
@@ -48,19 +50,31 @@ fn maintained() -> String {
     std::env::var(MAINTAINED_ENV).unwrap_or_else(|_| "teams".to_owned())
 }
 
-/// The samples that the test needs and that `NGTEAMS_SERVER_BOT_IMAGES` does not name; without them the test does
-/// not run, as ngteams-server's container tests do not.
-pub fn unnamed() -> Vec<String> {
+/// The maintained SDK's sample, which `QA_BOTS_MAINTAINED` names; `Err` for a name of no maintained SDK.
+pub fn maintained_sample() -> Result<String, String> {
+    let maintained = maintained();
+    if maintained == "teams" || maintained == "agents" {
+        Ok(maintained)
+    } else {
+        Err(format!(
+            "{MAINTAINED_ENV} names no sample of a maintained SDK: {maintained}"
+        ))
+    }
+}
+
+/// The samples that the test needs (`maintained`'s and the botbuilder one) and that `NGTEAMS_SERVER_BOT_IMAGES` does
+/// not name; without them the test does not run, as ngteams-server's container tests do not.
+pub fn unnamed(maintained: &str) -> Vec<String> {
     let named = std::env::var(IMAGES_ENV).unwrap_or_default();
-    [maintained(), "botbuilder-python".to_owned()]
+    [maintained, BOTBUILDER]
         .into_iter()
-        .filter(|wanted| !named.split(',').any(|name| name.trim() == wanted))
+        .filter(|wanted| !named.split(',').any(|name| name.trim() == *wanted))
+        .map(str::to_owned)
         .collect()
 }
 
-/// The maintained SDK's sample and the botbuilder one, whose images are built; `Err` says what is missing.
-pub fn ready() -> Result<Vec<Sample>, String> {
-    let maintained = maintained();
+/// The `maintained` SDK's sample and the botbuilder one, whose images are built; `Err` says what is missing.
+pub fn ready(maintained: &str) -> Result<Vec<Sample>, String> {
     let all = [
         (
             "teams",
@@ -86,11 +100,12 @@ pub fn ready() -> Result<Vec<Sample>, String> {
     ];
     let mut wanted = Vec::new();
     for (dir, image, name, app, bot) in all {
-        if dir != maintained && dir != "botbuilder-python" {
+        if dir != maintained && dir != BOTBUILDER {
             continue;
         }
+        // `image inspect`, not podman's `image exists`: docker has no `exists`
         let exists = Command::new(engine())
-            .args(["image", "exists", image])
+            .args(["image", "inspect", image])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()

@@ -339,8 +339,8 @@ fn state_of(kit: &KitRoot, desktop: &Entity<Desktop>, cx: &App) -> Value {
         "switcher": switcher,
         "events": events,
         "toast": shell.and_then(|shell| shell.toast().map(ToString::to_string)),
-        // a chat's header shows "Apps in this chat" while the account's cloud serves apps
-        "chat_apps": app::bridges(cx).iter().all(|bridge| bridge.read(cx).core().capabilities().apps),
+        // a chat's header shows "Apps in this chat" while the shown account's cloud serves apps
+        "chat_apps": accounts.active().is_some_and(|tile| tile.core.capabilities().apps),
         "palette": {
             "background": hex(palette.background),
             "surface": hex(palette.surface),
