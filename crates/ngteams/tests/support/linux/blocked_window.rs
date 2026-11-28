@@ -1127,6 +1127,8 @@ impl AppRun {
             chat: chat.to_owned(),
             limit: Some(50),
             before: None,
+            since: None,
+            until: None,
         })? {
             Response::Messages { messages, .. } => messages
                 .into_iter()

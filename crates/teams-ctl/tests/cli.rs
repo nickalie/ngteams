@@ -21,17 +21,17 @@ use teams_ctl::transport::Listener as UnixListener;
 use clap::Parser as _;
 use serde_json::json;
 use teams_ctl::ClientError;
-use teams_ctl::cli::{Cli, Exit, ShellArg, answer_time, ask_failed, completions, run, socket};
+use teams_ctl::cli::{Cli, Exit, ShellArg, TimeArg, answer_time, ask_failed, completions, run, socket};
 use teams_ctl::client::Timeouts;
 use teams_ctl::codec::{LineReader, decode_request};
 use teams_ctl::path::Env;
 use teams_ctl::protocol::{
     AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, ChannelRow,
-    ChatRef, ChatRow, CtlError, CtlEvent, DOWNLOAD_ANSWER, ErrorCode, EventFilter, EventLine, Hello, HistoryEnd,
-    ManualStatus, MemberRow, MessageRow, MessageSource, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus,
-    PEOPLE_ANSWER, PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, Request, RequestLine, Response,
-    ResponseLine, SYNC_ANSWER, SavedFile, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle, UiState, Unread,
-    UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
+    ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, ErrorCode, EventFilter, EventLine, HISTORY_LOAD, Hello,
+    HistoryEnd, ManualStatus, MemberRow, MessageRow, MessageSource, OpenTarget, OutboxRow, OutboxState, Outcome,
+    OwnStatus, PEOPLE_ANSWER, PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, Request,
+    RequestLine, Response, ResponseLine, SYNC_ANSWER, SavedFile, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow,
+    Toggle, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
 };
 
 fn accept(listener: &UnixListener) -> teams_ctl::transport::Stream {
@@ -317,16 +317,67 @@ fn read_cases() -> Vec<Case> {
                 chat: s("Lab chat"),
                 limit: Some(2),
                 before: Some(s("9")),
+                since: None,
+                until: None,
             },
             response: Response::Messages {
                 messages: vec![message("7", "two\nlines")],
                 synced: None,
                 end: None,
+                cut: None,
             },
             shows: &[
                 "ID  TIME              FROM   TEXT",
                 "7   2023-11-14 22:13  Lab B  (edited) (@me) two ↵ lines",
             ],
+        },
+    ]
+}
+
+fn history_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &[
+                "messages",
+                "Lab chat",
+                "--since",
+                "2023-11-14T00:00:00Z",
+                "--until",
+                "2023-11-15T03:00:00+03:00",
+            ],
+            account: None,
+            request: Request::Messages {
+                chat: s("Lab chat"),
+                limit: None,
+                before: None,
+                since: Some(1_699_920_000_000),
+                until: Some(1_700_006_400_000),
+            },
+            response: Response::Messages {
+                messages: vec![message("7", "in the window")],
+                synced: None,
+                end: Some(HistoryEnd::Since),
+                cut: None,
+            },
+            shows: &["(older messages arrived before --since)"],
+        },
+        Case {
+            args: &["messages", "Lab chat", "--limit", "1"],
+            account: None,
+            request: Request::Messages {
+                chat: s("Lab chat"),
+                limit: Some(1),
+                before: None,
+                since: None,
+                until: None,
+            },
+            response: Response::Messages {
+                messages: vec![message("7", "the newest")],
+                synced: None,
+                end: None,
+                cut: Some(Cut::Limit),
+            },
+            shows: &["(the limit cut the answer: --before <last id> gives older messages)"],
         },
     ]
 }
@@ -381,6 +432,7 @@ fn channel_cases() -> Vec<Case> {
                 messages: vec![reply, post],
                 synced: Some(true),
                 end: Some(HistoryEnd::Beginning),
+                cut: None,
             },
             shows: &[
                 "7   2023-11-14 22:13  Lab B  (reply to 6) (edited) (@me) a reply",
@@ -413,6 +465,8 @@ fn list_cases() -> Vec<Case> {
             request: Request::Search {
                 query: s("budget report"),
                 limit: Some(1),
+                since: None,
+                until: None,
             },
             response: Response::Search {
                 messages: vec![message("7", "the budget report")],
@@ -446,6 +500,8 @@ fn activity_cases() -> Vec<Case> {
                 filter: Some(s("unread")),
                 search: Some(s("lab b")),
                 limit: Some(4),
+                since: None,
+                until: None,
             },
             response: Response::Activity {
                 items: vec![
@@ -486,6 +542,8 @@ fn activity_cases() -> Vec<Case> {
                 filter: None,
                 search: None,
                 limit: None,
+                since: None,
+                until: None,
             },
             response: Response::Activity { items: Vec::new() },
             shows: &["ID  STATE  TIME  KIND  TITLE  PLACE  PREVIEW"],
@@ -1138,7 +1196,12 @@ fn a_channel_read_is_waited_for_past_its_sync_and_teams_past_their_first_read() 
         &["ngteamsctl", "thread", "Team > General", "1"],
     ] {
         let parsed = Cli::try_parse_from(args).unwrap();
-        assert_eq!(answer_time(&parsed.command), CHANNEL_SYNC + slack, "{args:?}");
+        let history = if args[1] == "messages" {
+            HISTORY_LOAD
+        } else {
+            Duration::ZERO
+        };
+        assert_eq!(answer_time(&parsed.command), CHANNEL_SYNC + history + slack, "{args:?}");
     }
     let parsed = Cli::try_parse_from(["ngteamsctl", "teams"]).unwrap();
     assert_eq!(answer_time(&parsed.command), TEAMS_ANSWER + slack);
@@ -1391,6 +1454,7 @@ fn each_command_asks_its_request_and_prints_its_answer() {
     for case in read_cases()
         .into_iter()
         .chain(list_cases())
+        .chain(history_cases())
         .chain(channel_cases())
         .chain(activity_cases())
         .chain(ui_cases())
@@ -2132,4 +2196,75 @@ fn an_ambiguous_person_exits_1_with_the_candidates() {
         "{}",
         run.stderr
     );
+}
+
+#[test]
+fn a_time_reads_as_rfc_3339_or_a_local_date_and_a_date_ends_after_its_day() {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+    let next = day.succ_opt().unwrap();
+    let date = TimeArg::parse(" 2026-11-20 ").unwrap();
+    assert_eq!(date, TimeArg::Day(day));
+    assert_eq!(date.start(), teams_ctl::protocol::midnight_in(&chrono::Local, day));
+    assert_eq!(date.end(), teams_ctl::protocol::midnight_in(&chrono::Local, next));
+    let at = TimeArg::parse("2026-11-20T09:00:00+02:00").unwrap();
+    assert_eq!(at, TimeArg::At(1_795_158_000_000));
+    assert_eq!((at.start(), at.end()), (1_795_158_000_000, 1_795_158_000_000));
+    assert_eq!(TimeArg::Day(chrono::NaiveDate::MAX).end(), i64::MAX);
+    let refused = TimeArg::parse("yesterday").unwrap_err();
+    assert!(refused.contains("RFC 3339"), "{refused}");
+}
+
+/// The first instant of `day` in the binary's time zone: UTC on Unix (its `TZ`), the local one on Windows.
+fn midnight(day: chrono::NaiveDate) -> i64 {
+    #[cfg(windows)]
+    {
+        teams_ctl::protocol::midnight_in(&chrono::Local, day)
+    }
+    #[cfg(unix)]
+    {
+        teams_ctl::protocol::midnight_in(&chrono::Utc, day)
+    }
+}
+
+#[test]
+fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a_usage_error() {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+    let (run, request) = run_one(
+        Server::answering(Response::Search { messages: Vec::new() }),
+        &["search", "budget", "--since", "2026-11-20"],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        request.request,
+        Request::Search {
+            query: s("budget"),
+            limit: None,
+            since: Some(midnight(day)),
+            until: None,
+        }
+    );
+    let (run, request) = run_one(
+        Server::answering(Response::Activity { items: Vec::new() }),
+        &["activity", "--until", "2026-11-20"],
+    );
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        request.request,
+        Request::Activity {
+            filter: None,
+            search: None,
+            limit: None,
+            since: None,
+            until: Some(midnight(day.succ_opt().unwrap())),
+        }
+    );
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["messages", "Lab chat", "--since", "yesterday"][..],
+        &["search", "budget", "--until", "2026-13-01"],
+        &["activity", "--since", "9:00"],
+    ] {
+        let run = ctl(home.path(), &home.path().join("nobody.sock"), args);
+        assert_eq!(run.code, 2, "{args:?}: {}", run.stderr);
+    }
 }

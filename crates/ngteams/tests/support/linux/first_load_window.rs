@@ -481,6 +481,8 @@ impl AppRun {
             chat: chat.to_owned(),
             limit: Some(50),
             before: None,
+            since: None,
+            until: None,
         })? {
             Response::Messages { messages, .. } => {
                 Ok(messages.into_iter().map(|message| (message.id, message.text)).collect())
@@ -495,6 +497,8 @@ impl AppRun {
             chat: chat.to_owned(),
             limit: Some(1000),
             before: None,
+            since: None,
+            until: None,
         })? {
             Response::Messages { messages, .. } => {
                 Ok(messages.into_iter().map(|message| (message.id, message.text)).collect())

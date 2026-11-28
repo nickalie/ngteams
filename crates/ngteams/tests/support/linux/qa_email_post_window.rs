@@ -1015,6 +1015,8 @@ fn search(user: &mut User<'_>) -> SandboxResult {
             Request::Search {
                 query: query.to_owned(),
                 limit: Some(20),
+                since: None,
+                until: None,
             },
         )?;
         let text = match response {

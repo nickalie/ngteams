@@ -1763,6 +1763,8 @@ fn preview_search_banner(user: &mut User<'_>) -> SandboxResult {
         Request::Search {
             query: "made-up sticker says".to_owned(),
             limit: None,
+            since: None,
+            until: None,
         },
     )? {
         Response::Search { messages } => messages,

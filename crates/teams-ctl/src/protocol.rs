@@ -44,6 +44,11 @@ pub const SYNC_ANSWER: std::time::Duration = std::time::Duration::from_secs(300)
 /// (`synced` false), and the sync goes on.
 pub const CHANNEL_SYNC: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long `messages` loads older history from the service at most, as the chat view loads it on a scroll back: each
+/// page bounded by the transport's 30 s. Past it the answer gives what the store holds (`end` `store`), and the load
+/// goes on.
+pub const HISTORY_LOAD: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// How long the app waits at most for the teams' first read before `teams` answers [`ErrorCode::Timeout`]: the
 /// engine reads them in the background when the store holds none.
 pub const TEAMS_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
@@ -112,7 +117,8 @@ pub enum Request {
         limit: Option<u32>,
     },
     /// A chat's or a channel's messages, the newest first. A channel is synced from the service first, as the app
-    /// syncs it when it opens.
+    /// syncs it when it opens. When the store holds too few, older history is loaded from the service, as the chat
+    /// view loads it on a scroll back.
     Messages {
         chat: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +126,12 @@ pub enum Request {
         /// Only the messages before this message id.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
+        /// Only the messages that arrived at this time or later, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<i64>,
+        /// Only the messages that arrived before this time, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
     },
     /// The unread counts the badge shows: per chat and the account's total.
     Unread,
@@ -141,6 +153,12 @@ pub enum Request {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+        /// Only the messages that arrived at this time or later, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<i64>,
+        /// Only the messages that arrived before this time, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
     },
     /// A chat's members.
     Members { chat: String },
@@ -155,6 +173,12 @@ pub enum Request {
         search: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
+        /// Only the items of this time or later, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<i64>,
+        /// Only the items before this time, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
     },
     /// Show, hide (to the tray), toggle or focus the main window.
     Window { op: WindowOp },
@@ -467,10 +491,14 @@ pub enum Response {
         /// rows are what the store held.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         synced: Option<bool>,
-        /// Why the answer has no older message: the store holds none. Absent when the answer stopped at its limit or
-        /// at the line's cap.
+        /// Why the answer has no older message. Absent when the answer stopped at its limit or at the line's cap
+        /// (`cut`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         end: Option<HistoryEnd>,
+        /// Why the answer stopped while older messages remain: its limit or the line's cap. The client pages on from
+        /// the last row with `before`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cut: Option<Cut>,
     },
     Unread(Unread),
     Teams {
@@ -593,8 +621,21 @@ pub enum HistoryEnd {
     /// The last row is the first message: of the chat or channel (the store holds its whole history), or of the thread
     /// (its post).
     Beginning,
-    /// The store holds no older message, but the service can hold more.
+    /// The store holds no older message, but the service can hold more: its load failed, took longer than
+    /// [`HISTORY_LOAD`], or the conversation was never synced.
     Store,
+    /// The next older message arrived before the request's `since`.
+    Since,
+}
+
+/// Why a `messages` or `thread` answer stopped while older messages remain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cut {
+    /// The answer holds as many rows as the request's limit.
+    Limit,
+    /// The next row does not fit on the answer's line ([`crate::codec::MAX_LINE`]).
+    Line,
 }
 
 /// A team in the Teams list.

@@ -846,6 +846,8 @@ fn channel_answer(seat: &mut Seat, team: &str, bot: &str, text: &str) -> Sandbox
             chat: team.to_owned(),
             limit: Some(50),
             before: None,
+            since: None,
+            until: None,
         })? && messages
             .iter()
             .any(|message| message.sender.as_deref() == Some(sender.as_str()) && message.text.contains(text))

@@ -417,17 +417,17 @@ joins with `refused_read_only`. A lab alias's writes and calls are live lab runs
 ngteamsctl status                           # version, accounts and their engines, the window, the call up
 ngteamsctl accounts                         # each account; an own server's names its server
 ngteamsctl chats [--unread] [--limit N]
-ngteamsctl messages <chat|channel> [--limit N] [--before <message-id>]   # with each message's attachments
+ngteamsctl messages <chat|channel> [--limit N] [--before <message-id>] [--since T] [--until T]   # with each message's attachments
 ngteamsctl teams                            # the teams and their channels with their ids
 ngteamsctl thread <channel> <post-id> [--limit N] [--before <message-id>]   # a post and its replies
 ngteamsctl download <chat> <message-id> [--name <file> | --index N | --all] [--out <dir>] [--force]
 ngteamsctl unread                           # the badge's counts, per chat and total
-ngteamsctl search <words…> [--limit N]
+ngteamsctl search <words…> [--limit N] [--since T] [--until T]
 ngteamsctl members <chat>
 ngteamsctl people <words…> [--limit N]      # as the search's People tab finds them, with presence where known
 ngteamsctl person <mri|upn|email|name>     # the profile card, with presence
 ngteamsctl presence <mri|upn|email|name>…  # as the presence badges read it; 20 people at most
-ngteamsctl activity [--filter unread|mentions|reactions|missed-calls|replies|voicemail|apps] [--search <words>] [--limit N]
+ngteamsctl activity [--filter unread|mentions|reactions|missed-calls|replies|voicemail|apps] [--search <words>] [--limit N] [--since T] [--until T]
 ngteamsctl calendar [--today | --from YYYY-MM-DD [--to YYYY-MM-DD]]
 ngteamsctl calendar show <event-id>         # the event card's details: attendees, answers, join link, series, text
 
@@ -476,9 +476,17 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   syncs it as the channel view does when it opens (`synced`: false when the sync failed or took more than 30 s, and
   the rows are the store's). A reply's row names its post (`post`), and a post's row counts its stored replies
   (`replies`); a post carries its `subject` and, when it came by email, `email` (`from`, `sender`, `to`, `cc`,
-  `recipients`). `thread` reads one post and its replies; a reply's id names its post's thread. When the store holds
-  nothing older, the answer says so in `end`: `beginning` (the first message of the chat, channel or thread) or
-  `store` (the service can hold more).
+  `recipients`). `thread` reads one post and its replies; a reply's id names its post's thread.
+- **History**: when the store holds too few messages, `messages` loads older pages from the service, as the chat
+  view does on a scroll back, for up to 60 s and 20 pages. The answer tells why it stopped. `cut` is `limit` or
+  `line` (the 8 MiB line was full): older messages remain, and `--before <last id>` gives them. Else `end` is
+  `beginning` (the first message of the chat, channel or thread: the service said that nothing is older), `since`
+  (the next message is older than `--since`) or `store` (the load failed or took too long, or the chat was never
+  synced, and the service can hold more). `thread` reads only the store.
+- **Time window**: `--since` and `--until` on `messages`, `search` and `activity` take an RFC 3339 time
+  (`2026-11-20T09:00:00Z`) or a local date (`2026-11-20`). `--since` keeps what arrived at that time or later,
+  `--until` what arrived before it (a date includes that day). `messages --since` loads older history until it
+  reaches that time. In JSON, `since` and `until` are ms since the epoch.
 - **Writes** go through the outbox as the window's do. Each answers with its outbox row as its first attempt left it;
   `--wait` waits up to a minute more for it to settle (`sent`, `failed`, or `unknown`: it may have arrived, and only
   `resend` sends it again). A write the app didn't answer in time may still go out: check

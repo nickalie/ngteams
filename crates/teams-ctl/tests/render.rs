@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use teams_ctl::protocol::{
     AccountRow, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChannelRow, ChatRow, Connection,
-    CtlError, CtlEvent, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, Hello, HistoryEnd, ManualStatus,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, Hello, HistoryEnd, ManualStatus,
     MessageRow, MessageSource, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile,
     SyncReport, TeamRow, UiState, View, WindowState,
 };
@@ -536,6 +536,7 @@ fn control_characters_from_the_app_are_shown_escaped() {
         messages: vec![message],
         synced: None,
         end: None,
+        cut: None,
     });
     let row = table.lines().nth(1).unwrap();
     assert!(
@@ -591,6 +592,16 @@ fn control_characters_from_the_app_are_shown_escaped() {
         String::from_utf8(err).unwrap(),
         "ngteamsctl: ambiguous_chat: chats called L\\u{1b}[2Jab\n  19:a\\u{1b}@thread.v2  L\\u{1b}[2Jab\n"
     );
+}
+
+/// A `messages` answer of `messages` alone, with no note under them.
+fn only_rows(messages: Vec<MessageRow>) -> Response {
+    Response::Messages {
+        messages,
+        synced: None,
+        end: None,
+        cut: None,
+    }
 }
 
 #[test]
@@ -662,11 +673,7 @@ fn rows_without_their_optional_values_read_plainly() {
         attachments: Vec::new(),
         ..MessageRow::default()
     };
-    let messages = text(&Response::Messages {
-        messages: vec![mine],
-        synced: None,
-        end: None,
-    });
+    let messages = text(&only_rows(vec![mine]));
     assert!(
         messages.ends_with(&format!("\n1   {}  - (me)  (deleted) gone\n", i64::MAX)),
         "{messages}"
@@ -827,6 +834,7 @@ fn a_message_lists_its_attachments_after_its_text_and_a_download_its_saved_files
         messages: vec![message],
         synced: None,
         end: None,
+        cut: None,
     });
     let row = table.lines().nth(1).unwrap();
     assert!(
@@ -891,6 +899,7 @@ fn a_channel_s_rows_tell_posts_replies_subjects_and_emails_and_the_notes_under_t
         messages: vec![email, empty],
         synced: Some(false),
         end: Some(HistoryEnd::Store),
+        cut: None,
     });
     let lines: Vec<&str> = table.lines().collect();
     assert!(
@@ -930,4 +939,30 @@ fn a_channel_s_rows_tell_posts_replies_subjects_and_emails_and_the_notes_under_t
         "ID                 TYPE                       NAME\n19:o@thread.tacv2  team, archived             Old\n\
          19:p@thread.tacv2  private, hidden, archived    Old > Plans\n"
     );
+}
+
+#[test]
+fn the_notes_tell_why_an_answer_stopped() {
+    let notes = |end: Option<HistoryEnd>, cut: Option<Cut>| {
+        let table = text(&Response::Messages {
+            messages: Vec::new(),
+            synced: None,
+            end,
+            cut,
+        });
+        table.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        notes(Some(HistoryEnd::Since), None),
+        ["(older messages arrived before --since)"]
+    );
+    assert_eq!(
+        notes(None, Some(Cut::Limit)),
+        ["(the limit cut the answer: --before <last id> gives older messages)"]
+    );
+    assert_eq!(
+        notes(None, Some(Cut::Line)),
+        ["(the line was full: --before <last id> gives older messages)"]
+    );
+    assert!(notes(None, None).is_empty());
 }

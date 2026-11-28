@@ -792,6 +792,8 @@ fn sync_answers_what_the_catch_up_stored() {
             chat: AB_CHAT.to_owned(),
             limit: Some(5),
             before: None,
+            since: None,
+            until: None,
         })
         .unwrap()
     else {

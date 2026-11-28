@@ -30,6 +30,8 @@
 //!   a row `(card)`.
 //! - **Channels**: `teams` lists the teams and their channels with their ids. `messages` takes a channel too, and
 //!   `thread` reads one of its threads; the app syncs the channel first, within [`CHANNEL_SYNC`].
+//! - **History**: `messages` loads older history from the service when the store holds too few, within
+//!   [`HISTORY_LOAD`]. `--since` and `--until` ([`TimeArg`]) keep a time window, on `search` and `activity` too.
 //! - **Downloads**: `messages` lists the attachments of each message. `download` asks the app to save them in the
 //!   folder `--out` names (the current folder without it), sent as an absolute path. The app reads the files, so the
 //!   client gets no token. `--name`, `--index` or `--all` selects them, and an existing file is replaced only with
@@ -53,8 +55,8 @@ use crate::client::{Client, ClientError, Events, Refused, Timeouts};
 use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EventFilter, EventLine,
-    OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT, Request, Response, ResponseLine, SYNC_ANSWER,
-    StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
+    HISTORY_LOAD, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT, Request, Response, ResponseLine,
+    SYNC_ANSWER, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
 };
 use crate::render;
 
@@ -111,8 +113,9 @@ pub enum Command {
         limit: Option<u32>,
     },
     /// A chat's or a channel's messages, the newest first. A channel is synced first, as the app syncs it when it
-    /// opens; each of its rows tells a post from a reply. A card's text is the text on the card: each text, fact and
-    /// button.
+    /// opens; each of its rows tells a post from a reply. When the store holds too few, the app loads older history
+    /// from the service, as the chat view does on a scroll back. A card's text is the text on the card: each text,
+    /// fact and button.
     Messages {
         /// The chat's id or title, or the channel's id, `<team> > <channel>` or name (`ngteamsctl teams`).
         chat: String,
@@ -121,6 +124,8 @@ pub enum Command {
         /// Only the messages before this message id.
         #[arg(long, value_name = "MESSAGE")]
         before: Option<String>,
+        #[command(flatten)]
+        window: TimeWindow,
     },
     /// The account's teams and their channels with their ids, as the Teams list shows them.
     Teams,
@@ -138,6 +143,8 @@ pub enum Command {
         query: Vec<String>,
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
+        #[command(flatten)]
+        window: TimeWindow,
     },
     /// A chat's members.
     Members {
@@ -156,6 +163,8 @@ pub enum Command {
         search: Option<String>,
         #[arg(long, value_name = "N")]
         limit: Option<u32>,
+        #[command(flatten)]
+        window: TimeWindow,
     },
     /// Show, hide (to the tray), toggle or focus the main window.
     Window {
@@ -713,6 +722,76 @@ fn kind(value: &str) -> Result<String, String> {
     }
 }
 
+/// The time window of `messages`, `search` and `activity`.
+#[derive(Args, Clone, Copy, Debug, Default)]
+pub struct TimeWindow {
+    /// Only what arrived at this time or later: RFC 3339 (`2026-11-20T09:00:00Z`) or a local date (`2026-11-20`, from
+    /// its midnight).
+    #[arg(long, value_name = "TIME", value_parser = TimeArg::parse)]
+    pub since: Option<TimeArg>,
+    /// Only what arrived before this time: RFC 3339, or a local date (that day included).
+    #[arg(long, value_name = "TIME", value_parser = TimeArg::parse)]
+    pub until: Option<TimeArg>,
+}
+
+impl TimeWindow {
+    /// The window's start in ms since the epoch.
+    #[must_use]
+    pub fn since(self) -> Option<i64> {
+        self.since.map(TimeArg::start)
+    }
+
+    /// The window's end in ms since the epoch, not included.
+    #[must_use]
+    pub fn until(self) -> Option<i64> {
+        self.until.map(TimeArg::end)
+    }
+}
+
+/// A time on the command line: an instant, or a date in the local time zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeArg {
+    /// An RFC 3339 instant, in ms since the epoch.
+    At(i64),
+    Day(chrono::NaiveDate),
+}
+
+impl TimeArg {
+    /// `text` as an RFC 3339 time or a `YYYY-MM-DD` date.
+    ///
+    /// # Errors
+    /// The text is neither.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        if let Ok(day) = chrono::NaiveDate::parse_from_str(text, DATE_FORMAT) {
+            return Ok(Self::Day(day));
+        }
+        chrono::DateTime::parse_from_rfc3339(text)
+            .map(|time| Self::At(time.timestamp_millis()))
+            .map_err(|_| format!("{text:?} is not a time (RFC 3339, 2026-11-20T09:00:00Z) or a date (2026-11-20)"))
+    }
+
+    /// The first instant: the time itself, or the date's local midnight.
+    #[must_use]
+    pub fn start(self) -> i64 {
+        match self {
+            Self::At(at) => at,
+            Self::Day(day) => crate::protocol::midnight_in(&chrono::Local, day),
+        }
+    }
+
+    /// The first instant after it: the time itself, or the next date's local midnight.
+    #[must_use]
+    pub fn end(self) -> i64 {
+        match self {
+            Self::At(at) => at,
+            Self::Day(day) => day
+                .succ_opt()
+                .map_or(i64::MAX, |next| crate::protocol::midnight_in(&chrono::Local, next)),
+        }
+    }
+}
+
 /// Which thread `thread` reads, and which page of it.
 #[derive(Args, Debug)]
 pub struct ThreadArgs {
@@ -790,25 +869,24 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
             unread_only: *unread,
             limit: *limit,
         },
-        Command::Messages { chat, limit, before } => Request::Messages {
-            chat: chat.clone(),
-            limit: *limit,
-            before: before.clone(),
-        },
+        Command::Messages {
+            chat,
+            limit,
+            before,
+            window,
+        } => messages_request(chat, *limit, before.as_ref(), *window),
         Command::Teams => Request::Teams,
         Command::Thread(thread) => thread.request(),
         Command::Download(download) => download_request(download)?,
         Command::Unread => Request::Unread,
-        Command::Search { query, limit } => Request::Search {
-            query: query.join(" "),
-            limit: *limit,
-        },
+        Command::Search { query, limit, window } => search_request(query, *limit, *window),
         Command::Members { chat } => Request::Members { chat: chat.clone() },
-        Command::Activity { filter, search, limit } => Request::Activity {
-            filter: filter.clone(),
-            search: search.clone(),
-            limit: *limit,
-        },
+        Command::Activity {
+            filter,
+            search,
+            limit,
+            window,
+        } => activity_request(filter.as_ref(), search.as_ref(), *limit, *window),
         Command::Window { op } => Request::Window { op: window_op(*op) },
         Command::Open { target } => Request::Open {
             target: open_target(target),
@@ -842,6 +920,43 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
             filter: filter.filter(vec![kind.clone()]),
         },
     }))
+}
+
+/// The request `messages` asks.
+fn messages_request(chat: &str, limit: Option<u32>, before: Option<&String>, window: TimeWindow) -> Request {
+    Request::Messages {
+        chat: chat.to_owned(),
+        limit,
+        before: before.cloned(),
+        since: window.since(),
+        until: window.until(),
+    }
+}
+
+/// The request `search` asks.
+fn search_request(query: &[String], limit: Option<u32>, window: TimeWindow) -> Request {
+    Request::Search {
+        query: query.join(" "),
+        limit,
+        since: window.since(),
+        until: window.until(),
+    }
+}
+
+/// The request `activity` asks.
+fn activity_request(
+    filter: Option<&String>,
+    search: Option<&String>,
+    limit: Option<u32>,
+    window: TimeWindow,
+) -> Request {
+    Request::Activity {
+        filter: filter.cloned(),
+        search: search.cloned(),
+        limit,
+        since: window.since(),
+        until: window.until(),
+    }
 }
 
 /// The request `download` asks.
@@ -1015,9 +1130,10 @@ fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err
 
 /// How long `command`'s answer is waited for: a write's past the app's own bound on it ([`WRITE_ANSWER`], and
 /// [`WRITE_WAIT`] more with `--wait`), a `sync`'s past [`SYNC_ANSWER`], a call command's (`join meeting` too) past
-/// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`], `messages` and `thread` past a channel's sync
-/// ([`CHANNEL_SYNC`]), `teams` past the teams' first read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`]
-/// ([`PRESENCE_WAIT`] more for `presence` and `person`), so the app's answer (its own timeout too) comes first;
+/// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`], `messages` past a channel's sync ([`CHANNEL_SYNC`])
+/// and the load of older history ([`HISTORY_LOAD`]), `thread` past a channel's sync, `teams` past the teams' first
+/// read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`] ([`PRESENCE_WAIT`] more for `presence` and
+/// `person`), so the app's answer (its own timeout too) comes first;
 /// any other's the client's default.
 #[must_use]
 pub fn answer_time(command: &Command) -> Duration {
@@ -1030,7 +1146,8 @@ pub fn answer_time(command: &Command) -> Duration {
         Command::Call(_) => CALL_ANSWER + slack,
         Command::Calendar { .. } => CALENDAR_ANSWER + slack,
         Command::Download(_) => DOWNLOAD_ANSWER + slack,
-        Command::Messages { .. } | Command::Thread(_) => CHANNEL_SYNC + slack,
+        Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,
+        Command::Thread(_) => CHANNEL_SYNC + slack,
         Command::Teams => TEAMS_ANSWER + slack,
         Command::People(PeopleCommand::Presence { .. } | PeopleCommand::Person { .. }) => {
             PEOPLE_ANSWER + PRESENCE_WAIT + slack

@@ -20,7 +20,7 @@ use serde_json::json;
 use teams_core::EngineRequests;
 use teams_core::activity::FEED;
 use teams_ctl::ClientError;
-use teams_ctl::protocol::{ActivityRow, ErrorCode, MessageRow, Request, Response, Unread};
+use teams_ctl::protocol::{ActivityRow, Cut, ErrorCode, HistoryEnd, MessageRow, Request, Response, Unread};
 use teams_proto::chat::parse_html;
 use teams_store::{Conversation, ConversationKind, Member, Message, NameSource, PictureState, Profile, Store};
 use teams_ui::Tray;
@@ -282,6 +282,8 @@ impl App {
             chat: chat.to_owned(),
             limit,
             before: before.map(str::to_owned),
+            since: None,
+            until: None,
         };
         match self.ask(None, request) {
             Ok(Response::Messages { messages, .. }) => messages,
@@ -294,6 +296,8 @@ impl App {
             filter: filter.map(str::to_owned),
             search: search.map(str::to_owned),
             limit,
+            since: None,
+            until: None,
         };
         match self.ask(None, request) {
             Ok(Response::Activity { items }) => items,
@@ -445,6 +449,8 @@ fn messages_come_newest_first_as_plain_text_from_a_chat_named_by_the_other_perso
             chat: ONE_TO_ONE.to_owned(),
             limit: None,
             before: Some("no-such-message".to_owned()),
+            since: None,
+            until: None,
         },
     );
     assert_eq!(missing.code, ErrorCode::BadRequest);
@@ -473,11 +479,21 @@ fn a_page_of_messages_too_long_for_a_line_stops_short_and_pages_on() {
             chat: LONG.to_owned(),
             limit: Some(1000),
             before: before.clone(),
+            since: None,
+            until: None,
         };
-        let Ok(Response::Messages { messages, .. }) = app.ask(None, request).map(fits_on_a_line) else {
+        let Ok(Response::Messages { messages, cut, end, .. }) = app.ask(None, request).map(fits_on_a_line) else {
             panic!("no answer");
         };
         assert!(!messages.is_empty(), "each page holds some");
+        let last = seen.len() + messages.len() == usize::try_from(LONG_COUNT).unwrap();
+        // the store of a chat never synced ends there: the service can hold more
+        let told = if last {
+            (None, Some(HistoryEnd::Store))
+        } else {
+            (Some(Cut::Line), None)
+        };
+        assert_eq!((cut, end), told, "the line cut each page but the last");
         assert!(
             messages.len() < usize::try_from(LONG_COUNT).unwrap(),
             "fewer than asked: the line is full"
@@ -494,6 +510,8 @@ fn a_page_of_messages_too_long_for_a_line_stops_short_and_pages_on() {
     let request = Request::Search {
         query: "padding".to_owned(),
         limit: Some(1000),
+        since: None,
+        until: None,
     };
     let Ok(Response::Search { messages }) = app.ask(None, request).map(fits_on_a_line) else {
         panic!("no hits");
@@ -519,6 +537,8 @@ fn a_chat_named_by_no_chat_or_by_several_is_refused_with_the_candidates() {
             chat: "Bee and Cee".to_owned(),
             limit: None,
             before: None,
+            since: None,
+            until: None,
         },
     );
     assert_eq!(ambiguous.code, ErrorCode::AmbiguousChat);
@@ -541,6 +561,8 @@ fn search_finds_the_listed_chats_messages_and_members_are_named() {
         Request::Search {
             query: "budget".to_owned(),
             limit: None,
+            since: None,
+            until: None,
         },
     ) else {
         panic!("no hits");
@@ -556,6 +578,8 @@ fn search_finds_the_listed_chats_messages_and_members_are_named() {
         Request::Search {
             query: " ".to_owned(),
             limit: None,
+            since: None,
+            until: None,
         },
     );
     assert_eq!(short.code, ErrorCode::BadRequest);
@@ -679,6 +703,8 @@ fn activity_lists_the_feed_as_the_pane_does_and_its_chips_and_search_narrow_it()
             filter: Some("nothing".to_owned()),
             search: None,
             limit: None,
+            since: None,
+            until: None,
         },
     );
     assert_eq!(error.code, ErrorCode::BadRequest);
@@ -756,5 +782,74 @@ fn an_account_whose_engine_stopped_is_refused_as_stopped() {
         app.ask(None, Request::Accounts),
         Ok(Response::Accounts { .. })
     ));
+    app.quit();
+}
+
+#[test]
+fn since_and_until_keep_a_time_window_of_messages_search_hits_and_activity() {
+    let app = App::seeded(seed_activity);
+    let window = |since: Option<i64>, until: Option<i64>| {
+        let request = Request::Messages {
+            chat: ONE_TO_ONE.to_owned(),
+            limit: None,
+            before: None,
+            since,
+            until,
+        };
+        let Ok(Response::Messages { messages, end, cut, .. }) = app.ask(None, request) else {
+            panic!("no messages");
+        };
+        let at: Vec<i64> = messages.iter().map(|message| message.at).collect();
+        (at, end, cut)
+    };
+    assert_eq!(
+        window(Some(1500), None),
+        (vec![3000, 2000], Some(HistoryEnd::Since), None)
+    );
+    // the store of a chat never synced ends with the oldest message
+    assert_eq!(
+        window(None, Some(2500)),
+        (vec![2000, 1000], Some(HistoryEnd::Store), None)
+    );
+    assert_eq!(
+        window(Some(1000), Some(2000)),
+        (vec![1000], Some(HistoryEnd::Store), None)
+    );
+
+    let hits = |since: Option<i64>, until: Option<i64>, limit: Option<u32>| {
+        let request = Request::Search {
+            query: "trio".to_owned(),
+            limit,
+            since,
+            until,
+        };
+        let Ok(Response::Search { messages }) = app.ask(None, request) else {
+            panic!("no hits");
+        };
+        messages.iter().map(|message| message.at).collect::<Vec<_>>()
+    };
+    assert_eq!(hits(None, None, None), [400, 300]);
+    assert_eq!(hits(Some(350), None, None), [400]);
+    assert_eq!(hits(None, Some(350), None), [300]);
+    assert_eq!(
+        hits(Some(0), None, Some(1)),
+        [400],
+        "the limit counts the hits in the window"
+    );
+
+    let items = |since: Option<i64>, until: Option<i64>| {
+        let request = Request::Activity {
+            filter: None,
+            search: None,
+            limit: None,
+            since,
+            until,
+        };
+        let Ok(Response::Activity { items }) = app.ask(None, request) else {
+            panic!("no activity");
+        };
+        items.iter().map(|item| item.at).collect::<Vec<_>>()
+    };
+    assert_eq!(items(Some(7000), Some(9000)), [8000, 7000]);
     app.quit();
 }

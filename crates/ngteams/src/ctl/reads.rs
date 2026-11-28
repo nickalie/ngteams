@@ -6,9 +6,12 @@
 //!   Teams says in a chat ("Meeting started", …) as the chat list's preview reads them ([`system_message::preview`]);
 //!   a card's text is the text on it, one line for each text, fact or button
 //!   (`teams_proto::chat::card::card_message_text`); the rest (a thread's events, a call's records) left out. `before`
-//!   pages back from a message. The answer stops before a message that would take its line over the wire's cap
-//!   ([`MAX_LINE`]): fewer than asked, the client pages on from the last one. When the store holds no older message,
-//!   the answer says so (`end`): the beginning once the store holds the whole history. Each row lists the message's
+//!   pages back from a message; `since` and `until` keep a time window. When the store holds too few, the older pages
+//!   come from the service ([`Core::load_older`]), as the chat view loads them on a scroll back, within
+//!   [`HISTORY_LOAD`] and [`OLDER_PAGES`]; a read starts no sync of a chat never synced. The answer stops before a
+//!   message that would take its line over the wire's cap ([`MAX_LINE`]): fewer than asked, the client pages on from
+//!   the last one. The answer says why it stopped: `cut` at the limit or the cap, else `end`: the beginning only once
+//!   the service said nothing is older, `since` at the window's start, else `store`. Each row lists the message's
 //!   attachments as `download` names them ([`super::download`]).
 //! - **A channel** ([`address::conversation`]): synced first, as the channel view syncs it when it opens
 //!   ([`Core::sync_conversation`]; a channel other than a team's general one is in no conversation list, so no
@@ -19,12 +22,12 @@
 //! - `teams`: the account's teams and their channels, as the Teams list shows them ([`Core::teams`]). Before their
 //!   first read the answer waits for it, up to [`TEAMS_ANSWER`]; after a failed read it says so at once, as the Teams
 //!   list does.
-//! - `search`: the store's own search over the listed chats, as the window's search box searches; its hits also stop
-//!   where the line is full.
+//! - `search`: the store's own search over the listed chats, as the window's search box searches, in the time window
+//!   asked; its hits also stop where the line is full.
 //! - `members`: a chat's stored members with their names.
 //! - `activity`: the account's activity feed as the Activity pane lists it (the newest first, reactions to one message
 //!   folded), each item with its kind, title, preview, place and read state; `filter` keeps what one of the pane's
-//!   chips keeps, `search` what its search box finds.
+//!   chips keeps, `search` what its search box finds, `since` and `until` a time window.
 //! - `unread`: the badge's own counts, from the account's [`teams_ui::Tray`]: each unread chat's count of unread
 //!   messages, and the total of unread chats the badge shows. Before the badge's first count (a moment after the tile
 //!   is built) there is nothing to tell yet: the answer waits for it, up to [`FIRST_COUNT`], then says `timeout`
@@ -33,7 +36,7 @@
 //! A sender's name is the engine's ([`Core::person`]), else the one the message carried.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
@@ -41,8 +44,9 @@ use gpui::{AsyncApp, Entity};
 use teams_core::activity::{ActivityFilter, ActivityItem, ActivityKind};
 use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
-    ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, EmailPerson, EmailRow, ErrorCode, HistoryEnd, MemberRow,
-    MessageRow, Outcome, Request, Response, ResponseLine, TEAMS_ANSWER, TeamRow, Unread, UnreadRow,
+    ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, Cut, EmailPerson, EmailRow, ErrorCode, HISTORY_LOAD,
+    HistoryEnd, MemberRow, MessageRow, Outcome, Request, Response, ResponseLine, TEAMS_ANSWER, TeamRow, Unread,
+    UnreadRow,
 };
 use teams_proto::chat::card::{CARD_TYPE, message_cards_text};
 use teams_proto::chat::parse_html;
@@ -62,6 +66,8 @@ use super::address::{self, Addressed, Target, engine_error};
 pub const MESSAGES: usize = 50;
 /// The most messages one `messages` gives.
 pub const MAX_MESSAGES: usize = 1000;
+/// The most pages of older history one `messages` loads from the service.
+pub const OLDER_PAGES: usize = 20;
 /// How long `unread` waits for the badge's first count: well past its delay, inside a client's read timeout.
 pub const FIRST_COUNT: Duration = Duration::from_secs(5);
 
@@ -73,7 +79,16 @@ pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -
     let core = &*account.core;
     match request {
         Request::Chats { unread_only, limit } => chats(core, *unread_only, *limit).await,
-        Request::Messages { chat, limit, before } => messages(core, chat, *limit, before.as_deref(), cx).await,
+        Request::Messages {
+            chat,
+            limit,
+            before,
+            since,
+            until,
+        } => {
+            let window = Window::new(*since, *until);
+            messages(core, chat, *limit, before.as_deref(), window, cx).await
+        }
         Request::Thread {
             channel,
             post,
@@ -81,13 +96,46 @@ pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -
             before,
         } => thread(core, channel, post, *limit, before.as_deref(), cx).await,
         Request::Teams => teams(account, cx).await,
-        Request::Search { query, limit } => found(core, query, *limit).await,
+        Request::Search {
+            query,
+            limit,
+            since,
+            until,
+        } => found(core, query, *limit, Window::new(*since, *until)).await,
         Request::Members { chat } => members(core, chat).await,
         Request::Unread => unread(account, cx).await,
-        Request::Activity { filter, search, limit } => {
-            activity(core, filter.as_deref(), search.as_deref(), *limit).await
+        Request::Activity {
+            filter,
+            search,
+            limit,
+            since,
+            until,
+        } => {
+            let window = Window::new(*since, *until);
+            activity(core, filter.as_deref(), search.as_deref(), *limit, window).await
         }
         _ => Err(CtlError::new(ErrorCode::BadRequest, "not a read")),
+    }
+}
+
+/// A request's time window, in ms since the epoch: from `since` on, before `until`.
+#[derive(Clone, Copy, Debug, Default)]
+struct Window {
+    since: Option<i64>,
+    until: Option<i64>,
+}
+
+impl Window {
+    fn new(since: Option<i64>, until: Option<i64>) -> Self {
+        Self { since, until }
+    }
+
+    fn holds(self, at: i64) -> bool {
+        self.since.is_none_or(|since| at >= since) && self.until.is_none_or(|until| at < until)
+    }
+
+    fn any(self) -> bool {
+        self.since.is_some() || self.until.is_some()
     }
 }
 
@@ -126,6 +174,7 @@ async fn messages(
     chat: &str,
     limit: Option<u32>,
     before: Option<&str>,
+    window: Window,
     cx: &mut AsyncApp,
 ) -> Result<Response, CtlError> {
     let target = address::conversation(core, chat).await?;
@@ -134,26 +183,112 @@ async fn messages(
         Some(before) => Some(cursor_at(core, &target.id, before).await?),
         None => None,
     };
+    let cursor = until_cursor(cursor, window.until);
     let synced = if target.channel && before.is_none() {
         Some(synced(core, &target.id, cx).await)
     } else {
         None
     };
     let posts = Posts::of(core, &target).await?;
-    let read = read_back(core, &target.id, cursor, limit, posts.as_ref(), |_| Keep::Row).await?;
-    let end = if read.ended {
-        Some(match core.history_complete(target.id.clone()).await {
-            Ok(Some(true)) => HistoryEnd::Beginning,
-            _ => HistoryEnd::Store,
-        })
-    } else {
-        None
+    let mut older = Older::new(core, &target.id, cx);
+    let since = window.since;
+    let read = read_back(
+        core,
+        &target.id,
+        Span { cursor, limit },
+        posts.as_ref(),
+        Some(&mut older),
+        |message| {
+            if since.is_some_and(|since| message.arrival_time < since) {
+                Keep::Stop
+            } else {
+                Keep::Row
+            }
+        },
+    )
+    .await?;
+    let (end, cut) = match read.stop {
+        Stop::Limit => (None, Some(Cut::Limit)),
+        Stop::Line => (None, Some(Cut::Line)),
+        Stop::Kept => (Some(HistoryEnd::Since), None),
+        Stop::Store | Stop::Last => (
+            Some(match core.history_complete(target.id.clone()).await {
+                Ok(Some(true)) => HistoryEnd::Beginning,
+                _ => HistoryEnd::Store,
+            }),
+            None,
+        ),
     };
     Ok(Response::Messages {
         messages: read.rows,
         synced,
         end,
+        cut,
     })
+}
+
+/// The earlier of `cursor` and the start of the page before `until`.
+fn until_cursor(cursor: Option<PageCursor>, until: Option<i64>) -> Option<PageCursor> {
+    let Some(until) = until else {
+        return cursor;
+    };
+    // an empty id sorts first: the page holds only what arrived before `until`
+    let at_until = PageCursor {
+        arrival_time: until,
+        id: String::new(),
+    };
+    match cursor {
+        Some(cursor) if (cursor.arrival_time, cursor.id.as_str()) < (until, "") => Some(cursor),
+        _ => Some(at_until),
+    }
+}
+
+/// The older history of a conversation, loaded from the service page by page as the chat view loads it on a scroll
+/// back, within [`HISTORY_LOAD`] and [`OLDER_PAGES`].
+struct Older<'a> {
+    core: &'a dyn Core,
+    conversation: &'a str,
+    executor: gpui::BackgroundExecutor,
+    deadline: Instant,
+    pages: usize,
+}
+
+impl<'a> Older<'a> {
+    fn new(core: &'a dyn Core, conversation: &'a str, cx: &AsyncApp) -> Self {
+        Self {
+            core,
+            conversation,
+            executor: cx.background_executor().clone(),
+            deadline: Instant::now() + HISTORY_LOAD,
+            pages: 0,
+        }
+    }
+
+    /// Whether a page of the service was read into the store. A conversation never synced has none to read: its
+    /// next catch-up syncs it.
+    async fn load(&mut self) -> bool {
+        if self.pages == OLDER_PAGES {
+            return false;
+        }
+        let core = self.core;
+        let conversation = self.conversation.to_owned();
+        let page = self
+            .within(async move {
+                core.load_older(conversation)
+                    .await
+                    .map_err(|error| engine_error(&error))
+            })
+            .await;
+        let loaded = matches!(page, Ok(Some(_)));
+        self.pages += usize::from(loaded);
+        loaded
+    }
+
+    /// `work`'s answer, unless the load's time is over first.
+    async fn within<T>(&self, work: impl Future<Output = Result<T, CtlError>>) -> Result<T, CtlError> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        super::writes::within(left, "", work, &self.executor).await
+    }
 }
 
 /// `thread`: the post `post` names (its own id, or a reply's) and its replies, the newest first, after a sync of the
@@ -189,24 +324,39 @@ async fn thread(
             messages: Vec::new(),
             synced,
             end: Some(HistoryEnd::Beginning),
+            cut: None,
         });
     }
     let limit = count(limit, MESSAGES, MAX_MESSAGES);
     // replies come after their post: read back from the newest, the post is the last row
-    let newest = read_back(core, &target.id, cursor, limit, Some(&posts), |message| {
-        if message.id == post {
-            Keep::Last
-        } else if posts.post_of(&message.id) == post {
-            Keep::Row
-        } else if message.arrival_time < posted {
-            Keep::Stop
-        } else {
-            Keep::Skip
-        }
-    })
+    let newest = read_back(
+        core,
+        &target.id,
+        Span { cursor, limit },
+        Some(&posts),
+        None,
+        |message| {
+            if message.id == post {
+                Keep::Last
+            } else if posts.post_of(&message.id) == post {
+                Keep::Row
+            } else if message.arrival_time < posted {
+                Keep::Stop
+            } else {
+                Keep::Skip
+            }
+        },
+    )
     .await?;
+    let (end, cut) = match newest.stop {
+        Stop::Last => (Some(HistoryEnd::Beginning), None),
+        Stop::Limit => (None, Some(Cut::Limit)),
+        Stop::Line => (None, Some(Cut::Line)),
+        Stop::Store | Stop::Kept => (None, None),
+    };
     Ok(Response::Messages {
-        end: newest.reached.then_some(HistoryEnd::Beginning),
+        end,
+        cut,
         messages: newest.rows,
         synced,
     })
@@ -235,61 +385,90 @@ enum Keep {
     Stop,
 }
 
-/// The rows of a read and how it ended.
+/// Why a read stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    /// It holds `limit` rows, and an older message remains.
+    Limit,
+    /// The next row does not fit on the line.
+    Line,
+    /// Neither the store nor the service gave an older message.
+    Store,
+    /// It reached a [`Keep::Last`] message.
+    Last,
+    /// A [`Keep::Stop`] message.
+    Kept,
+}
+
+/// The rows of a read and why it stopped.
 struct ReadBack {
     rows: Vec<MessageRow>,
-    /// The store holds no older message than the ones read.
-    ended: bool,
-    /// The read reached a [`Keep::Last`] message.
-    reached: bool,
+    stop: Stop,
+}
+
+/// Where a read starts (before `cursor`, the newest without it) and the most rows it takes.
+struct Span {
+    cursor: Option<PageCursor>,
+    limit: usize,
 }
 
 /// The stored messages of `conversation` before `cursor` (the newest without it), the newest first, kept as `keep`
-/// says, up to `limit` rows and while they fit on the answer's line.
+/// says, up to `limit` rows and while they fit on the answer's line; when the store holds no older one, `older` loads
+/// more from the service.
 async fn read_back(
     core: &dyn Core,
     conversation: &str,
-    mut cursor: Option<PageCursor>,
-    limit: usize,
+    span: Span,
     posts: Option<&Posts>,
+    mut older: Option<&mut Older<'_>>,
     keep: impl Fn(&Message) -> Keep,
 ) -> Result<ReadBack, CtlError> {
+    let Span { mut cursor, limit } = span;
     let mut names = Names::default();
     let mut rows = Fitting::new(Response::Messages {
         messages: Vec::new(),
         synced: Some(false),
         end: Some(HistoryEnd::Beginning),
+        cut: Some(Cut::Limit),
     });
-    while rows.rows.len() < limit {
+    loop {
         let page = core
-            .messages(conversation.to_owned(), cursor, limit)
+            .messages(conversation.to_owned(), cursor.clone(), limit)
             .await
             .map_err(|error| engine_error(&error))?;
         for message in &page.messages {
             if rows.rows.len() == limit {
-                return Ok(rows.done(false, false));
+                return Ok(rows.done(Stop::Limit));
             }
+            cursor = Some(PageCursor {
+                arrival_time: message.arrival_time,
+                id: message.id.clone(),
+            });
             let last = match keep(message) {
                 Keep::Skip => continue,
-                Keep::Stop => return Ok(rows.done(false, false)),
+                Keep::Stop => return Ok(rows.done(Stop::Kept)),
                 Keep::Row => false,
                 Keep::Last => true,
             };
             if let Some(text) = text_of(message)
                 && !rows.push(names.row(core, message, text, posts).await)
             {
-                return Ok(rows.done(false, false));
+                return Ok(rows.done(Stop::Line));
             }
             if last {
-                return Ok(rows.done(false, true));
+                return Ok(rows.done(Stop::Last));
             }
         }
-        cursor = page.next;
-        if cursor.is_none() {
-            return Ok(rows.done(true, false));
+        if page.next.is_none() {
+            let loaded = match older.as_deref_mut() {
+                Some(older) => older.load().await,
+                None => false,
+            };
+            if !loaded {
+                return Ok(rows.done(Stop::Store));
+            }
         }
     }
-    Ok(rows.done(false, false))
 }
 
 /// An answer's rows, kept while they fit on its line: the codec refuses a line over [`MAX_LINE`], and an answer that
@@ -314,12 +493,8 @@ impl Fitting {
         }
     }
 
-    fn done(self, ended: bool, reached: bool) -> ReadBack {
-        ReadBack {
-            rows: self.rows,
-            ended,
-            reached,
-        }
+    fn done(self, stop: Stop) -> ReadBack {
+        ReadBack { rows: self.rows, stop }
     }
 
     /// Keeps `row` when it fits, with the comma before it; `false`, keeping nothing, when it doesn't.
@@ -396,7 +571,7 @@ fn plain_text(message: &Message) -> ReadText {
     }
 }
 
-async fn found(core: &dyn Core, query: &str, limit: Option<u32>) -> Result<Response, CtlError> {
+async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window) -> Result<Response, CtlError> {
     if !search::searchable(query) {
         return Err(CtlError::new(ErrorCode::BadRequest, "the query is too short to search"));
     }
@@ -405,8 +580,11 @@ async fn found(core: &dyn Core, query: &str, limit: Option<u32>) -> Result<Respo
         .into_iter()
         .map(|conversation| conversation.id)
         .collect();
+    let limit = count(limit, MAX_HITS, MAX_MESSAGES);
+    // the window leaves hits out: the store is asked for its most, the limit counted here
+    let asked = if window.any() { MAX_MESSAGES } else { limit };
     let hits = core
-        .search(query.to_owned(), within, count(limit, MAX_HITS, MAX_MESSAGES))
+        .search(query.to_owned(), within, asked)
         .await
         .map_err(|error| engine_error(&error))?;
     let mut names = Names::default();
@@ -416,8 +594,12 @@ async fn found(core: &dyn Core, query: &str, limit: Option<u32>) -> Result<Respo
             .message(hit.conversation_id.clone(), hit.message_id.clone())
             .await
             .map_err(|error| engine_error(&error))?;
+        if messages.rows.len() == limit {
+            break;
+        }
         // a hit is a stored message: one gone since is left out
         if let Some(message) = message
+            && window.holds(message.arrival_time)
             && let Some(text) = text_of(&message)
             && !messages.push(names.row(core, &message, text, None).await)
         {
@@ -449,6 +631,7 @@ async fn activity(
     filter: Option<&str>,
     search: Option<&str>,
     limit: Option<u32>,
+    window: Window,
 ) -> Result<Response, CtlError> {
     let filter = match filter.map(str::trim) {
         None | Some("") => ActivityFilter::All,
@@ -465,7 +648,11 @@ async fn activity(
     let feed = core.activity().await.map_err(|error| engine_error(&error))?;
     let mut rows = HashMap::new();
     let mut items = Vec::new();
-    for item in feed.items.iter().filter(|item| feed.keeps(filter, item)) {
+    for item in feed
+        .items
+        .iter()
+        .filter(|item| feed.keeps(filter, item) && window.holds(item.at_ms))
+    {
         if items.len() >= limit {
             break;
         }

@@ -17,9 +17,9 @@ mod people;
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
-    CtlError, CtlEvent, EmailPerson, EmailRow, EventAnswer, EventLine, HistoryEnd, MemberRow, MessageRow, OutboxRow,
-    OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile, SyncReport, TeamRow, UiState, Unread, View,
-    WindowState,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAnswer, EventLine, HistoryEnd, MemberRow, MessageRow,
+    OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile, SyncReport, TeamRow, UiState,
+    Unread, View, WindowState,
 };
 
 /// Print `response` for a person.
@@ -43,9 +43,14 @@ fn unescaped(response: &Response) -> String {
         Response::Status(status) => app_status(status),
         Response::Accounts { accounts } => account_table(accounts),
         Response::Chats { chats } => chat_table(chats),
-        Response::Messages { messages, synced, end } => {
+        Response::Messages {
+            messages,
+            synced,
+            end,
+            cut,
+        } => {
             let mut text = message_table(messages, false);
-            text.push_str(&read_notes(*synced, *end));
+            text.push_str(&read_notes(*synced, *end, *cut));
             text
         }
         Response::Teams { teams } => team_table(teams),
@@ -404,7 +409,7 @@ fn person_label(person: &EmailPerson) -> String {
 }
 
 /// The lines under a `messages` or `thread` table: a channel sync that did not work, and why nothing older came.
-fn read_notes(synced: Option<bool>, end: Option<HistoryEnd>) -> String {
+fn read_notes(synced: Option<bool>, end: Option<HistoryEnd>, cut: Option<Cut>) -> String {
     let mut notes = String::new();
     if synced == Some(false) {
         notes.push_str("(the channel was not synced: these are the messages the store held)\n");
@@ -414,6 +419,12 @@ fn read_notes(synced: Option<bool>, end: Option<HistoryEnd>) -> String {
         Some(HistoryEnd::Store) => {
             notes.push_str("(the store holds no older message: the service can hold more)\n");
         }
+        Some(HistoryEnd::Since) => notes.push_str("(older messages arrived before --since)\n"),
+        None => {}
+    }
+    match cut {
+        Some(Cut::Limit) => notes.push_str("(the limit cut the answer: --before <last id> gives older messages)\n"),
+        Some(Cut::Line) => notes.push_str("(the line was full: --before <last id> gives older messages)\n"),
         None => {}
     }
     notes

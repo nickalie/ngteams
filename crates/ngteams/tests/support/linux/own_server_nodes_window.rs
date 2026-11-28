@@ -474,6 +474,8 @@ fn newest_id(instance: &mut Instance, chat: &str) -> SandboxResult<String> {
             chat: chat.to_owned(),
             limit: Some(1),
             before: None,
+            since: None,
+            until: None,
         })? && let Some(newest) = messages.first()
             && !newest.id.starts_with("pending")
         {
@@ -700,6 +702,8 @@ fn own_messages(from: &mut Instance, chat: &str) -> SandboxResult<Vec<String>> {
         chat: chat.to_owned(),
         limit: Some(10),
         before: None,
+        since: None,
+        until: None,
     })? {
         Response::Messages { messages, .. } => Ok(messages
             .into_iter()

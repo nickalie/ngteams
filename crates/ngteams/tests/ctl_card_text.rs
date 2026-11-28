@@ -115,6 +115,17 @@ fn rows(response: Response) -> Vec<MessageRow> {
     }
 }
 
+/// The newest messages of `chat`, as `messages <chat>` asks for them.
+fn newest(chat: &str) -> Request {
+    Request::Messages {
+        chat: chat.to_owned(),
+        limit: None,
+        before: None,
+        since: None,
+        until: None,
+    }
+}
+
 #[test]
 fn messages_and_search_give_the_text_on_a_card() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -162,11 +173,7 @@ fn messages_and_search_give_the_text_on_a_card() {
     cx.run_until_parked();
     let read = |request| rows(ask(&cx, &socket, None, request).unwrap());
 
-    let channel = read(Request::Messages {
-        chat: CHANNEL.to_owned(),
-        limit: None,
-        before: None,
-    });
+    let channel = read(newest(CHANNEL));
     let posted = channel.iter().find(|row| row.id == alert_id).expect("the alert");
     assert_eq!(
         posted.text,
@@ -175,11 +182,7 @@ fn messages_and_search_give_the_text_on_a_card() {
     );
     assert!(posted.card);
 
-    let chat = read(Request::Messages {
-        chat: AB_CHAT.to_owned(),
-        limit: None,
-        before: None,
-    });
+    let chat = read(newest(AB_CHAT));
     let probe = chat.iter().find(|row| row.id == probe_id).expect("the connector card");
     assert_eq!((probe.text.as_str(), probe.card), ("Probe down\nendpoint: api", true));
     assert!(
@@ -190,6 +193,8 @@ fn messages_and_search_give_the_text_on_a_card() {
     let found = read(Request::Search {
         query: "endpoint".to_owned(),
         limit: None,
+        since: None,
+        until: None,
     });
     assert_eq!(
         found.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),

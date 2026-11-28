@@ -426,6 +426,8 @@ fn messages_list_a_message_s_file_and_its_picture() {
         chat: CHAT.to_owned(),
         limit: None,
         before: None,
+        since: None,
+        until: None,
     }) else {
         panic!("the messages");
     };

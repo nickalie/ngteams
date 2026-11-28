@@ -600,6 +600,8 @@ fn meeting_ends(rig: &mut Rig<'_>, people: &mut People<'_>, chat: &str) -> Sandb
             chat: chat.to_owned(),
             limit: Some(20),
             before: None,
+            since: None,
+            until: None,
         },
     )?;
     if let Response::Messages { messages, .. } = held {
