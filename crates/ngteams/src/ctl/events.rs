@@ -40,16 +40,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gpui::{App, AsyncApp, Entity, WeakEntity};
 use teams_core::{Availability, CLOCK_SKEW_MS, Event, MessageChange, Source};
 use teams_ctl::protocol::{
-    Connection, CtlError, CtlEvent, ErrorCode, EventFilter, EventLine, MessageSource, OutboxRow, OutboxState,
-    PersonRow, ReactionRow,
+    Connection, CtlError, CtlEvent, ErrorCode, EventFilter, EventLine, MessageSource, OutboxRow, OutboxState, PersonRow,
 };
-use teams_store::{Applied, Message, OutboxEntry, Reaction};
+use teams_store::{Applied, Message, OutboxEntry};
 use teams_ui::rich_text::Mentions;
 use teams_ui::{ActiveCall, Bridge, Core, Tap};
 
 use super::address;
 use super::dispatch::alive;
-use super::reads::text_of;
+use super::reads::{reaction_rows, text_of};
 use crate::app::Running;
 
 /// The most events a subscriber may have not yet written before it is dropped as lagging.
@@ -361,25 +360,6 @@ fn deliver(sender: &async_channel::Sender<EventLine>, line: EventLine) -> bool {
         return false;
     }
     sender.try_send(line).is_ok()
-}
-
-/// A message's reactions as the wire gives them: each reaction with how many gave it, in the order first given.
-fn reaction_rows(reactions: &[Reaction], me: &str) -> Vec<ReactionRow> {
-    let mut rows: Vec<ReactionRow> = Vec::new();
-    for reaction in reactions {
-        let mine = reaction.user == me;
-        if let Some(row) = rows.iter_mut().find(|row| row.reaction == reaction.key) {
-            row.count += 1;
-            row.mine |= mine;
-        } else {
-            rows.push(ReactionRow {
-                reaction: reaction.key.clone(),
-                count: 1,
-                mine,
-            });
-        }
-    }
-    rows
 }
 
 /// The account an event came on, as its tap holds it.

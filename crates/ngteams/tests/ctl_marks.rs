@@ -154,6 +154,8 @@ fn check_chat(rows: &[MessageRow], posted: &Posted) {
     let blocked = row(rows, &posted.blocked);
     assert_eq!(blocked.policy.as_deref(), Some(FILE_TYPE_BLOCKED));
     assert!(!blocked.system && !blocked.bot && !blocked.edited, "{blocked:?}");
+    let deleted = row(rows, &posted.deleted);
+    assert!(deleted.deleted && !deleted.edited, "{deleted:?}");
     let linked = row(rows, &posted.linked);
     assert_eq!(
         linked.links,
@@ -195,6 +197,10 @@ fn messages_mark_bots_apps_system_lines_reactions_policy_and_links() {
     let teams = ask(&cx, &socket, None, Request::Teams).unwrap();
     assert!(matches!(teams, Response::Teams { .. }), "{teams:?}");
     let channel = messages(&cx, &socket, CHANNEL);
+    assert!(
+        channel.iter().all(|row| row.id != posted.channel_event),
+        "a channel's own event is no row: {channel:#?}"
+    );
     let hook = row(&channel, &posted.hook);
     assert!(hook.bot && hook.app && !hook.system, "{hook:?}");
     assert_eq!(

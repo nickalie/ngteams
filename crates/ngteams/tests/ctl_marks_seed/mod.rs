@@ -1,7 +1,8 @@
 //! The messages that the tests of the marks on `messages` rows post on the mock chat service (`teams-mock`): an alert
 //! bot's card with reactions of several kinds (the account's own among them), an outgoing webhook's reply in the
 //! team's channel, the system lines of a 1:1 chat (a call that started, ended and was missed) and of a group chat
-//! (people added, left and removed, a new chat name), a message that a tenant policy blocked and one with a link's
+//! (people added, left and removed, a new chat name), a channel's own event that no row shows, a message that a tenant
+//! policy blocked (with the verdict's edit time), an edited message that was then deleted and one with a link's
 //! preview. Every id, name, link and text is made up.
 
 use serde_json::{Value, json};
@@ -23,11 +24,13 @@ pub struct Posted {
     pub ended: String,
     pub missed: String,
     pub blocked: String,
+    pub deleted: String,
     pub linked: String,
     pub added: String,
     pub left: String,
     pub removed: String,
     pub named: String,
+    pub channel_event: String,
 }
 
 impl Posted {
@@ -142,6 +145,13 @@ pub fn post(mock: &ChatServiceMock) -> Posted {
         blocked: mock
             .add_message_with(AB_CHAT, b, "RichText/Html", "<p>the blocked words</p>", |message| {
                 message["properties"]["policyViolation"] = json!({"state": 1, "violationType": "wft"});
+                message["properties"]["edittime"] = json!(1_700_000_000_300_u64);
+            })
+            .unwrap(),
+        deleted: mock
+            .add_message_with(AB_CHAT, b, "RichText/Html", "", |message| {
+                message["properties"]["edittime"] = json!(1_700_000_000_400_u64);
+                message["properties"]["deletetime"] = json!(1_700_000_000_500_u64);
             })
             .unwrap(),
         linked: mock
@@ -172,6 +182,12 @@ pub fn post(mock: &ChatServiceMock) -> Posted {
             thread,
             "ThreadActivity/TopicUpdate",
             &format!("<topicupdate><initiator>{LAB_B}</initiator><value>Synthetic plans</value></topicupdate>"),
+        ),
+        channel_event: add(
+            CHANNEL,
+            (CHANNEL, ""),
+            "ThreadActivity/AddMember",
+            &members("addmember", LAB_A, &[LAB_B]),
         ),
     }
 }

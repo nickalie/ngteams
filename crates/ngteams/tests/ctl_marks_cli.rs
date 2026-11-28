@@ -280,6 +280,12 @@ fn a_person_reads_the_marks_of_a_chat_as_json() {
     }
     let blocked = row(&answer, &posted.blocked);
     assert_eq!(blocked["policy"], FILE_TYPE_BLOCKED, "{blocked}");
+    let deleted = row(&answer, &posted.deleted);
+    assert_eq!(
+        (&deleted["deleted"], &deleted["edited"]),
+        (&json!(true), &json!(false)),
+        "{deleted}"
+    );
     let linked = row(&answer, &posted.linked);
     assert_eq!(linked["links"][0]["url"], LINK, "{linked}");
     assert_eq!(linked["links"][0]["title"], LINK_TITLE, "{linked}");
@@ -296,9 +302,19 @@ fn a_person_reads_the_marks_of_a_chat_as_json() {
         assert_eq!((&line["text"], &line["system"]), (&json!(text), &json!(true)), "{line}");
     }
 
+    check_channel_json(&lab, &posted);
+}
+
+/// The channel's rows as JSON: the hook's app, and no row for the channel's own event.
+fn check_channel_json(lab: &Lab, posted: &Posted) {
     // the hook is found once the team is known: the Teams list's read, as in the app
     lab.ctl(&["teams"]).table();
     let channel = lab.ctl(&["--json", "messages", CHANNEL]).json();
+    let ids = channel["messages"].as_array().unwrap().iter().map(|row| &row["id"]);
+    assert!(
+        ids.into_iter().all(|id| id != posted.channel_event.as_str()),
+        "{channel}"
+    );
     let hook = row(&channel, &posted.hook);
     assert_eq!(
         (&hook["bot"], &hook["app"], &hook["sender_name"]),

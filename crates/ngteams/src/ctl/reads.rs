@@ -37,14 +37,16 @@
 //!
 //! A sender's name is the engine's ([`Core::person`]), else the one the message carried; a bot's is its app's, when
 //! the engine finds one ([`bot_face::store_app`]). A bot's row is marked `bot`, and `app` where the chat view marks its
-//! name with "App" ([`NameMark::of`]).
+//! name with "App" ([`NameMark::of`]). In a channel, its team's outgoing webhooks are read before its first bot is looked up, as the
+//! chat view reads them. Each of those reads waits up to [`BOT_READ`]; after one that takes longer, the rows of the
+//! bots not yet found stay plain.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
-use gpui::{AsyncApp, Entity};
+use gpui::{AsyncApp, BackgroundExecutor, Entity};
 use teams_core::activity::{ActivityFilter, ActivityItem, ActivityKind};
 use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
@@ -54,7 +56,7 @@ use teams_ctl::protocol::{
 };
 use teams_proto::StoreApp;
 use teams_proto::chat::card::{CARD_TYPE, message_cards_text};
-use teams_proto::chat::parse_html;
+use teams_proto::chat::{ChatEvent, chat_event, parse_html};
 use teams_proto::chat::{EmailDetails, EmailUser};
 use teams_store::{ChannelKind, Message, PageCursor, Reaction, Team};
 use teams_ui::activity_view;
@@ -63,6 +65,7 @@ use teams_ui::card_view::SENT_A_CARD;
 use teams_ui::chat_list;
 use teams_ui::chat_view::{self, NameMark, channel::THREAD_EVENT};
 use teams_ui::link_preview;
+use teams_ui::meeting_recap::{self, RecapCard};
 use teams_ui::policy_notice;
 use teams_ui::rich_text::Mentions;
 use teams_ui::search::{self, MAX_HITS};
@@ -79,6 +82,9 @@ pub const MAX_MESSAGES: usize = 1000;
 pub const OLDER_PAGES: usize = 20;
 /// How long `unread` waits for the badge's first count: well past its delay, inside a client's read timeout.
 pub const FIRST_COUNT: Duration = Duration::from_secs(5);
+/// How long a read waits for a bot's app or a channel's outgoing webhooks; after one slow read, the next bots' rows
+/// stay plain.
+pub const BOT_READ: Duration = Duration::from_secs(5);
 
 /// `request`, a read, answered for `account`.
 ///
@@ -110,8 +116,8 @@ pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -
             limit,
             since,
             until,
-        } => found(core, query, *limit, Window::new(*since, *until)).await,
-        Request::Members { chat } => members(core, chat).await,
+        } => found(core, query, *limit, Window::new(*since, *until), cx).await,
+        Request::Members { chat } => members(core, chat, cx).await,
         Request::Unread => unread(account, cx).await,
         Request::Activity {
             filter,
@@ -201,8 +207,10 @@ async fn messages(
     let posts = Posts::of(core, &target).await?;
     let mut older = Older::new(core, &target.id, cx);
     let since = window.since;
+    let mut names = Names::new(cx, Some(&target.id));
     let read = read_back(
         core,
+        &mut names,
         &target.id,
         Span { cursor, limit },
         posts.as_ref(),
@@ -338,8 +346,10 @@ async fn thread(
     }
     let limit = count(limit, MESSAGES, MAX_MESSAGES);
     // replies come after their post: read back from the newest, the post is the last row
+    let mut names = Names::new(cx, Some(&target.id));
     let newest = read_back(
         core,
+        &mut names,
         &target.id,
         Span { cursor, limit },
         Some(&posts),
@@ -426,6 +436,7 @@ struct Span {
 /// more from the service.
 async fn read_back(
     core: &dyn Core,
+    names: &mut Names,
     conversation: &str,
     span: Span,
     posts: Option<&Posts>,
@@ -435,8 +446,7 @@ async fn read_back(
     let Span { cursor: start, limit } = span;
     // a loaded page brings its replies' posts: the rows after it name them
     let mut loaded_posts: Option<Posts> = None;
-    let mut names = Names::default();
-    names.read_webhooks(core, conversation).await;
+    let mut recaps = Vec::new();
     let mut walk = Walk::from(start.clone());
     loop {
         // a page of one tells `--limit 0` whether an older row remains
@@ -444,6 +454,8 @@ async fn read_back(
             .messages(conversation.to_owned(), walk.cursor.clone(), limit.max(1))
             .await
             .map_err(|error| engine_error(&error))?;
+        recaps.extend(page.messages.iter().filter(|message| is_recap(message)).cloned());
+        let cards = meeting_recap::call_cards(&recaps);
         for message in &page.messages {
             walk.passed(message);
             let last = match keep(message) {
@@ -452,7 +464,7 @@ async fn read_back(
                 Keep::Row => false,
                 Keep::Last => true,
             };
-            if let Some(text) = names.text(core, message).await {
+            if let Some(text) = names.text(core, message, &cards).await {
                 if walk.rows.rows.len() == limit {
                     return Ok(walk.rows.done(Stop::Limit));
                 }
@@ -480,6 +492,7 @@ async fn read_back(
         }
         if !walk.unchanged(core, conversation, start.as_ref()).await? {
             walk = Walk::from(start.clone());
+            recaps.clear();
         }
     }
 }
@@ -587,8 +600,9 @@ async fn cursor_at(core: &dyn Core, chat: &str, id: &str) -> Result<PageCursor, 
     }
 }
 
-/// A message's text as `messages` gives it, and whether it carries cards; `None` for one it leaves out (see the
-/// module docs).
+/// A message's text as `search` and `events` give it, and whether it carries cards: a system message's as the chat
+/// list previews it ([`system_message::preview`]), not the chat view's line that `messages` gives; `None` for one it
+/// leaves out.
 #[must_use]
 pub fn text_of(message: &Message) -> Option<ReadText> {
     if message.delete_time.is_some() {
@@ -640,6 +654,14 @@ fn plain_text(message: &Message) -> ReadText {
     }
 }
 
+/// Whether `message` is a recording's or a transcript's, which [`meeting_recap::call_cards`] makes the recap cards of.
+fn is_recap(message: &Message) -> bool {
+    matches!(
+        chat_event(&message.message_type, &message.content),
+        Some(ChatEvent::Recording(_) | ChatEvent::Transcript(_))
+    )
+}
+
 /// Whether `conversation` is a channel (or a post's thread in one), whose own events the chat view leaves out.
 fn in_channel(conversation: &str) -> bool {
     teams_proto::is_team_thread_id(conversation.split(';').next().unwrap_or(conversation))
@@ -647,7 +669,7 @@ fn in_channel(conversation: &str) -> bool {
 
 /// A message's reactions as the wire gives them, as the chat view counts them ([`chat_view::count_reactions`]).
 #[must_use]
-pub fn reaction_rows(reactions: &[Reaction], me: &str) -> Vec<ReactionRow> {
+pub(super) fn reaction_rows(reactions: &[Reaction], me: &str) -> Vec<ReactionRow> {
     chat_view::count_reactions(reactions, me)
         .into_iter()
         .map(|reaction| ReactionRow {
@@ -670,7 +692,13 @@ fn link_rows(message: &Message) -> Vec<LinkRow> {
         .collect()
 }
 
-async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window) -> Result<Response, CtlError> {
+async fn found(
+    core: &dyn Core,
+    query: &str,
+    limit: Option<u32>,
+    window: Window,
+    cx: &AsyncApp,
+) -> Result<Response, CtlError> {
     if !search::searchable(query) {
         return Err(CtlError::new(ErrorCode::BadRequest, "the query is too short to search"));
     }
@@ -688,7 +716,7 @@ async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window)
     }
     .await
     .map_err(|error| engine_error(&error))?;
-    let mut names = Names::default();
+    let mut names = Names::new(cx, None);
     let mut messages = Fitting::new(Response::Search { messages: Vec::new() });
     for hit in hits {
         // the hits come the newest first: the rest arrived before `since` too
@@ -715,10 +743,10 @@ async fn found(core: &dyn Core, query: &str, limit: Option<u32>, window: Window)
     })
 }
 
-async fn members(core: &dyn Core, chat: &str) -> Result<Response, CtlError> {
+async fn members(core: &dyn Core, chat: &str, cx: &AsyncApp) -> Result<Response, CtlError> {
     let chat = address::chat(core, chat).await?;
     let stored = core.members(chat.id).await.map_err(|error| engine_error(&error))?;
-    let mut names = Names::default();
+    let mut names = Names::new(cx, None);
     let mut members = Vec::with_capacity(stored.len());
     for member in stored {
         members.push(MemberRow {
@@ -881,13 +909,29 @@ fn not_counted() -> CtlError {
 }
 
 /// People's names and bots' apps as the engine has them, each asked once.
-#[derive(Default)]
 struct Names {
     people: HashMap<String, Option<String>>,
     apps: HashMap<String, Option<StoreApp>>,
+    /// The channel whose outgoing webhooks are read before its first bot is looked up, as the chat view does; `None`
+    /// once read, and for a chat.
+    webhooks: Option<String>,
+    executor: BackgroundExecutor,
+    /// A bot's read took longer than [`BOT_READ`]: no more are tried.
+    slow: bool,
 }
 
 impl Names {
+    /// Names for the rows of `conversation`, when they are its messages.
+    fn new(cx: &AsyncApp, conversation: Option<&str>) -> Self {
+        Self {
+            people: HashMap::new(),
+            apps: HashMap::new(),
+            webhooks: conversation.map(str::to_owned),
+            executor: cx.background_executor().clone(),
+            slow: false,
+        }
+    }
+
     /// `mri`'s name: the engine's, else `carried` (the one a message of theirs carried).
     async fn name(&mut self, core: &dyn Core, mri: &str, carried: Option<&str>) -> Option<String> {
         self.ask(core, mri).await;
@@ -913,23 +957,46 @@ impl Names {
             return None;
         }
         if !self.apps.contains_key(mri) {
-            let app = bot_face::store_app(core, mri).await;
+            // the bot index knows a webhook's replies' senders only once its team's webhooks are read
+            if let Some(channel) = self
+                .webhooks
+                .take()
+                .filter(|channel| bot_face::reads_webhooks(core, channel))
+            {
+                self.bounded(async {
+                    bot_face::read_webhooks(core, &channel).await;
+                    Ok(())
+                })
+                .await;
+            }
+            let app = self
+                .bounded(async { Ok(bot_face::store_app(core, mri).await) })
+                .await
+                .flatten();
             self.apps.insert(mri.to_owned(), app);
         }
         self.apps.get(mri).and_then(Option::as_ref)
     }
 
-    /// Reads the outgoing webhooks of the channel `conversation`'s team, as the chat view does before it looks up a
-    /// bot: the bot index then knows their replies' senders.
-    async fn read_webhooks(&self, core: &dyn Core, conversation: &str) {
-        if bot_face::reads_webhooks(core, conversation) {
-            bot_face::read_webhooks(core, conversation).await;
+    /// `read`'s answer within [`BOT_READ`]; `None` for one that takes longer, and for each read after it.
+    async fn bounded<T>(&mut self, read: impl Future<Output = Result<T, CtlError>>) -> Option<T> {
+        if self.slow {
+            return None;
         }
+        let answer = super::writes::within(BOT_READ, "", read, &self.executor).await;
+        self.slow = answer.is_err();
+        answer.ok()
     }
 
     /// A message's text as `messages` gives it (see the module docs): a text or card message's as [`text_of`] reads
-    /// it, a system message's line as the chat view draws it; `None` for one it leaves out.
-    async fn text(&mut self, core: &dyn Core, message: &Message) -> Option<ReadText> {
+    /// it, a system message's line as the chat view draws it; `None` for one it leaves out. A transcript is a row only
+    /// where the view draws its recap card (`cards`).
+    async fn text(
+        &mut self,
+        core: &dyn Core,
+        message: &Message,
+        cards: &HashMap<String, RecapCard>,
+    ) -> Option<ReadText> {
         let preview = system_message::preview(&message.message_type, &message.content, &message.conversation_id);
         if message.delete_time.is_some() || preview == Preview::Text {
             return text_of(message);
@@ -958,6 +1025,7 @@ impl Names {
                 system: true,
             }),
             Some(Shown::Nothing) => None,
+            Some(Shown::Transcript) if !cards.contains_key(&message.id) => None,
             Some(Shown::Transcript) | None => text_of(message),
         }
     }
@@ -979,6 +1047,7 @@ impl Names {
         let reactions = if message.delete_time.is_some() {
             Vec::new()
         } else {
+            // as in the chat view: a failed read shows no reactions
             let reactions = core
                 .reactions(message.conversation_id.clone(), message.id.clone())
                 .await
@@ -999,7 +1068,7 @@ impl Names {
             text: text.text,
             card: text.card,
             // the verdict's own update sets an edit time Teams doesn't show
-            edited: message.edit_time.is_some() && policy.is_none(),
+            edited: message.edit_time.is_some() && message.delete_time.is_none() && policy.is_none(),
             deleted: message.delete_time.is_some(),
             from_me: own,
             mentions_me: Mentions::of_message(message, me).names_me(),
@@ -1320,7 +1389,8 @@ mod tests {
             cursor: None,
             limit: MAX_MESSAGES,
         };
-        let read = read_back(&core, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+        let mut names = Names::new(&cx, None);
+        let read = read_back(&core, &mut names, CHAT, span, None, Some(&mut older), |_| Keep::Row)
             .await
             .unwrap();
         let ids: Vec<i64> = read.rows.iter().map(|row| row.at).collect();
@@ -1342,7 +1412,8 @@ mod tests {
             async move {
                 let mut older = Older::new(core, CHAT, cx);
                 let span = Span { cursor: None, limit };
-                read_back(core, CHAT, span, None, Some(&mut older), |message| {
+                let mut names = Names::new(cx, None);
+                read_back(core, &mut names, CHAT, span, None, Some(&mut older), |message| {
                     if message.arrival_time < since {
                         Keep::Stop
                     } else {
@@ -1368,7 +1439,8 @@ mod tests {
         let cx = cx.to_async();
         let mut older = Older::new(&core, CHAT, &cx);
         let span = Span { cursor: None, limit: 0 };
-        let read = read_back(&core, CHAT, span, None, Some(&mut older), |_| Keep::Row)
+        let mut names = Names::new(&cx, None);
+        let read = read_back(&core, &mut names, CHAT, span, None, Some(&mut older), |_| Keep::Row)
             .await
             .unwrap();
         assert!(read.rows.is_empty());
