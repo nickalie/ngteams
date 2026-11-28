@@ -26,6 +26,9 @@
 //! order command's tab. A card's and a dialog's fields and buttons are found on the Teams Light screen by their
 //! colours. Every person, app, id and text is made up; the bots' secrets go only to their containers.
 //!
+//! The test runs only when `NGTEAMS_SERVER_BOT_IMAGES` names the maintained SDK's sample and `botbuilder-python`, as
+//! ngteams-server's container tests run only the samples it names; else it says so and passes.
+//!
 //! Screenshots under `target/ui-shots/qa-bots-acceptance-*.png`, in Teams Light and Dark. Without weston 15, niri,
 //! `dbus-daemon`, the server binary (`NGTEAMS_QA_SERVER_BIN`, else beside the test's target directory), the container
 //! engine and the sample images, or Postgres and Redis for the two nodes (`NGTEAMS_SERVER_PG_URL`,
@@ -133,6 +136,14 @@ fn parent() -> SandboxResult {
     let Some(binary) = own_server_binary::binary()? else {
         return skip("no ngteams-server binary (cargo build -p ngteams-server, or NGTEAMS_QA_SERVER_BIN)");
     };
+    let unnamed = bots::unnamed();
+    if !unnamed.is_empty() {
+        say(&format!(
+            "skipped: NGTEAMS_SERVER_BOT_IMAGES does not name {}",
+            unnamed.join(", ")
+        ));
+        return Ok(());
+    }
     let samples = match bots::ready() {
         Ok(samples) => samples,
         Err(why) => return skip(&why),

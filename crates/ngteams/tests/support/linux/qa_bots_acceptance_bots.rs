@@ -16,6 +16,9 @@ use serde_json::Value;
 use ui_sandbox::SandboxResult;
 
 const ENGINE_ENV: &str = "NGTEAMS_SERVER_BOT_ENGINE";
+/// The samples whose images are built, by name, as for ngteams-server's container tests (CI's Coverage job names
+/// `teams,agents`).
+const IMAGES_ENV: &str = "NGTEAMS_SERVER_BOT_IMAGES";
 /// The maintained SDK's sample to run: `teams` (the Teams SDK v2, TypeScript; the default) or `agents`.
 const MAINTAINED_ENV: &str = "QA_BOTS_MAINTAINED";
 /// The scope a bot asks its token for: the server's `bots.scope` by default.
@@ -41,9 +44,23 @@ fn samples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/server/bots")
 }
 
+fn maintained() -> String {
+    std::env::var(MAINTAINED_ENV).unwrap_or_else(|_| "teams".to_owned())
+}
+
+/// The samples that the test needs and that `NGTEAMS_SERVER_BOT_IMAGES` does not name; without them the test does
+/// not run, as ngteams-server's container tests do not.
+pub fn unnamed() -> Vec<String> {
+    let named = std::env::var(IMAGES_ENV).unwrap_or_default();
+    [maintained(), "botbuilder-python".to_owned()]
+        .into_iter()
+        .filter(|wanted| !named.split(',').any(|name| name.trim() == wanted))
+        .collect()
+}
+
 /// The maintained SDK's sample and the botbuilder one, whose images are built; `Err` says what is missing.
 pub fn ready() -> Result<Vec<Sample>, String> {
-    let maintained = std::env::var(MAINTAINED_ENV).unwrap_or_else(|_| "teams".to_owned());
+    let maintained = maintained();
     let all = [
         (
             "teams",
