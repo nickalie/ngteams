@@ -10,7 +10,7 @@
 //!   [`ErrorCode::UnknownChat`], which says when the name is a channel's.
 //! - **A channel** ([`channel_id`]): by its id, by `<team> > <channel>` (as `teams` titles it) or `<team>/<channel>`, or
 //!   by its name alone when only one channel has it, in any case. [`conversation`] takes a chat or a channel, for the
-//!   reads that serve both.
+//!   reads and the `send` that serve both.
 
 use std::sync::Arc;
 
@@ -208,7 +208,7 @@ fn no_chat(wanted: &str) -> CtlError {
     )
 }
 
-/// A conversation that a read names: a chat or a team's channel.
+/// A conversation that a read or a `send` names: a chat or a team's channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub id: String,

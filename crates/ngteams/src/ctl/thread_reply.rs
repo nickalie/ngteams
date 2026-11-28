@@ -10,10 +10,10 @@
 use teams_ctl::protocol::{CtlError, ErrorCode};
 use teams_ui::Core;
 
-use super::address::{self, engine_error};
+use teams_proto::CHAIN_JOIN;
 
-/// What joins a channel to a post in a thread's address (`teams_proto::reply_chain_id`).
-const CHAIN_JOIN: &str = ";messageid=";
+use super::address::{self, Target, engine_error};
+use super::reads::Posts;
 
 /// The conversation a `send` to `chat`, a reply to `reply_to` when given, writes to (see the module docs).
 ///
@@ -66,14 +66,12 @@ async fn post_of(core: &dyn Core, channel: &str, id: &str) -> Result<String, Ctl
         .await
         .map_err(|error| engine_error(&error))?
         .ok_or_else(|| no_post(id))?;
-    let roots = core
-        .reply_roots(channel.to_owned())
-        .await
-        .map_err(|error| engine_error(&error))?;
-    Ok(roots
-        .into_iter()
-        .find(|(reply, _)| *reply == message.id)
-        .map_or(message.id, |(_, post)| post))
+    let channel = Target {
+        id: channel.to_owned(),
+        channel: true,
+    };
+    let posts = Posts::of(core, &channel).await?.unwrap_or_default();
+    Ok(posts.post_of(&message.id).to_owned())
 }
 
 fn no_post(id: &str) -> CtlError {

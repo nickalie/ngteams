@@ -639,7 +639,7 @@ impl Names {
 
 /// What a channel's rows carry besides a chat's: the post of each stored reply, and how many replies each post has.
 #[derive(Default)]
-struct Posts {
+pub(super) struct Posts {
     /// Each stored reply's post, by the reply's id.
     roots: HashMap<String, String>,
     replies: HashMap<String, u32>,
@@ -647,7 +647,7 @@ struct Posts {
 
 impl Posts {
     /// The posts of `target`'s messages when it is a channel; `None` for a chat.
-    async fn of(core: &dyn Core, target: &Target) -> Result<Option<Self>, CtlError> {
+    pub(super) async fn of(core: &dyn Core, target: &Target) -> Result<Option<Self>, CtlError> {
         if !target.channel {
             return Ok(None);
         }
@@ -666,7 +666,7 @@ impl Posts {
     }
 
     /// The post that message `id` belongs to: its own id for a post.
-    fn post_of<'a>(&'a self, id: &'a str) -> &'a str {
+    pub(super) fn post_of<'a>(&'a self, id: &'a str) -> &'a str {
         self.roots.get(id).map_or(id, String::as_str)
     }
 

@@ -145,7 +145,7 @@ pub fn is_team_thread_id(id: &str) -> bool {
 }
 
 /// What joins a channel's id to a post's in a reply chain's id (`docs/protocol/chat-service.md`, "Ids").
-const CHAIN_JOIN: &str = ";messageid=";
+pub const CHAIN_JOIN: &str = ";messageid=";
 
 /// The reply chain of post `post` (its message id, digits) in channel `channel` (a team's thread):
 /// `<channel>;messageid=<post>`, the conversation a reply in the post's thread is posted to, as the web client joins
