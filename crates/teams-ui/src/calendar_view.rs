@@ -85,6 +85,7 @@ pub use meet_now::{MEET_NOW_FAILED, mail_link};
 pub use people::{ALREADY_ADDED, CALENDAR_COLORS, Person};
 pub use reveal::Reveal;
 pub use rsvp::RSVP_NOT_SENT;
+pub use rsvp::answerable;
 
 /// One hour's height in the time grid, px.
 const HOUR_HEIGHT: f32 = 96.0;

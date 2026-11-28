@@ -11,9 +11,9 @@
 //!   address is taken as the form takes a typed one ([`typed_attendee`]); one twice is invited once, as the form
 //!   does. Answered with the new event's row.
 //! - `calendar cancel`: the event read whole, then cancelled with the note as its card's Cancel meeting does, the
-//!   whole series by its master with `series`; an own event that invites nobody else deleted, as its card's Delete
-//!   does. Another organizer's event, a channel's meeting and an event cancelled already are refused, as the card
-//!   offers only Decline or Remove from calendar there.
+//!   whole series by its master with `series`; an own event with no attendees deleted, as its card's Delete does.
+//!   Another organizer's event, a channel's meeting and an event cancelled already are refused, as the card offers
+//!   only Decline or Remove from calendar there. `respond … decline` is named only where the card offers it.
 //!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
@@ -26,8 +26,8 @@ use teams_ctl::protocol::{
     UNANSWERED_EVENT_WRITE, event_times,
 };
 use teams_ui::Core;
-use teams_ui::calendar::{event_title, invited};
-use teams_ui::calendar_view::own_channel_meeting;
+use teams_ui::calendar::event_title;
+use teams_ui::calendar_view::{answerable, own_channel_meeting};
 use teams_ui::event_form::repeat::{Preset, Repeat};
 use teams_ui::event_form::{Fields, Slot, text_html, typed_attendee};
 
@@ -111,15 +111,8 @@ pub struct Rsvp<'a> {
 /// [`ErrorCode::NotOffered`] where the card offers no answer, or `series` for an event of no series.
 pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(EventWrite, EventAction), CtlError> {
     let title = event_title(event);
-    let refused = |why: String| Err(CtlError::new(ErrorCode::NotOffered, why));
-    if event.is_organizer || event.response == EventResponse::Organizer || own_channel_meeting(event, me) {
-        return refused(format!("you organize {title}: only its attendees answer it"));
-    }
-    if event.cancelled {
-        return refused(format!("{title} is cancelled: it takes no answer"));
-    }
-    if event.response == EventResponse::NoResponse {
-        return refused(format!("{title} asks for no answer"));
+    if !answerable(event, me) {
+        return Err(CtlError::new(ErrorCode::NotOffered, unanswerable(event, me, &title)));
     }
     let id = scope(event, asked.series)?;
     let (answer, action) = match asked.answer {
@@ -161,9 +154,12 @@ pub fn cancel(
             .as_deref()
             .or(event.organizer_address.as_deref())
             .unwrap_or("someone else");
+        let why = format!("{organizer} organizes {title}: only the organizer cancels it");
+        if !answerable(event, me) {
+            return refused(why);
+        }
         return refused(format!(
-            "{organizer} organizes {title}: only the organizer cancels it. `ngteamsctl calendar respond {} decline` \
-             declines it",
+            "{why}. `ngteamsctl calendar respond {} decline` declines it",
             event.id
         ));
     }
@@ -171,7 +167,7 @@ pub fn cancel(
         return refused(format!("{title} is cancelled already"));
     }
     let id = scope(event, series)?;
-    if invited(event).next().is_none() {
+    if event.attendees.is_empty() {
         return Ok((EventWrite::Delete { id }, EventAction::Deleted));
     }
     let write = EventWrite::Cancel {
@@ -180,6 +176,17 @@ pub fn cancel(
         message: note(message),
     };
     Ok((write, EventAction::Cancelled))
+}
+
+/// Why the card offers no answer to `event` of the account `me`, titled `title`.
+fn unanswerable(event: &CalendarEvent, me: &str, title: &str) -> String {
+    if event.is_organizer || event.response == EventResponse::Organizer || own_channel_meeting(event, me) {
+        format!("you organize {title}: only its attendees answer it")
+    } else if event.cancelled {
+        format!("{title} is cancelled: it takes no answer")
+    } else {
+        format!("{title} asks for no answer")
+    }
 }
 
 /// The event a write to `event` goes to: its series' master for the whole series (a master is its own).
@@ -407,10 +414,18 @@ mod tests {
         );
         let (write, _) = cancel(&own, ME, None, true).unwrap();
         assert!(matches!(&write, EventWrite::Cancel { id, message: None, .. } if id == "AAMkMadeUpSeries"));
-        let mut alone = own.clone();
-        alone
+        let mut with_organizer = own.clone();
+        with_organizer
             .attendees
             .retain(|attendee| attendee.address.as_deref() == Some("avery@example.com"));
+        let (write, action) = cancel(&with_organizer, ME, Some("Moved"), false).unwrap();
+        assert_eq!(
+            action,
+            EventAction::Cancelled,
+            "the card cancels while it lists an attendee: {write:?}"
+        );
+        let mut alone = own.clone();
+        alone.attendees.clear();
         let (write, action) = cancel(&alone, ME, Some("nobody reads it"), false).unwrap();
         assert_eq!(action, EventAction::Deleted);
         assert_eq!(
@@ -430,12 +445,56 @@ mod tests {
             "Avery Example organizes Made-up: only the organizer cancels it. `ngteamsctl calendar respond \
              AAMkMadeUpOccurrence decline` declines it"
         );
+        for (response, cancelled) in [("Accepted", true), ("None", false)] {
+            let mut unanswerable = event("Single", response);
+            unanswerable.cancelled = cancelled;
+            let error = cancel(&unanswerable, ME, None, false).unwrap_err();
+            assert_eq!(
+                (error.code, error.message.as_str()),
+                (
+                    ErrorCode::NotOffered,
+                    format!(
+                        "Avery Example organizes {}: only the organizer cancels it",
+                        event_title(&unanswerable)
+                    )
+                    .as_str()
+                )
+            );
+        }
         let mut cancelled = event("Single", "Organizer");
         cancelled.cancelled = true;
         let error = cancel(&cancelled, ME, None, false).unwrap_err();
         assert_eq!(
             (error.code, error.message.as_str()),
             (ErrorCode::NotOffered, "Canceled: Made-up is cancelled already")
+        );
+    }
+
+    #[test]
+    fn a_channel_s_meeting_the_account_scheduled_is_neither_answered_nor_cancelled() {
+        let fields = format!(
+            r#"{{"objectId": "AAMkMadeUpChannelMeeting", "subject": "Made-up", "eventType": "Single",
+            "startTime": "2026-11-02T10:00:00Z", "endTime": "2026-11-02T10:30:00Z", "isOrganizer": false,
+            "myResponseType": "NotResponded", "iCalUID": "040000008200E00074C5B7101A82E008",
+            "skypeTeamsData": "{{\"cid\": \"19:MadeUpChannel@thread.tacv2\", \"uid\": \"{ME}\"}}"}}"#
+        );
+        let meeting = CalendarEvent::stored(&fields).unwrap();
+        assert!(own_channel_meeting(&meeting, ME));
+        let error = respond(&meeting, ME, &rsvp(RsvpChoice::Accept, None, true, false)).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                ErrorCode::NotOffered,
+                "you organize Made-up: only its attendees answer it"
+            )
+        );
+        let error = cancel(&meeting, ME, None, false).unwrap_err();
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (
+                ErrorCode::NotOffered,
+                "Made-up is a channel's meeting: cancel it in the app, from its channel's calendar"
+            )
         );
     }
 

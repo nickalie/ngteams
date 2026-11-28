@@ -648,7 +648,7 @@ pub enum EngineError {
     #[error("the meeting couldn't be read")]
     MeetingUnread,
     /// An event's creation, change, cancellation or delete wasn't saved ([`crate::calendar`]): `why` says what
-    /// happened (refused, the service's answer, no answer).
+    /// happened (refused, the service's answer).
     #[error("the event's {kind} wasn't saved: {why}")]
     EventNotSaved { kind: &'static str, why: String },
     /// An event's write went out but its outcome isn't known ([`crate::calendar`]): it may have been saved, and it is
@@ -1552,7 +1552,8 @@ impl EngineRequests {
     }
 
     /// Creates, changes, cancels or deletes an event of the account's calendar through the outbox
-    /// ([`crate::calendar`]); [`EngineError::EventNotSaved`] when it wasn't saved.
+    /// ([`crate::calendar`]); [`EngineError::EventNotSaved`] when it wasn't saved, [`EngineError::EventUncertain`]
+    /// when its outcome isn't known.
     pub fn write_event(&self, write: EventWrite) -> Reply<EventWritten> {
         self.ask(|reply| Request::WriteEvent {
             write: Box::new(write),

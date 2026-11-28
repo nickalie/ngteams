@@ -16,7 +16,7 @@
 //! - **respond**: each answer to the attendee's copy of "Weekly sync", with and without a note, without telling the
 //!   organizer, for the occurrence and for its series; an answer to an own meeting refused.
 //! - **create**: an event with attendees, an optional one and a Teams meeting, then read with `calendar show`.
-//! - **cancel**: the own "Code review" with a note, its whole series, an own event that invites nobody (deleted), and
+//! - **cancel**: the own "Code review" with a note, its whole series, an own event with no attendees (deleted), and
 //!   the refusal for another organizer's event.
 //! - **refusals**: the read-only app refuses each write and sends nothing; an unknown event id is `unknown_event`.
 //!
@@ -807,7 +807,7 @@ fn a_person_cancels_an_own_meeting_its_series_and_deletes_an_event_for_nobody() 
         "objectId": BARE, "subject": "Quiet time", "startTime": "2026-11-02T10:00:00.0000000Z",
         "endTime": "2026-11-02T11:00:00.0000000Z", "eventType": "Single", "isOrganizer": true,
         "myResponseType": "Organizer", "organizerName": "Lab Account A", "organizerAddress": "a@example.com",
-        "attendees": [{"name": "Lab Account A", "address": "a@example.com", "status": {"response": "Organizer"}}],
+        "attendees": [],
     });
     lab.runtime
         .block_on(lab.mock.answer_next("GET", &format!("/events/{BARE}"), 200, &bare));

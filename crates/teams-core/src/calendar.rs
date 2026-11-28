@@ -585,7 +585,7 @@ where
 
     /// Makes a meeting of the account's own to start now, named `subject` (the calendar's Meet now, [`MeetNow`]) and
     /// answers `reply` with its chat and links: one attempt through the outbox (refused in the read-only mode), its
-    /// failure [`EngineError::EventNotSaved`].
+    /// failure [`EngineError::EventNotSaved`], or [`EngineError::EventUncertain`] when its outcome isn't known.
     pub(crate) fn meet_now(&self, subject: String, reply: Responder<MeetNowMeeting>) {
         let cloud = self.client.transport().cloud().clone();
         let outbox = Arc::clone(&self.outbox);

@@ -37,7 +37,8 @@ pub(super) struct RsvpDraft {
 }
 
 /// Whether `event` is an invitation the account answers: someone else's meeting, standing, that asks for an answer.
-pub(super) fn answerable(event: &CalendarEvent, me: &str) -> bool {
+#[must_use]
+pub fn answerable(event: &CalendarEvent, me: &str) -> bool {
     !event.is_organizer
         && !event.cancelled
         && !super::own_channel_meeting(event, me)
