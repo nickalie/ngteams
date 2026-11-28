@@ -1493,4 +1493,15 @@ mod tests {
         assert_eq!(read.stop, Stop::Limit, "a stored row remains");
         assert_eq!(core.service.lock().unwrap().len(), 1, "no page loaded");
     }
+
+    #[test]
+    fn the_bot_bound_starts_at_the_first_bounded_read() {
+        let cx = gpui::TestAppContext::single();
+        let mut names = Names::new(&cx.to_async(), None);
+        let foreground = cx.foreground_executor();
+        cx.executor().advance_clock(BOT_READ);
+        assert_eq!(foreground.block_test(names.bounded(async { Ok(1) })), Some(1));
+        cx.executor().advance_clock(BOT_READ);
+        assert_eq!(foreground.block_test(names.bounded(async { Ok(2) })), None);
+    }
 }
