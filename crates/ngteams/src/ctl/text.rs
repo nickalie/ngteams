@@ -66,7 +66,7 @@ const MAX_TEXT: usize = 4 * teams_proto::chat::MAX_CONTENT;
 /// Holds the quotes', links' and mentions' rows to [`MAX_TEXT`] together. A quote's text is cut; a row whose other
 /// fields do not fit is left out, and a link or a mention is left out whole, as a part of a URL or an MRI is wrong.
 fn clip_rows(parts: &mut TextParts) {
-    let mut room = Room(MAX_TEXT);
+    let mut room = Room::new(MAX_TEXT);
     let before = (parts.quotes.len(), parts.hyperlinks.len(), parts.mentions.len());
     let mut cut = false;
     parts.quotes.retain_mut(|quote| {
@@ -91,26 +91,35 @@ fn clip_rows(parts: &mut TextParts) {
     parts.truncated |= cut || before != after;
 }
 
-/// The bytes that the rows can still hold.
-struct Room(usize);
+/// The bytes that the rows can still hold; once a row does not fit, no later row is kept, so that the rows kept are
+/// the first part.
+struct Room {
+    left: usize,
+    full: bool,
+}
 
 impl Room {
-    /// Takes `len` bytes when they fit.
+    fn new(left: usize) -> Self {
+        Self { left, full: false }
+    }
+
+    /// Takes `len` bytes when they fit and no earlier row was cut or left out.
     fn take(&mut self, len: usize) -> bool {
-        let fits = len <= self.0;
-        if fits {
-            self.0 -= len;
+        self.full |= len > self.left;
+        if !self.full {
+            self.left -= len;
         }
-        fits
+        !self.full
     }
 
     /// Takes `text`, cut to what is left; tells whether it was cut.
     fn clip(&mut self, text: &mut String) -> bool {
-        let cut = text.len() > self.0;
+        let cut = text.len() > self.left;
         if cut {
-            clip(text, self.0);
+            clip(text, self.left);
+            self.full = true;
         }
-        self.0 -= text.len();
+        self.left -= text.len();
         cut
     }
 }
@@ -622,6 +631,23 @@ mod tests {
         assert!(parts.truncated);
         assert_eq!(parts.quotes[0].text.len(), MAX_TEXT);
         assert!(parts.hyperlinks.is_empty());
+    }
+
+    #[test]
+    fn the_rows_kept_are_the_first_part() {
+        let link = |url: &str| HyperlinkRow {
+            text: String::new(),
+            url: url.to_owned(),
+        };
+        let mut parts = TextParts {
+            hyperlinks: vec![link(&"a".repeat(MAX_TEXT - 10)), link(&"b".repeat(20)), link("c")],
+            mentions: vec![MentionRow::default()],
+            ..TextParts::default()
+        };
+        clip_rows(&mut parts);
+        assert!(parts.truncated);
+        assert_eq!(parts.hyperlinks.len(), 1);
+        assert!(parts.mentions.is_empty());
     }
 
     fn rows_len(parts: &TextParts) -> usize {
