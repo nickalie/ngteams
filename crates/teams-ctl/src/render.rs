@@ -21,7 +21,7 @@ mod people;
 mod recap;
 mod search;
 
-pub use recap::{EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, SAVING, TEAMS_UNREAD, UNAVAILABLE};
+pub use recap::{CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVING, TEAMS_UNREAD, UNAVAILABLE};
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,

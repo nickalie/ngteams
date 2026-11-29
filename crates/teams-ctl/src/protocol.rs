@@ -24,8 +24,8 @@ pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
 pub use recap::{
-    RECAP_ANSWER, Recap, RecapFileRow, RecapPartRow, TranscriptLineRow, TranscriptPartRow, TranscriptSource,
-    Transcripts,
+    RECAP_ANSWER, Recap, RecapFileRow, RecapPartRow, RecapStepRow, RecapSummaryRow, RecapTopicRow, TranscriptLineRow,
+    TranscriptPartRow, TranscriptSource, Transcripts,
 };
 pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap, search_window};
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};

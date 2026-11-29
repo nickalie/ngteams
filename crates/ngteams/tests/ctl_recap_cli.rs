@@ -4,13 +4,16 @@
 //! this process, lab account a's engine on the mock's middle tier (`teams-mock`, loopback only), its MCPS and the
 //! personal site of the transcripts answered by the test's own synthetic answers.
 //!
-//! - **a recap**: a meeting with a recording and its transcript, by its event and by its chat, as text and as `--json`.
+//! - **a recap**: a meeting with a recording and its transcript, by its event and by its chat, as text and as `--json`;
+//!   the AI summary kept on this computer for its recording; the files shared in the chat (not its links) and a
+//!   recording still being saved.
 //! - **a transcript**: the same meeting's transcript as timed lines with the speaker, all parts and `--part`.
 //! - **none**: a meeting that left nothing answers no parts and no transcript, not an error.
 //! - **errors**: an unknown event is `unknown_event`, an event with no Teams meeting `no_meeting`, an unknown chat
 //!   `unknown_chat`, a part that isn't one `bad_request`.
-//! - **a failed service**: a recap read that fails is `engine`; a transcript read that fails names its part. With
-//!   captions saved on this computer, a recap read that fails still gives them (`teams_unread`).
+//! - **a failed service**: a recap read that fails is `engine`. A transcript read that fails marks its part `unread`,
+//!   and with `--part` it is an error that names the part. With captions saved on this computer, a recap read that
+//!   fails still gives them (`teams_unread`), in the recap and in the transcript.
 //!
 //! Every id, name, address, link and text is made up.
 
@@ -45,11 +48,13 @@ use teams_core::{CallFloor, Outbox, TranscriptWrite};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
 use teams_ctl::protocol::local_today;
-use teams_ctl::render::{NO_FILES, NO_PARTS, NO_TRANSCRIPT, TEAMS_UNREAD};
+use teams_ctl::render::{NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVING, TEAMS_UNREAD};
 use teams_mock::{CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, MIDDLE_TIER_BASE, TENANT};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::{Store, TranscriptLine};
 use teams_ui::bus::BusError;
+use teams_ui::local_ai::{Backend, Model};
+use teams_ui::recap_summary::{Made, Point, SUMMARY_DIR, Step, Summary, Topic, file_of};
 use teams_ui::{SettingsFile, ViewTrace};
 use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, ResponseTemplate};
@@ -74,6 +79,8 @@ const RECORDING: &str = "https://contoso-my.sharepoint.com/:v:/g/personal/made_u
 const TRANSCRIPT: &str = "https://contoso-my.sharepoint.com/personal/made_up_user_contoso_test/_api/v2.1/drives/b!madeup/items/ITEM1/versions/current/media/transcripts/t1/content";
 const VTT_PATH: &str =
     "/personal/made_up_user_contoso_test/_api/v2.1/drives/b!madeup/items/ITEM1/media/transcripts/t1/streamContent";
+/// The sharing link of the file shared in "Design crit".
+const AGENDA: &str = "https://madeup-my.sharepoint.com/:b:/g/personal/lab_b/agenda";
 /// 2026-11-20T10:00:00Z and 45 minutes later, as .NET ticks.
 const START_TICKS: &str = "639307656000000000";
 const END_TICKS: &str = "639307683000000000";
@@ -262,7 +269,7 @@ struct Lab {
     socket: PathBuf,
     cx: TestAppContext,
     runtime: tokio::runtime::Runtime,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Lab {
@@ -311,7 +318,7 @@ impl Lab {
             socket,
             cx,
             runtime,
-            _dir: dir,
+            dir,
         };
         let synced = lab.ctl(&["sync"]);
         assert_eq!(synced.code, 0, "{synced:?}");
@@ -388,6 +395,71 @@ impl Drop for Lab {
     }
 }
 
+/// Keeps an AI summary of the part with recording `key` in the lab's settings folder, as the Recap tab keeps one.
+fn keep_summary(lab: &Lab, key: &str) -> Made {
+    let made = Made {
+        summary: Summary {
+            purpose: "A made-up purpose.".to_owned(),
+            takeaways: vec!["A made-up takeaway.".to_owned()],
+            topics: vec![Topic {
+                title: "Made-up topic".to_owned(),
+                points: vec![Point {
+                    text: "A made-up point.".to_owned(),
+                    at: Some(5),
+                }],
+            }],
+            next_steps: vec![Step {
+                owner: Some("Lab Account B".to_owned()),
+                text: "A made-up step.".to_owned(),
+                at: None,
+            }],
+            questions: Vec::new(),
+        },
+        tool: Backend::ALL[0].key().to_owned(),
+        model: Model::default(),
+        made_at: 1_795_172_000_000,
+        sections: 1,
+    };
+    let dir = lab.dir.path().join(SUMMARY_DIR);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(file_of(&dir, key), serde_json::to_vec(&made).unwrap()).unwrap();
+    made
+}
+
+/// A message of Lab B's in "Design crit" that shares a file, one that shares a link, and a recording that stopped and
+/// is not saved yet.
+fn share_and_record(lab: &Lab) {
+    let file = json!([{"@type": "http://schema.skype.com/File", "version": 2, "id": "f1",
+        "baseUrl": "https://madeup-my.sharepoint.com/personal/lab_b/", "type": "pdf", "title": "Agenda.pdf",
+        "state": "active", "objectUrl": "https://madeup-my.sharepoint.com/personal/lab_b/Documents/Agenda.pdf",
+        "itemid": "f1", "fileName": "Agenda.pdf", "fileType": "pdf",
+        "fileInfo": {"fileUrl": "https://madeup-my.sharepoint.com/personal/lab_b/Documents/Agenda.pdf",
+            "siteUrl": "https://madeup-my.sharepoint.com/personal/lab_b/", "serverRelativeUrl": "",
+            "shareUrl": AGENDA, "shareId": "s1"},
+        "permissionScope": "users"}]);
+    let from = (LAB_B, "Lab Account B");
+    let shared = lab
+        .mock
+        .add_message_with(CRIT_CHAT, from, "RichText/Html", "<p>The agenda</p>", |message| {
+            message["properties"] = json!({"files": file.to_string()});
+        });
+    assert!(shared.is_some());
+    let link = "<p>Notes are on <a href=\"https://example.com/notes\">the wiki</a></p>";
+    assert!(lab.mock.add_message(CRIT_CHAT, from, "RichText/Html", link).is_some());
+    let stopped = format!(
+        "<URIObject type=\"Video.2/CallRecording.1\"><RecordingStatus status=\"ChunkFinished\" code=\"202\" />\
+         <Title>{CRIT}</Title><RecordingContent contentTypes=\"Recording+Transcript\" duration=\"0:02:00.0\">\
+         </RecordingContent></URIObject>"
+    );
+    assert!(
+        lab.mock
+            .add_message(CRIT_CHAT, from, "RichText/Media_CallRecording", &stopped)
+            .is_some()
+    );
+    let synced = lab.ctl(&["sync"]);
+    assert_eq!(synced.code, 0, "{synced:?}");
+}
+
 #[test]
 fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
     let lab = Lab::start();
@@ -420,6 +492,23 @@ fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
     assert!(text.contains(RECORDING), "{text}");
     assert!(text.ends_with(&format!("\n{NO_FILES}\n")), "{text}");
 
+    let made = keep_summary(&lab, RECORDING);
+    let recap = lab.ctl(&["--json", "calendar", "recap", &id]).json();
+    assert_eq!(
+        recap["parts"][0]["summary"],
+        json!({"purpose": "A made-up purpose.", "takeaways": ["A made-up takeaway."],
+            "topics": [{"title": "Made-up topic", "points": ["A made-up point."]}],
+            "next_steps": [{"owner": "Lab Account B", "text": "A made-up step."}],
+            "made_with": made.made_with(), "made_at": 1_795_172_000_000_i64}),
+        "{recap}"
+    );
+    let text = lab.ctl(&["calendar", "recap", &id]);
+    assert!(
+        text.text().contains("\nMeeting purpose: A made-up purpose.\n"),
+        "{text:?}"
+    );
+    assert!(text.text().contains("- Lab Account B: A made-up step.\n"), "{text:?}");
+
     lab.contents(
         CRIT_CHAT,
         ResponseTemplate::new(200).set_body_json(json!({"resources": [
@@ -436,6 +525,35 @@ fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
         assert_eq!(recap["parts"][0]["transcript"], "none", "{recap}");
         assert_eq!(recap["parts"][0]["recording"], RECORDING, "{recap}");
     }
+}
+
+#[test]
+fn a_recap_lists_the_files_shared_in_the_chat_and_a_recording_being_saved() {
+    let lab = Lab::start();
+    lab.contents(
+        CRIT_CHAT,
+        ResponseTemplate::new(200).set_body_json(json!({"resources": []})),
+    );
+    share_and_record(&lab);
+
+    let recap = lab.ctl(&["--json", "recap", CRIT]).json();
+    let files = recap["files"].as_array().unwrap_or_else(|| panic!("no files: {recap}"));
+    assert_eq!(files.len(), 1, "only the file, not the link: {recap}");
+    assert_eq!(
+        (&files[0]["name"], &files[0]["url"], &files[0]["sender"]),
+        (&json!("Agenda.pdf"), &json!(AGENDA), &json!("Lab Account B")),
+        "{recap}"
+    );
+    assert!(files[0]["time"].as_i64().is_some_and(|time| time > 0), "{recap}");
+    assert_eq!(recap["saving"], true, "{recap}");
+
+    let text = lab.ctl(&["recap", CRIT]);
+    assert!(text.text().contains(&format!("\n{SAVING}\n")), "{text:?}");
+    assert!(
+        text.text()
+            .contains(&format!("  Lab Account B  Agenda.pdf  {AGENDA}\n")),
+        "{text:?}"
+    );
 }
 
 #[test]
@@ -567,18 +685,30 @@ fn a_service_that_fails_is_an_engine_error_that_names_what_was_not_read() {
     );
     lab.transcript(ResponseTemplate::new(503));
     let id = lab.id_of(ALL_HANDS);
-    let (code, message) = lab.ctl(&["--json", "calendar", "transcript", &id]).error();
+    let read = lab.ctl(&["--json", "calendar", "transcript", &id]).json();
+    assert_eq!(
+        read["parts"],
+        json!([{"part": 1, "source": "teams", "lines": [], "unread": true}]),
+        "{read}"
+    );
+    let run = lab.ctl(&["calendar", "transcript", &id]);
+    assert!(
+        run.text().ends_with(&format!("part 1 (teams)\n{PART_UNREAD}\n")),
+        "{run:?}"
+    );
+    let (code, message) = lab
+        .ctl(&["--json", "calendar", "transcript", &id, "--part", "1"])
+        .error();
     assert_eq!(
         (code.as_str(), message.as_str()),
         ("engine", "the transcript of part 1 couldn't be read: try again")
     );
     assert!(lab.transcript_reads() >= 1);
 
+    let reads = lab.transcript_reads();
     let recap = lab.ctl(&["--json", "calendar", "recap", &id]).json();
-    assert_eq!(
-        recap["parts"][0]["transcript"], "teams",
-        "a recap reads no transcript: {recap}"
-    );
+    assert_eq!(recap["parts"][0]["transcript"], "teams", "{recap}");
+    assert_eq!(lab.transcript_reads(), reads, "a recap reads no transcript");
 }
 
 #[test]
@@ -598,6 +728,7 @@ fn captions_saved_on_this_computer_stay_readable_when_teams_recap_fails() {
     assert!(run.text().contains("  saved here  -\n"), "{run:?}");
 
     let read = lab.ctl(&["--json", "transcript", CRIT]).json();
+    assert_eq!(read["teams_unread"], true, "{read}");
     assert_eq!(
         read["parts"],
         json!([{"part": 1, "start": 1_795_000_000_000_i64, "source": "saved", "lines": [
@@ -606,6 +737,7 @@ fn captions_saved_on_this_computer_stay_readable_when_teams_recap_fails() {
         "{read}"
     );
     let run = lab.ctl(&["transcript", CRIT, "--part", "1"]);
+    assert!(run.text().contains(&format!("\n{TEAMS_UNREAD}\n")), "{run:?}");
     assert!(
         run.text()
             .ends_with("(saved here, 2026-11-18 11:06)\n[00:00:02] Lab Account B: Made-up saved words.\n"),

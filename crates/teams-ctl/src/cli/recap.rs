@@ -8,8 +8,9 @@ use crate::protocol::Request;
 
 #[derive(Debug, Subcommand)]
 pub enum RecapCommand {
-    /// A meeting's recap, by its chat, as the chat's Recap tab shows it: each part's recording and transcript, the
-    /// captions saved on this computer and the files shared in the chat. A 1:1 or group chat gives its calls' recap.
+    /// A meeting's recap, by its chat, as the chat's Recap tab shows it: each part's recording, transcript and kept AI
+    /// summary, the captions saved on this computer and the files shared in the chat. A 1:1 or group chat gives its
+    /// calls' recap.
     Recap {
         /// The chat's id or title.
         chat: String,
@@ -26,7 +27,7 @@ pub enum RecapCommand {
 /// The part of a recap that `transcript` reads.
 #[derive(Clone, Copy, Debug, clap::Args)]
 pub struct PartArg {
-    /// Only this part (from 1), as `recap` numbers them.
+    /// Only this part (from 1), as `recap` numbers them (all of the chat's parts by their start, not the tab's).
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub part: Option<u32>,
 }

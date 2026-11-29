@@ -2934,7 +2934,9 @@ fn recap_cases() -> Vec<Case> {
                 speaker: Some(s("Lab B")),
                 text: s("Made-up words."),
             }],
+            unread: false,
         }],
+        ..Transcripts::default()
     }));
     vec![
         Case {

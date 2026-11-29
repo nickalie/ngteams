@@ -574,6 +574,11 @@ impl Running {
         &self.bridges
     }
 
+    /// The settings every account shares.
+    pub(crate) fn settings(&self) -> &Entity<SettingsModel> {
+        &self.settings
+    }
+
     /// Whether the app is quitting: its engines shutting down.
     pub(crate) fn quitting(&self) -> bool {
         self.quitting

@@ -56,24 +56,14 @@ impl Local {
 
     /// The parts to show of Teams' (`None`: unread) and the saved transcripts of account `me`.
     pub(super) fn merge(&mut self, teams: Option<Vec<RecapPart>>, saved: Vec<CallTranscript>, me: &str) -> Contents {
-        let ours: Vec<RecapPart> = saved
-            .iter()
-            .map(|transcript| call_transcript::part(me, transcript))
-            .collect();
         self.teams.clone_from(&teams);
+        let shown = call_transcript::shown_parts(teams, &saved, me);
         self.saved = saved;
-        match teams {
-            Some(parts) => Contents::Read(call_transcript::merged(parts, ours)),
-            None if !ours.is_empty() => Contents::Read(ours),
-            None => Contents::Failed,
-        }
+        shown.map_or(Contents::Failed, Contents::Read)
     }
 
     fn started_at(&self, id: i64) -> Option<i64> {
-        self.saved
-            .iter()
-            .find(|transcript| transcript.id == id)
-            .map(|transcript| transcript.started_at)
+        call_transcript::started_at(&self.saved, id)
     }
 }
 

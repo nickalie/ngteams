@@ -452,7 +452,7 @@ pub enum CalendarCommand {
     /// meeting, how each answered.
     Show { event: String },
     /// A meeting's recap, by its event's id as `calendar` lists it, as its chat's Recap tab shows it: each part's
-    /// recording and transcript, the captions saved on this computer and the files shared in its chat.
+    /// recording, transcript and kept AI summary, the captions saved on this computer and the files shared in its chat.
     Recap { event: String },
     /// A meeting's transcripts, by its event's id as `calendar` lists it, as timed lines with the speaker: each
     /// part's, or one part's.

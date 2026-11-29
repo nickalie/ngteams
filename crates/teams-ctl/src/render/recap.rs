@@ -1,11 +1,12 @@
 //! A meeting's recap and transcripts for a person: the meeting as `key: value` lines, then the parts and the shared
 //! files as tables, or a sentence when there is none; a transcript as one line for each paragraph,
-//! `[HH:MM:SS] <speaker>: <text>`, the time into its part, under a heading for each part.
+//! `[HH:MM:SS] <speaker>: <text>`, the time into its part, under a heading for each part. A part's AI summary, when
+//! one was made, follows the tables under a heading of its own.
 
 use std::fmt::Write as _;
 
 use super::{record, shown, stamp, table};
-use crate::protocol::{Recap, TranscriptPartRow, TranscriptSource, Transcripts};
+use crate::protocol::{Recap, RecapSummaryRow, TranscriptPartRow, TranscriptSource, Transcripts};
 
 /// What `recap` says when the meeting left no recording and no transcript.
 pub const NO_PARTS: &str = "The meeting left no recording or transcript.";
@@ -21,6 +22,11 @@ pub const NO_TRANSCRIPT: &str = "The meeting left no transcript.";
 pub const UNAVAILABLE: &str = "No transcript available: Teams gives none to read.";
 /// What `transcript` says of a part with a transcript that holds no line, or with no transcript.
 pub const EMPTY: &str = "The transcript is empty.";
+/// What `transcript` says of a part whose transcript could not be read.
+pub const PART_UNREAD: &str = "The transcript couldn't be read: try again, or read only this part with --part.";
+/// What `transcript` says when the answer was too large to send whole.
+pub const CUT: &str = "The answer was too large: the parts after the last one shown are left out. Read one part \
+with --part.";
 
 pub(super) fn recap(recap: &Recap) -> String {
     let mut text = heading(&recap.chat, recap.title.as_deref());
@@ -62,17 +68,77 @@ pub(super) fn recap(recap: &Recap) -> String {
         });
         text.push_str(&table(&["SHARED", "BY", "FILE", "LINK"], rows));
     }
+    for part in &recap.parts {
+        if let Some(made) = &part.summary {
+            text.push('\n');
+            text.push_str(&summary(part.part, made));
+        }
+    }
+    text
+}
+
+fn summary(part: u32, made: &RecapSummaryRow) -> String {
+    let mut text = format!(
+        "part {part} AI summary ({}, {})\n",
+        shown(&made.made_with, false),
+        stamp(made.made_at)
+    );
+    let _ = writeln!(text, "Meeting purpose: {}", shown(&made.purpose, false));
+    let bullets = |text: &mut String, heading: &str, items: &mut dyn Iterator<Item = String>| {
+        let mut items = items.peekable();
+        if items.peek().is_some() {
+            let _ = writeln!(text, "{heading}:");
+            for item in items {
+                let _ = writeln!(text, "- {item}");
+            }
+        }
+    };
+    bullets(
+        &mut text,
+        "Key takeaways",
+        &mut made.takeaways.iter().map(|item| shown(item, false)),
+    );
+    bullets(
+        &mut text,
+        "Topics",
+        &mut made.topics.iter().map(|topic| {
+            let mut item = shown(&topic.title, false);
+            for point in &topic.points {
+                let _ = write!(item, "\n  - {}", shown(point, false));
+            }
+            item
+        }),
+    );
+    bullets(
+        &mut text,
+        "Next steps",
+        &mut made.next_steps.iter().map(|step| match &step.owner {
+            Some(owner) => format!("{}: {}", shown(owner, false), shown(&step.text, false)),
+            None => shown(&step.text, false),
+        }),
+    );
+    bullets(
+        &mut text,
+        "Questions raised",
+        &mut made.questions.iter().map(|item| shown(item, false)),
+    );
     text
 }
 
 pub(super) fn transcripts(read: &Transcripts) -> String {
     let mut text = heading(&read.chat, read.title.as_deref());
+    if read.teams_unread {
+        let _ = writeln!(text, "\n{TEAMS_UNREAD}");
+    }
     if read.parts.is_empty() {
         let _ = writeln!(text, "\n{NO_TRANSCRIPT}");
     }
     for part in &read.parts {
         text.push('\n');
         text.push_str(&transcript_part(part));
+    }
+    if read.cut {
+        let _ = writeln!(text, "\n{CUT}");
     }
     text
 }
@@ -93,6 +159,10 @@ fn transcript_part(part: &TranscriptPartRow) -> String {
     let mut text = format!("part {} ({}{start})\n", part.part, source(part.source));
     if part.source == TranscriptSource::Unavailable {
         let _ = writeln!(text, "{UNAVAILABLE}");
+        return text;
+    }
+    if part.unread {
+        let _ = writeln!(text, "{PART_UNREAD}");
         return text;
     }
     if part.lines.is_empty() {

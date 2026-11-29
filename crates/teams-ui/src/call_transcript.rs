@@ -139,6 +139,27 @@ pub fn merged(teams: Vec<RecapPart>, ours: Vec<RecapPart>) -> Vec<RecapPart> {
     parts
 }
 
+/// The parts a recap shows of Teams' (`None`: not read) and of `saved`, account `me`'s saved transcripts: both merged
+/// ([`merged`]); with Teams' unread, only the saved ones; `None` when there is nothing to show of either.
+#[must_use]
+pub fn shown_parts(teams: Option<Vec<RecapPart>>, saved: &[CallTranscript], me: &str) -> Option<Vec<RecapPart>> {
+    let ours: Vec<RecapPart> = saved.iter().map(|transcript| part(me, transcript)).collect();
+    match teams {
+        Some(teams) => Some(merged(teams, ours)),
+        None if !ours.is_empty() => Some(ours),
+        None => None,
+    }
+}
+
+/// When the call of saved transcript `id` began, ms since the epoch, from `saved`.
+#[must_use]
+pub fn started_at(saved: &[CallTranscript], id: i64) -> Option<i64> {
+    saved
+        .iter()
+        .find(|transcript| transcript.id == id)
+        .map(|transcript| transcript.started_at)
+}
+
 /// A saved transcript's lines as cues, timed from the call's start (`started_at`, ms).
 #[must_use]
 pub fn cues(started_at: i64, lines: &[TranscriptLine]) -> Vec<Cue> {

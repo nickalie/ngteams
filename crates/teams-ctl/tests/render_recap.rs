@@ -6,9 +6,12 @@
 #![cfg(test)]
 
 use teams_ctl::protocol::{
-    Recap, RecapFileRow, RecapPartRow, Response, TranscriptLineRow, TranscriptPartRow, TranscriptSource, Transcripts,
+    Recap, RecapFileRow, RecapPartRow, RecapStepRow, RecapSummaryRow, RecapTopicRow, Response, TranscriptLineRow,
+    TranscriptPartRow, TranscriptSource, Transcripts,
 };
-use teams_ctl::render::{EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, SAVING, TEAMS_UNREAD, UNAVAILABLE, text};
+use teams_ctl::render::{
+    CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVING, TEAMS_UNREAD, UNAVAILABLE, text,
+};
 
 fn s(text: &str) -> String {
     text.to_owned()
@@ -131,20 +134,24 @@ fn a_transcript_reads_as_timed_lines_under_each_part() {
                         text: s("\u{1b}[2J"),
                     },
                 ],
+                unread: false,
             },
             TranscriptPartRow {
                 part: 2,
                 start: None,
                 source: TranscriptSource::Unavailable,
                 lines: Vec::new(),
+                unread: false,
             },
             TranscriptPartRow {
                 part: 3,
                 start: None,
                 source: TranscriptSource::None,
                 lines: Vec::new(),
+                unread: false,
             },
         ],
+        ..Transcripts::default()
     }));
     assert_eq!(
         text(&read),
@@ -175,8 +182,85 @@ fn a_part_s_start_follows_its_source() {
             start: Some(0),
             source: TranscriptSource::Saved,
             lines: Vec::new(),
+            unread: false,
         }],
+        ..Transcripts::default()
     }));
     let shown = text(&read);
     assert!(shown.contains("\npart 1 (saved here, "), "{shown}");
+}
+
+#[test]
+fn a_part_s_ai_summary_follows_the_tables() {
+    let made = RecapSummaryRow {
+        purpose: s("A made-up purpose."),
+        takeaways: vec![s("A made-up takeaway.")],
+        topics: vec![RecapTopicRow {
+            title: s("Made-up topic"),
+            points: vec![s("A point."), s("Another point.")],
+        }],
+        next_steps: vec![
+            RecapStepRow {
+                owner: Some(s("Lab B")),
+                text: s("A made-up step."),
+            },
+            RecapStepRow {
+                owner: None,
+                text: s("A step nobody took."),
+            },
+        ],
+        questions: Vec::new(),
+        made_with: s("Claude Sonnet"),
+        made_at: 0,
+    };
+    let recap = Response::Recap(Box::new(Recap {
+        chat: s("19:x@thread.v2"),
+        parts: vec![
+            RecapPartRow {
+                part: 1,
+                ..RecapPartRow::default()
+            },
+            RecapPartRow {
+                part: 2,
+                summary: Some(made),
+                ..RecapPartRow::default()
+            },
+        ],
+        ..Recap::default()
+    }));
+    let shown = text(&recap);
+    let (_, summary) = shown.split_once(&format!("{NO_FILES}\n\n")).unwrap();
+    let (heading, body) = summary.split_once('\n').unwrap();
+    assert!(heading.starts_with("part 2 AI summary (Claude Sonnet, "), "{shown}");
+    assert_eq!(
+        body,
+        "Meeting purpose: A made-up purpose.\n\
+         Key takeaways:\n\
+         - A made-up takeaway.\n\
+         Topics:\n\
+         - Made-up topic\n  - A point.\n  - Another point.\n\
+         Next steps:\n\
+         - Lab B: A made-up step.\n\
+         - A step nobody took.\n"
+    );
+}
+
+#[test]
+fn a_transcript_says_what_was_not_read_and_what_was_left_out() {
+    let read = Response::Transcript(Box::new(Transcripts {
+        chat: s("19:x@thread.v2"),
+        parts: vec![TranscriptPartRow {
+            part: 1,
+            source: TranscriptSource::Teams,
+            unread: true,
+            ..TranscriptPartRow::default()
+        }],
+        teams_unread: true,
+        cut: true,
+        ..Transcripts::default()
+    }));
+    assert_eq!(
+        text(&read),
+        format!("chat: 19:x@thread.v2\n\n{TEAMS_UNREAD}\n\npart 1 (teams)\n{PART_UNREAD}\n\n{CUT}\n")
+    );
 }
