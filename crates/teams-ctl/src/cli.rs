@@ -43,6 +43,10 @@
 //!   folder `--out` names (the current folder without it), sent as an absolute path. The app reads the files, so the
 //!   client gets no token. `--name`, `--index` or `--all` selects them, and an existing file is replaced only with
 //!   `--force`. The client waits for the answer past [`DOWNLOAD_ANSWER`].
+//! - **Search**: `search` gives what the app's search gives: the store's and the service's messages (channels and
+//!   messages older than the store too), each with its source and its place, or with `--kind people|files` the
+//!   service's People or Files tab. A service that fails or answers later than [`SEARCH_ANSWER`] leaves the store's
+//!   hits and a note.
 //! - **People**: `people` lists whom the people search finds, `person` shows one person's profile card and
 //!   `presence` the presence of people, each named by MRI, UPN, email or a name only one person has. The client waits
 //!   past [`PEOPLE_ANSWER`] (and [`PRESENCE_WAIT`] more for `presence` and `person`).
@@ -63,8 +67,8 @@ use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
     EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
-    RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, StatusChoice, TEAMS_ANSWER, Toggle,
-    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times,
+    RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice,
+    TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times,
 };
 use crate::render;
 
@@ -150,16 +154,9 @@ pub enum Command {
     Download(DownloadArgs),
     /// The unread counts the badge shows: per chat and the total.
     Unread,
-    /// The account's messages that match a query, cards by the text on them.
-    Search {
-        /// The words searched for.
-        #[arg(required = true, num_args = 1..)]
-        query: Vec<String>,
-        #[arg(long, value_name = "N")]
-        limit: Option<u32>,
-        #[command(flatten)]
-        window: TimeWindow,
-    },
+    /// What the app's search finds: the messages of the store and of the service (channels and older history too),
+    /// or the people or files of the service's tabs.
+    Search(SearchArgs),
     /// A chat's members.
     Members {
         /// The chat's id or title.
@@ -664,6 +661,32 @@ pub enum StatusCommand {
     },
 }
 
+/// `search`'s arguments.
+#[derive(Args, Debug)]
+pub struct SearchArgs {
+    /// The words searched for.
+    #[arg(required = true, num_args = 1..)]
+    pub query: Vec<String>,
+    #[arg(long, value_name = "N")]
+    pub limit: Option<u32>,
+    /// The tab of the results: messages (the default), people or files.
+    #[arg(long, value_enum, default_value_t = SearchKindArg::Messages)]
+    pub kind: SearchKindArg,
+    #[command(flatten)]
+    pub window: TimeWindow,
+}
+
+/// The tabs of the search's results that `search --kind` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SearchKindArg {
+    /// The messages of the store and of the service; `--since` and `--until` keep their arrival times.
+    Messages,
+    /// The people of the service's People tab.
+    People,
+    /// The files of the service's Files tab; `--since` and `--until` keep their times last changed.
+    Files,
+}
+
 /// The status menu's choices.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum StatusArg {
@@ -1022,7 +1045,7 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
         Command::Thread(thread) => thread.request(),
         Command::Download(download) => download_request(download)?,
         Command::Unread => Request::Unread,
-        Command::Search { query, limit, window } => search_request(query, *limit, *window),
+        Command::Search(search) => search_request(search),
         Command::Members { chat } => Request::Members { chat: chat.clone() },
         Command::Activity {
             command: Some(activity),
@@ -1093,12 +1116,17 @@ fn messages_request(chat: &str, limit: Option<u32>, before: Option<&String>, win
 }
 
 /// The request `search` asks.
-fn search_request(query: &[String], limit: Option<u32>, window: TimeWindow) -> Request {
+fn search_request(search: &SearchArgs) -> Request {
     Request::Search {
-        query: query.join(" "),
-        limit,
-        since: window.since(),
-        until: window.until(),
+        query: search.query.join(" "),
+        limit: search.limit,
+        since: search.window.since(),
+        until: search.window.until(),
+        tab: match search.kind {
+            SearchKindArg::Messages => SearchTab::Messages,
+            SearchKindArg::People => SearchTab::People,
+            SearchKindArg::Files => SearchTab::Files,
+        },
     }
 }
 
@@ -1356,6 +1384,7 @@ pub fn answer_time(command: &Command) -> Duration {
         Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,
         Command::Thread(_) => CHANNEL_SYNC + slack,
         Command::Teams => TEAMS_ANSWER + slack,
+        Command::Search(_) => SEARCH_ANSWER + slack,
         Command::People(PeopleCommand::Presence { .. } | PeopleCommand::Person { .. }) => {
             PEOPLE_ANSWER + PRESENCE_WAIT + slack
         }

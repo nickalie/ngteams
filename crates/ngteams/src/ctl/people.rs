@@ -394,7 +394,7 @@ fn known_name(availability: &Availability) -> Option<String> {
     (*availability != Availability::Unknown).then(|| availability_name(availability))
 }
 
-fn people_row(person: FoundPerson, presences: &Presences) -> PeopleRow {
+pub(super) fn people_row(person: FoundPerson, presences: &Presences) -> PeopleRow {
     let presence = person.mri.as_deref().and_then(|mri| known_name(&presences.of(mri)));
     PeopleRow {
         mri: person.mri,

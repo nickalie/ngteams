@@ -8,7 +8,8 @@
 //! followed by `(bot)`, or by `(app)` where the app shows Teams' "App" mark. In a channel, a reply's text starts with
 //! `(reply to <post>)`, a post's ends with its count of replies, and a post's subject comes before its text, after its
 //! email's origin. Under a `messages` table, a line says when the channel was not synced and when nothing older is
-//! stored. Any other control character is shown escaped (`\u{1b}`), so text from the app never drives the terminal.
+//! stored. A `search` row gives its place and its source; under the table, a line says when the service's part is
+//! missing. Any other control character is shown escaped (`\u{1b}`), so text from the app never drives the terminal.
 //! `--json` skips all of this ([`crate::cli`]): JSON escapes them itself.
 
 use std::fmt::Write as _;
@@ -17,6 +18,7 @@ use std::io::{self, Write};
 use chrono::{DateTime, Local};
 
 mod people;
+mod search;
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
@@ -52,12 +54,18 @@ fn unescaped(response: &Response) -> String {
             end,
             cut,
         } => {
-            let mut text = message_table(messages, false);
+            let mut text = message_table(messages);
             text.push_str(&read_notes(*synced, *end, *cut));
             text
         }
         Response::Teams { teams } => team_table(teams),
-        Response::Search { messages } => message_table(messages, true),
+        Response::Search {
+            messages,
+            people,
+            files,
+            tab,
+            service,
+        } => search::search(messages, people, files, *tab, *service),
         Response::Unread(unread) => unread_table(unread),
         Response::Members { members } => member_table(members),
         Response::Activity { items } => activity_table(items),
@@ -321,22 +329,16 @@ fn chat_table(chats: &[ChatRow]) -> String {
     table(&["ID", "UNREAD", "LAST", "TYPE", "TITLE", "PREVIEW"], rows)
 }
 
-fn message_table(messages: &[MessageRow], with_chat: bool) -> String {
+fn message_table(messages: &[MessageRow]) -> String {
     let rows = messages.iter().map(|message| {
-        let mut row = vec![message.id.clone()];
-        if with_chat {
-            row.push(message.chat.clone());
-        }
-        row.push(stamp(message.at));
-        row.push(sender(message));
-        row.push(message_text(message));
-        row
+        vec![
+            message.id.clone(),
+            stamp(message.at),
+            sender(message),
+            message_text(message),
+        ]
     });
-    if with_chat {
-        table(&["ID", "CHAT", "TIME", "FROM", "TEXT"], rows)
-    } else {
-        table(&["ID", "TIME", "FROM", "TEXT"], rows)
-    }
+    table(&["ID", "TIME", "FROM", "TEXT"], rows)
 }
 
 fn sender(message: &MessageRow) -> String {

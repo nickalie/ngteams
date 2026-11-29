@@ -1,6 +1,8 @@
 //! The control socket's reads (`ctl::reads`) and their addressing (`ctl::address`), through the real protocol and
 //! server, over a store seeded before the app starts: a 1:1 chat with Bee, a group chat with a topic, and two group
 //! chats without one, both named by their members' first names alike. Every id, name and text is made up.
+//!
+//! `search` is `ctl_search.rs`'s: it asks the service too, and this app's account has no token for it.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -506,17 +508,6 @@ fn a_page_of_messages_too_long_for_a_line_stops_short_and_pages_on() {
     let every: Vec<i64> = (10_000..10_000 + LONG_COUNT).rev().collect();
     assert_eq!(seen, every, "every message once, the newest first, across the pages");
 
-    // the search's hits stop where the line is full too
-    let request = Request::Search {
-        query: "padding".to_owned(),
-        limit: Some(1000),
-        since: None,
-        until: None,
-    };
-    let Ok(Response::Search { messages }) = app.ask(None, request).map(fits_on_a_line) else {
-        panic!("no hits");
-    };
-    assert!(!messages.is_empty() && messages.len() < usize::try_from(LONG_COUNT).unwrap());
     app.quit();
 }
 
@@ -554,25 +545,8 @@ fn a_chat_named_by_no_chat_or_by_several_is_refused_with_the_candidates() {
 }
 
 #[test]
-fn search_finds_the_listed_chats_messages_and_members_are_named() {
+fn a_query_too_short_is_refused_and_members_are_named() {
     let app = App::start();
-    let Ok(Response::Search { messages }) = app.ask(
-        None,
-        Request::Search {
-            query: "budget".to_owned(),
-            limit: None,
-            since: None,
-            until: None,
-        },
-    ) else {
-        panic!("no hits");
-    };
-    let hits: Vec<(&str, &str, &str)> = messages
-        .iter()
-        .map(|hit| (hit.chat.as_str(), hit.id.as_str(), hit.text.as_str()))
-        .collect();
-    assert_eq!(hits, [(PROJECT, "5000", "Budget review")]);
-    assert_eq!(messages[0].sender_name.as_deref(), Some("Cee Example"));
     let short = app.refused(
         None,
         Request::Search {
@@ -580,6 +554,7 @@ fn search_finds_the_listed_chats_messages_and_members_are_named() {
             limit: None,
             since: None,
             until: None,
+            tab: teams_ctl::protocol::SearchTab::Messages,
         },
     );
     assert_eq!(short.code, ErrorCode::BadRequest);
@@ -786,7 +761,7 @@ fn an_account_whose_engine_stopped_is_refused_as_stopped() {
 }
 
 #[test]
-fn since_and_until_keep_a_time_window_of_messages_search_hits_and_activity() {
+fn since_and_until_keep_a_time_window_of_messages_and_activity() {
     let app = App::seeded(seed_activity);
     let window = |since: Option<i64>, until: Option<i64>| {
         let request = Request::Messages {
@@ -814,27 +789,6 @@ fn since_and_until_keep_a_time_window_of_messages_search_hits_and_activity() {
     assert_eq!(
         window(Some(1000), Some(2000)),
         (vec![1000], Some(HistoryEnd::Store), None)
-    );
-
-    let hits = |since: Option<i64>, until: Option<i64>, limit: Option<u32>| {
-        let request = Request::Search {
-            query: "trio".to_owned(),
-            limit,
-            since,
-            until,
-        };
-        let Ok(Response::Search { messages }) = app.ask(None, request) else {
-            panic!("no hits");
-        };
-        messages.iter().map(|message| message.at).collect::<Vec<_>>()
-    };
-    assert_eq!(hits(None, None, None), [400, 300]);
-    assert_eq!(hits(Some(350), None, None), [400]);
-    assert_eq!(hits(None, Some(350), None), [300]);
-    assert_eq!(
-        hits(Some(0), None, Some(1)),
-        [400],
-        "the limit counts the hits in the window"
     );
 
     let items = |since: Option<i64>, until: Option<i64>| {
@@ -882,7 +836,7 @@ impl App {
 
 // the seeded times are on 1970-01-01 UTC: in every time zone that day is before 1970-01-02 and ends after them
 #[test]
-fn search_and_activity_by_a_person_keep_the_window_of_an_rfc_3339_time_or_a_date() {
+fn activity_by_a_person_keeps_the_window_of_an_rfc_3339_time_or_a_date() {
     let app = App::seeded(seed_activity);
     assert_eq!(
         app.times(
@@ -903,18 +857,6 @@ fn search_and_activity_by_a_person_keep_the_window_of_an_rfc_3339_time_or_a_date
     );
     assert_eq!(
         app.times("items", &["activity", "--since", "1970-01-02"]),
-        Vec::<i64>::new()
-    );
-    assert_eq!(
-        app.times("messages", &["search", "trio", "--since", "1970-01-01T00:00:00.350Z"]),
-        [400]
-    );
-    assert_eq!(
-        app.times("messages", &["search", "trio", "--until", "1970-01-01"]),
-        [400, 300]
-    );
-    assert_eq!(
-        app.times("messages", &["search", "trio", "--since", "1970-01-02"]),
         Vec::<i64>::new()
     );
     app.quit();

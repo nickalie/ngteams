@@ -28,12 +28,12 @@ use teams_ctl::path::Env;
 use teams_ctl::protocol::{
     AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, ChannelRow,
     ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
-    EventFilter, EventLine, EventWritten, HISTORY_LOAD, Hello, HistoryEnd, ManualStatus, MemberRow, MessageRow,
-    MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER, PRESENCE_WAIT,
-    PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RepeatChoice, Request, RequestLine, Response, ResponseLine,
-    RsvpChoice, SYNC_ANSWER, SavedFile, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle,
-    UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp,
-    WindowState,
+    EventFilter, EventLine, EventWritten, FileRow, HISTORY_LOAD, Hello, HistoryEnd, HitSource, ManualStatus, MemberRow,
+    MessageRow, MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER,
+    PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RepeatChoice, Request, RequestLine, Response,
+    ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile, SearchTab, ServiceGap, SharedHistory, StatusChoice, SyncReport,
+    TEAMS_ANSWER, TeamRow, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread, UnreadRow, View,
+    WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
 };
 
 fn accept(listener: &UnixListener) -> teams_ctl::transport::Stream {
@@ -469,11 +469,23 @@ fn list_cases() -> Vec<Case> {
                 limit: Some(1),
                 since: None,
                 until: None,
+                tab: SearchTab::Messages,
             },
             response: Response::Search {
-                messages: vec![message("7", "the budget report")],
+                messages: vec![MessageRow {
+                    source: Some(HitSource::Store),
+                    place: Some(s("Lab chat")),
+                    ..message("7", "the budget report")
+                }],
+                people: Vec::new(),
+                files: Vec::new(),
+                tab: SearchTab::Messages,
+                service: None,
             },
-            shows: &["7   19:lab@thread.v2  2023-11-14 22:13  Lab B  (edited) (@me) the budget report"],
+            shows: &[
+                "ID  CHAT              PLACE     SOURCE  TIME              FROM   TEXT",
+                "7   19:lab@thread.v2  Lab chat  store   2023-11-14 22:13  Lab B  (edited) (@me) the budget report",
+            ],
         },
         Case {
             args: &["members", "19:lab@thread.v2"],
@@ -491,6 +503,101 @@ fn list_cases() -> Vec<Case> {
             shows: &["MRI        ROLE   NAME", "8:orgid:b  Admin  Lab B"],
         },
     ]
+}
+
+fn search_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["search", "--kind", "people", "lab"],
+            account: None,
+            request: Request::Search {
+                query: s("lab"),
+                limit: None,
+                since: None,
+                until: None,
+                tab: SearchTab::People,
+            },
+            response: Response::Search {
+                messages: Vec::new(),
+                people: vec![PeopleRow {
+                    mri: Some(s("8:orgid:b")),
+                    name: s("Lab B"),
+                    email: Some(s("b@lab.example.test")),
+                    job_title: None,
+                    department: None,
+                    presence: Some(s("busy")),
+                }],
+                files: Vec::new(),
+                tab: SearchTab::People,
+                service: None,
+            },
+            shows: &[
+                "MRI        PRESENCE  NAME   EMAIL               TITLE  DEPARTMENT",
+                "8:orgid:b  busy      Lab B  b@lab.example.test",
+            ],
+        },
+        Case {
+            args: &["search", "plan", "--kind", "files", "--since", "2023-11-14T00:00:00Z"],
+            account: None,
+            request: Request::Search {
+                query: s("plan"),
+                limit: None,
+                since: Some(1_699_920_000_000),
+                until: None,
+                tab: SearchTab::Files,
+            },
+            response: Response::Search {
+                messages: Vec::new(),
+                people: Vec::new(),
+                files: vec![FileRow {
+                    name: s("Plan.docx"),
+                    url: s("https://lab.example.test/Plan.docx"),
+                    kind: Some(s("docx")),
+                    location: Some(s("Lab site")),
+                    modified_by: Some(s("Lab B")),
+                    modified_at: Some(1_700_000_000_000),
+                    snippet: s("the plan"),
+                }],
+                tab: SearchTab::Files,
+                service: None,
+            },
+            shows: &[
+                "NAME       TYPE  CHANGED           BY     LOCATION  URL",
+                "Plan.docx  docx  2023-11-14 22:13  Lab B  Lab site  https://lab.example.test/Plan.docx",
+            ],
+        },
+    ]
+}
+
+fn search_hit_cases() -> Vec<Case> {
+    vec![Case {
+        args: &["search", "budget"],
+        account: None,
+        request: Request::Search {
+            query: s("budget"),
+            limit: None,
+            since: None,
+            until: None,
+            tab: SearchTab::Messages,
+        },
+        response: Response::Search {
+            messages: vec![MessageRow {
+                source: Some(HitSource::Service),
+                place: Some(s("Lab team > General")),
+                post: Some(s("5")),
+                ..message("8", "the budget")
+            }],
+            people: Vec::new(),
+            files: Vec::new(),
+            tab: SearchTab::Messages,
+            service: Some(ServiceGap::Timeout),
+        },
+        shows: &[
+            "ID  CHAT              PLACE               SOURCE   TIME              FROM   TEXT",
+            "8   19:lab@thread.v2  Lab team > General  service  2023-11-14 22:13  Lab B  (reply to 5) (edited) (@me) the budget",
+            "(the service's search did not answer in time: its results are missing)",
+        ],
+    }]
 }
 
 fn activity_cases() -> Vec<Case> {
@@ -1921,6 +2028,8 @@ fn each_command_asks_its_request_and_prints_its_answer() {
     for case in read_cases()
         .into_iter()
         .chain(list_cases())
+        .chain(search_cases())
+        .chain(search_hit_cases())
         .chain(history_cases())
         .chain(channel_cases())
         .chain(activity_cases())
@@ -2705,7 +2814,13 @@ fn midnight(day: chrono::NaiveDate) -> i64 {
 fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a_usage_error() {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
     let (run, request) = run_one(
-        Server::answering(Response::Search { messages: Vec::new() }),
+        Server::answering(Response::Search {
+            messages: Vec::new(),
+            people: Vec::new(),
+            files: Vec::new(),
+            tab: SearchTab::Messages,
+            service: None,
+        }),
         &["search", "budget", "--since", "2026-11-20"],
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
@@ -2716,6 +2831,7 @@ fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a
             limit: None,
             since: Some(midnight(day)),
             until: None,
+            tab: SearchTab::Messages,
         }
     );
     let (run, request) = run_one(

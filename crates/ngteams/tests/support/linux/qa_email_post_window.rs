@@ -1017,10 +1017,11 @@ fn search(user: &mut User<'_>) -> SandboxResult {
                 limit: Some(20),
                 since: None,
                 until: None,
+                tab: teams_ctl::protocol::SearchTab::Messages,
             },
         )?;
         let text = match response {
-            Response::Search { messages } => format!("{messages:?}"),
+            Response::Search { messages, .. } => format!("{messages:?}"),
             other => format!("not a search answer: {other:?}"),
         };
         let _ = writeln!(found, "{query}: {text}");

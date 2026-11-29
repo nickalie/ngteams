@@ -422,7 +422,7 @@ ngteamsctl teams                            # the teams and their channels with 
 ngteamsctl thread <channel> <post-id> [--limit N] [--before <message-id>]   # a post and its replies
 ngteamsctl download <chat> <message-id> [--name <file> | --index N | --all] [--out <dir>] [--force]
 ngteamsctl unread                           # the badge's counts, per chat and total
-ngteamsctl search <words…> [--limit N] [--since T] [--until T]
+ngteamsctl search <words…> [--kind messages|people|files] [--limit N] [--since T] [--until T]   # store + service
 ngteamsctl members <chat>
 ngteamsctl people <words…> [--limit N]      # as the search's People tab finds them, with presence where known
 ngteamsctl person <mri|upn|email|name>     # the profile card, with presence
@@ -524,6 +524,15 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `messages` and `search` mark each card message (also one whose cards cannot be read) and each message with a link's
   app cards: in the table such a row starts with `(card)`; in JSON it has `"card": true`. The `message` event has no
   such mark. `search` finds a card by its text.
+- **Search**: `search` gives what the app's search gives. By default it gives the messages that the store finds in
+  the listed chats and the messages of the service's Messages tab, which also finds channel messages and messages
+  older than the store. A message that both found is one row. The rows come the newest first. Each row has its
+  `source` (`store`, or `service` when only the service found it) and its `place`: the chat's title, or
+  `<team> > <channel>`. A service row that the store does not hold has the snippet around the match as its text.
+  `--kind people` and `--kind files` give the service's People and Files tabs. `--since` and `--until` keep the
+  files changed in the window, and refuse people. The app waits up to 30 s for the service. If the service fails or
+  answers later, the answer gives the store's rows and `service` (`failed` or `timeout`), and the table ends with a
+  note. That alone is never an error.
 - **People**: `people` asks the service's people search, as the search's People tab does. `person` and `presence`
   name a person by MRI, or by UPN, email or display name as that search finds them. A part of a name matches each
   person the search finds for it. An address matches only a person for whom the search gives that address, the UPN

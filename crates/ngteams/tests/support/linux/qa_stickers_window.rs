@@ -1765,9 +1765,10 @@ fn preview_search_banner(user: &mut User<'_>) -> SandboxResult {
             limit: None,
             since: None,
             until: None,
+            tab: teams_ctl::protocol::SearchTab::Messages,
         },
     )? {
-        Response::Search { messages } => messages,
+        Response::Search { messages, .. } => messages,
         other => return Err(format!("search: {other:?}").into()),
     };
     say(&format!(

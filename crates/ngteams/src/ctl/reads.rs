@@ -24,8 +24,7 @@
 //! - `teams`: the account's teams and their channels, as the Teams list shows them ([`Core::teams`]). Before their
 //!   first read the answer waits for it, up to [`TEAMS_ANSWER`]; after a failed read it says so at once, as the Teams
 //!   list does.
-//! - `search`: the store's own search over the listed chats, as the window's search box searches, in the time window
-//!   asked; its hits also stop where the line is full.
+//! - `search` is [`super::search`]'s, which takes this module's rows.
 //! - `members`: a chat's stored members with their names.
 //! - `activity`: the account's activity feed as the Activity pane lists it (the newest first, reactions to one message
 //!   folded), each item with its kind, title, preview, place and read state; `filter` keeps what one of the pane's
@@ -68,7 +67,6 @@ use teams_ui::link_preview;
 use teams_ui::meeting_recap::{self, RecapCard};
 use teams_ui::policy_notice;
 use teams_ui::rich_text::Mentions;
-use teams_ui::search::{self, MAX_HITS};
 use teams_ui::system_message::{self, Naming, Preview, Shown};
 use teams_ui::{Chats, Core, Tray};
 
@@ -112,12 +110,6 @@ pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -
             before,
         } => thread(core, channel, post, *limit, before.as_deref(), cx).await,
         Request::Teams => teams(account, cx).await,
-        Request::Search {
-            query,
-            limit,
-            since,
-            until,
-        } => found(core, query, *limit, Window::new(*since, *until), cx).await,
         Request::Members { chat } => members(core, chat, cx).await,
         Request::Unread => unread(account, cx).await,
         Request::Activity {
@@ -136,27 +128,27 @@ pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -
 
 /// A request's time window, in ms since the epoch: from `since` on, before `until`.
 #[derive(Clone, Copy, Debug, Default)]
-struct Window {
-    since: Option<i64>,
-    until: Option<i64>,
+pub(super) struct Window {
+    pub(super) since: Option<i64>,
+    pub(super) until: Option<i64>,
 }
 
 impl Window {
-    fn new(since: Option<i64>, until: Option<i64>) -> Self {
+    pub(super) fn new(since: Option<i64>, until: Option<i64>) -> Self {
         Self { since, until }
     }
 
-    fn holds(self, at: i64) -> bool {
+    pub(super) fn holds(self, at: i64) -> bool {
         self.since.is_none_or(|since| at >= since) && self.until.is_none_or(|until| at < until)
     }
 
-    fn any(self) -> bool {
+    pub(super) fn any(self) -> bool {
         self.since.is_some() || self.until.is_some()
     }
 }
 
 /// A count from the wire, as a `usize`.
-fn count(limit: Option<u32>, default: usize, max: usize) -> usize {
+pub(super) fn count(limit: Option<u32>, default: usize, max: usize) -> usize {
     limit
         .map_or(default, |limit| usize::try_from(limit).unwrap_or(max))
         .min(max)
@@ -572,15 +564,15 @@ impl Walk {
 
 /// An answer's rows, kept while they fit on its line: the codec refuses a line over [`MAX_LINE`], and an answer that
 /// can't be written leaves the client without one.
-struct Fitting {
-    rows: Vec<MessageRow>,
+pub(super) struct Fitting {
+    pub(super) rows: Vec<MessageRow>,
     /// The bytes still free on the line.
     room: usize,
 }
 
 impl Fitting {
     /// No rows yet, the room on the line of `empty` (the answer without any) less its frame, its id at the longest.
-    fn new(empty: Response) -> Self {
+    pub(super) fn new(empty: Response) -> Self {
         let frame = ResponseLine {
             id: u64::MAX,
             outcome: Outcome::Ok(empty),
@@ -597,7 +589,7 @@ impl Fitting {
     }
 
     /// Keeps `row` when it fits, with the comma before it; `false`, keeping nothing, when it doesn't.
-    fn push(&mut self, row: MessageRow) -> bool {
+    pub(super) fn push(&mut self, row: MessageRow) -> bool {
         // its own line's break stands for the comma
         let size = codec::encode(&row).map_or(usize::MAX, |line| line.len());
         if size > self.room {
@@ -725,7 +717,7 @@ async fn newer_recaps(core: &dyn Core, conversation: &str, from: &PageCursor) ->
 }
 
 /// Whether `conversation` is a channel (or a post's thread in one), whose own events the chat view leaves out.
-fn in_channel(conversation: &str) -> bool {
+pub(super) fn in_channel(conversation: &str) -> bool {
     teams_proto::is_team_thread_id(conversation.split(';').next().unwrap_or(conversation))
 }
 
@@ -752,57 +744,6 @@ fn link_rows(message: &Message) -> Vec<LinkRow> {
             description: preview.description,
         })
         .collect()
-}
-
-async fn found(
-    core: &dyn Core,
-    query: &str,
-    limit: Option<u32>,
-    window: Window,
-    cx: &AsyncApp,
-) -> Result<Response, CtlError> {
-    if !search::searchable(query) {
-        return Err(CtlError::new(ErrorCode::BadRequest, "the query is too short to search"));
-    }
-    let within: Vec<String> = address::listed(core)
-        .await?
-        .into_iter()
-        .map(|conversation| conversation.id)
-        .collect();
-    let limit = count(limit, MAX_HITS, MAX_MESSAGES);
-    let asked = if window.any() { MAX_MESSAGES } else { limit };
-    let query = query.to_owned();
-    let hits = match window.until {
-        Some(until) => core.search_before(query, within, until, asked),
-        None => core.search(query, within, asked),
-    }
-    .await
-    .map_err(|error| engine_error(&error))?;
-    let mut names = Names::new(cx, None);
-    let mut messages = Fitting::new(Response::Search { messages: Vec::new() });
-    for hit in hits {
-        // the hits come the newest first: the rest arrived before `since` too
-        if messages.rows.len() == limit || window.since.is_some_and(|since| hit.arrival_time < since) {
-            break;
-        }
-        if !window.holds(hit.arrival_time) {
-            continue;
-        }
-        let message = core
-            .message(hit.conversation_id.clone(), hit.message_id.clone())
-            .await
-            .map_err(|error| engine_error(&error))?;
-        // a hit is a stored message: one gone since is left out
-        if let Some(message) = message
-            && let Some(text) = text_of(&message)
-            && !messages.push(names.row(core, &message, text, None).await)
-        {
-            break;
-        }
-    }
-    Ok(Response::Search {
-        messages: messages.rows,
-    })
 }
 
 async fn members(core: &dyn Core, chat: &str, cx: &AsyncApp) -> Result<Response, CtlError> {
@@ -971,7 +912,7 @@ fn not_counted() -> CtlError {
 }
 
 /// People's names and bots' apps as the engine has them, each asked once.
-struct Names {
+pub(super) struct Names {
     people: HashMap<String, Option<String>>,
     apps: HashMap<String, Option<StoreApp>>,
     /// The conversation whose team's outgoing webhooks are read, if it is a channel, before its first bot is looked up,
@@ -984,7 +925,7 @@ struct Names {
 
 impl Names {
     /// Names for the rows of `conversation`, when they are its messages.
-    fn new(cx: &AsyncApp, conversation: Option<&str>) -> Self {
+    pub(super) fn new(cx: &AsyncApp, conversation: Option<&str>) -> Self {
         Self {
             people: HashMap::new(),
             apps: HashMap::new(),
@@ -995,7 +936,7 @@ impl Names {
     }
 
     /// `mri`'s name: the engine's, else `carried` (the one a message of theirs carried).
-    async fn name(&mut self, core: &dyn Core, mri: &str, carried: Option<&str>) -> Option<String> {
+    pub(super) async fn name(&mut self, core: &dyn Core, mri: &str, carried: Option<&str>) -> Option<String> {
         self.ask(core, mri).await;
         self.people
             .get(mri)
@@ -1110,7 +1051,13 @@ impl Names {
 
     /// `message` as a row, its text `text`; a channel's (`posts`) with its post or its replies, its subject and its
     /// email.
-    async fn row(&mut self, core: &dyn Core, message: &Message, text: ReadText, posts: Option<&Posts>) -> MessageRow {
+    pub(super) async fn row(
+        &mut self,
+        core: &dyn Core,
+        message: &Message,
+        text: ReadText,
+        posts: Option<&Posts>,
+    ) -> MessageRow {
         let me = core.me();
         let text = self.forward_named(core, message, text).await;
         let app = match message.sender.as_deref() {

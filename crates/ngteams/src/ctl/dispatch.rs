@@ -18,6 +18,7 @@
 //!   joined as the calendar's Join and the pre-join's Join now join them.
 //! - `download` ([`download`]): attachments of a message saved through the account addressed, a read.
 //! - `people`, `person` and `presence` ([`people`]): the people reads through the account addressed.
+//! - `search` ([`search`]): what the app's search gives, the store's and the service's, through the account addressed.
 //! - `open-link` ([`links`]): a meeting's join link opened in its pre-join, any other link showing the window.
 //! - `subscribe` ([`events`]): answered `subscribed` with the stream the connection writes from then on.
 //!
@@ -34,7 +35,7 @@ use teams_ui::{Account, Bridge, Desktop, Engine, Link, Status};
 
 use super::address::{self, Addressed};
 use super::listener::Answer;
-use super::{calendar, calls, chat_admin, download, events, links, people, reads, ui, writes};
+use super::{calendar, calls, chat_admin, download, events, links, people, reads, search, ui, writes};
 use crate::app::Running;
 
 /// The app's version, as `hello` and `status` tell it.
@@ -98,6 +99,9 @@ async fn ask(
     if people::serves(request) {
         return people::answer(running, account, request, cx).await;
     }
+    if search::serves(request) {
+        return search::answer(running, account, request, cx).await;
+    }
     if writes::serves_status(request) {
         return cx.update(|cx| writes::own_status(&alive(running, cx)?, account, request, cx));
     }
@@ -115,7 +119,6 @@ async fn ask(
             | Request::Thread { .. }
             | Request::Teams
             | Request::Unread
-            | Request::Search { .. }
             | Request::Members { .. }
             | Request::Activity { .. } => Step::Read(address::account(running, account, cx)?),
             _ if writes::serves(request) => Step::Write(address::account(running, account, cx)?),

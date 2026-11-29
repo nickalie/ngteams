@@ -18,9 +18,11 @@
 use serde::{Deserialize, Serialize};
 
 pub mod people;
+pub mod search;
 pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
+pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap};
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
@@ -161,17 +163,21 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<String>,
     },
-    /// The account's messages that match the query.
+    /// What the app's search finds for the query on one of its tabs ([`search`]): the messages of the store and the
+    /// service by default.
     Search {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
-        /// Only the messages that arrived at this time or later, in ms since the epoch.
+        /// Only the messages that arrived (the files changed) at this time or later, in ms since the epoch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since: Option<i64>,
-        /// Only the messages that arrived before this time, in ms since the epoch.
+        /// Only the messages that arrived (the files changed) before this time, in ms since the epoch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<i64>,
+        /// The tab (`search --kind`); the messages when it is absent.
+        #[serde(default, skip_serializing_if = "SearchTab::is_messages")]
+        tab: SearchTab,
     },
     /// A chat's members.
     Members { chat: String },
@@ -724,8 +730,18 @@ pub enum Response {
     Teams {
         teams: Vec<TeamRow>,
     },
+    /// The tab `tab` of the search's results: its rows, and the others empty.
     Search {
         messages: Vec<MessageRow>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        people: Vec<PeopleRow>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<FileRow>,
+        #[serde(default, skip_serializing_if = "SearchTab::is_messages")]
+        tab: SearchTab,
+        /// Why the service's part is missing; absent when the service answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service: Option<ServiceGap>,
     },
     Members {
         members: Vec<MemberRow>,
@@ -965,6 +981,13 @@ pub struct MessageRow {
     /// The previews of the links it carries, as the cards under its text, in their order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<LinkRow>,
+    /// A search hit's source. Absent outside `search`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<HitSource>,
+    /// A search hit's place: its chat's title as the chat list names it, or `<team> > <channel>`. Absent outside
+    /// `search`, and for a chat that neither the app nor the service names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// The quotes, links, mentions and origin in its text ([`TextParts`]).
     #[serde(flatten)]
     pub parts: TextParts,

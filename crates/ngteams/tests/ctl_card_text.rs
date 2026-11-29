@@ -110,7 +110,7 @@ fn started(handle: engine::EngineHandle) -> Started<MemorySecretStore> {
 
 fn rows(response: Response) -> Vec<MessageRow> {
     match response {
-        Response::Messages { messages, .. } | Response::Search { messages } => messages,
+        Response::Messages { messages, .. } | Response::Search { messages, .. } => messages,
         other => panic!("not messages: {other:?}"),
     }
 }
@@ -195,6 +195,7 @@ fn messages_and_search_give_the_text_on_a_card() {
         limit: None,
         since: None,
         until: None,
+        tab: teams_ctl::protocol::SearchTab::Messages,
     });
     assert_eq!(
         found.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
