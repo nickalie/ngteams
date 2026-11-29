@@ -327,6 +327,60 @@ CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 nice scripts/build-android.sh --no-daemon
 `gradle.properties` gives the Gradle JVM 2 GiB (`-Xmx2g`). If a daemon runs, stop it with `./gradlew --stop` in
 `mobile/android`.
 
+### Emulator e2e tests (`scripts/android-e2e.sh`)
+
+`scripts/android-e2e.sh` runs the instrumented tests of `app/src/androidTest` on an emulator of the host. They run on
+the `qa` build type: a debuggable build with the application id `com.nickalie.ngteams.qa`, so it never replaces
+another build of the app. Only the `github` flavor has it, and no release builds it.
+
+```sh
+scripts/android-e2e.sh                 # build the qa APKs and the harness, then boot, install and test
+scripts/android-e2e.sh --no-build      # use the APKs and the harness of the last build
+scripts/android-e2e.sh --timeout 1200  # the limit of the whole run in seconds (default 1800)
+```
+
+The script does these steps:
+
+1. It takes a host lock (`flock` on `ngteams-phone.lock` in the AVD home), so only one run occurs at a time.
+2. It builds the harness (`cargo build -p teams-mobile --example android_e2e_harness`) and the qa APK and its test
+   APK (`scripts/build-android.sh --no-daemon --max-workers=2 :app:assembleGithubQa :app:assembleGithubQaAndroidTest`).
+   It sets `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0` and line-table debug information if the caller did not.
+3. It stops with a plain message if the host has less than 3 GB of available RAM (`MemAvailable`).
+4. If the AVD `ngteams-phone` does not exist, it creates it from `system-images;android-36;google_apis;x86_64` in
+   its own AVD home, `~/.local/share/ngteams-android/avd` (`NGTEAMS_AVD_HOME`). The AVD has 2 GB of RAM, 2 cores and
+   a 2 GB data partition.
+5. It boots the AVD headless on its own console port (`NGTEAMS_E2E_PORT`, default 5580): no window, no audio, no
+   boot animation, no snapshot, and with its data wiped. It never touches other AVDs or emulators. If an emulator of
+   another AVD uses the port, the script stops.
+6. It starts the harness and maps the ports of the harness into the emulator with `adb reverse`, so the origins stay
+   `127.0.0.1` on the device.
+7. It installs the two APKs and runs each test class in an instrumentation run of its own, in a fixed order.
+8. On exit (also after a failure, an interrupt or the timeout), it stops the harness, removes the port maps, and
+   stops the emulator that it started. If the run started the adb server and no other device uses it, it stops the
+   adb server too.
+
+The harness (`crates/teams-mobile/examples/android_e2e_harness.rs`) is a host tool. It is an example of the crate,
+so it builds with the dev-dependencies of the crate and never goes into the app. It starts an own server
+(`ngteams-server` in-process on SQLite) behind TLS with a certificate of a made-up certificate authority (`rcgen`).
+The server has an administrator, two made-up users and a 1:1 chat with two messages. The harness also starts the
+mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins and the CA file to a
+ready file, and it stops when the script asks or when the script ends. All data is synthetic and stays on loopback.
+The tests get the origins and the PEM of the certificate authority (base64) as instrumentation arguments.
+
+The tests:
+
+- `FirstRunE2eTest`: on an app with no data, the first-run screen shows. "Confirm" shows the next screen. The app
+  has no sign-in choice yet, so the next screen says that sign-in comes in a later version.
+- `RelaunchE2eTest`: a new process starts on the next screen, because the facade keeps the confirmation in the files
+  of the app. It needs the app data that `FirstRunE2eTest` leaves.
+- `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
+  authority, and the mock service answers HTTP.
+
+The logs go to `target/android-e2e/`: the build logs, `harness.log`, `emulator.log` and the output of each test
+class (`<class>.txt`). After a failure, the script also keeps `logcat.txt` and a screenshot (`failure.png`).
+
+The `android-app` job of the [Android check](ci.md#android-check) runs the same script on the KVM of the GitHub runner.
+
 ## `proto-lab`
 
 The protocol tool uses recorded browser sessions and explicit capture holds. A hold pauses and fails only its

@@ -442,6 +442,13 @@ step fails, it keeps the Gradle reports and the shot comparisons as `android-rep
 installs the SDK platform 37.0 and build tools 36.0.0. The [development guide](development.md#android-app) shows the
 same build on a host.
 
+After the APK check, the `android-app` job runs the emulator e2e tests with `scripts/android-e2e.sh`. The runner has
+KVM: a udev rule gives the job access to `/dev/kvm`, and `sdkmanager` installs the emulator and the image
+`system-images;android-36;google_apis;x86_64`. The script builds the harness and the qa APKs, boots the AVD
+`ngteams-phone` and runs the instrumented tests. If a step fails, the job keeps `target/android-e2e/` (the logs, the
+test output, logcat and a screenshot) as `android-e2e`. The [development guide](development.md#emulator-e2e-tests-scriptsandroid-e2esh)
+describes the script.
+
 ## Releases
 
 The [release workflow](../.github/workflows/release.yml) runs on a push to `main` that changes what ends up in a

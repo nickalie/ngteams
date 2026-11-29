@@ -49,6 +49,8 @@ android {
         // a release build sets both from the release run; local builds keep these
         versionCode = providers.gradleProperty("ngteams.versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("ngteams.versionName").orNull ?: "0.1.0"
+        // the instrumented tests of scripts/android-e2e.sh (src/androidTest), which run on the qa build
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // a literal, because lint reads it (ChromeOsAbiSupport)
             abiFilters += setOf("arm64-v8a", "x86_64")
@@ -69,7 +71,18 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
+        // The build of the emulator e2e tests (scripts/android-e2e.sh): debuggable, with its own application id, so
+        // it never replaces an installed github build. It is never released: release.yml builds github and play
+        // release only.
+        create("qa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            matchingFallbacks += "debug"
+        }
     }
+
+    testBuildType = "qa"
 
     buildFeatures {
         compose = true
@@ -108,9 +121,14 @@ android {
 androidComponents {
     // the Play build is only for release: a debug build of it doubles each test run
     beforeVariants(selector().withFlavor("distribution" to "play").withBuildType("debug")) { it.enable = false }
+    beforeVariants(selector().withFlavor("distribution" to "play").withBuildType("qa")) { it.enable = false }
     // AGP makes a Compose Preview task for each variant, and that task needs the unit test component of the variant.
-    // The release unit tests exist only for it: `test` (and thus `check`) runs the debug unit tests only.
+    // The release and qa unit tests exist only for it: `test` (and thus `check`) runs the debug unit tests only.
+    // AGP makes unit tests for the testBuildType (qa) only, so the debug ones are enabled here too.
     beforeVariants(selector().withBuildType("release")) {
+        it.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
+    beforeVariants(selector().withBuildType("debug")) {
         it.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
     }
     onVariants(selector().withFlavor("distribution" to "play")) { variant ->
@@ -126,7 +144,12 @@ androidComponents {
 // AGP adds the test tasks of the variants to `test` when it evaluates the project
 afterEvaluate {
     tasks.named("test") {
-        setDependsOn(dependsOn.filterNot { (it as? TaskProvider<*>)?.name.orEmpty().endsWith("ReleaseUnitTest") })
+        setDependsOn(
+            dependsOn.filterNot {
+                val name = (it as? TaskProvider<*>)?.name.orEmpty()
+                name.endsWith("ReleaseUnitTest") || name.endsWith("QaUnitTest")
+            },
+        )
     }
 }
 
@@ -206,4 +229,9 @@ dependencies {
     testImplementation(libs.roborazzi.junit.rule)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
+
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
 }

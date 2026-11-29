@@ -45,7 +45,7 @@ subprojects {
     extensions.configure<DetektExtension> {
         buildUponDefaultConfig = true
         config.setFrom(rootProject.file("config/detekt/detekt.yml"))
-        source.setFrom(listOf("main", "test").map { "src/$it/kotlin" })
+        source.setFrom(listOf("main", "test", "androidTest").map { "src/$it/kotlin" })
     }
 
     dependencies {
