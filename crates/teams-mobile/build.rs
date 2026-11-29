@@ -17,7 +17,7 @@ fn main() {
 
 #[cfg(feature = "calls")]
 fn export_webrtc_jni() {
-    // The symbol list comes from the libwebrtc archive that these variables select.
+    // LK_CUSTOM_WEBRTC/LK_DEBUG_WEBRTC select the archive; ANDROID_NDK_HOME selects the llvm-readelf that reads it.
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=LK_CUSTOM_WEBRTC");
     println!("cargo::rerun-if-env-changed=LK_DEBUG_WEBRTC");
