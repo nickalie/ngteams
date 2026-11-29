@@ -423,7 +423,8 @@ fn a_person_lists_a_chat_s_files_and_links_newest_first_as_text_and_as_json() {
     assert_eq!(shared.items[0].sender.as_deref(), Some(LAB_B));
     assert_eq!(shared.items[0].file_type.as_deref(), Some("pdf"));
     assert_eq!(shared.items[0].time, 1_700_000_003_000);
-    assert_eq!(shared.cut, Some(Cut::Limit));
+    // the next file is older than the page's one time
+    assert_eq!((shared.cut, shared.until), (Some(Cut::Limit), Some(1_700_000_003_000)));
 
     let wiki_only = answer_of(&lab.ctl(
         "list",

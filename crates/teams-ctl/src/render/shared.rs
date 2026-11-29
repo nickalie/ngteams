@@ -1,7 +1,7 @@
 //! What a chat's Shared tab lists, for a person: the chat as `key: value` lines, then a table of the items, or a
 //! sentence when there is none. A file's row gives its type, its message and its index for `download`; a link's
 //! type is `link`. A line under the table says when more items remain, and the exact `--until` of the next page when
-//! the rows span more than one time (a cut page ends on a whole time).
+//! the answer gives one (a cut page ends on a whole time).
 
 use std::fmt::Write as _;
 
@@ -17,7 +17,7 @@ pub const MORE_SHARED: &str = "(more items remain: a larger --limit gives them)"
 /// What `shared` says when the next row did not fit on the answer's line.
 pub const SHARED_CUT: &str = "(the answer was too large to give all items)";
 
-/// The line under a cut answer that gives the next page: the items older than `at`, the last row's time.
+/// The line under a cut answer that gives the next page: the items older than `at`, the answer's `until`.
 #[must_use]
 pub fn older_shared(at: i64) -> String {
     let until = DateTime::from_timestamp_millis(at)
@@ -50,10 +50,8 @@ pub(super) fn shared(shared: &Shared) -> String {
         }
         None => {}
     }
-    if let (Some(_), Some(first), Some(last)) = (shared.cut, shared.items.first(), shared.items.last())
-        && first.time != last.time
-    {
-        let _ = writeln!(text, "{}", older_shared(last.time));
+    if let (Some(_), Some(until)) = (shared.cut, shared.until) {
+        let _ = writeln!(text, "{}", older_shared(until));
     }
     text
 }

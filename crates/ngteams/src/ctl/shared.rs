@@ -7,8 +7,9 @@
 //!   as the tab lists them. A channel's are the store's: `messages` on the channel syncs it. `pick` and `search`
 //!   keep what the tab's pills and keyword box keep ([`filtered`]), `since` and `until` a time window, `limit` the
 //!   newest of them ([`SHARED_ROWS`] by default, [`MAX_SHARED_ROWS`] at most).
-//! - **A page's end**: a cut answer ends before the items of the first time that it leaves out ([`whole`]), so
-//!   `--until` its last row's time gives the next page and skips nothing.
+//! - **A page's end**: a cut answer ends before the items of the first time that it leaves out ([`whole`]), and its
+//!   `until`, the last row's time, gives the next page and skips nothing. When every row has the time of the first
+//!   item left out, no `until` can: the answer has none, and only a larger `limit` gives the rest.
 //! - **A file's row** names its message and its index among the attachments of the message, as `download` numbers
 //!   them: the message's files come first, in their order ([`chat_view::files_of`]).
 //! - **Who shared**: each sender's name from the engine ([`Core::person`]), as the tab names them, those it gave
@@ -105,7 +106,7 @@ async fn shared(
     let target = address::conversation(core, wanted).await?;
     let messages = stored_messages(core, target.id.clone()).await;
     let all = shared_items(&messages);
-    let (items, more) = kept(&all, ask);
+    let (items, next) = kept(&all, ask);
     let names = names(core, &items, executor).await;
     let by_id: HashMap<&str, &Message> = messages.iter().map(|message| (message.id.as_str(), message)).collect();
     let rows = items
@@ -117,13 +118,14 @@ async fn shared(
         title,
         items: Vec::new(),
         cut: Some(Cut::Limit),
+        until: None,
     };
-    Ok(fit(frame, rows, more))
+    Ok(fit(frame, rows, next))
 }
 
-/// The items of `all` that `ask` keeps, the newest first, at most its limit and cut on a [`whole`] time; and whether
-/// more were kept.
-fn kept<'a>(all: &'a [SharedItem], ask: Ask<'_>) -> (Vec<&'a SharedItem>, bool) {
+/// The items of `all` that `ask` keeps, the newest first, at most its limit and cut on a [`whole`] time; and the time
+/// of the first item that it left out.
+fn kept<'a>(all: &'a [SharedItem], ask: Ask<'_>) -> (Vec<&'a SharedItem>, Option<i64>) {
     let filter = match ask.pick {
         SharedPick::All => SharedFilter::Recent,
         SharedPick::Files => SharedFilter::Files,
@@ -138,7 +140,7 @@ fn kept<'a>(all: &'a [SharedItem], ask: Ask<'_>) -> (Vec<&'a SharedItem>, bool) 
     if let Some(next) = next {
         whole(&mut items, next, |item| item.time);
     }
-    (items, next.is_some())
+    (items, next)
 }
 
 /// `rows`, the newest first, without its last rows of the time `next`, which the next page then gives; all of them
@@ -207,31 +209,45 @@ fn index_of(message: &Message, file: &teams_proto::chat::SharedFile) -> Option<u
     u32::try_from(at + 1).ok()
 }
 
-/// `frame` with the `rows` that fit on its line: cut at the limit when `more` were kept, or on a [`whole`] time where
-/// a row does not fit.
-fn fit(mut frame: Shared, rows: impl Iterator<Item = SharedRow>, more: bool) -> Shared {
+/// `frame` with the `rows` that fit on its line: cut at the limit when an item of the time `next` was left out, or on
+/// a [`whole`] time where a row does not fit; and the `until` of the next page when the cut left a whole time.
+fn fit(mut frame: Shared, rows: impl Iterator<Item = SharedRow>, next: Option<i64>) -> Shared {
     let line = ResponseLine {
         id: u64::MAX,
         outcome: Outcome::Ok(Response::Shared(Box::new(frame.clone()))),
     };
     let mut room = MAX_LINE.saturating_sub(codec::encode(&line).map_or(MAX_LINE, |line| line.len()));
-    frame.cut = more.then_some(Cut::Limit);
+    frame.cut = next.map(|_| Cut::Limit);
+    let mut next = next;
     for row in rows {
         // its own line's break stands for the comma
         let size = codec::encode(&row).map_or(usize::MAX, |line| line.len());
         if size > room {
             frame.cut = Some(Cut::Line);
+            next = Some(row.time);
             whole(&mut frame.items, row.time, |item| item.time);
             break;
         }
         room -= size;
         frame.items.push(row);
     }
+    frame.until = next.and_then(|next| frame.items.last().map(|last| last.time).filter(|&last| last != next));
     frame
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use teams_core::sync::{CatchUpReport, Synced};
+    use teams_core::{
+        Action, Answer, Availability, CalendarEvent, CallAction, CallId, ChatListing, EngineError, FileStream, Person,
+        PictureBytes, Reply, Strip, Transient, TransientSent,
+    };
+    use teams_store::{
+        Conversation, Member, MessagePage, OutboxEntry, PageCursor, Reaction, ReadHorizon, SearchHit, Team,
+    };
+
     use super::*;
 
     const CHAT: &str = "19:made-up-shared@thread.v2";
@@ -289,13 +305,13 @@ mod tests {
     }
 
     fn rows(all: &[SharedItem], messages: &[Message], ask: Ask<'_>) -> Shared {
-        let (items, more) = kept(all, ask);
+        let (items, next) = kept(all, ask);
         let names = HashMap::from([(ME.to_owned(), "Made Up".to_owned())]);
         let rows = items.iter().map(|item| {
             let message = messages.iter().find(|message| message.id == item.message);
             row(item, message.unwrap(), &names)
         });
-        fit(Shared::default(), rows, more)
+        fit(Shared::default(), rows, next)
     }
 
     #[test]
@@ -363,23 +379,44 @@ mod tests {
     fn a_page_ends_before_the_items_of_the_time_it_leaves_out() {
         let messages = messages();
         let all = shared_items(&messages);
-        let page = |ask: Ask<'_>| -> (Vec<String>, Option<Cut>) {
+        let page = |ask: Ask<'_>| -> (Vec<String>, Option<Cut>, Option<i64>) {
             let read = rows(&all, &messages, ask);
-            (read.items.into_iter().map(|row| row.name).collect(), read.cut)
+            (
+                read.items.into_iter().map(|row| row.name).collect(),
+                read.cut,
+                read.until,
+            )
         };
-        let (first, cut) = page(Ask { limit: 2, ..ask() });
-        assert_eq!((first, cut), (vec!["the wiki".to_owned()], Some(Cut::Limit)));
+        let (first, cut, until) = page(Ask { limit: 2, ..ask() });
+        assert_eq!(
+            (first, cut, until),
+            (vec!["the wiki".to_owned()], Some(Cut::Limit), Some(3000))
+        );
         let next = Ask {
-            window: Window::new(None, Some(3000)),
+            window: Window::new(None, until),
             ..ask()
         };
-        assert_eq!(page(next).0, ["a.pdf", "b.docx", "old.txt"]);
-        let files = Ask {
+        assert_eq!(
+            page(next),
+            (
+                vec!["a.pdf".to_owned(), "b.docx".to_owned(), "old.txt".to_owned()],
+                None,
+                None
+            )
+        );
+        let files = |limit| Ask {
             pick: SharedPick::Files,
-            limit: 1,
+            limit,
             ..ask()
         };
-        assert_eq!(page(files), (vec!["a.pdf".to_owned()], Some(Cut::Limit)));
+        assert_eq!(page(files(1)), (vec!["a.pdf".to_owned()], Some(Cut::Limit), None));
+        let one_time = page(files(2));
+        assert_eq!(
+            one_time.2,
+            Some(2000),
+            "the next item is older than the page's one time"
+        );
+        assert_eq!(one_time.0, ["a.pdf", "b.docx"]);
     }
 
     #[test]
@@ -398,13 +435,112 @@ mod tests {
             time,
             ..SharedRow::default()
         };
-        let read = fit(Shared::default(), [big(3), big(2), big(1)].into_iter(), false);
+        let read = fit(Shared::default(), [big(3), big(2), big(1)].into_iter(), None);
         assert_eq!(read.items.len(), 2);
-        assert_eq!(read.cut, Some(Cut::Line));
-        let read = fit(Shared::default(), [big(3), big(2), big(2)].into_iter(), false);
+        assert_eq!((read.cut, read.until), (Some(Cut::Line), Some(2)));
+        let read = fit(Shared::default(), [big(3), big(2), big(2)].into_iter(), None);
         assert_eq!(read.items.iter().map(|row| row.time).collect::<Vec<_>>(), [3]);
-        let read = fit(Shared::default(), [big(2), big(2), big(2)].into_iter(), false);
-        assert_eq!(read.items.len(), 2);
+        assert_eq!(read.until, Some(3));
+        let read = fit(Shared::default(), [big(2), big(2), big(2)].into_iter(), None);
+        assert_eq!((read.items.len(), read.until), (2, None));
+        let read = fit(Shared::default(), [big(2), big(2)].into_iter(), Some(1));
+        assert_eq!((read.cut, read.until), (Some(Cut::Limit), Some(2)));
+    }
+
+    const QUICK: &str = "8:orgid:made-up-quick";
+    const SLOW: &str = "8:orgid:made-up-slow";
+
+    /// An engine that names `QUICK` at once and never answers for anyone else.
+    #[derive(Default)]
+    struct Named {
+        held: Mutex<Vec<Answer<Person>>>,
+    }
+
+    macro_rules! stopped {
+        ($($name:ident($($arg:ty),*) -> $out:ty;)*) => {
+            $(fn $name(&self, $(_: $arg),*) -> Reply<$out> {
+                Reply::ready(Err(EngineError::Stopped))
+            })*
+        };
+    }
+
+    impl Core for Named {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        fn person(&self, mri: String) -> Reply<Person> {
+            if mri != QUICK {
+                let (answer, reply) = Reply::later();
+                self.held.lock().unwrap().push(answer);
+                return reply;
+            }
+            Reply::ready(Ok(Person {
+                mri,
+                name: Some("Quick Engine".to_owned()),
+                from: None,
+                picture: None,
+                looking: false,
+            }))
+        }
+
+        stopped! {
+            write(Action) -> OutboxEntry;
+            resend(i64) -> OutboxEntry;
+            transient(Transient) -> TransientSent;
+            own_availability(teams_core::OwnStatus) -> TransientSent;
+            sync() -> CatchUpReport;
+            load_older(String) -> Option<Synced>;
+            conversations(usize) -> Vec<Conversation>;
+            messages(String, Option<PageCursor>, usize) -> MessagePage;
+            message(String, String) -> Option<Message>;
+            reactions(String, String) -> Vec<Reaction>;
+            members(String) -> Vec<Member>;
+            unread_count(String) -> u64;
+            presence(String) -> Availability;
+            reaction_animation(String) -> Option<Strip>;
+            message_picture(String) -> Option<PictureBytes>;
+            file_thumbnail(String) -> Option<PictureBytes>;
+            file_stream(String, u64, u64) -> FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<OutboxEntry>;
+            outbox_unsettled(String) -> Vec<OutboxEntry>;
+            left_by_earlier_runs() -> Vec<OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<SearchHit>;
+            teams() -> Option<Vec<Team>>;
+            chat_listing() -> ChatListing;
+            sync_conversation(String) -> Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(CallAction) -> CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
+    #[gpui::test]
+    async fn a_late_name_keeps_the_names_that_came_in_time(cx: &mut gpui::TestAppContext) {
+        let messages = messages();
+        let mut items = shared_items(&messages);
+        items[0].sender = Some(QUICK.to_owned());
+        items[1].sender = Some(SLOW.to_owned());
+        let core = std::sync::Arc::new(Named::default());
+        let executor = cx.executor();
+        let read = executor.spawn({
+            let core = core.clone();
+            let executor = executor.clone();
+            async move {
+                let refs: Vec<&SharedItem> = items.iter().collect();
+                names(&*core, &refs, &executor).await
+            }
+        });
+        executor.advance_clock(SHARED_NAMES);
+        let got = read.await;
+        assert_eq!(got, HashMap::from([(QUICK.to_owned(), "Quick Engine".to_owned())]));
+        assert!(!core.held.lock().unwrap().is_empty(), "the slow read was still open");
     }
 
     #[test]

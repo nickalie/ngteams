@@ -913,11 +913,11 @@ pub enum HistoryEnd {
     Since,
 }
 
-/// Why a `messages` or `thread` answer stopped while older messages remain.
+/// Why a `messages`, `thread` or `shared` answer stopped while older rows remain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Cut {
-    /// The answer holds as many rows as the request's limit.
+    /// The request's limit was reached. A `shared` answer can hold fewer rows: its page ends on a whole time.
     Limit,
     /// The next row does not fit on the answer's line ([`crate::codec::MAX_LINE`]).
     Line,

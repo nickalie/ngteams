@@ -3048,6 +3048,7 @@ fn shared_and_files_ask_the_tab_s_items_and_print_them() {
             index: Some(1),
         }],
         cut: None,
+        until: None,
     }));
     let cases: [(&[&str], Request); 2] = [
         (

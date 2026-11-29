@@ -90,4 +90,8 @@ pub struct Shared {
     /// Why the answer stopped while more items remain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cut: Option<Cut>,
+    /// With `cut`: the `until` (ms) that gives the next page, the last row's time, when the page ended on a whole
+    /// time. Absent when the rows and the next item have one time: then only a larger `limit` gives the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
