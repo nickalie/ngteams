@@ -5,7 +5,7 @@
 //! - **Markdown** ([`markdown_doc`]): each format becomes the block or the mark the box's format bar makes. A heading
 //!   is level 3 at most, as the box makes no other. A block of code drops its language, as the box writes
 //!   `plaintext`. HTML in the markdown stays text. A line break in a paragraph stays one, as Shift+Enter in the box.
-//! - **Mentions** ([`place`]): each `@<name>` outside code becomes a mention atom of the person, shown as `<name>`,
+//! - **Mentions** ([`place`]): each `@<name>` outside code and links becomes a mention atom of the person, shown as `<name>`,
 //!   as the box's picker puts one. A mention takes only a person of the chat's other members and, in a group chat,
 //!   Everyone ([`compose::candidates`], [`compose::offered`]), not a bot that the box can also offer. A mention that
 //!   the text does not hold, with an empty name, or of someone else, is refused: the text never goes out without it.
@@ -57,7 +57,9 @@ pub async fn message_text(
             if !place(&mut doc, mri, name) {
                 return Err(CtlError::new(
                     ErrorCode::BadRequest,
-                    format!("the text holds no @{name} outside code: write it where the mention of {mri} goes"),
+                    format!(
+                        "the text holds no @{name} outside code and links: write it where the mention of {mri} goes"
+                    ),
                 ));
             }
         }
@@ -149,8 +151,8 @@ struct Builder {
     heading: Option<u8>,
     marks: Marks,
     link: Option<String>,
-    /// The open image's address and the link it is in, if any: that link, else the address, links its text.
-    image: Option<(String, Option<String>)>,
+    /// The open images, the innermost last.
+    images: Vec<Image>,
     /// The kinds of the lists that are open, the innermost last.
     lists: Vec<Kind>,
     quotes: usize,
@@ -158,8 +160,15 @@ struct Builder {
     code: Option<String>,
     /// Whether the open list item had a paragraph: the next one starts on a new line of it.
     item_paragraph: bool,
-    /// Whether the open image showed alt text: one without it shows its address.
-    image_alt: bool,
+}
+
+/// An image that is open in the markdown.
+struct Image {
+    address: String,
+    /// The link that the image is in, if any: that link, else the address, links its text.
+    outer: Option<String>,
+    /// Whether it showed text: one without it shows its address.
+    shown: bool,
 }
 
 impl Builder {
@@ -210,8 +219,11 @@ impl Builder {
                 let address = dest_url.into_string();
                 let outer = self.link.clone();
                 self.link = Some(outer.clone().unwrap_or_else(|| address.clone()));
-                self.image = Some((address, outer));
-                self.image_alt = false;
+                self.images.push(Image {
+                    address,
+                    outer,
+                    shown: false,
+                });
             }
             _ => {}
         }
@@ -240,11 +252,11 @@ impl Builder {
             TagEnd::Strikethrough => self.marks = self.marks.without(Marks::STRIKE),
             TagEnd::Link => self.link = None,
             TagEnd::Image => {
-                if let Some((address, outer)) = self.image.take() {
-                    if !self.image_alt {
-                        self.push(&address, self.marks);
+                if let Some(image) = self.images.pop() {
+                    if !image.shown {
+                        self.push(&image.address, self.marks);
                     }
-                    self.link = outer;
+                    self.link = image.outer;
                 }
             }
             _ => {}
@@ -255,12 +267,14 @@ impl Builder {
         if let Some(code) = &mut self.code {
             code.push_str(text);
         } else {
-            self.image_alt = true;
             self.push(text, self.marks);
         }
     }
 
     fn push(&mut self, text: &str, marks: Marks) {
+        for image in &mut self.images {
+            image.shown = true;
+        }
         let attrs = Attrs {
             marks,
             link: self.link.clone(),
@@ -381,7 +395,7 @@ mod tests {
     const MENTION_1_BEA_LAB: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\">Bea Lab</span></readonly>";
     const MENTION_1_ALL: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\">All</span></readonly>";
 
-    /// An engine whose every chat has the account, Bea (named) and one person with no name.
+    /// An engine whose every chat has the account, Bea (named) and one person whose person read fails.
     struct Roster;
 
     macro_rules! stopped {
@@ -405,6 +419,9 @@ mod tests {
         }
 
         fn person(&self, mri: String) -> Reply<Person> {
+            if mri == NAMELESS {
+                return Reply::ready(Err(EngineError::Stopped));
+            }
             let name = (mri == BEA).then(|| "Bea Lab".to_owned());
             Reply::ready(Ok(Person {
                 mri,
@@ -416,52 +433,6 @@ mod tests {
         }
 
         stopped! {
-            write(Action) -> OutboxEntry;
-            resend(i64) -> OutboxEntry;
-            transient(Transient) -> TransientSent;
-            own_availability(teams_core::OwnStatus) -> TransientSent;
-            sync() -> CatchUpReport;
-            load_older(String) -> Option<Synced>;
-            conversations(usize) -> Vec<Conversation>;
-            messages(String, Option<PageCursor>, usize) -> MessagePage;
-            message(String, String) -> Option<Message>;
-            reactions(String, String) -> Vec<Reaction>;
-            unread_count(String) -> u64;
-            presence(String) -> Availability;
-            reaction_animation(String) -> Option<Strip>;
-            message_picture(String) -> Option<PictureBytes>;
-            file_thumbnail(String) -> Option<PictureBytes>;
-            file_stream(String, u64, u64) -> FileStream;
-            file_size(String) -> u64;
-            recent_reactions(usize) -> Vec<String>;
-            frequent_reactions(usize) -> Vec<String>;
-            read_horizon(String) -> Option<ReadHorizon>;
-            history_complete(String) -> Option<bool>;
-            outbox_entry(i64) -> Option<OutboxEntry>;
-            outbox_unsettled(String) -> Vec<OutboxEntry>;
-            left_by_earlier_runs() -> Vec<OutboxEntry>;
-            search(String, Vec<String>, usize) -> Vec<SearchHit>;
-            teams() -> Option<Vec<Team>>;
-            chat_listing() -> ChatListing;
-            sync_conversation(String) -> Synced;
-            reply_roots(String) -> Vec<(String, String)>;
-            call(CallAction) -> CallId;
-            calendar(i64, i64) -> Vec<CalendarEvent>;
-            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
-        }
-    }
-
-    /// An engine that stopped: it answers every read with [`EngineError::Stopped`].
-    struct Stopped;
-
-    impl Core for Stopped {
-        fn me(&self) -> &str {
-            ME
-        }
-
-        stopped! {
-            members(String) -> Vec<Member>;
-            person(String) -> Person;
             write(Action) -> OutboxEntry;
             resend(i64) -> OutboxEntry;
             transient(Transient) -> TransientSent;
@@ -604,9 +575,16 @@ mod tests {
     }
 
     #[test]
+    fn a_member_whose_person_read_fails_is_offered_by_mri() {
+        let text = html(&format!("@{NAMELESS}"), false, &[mention(NAMELESS, None)]).unwrap();
+        let mentioned: Vec<&str> = text.mentioned().values().map(Mri::as_str).collect();
+        assert_eq!(mentioned, [NAMELESS]);
+    }
+
+    #[test]
     fn a_mention_in_a_stopped_engine_is_the_engine_error() {
         let error = now(message_text(
-            &Stopped,
+            &teams_ui::StoppedCore::new(ME),
             GROUP,
             "@Bea Lab",
             false,
@@ -644,6 +622,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(after.html(), format!("<p>{link}x docs</a></p>"));
+    }
+
+    #[test]
+    fn an_image_in_the_text_of_an_image_ends_with_its_links() {
+        let link = "<a href=\"https://example.invalid/u1\" rel=\"noreferrer noopener\" title=\"https://example.invalid/u1\" target=\"_blank\">";
+        let text = html(
+            "![a ![b](https://example.invalid/u2)](https://example.invalid/u1) @Bea Lab\n\nnext",
+            true,
+            &[mention(BEA, None)],
+        )
+        .unwrap();
+        assert_eq!(
+            text.html(),
+            format!("<p>{link}a b</a> {MENTION_0_BEA_LAB}</p><p>next</p>")
+        );
     }
 
     #[test]

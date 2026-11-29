@@ -798,10 +798,11 @@ async fn read_candidates(core: Arc<dyn Core>, conversation: String) -> Vec<Candi
     candidates(core.as_ref(), &conversation).await.unwrap_or_default()
 }
 
-/// The chat's members the picker may offer: work accounts but the account, by name (the MRI for one with no name).
+/// The chat's members the picker may offer: work accounts but the account, by name (the MRI for one with no name or
+/// whose person read failed).
 ///
 /// # Errors
-/// The engine's, from its members or a person read.
+/// The engine's, from its members read.
 pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
     let members = core.members(conversation.to_owned()).await?;
     let me = core.me().to_owned();
@@ -810,7 +811,11 @@ pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candi
         if member.mri == me || !member.mri.starts_with("8:orgid:") {
             continue;
         }
-        let name = core.person(member.mri.clone()).await?.name;
+        let name = core
+            .person(member.mri.clone())
+            .await
+            .ok()
+            .and_then(|person| person.name);
         found.push(Candidate {
             name: name.unwrap_or_else(|| member.mri.clone()).into(),
             mri: member.mri,
