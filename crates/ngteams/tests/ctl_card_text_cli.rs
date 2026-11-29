@@ -658,7 +658,22 @@ fn wait_message_gives_the_text_of_a_new_card() {
     );
     assert_eq!(run.code, 0, "{run:?}");
     assert!(
-        run.stdout.contains(&format!("Workflows: {}", one_line(&text))),
+        run.stdout
+            .contains(&format!("Workflows (bot): (card) {}", one_line(&text))),
         "{run:?}"
     );
+
+    // the event row has the marks of the card's `messages` row
+    let table = lab.ctl(&["messages", AB_CHAT]);
+    assert_eq!(table.code, 0, "{table:?}");
+    let rows: Vec<&str> = table
+        .stdout
+        .lines()
+        .filter(|row| row.contains("Queue drained"))
+        .collect();
+    assert!(!rows.is_empty(), "{table:?}");
+    for row in rows {
+        assert!(row.contains("Workflows (bot)"), "{row}");
+        assert!(row.ends_with(&format!("(card) {}", one_line(&text))), "{row}");
+    }
 }

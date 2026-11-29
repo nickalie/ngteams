@@ -752,7 +752,7 @@ fn creates_a_chat_as_offered(path: &Path, text: &str) -> bool {
         // the read-only mode
         assert_eq!(text.matches("Action::CreateChat").count(), 1);
         assert!(text.contains("core.write(action)"));
-        assert!(text.contains("if core.read_only()"));
+        assert!(text.contains("if account.core.read_only()"));
         return true;
     }
     false
