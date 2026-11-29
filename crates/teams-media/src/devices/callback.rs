@@ -485,4 +485,187 @@ mod tests {
         .unwrap();
         assert!(matches!(error, DeviceError::Closed));
     }
+
+    /// AAudio's callbacks are not of one length: odd, short, longer than a frame, and changing.
+    const ODD_LENGTHS: [usize; 9] = [1, 7, 479, 481, 13, 960, 2047, 3, 441];
+
+    /// A sample whose value is its index, exact for each index below 2^24.
+    fn exact(index: usize) -> f32 {
+        let index = u32::try_from(index).unwrap();
+        f32::from(u16::try_from(index >> 16).unwrap()) * 65_536.0 + f32::from(u16::try_from(index & 0xffff).unwrap())
+    }
+
+    fn exact_ramp(from: usize, count: usize) -> Vec<f32> {
+        (from..from + count).map(exact).collect()
+    }
+
+    fn is_whole_frame(frame: &AudioFrame) -> bool {
+        let samples = frame.samples();
+        samples[0] % 480.0 == 0.0
+            && samples
+                .windows(2)
+                .all(|pair| (pair[1] - pair[0] - 1.0).abs() < f32::EPSILON)
+    }
+
+    /// The callback's side of the newest stream, for the test to drive.
+    type Feed<S> = Arc<Mutex<Option<S>>>;
+
+    /// A device whose callbacks the test drives: the open hands the callback's side to the test.
+    fn driven<S: Send + 'static>() -> (Fake, Feed<S>, impl FnMut(S, Reopen) -> Result<FakeStream, DeviceError>) {
+        let fake = Fake::default();
+        let feed: Feed<S> = Arc::default();
+        let (opener, into) = (fake.clone(), Arc::clone(&feed));
+        let open = move |side, reopen| {
+            *into.lock().unwrap() = Some(side);
+            opener.open(reopen)
+        };
+        (fake, feed, open)
+    }
+
+    #[test]
+    fn callbacks_of_odd_and_changing_lengths_give_exact_frames_without_a_gap() {
+        let (_fake, feed, open) = driven();
+        let mut microphone = microphone("test-microphone", open).unwrap();
+        let (mut sent, mut read) = (0, 0);
+        for length in ODD_LENGTHS.iter().cycle().take(900) {
+            feed.lock().unwrap().as_mut().unwrap().take(&exact_ramp(sent, *length));
+            sent += length;
+            while let Some(frame) = microphone.next_frame(NOW).unwrap() {
+                assert_eq!(frame.samples()[..], exact_ramp(read, FRAME_SAMPLES)[..]);
+                read += FRAME_SAMPLES;
+            }
+        }
+        assert_eq!(
+            read,
+            sent / FRAME_SAMPLES * FRAME_SAMPLES,
+            "only a part of a frame waits"
+        );
+    }
+
+    #[test]
+    fn a_long_run_with_a_slow_reader_keeps_200_ms_of_the_newest_whole_frames() {
+        let (_fake, feed, open) = driven();
+        let mut microphone = microphone("test-microphone", open).unwrap();
+        let (mut sent, mut previous) = (0, -1.0);
+        for (callback, length) in ODD_LENGTHS.iter().cycle().take(20_000).enumerate() {
+            feed.lock().unwrap().as_mut().unwrap().take(&exact_ramp(sent, *length));
+            sent += length;
+            assert!(microphone.frames.with_items(|items| items.len()) <= MICROPHONE_FRAMES);
+            if callback % 5 == 0
+                && let Some(frame) = microphone.next_frame(NOW).unwrap()
+            {
+                assert!(is_whole_frame(&frame), "a frame is 10 ms of samples in order");
+                assert!(frame.samples()[0] > previous, "frames come in order");
+                previous = frame.samples()[0];
+            }
+        }
+        let mut last = None;
+        while let Some(frame) = microphone.next_frame(NOW).unwrap() {
+            last = Some(frame);
+        }
+        let newest = (sent / FRAME_SAMPLES - 1) * FRAME_SAMPLES;
+        assert_eq!(last.unwrap().samples()[..], exact_ramp(newest, FRAME_SAMPLES)[..]);
+    }
+
+    #[test]
+    fn a_long_run_with_a_fast_call_keeps_the_speaker_at_200_ms_and_in_order() {
+        let (_fake, feed, open) = driven();
+        let mut speaker = speaker("test-speaker", open).unwrap();
+        let (mut sent, mut previous, mut out) = (0, -1.0, Vec::new());
+        for (callback, length) in ODD_LENGTHS.iter().cycle().take(20_000).enumerate() {
+            for _ in 0..=callback % 2 {
+                let frame = AudioFrame::from_samples(&exact_ramp(sent, FRAME_SAMPLES)).unwrap();
+                speaker.play(&frame).unwrap();
+                sent += FRAME_SAMPLES;
+            }
+            assert!(speaker.samples.with_items(|items| items.len()) <= SPEAKER_SAMPLES);
+            out.clear();
+            out.resize(*length, 1.0);
+            let silence = feed.lock().unwrap().as_mut().unwrap().fill(&mut out);
+            if callback >= 2 {
+                assert_eq!(
+                    silence, 0,
+                    "a call that plays more than the speaker takes never runs dry"
+                );
+            }
+            for sample in &out[..out.len() - silence] {
+                assert!(*sample > previous, "the speaker plays in order");
+                previous = *sample;
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_run_with_a_slow_call_runs_dry_and_starts_again_at_20_ms_and_loses_nothing() {
+        let (_fake, feed, open) = driven();
+        let mut speaker = speaker("test-speaker", open).unwrap();
+        let (mut sent, mut heard, mut playing, mut starts, mut out) = (0, 0, false, 0, Vec::new());
+        for (callback, length) in ODD_LENGTHS.iter().cycle().take(20_000).enumerate() {
+            if callback % 2 == 0 {
+                let frame = AudioFrame::from_samples(&exact_ramp(sent, FRAME_SAMPLES)).unwrap();
+                speaker.play(&frame).unwrap();
+                sent += FRAME_SAMPLES;
+            }
+            let queued = speaker.samples.with_items(|items| items.len());
+            let expected = if playing || queued >= SPEAKER_START {
+                queued.min(*length)
+            } else {
+                0
+            };
+            out.clear();
+            out.resize(*length, 1.0);
+            let silence = feed.lock().unwrap().as_mut().unwrap().fill(&mut out);
+            assert_eq!(*length - silence, expected);
+            assert_eq!(out[..expected], exact_ramp(heard, expected)[..]);
+            assert!(out[expected..].iter().all(|sample| *sample == 0.0));
+            if !playing && expected > 0 {
+                starts += 1;
+            }
+            heard += expected;
+            playing = silence == 0;
+        }
+        assert!(
+            starts > 100,
+            "the speaker started again after each time it ran dry: {starts}"
+        );
+        assert_eq!(heard + speaker.samples.with_items(|items| items.len()), sent);
+    }
+
+    #[test]
+    fn a_disconnected_microphone_opens_again_and_does_not_mix_the_two_streams() {
+        let (fake, feed, open) = driven();
+        let mut microphone = microphone("test-microphone", open).unwrap();
+        feed.lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .take(&ramp(0, FRAME_SAMPLES + 100));
+        fake.disconnect();
+        Fake::wait_for(&fake.opens, 2);
+        feed.lock().unwrap().as_mut().unwrap().take(&ramp(1000, FRAME_SAMPLES));
+        let first = microphone.next_frame(LONG).unwrap().unwrap();
+        assert_eq!(first.samples()[..], ramp(0, FRAME_SAMPLES)[..]);
+        let second = microphone.next_frame(LONG).unwrap().unwrap();
+        assert_eq!(
+            second.samples()[..],
+            ramp(1000, FRAME_SAMPLES)[..],
+            "the old stream's part of a frame is gone with it"
+        );
+        assert_eq!(microphone.next_frame(NOW).unwrap(), None);
+    }
+
+    #[test]
+    fn a_speaker_that_disconnects_again_and_again_holds_one_stream_each_time() {
+        let (fake, _feed, open) = driven::<Playback>();
+        let mut speaker = speaker("test-speaker", open).unwrap();
+        for opens in 2..=6 {
+            fake.disconnect();
+            Fake::wait_for(&fake.opens, opens);
+            speaker.play(&AudioFrame::silence()).unwrap();
+        }
+        Fake::wait_for(&fake.drops, 5);
+        drop(speaker);
+        assert_eq!(fake.opens.load(Ordering::SeqCst), 6);
+        assert_eq!(fake.drops.load(Ordering::SeqCst), 6, "each stream is dropped once");
+    }
 }
