@@ -105,6 +105,18 @@ impl Own {
     fn account(&self) -> PersonalAccount {
         self.files.ask_for_on(ADMIN, &self.server).unwrap()
     }
+
+    /// Asserts that no request outside the admin API and `/api/account/v1/me` carried a token.
+    fn assert_token_only_on_admin_api(&self) {
+        let requests = RT.block_on(self.backend.received_requests()).unwrap();
+        let elsewhere: Vec<_> = requests
+            .iter()
+            .filter(|request| request.headers.contains_key("authorization"))
+            .map(|request| request.url.path().to_owned())
+            .filter(|at| !at.starts_with("/api/admin/v1/") && at != "/api/account/v1/me")
+            .collect();
+        assert!(elsewhere.is_empty(), "a token went to {elsewhere:?}");
+    }
 }
 
 fn service_of(
@@ -364,6 +376,7 @@ fn an_administrator_manages_the_servers_users() {
         AdminProblem::NotFound
     );
     assert!(!*service.demoted().borrow());
+    own.assert_token_only_on_admin_api();
 }
 
 #[test]
@@ -460,6 +473,7 @@ fn an_administrator_manages_the_servers_apps() {
         (connection.origin, connection.issuer.as_str()),
         (own.server.origin.clone(), "https://own.example.test/bot")
     );
+    own.assert_token_only_on_admin_api();
 }
 
 #[test]
