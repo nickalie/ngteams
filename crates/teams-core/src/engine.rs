@@ -634,6 +634,9 @@ pub enum EngineError {
     /// The calendar couldn't be read, or its answer wasn't in the shape the web client reads ([`crate::calendar`]).
     #[error("the calendar couldn't be read")]
     CalendarUnread,
+    /// A team's people came back empty, which no team is: its read failed on the way.
+    #[error("the team's people couldn't be read")]
+    RosterUnread,
     /// The service has no event of the id asked for (its read answered 404, [`crate::calendar`]).
     #[error("the calendar has no such event")]
     NoSuchEvent,
@@ -704,6 +707,7 @@ impl EngineError {
             Self::FileUnavailable => "file unavailable",
             Self::FileUnread => "file unread",
             Self::CalendarUnread => "calendar unread",
+            Self::RosterUnread => "roster unread",
             Self::NoSuchEvent => "no such event",
             Self::MeetingUnread => "meeting unread",
             Self::RecapUnread => "recap unread",

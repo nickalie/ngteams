@@ -36,8 +36,8 @@ pub struct Rich<'a> {
 /// docs). The names of the people offered are waited for as the box's picker waits ([`compose::NAME_WAIT`]).
 ///
 /// # Errors
-/// [`ErrorCode::BadRequest`]: the text shows nothing, `teams-proto` refuses it, a mention is not of another member
-/// (or Everyone in a group chat), its name is empty, or the text holds no `@<name>` of it; the engine's.
+/// [`ErrorCode::BadRequest`]: the text shows nothing, `teams-proto` refuses it, a mention is not of someone the
+/// box offers (or Everyone in a group chat), its name is empty, or the text holds no `@<name>` of it; the engine's.
 pub async fn message_text(
     core: &dyn Core,
     conversation: &str,
@@ -91,7 +91,7 @@ fn built(text: Result<Option<MessageText>, teams_proto::chat::ComposeError>) -> 
     }
 }
 
-/// The MRI `mention` names and the name it shows, from the members of `conversation` (see the module docs).
+/// The MRI `mention` names and the name it shows, from the people `offered` in `conversation` (see the module docs).
 async fn mentioned(
     core: &dyn Core,
     conversation: &str,
@@ -123,7 +123,7 @@ async fn mentioned(
                     ErrorCode::BadRequest,
                     format!(
                         "{} isn't someone to mention here: a mention takes only the chat's other members \
-                         (`ngteamsctl members`), not a bot",
+                         (`ngteamsctl members`) or, in a standard channel, a person of its team, not a bot",
                         mention.who
                     ),
                 )

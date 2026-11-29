@@ -916,6 +916,14 @@ fn a_standard_channel_offers_its_team_s_people_and_a_private_one_its_stored_memb
     }
     let offered = candidates(&core, PRIVATE, &executor).now_or_never().unwrap().unwrap();
     assert_eq!(offered_names(&offered), [(LAB_C, LAB_C)]);
+    core.team_rosters.lock().unwrap().insert(TEAM.to_owned(), Vec::new());
+    let offered = candidates(&core, TEAM, &executor).now_or_never().unwrap().unwrap();
+    assert!(offered.is_empty());
+    let strict = try_candidates(&core, TEAM, &executor).now_or_never().unwrap();
+    assert!(
+        matches!(strict, Err(teams_core::EngineError::RosterUnread)),
+        "{strict:?}"
+    );
 }
 
 #[test]

@@ -818,7 +818,8 @@ pub async fn candidates(
 /// As [`candidates`], but a failed person or team read is an error too: a caller with no picker to show the failure.
 ///
 /// # Errors
-/// The engine's, from its members read, the team's read or a person read.
+/// The engine's, from its members read, the team's read or a person read; [`EngineError::RosterUnread`] for an empty
+/// team.
 pub async fn try_candidates(
     core: &dyn Core,
     conversation: &str,
@@ -893,6 +894,8 @@ async fn chat_people(core: &dyn Core, conversation: &str, strict: bool) -> Resul
 /// The team's people, with the names its read gives (an empty one looked up as a member's is).
 async fn team_people(core: &dyn Core, team: String, strict: bool) -> Result<Vec<Named>, EngineError> {
     let roster = match core.team_roster(team).await {
+        // The engine's read skips a failed page, and a team always has an owner.
+        Ok(roster) if strict && roster.is_empty() => return Err(EngineError::RosterUnread),
         Ok(roster) => roster,
         Err(error) if strict => return Err(error),
         Err(_) => Vec::new(),
