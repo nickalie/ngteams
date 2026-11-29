@@ -1439,7 +1439,8 @@ fn write_waits(command: &Command) -> Option<bool> {
 }
 
 /// Print an answer's line: its response on `out`, its error on `err` (both on `out` with `--json`). A write's row
-/// that failed ends it with an error, as one that waited and wasn't sent.
+/// that failed ends it with an error, as one that waited and wasn't sent. A `search` answered with another tab than it
+/// asked for (an app older than `--kind`) prints nothing and fails on `err`, with `--json` too.
 fn answered(cli: &Cli, line: ResponseLine, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
     let exit = |printed: Exit, response: &Response| {
         if printed == Exit::Ok && unsent(response, waits(&cli.command)) {

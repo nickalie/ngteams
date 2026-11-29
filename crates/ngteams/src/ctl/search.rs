@@ -4,10 +4,11 @@
 //! - **Messages** (the default tab): the store's hits in the listed chats ([`Core::search`], as the results' store
 //!   part finds them) and the service's Messages tab ([`Core::search_service`]), which finds channel messages and
 //!   messages older than the store too. A message that both found is one row; each hit of the store is marked
-//!   `store`, the service's other hits `service`. The rows come the newest first, in the time window asked, at most the limit, and stop where the line
-//!   is full. A service hit that the store holds is the stored message's row; else its row is what the service gave
-//!   (its text the snippet around the match). Each row names its place: `<team> > <channel>` for a channel of the
-//!   account's teams, the chat's title as the chat list names it, else the people the service named.
+//!   `store`, the service's other hits `service`. The rows come the newest first, in the time window asked, at most
+//!   the limit, and stop where the line is full. A service hit that the store holds is the stored message's row; else
+//!   its row is what the service gave (its text the snippet around the match). Each row names its place:
+//!   `<team> > <channel>` for a channel of the account's teams, the chat's title as the chat list names it, else the
+//!   people the service named.
 //! - **People** and **Files**: the service's People and Files tabs; `since` and `until` keep the files changed in the
 //!   window, and refuse people. A person's presence is the one the app knows now, as `people` gives it.
 //!
