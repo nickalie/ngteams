@@ -11,8 +11,8 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The line after the text of a message that the app read only in part (`truncated`); its cards' text comes after it.
-pub const CUT_MARK: &str = "[cut: the app reads only the first 64 KiB of a message]";
+/// The line after the text of a message that the app gives only in part (`truncated`); its cards' text comes after it.
+pub const CUT_MARK: &str = "[cut: the app gives only the first part of this message]";
 
 /// What a message's text holds besides its words. Each field is left out when it is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +30,8 @@ pub struct TextParts {
     /// Where a forwarded message came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<ForwardedRow>,
-    /// The content was longer than the app reads: the text is only its first part. Left out when `false`.
+    /// The content was longer than the app reads, or its text or its quotes' and links' rows longer than the app
+    /// gives: they are only their first part. Left out when `false`.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub truncated: bool,
 }

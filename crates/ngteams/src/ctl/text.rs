@@ -44,14 +44,41 @@ pub fn marked(rich: &RichText, mentions: &[Mention], origin: Option<ForwardedRow
     let mut text = String::new();
     writer.walk(&rich.nodes, &mut text, false);
     let mut text = text.trim_end().to_owned();
-    if rich.truncated {
+    let mut parts = writer.parts;
+    if text.len() > MAX_TEXT {
+        clip(&mut text, MAX_TEXT);
+        text.truncate(text.trim_end().len());
+        parts.truncated = true;
+    }
+    if parts.truncated {
         new_line(&mut text);
         text.push_str(CUT_MARK);
     }
-    Marked {
-        text,
-        parts: writer.parts,
+    clip_rows(&mut parts);
+    Marked { text, parts }
+}
+
+/// The most bytes of text a message gives, and again of its quotes' and links' rows together: nested lists and quotes
+/// indent each line again, so that their text can grow far past the content, and a row must fit on its line.
+const MAX_TEXT: usize = 4 * teams_proto::chat::MAX_CONTENT;
+
+/// Cuts the quotes' and the links' rows to [`MAX_TEXT`] together.
+fn clip_rows(parts: &mut TextParts) {
+    let mut room = MAX_TEXT;
+    let quotes = parts.quotes.iter_mut().map(|quote| &mut quote.text);
+    let links = parts.hyperlinks.iter_mut().map(|link| &mut link.text);
+    for text in quotes.chain(links) {
+        if text.len() > room {
+            clip(text, room);
+            parts.truncated = true;
+        }
+        room -= text.len();
     }
+}
+
+/// Cuts `text` to at most `max` bytes, at a character's boundary.
+fn clip(text: &mut String, max: usize) {
+    text.truncate(text.floor_char_boundary(max));
 }
 
 /// A forward's origin as the wire gives it, the original's sender named `name` when known.
@@ -170,7 +197,9 @@ impl Writer<'_> {
         let mut body = String::new();
         self.walk(&quote.body, &mut body, quoted);
         let body = body.trim_end_matches('\n');
-        let header = forward_header.or_else(|| {
+        let header = if let Some(header) = forward_header {
+            Some(header)
+        } else {
             self.parts.quotes.push(QuoteRow {
                 message: quote.message_id.clone(),
                 sender: quote.sender.clone(),
@@ -183,7 +212,7 @@ impl Writer<'_> {
                 .filter(|name| !name.trim().is_empty())
                 .or(quote.sender.as_deref())
                 .map(|name| format!("{name} wrote:"))
-        });
+        };
         new_line(out);
         for line in header.as_deref().into_iter().chain(body.split('\n')) {
             out.push('>');
@@ -508,6 +537,52 @@ mod tests {
             "{}",
             &marked.text[marked.text.len() - 80..]
         );
+    }
+
+    #[test]
+    fn deep_lists_in_a_linked_quote_stay_in_their_bounds() {
+        let depth = 14;
+        let html = format!(
+            r#"<a href="https://example.com/"><blockquote>{}<pre><code>{}</code></pre>{}</blockquote></a>"#,
+            r#"<ol start="1000000"><li>"#.repeat(depth),
+            "x\n".repeat(9000),
+            "</li></ol>".repeat(depth),
+        );
+        let marked = text(&html);
+        assert!(marked.parts.truncated, "{}", marked.text.len());
+        assert!(
+            marked.text.len() <= MAX_TEXT + CUT_MARK.len() + 1,
+            "{}",
+            marked.text.len()
+        );
+        assert!(marked.text.ends_with(&format!("\n{CUT_MARK}")));
+        let rows: usize = marked.parts.quotes.iter().map(|quote| quote.text.len()).sum::<usize>()
+            + marked
+                .parts
+                .hyperlinks
+                .iter()
+                .map(|link| link.text.len())
+                .sum::<usize>();
+        assert!(rows <= MAX_TEXT, "{rows}");
+    }
+
+    #[test]
+    fn a_row_is_cut_at_a_character_s_boundary() {
+        let mut parts = TextParts {
+            quotes: vec![QuoteRow {
+                text: "é".repeat(MAX_TEXT),
+                ..QuoteRow::default()
+            }],
+            hyperlinks: vec![HyperlinkRow {
+                text: "more".to_owned(),
+                url: "https://example.com/".to_owned(),
+            }],
+            ..TextParts::default()
+        };
+        clip_rows(&mut parts);
+        assert!(parts.truncated);
+        assert_eq!(parts.quotes[0].text.len(), MAX_TEXT);
+        assert!(parts.hyperlinks[0].text.is_empty());
     }
 
     #[test]
