@@ -117,7 +117,7 @@ async fn shared(
         chat: target.id,
         title,
         items: Vec::new(),
-        cut: Some(Cut::Limit),
+        cut: None,
         until: None,
     };
     Ok(fit(frame, rows, next))
@@ -212,9 +212,15 @@ fn index_of(message: &Message, file: &teams_proto::chat::SharedFile) -> Option<u
 /// `frame` with the `rows` that fit on its line: cut at the limit when an item of the time `next` was left out, or on
 /// a [`whole`] time where a row does not fit; and the `until` of the next page when the cut left a whole time.
 fn fit(mut frame: Shared, rows: impl Iterator<Item = SharedRow>, next: Option<i64>) -> Shared {
+    // the longest cut and until, which are set only after the rows
+    let longest = Shared {
+        cut: Some(Cut::Limit),
+        until: Some(i64::MIN),
+        ..frame.clone()
+    };
     let line = ResponseLine {
         id: u64::MAX,
-        outcome: Outcome::Ok(Response::Shared(Box::new(frame.clone()))),
+        outcome: Outcome::Ok(Response::Shared(Box::new(longest))),
     };
     let mut room = MAX_LINE.saturating_sub(codec::encode(&line).map_or(MAX_LINE, |line| line.len()));
     frame.cut = next.map(|_| Cut::Limit);
@@ -445,6 +451,27 @@ mod tests {
         assert_eq!((read.items.len(), read.until), (2, None));
         let read = fit(Shared::default(), [big(2), big(2)].into_iter(), Some(1));
         assert_eq!((read.cut, read.until), (Some(Cut::Limit), Some(2)));
+    }
+
+    #[test]
+    fn the_until_of_a_full_line_is_in_its_budget() {
+        let line = |frame: Shared| ResponseLine {
+            id: u64::MAX,
+            outcome: Outcome::Ok(Response::Shared(Box::new(frame))),
+        };
+        let without_until = Shared {
+            cut: Some(Cut::Limit),
+            ..Shared::default()
+        };
+        let base = codec::encode(&line(without_until)).unwrap().len();
+        let empty = codec::encode(&SharedRow::default()).unwrap().len();
+        let full = SharedRow {
+            name: "x".repeat(MAX_LINE - base - empty),
+            time: 5,
+            ..SharedRow::default()
+        };
+        let read = fit(Shared::default(), [full].into_iter(), Some(4));
+        assert!(codec::encode(&line(read)).is_ok());
     }
 
     const QUICK: &str = "8:orgid:made-up-quick";

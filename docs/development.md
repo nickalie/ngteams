@@ -588,7 +588,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   name, the message id, a file's index and the link. `download <chat> <message> --index N` saves that file. In JSON,
   `shared` has `chat`, `title`, `items` (`kind` `file` or `link`, `name`, `url`, `file_type`, `time`, `sender`,
   `sender_name`, `message`, `index`) and `cut` (`limit` or `line`) when more items remain. A cut page ends on a whole
-  time, so it can hold fewer rows than `--limit`; its `until` (ms), when given, is the `--until` of the next page.
+  time, so it can hold fewer rows than `--limit`; its `until` (ms), when given, is the `--until` of the next page,
+  given as an RFC 3339 time with its milliseconds (the text form prints it so).
   Without it, every row has the time of the next item, and only a larger `--limit` gives the rest. No message gives a
   file's size, so a row has none. A chat that shared nothing gives no items, not an error.
 - **Calendar**: `calendar` rows give the time, the flags, the location and the organizer. `calendar show` reads
