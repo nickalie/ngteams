@@ -11,6 +11,14 @@
 //! - **refusals**: a mention of someone outside the chat, of everyone in a 1:1 chat, or without its `@<name>` in the
 //!   text: nothing goes out.
 //!
+//! QA 1042 round 1 adds:
+//!
+//! - a plain edit and the escape of each special character; markdown with raw HTML, nested lists and deep headings;
+//! - two people in one send, and an edit that adds markdown and a mention;
+//! - refusals of the account itself, everyone in a channel or its thread, and an unknown UPN, in the `--json` form;
+//! - the usage error (exit 2) of a named mention that the text does not hold, in the `--json` form;
+//! - two ignored tests that show product bugs Q1 and Q2 of that round.
+//!
 //! Every text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
@@ -45,8 +53,8 @@ use teams_core::{CallFloor, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
 use teams_mock::{
-    AB_CHAT, ABC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, MESSAGING_APP, MIDDLE_TIER_BASE, OUTSIDER,
-    TENANT, TrouterMock,
+    AB_CHAT, ABC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MESSAGING_APP, MIDDLE_TIER_BASE,
+    OUTSIDER, TEAM_CHANNEL, TENANT, TrouterMock,
 };
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
@@ -91,7 +99,7 @@ struct Run {
 
 impl Run {
     fn json(&self) -> Value {
-        assert_eq!(self.code, 0, "{}", self.stderr);
+        assert_eq!(self.code, 0, "{self:?}");
         let line: Value = serde_json::from_str(&self.stdout).unwrap_or_else(|error| panic!("{error}: {self:?}"));
         line["ok"].clone()
     }
@@ -321,9 +329,13 @@ fn bodies(runtime: &tokio::runtime::Runtime, lab: &Lab, method: &str, path_end: 
         .collect()
 }
 
-/// `path` with its `%3A` and `%40` (the `:` and `@` of a chat's id) read back.
+/// `path` with its `%3A`, `%40` and `%3B` (the `:`, `@` and `;` of a chat's or a thread's id) read back.
 fn urlencoding_free(path: &str) -> String {
-    path.replace("%3A", ":").replace("%3a", ":").replace("%40", "@")
+    path.replace("%3A", ":")
+        .replace("%3a", ":")
+        .replace("%40", "@")
+        .replace("%3B", ";")
+        .replace("%3b", ";")
 }
 
 /// The compose box's mention span of mention `item`, shown as `name`.
@@ -508,4 +520,278 @@ fn a_mention_outside_the_chat_of_everyone_in_a_1_1_chat_or_not_in_the_text_sends
         assert!(run.stderr.contains(why), "{all:?}: {run:?}");
     }
     assert_eq!(posts(&runtime, &lab, AB_CHAT), []);
+}
+
+/// A post of the team channel that a, b and c are members of (`channel-messages.json`).
+const POST: &str = "1760000300000";
+
+/// `ngteamsctl --json <args>`: it exits 1, and stdout holds only the JSON error line, `code` with `error` in it.
+fn refused_json(lab: &Lab, args: &[&str], code: &str, error: &str) {
+    let mut all = vec!["--json"];
+    all.extend_from_slice(args);
+    let run = lab.ctl(&all);
+    assert_eq!((run.code, run.stderr.as_str()), (1, ""), "{all:?}: {run:?}");
+    let line: Value = serde_json::from_str(&run.stdout).unwrap_or_else(|parse| panic!("{parse}: {all:?}: {run:?}"));
+    assert_eq!(line["error"]["code"], code, "{all:?}: {line}");
+    assert!(line.get("ok").is_none(), "{all:?}: {line}");
+    let message = line["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains(error), "{all:?}: {line}");
+}
+
+#[test]
+fn a_plain_edit_goes_out_as_before_and_escapes_each_special_character() {
+    let (runtime, _dir, lab) = started_lab();
+    let id = sent(&lab, &[AB_CHAT, "Tom & \"Jerry\" <i>x</i> 'q'"]);
+    assert_eq!(
+        posts(&runtime, &lab, AB_CHAT),
+        [Posted {
+            content: "<p>Tom &amp; &quot;Jerry&quot; &lt;i&gt;x&lt;/i&gt; 'q'</p>".to_owned(),
+            mentions: json!([]),
+        }]
+    );
+    assert_eq!(read_back(&lab, AB_CHAT, &id)["text"], "Tom & \"Jerry\" <i>x</i> 'q'");
+    let edited = lab
+        .ctl(&["--json", "edit", AB_CHAT, &id, "*a* & <b>b</b>\n_c_ @Lab B", "--wait"])
+        .json();
+    assert_eq!(edited["state"], "sent", "{edited}");
+    assert_eq!(
+        bodies(
+            &runtime,
+            &lab,
+            "PUT",
+            &format!("/conversations/{AB_CHAT}/messages/{id}")
+        ),
+        [Posted {
+            content: "<p>*a* &amp; &lt;b&gt;b&lt;/b&gt;</p><p>_c_ @Lab B</p>".to_owned(),
+            mentions: json!([]),
+        }]
+    );
+    let row = read_back(&lab, AB_CHAT, &id);
+    assert_eq!(row["text"], "*a* & <b>b</b>\n_c_ @Lab B", "{row}");
+    assert!(row.get("mentions").is_none(), "{row}");
+}
+
+#[test]
+fn markdown_keeps_raw_html_as_text_and_makes_each_heading_level_three_at_most() {
+    let (runtime, _dir, lab) = started_lab();
+    let source = "# Top\n#### Deep\n\n<b>raw</b> <script>alert(1)</script> _under_\n\n\
+                  1. one\n   - inner\n     1. deepest\n2. two";
+    let id = sent(&lab, &[AB_CHAT, source, "--markdown"]);
+    assert_eq!(
+        posts(&runtime, &lab, AB_CHAT),
+        [Posted {
+            content: "<h1>Top</h1><h3>Deep</h3>\
+                      <p>&lt;b&gt;raw&lt;/b&gt; &lt;script&gt;alert(1)&lt;/script&gt; <i>under</i></p>\
+                      <ol><li>one<ul><li>inner<ol><li>deepest</li></ol></li></ul></li><li>two</li></ol>"
+                .to_owned(),
+            mentions: json!([]),
+        }]
+    );
+    let row = read_back(&lab, AB_CHAT, &id);
+    assert_eq!(
+        row["text"],
+        "Top\nDeep\n<b>raw</b> <script>alert(1)</script> under\n1. one\n   - inner\n     1. deepest\n2. two",
+        "{row}"
+    );
+}
+
+#[test]
+fn a_send_mentions_two_people_and_an_edit_adds_markdown_and_a_mention() {
+    let (runtime, _dir, lab) = started_lab();
+    // each named here: a nameless mention fails while the app does not know the name yet (QA 1042 round 1, Q1)
+    let (b_named, c_named) = (format!("{LAB_B}=Lab B"), format!("{LAB_C}=Lab C"));
+    let id = sent(
+        &lab,
+        &[
+            ABC_CHAT,
+            "@Lab B, @Lab C: ping",
+            "--mention",
+            &b_named,
+            "--mention",
+            &c_named,
+        ],
+    );
+    assert_eq!(
+        posts(&runtime, &lab, ABC_CHAT),
+        [Posted {
+            content: format!("<p>{}, {}: ping</p>", span(0, "Lab B"), span(1, "Lab C")),
+            mentions: json!([entry(0, LAB_B, "person", "Lab B"), entry(1, LAB_C, "person", "Lab C")]),
+        }]
+    );
+    assert_eq!(
+        read_back(&lab, ABC_CHAT, &id)["mentions"],
+        json!([{"name": "Lab B", "mri": LAB_B, "kind": "person"}, {"name": "Lab C", "mri": LAB_C, "kind": "person"}])
+    );
+
+    let c_short = format!("{LAB_C}=C");
+    let edited = lab
+        .ctl(&[
+            "--json",
+            "edit",
+            ABC_CHAT,
+            &id,
+            "**now** @C only",
+            "--markdown",
+            "--mention",
+            &c_short,
+            "--wait",
+        ])
+        .json();
+    assert_eq!(edited["state"], "sent", "{edited}");
+    assert_eq!(
+        bodies(
+            &runtime,
+            &lab,
+            "PUT",
+            &format!("/conversations/{ABC_CHAT}/messages/{id}")
+        ),
+        [Posted {
+            content: format!("<p><strong>now</strong> {} only</p>", span(0, "C")),
+            mentions: json!([entry(0, LAB_C, "person", "C")]),
+        }]
+    );
+    let row = read_back(&lab, ABC_CHAT, &id);
+    assert_eq!(row["text"], "now @C only", "{row}");
+    assert_eq!(
+        row["mentions"],
+        json!([{"name": "C", "mri": LAB_C, "kind": "person"}]),
+        "{row}"
+    );
+}
+
+#[test]
+#[ignore = "QA 1042 round 1, Q2: the engine keeps no channel members, so no one is offered to mention"]
+fn a_reply_in_a_channel_thread_mentions_a_member_of_the_channel() {
+    let (runtime, _dir, lab) = started_lab();
+    lab.ctl(&["--json", "messages", TEAM_CHANNEL]).json();
+    let row = lab
+        .ctl(&[
+            "--json",
+            "send",
+            TEAM_CHANNEL,
+            "@Lab B see **this**",
+            "--reply-to",
+            POST,
+            "--markdown",
+            "--mention",
+            LAB_B,
+            "--wait",
+        ])
+        .json();
+    assert_eq!(row["state"], "sent", "{row}");
+    let thread = format!("{TEAM_CHANNEL};messageid={POST}");
+    assert_eq!(row["chat"], thread.as_str(), "{row}");
+    assert_eq!(
+        posts(&runtime, &lab, &thread),
+        [Posted {
+            content: format!("<p>{} see <strong>this</strong></p>", span(0, "Lab B")),
+            mentions: json!([entry(0, LAB_B, "person", "Lab B")]),
+        }]
+    );
+    let id = row["message"].as_str().unwrap();
+    let replies = lab.ctl(&["--json", "thread", TEAM_CHANNEL, POST]).json();
+    let reply = replies["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|reply| reply["id"] == id)
+        .unwrap_or_else(|| panic!("no reply {id}: {replies}"));
+    assert_eq!(reply["text"], "@Lab B see this", "{reply}");
+    assert_eq!(
+        reply["mentions"],
+        json!([{"name": "Lab B", "mri": LAB_B, "kind": "person"}]),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn_sends_nothing() {
+    // a UPN is looked for by the service's people search, which the mock does not serve
+    const UNSERVED_SEARCH: &str = "the search couldn't be read";
+    let (runtime, _dir, lab) = started_lab();
+    lab.ctl(&["--json", "messages", TEAM_CHANNEL]).json();
+    let own = sent(&lab, &[AB_CHAT, "a made-up text"]);
+    let before = runtime.block_on(lab.mock.received_requests()).len();
+    let thread = format!("{TEAM_CHANNEL};messageid={POST}");
+    for (args, error) in [
+        (
+            vec!["send", ABC_CHAT, "@bot-a", "--mention", LAB_A],
+            "isn't someone to mention here",
+        ),
+        (
+            vec!["send", ABC_CHAT, "@Me", "--mention", &format!("{LAB_A}=Me")],
+            "isn't someone to mention here",
+        ),
+        (
+            vec!["send", TEAM_CHANNEL, "@Everyone", "--mention", "everyone"],
+            "only a group chat",
+        ),
+        (
+            vec!["send", &thread, "@Everyone", "--mention", "everyone"],
+            "only a group chat",
+        ),
+        (
+            vec!["send", ABC_CHAT, "@Lab B", "--mention", OUTSIDER],
+            "isn't someone to mention here",
+        ),
+        (
+            vec![
+                "send",
+                ABC_CHAT,
+                "@Nobody",
+                "--mention",
+                "nobody@lab.example.test=Nobody",
+            ],
+            UNSERVED_SEARCH,
+        ),
+        (
+            vec!["edit", AB_CHAT, &own, "@Everyone", "--mention", "everyone"],
+            "only a group chat",
+        ),
+    ] {
+        let code = if error == UNSERVED_SEARCH {
+            "engine"
+        } else {
+            "bad_request"
+        };
+        refused_json(&lab, &args, code, error);
+    }
+    let after: Vec<String> = runtime
+        .block_on(lab.mock.received_requests())
+        .iter()
+        .skip(before)
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .filter(|write| write != "POST /searchservice/api/v2/query")
+        .collect();
+    assert_eq!(after, Vec::<String>::new(), "no write reached the service");
+}
+
+#[test]
+fn a_named_mention_missing_from_the_text_is_a_usage_error_with_json_too() {
+    let (runtime, _dir, lab) = started_lab();
+    for args in [
+        vec!["--json", "send", ABC_CHAT, "hi @Lab", "--mention", "8:orgid:x=Lab B"],
+        vec!["--json", "edit", ABC_CHAT, "1", "hi", "--mention", "everyone=All"],
+    ] {
+        let run = lab.ctl(&args);
+        assert_eq!((run.code, run.stdout.as_str()), (2, ""), "{args:?}: {run:?}");
+        assert!(run.stderr.contains("the text holds no @"), "{args:?}: {run:?}");
+    }
+    assert_eq!(posts(&runtime, &lab, ABC_CHAT), []);
+}
+
+#[test]
+#[ignore = "QA 1042 round 1, Q1: a member's name is not known yet at its first nameless mention"]
+fn the_first_nameless_mention_of_a_member_takes_the_name_members_shows() {
+    let (runtime, _dir, lab) = started_lab();
+    let id = sent(&lab, &[ABC_CHAT, "@Lab C hi", "--mention", LAB_C]);
+    assert_eq!(
+        posts(&runtime, &lab, ABC_CHAT),
+        [Posted {
+            content: format!("<p>{} hi</p>", span(0, "Lab C")),
+            mentions: json!([entry(0, LAB_C, "person", "Lab C")]),
+        }]
+    );
+    assert_eq!(read_back(&lab, ABC_CHAT, &id)["text"], "@Lab C hi");
 }
