@@ -1146,7 +1146,7 @@ pub(super) async fn event_row(core: &dyn Core, message: &Message, text: ReadText
         MessageRow::default()
     };
     EventRow {
-        chat_title: address::title(core, &message.conversation_id).await,
+        chat_title: address::title(core, &message.conversation_id, std::slice::from_ref(message)).await,
         card: row.card,
         system: row.system,
         bot: row.bot,
@@ -1542,6 +1542,102 @@ mod tests {
         assert!(read.rows.is_empty());
         assert_eq!(read.stop, Stop::Limit, "a stored row remains");
         assert_eq!(core.service.lock().unwrap().len(), 1, "no page loaded");
+    }
+
+    const BOT: &str = "28:00000000-0000-4000-8000-0000000000bb";
+    const BOT_CHAT: &str =
+        "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-0000000000bb@unq.gbl.spaces";
+
+    /// A bot's 1:1 chat stored with `members`; an app read fails the test, as the event stream must not wait on one.
+    struct BotChat {
+        members: Vec<Member>,
+    }
+
+    impl Core for BotChat {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        fn conversation(&self, id: String) -> Reply<Option<Conversation>> {
+            Reply::ready(Ok(Some(Conversation {
+                id,
+                kind: teams_store::ConversationKind::OneToOne,
+                topic: None,
+                version: 1,
+                last_activity: None,
+            })))
+        }
+
+        fn members(&self, _: String) -> Reply<Vec<Member>> {
+            Reply::ready(Ok(self.members.clone()))
+        }
+
+        fn bot_app(&self, _: String) -> Reply<Option<teams_proto::StoreApp>> {
+            panic!("an event's title reads no app")
+        }
+
+        fn known_bot_app(&self, _: String) -> Reply<Option<teams_proto::StoreApp>> {
+            panic!("an event's title reads no app")
+        }
+
+        stopped! {
+            messages(String, Option<PageCursor>, usize) -> MessagePage;
+            load_older(String) -> Option<Synced>;
+            write(Action) -> OutboxEntry;
+            resend(i64) -> OutboxEntry;
+            transient(Transient) -> TransientSent;
+            own_availability(OwnStatus) -> TransientSent;
+            sync() -> CatchUpReport;
+            conversations(usize) -> Vec<Conversation>;
+            message(String, String) -> Option<Message>;
+            reactions(String, String) -> Vec<Reaction>;
+            unread_count(String) -> u64;
+            person(String) -> Person;
+            presence(String) -> Availability;
+            reaction_animation(String) -> Option<Strip>;
+            message_picture(String) -> Option<PictureBytes>;
+            file_thumbnail(String) -> Option<PictureBytes>;
+            file_stream(String, u64, u64) -> FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<OutboxEntry>;
+            outbox_unsettled(String) -> Vec<OutboxEntry>;
+            left_by_earlier_runs() -> Vec<OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<SearchHit>;
+            teams() -> Option<Vec<Team>>;
+            chat_listing() -> ChatListing;
+            sync_conversation(String) -> Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(CallAction) -> CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
+    #[gpui::test]
+    async fn a_bot_s_chat_is_titled_on_an_event_from_the_store_alone() {
+        let mut said = message(1);
+        said.conversation_id = BOT_CHAT.to_owned();
+        said.sender = Some(BOT.to_owned());
+        let title = async |members: &[&str]| {
+            let core = BotChat {
+                members: members.iter().map(|mri| Member::new(mri, None)).collect(),
+            };
+            event_row(&core, &said, ReadText::default()).await.chat_title
+        };
+        assert_eq!(
+            title(&[ME, BOT]).await.as_deref(),
+            Some(chat_list::BOT),
+            "a `28:` member"
+        );
+        assert_eq!(
+            title(&[]).await.as_deref(),
+            Some(chat_list::BOT),
+            "no member stored: the bot's message names it"
+        );
     }
 
     #[test]

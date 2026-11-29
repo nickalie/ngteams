@@ -48,7 +48,9 @@ impl ChatView {
         let id = self.conversation.clone();
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             let members = core.members(id.clone()).await.unwrap_or_default();
-            let Some(bot) = crate::chat_list::one_to_one_bot(core.as_ref(), &id, &members, &[]).await else {
+            let Some(bot) =
+                crate::chat_list::one_to_one_bot(core.as_ref(), &id, &members, &[], crate::chat_list::Apps::Read).await
+            else {
                 return;
             };
             // the Workflows app's own Chat tab stays as it is

@@ -595,7 +595,7 @@ fn a_bot_s_chat_is_named_by_its_app_and_from_the_store_alone_by_what_it_is() {
         at_once(async {
             (
                 chat_name(core, &conversation).await.to_string(),
-                stored_chat_name(core, &conversation).await.to_string(),
+                stored_chat_name(core, &conversation, &[]).await.to_string(),
             )
         })
     };
@@ -603,6 +603,14 @@ fn a_bot_s_chat_is_named_by_its_app_and_from_the_store_alone_by_what_it_is() {
         names(A_BOT, ConversationKind::OneToOne),
         ("Made-up Helper".to_owned(), BOT.to_owned())
     );
+    // with no members stored, the store-only name finds the bot by a `28:` sender, never by its app
+    rig.core.members.lock().unwrap().remove(A_BOT);
+    let conversation = chat(A_BOT, ConversationKind::OneToOne, None, 1);
+    let sent = message(A_BOT, "1", BOT_MRI, "hi", 1);
+    let stored = |page: &[Message]| at_once(stored_chat_name(core, &conversation, page)).to_string();
+    assert_eq!(stored(std::slice::from_ref(&sent)), BOT);
+    assert_eq!(stored(&[]), UNKNOWN_USER);
+    assert_eq!(at_once(chat_name(core, &conversation)).to_string(), "Made-up Helper");
     // a person's chat is named alike both ways
     let (read, stored) = names(AB, ConversationKind::OneToOne);
     assert_eq!(read, stored);

@@ -258,31 +258,30 @@ pub fn others(conversation: &Conversation, members: &[Member], me: &str, bot: Op
 }
 
 /// The bot a 1:1 chat is with, by its MRI (see the module docs): a `28:` member; with no other member stored, the one
-/// its id names when a message `page` holds came from them as a bot, or the engine knows them as an app's bot.
+/// its id names when a message `page` holds came from them as a bot, or (when `apps` reads them) the engine knows
+/// them as an app's bot.
 async fn chat_bot(
     core: &dyn Core,
     conversation: &Conversation,
     members: &[Member],
     page: &[Message],
+    apps: Apps,
 ) -> Option<String> {
     if conversation.kind != ConversationKind::OneToOne {
         return None;
     }
-    one_to_one_bot(core, &conversation.id, members, page).await
-}
-
-/// The `28:` member a 1:1 chat has, with no read of an app.
-fn member_bot(conversation: &Conversation, members: &[Member], me: &str) -> Option<String> {
-    (conversation.kind == ConversationKind::OneToOne)
-        .then(|| members.iter().find(|member| member.mri != me))
-        .flatten()
-        .filter(|member| crate::bot_face::is_bot(&member.mri))
-        .map(|member| member.mri.clone())
+    one_to_one_bot(core, &conversation.id, members, page, apps).await
 }
 
 /// The bot the 1:1 chat `id` is with, as [`ChatRow::bot`] finds it from the chat's `members` and a `page` of its
-/// messages; `None` when it is with a person.
-pub(crate) async fn one_to_one_bot(core: &dyn Core, id: &str, members: &[Member], page: &[Message]) -> Option<String> {
+/// messages, and the apps the engine knows when `apps` reads them; `None` when it is with a person.
+pub(crate) async fn one_to_one_bot(
+    core: &dyn Core,
+    id: &str,
+    members: &[Member],
+    page: &[Message],
+    apps: Apps,
+) -> Option<String> {
     let me = core.me();
     let mut others = members.iter().filter(|member| member.mri != me);
     if let Some(other) = others.next() {
@@ -294,7 +293,7 @@ pub(crate) async fn one_to_one_bot(core: &dyn Core, id: &str, members: &[Member]
         .iter()
         .filter_map(|message| message.sender.as_deref())
         .any(|sender| sender.eq_ignore_ascii_case(&bot));
-    if sent || crate::bot_face::known_bot_app(core, other).await.is_some() {
+    if sent || (apps == Apps::Read && crate::bot_face::known_bot_app(core, other).await.is_some()) {
         return Some(bot);
     }
     None
@@ -358,15 +357,16 @@ pub async fn chat_name(core: &dyn Core, conversation: &Conversation) -> SharedSt
 }
 
 /// What a chat is called from the store alone: [`chat_name`], except that a bot's 1:1 chat is named by the name its
-/// messages gave, never by its app, as an app's read can wait on the service.
-pub async fn stored_chat_name(core: &dyn Core, conversation: &Conversation) -> SharedString {
+/// messages gave, never by its app, as an app's read can wait on the service. A bot is found by its `28:` member,
+/// else by a `28:` sender in `page`.
+pub async fn stored_chat_name(core: &dyn Core, conversation: &Conversation, page: &[Message]) -> SharedString {
     let members = core.members(conversation.id.clone()).await.unwrap_or_default();
-    name_of(core, conversation, &members, &[], Apps::Unread).await.name
+    name_of(core, conversation, &members, page, Apps::Unread).await.name
 }
 
 /// Whether a chat's name may read a bot's app.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Apps {
+pub(crate) enum Apps {
     Read,
     Unread,
 }
@@ -483,10 +483,7 @@ async fn name_of(
         .map(str::trim)
         .filter(|topic| !topic.is_empty())
         .filter(|_| conversation.kind != ConversationKind::OneToOne);
-    let bot = match apps {
-        Apps::Read => chat_bot(core, conversation, members, page).await,
-        Apps::Unread => member_bot(conversation, members, core.me()),
-    };
+    let bot = chat_bot(core, conversation, members, page, apps).await;
     let others = others(conversation, members, core.me(), bot.as_deref());
     let kind = RowKind::of(&conversation.kind);
     // a meeting's chat shows its calendar, never its people: only its topic is read

@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use gpui::{App, Entity};
 use teams_ctl::protocol::{ChatRef, CtlError, ErrorCode};
-use teams_store::Conversation;
 use teams_store::ConversationKind;
+use teams_store::{Conversation, Message};
 use teams_ui::chat_list::{self, ALL_CHATS};
 use teams_ui::{Account, Chats, Core, Engine, Tray};
 
@@ -298,9 +298,10 @@ async fn find_channel(core: &dyn Core, wanted: &str) -> Result<Channel, CtlError
 }
 
 /// The title of the stored conversation `id` from the stored data alone: a channel's as `teams` gives it, a chat's
-/// as [`chat_list::stored_chat_name`] gives it (a bot's 1:1 chat by the name its messages gave, not by its app);
-/// `None` when neither the teams nor the store hold it, or a read fails.
-pub async fn title(core: &dyn Core, id: &str) -> Option<String> {
+/// as [`chat_list::stored_chat_name`] gives it (a bot's 1:1 chat by the name its messages gave, not by its app; a bot
+/// found by its member or a `28:` sender in `page`); `None` when neither the teams nor the store hold it, or a read
+/// fails.
+pub async fn title(core: &dyn Core, id: &str, page: &[Message]) -> Option<String> {
     if teams_proto::is_team_thread_id(id) {
         let teams = core.teams().await.ok().flatten()?;
         return teams.iter().find_map(|team| {
@@ -311,7 +312,7 @@ pub async fn title(core: &dyn Core, id: &str) -> Option<String> {
         });
     }
     let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
-    Some(chat_list::stored_chat_name(core, &conversation).await.to_string())
+    Some(chat_list::stored_chat_name(core, &conversation, page).await.to_string())
 }
 
 /// The title that `chats` gives the stored chat `id`; `None` when the store does not hold it, or a read fails.
