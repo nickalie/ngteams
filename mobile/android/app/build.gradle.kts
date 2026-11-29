@@ -138,6 +138,9 @@ tasks.withType<Test>().configureEach {
         "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
         "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
     )
+    // Mobile.start gives one facade to the whole JVM: a JVM for each test class keeps the facade data of one class
+    // (AppTest writes to it) away from the others
+    forkEvery = 1
     val dir = hostLibDir.get()
     inputs.file("$dir/libteams_mobile.so").withPropertyName("hostLib").withPathSensitivity(PathSensitivity.NONE)
     systemProperty("jna.library.path", dir)

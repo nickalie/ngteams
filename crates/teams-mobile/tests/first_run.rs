@@ -1,6 +1,6 @@
 //! The first run's screen through the facade: the desktop's defaults, each switch saved as it changes, then "Confirm"
 //! writes the switches and the confirmation to the desktop's settings file; a file that cannot be read is never written
-//! over, and the choices hold in memory for the run.
+//! over, and when it cannot be read at the start the choices hold in memory for the run.
 
 #[expect(dead_code, reason = "this binary needs no own server")]
 mod support;
@@ -36,6 +36,7 @@ fn before_a_confirmation_the_screen_waits_with_the_desktop_defaults() -> TestRes
                 send_read_receipts: defaults.send_read_receipts,
                 send_presence: defaults.send_presence,
             },
+            held: false,
         }
     );
     assert!(!settings_file(&dir).path().exists(), "a read writes nothing");
@@ -58,6 +59,7 @@ fn confirm_writes_the_switches_and_keeps_the_other_settings() -> TestResult {
         FirstRunStatus {
             confirmed: true,
             choices: CHOICES,
+            held: false,
         }
     );
     let loaded = settings_file(&dir).load();
@@ -90,6 +92,7 @@ fn a_switch_is_saved_before_the_confirmation_and_a_new_screen_shows_it() -> Test
         FirstRunStatus {
             confirmed: false,
             choices: CHOICES,
+            held: false,
         }
     );
     assert_eq!(settings_file(&dir).load().settings.first_run, FirstRunState::Waiting);
@@ -110,6 +113,7 @@ fn a_settings_file_that_cannot_be_read_is_not_written_over_and_the_choices_hold_
         FirstRunStatus {
             confirmed: false,
             choices: CHOICES,
+            held: true,
         }
     );
     block_on(mobile.confirm_first_run(CHOICES))?;
@@ -120,10 +124,41 @@ fn a_settings_file_that_cannot_be_read_is_not_written_over_and_the_choices_hold_
         FirstRunStatus {
             confirmed: true,
             choices: CHOICES,
+            held: true,
         }
     );
     let next_run = Mobile::open(&config(&dir, xor_platform()))?;
     assert!(!block_on(next_run.first_run()).confirmed);
+    Ok(())
+}
+
+#[test]
+fn a_read_error_after_the_first_read_fails_the_change_and_a_retry_saves_it() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = settings_file(&dir).path().to_owned();
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+    assert!(!block_on(mobile.first_run()).held);
+    // a directory in place of the file: each read of it fails
+    fs::create_dir_all(&path)?;
+
+    assert_eq!(
+        block_on(mobile.choose_first_run(CHOICES)),
+        Err(MobileError::Failed {
+            kind: "settings".to_owned()
+        })
+    );
+    assert!(path.is_dir(), "the change is not written over what could not be read");
+
+    fs::remove_dir(&path)?;
+    block_on(mobile.choose_first_run(CHOICES))?;
+    assert_eq!(
+        block_on(mobile.first_run()),
+        FirstRunStatus {
+            confirmed: false,
+            choices: CHOICES,
+            held: false,
+        }
+    );
     Ok(())
 }
 

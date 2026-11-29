@@ -72,7 +72,7 @@ struct Inner {
     /// One lock per account, held while its engine starts or stops: two calls never run two engines of one account,
     /// and a slow start holds back no other account.
     starting: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
-    first_run: Arc<FirstRun>,
+    first_run: FirstRun,
 }
 
 static STARTED: Mutex<Option<Arc<Mobile>>> = Mutex::new(None);
@@ -91,7 +91,7 @@ impl Mobile {
             .build()
             .map_err(|_| MobileError::failed("runtime"))?;
         let paths = PersonalPaths::new(config.config_dir(), config.data_dir());
-        let first_run = Arc::new(FirstRun::new(SettingsFile::new(paths.settings_file())));
+        let first_run = FirstRun::new(SettingsFile::new(paths.settings_file()));
         Ok(Arc::new(Self {
             runtime,
             inner: Arc::new(Inner {
@@ -254,10 +254,10 @@ impl Mobile {
     /// The first run's screen as the settings keep it: confirmed or not, and its switches. When the facade stopped,
     /// the screen waits with the defaults of the desktop.
     pub async fn first_run(&self) -> FirstRunStatus {
-        let first_run = Arc::clone(&self.inner.first_run);
-        match self.runtime.spawn_blocking(move || first_run.status()).await {
+        let inner = Arc::clone(&self.inner);
+        match self.runtime.spawn_blocking(move || inner.first_run.status()).await {
             Ok(status) => status,
-            Err(_) => FirstRunStatus::of(&Settings::default()),
+            Err(_) => FirstRunStatus::of(&Settings::default(), false),
         }
     }
 
@@ -265,19 +265,19 @@ impl Mobile {
     /// stays unconfirmed.
     ///
     /// # Errors
-    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, [`MobileError::Stopped`] when
-    /// the facade stopped.
+    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, or cannot be read after it was
+    /// read at the start; [`MobileError::Stopped`] when the facade stopped.
     pub async fn choose_first_run(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
         self.blocking(move |inner, _| inner.first_run.choose(choices)).await
     }
 
     /// Confirms the first run's screen with `choices`, as "Confirm" on the desktop does: from now on typing, read
-    /// receipts and the account's availability go as their switches say. A settings file that cannot be read is not
-    /// written over: as on the desktop, the confirmation then holds in memory for this run.
+    /// receipts and the account's availability go as their switches say. A settings file that cannot be read at the start
+    /// is not written over: as on the desktop, the confirmation then holds in memory for this run.
     ///
     /// # Errors
-    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, [`MobileError::Stopped`] when
-    /// the facade stopped.
+    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, or cannot be read after it was
+    /// read at the start; [`MobileError::Stopped`] when the facade stopped.
     pub async fn confirm_first_run(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
         self.blocking(move |inner, _| inner.first_run.confirm(choices)).await
     }

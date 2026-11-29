@@ -35,9 +35,9 @@ class StartScreenShotTest(
     @Test
     fun startScreen() {
         val theme = themes().first { it.key == key }
-        val status = FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, false, true))
+        val status = FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, false, true), held = false)
         compose.setContent {
-            NgTeamsTheme(theme) { StartScreen(status, onConfirm = {}) }
+            NgTeamsTheme(theme) { StartScreen(status, onChoose = {}, onConfirm = {}) }
         }
         compose.onNodeWithText("ngteams").assertIsDisplayed()
         compose.onNodeWithText("What this app sends on its own").assertIsDisplayed()
@@ -49,9 +49,9 @@ class StartScreenShotTest(
     @Test
     fun afterConfirm() {
         val theme = themes().first { it.key == key }
-        val status = FirstRunStatus(confirmed = true, choices = FirstRunChoices(true, true, true))
+        val status = FirstRunStatus(confirmed = true, choices = FirstRunChoices(true, true, true), held = false)
         compose.setContent {
-            NgTeamsTheme(theme) { StartScreen(status, onConfirm = {}) }
+            NgTeamsTheme(theme) { StartScreen(status, onChoose = {}, onConfirm = {}) }
         }
         compose.onNodeWithTag("start-next").assertIsDisplayed()
         compose.onNodeWithTag("start").captureRoboImage("src/test/screenshots/start-confirmed_$key.png")

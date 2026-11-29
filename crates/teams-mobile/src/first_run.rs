@@ -24,10 +24,13 @@ pub struct FirstRunStatus {
     pub confirmed: bool,
     /// The switches as saved, or the defaults of the desktop before the first confirmation.
     pub choices: FirstRunChoices,
+    /// The settings file could not be read when the app started: it is not written over, and the switches and the
+    /// confirmation hold only until the app closes.
+    pub held: bool,
 }
 
 impl FirstRunStatus {
-    pub(crate) fn of(settings: &Settings) -> Self {
+    pub(crate) fn of(settings: &Settings, held: bool) -> Self {
         Self {
             confirmed: settings.first_run == FirstRunState::Confirmed,
             choices: FirstRunChoices {
@@ -35,31 +38,44 @@ impl FirstRunStatus {
                 send_read_receipts: settings.send_read_receipts,
                 send_presence: settings.send_presence,
             },
+            held,
         }
     }
 }
 
-/// The first run's settings: the settings file, or, while that file cannot be read, a copy held in memory for this run
-/// (as the desktop's `SettingsModel` holds it), so that the file the user wrote is never written over.
+/// Where the first run's settings go, decided at the first read of the file, as the desktop's `SettingsModel` decides
+/// it at its start.
+#[derive(Debug)]
+enum Mode {
+    Unread,
+    File,
+    /// The file could not be read: a copy in memory for this run, so that the file the user wrote is never written
+    /// over.
+    Held(Box<Settings>),
+}
+
+/// The first run's settings: the settings file, or a copy held in memory for this run (see [`Mode`]).
 #[derive(Debug)]
 pub(crate) struct FirstRun {
     file: SettingsFile,
-    held: Mutex<Option<Settings>>,
+    mode: Mutex<Mode>,
 }
 
 impl FirstRun {
     pub(crate) fn new(file: SettingsFile) -> Self {
         Self {
             file,
-            held: Mutex::new(None),
+            mode: Mutex::new(Mode::Unread),
         }
     }
 
     pub(crate) fn status(&self) -> FirstRunStatus {
-        let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        match held.as_ref() {
-            Some(settings) => FirstRunStatus::of(settings),
-            None => FirstRunStatus::of(&self.file.load().settings),
+        let mut mode = self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        let read = self.read_once(&mut mode);
+        match (&*mode, read) {
+            (Mode::Held(settings), _) => FirstRunStatus::of(settings, true),
+            (_, Some(settings)) => FirstRunStatus::of(&settings, false),
+            (_, None) => FirstRunStatus::of(&self.file.load().settings, false),
         }
     }
 
@@ -77,22 +93,38 @@ impl FirstRun {
     }
 
     fn change(&self, change: impl FnOnce(&mut Settings)) -> Result<(), MobileError> {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(settings) = held.as_mut() {
+        let mut mode = self.mode.lock().unwrap_or_else(PoisonError::into_inner);
+        self.read_once(&mut mode);
+        if let Mode::Held(settings) = &mut *mode {
             change(settings);
             return Ok(());
         }
         let Loaded { mut settings, problems } = self.file.load();
-        change(&mut settings);
-        if problems
-            .iter()
-            .any(|problem| matches!(problem, Problem::Unreadable { .. }))
-        {
-            *held = Some(settings);
-            return Ok(());
+        if problems.iter().any(unreadable) {
+            // it was read at the start: a later read error can pass, and a retry then saves
+            return Err(MobileError::failed("settings"));
         }
+        change(&mut settings);
         self.file.save(&settings).map_err(|_| MobileError::failed("settings"))
     }
+
+    /// Decides the mode at the first read; the settings of that read when they come from the file.
+    fn read_once(&self, mode: &mut Mode) -> Option<Settings> {
+        if !matches!(mode, Mode::Unread) {
+            return None;
+        }
+        let Loaded { settings, problems } = self.file.load();
+        if problems.iter().any(unreadable) {
+            *mode = Mode::Held(Box::new(settings));
+            return None;
+        }
+        *mode = Mode::File;
+        Some(settings)
+    }
+}
+
+fn unreadable(problem: &Problem) -> bool {
+    matches!(problem, Problem::Unreadable { .. })
 }
 
 impl FirstRunChoices {

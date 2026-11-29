@@ -27,8 +27,8 @@ class MobileThemeTest {
             assertEquals(LIGHT_KEY, mobile.activeTheme(systemDark = false).key)
             assertEquals(DARK_KEY, mobile.activeTheme(systemDark = true).key)
             assertEquals(emptyList<Any>(), mobile.accounts())
-            // the tests share one facade (docs/backlog/android-jvm-tests-share-one-facade.md): no test confirms
-            assertEquals(FirstRunStatus(false, FirstRunChoices(true, true, true)), mobile.firstRun())
+            // Gradle gives each test class its own JVM, and so this test its own facade over these folders
+            assertEquals(FirstRunStatus(false, FirstRunChoices(true, true, true), false), mobile.firstRun())
         }
 
     @Test

@@ -92,7 +92,7 @@ fun Start(
         status = status,
         onChoose = { choices -> save(choices, choose) },
         onConfirm = { choices ->
-            save(choices, confirm) { status = FirstRunStatus(confirmed = true, choices = choices) }
+            save(choices, confirm) { status = status?.copy(confirmed = true, choices = choices) }
         },
         modifier = modifier,
         unsaved = unsaved,

@@ -15,6 +15,7 @@ import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -29,7 +30,7 @@ class FirstRunFlowTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val waiting = FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, true, true))
+    private val waiting = FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, true, true), held = false)
     private val chosen = mutableListOf<FirstRunChoices>()
     private val confirmed = mutableListOf<FirstRunChoices>()
 
@@ -70,8 +71,44 @@ class FirstRunFlowTest {
     }
 
     @Test
+    fun aConfirmationWaitsForTheChangeBeforeIt() {
+        val change = CompletableDeferred<Unit>()
+        val calls = mutableListOf<String>()
+        show(
+            waiting,
+            choose = {
+                change.await()
+                calls += "choose $it"
+            },
+            confirm = { calls += "confirm $it" },
+        )
+        val newest = FirstRunChoices(false, true, true)
+
+        compose.onNodeWithTag("first-run-send-typing").performClick()
+        compose.onNodeWithTag("first-run-confirm").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), calls)
+        change.complete(Unit)
+
+        compose.waitUntil { calls.size == 2 }
+        assertEquals(listOf("choose $newest", "confirm $newest"), calls)
+    }
+
+    @Test
+    fun aConfirmationThatHoldsOnlyForThisRunSaysSo() {
+        show(waiting.copy(held = true))
+
+        compose.onNodeWithTag("first-run-confirm").performScrollTo().performClick()
+
+        compose
+            .onNodeWithText("Your settings file could not be read: your choices hold until the app closes")
+            .assertIsDisplayed()
+        compose.onNodeWithText("Your choices are saved").assertDoesNotExist()
+    }
+
+    @Test
     fun theSwitchesStartAsSaved() {
-        show(FirstRunStatus(confirmed = false, choices = FirstRunChoices(false, true, false)))
+        show(waiting.copy(choices = FirstRunChoices(false, true, false)))
         compose.onNodeWithTag("first-run-send-typing").assertIsOff()
         compose.onNodeWithTag("first-run-send-read-receipts").assertIsOn()
         compose.onNodeWithTag("first-run-send-presence").assertIsOff()

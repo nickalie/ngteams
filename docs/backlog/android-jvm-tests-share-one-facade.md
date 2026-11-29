@@ -6,11 +6,11 @@ added: 2026-11-29
 ---
 # The JVM tests of the Android app share one facade
 
-`Mobile.start` gives the same object to each later call in the process, whatever its `Config`. Gradle runs all JVM
-test classes of `:app` in one JVM. Thus the first test that starts the facade sets its data directory for all the
-tests. `MobileThemeTest` gives its own temporary folders, but they apply only if it runs first. The tests pass today,
-because each test reads only the defaults ("no saved choice, no accounts").
+`Mobile.start` gives the same object to each later call in the process, whatever its `Config`. Gradle runs each JVM
+test class of `:app` in its own JVM (`forkEvery = 1`), but the tests of one class share one facade: the first test
+that starts it sets its data directory for the other tests of the class. `AppTest` writes the first-run switch of
+typing and sets it back; its other test does not read the switches. The other classes read only the defaults ("no
+saved choice, no accounts").
 
-To do: before a JVM test saves a theme or adds an account, give the tests an isolated facade. For example, export
-`Mobile::open` to the bindings for the tests, or run each such test class in its own JVM (`forkEvery = 1`). The
-review of task 932 (round 1) found it.
+To do: before a test in a class with other tests saves a theme or adds an account, give each test an isolated facade.
+For example, export `Mobile::open` to the bindings for the tests. The review of task 932 (rounds 1 and 2) found it.

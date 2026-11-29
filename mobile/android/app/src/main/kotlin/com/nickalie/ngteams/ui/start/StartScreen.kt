@@ -51,9 +51,9 @@ import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 @Composable
 fun StartScreen(
     status: FirstRunStatus?,
+    onChoose: (FirstRunChoices) -> Unit,
     onConfirm: (FirstRunChoices) -> Unit,
     modifier: Modifier = Modifier,
-    onChoose: (FirstRunChoices) -> Unit = {},
     unsaved: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -74,7 +74,7 @@ fun StartScreen(
             AppName()
             when {
                 status == null -> Unit
-                status.confirmed -> NextStep()
+                status.confirmed -> NextStep(held = status.held)
                 else -> FirstRun(status.choices, onChoose, onConfirm, unsaved = unsaved)
             }
         }
@@ -231,12 +231,18 @@ private fun Choice(
     }
 }
 
-/** What follows the confirmation: the choices are saved, and a later version of the app signs in. */
+/**
+ * What follows the confirmation: the choices are saved, or [held] until the app closes because the settings file could
+ * not be read, and a later version of the app signs in.
+ */
 @Composable
-private fun NextStep(modifier: Modifier = Modifier) {
+private fun NextStep(
+    held: Boolean,
+    modifier: Modifier = Modifier,
+) {
     Sheet("start-next", modifier) {
         Text(
-            text = stringResource(R.string.start_saved),
+            text = stringResource(if (held) R.string.start_held else R.string.start_saved),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
         )

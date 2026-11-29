@@ -12,5 +12,6 @@
   <string name="first_run_unsaved">Your choices were not saved. Try again.</string>
   <!-- After "Confirm": the sign-in of an account comes in a later part of the Android app -->
   <string name="start_saved">Your choices are saved</string>
+  <string name="start_held">Your settings file could not be read: your choices hold until the app closes</string>
   <string name="start_sign_in_later">Sign-in to an account comes in a later version of this app.</string>
 </resources>
