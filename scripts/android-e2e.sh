@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# The emulator e2e tests of the Android app (mobile/android, src/androidTest) on the team host:
+#
+# 1. Takes the host lock (flock), so one run at a time.
+# 2. Builds the qa APK and its test APK (scripts/build-android.sh) and the harness
+#    (crates/teams-mobile/examples/android_e2e_harness.rs), unless --no-build.
+# 3. Needs 3 GB of available RAM, else it stops with a plain message.
+# 4. Creates the AVD ngteams-phone in its own AVD home if it is absent. It boots it headless, with no audio, no
+#    snapshot and its data wiped, on its own console port.
+# 5. Starts the harness (an own server behind TLS with a test certificate authority, and the mock chat service, all
+#    with made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
+# 6. Installs the qa APKs and runs each test class in an instrumentation run of its own, in a fixed order
+#    (RelaunchE2eTest needs the app data that FirstRunE2eTest leaves).
+# 7. On exit, also on a failure, an interrupt or the timeout, stops the harness, its port maps and the emulator that
+#    it started. It never touches another AVD or emulator.
+#
+# The logs and the instrumentation output go to target/android-e2e/ (a screenshot and logcat too when a test fails).
+#
+# Usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]
+#   --no-build  use the APKs and the harness of the last build
+#   --timeout   the limit of the whole run (default 1800)
+#
+# Environment: ANDROID_HOME (default ~/Android/Sdk); NGTEAMS_AVD_HOME (default ~/.local/share/ngteams-android/avd);
+# NGTEAMS_E2E_PORT (the console port of the emulator, even, default 5580).
+set -euo pipefail
+
+usage() {
+  echo "usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]" >&2
+  exit 2
+}
+
+BUILD=1
+LIMIT=1800
+while (($#)); do
+  case "$1" in
+    --no-build)
+      BUILD=0
+      shift
+      ;;
+    --timeout)
+      (($# >= 2)) && [[ "$2" =~ ^[1-9][0-9]*$ ]] || usage
+      LIMIT="$2"
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
+cd "$ROOT"
+
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export ANDROID_AVD_HOME="${NGTEAMS_AVD_HOME:-$HOME/.local/share/ngteams-android/avd}"
+ADB="$ANDROID_HOME/platform-tools/adb"
+EMULATOR="$ANDROID_HOME/emulator/emulator"
+AVDMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/avdmanager' 2>/dev/null | sort -V | tail -n 1)"
+AVD=ngteams-phone
+IMAGE="system-images;android-36;google_apis;x86_64"
+PORT="${NGTEAMS_E2E_PORT:-5580}"
+SERIAL="emulator-$PORT"
+NEED_KB=$((3 * 1024 * 1024))
+TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
+HARNESS="$TARGET/debug/examples/android_e2e_harness"
+APKS="$ROOT/mobile/android/app/build/outputs/apk"
+APP_APK="$APKS/github/qa/app-github-qa.apk"
+TEST_APK="$APKS/androidTest/github/qa/app-github-qa-androidTest.apk"
+APP_ID=com.nickalie.ngteams.qa
+RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
+CLASSES=(FirstRunE2eTest RelaunchE2eTest HarnessReachE2eTest)
+OUT="$TARGET/android-e2e"
+RUN="$OUT/run"
+
+fail() {
+  echo "android-e2e: $*" >&2
+  exit 1
+}
+
+[[ "$PORT" =~ ^[0-9]+$ ]] && ((PORT >= 5554 && PORT <= 5682 && PORT % 2 == 0)) ||
+  fail "NGTEAMS_E2E_PORT must be an even port from 5554 to 5682"
+for tool in "$ADB" "$EMULATOR" "$AVDMANAGER"; do
+  [[ -x "$tool" ]] || fail "no $tool: install the Android SDK tools under $ANDROID_HOME"
+done
+[[ -d "$ANDROID_HOME/system-images/android-36/google_apis/x86_64" ]] ||
+  fail "no system image $IMAGE: install it with sdkmanager \"$IMAGE\""
+[[ -r /dev/kvm && -w /dev/kvm ]] || fail "the emulator needs read and write access to /dev/kvm"
+
+mkdir -p "$ANDROID_AVD_HOME" "$OUT"
+exec 9>"$ANDROID_AVD_HOME/$AVD.lock"
+flock -n 9 || fail "another run holds $ANDROID_AVD_HOME/$AVD.lock: one e2e run at a time"
+
+HARNESS_PID=""
+EMULATOR_PID=""
+WATCHDOG_PID=""
+ADB_STARTED=0
+STATUS=1
+
+# The pids, other than this shell, whose stdout or stderr is the log of the emulator of this run: the emulator and the
+# crashpad_handler that it starts in a session of its own.
+log_holders() {
+  local fd pid
+  for fd in /proc/[0-9]*/fd/[12]; do
+    [[ "$(readlink "$fd" 2>/dev/null)" == "$OUT/emulator.log" ]] || continue
+    pid="${fd#/proc/}"
+    pid="${pid%%/*}"
+    ((pid != $$)) && echo "$pid"
+  done | sort -u
+}
+
+# Waits up to $2 seconds for the process $1 to end.
+wait_gone() {
+  local deadline=$((SECONDS + $2))
+  while kill -0 "$1" 2>/dev/null && ((SECONDS < deadline)); do sleep 1; done
+  ! kill -0 "$1" 2>/dev/null
+}
+
+cleanup() {
+  set +e
+  trap - EXIT INT TERM
+  if [[ -n "$WATCHDOG_PID" ]]; then
+    pkill -P "$WATCHDOG_PID" 2>/dev/null
+    kill "$WATCHDOG_PID" 2>/dev/null
+  fi
+  if [[ -n "$HARNESS_PID" ]]; then
+    touch "$RUN/stop"
+    wait_gone "$HARNESS_PID" 20 || kill -KILL "$HARNESS_PID" 2>/dev/null
+    wait "$HARNESS_PID" 2>/dev/null
+  fi
+  if [[ -n "$EMULATOR_PID" ]]; then
+    timeout 10 "$ADB" -s "$SERIAL" reverse --remove-all >/dev/null 2>&1
+    timeout 20 "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1
+    wait_gone "$EMULATOR_PID" 60 || kill -KILL "$EMULATOR_PID" 2>/dev/null
+    wait "$EMULATOR_PID" 2>/dev/null
+    local left
+    left="$(log_holders)"
+    # shellcheck disable=SC2086 # one pid for each word
+    [[ -z "$left" ]] || kill -KILL $left 2>/dev/null
+  fi
+  # an adb server that this run started stops, unless another device uses it now
+  if ((ADB_STARTED)) && [[ -z "$(timeout 10 "$ADB" devices | sed -n '2,$p' | grep -v "^$SERIAL" | grep .)" ]]; then
+    timeout 10 "$ADB" kill-server >/dev/null 2>&1
+  fi
+  [[ ! -d "$RUN/tmp" ]] || rm -rf "${RUN:?}/tmp"
+  if ((STATUS == 0)); then
+    echo "android-e2e: pass (${SECONDS} s)"
+  else
+    echo "android-e2e: FAIL (${SECONDS} s): read $OUT" >&2
+  fi
+  exit "$STATUS"
+}
+trap cleanup EXIT
+trap 'STATUS=130; exit 130' INT
+trap 'STATUS=143; exit 143' TERM
+
+# The limit of the whole run: TERM starts the cleanup. The shell runs its trap only after the command in the
+# foreground ends, so that command (each one is under `timeout`, which signals its process group) gets TERM too.
+# Its stderr is closed, so the shell prints no "Terminated" when the cleanup stops its sleep.
+exec 8>&2
+(
+  sleep "$LIMIT"
+  echo "android-e2e: the run took more than $LIMIT s" >&8
+  kill -TERM $$
+  pkill -TERM -P $$
+) 2>/dev/null &
+WATCHDOG_PID=$!
+
+if ((BUILD)); then
+  echo "android-e2e: build the qa APKs and the harness"
+  export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+  export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}"
+  timeout 3600 nice cargo build -p teams-mobile --example android_e2e_harness >"$OUT/build-harness.log" 2>&1 ||
+    fail "the harness build failed: read $OUT/build-harness.log"
+  timeout 3600 nice scripts/build-android.sh --no-daemon --max-workers=2 \
+    :app:assembleGithubQa :app:assembleGithubQaAndroidTest >"$OUT/build-apk.log" 2>&1 ||
+    fail "the APK build failed: read $OUT/build-apk.log"
+fi
+for file in "$HARNESS" "$APP_APK" "$TEST_APK"; do
+  [[ -f "$file" ]] || fail "no $file: run without --no-build"
+done
+
+available_kb="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
+((available_kb >= NEED_KB)) ||
+  fail "the emulator needs 3 GB of available RAM, but only $((available_kb / 1024)) MB are available; stop other work and run again"
+
+if timeout 10 "$ADB" start-server 2>&1 | grep -q "daemon started"; then ADB_STARTED=1; fi
+if timeout 10 "$ADB" devices | grep -q "^$SERIAL\b"; then
+  name="$(timeout 10 "$ADB" -s "$SERIAL" emu avd name 2>/dev/null | head -n 1 | tr -d '\r')"
+  [[ "$name" == "$AVD" ]] || fail "port $PORT is in use by the emulator of AVD '$name': set NGTEAMS_E2E_PORT"
+  # the lock is ours, so this emulator is one that an earlier run left (a killed run): stop it
+  echo "android-e2e: stop the $AVD emulator that an earlier run left on $SERIAL"
+  timeout 20 "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
+  sleep 5
+fi
+if ss -ltnH "( sport = :$PORT or sport = :$((PORT + 1)) )" | grep -q .; then
+  fail "the ports $PORT and $((PORT + 1)) must be free for the emulator console and adb: set NGTEAMS_E2E_PORT"
+fi
+
+if [[ ! -f "$ANDROID_AVD_HOME/$AVD.ini" ]]; then
+  echo "android-e2e: create the AVD $AVD in $ANDROID_AVD_HOME"
+  echo no | timeout 120 "$AVDMANAGER" create avd -n "$AVD" -k "$IMAGE" -d pixel_6 \
+    -p "$ANDROID_AVD_HOME/$AVD.avd" >"$OUT/avdmanager.log" 2>&1 || fail "avdmanager failed: read $OUT/avdmanager.log"
+  cat >>"$ANDROID_AVD_HOME/$AVD.avd/config.ini" <<'EOF'
+hw.ramSize=2048
+hw.cpu.ncore=2
+disk.dataPartition.size=2G
+hw.audioInput=no
+hw.audioOutput=no
+hw.keyboard=yes
+EOF
+fi
+
+[[ ! -d "$RUN" ]] || rm -rf "${RUN:?}"
+mkdir -p "$RUN/tmp"
+rm -f "$OUT"/*.txt "$OUT"/failure.png "$OUT"/emulator.log "$OUT"/harness.log
+
+echo "android-e2e: start the harness"
+TMPDIR="$RUN/tmp" "$HARNESS" "$RUN/ready" "$RUN/stop" >"$OUT/harness.log" 2>&1 &
+HARNESS_PID=$!
+
+echo "android-e2e: boot $AVD on $SERIAL"
+"$EMULATOR" -avd "$AVD" -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
+  -memory 2048 -cores 2 -gpu swiftshader_indirect -no-metrics >"$OUT/emulator.log" 2>&1 &
+EMULATOR_PID=$!
+
+deadline=$((SECONDS + 120))
+until [[ -f "$RUN/ready" ]]; do
+  kill -0 "$HARNESS_PID" 2>/dev/null || fail "the harness stopped: read $OUT/harness.log"
+  ((SECONDS < deadline)) || fail "the harness was not ready after 120 s: read $OUT/harness.log"
+  sleep 1
+done
+ready() { sed -n "s/^$1=//p" "$RUN/ready"; }
+OWN_ORIGIN="$(ready own_origin)"
+MOCK_ORIGIN="$(ready mock_origin)"
+TROUTER_ORIGIN="$(ready trouter_origin)"
+CA_PEM="$(base64 -w0 "$(ready ca_file)")"
+
+boot_start=$SECONDS
+deadline=$((SECONDS + 420))
+until [[ "$(timeout 10 "$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+  kill -0 "$EMULATOR_PID" 2>/dev/null || fail "the emulator stopped: read $OUT/emulator.log"
+  ((SECONDS < deadline)) || fail "$AVD did not boot in 420 s: read $OUT/emulator.log"
+  sleep 3
+done
+echo "android-e2e: booted in $((SECONDS - boot_start)) s"
+
+device() { timeout 120 "$ADB" -s "$SERIAL" "$@"; }
+for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+  device shell settings put global "$scale" 0
+done
+device shell svc power stayon true
+device shell wm dismiss-keyguard || true
+
+for origin in "$OWN_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN"; do
+  port="${origin##*:}"
+  device reverse "tcp:$port" "tcp:$port" >/dev/null
+done
+
+device install -r -t "$APP_APK" >"$OUT/install.txt"
+device install -r -t "$TEST_APK" >>"$OUT/install.txt"
+
+failed=0
+for class in "${CLASSES[@]}"; do
+  echo "android-e2e: run $class"
+  timeout 300 "$ADB" -s "$SERIAL" shell am instrument -w -r \
+    -e class "com.nickalie.ngteams.e2e.$class" \
+    -e ownOrigin "$OWN_ORIGIN" -e mockOrigin "$MOCK_ORIGIN" -e caPem "$CA_PEM" \
+    "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
+  # am instrument exits 0 also when a test fails: its output says how the run ended
+  if grep -q "^INSTRUMENTATION_CODE: -1" "$OUT/$class.txt" && grep -q "^OK (" "$OUT/$class.txt" &&
+    ! grep -q "FAILURES!!!\|INSTRUMENTATION_FAILED\|Process crashed" "$OUT/$class.txt"; then
+    echo "android-e2e: $class pass"
+  else
+    echo "android-e2e: $class FAIL: read $OUT/$class.txt" >&2
+    failed=1
+    timeout 30 "$ADB" -s "$SERIAL" exec-out screencap -p >"$OUT/failure.png" 2>/dev/null || true
+    break
+  fi
+done
+if ((failed)); then
+  timeout 60 "$ADB" -s "$SERIAL" logcat -d >"$OUT/logcat.txt" 2>/dev/null || true
+  exit 1
+fi
+STATUS=0

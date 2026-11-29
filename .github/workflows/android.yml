@@ -66,9 +66,9 @@ jobs:
             -p teams-trouter -p teams-core -p teams-media-types -p teams-theme -p teams-app -p teams-mobile --no-default-features
 
   android-app:
-    name: Android app (build, lint, Robolectric, 16 KB and size checks)
+    name: Android app (build, lint, Robolectric, 16 KB and size checks, emulator e2e)
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
@@ -118,6 +118,25 @@ jobs:
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh \
             mobile/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk
+      # the emulator e2e tests on the KVM of the runner: the job builds the libraries above, so only the harness, the
+      # qa APKs and the boot are new
+      - name: KVM, the emulator and the system image of the e2e tests
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator "system-images;android-36;google_apis;x86_64" \
+            > /dev/null
+      - name: Emulator e2e tests
+        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/android-e2e.sh --timeout 3000
+      - name: Upload the e2e logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-e2e
+          path: target/android-e2e/
+          if-no-files-found: ignore
       - name: Upload the debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
