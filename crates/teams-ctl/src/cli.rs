@@ -30,6 +30,9 @@
 //! - **Recaps**: `calendar recap <id>` and `recap <chat>` show a meeting's recap as its chat's Recap tab shows it,
 //!   `calendar transcript <id>` and `transcript <chat>` its transcripts as timed lines with the speaker; the app
 //!   answers within [`RECAP_ANSWER`]. A meeting that left nothing answers no parts, not an error.
+//! - **Shared**: `shared <chat>` (also `files`) lists what the chat's Shared tab lists, the files and links of its
+//!   stored messages; a file's row names the message and the index that `download` takes. The app answers within
+//!   [`SHARED_ANSWER`].
 //! - **Events**: `events --follow` prints every event the filters let through until the app closes the stream;
 //!   without `--follow`, `events` prints the first one and exits. `wait <kind>` prints the first event of that kind
 //!   whose JSON line matches `--match`, within `--timeout` (which the connect and the subscribe spend too). A kind
@@ -72,19 +75,21 @@ use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
     EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
-    RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SYNC_ANSWER, SearchTab,
-    StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
-    event_times, search_window,
+    RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SHARED_ANSWER, SYNC_ANSWER,
+    SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT,
+    WindowOp, event_times, search_window,
 };
 use crate::render;
 
 mod chat_admin;
 mod people;
 mod recap;
+mod shared;
 
 pub use chat_admin::{ActivityCommand, ActivityReadArgs, ChatAdminCommand};
 pub use people::PeopleCommand;
 pub use recap::{PartArg, RecapCommand};
+pub use shared::{PickArg, SharedArgs};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -160,6 +165,10 @@ pub enum Command {
     Thread(ThreadArgs),
     /// Save files and pictures of a message in a folder, each by the name `messages` lists. The app reads them.
     Download(DownloadArgs),
+    /// What a chat's or a channel's Shared tab lists: the files and links of its stored messages, the newest first.
+    /// A file's row gives the message and the index that `download <chat> <message> --index N` takes.
+    #[command(visible_alias = "files")]
+    Shared(SharedArgs),
     /// The unread counts the badge shows: per chat and the total.
     Unread,
     /// What the app's search finds: the messages of the store and of the service (channels and older history too),
@@ -924,7 +933,7 @@ fn kind(value: &str) -> Result<String, String> {
     }
 }
 
-/// The time window of `messages`, `search` and `activity`.
+/// The time window of `messages`, `search`, `activity` and `shared`.
 #[derive(Args, Clone, Copy, Debug, Default)]
 pub struct TimeWindow {
     /// Only what arrived at this time or later: RFC 3339 (`2026-11-20T09:00:00Z`) or a local date (`2026-11-20`, from
@@ -1057,6 +1066,7 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
         Command::Call(call) => call_request(call),
         Command::People(people) => people.request(),
         Command::Recap(recap) => recap.request(),
+        Command::Shared(shared) => shared.request(),
         Command::ChatAdmin(admin) => admin.request(),
         Command::Status { command } => status_request(command.as_ref()),
         Command::Sync => Request::Sync,
@@ -1425,7 +1435,8 @@ fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err
 /// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`] and a calendar write's past [`EVENT_WRITE_ANSWER`],
 /// `messages` past a channel's sync ([`CHANNEL_SYNC`]) and the load of older history ([`HISTORY_LOAD`]), `thread` past
 /// a channel's sync, `teams` past the teams' first read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`]
-/// ([`PRESENCE_WAIT`] more for `presence` and `person`), a recap read's past [`RECAP_ANSWER`], so the app's answer
+/// ([`PRESENCE_WAIT`] more for `presence` and `person`), a recap read's past [`RECAP_ANSWER`], `shared` past
+/// [`SHARED_ANSWER`], so the app's answer
 /// (its own timeout too) comes first; any other's the client's default.
 #[must_use]
 pub fn answer_time(command: &Command) -> Duration {
@@ -1440,6 +1451,7 @@ pub fn answer_time(command: &Command) -> Duration {
         command if reads_recap(command) => RECAP_ANSWER + slack,
         Command::Calendar { .. } => CALENDAR_ANSWER + slack,
         Command::Download(_) => DOWNLOAD_ANSWER + slack,
+        Command::Shared(_) => SHARED_ANSWER + slack,
         Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,
         Command::Thread(_) => CHANNEL_SYNC + slack,
         Command::Teams => TEAMS_ANSWER + slack,

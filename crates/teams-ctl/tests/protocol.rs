@@ -76,9 +76,10 @@ fn request_index(request: &Request) -> usize {
         Request::ActivityAllRead { .. } => 53,
         Request::Recap { .. } => 54,
         Request::Transcript { .. } => 55,
+        Request::Shared { .. } => 56,
     }
 }
-const REQUESTS: usize = 56;
+const REQUESTS: usize = 57;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -180,6 +181,9 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":93,"cmd":"recap","chat":"Lab plans"}"#,
     r#"{"id":94,"cmd":"transcript","event":"AAMk-synthetic","part":2}"#,
     r#"{"id":95,"cmd":"transcript","chat":"19:meeting_x@thread.v2"}"#,
+    r#"{"id":96,"cmd":"shared","chat":"Lab B"}"#,
+    r#"{"id":97,"cmd":"shared","chat":"19:x@thread.v2","pick":"files","search":"plan","limit":5,"since":1,"until":2}"#,
+    r#"{"id":98,"cmd":"shared","chat":"Team > General","pick":"links"}"#,
 ];
 
 /// `text` read as a `T` and written again: the same JSON.
@@ -313,9 +317,10 @@ fn response_index(response: &Response) -> usize {
         Response::EventWritten(_) => 26,
         Response::Recap(_) => 27,
         Response::Transcript(_) => 28,
+        Response::Shared(_) => 29,
     }
 }
-const RESPONSES: usize = 29;
+const RESPONSES: usize = 30;
 
 /// One `ok` answer of each kind (and of each value of their enums).
 const RESPONSE_LINES: &[&str] = &[
@@ -380,6 +385,9 @@ const RESPONSE_LINES: &[&str] = &[
     r#"{"id":55,"ok":{"kind":"recap","chat":"19:x@thread.v2","parts":[],"files":[]}}"#,
     r#"{"id":56,"ok":{"kind":"transcript","chat":"19:meeting_x@thread.v2","title":"Review","parts":[{"part":1,"start":1,"source":"teams","lines":[{"at":0,"end":1500,"speaker":"Lab B","text":"Made-up words."},{"at":2000,"end":2500,"text":"No speaker."}]},{"part":3,"source":"unavailable","lines":[]}]}}"#,
     r#"{"id":57,"ok":{"kind":"transcript","chat":"19:x@thread.v2","parts":[]}}"#,
+    r#"{"id":58,"ok":{"kind":"shared","chat":"19:x@thread.v2","title":"Lab B","items":[{"kind":"file","name":"report.pdf","url":"https://lab.invalid/f","file_type":"pdf","time":5,"sender":"8:orgid:b","sender_name":"Lab B","message":"1700000000000","index":1},{"kind":"link","name":"the wiki","url":"https://lab.invalid/w","time":4,"message":"1700000000001"}],"cut":"limit"}}"#,
+    r#"{"id":59,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[],"cut":"line"}}"#,
+    r#"{"id":60,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[]}}"#,
 ];
 
 #[test]

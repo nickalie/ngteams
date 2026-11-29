@@ -277,6 +277,8 @@ pub struct SharedItem {
     pub sender: Option<String>,
     /// The name the message carried for them.
     pub sender_name: Option<String>,
+    /// The id of the message that shared it.
+    pub message: String,
 }
 
 impl SharedItem {
@@ -307,6 +309,7 @@ fn message_items(message: &Message) -> Vec<SharedItem> {
         time: message.arrival_time,
         sender: message.sender.clone(),
         sender_name: message.sender_name.clone(),
+        message: message.id.clone(),
     };
     let properties: Option<serde_json::Value> = message
         .properties

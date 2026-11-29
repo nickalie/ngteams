@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 pub mod people;
 pub mod recap;
 pub mod search;
+pub mod shared;
 pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
@@ -28,10 +29,13 @@ pub use recap::{
     TranscriptPartRow, TranscriptSource, Transcripts,
 };
 pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap, search_window};
+pub use shared::{
+    MAX_SHARED_ROWS, SHARED_ANSWER, SHARED_NAMES, SHARED_ROWS, Shared, SharedKind, SharedPick, SharedRow,
+};
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// How long a write asked to `wait` waits for its outbox row to settle before it answers [`ErrorCode::Timeout`]: past
 /// the outbox's own retries of a send that keeps failing for a while.
@@ -436,6 +440,25 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         part: Option<u32>,
     },
+    /// What a chat's or a channel's Shared tab lists ([`shared`]): the files and links of its stored messages, the
+    /// newest first.
+    Shared {
+        chat: String,
+        /// The tab's pill; files and links when it is absent.
+        #[serde(default, skip_serializing_if = "SharedPick::is_all")]
+        pick: SharedPick,
+        /// Only the items whose name or link holds these words, as the tab's keyword box finds them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        search: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// Only the items shared at this time or later, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<i64>,
+        /// Only the items shared before this time, in ms since the epoch.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+    },
 }
 
 /// How much of a group chat's history the people [`Request::AddPeople`] adds see, as "Add people" offers it.
@@ -809,6 +832,7 @@ pub enum Response {
     },
     Recap(Box<Recap>),
     Transcript(Box<Transcripts>),
+    Shared(Box<Shared>),
 }
 
 /// The server's half of `hello`.

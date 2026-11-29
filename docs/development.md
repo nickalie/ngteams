@@ -421,6 +421,7 @@ ngteamsctl messages <chat|channel> [--limit N] [--before <message-id>] [--since 
 ngteamsctl teams                            # the teams and their channels with their ids
 ngteamsctl thread <channel> <post-id> [--limit N] [--before <message-id>]   # a post and its replies
 ngteamsctl download <chat> <message-id> [--name <file> | --index N | --all] [--out <dir>] [--force]
+ngteamsctl shared <chat|channel> [--kind all|files|links] [--search <words>] [--limit N] [--since T] [--until T]   # the Shared tab; alias `files`
 ngteamsctl unread                           # the badge's counts, per chat and total
 ngteamsctl search <words…> [--kind messages|people|files] [--limit N] [--since T] [--until T]   # store + service
 ngteamsctl members <chat>
@@ -498,7 +499,7 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `beginning` (the first message of the chat, channel or thread: the service said that nothing is older), `since`
   (the next message is older than `--since`) or `store` (the load failed, took too long or read its 20 pages, or
   the chat was never synced, and the service can hold more). `thread` reads only the store.
-- **Time window**: `--since` and `--until` on `messages`, `search` and `activity` take an RFC 3339 time
+- **Time window**: `--since` and `--until` on `messages`, `search`, `activity` and `shared` take an RFC 3339 time
   (`2026-11-20T09:00:00Z`) or a local date (`2026-11-20`). `--since` keeps what arrived at that time or later,
   `--until` what arrived before it (a date includes that day). `messages --since` loads older history until it
   reaches that time. In JSON, `since` and `until` are ms since the epoch.
@@ -579,6 +580,15 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   the message's only attachment is saved. A picture is saved as `image-<index>` with the extension of its format. A
   name never leaves the folder, and a file that is there already (or its `<name>.part`) is replaced only with
   `--force` (else `file_exists`). A download not done in an hour answers `timeout` and goes on in the app. The read-only app downloads too: a download is a read.
+- **Shared**: `shared` (also `files`) lists what the chat's Shared tab lists: the files and links of the chat's
+  stored messages, the newest first, from the same reads. A channel's are the store's, and `messages <channel>`
+  syncs it. `--kind` keeps the files or the links, as the tab's pills do, and `--search` keeps what its keyword box
+  finds. `--since` and `--until` keep a time window, and `--limit` the newest (50 by default, 1000 at most). Each row
+  gives the time, who shared it (the engine's name, else the message's), the type (a file's type, or `link`), the
+  name, the message id, a file's index and the link. `download <chat> <message> --index N` saves that file. In JSON,
+  `shared` has `chat`, `title`, `items` (`kind` `file` or `link`, `name`, `url`, `file_type`, `time`, `sender`,
+  `sender_name`, `message`, `index`) and `cut` (`limit` or `line`) when more items remain. No message gives a file's
+  size, so a row has none. A chat that shared nothing gives no items, not an error.
 - **Calendar**: `calendar` rows give the time, the flags, the location and the organizer. `calendar show` reads
   the event whole and adds what the event card shows: the organizer's address, the answer of the account, the
   attendees (optional ones marked), the join link, the series id, how the series repeats (the summary of the
@@ -631,8 +641,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
   `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
   `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
-  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 5 (version 4
-  had no `recap` and `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
+  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 6 (version 5
+  had no `shared`, version 4 no `recap` and `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

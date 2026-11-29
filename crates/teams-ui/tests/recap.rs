@@ -197,6 +197,14 @@ fn the_chat_shared_a_file_and_a_link_newest_first() {
         "https://madeup-my.sharepoint.com/:b:/g/personal/lab_a/agenda"
     );
     assert_eq!(items[2].sender.as_deref(), Some(ME));
+    let agenda = fixtures::messages(ME)
+        .into_iter()
+        .find(|message| {
+            message.content.contains("Agenda.pdf")
+                || message.properties.as_deref().is_some_and(|p| p.contains("Agenda.pdf"))
+        })
+        .unwrap();
+    assert_eq!(items[2].message, agenda.id);
     assert_eq!(filtered(&items, SharedFilter::Files, "").len(), 1);
     assert_eq!(filtered(&items, SharedFilter::Links, "").len(), 3);
     assert_eq!(filtered(&items, SharedFilter::Recent, "AGENDA").len(), 1);

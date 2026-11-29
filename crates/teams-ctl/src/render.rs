@@ -23,8 +23,10 @@ use chrono::{DateTime, Local};
 mod people;
 mod recap;
 mod search;
+mod shared;
 
 pub use recap::{CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVING, TEAMS_UNREAD, UNAVAILABLE};
+pub use shared::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT};
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
@@ -96,6 +98,7 @@ fn unescaped(response: &Response) -> String {
         Response::Presence { people } => people::presence_table(people),
         Response::Recap(read) => recap::recap(read),
         Response::Transcript(read) => recap::transcripts(read),
+        Response::Shared(read) => shared::shared(read),
     }
 }
 

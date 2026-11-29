@@ -3029,3 +3029,97 @@ fn a_recap_read_is_waited_for_past_the_app_s_bound_and_takes_a_part_from_1() {
         assert!(parsed(args).is_err(), "{args:?}");
     }
 }
+
+#[test]
+fn shared_and_files_ask_the_tab_s_items_and_print_them() {
+    use teams_ctl::protocol::{Shared, SharedKind, SharedPick, SharedRow};
+    let answer = Response::Shared(Box::new(Shared {
+        chat: s("19:x@thread.v2"),
+        title: Some(s("Lab plans")),
+        items: vec![SharedRow {
+            kind: SharedKind::File,
+            name: s("report.pdf"),
+            url: s("https://lab.invalid/f"),
+            file_type: Some(s("pdf")),
+            time: 0,
+            sender: Some(s("8:orgid:b")),
+            sender_name: Some(s("Lab B")),
+            message: s("1700000000000"),
+            index: Some(1),
+        }],
+        cut: None,
+    }));
+    let cases: [(&[&str], Request); 2] = [
+        (
+            &["shared", "Lab plans"],
+            Request::Shared {
+                chat: s("Lab plans"),
+                pick: SharedPick::All,
+                search: None,
+                limit: None,
+                since: None,
+                until: None,
+            },
+        ),
+        (
+            &[
+                "files",
+                "Lab plans",
+                "--kind",
+                "links",
+                "--search",
+                "wiki",
+                "--limit",
+                "3",
+                "--since",
+                "2026-11-20T09:00:00Z",
+                "--until",
+                "2026-11-21T09:00:00Z",
+            ],
+            Request::Shared {
+                chat: s("Lab plans"),
+                pick: SharedPick::Links,
+                search: Some(s("wiki")),
+                limit: Some(3),
+                since: Some(1_795_165_200_000),
+                until: Some(1_795_251_600_000),
+            },
+        ),
+    ];
+    for (args, wanted) in cases {
+        let (run, request) = run_one(Server::answering(answer.clone()), args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert_eq!(request.request, wanted, "{args:?}");
+        for shown in [
+            "title: Lab plans",
+            "Lab B",
+            "pdf",
+            "report.pdf",
+            "1700000000000",
+            "https://lab.invalid/f",
+        ] {
+            assert!(run.stdout.contains(shown), "{args:?}: {shown:?} not in\n{}", run.stdout);
+        }
+    }
+    let (run, request) = run_one(Server::answering(answer), &["shared", "Lab plans", "--kind", "files"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(matches!(
+        request.request,
+        Request::Shared {
+            pick: SharedPick::Files,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn shared_is_waited_for_past_the_app_s_bound_and_needs_a_chat_and_a_known_kind() {
+    use teams_ctl::protocol::SHARED_ANSWER;
+    let parsed = |args: &[&str]| Cli::try_parse_from([&["ngteamsctl"][..], args].concat());
+    assert_eq!(
+        answer_time(&parsed(&["shared", "Lab plans"]).unwrap().command),
+        SHARED_ANSWER + Timeouts::default().read
+    );
+    assert!(parsed(&["shared"]).is_err());
+    assert!(parsed(&["shared", "Lab plans", "--kind", "pictures"]).is_err());
+}

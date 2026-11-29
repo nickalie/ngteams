@@ -83,7 +83,7 @@ pub fn attachments(message: &Message) -> Vec<Attachment> {
 }
 
 /// The type of a file as the wire names it.
-fn file_type(kind: FileKind) -> &'static str {
+pub(super) fn file_type(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Video => "video",
         FileKind::Image => "image",
