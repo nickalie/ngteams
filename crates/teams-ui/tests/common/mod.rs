@@ -85,6 +85,8 @@ pub struct FakeCore {
     pub hold_people: Mutex<HashSet<String>>,
     /// The answers held back, as they were when asked.
     pub held: Mutex<Vec<(Answer<Person>, Person)>>,
+    /// People whose read fails (`Stopped`).
+    pub failed_people: Mutex<HashSet<String>>,
     /// Reactions by message id.
     pub reactions: Mutex<HashMap<String, Vec<Reaction>>>,
     /// The account's recent reaction keys, the newest first.
@@ -1184,6 +1186,9 @@ impl Core for FakeCore {
     }
 
     fn person(&self, mri: String) -> Reply<Person> {
+        if locked(&self.failed_people).contains(&mri) {
+            return self.ask("person");
+        }
         if !*locked(&self.stopped) && locked(&self.hold_people).contains(&mri) {
             locked(&self.asked).push("person");
             let (answer, reply) = Reply::later();

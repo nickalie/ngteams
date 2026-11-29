@@ -7,7 +7,7 @@
 //!   `plaintext`. HTML in the markdown stays text. A line break in a paragraph stays one, as Shift+Enter in the box.
 //! - **Mentions** ([`place`]): each `@<name>` outside code and links becomes a mention atom of the person, shown as `<name>`,
 //!   as the box's picker puts one. A mention takes only a person of the chat's other members and, in a group chat,
-//!   Everyone ([`compose::candidates`], [`compose::offered`]), not a bot that the box can also offer. A mention that
+//!   Everyone ([`compose::try_candidates`], [`compose::offered`]), not a bot that the box can also offer. A mention that
 //!   the text does not hold, with an empty name, or of someone else, is refused: the text never goes out without it.
 
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
@@ -42,7 +42,7 @@ pub async fn message_text(
         compose::plain_doc(text)
     };
     if !mentions.is_empty() {
-        let offered = compose::candidates(core, teams_proto::stored_conversation(conversation))
+        let offered = compose::try_candidates(core, teams_proto::stored_conversation(conversation))
             .await
             .map_err(|error| engine_error(&error))?;
         let mut named = Vec::with_capacity(mentions.len());
@@ -250,7 +250,12 @@ impl Builder {
             TagEnd::Emphasis => self.marks = self.marks.without(Marks::ITALIC),
             TagEnd::Strong => self.marks = self.marks.without(Marks::BOLD),
             TagEnd::Strikethrough => self.marks = self.marks.without(Marks::STRIKE),
-            TagEnd::Link => self.link = None,
+            TagEnd::Link => {
+                self.link = self
+                    .images
+                    .last()
+                    .map(|image| image.outer.clone().unwrap_or_else(|| image.address.clone()));
+            }
             TagEnd::Image => {
                 if let Some(image) = self.images.pop() {
                     if !image.shown {
@@ -389,13 +394,17 @@ mod tests {
     const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
     const BEA: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
     const NAMELESS: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
+    const UNREAD: &str = "8:orgid:00000000-0000-4000-8000-00000000000d";
+    /// A group chat that also has [`UNREAD`].
+    const UNREAD_GROUP: &str = "19:made-up-unread@thread.v2";
     const OUTSIDER: &str = "8:orgid:00000000-0000-4000-8000-0000000000ff";
     const MENTION_0_BEA_LAB: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\">Bea Lab</span></readonly>";
     const MENTION_0_BEA: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\">Bea</span></readonly>";
     const MENTION_1_BEA_LAB: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\">Bea Lab</span></readonly>";
     const MENTION_1_ALL: &str = "<readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"1\">All</span></readonly>";
 
-    /// An engine whose every chat has the account, Bea (named) and one person whose person read fails.
+    /// An engine whose every chat has the account, Bea (named) and one person with no name; [`UNREAD_GROUP`] also has
+    /// [`UNREAD`], whose person read fails.
     struct Roster;
 
     macro_rules! stopped {
@@ -411,15 +420,17 @@ mod tests {
             ME
         }
 
-        fn members(&self, _: String) -> Reply<Vec<Member>> {
+        fn members(&self, conversation: String) -> Reply<Vec<Member>> {
+            let unread = (conversation == UNREAD_GROUP).then_some(UNREAD);
             Reply::ready(Ok([ME, BEA, NAMELESS, "28:made-up-bot"]
                 .into_iter()
+                .chain(unread)
                 .map(|mri| Member::new(mri, None))
                 .collect()))
         }
 
         fn person(&self, mri: String) -> Reply<Person> {
-            if mri == NAMELESS {
+            if mri == UNREAD {
                 return Reply::ready(Err(EngineError::Stopped));
             }
             let name = (mri == BEA).then(|| "Bea Lab".to_owned());
@@ -575,10 +586,25 @@ mod tests {
     }
 
     #[test]
-    fn a_member_whose_person_read_fails_is_offered_by_mri() {
+    fn a_member_with_no_name_is_offered_by_mri() {
         let text = html(&format!("@{NAMELESS}"), false, &[mention(NAMELESS, None)]).unwrap();
         let mentioned: Vec<&str> = text.mentioned().values().map(Mri::as_str).collect();
         assert_eq!(mentioned, [NAMELESS]);
+    }
+
+    #[test]
+    fn a_failed_person_read_is_the_engine_error() {
+        let error = now(message_text(
+            &Roster,
+            UNREAD_GROUP,
+            "@Bea Lab",
+            false,
+            &[mention(BEA, None)],
+            &[],
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(error.code, engine_error(&EngineError::Stopped).code, "{error:?}");
     }
 
     #[test]
@@ -636,6 +662,29 @@ mod tests {
         assert_eq!(
             text.html(),
             format!("<p>{link}a b</a> {MENTION_0_BEA_LAB}</p><p>next</p>")
+        );
+        let only_nested = html(
+            "![![b](https://example.invalid/u2)](https://example.invalid/u1)",
+            true,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(only_nested.html(), format!("<p>{link}b</a></p>"));
+    }
+
+    #[test]
+    fn a_link_in_the_text_of_an_image_gives_back_the_image_link() {
+        let outer = "<a href=\"https://example.invalid/u1\" rel=\"noreferrer noopener\" title=\"https://example.invalid/u1\" target=\"_blank\">";
+        let inner = "<a href=\"https://example.invalid/u3\" rel=\"noreferrer noopener\" title=\"https://example.invalid/u3\" target=\"_blank\">";
+        let text = html(
+            "![a [b](https://example.invalid/u3) c @Bea Lab](https://example.invalid/u1)",
+            true,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            text.html(),
+            format!("<p>{outer}a </a>{inner}b</a>{outer} c @Bea Lab</a></p>")
         );
     }
 

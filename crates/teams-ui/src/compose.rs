@@ -804,6 +804,18 @@ async fn read_candidates(core: Arc<dyn Core>, conversation: String) -> Vec<Candi
 /// # Errors
 /// The engine's, from its members read.
 pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
+    members_by_name(core, conversation, false).await
+}
+
+/// As [`candidates`], but a failed person read is an error too: a caller with no picker to show the failure.
+///
+/// # Errors
+/// The engine's, from its members read or a person read.
+pub async fn try_candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
+    members_by_name(core, conversation, true).await
+}
+
+async fn members_by_name(core: &dyn Core, conversation: &str, strict: bool) -> Result<Vec<Candidate>, EngineError> {
     let members = core.members(conversation.to_owned()).await?;
     let me = core.me().to_owned();
     let mut found = Vec::new();
@@ -811,11 +823,11 @@ pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candi
         if member.mri == me || !member.mri.starts_with("8:orgid:") {
             continue;
         }
-        let name = core
-            .person(member.mri.clone())
-            .await
-            .ok()
-            .and_then(|person| person.name);
+        let name = match core.person(member.mri.clone()).await {
+            Ok(person) => person.name,
+            Err(error) if strict => return Err(error),
+            Err(_) => None,
+        };
         found.push(Candidate {
             name: name.unwrap_or_else(|| member.mri.clone()).into(),
             mri: member.mri,

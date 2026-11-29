@@ -39,7 +39,7 @@ use teams_ui::chat_view::{
 };
 use teams_ui::compose::{
     Candidate, Compose, EVERYONE_MAX_MEMBERS, Mode, PREVIEW_MAX, Quoted, READ_ONLY_APP, TYPING_EVERY, TypingThrottle,
-    load, matching, mention_query, message_of, offered, plain_doc, quotes_of,
+    candidates, load, matching, mention_query, message_of, offered, plain_doc, quotes_of, try_candidates,
 };
 use teams_ui::editor::CantLoad;
 use teams_ui::editor::doc::{Attrs, Block, Doc, Kind, Run};
@@ -786,6 +786,22 @@ fn a_group_chat_s_picker_offers_everyone_after_its_members_and_a_one_to_one_chat
         !offered(GROUP, &crowd, "").iter().any(Candidate::is_everyone),
         "a chat of over 1,000 members gets no everyone"
     );
+}
+
+#[test]
+fn a_failed_person_read_offers_the_mri_to_the_picker_and_fails_a_strict_read() {
+    use futures_util::FutureExt as _;
+    let core = common::FakeCore::default();
+    core.members.lock().unwrap().insert(
+        GROUP.to_owned(),
+        vec![Member::new(LAB_A, None), Member::new(LAB_B, None)],
+    );
+    core.failed_people.lock().unwrap().insert(LAB_B.to_owned());
+    let offered = candidates(&core, GROUP).now_or_never().unwrap().unwrap();
+    let offered: Vec<(&str, &str)> = offered.iter().map(|c| (c.mri.as_str(), c.name.as_ref())).collect();
+    assert_eq!(offered, [(LAB_B, LAB_B)]);
+    let strict = try_candidates(&core, GROUP).now_or_never().unwrap();
+    assert!(matches!(strict, Err(teams_core::EngineError::Stopped)), "{strict:?}");
 }
 
 #[test]
