@@ -325,6 +325,8 @@ fn chat_both_ways(a: &mut Instance, b: &mut Instance) -> SandboxResult<String> {
     a.ctl(Request::Send {
         chat: chat.clone(),
         text: "hi srv-b 👋".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait: true,
     })?;
@@ -371,6 +373,8 @@ fn crowd_group(a: &mut Instance, b: &mut Instance, crowd: &[String], chat: &str)
     a.ctl(Request::Send {
         chat: group.clone(),
         text: "hello, crowd 👋".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait: true,
     })?;
@@ -447,6 +451,8 @@ fn send_shown(from: &mut Instance, to: &mut Instance, chat: &str, text: &str) ->
     let id = match from.ctl(Request::Send {
         chat: chat.to_owned(),
         text: text.to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait: false,
     })? {
@@ -516,6 +522,8 @@ fn reaction_edit_presence(a: &mut Instance, b: &mut Instance, chat: &str) -> San
         chat: chat.to_owned(),
         message: id.clone(),
         text: "react to this — edited ✏️".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         wait: false,
     })?;
     let edited = b
@@ -873,6 +881,8 @@ fn killed_node(nodes: &mut Nodes, a: &mut Instance, b: &mut Instance, chat: &str
         let id = match a.ctl(Request::Send {
             chat: chat.to_owned(),
             text: format!("while srv-b's node is down #{n}"),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: None,
             wait: true,
         })? {

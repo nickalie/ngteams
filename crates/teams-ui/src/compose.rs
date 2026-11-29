@@ -794,9 +794,13 @@ pub struct Compose {
 
 impl EventEmitter<ComposeEvent> for Compose {}
 
-/// The chat's members the picker may offer: work accounts but the account, by name.
 async fn read_candidates(core: Arc<dyn Core>, conversation: String) -> Vec<Candidate> {
-    let members = core.members(conversation).await.unwrap_or_default();
+    candidates(core.as_ref(), &conversation).await
+}
+
+/// The chat's members the picker may offer: work accounts but the account, by name (the MRI for one with no name).
+pub async fn candidates(core: &dyn Core, conversation: &str) -> Vec<Candidate> {
+    let members = core.members(conversation.to_owned()).await.unwrap_or_default();
     let me = core.me().to_owned();
     let mut found = Vec::new();
     for member in members {

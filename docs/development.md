@@ -448,7 +448,9 @@ ngteamsctl action ShowCalendar              # any registered teams_ui:: action, 
 
 ngteamsctl send <chat|channel> '<text>' [--reply-to <post-id>] [--wait]   # '-' reads stdin; each line a paragraph
 ngteamsctl send '<channel>;messageid=<post-id>' '<text>' [--wait]          # a reply in the post's thread
-ngteamsctl edit <chat> <message-id> '<text>' [--wait]
+ngteamsctl send <chat> '**hi** @Bea Lab' --markdown --mention <mri|upn>[=<name>]  # markdown; a mention at @<name>
+ngteamsctl send <group-chat> 'look @Everyone' --mention everyone           # everyone in a group chat
+ngteamsctl edit <chat> <message-id> '<text>' [--markdown] [--mention …] [--wait]
 ngteamsctl delete <chat> <message-id> [--wait]
 ngteamsctl react|unreact <chat> <message-id> like|heart|laugh|surprised|sad|angry [--wait]
 ngteamsctl read <chat> [--wait]             # mark read up to the newest message
@@ -506,8 +508,15 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
 - **Writes** go through the outbox as the window's do. Each answers with its outbox row as its first attempt left it;
   `--wait` waits up to a minute more for it to settle (`sent`, `failed`, or `unknown`: it may have arrived, and only
   `resend` sends it again). A write the app didn't answer in time may still go out: check
-  `events --follow --kind outbox` or `messages <chat>` before writing it again. `send` takes plain text; markdown and
-  mentions aren't parsed. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
+  `events --follow --kind outbox` or `messages <chat>` before writing it again. `send` and `edit` take plain text,
+  each line a paragraph. With `--markdown` (in JSON, `markdown`), the text is markdown: bold, italic,
+  strikethrough, inline code, blocks of code, lists, quotes, headings (level 3 at most) and links. The app sends the
+  same HTML that its compose box sends for those formats. A line break stays a line break, and HTML in the markdown
+  stays text. Each `--mention <who>[=<name>]` (in JSON, `mentions: [{"who","name"}]`) makes each `@<name>` outside
+  code and links a mention, as the box's picker does. `<who>` is an MRI or UPN of another chat member, or
+  `everyone` in a group chat. Without `=<name>`, the name is the member's name in the app (`Everyone` for everyone).
+  A text without its `@<name>` is a usage error, and a person whom the box does not offer there is `bad_request`.
+  The app never sends such a text without the mention. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
   `<channel>;messageid=<post>`, it replies in the post's thread, as "Reply in thread" does. A reply's id names its
   post's thread. The post must be in the store (`messages` or `thread` on the channel syncs it), else `bad_request`;
   a chat with a post is `bad_request` too. `new-chat --topic` names a new group chat as "Add group name" does; a name with fewer than two people is `bad_request`.
@@ -644,8 +653,10 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
   `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
   `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
-  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 6 (version 5
-  had no `shared`, version 4 no `recap` and `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
+  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 7 (version 6
+  had no `markdown` and no `mentions` on `send` and `edit`, version 5 no `shared`, version 4 no `recap` and
+  `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no
+  `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

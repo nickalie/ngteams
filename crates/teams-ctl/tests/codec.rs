@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufReader, Cursor, Read};
 
 use teams_ctl::codec::{CodecError, LineReader, MAX_LINE, encode, write_line};
-use teams_ctl::protocol::{Outcome, Request, RequestLine, Response, ResponseLine};
+use teams_ctl::protocol::{Mention, Outcome, Request, RequestLine, Response, ResponseLine};
 
 fn reader(text: &str) -> LineReader<Cursor<Vec<u8>>> {
     LineReader::new(Cursor::new(text.as_bytes().to_vec()))
@@ -103,6 +103,8 @@ fn a_value_is_written_as_one_line() {
         request: Request::Send {
             chat: "19:x@thread.v2".to_owned(),
             text: "one\ntwo".to_owned(),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: None,
             wait: true,
         },
@@ -113,6 +115,41 @@ fn a_value_is_written_as_one_line() {
     assert_eq!(out.last(), Some(&b'\n'));
     let back: RequestLine = LineReader::new(Cursor::new(out)).read().unwrap().unwrap();
     assert_eq!(back, line);
+}
+
+#[test]
+fn a_send_s_markdown_and_mentions_are_on_the_wire_only_when_given() {
+    let send = |markdown, mentions| Request::Send {
+        chat: "19:x@thread.v2".to_owned(),
+        text: "hi @Bea".to_owned(),
+        markdown,
+        mentions,
+        reply_to: None,
+        wait: false,
+    };
+    let plain = serde_json::to_value(send(false, Vec::new())).unwrap();
+    assert_eq!(
+        plain,
+        serde_json::json!({"cmd": "send", "chat": "19:x@thread.v2", "text": "hi @Bea"})
+    );
+    let mentions = vec![
+        Mention {
+            who: "8:orgid:b".to_owned(),
+            name: Some("Bea".to_owned()),
+        },
+        Mention {
+            who: "everyone".to_owned(),
+            name: None,
+        },
+    ];
+    let rich = serde_json::to_value(send(true, mentions.clone())).unwrap();
+    assert_eq!(rich["markdown"], true);
+    assert_eq!(
+        rich["mentions"],
+        serde_json::json!([{"who": "8:orgid:b", "name": "Bea"}, {"who": "everyone"}])
+    );
+    let back: Request = serde_json::from_value(rich).unwrap();
+    assert_eq!(back, send(true, mentions));
 }
 
 #[test]

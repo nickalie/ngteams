@@ -17,12 +17,14 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod compose;
 pub mod people;
 pub mod recap;
 pub mod search;
 pub mod shared;
 pub mod text;
 
+pub use compose::{EVERYONE, Mention, mentions_placed};
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
 pub use recap::{
     RECAP_ANSWER, Recap, RecapFileRow, RecapPartRow, RecapStepRow, RecapSummaryRow, RecapTopicRow, TranscriptLineRow,
@@ -35,7 +37,7 @@ pub use shared::{
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 7;
 
 /// How long a write asked to `wait` waits for its outbox row to settle before it answers [`ErrorCode::Timeout`]: past
 /// the outbox's own retries of a send that keeps failing for a while.
@@ -227,8 +229,9 @@ pub enum Request {
     },
     /// Bring the window to the front (a second launch hands off with it).
     Activate,
-    /// Send plain text (line breaks kept) to a chat, a channel (a new post), or a channel post's thread: by
-    /// `<channel>;messageid=<post>` or with `reply_to` (a post's id or a reply's).
+    /// Send text (line breaks kept) to a chat, a channel (a new post), or a channel post's thread: by
+    /// `<channel>;messageid=<post>` or with `reply_to` (a post's id or a reply's). The text is plain, or markdown
+    /// with `markdown`, with the `mentions` at their `@<name>` ([`compose`]).
     ///
     /// Each write answers with its outbox row as its first attempt left it ([`WRITE_ANSWER`] at most), or with `wait`
     /// once the row settled: sent, failed, or `unknown` (it may have arrived, and only a `resend` sends it again);
@@ -237,16 +240,24 @@ pub enum Request {
     Send {
         chat: String,
         text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        markdown: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mentions: Vec<Mention>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         wait: bool,
     },
-    /// Replace the text of one of the account's messages.
+    /// Replace the text of one of the account's messages, its text made as a `send`'s.
     Edit {
         chat: String,
         message: String,
         text: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        markdown: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mentions: Vec<Mention>,
         #[serde(default, skip_serializing_if = "is_false")]
         wait: bool,
     },

@@ -210,6 +210,8 @@ fn send(text: &str, wait: bool) -> Request {
     Request::Send {
         chat: AB_CHAT.to_owned(),
         text: text.to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait,
     }
@@ -237,6 +239,8 @@ fn send_edit_react_unreact_and_delete_go_out_through_the_outbox() {
         chat: AB_CHAT.to_owned(),
         message: id.clone(),
         text: "edited".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         wait: true,
     });
     assert_eq!(sent(&row, "edit"), id);
@@ -291,6 +295,8 @@ fn the_account_s_own_notes_take_a_send_an_edit_a_reaction_and_a_delete_as_a_chat
         &lab.row(Request::Send {
             chat: NOTES.to_owned(),
             text: "a note to self".to_owned(),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: None,
             wait: false,
         }),
@@ -309,6 +315,8 @@ fn the_account_s_own_notes_take_a_send_an_edit_a_reaction_and_a_delete_as_a_chat
         chat: NOTES.to_owned(),
         message: id.clone(),
         text: "a better note".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         wait: true,
     });
     assert_eq!(wrote(&row, "edit"), id);
@@ -366,6 +374,8 @@ fn an_edit_of_a_reply_keeps_its_quote_ahead_of_the_new_text() {
         chat: AB_CHAT.to_owned(),
         message: id.clone(),
         text: "edited reply".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         wait: false,
     });
     assert_eq!(sent(&row, "edit"), id);
@@ -396,6 +406,8 @@ fn a_text_that_shows_nothing_or_is_too_long_and_a_message_not_there_are_refused_
         chat: AB_CHAT.to_owned(),
         message: "1".to_owned(),
         text: "edited".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         wait: false,
     });
     assert_eq!(error.code, ErrorCode::BadRequest);
@@ -403,6 +415,8 @@ fn a_text_that_shows_nothing_or_is_too_long_and_a_message_not_there_are_refused_
     let error = lab.refused(Request::Send {
         chat: "no such chat".to_owned(),
         text: "hi".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait: false,
     });
@@ -547,6 +561,8 @@ fn new_chat_makes_a_group_chat_and_resend_sends_a_failed_row_again_never_a_sent_
     let failed = lab.row(Request::Send {
         chat: NOTIFICATIONS.to_owned(),
         text: "again".to_owned(),
+        markdown: false,
+        mentions: Vec::new(),
         reply_to: None,
         wait: true,
     });
@@ -585,12 +601,16 @@ fn the_read_only_app_refuses_every_write_and_sends_nothing() {
         Request::Send {
             chat: format!("{CHANNEL};messageid=1"),
             text: "hi".to_owned(),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: None,
             wait: false,
         },
         Request::Send {
             chat: CHANNEL.to_owned(),
             text: "hi".to_owned(),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: Some("1".to_owned()),
             wait: false,
         },
@@ -598,6 +618,8 @@ fn the_read_only_app_refuses_every_write_and_sends_nothing() {
             chat: chat(),
             message: message(),
             text: "hi".to_owned(),
+            markdown: false,
+            mentions: Vec::new(),
             wait: false,
         },
         Request::Delete {

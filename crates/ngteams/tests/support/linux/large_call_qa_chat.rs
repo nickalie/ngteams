@@ -409,6 +409,8 @@ impl Chat {
             Request::Send {
                 chat: self.conversation.to_owned(),
                 text: "On my way".to_owned(),
+                markdown: false,
+                mentions: Vec::new(),
                 reply_to: None,
                 wait: true,
             },

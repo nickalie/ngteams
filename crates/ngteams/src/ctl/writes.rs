@@ -2,10 +2,10 @@
 //! row, sends it and applies its retries and its unknown-outcome checks as for the window's own writes. Nothing here
 //! builds a request.
 //!
-//! - `send`: to a chat, a channel or a channel post's thread ([`thread_reply`]); plain text, each line a paragraph, made into the message's text as the compose box makes it
-//!   ([`compose::message_of`] of [`compose::plain_doc`]), so its sanitizing and its length limit hold. Text that shows
-//!   nothing is refused, as the box sends nothing then; a text `teams-proto` refuses (too long, …) is refused with
-//!   its reason.
+//! - `send`: to a chat, a channel or a channel post's thread ([`thread_reply`]); plain text (each line a paragraph) or
+//!   markdown, with its mentions, made into the message's text as the compose box makes it ([`rich`]), so its
+//!   sanitizing and its length limit hold. Text that shows nothing is refused, as the box sends nothing then; a text
+//!   `teams-proto` refuses (too long, …) is refused with its reason.
 //! - `edit`: one of the account's messages, its text replaced the same way, its quote of another message (a reply's,
 //!   a forward's) kept as the box keeps it.
 //! - `delete`, `react`, `unreact`: a message by its id, a reaction by its key (`like`, `heart`, …).
@@ -39,7 +39,7 @@ use std::task::Poll;
 use gpui::{App, AsyncApp, BackgroundExecutor, Entity};
 use teams_core::{Action, CatchUpReport, SearchScope};
 use teams_ctl::protocol::{
-    self, CtlError, ErrorCode, OutboxRow, OwnStatus, Request, Response, SYNC_ANSWER, StatusChoice, SyncReport,
+    self, CtlError, ErrorCode, Mention, OutboxRow, OwnStatus, Request, Response, SYNC_ANSWER, StatusChoice, SyncReport,
     UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT,
 };
 use teams_proto::chat::{MessageText, Node};
@@ -50,8 +50,8 @@ use teams_ui::{Chats, Core, compose};
 
 use super::address::{self, Addressed, engine_error};
 use super::events::outbox_row;
-use super::thread_reply;
 use super::watch::reporting_name;
+use super::{rich, thread_reply};
 use crate::app::Running;
 
 /// How many of a chat's stored messages `read` reads at a time, looking for the one to mark read up to.
@@ -304,14 +304,25 @@ pub(super) async fn write_all(core: &dyn Core, actions: Vec<Action>) -> Result<V
 async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>, CtlError> {
     let action = match request {
         Request::Send {
-            chat, text, reply_to, ..
-        } => Action::Send {
-            conversation: thread_reply::send_target(core, chat, reply_to.as_deref()).await?,
-            text: message_text(text, &[])?,
-        },
+            chat,
+            text,
+            markdown,
+            mentions,
+            reply_to,
+            ..
+        } => {
+            let conversation = thread_reply::send_target(core, chat, reply_to.as_deref()).await?;
+            let text = rich::message_text(core, &conversation, text, *markdown, mentions, &[]).await?;
+            Action::Send { conversation, text }
+        }
         Request::Edit {
-            chat, message, text, ..
-        } => edit(core, chat, message, text).await?,
+            chat,
+            message,
+            text,
+            markdown,
+            mentions,
+            ..
+        } => edit(core, chat, message, text, *markdown, mentions).await?,
         Request::Delete { chat, message, .. } => Action::Delete {
             conversation: address::chat(core, chat).await?.id,
             message_id: message.clone(),
@@ -372,21 +383,18 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>,
 /// # Errors
 /// [`ErrorCode::BadRequest`]: the text shows nothing, or `teams-proto` refuses it (too long, …).
 pub fn message_text(text: &str, quotes: &[Node]) -> Result<MessageText, CtlError> {
-    match compose::message_of(&compose::plain_doc(text), quotes) {
-        Ok(Some(text)) => Ok(text),
-        Ok(None) => Err(CtlError::new(
-            ErrorCode::BadRequest,
-            "the text is empty: nothing to send",
-        )),
-        Err(error) => Err(CtlError::new(
-            ErrorCode::BadRequest,
-            format!("Teams doesn't take that text: {error}"),
-        )),
-    }
+    rich::built(compose::message_of(&compose::plain_doc(text), quotes))
 }
 
 /// The edit of the account's message `id` of `chat` to `text`, its quote kept.
-async fn edit(core: &dyn Core, chat: &str, id: &str, text: &str) -> Result<Action, CtlError> {
+async fn edit(
+    core: &dyn Core,
+    chat: &str,
+    id: &str,
+    text: &str,
+    markdown: bool,
+    mentions: &[Mention],
+) -> Result<Action, CtlError> {
     let chat = address::chat(core, chat).await?;
     let message = core
         .message(chat.id.clone(), id.to_owned())
@@ -394,10 +402,11 @@ async fn edit(core: &dyn Core, chat: &str, id: &str, text: &str) -> Result<Actio
         .map_err(|error| engine_error(&error))?
         .ok_or_else(|| no_message(id))?;
     let quotes = compose::quotes_of(&compose::rich_text_of(&message));
+    let text = rich::message_text(core, &chat.id, text, markdown, mentions, &quotes).await?;
     Ok(Action::Edit {
         conversation: chat.id,
         message_id: message.id,
-        text: message_text(text, &quotes)?,
+        text,
     })
 }
 
@@ -503,7 +512,7 @@ async fn others(core: &dyn Core, people: &[String]) -> Result<Vec<Mri>, CtlError
 }
 
 /// `person`'s MRI: one given as it is (`8:…`), a UPN found by the service's people search.
-async fn person_mri(core: &dyn Core, person: &str) -> Result<Mri, CtlError> {
+pub(super) async fn person_mri(core: &dyn Core, person: &str) -> Result<Mri, CtlError> {
     if !person.contains('@') {
         return Ok(Mri::new(person));
     }

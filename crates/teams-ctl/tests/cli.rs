@@ -29,10 +29,10 @@ use teams_ctl::protocol::{
     AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, ChannelRow,
     ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
     EventFilter, EventLine, EventWritten, FileRow, HISTORY_LOAD, Hello, HistoryEnd, HitSource, ManualStatus, MemberRow,
-    MessageRow, MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER,
-    PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RECAP_ANSWER, Recap, RecapPartRow,
-    RepeatChoice, Request, RequestLine, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile, SearchTab,
-    ServiceGap, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle, TranscriptLineRow,
+    Mention, MessageRow, MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus,
+    PEOPLE_ANSWER, PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RECAP_ANSWER, Recap,
+    RecapPartRow, RepeatChoice, Request, RequestLine, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile,
+    SearchTab, ServiceGap, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle, TranscriptLineRow,
     TranscriptPartRow, TranscriptSource, Transcripts, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread,
     UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
 };
@@ -770,6 +770,8 @@ fn message_write_cases() -> Vec<Case> {
             request: Request::Send {
                 chat: chat(),
                 text: s("one\ntwo"),
+                markdown: false,
+                mentions: Vec::new(),
                 reply_to: None,
                 wait: false,
             },
@@ -783,6 +785,8 @@ fn message_write_cases() -> Vec<Case> {
                 chat: chat(),
                 message: message(),
                 text: s("fixed"),
+                markdown: false,
+                mentions: Vec::new(),
                 wait: true,
             },
             response: outbox(4, "edit", OutboxState::Sent),
@@ -826,6 +830,67 @@ fn message_write_cases() -> Vec<Case> {
     ]
 }
 
+fn rich_write_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &[
+                "send",
+                "Lab chat",
+                "**hi** @Lab B and @Everyone",
+                "--markdown",
+                "--mention",
+                "8:orgid:b",
+                "--mention=everyone=Everyone",
+            ],
+            account: None,
+            request: Request::Send {
+                chat: s("Lab chat"),
+                text: s("**hi** @Lab B and @Everyone"),
+                markdown: true,
+                mentions: vec![
+                    Mention {
+                        who: s("8:orgid:b"),
+                        name: None,
+                    },
+                    Mention {
+                        who: s("everyone"),
+                        name: Some(s("Everyone")),
+                    },
+                ],
+                reply_to: None,
+                wait: false,
+            },
+            response: outbox(3, "send", OutboxState::Sent),
+            shows: &["#3 send 19:lab@thread.v2 sent 1700000000000"],
+        },
+        Case {
+            args: &[
+                "edit",
+                "Lab chat",
+                "1700000000000",
+                "*one* @Bea",
+                "--markdown",
+                "--mention",
+                " b@lab.invalid = Bea ",
+            ],
+            account: None,
+            request: Request::Edit {
+                chat: s("Lab chat"),
+                message: s("1700000000000"),
+                text: s("*one* @Bea"),
+                markdown: true,
+                mentions: vec![Mention {
+                    who: s("b@lab.invalid"),
+                    name: Some(s("Bea")),
+                }],
+                wait: false,
+            },
+            response: outbox(4, "edit", OutboxState::Sent),
+            shows: &["#4 edit 19:lab@thread.v2 sent 1700000000000"],
+        },
+    ]
+}
+
 fn chat_write_cases() -> Vec<Case> {
     vec![
         Case {
@@ -841,6 +906,8 @@ fn chat_write_cases() -> Vec<Case> {
             request: Request::Send {
                 chat: s("Team > General"),
                 text: s("in the thread"),
+                markdown: false,
+                mentions: Vec::new(),
                 reply_to: Some(s("1700000000000")),
                 wait: true,
             },
@@ -1805,6 +1872,41 @@ fn a_new_event_s_bad_times_are_a_usage_error_told_before_any_app_is_asked() {
 }
 
 #[test]
+fn a_mention_without_its_name_in_the_text_or_without_whom_it_names_is_a_usage_error() {
+    let home = tempfile::tempdir().unwrap();
+    for (args, why) in [
+        (
+            &["send", "Lab chat", "hi Bea", "--mention", "8:orgid:b=Bea"][..],
+            "the text holds no @Bea: write it where the mention goes",
+        ),
+        (
+            &[
+                "edit",
+                "Lab chat",
+                "1700000000000",
+                "hi @Be",
+                "--mention",
+                "8:orgid:b=Bea",
+            ],
+            "the text holds no @Bea: write it where the mention goes",
+        ),
+        (
+            &["send", "Lab chat", "hi", "--mention", " =Bea"],
+            "name whom to mention: an MRI, a UPN or `everyone`",
+        ),
+        (
+            &["send", "Lab chat", "hi", "--mention", "8:orgid:b= "],
+            "the mention of 8:orgid:b has an empty name after `=`",
+        ),
+    ] {
+        // no app runs on this socket: the error is the mention's, not the missing app's
+        let run = ctl(home.path(), &home.path().join("nobody.sock"), args);
+        assert_eq!(run.code, 2, "{args:?}: {}", run.stderr);
+        assert!(run.stderr.contains(why), "{args:?}: {}", run.stderr);
+    }
+}
+
+#[test]
 fn a_meeting_s_join_is_waited_for_as_a_call_command_and_a_calendar_read_past_its_read() {
     let parsed = |args: &[&str]| Cli::try_parse_from([&["ngteamsctl"][..], args].concat()).unwrap();
     let default = Timeouts::default().read;
@@ -1920,6 +2022,8 @@ fn send_reads_its_text_from_stdin_with_a_dash() {
         [&Request::Send {
             chat: s("Lab chat"),
             text: s("piped\nlines\n"),
+            markdown: false,
+            mentions: Vec::new(),
             reply_to: None,
             wait: false,
         }]
@@ -2037,6 +2141,7 @@ fn each_command_asks_its_request_and_prints_its_answer() {
         .chain(ui_cases())
         .chain(message_write_cases())
         .chain(chat_write_cases())
+        .chain(rich_write_cases())
         .chain(chat_admin_cases())
         .chain(chat_admin_more_cases())
         .chain(status_cases())

@@ -12,6 +12,7 @@
 //! - [`text`]: a message's text as the reads give it, with the marks of its quotes, links, lists and the rest.
 //! - [`ui`]: the UI commands (the window, the views it opens, the account it shows) and the actions dispatched to it.
 //! - [`writes`]: the message writes, through the account's `Core::write`, its outbox.
+//! - [`rich`]: the text of a `send` or an `edit`, plain or markdown, with its mentions, as the compose box makes it.
 //! - [`thread_reply`]: where a `send` goes: a chat, a channel, or a channel post's thread.
 //! - [`calls`]: the call commands, asked of the account's calls as the call buttons ask them.
 //! - [`calendar`]: the account's calendar, and its meetings joined as the calendar's Join joins them.
@@ -43,6 +44,7 @@ pub mod listener;
 pub mod people;
 pub mod reads;
 pub mod recap;
+pub mod rich;
 pub mod search;
 pub mod shared;
 pub mod text;

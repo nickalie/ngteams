@@ -74,10 +74,10 @@ use crate::client::{Client, ClientError, Events, Refused, Timeouts};
 use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
-    EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
-    RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SHARED_ANSWER, SYNC_ANSWER,
-    SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT,
-    WindowOp, event_times, search_window,
+    EventFilter, EventLine, HISTORY_LOAD, Mention, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER,
+    PRESENCE_WAIT, RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER,
+    SHARED_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE,
+    UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times, mentions_placed, search_window,
 };
 use crate::render;
 
@@ -305,7 +305,8 @@ pub enum ShellArg {
 /// with nothing to mark with done.
 #[derive(Debug, Subcommand)]
 pub enum WriteCommand {
-    /// Send plain text to a chat, each line a paragraph; to a channel, a new post or a reply in a post's thread.
+    /// Send text to a chat, each line a paragraph; to a channel, a new post or a reply in a post's thread. The text
+    /// is plain, or markdown with `--markdown`; `--mention` makes each `@<name>` in it a mention.
     Send {
         /// The chat's id or title; a channel's id or `<team> > <channel>`; a thread as `<channel>;messageid=<post>`.
         chat: String,
@@ -315,9 +316,12 @@ pub enum WriteCommand {
         #[arg(long, value_name = "POST")]
         reply_to: Option<String>,
         #[command(flatten)]
+        rich: RichArgs,
+        #[command(flatten)]
         wait: WaitArg,
     },
-    /// Replace the text of one of the account's messages (its quote of another message kept).
+    /// Replace the text of one of the account's messages (its quote of another message kept), made as `send` makes
+    /// it.
     Edit {
         /// The chat's id or title.
         chat: String,
@@ -325,6 +329,8 @@ pub enum WriteCommand {
         message: String,
         /// The new text; `-` reads it from stdin.
         text: String,
+        #[command(flatten)]
+        rich: RichArgs,
         #[command(flatten)]
         wait: WaitArg,
     },
@@ -603,6 +609,19 @@ pub enum ToggleArg {
     Toggle,
 }
 
+/// How `send` and `edit` read their text: plain or markdown, and its mentions.
+#[derive(Clone, Debug, Args)]
+pub struct RichArgs {
+    /// Read the text as markdown: **bold**, *italic*, ~~strikethrough~~, `code`, blocks of code, lists, quotes,
+    /// headings and [links](https://…), sent as the compose box formats them. Each line break stays one.
+    #[arg(long)]
+    pub markdown: bool,
+    /// Mention a chat member (an MRI or a UPN) or `everyone` (a group chat) at each `@<name>` in the text. The name
+    /// is the member's name in the app unless given after `=`. Give it once for each person.
+    #[arg(long, value_name = "WHO[=NAME]")]
+    pub mention: Vec<Mention>,
+}
+
 /// A write's `--wait`.
 #[derive(Clone, Copy, Debug, Args)]
 pub struct WaitArg {
@@ -848,6 +867,9 @@ fn refused_here(request: &Request) -> Option<String> {
         Request::CreateEvent(event) => event_times(event).err().map(|error| error.message),
         Request::Search { tab, since, until, .. } => {
             search_window(*tab, *since, *until).err().map(|error| error.message)
+        }
+        Request::Send { text, mentions, .. } | Request::Edit { text, mentions, .. } => {
+            mentions_placed(text, mentions).err().map(|error| error.message)
         }
         _ => None,
     }
@@ -1237,10 +1259,13 @@ fn write_request(write: &WriteCommand, stdin: &mut dyn FnMut() -> io::Result<Str
             chat,
             text: given,
             reply_to,
+            rich,
             ..
         } => Request::Send {
             chat: chat.clone(),
             text: text(given, stdin)?,
+            markdown: rich.markdown,
+            mentions: rich.mention.clone(),
             reply_to: reply_to.clone(),
             wait,
         },
@@ -1248,11 +1273,14 @@ fn write_request(write: &WriteCommand, stdin: &mut dyn FnMut() -> io::Result<Str
             chat,
             message,
             text: given,
+            rich,
             ..
         } => Request::Edit {
             chat: chat.clone(),
             message: message.clone(),
             text: text(given, stdin)?,
+            markdown: rich.markdown,
+            mentions: rich.mention.clone(),
             wait,
         },
         WriteCommand::Delete { chat, message, .. } => Request::Delete {

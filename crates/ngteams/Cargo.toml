@@ -50,6 +50,8 @@ teams-store.workspace = true
 teams-ui.workspace = true
 # `ngteamsctl`'s control socket: its protocol, socket paths and line codec, served by `ngteams::ctl`
 teams-ctl.workspace = true
+# `ngteamsctl send --markdown`: the text's markdown read into the compose box's document (`ctl::rich`)
+pulldown-cmark.workspace = true
 serde = { workspace = true, features = ["derive"] }
 # a stored message's `properties` read for `ngteamsctl`'s channel rows (a post's subject and email)
 serde_json.workspace = true
