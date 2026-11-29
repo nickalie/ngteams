@@ -50,29 +50,68 @@ pub fn marked(rich: &RichText, mentions: &[Mention], origin: Option<ForwardedRow
         text.truncate(text.trim_end().len());
         parts.truncated = true;
     }
+    clip_rows(&mut parts);
     if parts.truncated {
         new_line(&mut text);
         text.push_str(CUT_MARK);
     }
-    clip_rows(&mut parts);
     Marked { text, parts }
 }
 
-/// The most bytes of text a message gives, and again of its quotes' and links' rows together: nested lists and quotes
-/// indent each line again, so that their text can grow far past the content, and a row must fit on its line.
+/// The most bytes of text a message gives, and again of its rows together: nested lists and quotes indent each line
+/// again, and an `<a>` that is open is made again in each paragraph, so that the rows can grow far past the content,
+/// and a row must fit on its line.
 const MAX_TEXT: usize = 4 * teams_proto::chat::MAX_CONTENT;
 
-/// Cuts the quotes' and the links' rows to [`MAX_TEXT`] together.
+/// Holds the quotes', links' and mentions' rows to [`MAX_TEXT`] together. A quote's text is cut; a row whose other
+/// fields do not fit is left out, and a link or a mention is left out whole, as a part of a URL or an MRI is wrong.
 fn clip_rows(parts: &mut TextParts) {
-    let mut room = MAX_TEXT;
-    let quotes = parts.quotes.iter_mut().map(|quote| &mut quote.text);
-    let links = parts.hyperlinks.iter_mut().map(|link| &mut link.text);
-    for text in quotes.chain(links) {
-        if text.len() > room {
-            clip(text, room);
-            parts.truncated = true;
+    let mut room = Room(MAX_TEXT);
+    let before = (parts.quotes.len(), parts.hyperlinks.len(), parts.mentions.len());
+    let mut cut = false;
+    parts.quotes.retain_mut(|quote| {
+        let fields =
+            [&quote.message, &quote.sender, &quote.sender_name].map(|field| field.as_ref().map_or(0, String::len));
+        room.take(fields.iter().sum()) && {
+            cut |= room.clip(&mut quote.text);
+            true
         }
-        room -= text.len();
+    });
+    parts.hyperlinks.retain_mut(|link| {
+        room.take(link.url.len()) && {
+            cut |= room.clip(&mut link.text);
+            true
+        }
+    });
+    parts.mentions.retain(|mention| {
+        let kind = mention.kind.as_ref().map_or(0, String::len);
+        room.take(mention.name.len() + mention.mri.as_ref().map_or(0, String::len) + kind)
+    });
+    let after = (parts.quotes.len(), parts.hyperlinks.len(), parts.mentions.len());
+    parts.truncated |= cut || before != after;
+}
+
+/// The bytes that the rows can still hold.
+struct Room(usize);
+
+impl Room {
+    /// Takes `len` bytes when they fit.
+    fn take(&mut self, len: usize) -> bool {
+        let fits = len <= self.0;
+        if fits {
+            self.0 -= len;
+        }
+        fits
+    }
+
+    /// Takes `text`, cut to what is left; tells whether it was cut.
+    fn clip(&mut self, text: &mut String) -> bool {
+        let cut = text.len() > self.0;
+        if cut {
+            clip(text, self.0);
+        }
+        self.0 -= text.len();
+        cut
     }
 }
 
@@ -582,7 +621,51 @@ mod tests {
         clip_rows(&mut parts);
         assert!(parts.truncated);
         assert_eq!(parts.quotes[0].text.len(), MAX_TEXT);
-        assert!(parts.hyperlinks[0].text.is_empty());
+        assert!(parts.hyperlinks.is_empty());
+    }
+
+    fn rows_len(parts: &TextParts) -> usize {
+        let quotes = parts.quotes.iter().map(|quote| quote.text.len());
+        let links = parts.hyperlinks.iter().map(|link| link.text.len() + link.url.len());
+        let mentions = parts.mentions.iter().map(|mention| {
+            mention.name.len()
+                + mention.mri.as_ref().map_or(0, String::len)
+                + mention.kind.as_ref().map_or(0, String::len)
+        });
+        quotes.chain(links).chain(mentions).sum()
+    }
+
+    #[test]
+    fn rows_past_the_limit_cut_a_short_text_with_the_mark() {
+        let span = r#"<span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">x</span> "#;
+        let html = format!("<p>{}</p>", span.repeat(700));
+        let mri = format!("8:orgid:{}", "a".repeat(1000));
+        let mentions = read_mentions(Some(&format!(
+            r#"{{"mentions":[{{"itemid":"0","mri":"{mri}","mentionType":"person"}}]}}"#
+        )));
+        let marked = marked(&parse_html(&html), &mentions, None);
+        assert!(marked.text.len() < MAX_TEXT, "{}", marked.text.len());
+        assert!(marked.parts.truncated);
+        assert!(marked.text.ends_with(&format!("\n{CUT_MARK}")));
+        assert!(rows_len(&marked.parts) <= MAX_TEXT);
+        assert!(
+            marked
+                .parts
+                .mentions
+                .iter()
+                .all(|mention| mention.mri.as_deref() == Some(mri.as_str()))
+        );
+    }
+
+    #[test]
+    fn a_long_link_made_again_in_each_paragraph_stays_in_the_limit() {
+        let href = format!("https://example.com/{}", "a".repeat(4096));
+        let html = format!(r#"<p><a href="{href}">t{}"#, "<p>t".repeat(10_000));
+        let marked = text(&html);
+        assert!(marked.parts.truncated);
+        assert!(!marked.parts.hyperlinks.is_empty());
+        assert!(marked.parts.hyperlinks.iter().all(|link| link.url == href));
+        assert!(rows_len(&marked.parts) <= MAX_TEXT, "{}", rows_len(&marked.parts));
     }
 
     #[test]

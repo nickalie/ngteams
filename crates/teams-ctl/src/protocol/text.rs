@@ -30,8 +30,8 @@ pub struct TextParts {
     /// Where a forwarded message came from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forwarded: Option<ForwardedRow>,
-    /// The content was longer than the app reads, or its text or its quotes' and links' rows longer than the app
-    /// gives: they are only their first part. Left out when `false`.
+    /// The content was longer than the app reads, or its text or its quotes', links' and mentions' rows longer than
+    /// the app gives: they are only their first part. Left out when `false`.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub truncated: bool,
 }

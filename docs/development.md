@@ -549,7 +549,9 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `<text> (<url>)`, and a mention is `@<name>`. A list item starts with `- ` or `<n>. ` (a nested list is indented),
   a table row is `| <cell> | <cell> |` (a header row has a `| --- |` row after it), and a block of code is in a
   ```` ``` ```` fence with its language. A message longer than the 64 KiB that the app reads, or whose text
-  grows past 256 KiB (deep nested lists or quotes indent each line again), has the line
+  grows past 256 KiB (deep nested lists or quotes indent each line again), or whose quotes', links' and mentions'
+  rows together grow past 256 KiB (a row that does not fit is cut, and a link or a mention that does not fit is left
+  out), has the line
   `[cut: the app gives only the first part of this message]` after its text (and before the text of its cards). The
   sender's own words can hold these marks too: the JSON fields are the structure. In JSON, each of these has optional fields: `quotes`
   (`message`, `sender`, `sender_name`, and `text`, the quote's own text without the quotes in it; a quote in another quote comes before it), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`; only the message's own: a mention in a reply's quote or a forward is the
