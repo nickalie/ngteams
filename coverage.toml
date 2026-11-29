@@ -57,7 +57,7 @@ sha256 = "e4160dc571c8677371e5d88e53236e0a7368fe521b4d0e52d97553c122cb51cf"
 reason = "module declarations, re-exports, documentation and UniFFI's scaffolding macro; no executable items of its own"
 
 [unmapped_sources."crates/teams-mobile/src/android.rs"]
-sha256 = "ce3dcb02c418839b2846db5ab303579d7a57337108951af53670184f5368481b"
+sha256 = "488f07cb26ed799e7f51dc4ee3630d4bc8324b07ff774466f3e734720e01cd23"
 reason = "Android-only JNI_OnLoad glue: the platform TLS verifier's and libwebrtc's init with the app's context, and the logcat line of a failed load; selected by cfg(target_os = \"android\") in lib.rs, checked and built by the Android check workflow"
 context = { "crates/teams-mobile/src/lib.rs" = "e4160dc571c8677371e5d88e53236e0a7368fe521b4d0e52d97553c122cb51cf" }
 
