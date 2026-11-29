@@ -874,7 +874,17 @@ fn events_mark_a_mention_of_the_account_a_card_a_system_line_and_a_link_s_previe
     };
     let event = event_of(&lab.ctl_while(
         post,
-        &["--json", "wait", "message", "--chat", AB_CHAT, "--timeout", "20"],
+        &[
+            "--json",
+            "wait",
+            "message",
+            "--chat",
+            AB_CHAT,
+            "--match",
+            "made-up-page",
+            "--timeout",
+            "20",
+        ],
     ));
     assert_eq!(event["links"][0]["url"], PAGE, "{event}");
     assert_eq!(event["links"][0]["title"], "A made-up page", "{event}");
@@ -1121,10 +1131,12 @@ fn a_fast_burst_of_events_comes_in_its_order_and_kind_message_lets_only_messages
         || followers.iter().all(|follower| follower.stdout().contains("probe")),
     );
     let burst = burst(&lab, changed, gone);
+    // a JSON line comes in many writes: wait for its newline too
     pump_until(&lab.cx, Duration::ZERO, |_| {
-        followers
-            .iter()
-            .all(|follower| follower.stdout().contains("the last message"))
+        followers.iter().all(|follower| {
+            let out = follower.stdout();
+            out.contains("the last message") && out.ends_with('\n')
+        })
     });
     check_json(&all, &burst);
     check_text(&text, &burst);
