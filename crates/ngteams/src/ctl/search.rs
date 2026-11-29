@@ -23,7 +23,7 @@ use gpui::{AsyncApp, Entity, WeakEntity};
 use teams_core::SearchScope;
 use teams_ctl::protocol::{
     CtlError, ErrorCode, FileRow, HitSource, MessageRow, PeopleRow, Request, Response, SEARCH_ANSWER, SearchTab,
-    ServiceGap,
+    ServiceGap, search_window,
 };
 use teams_proto::{Found, FoundFile, FoundMessage, SearchKind};
 use teams_ui::chat_list;
@@ -64,12 +64,13 @@ pub async fn answer(
     else {
         return Err(CtlError::new(ErrorCode::BadRequest, "not a search"));
     };
+    search_window(*tab, *since, *until)?;
     let (core, presences) = with_presences(running, account, cx)?;
     let core = &*core;
     let window = Window::new(*since, *until);
     match tab {
         SearchTab::Messages => messages(core, query, *limit, window, cx).await,
-        SearchTab::People => people(core, &presences, query, *limit, window, cx).await,
+        SearchTab::People => people(core, &presences, query, *limit, cx).await,
         SearchTab::Files => files(core, query, *limit, window, cx).await,
     }
 }
@@ -132,15 +133,8 @@ async fn people(
     presences: &Entity<Presences>,
     query: &str,
     limit: Option<u32>,
-    window: Window,
     cx: &AsyncApp,
 ) -> Result<Response, CtlError> {
-    if window.any() {
-        return Err(CtlError::new(
-            ErrorCode::BadRequest,
-            "--since and --until keep messages and files, not people",
-        ));
-    }
     let query = words(query)?;
     let limit = count(limit, usize::MAX, usize::MAX);
     Ok(match service(core, query, SearchKind::People, cx).await {

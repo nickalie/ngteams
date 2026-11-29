@@ -70,6 +70,7 @@ use crate::protocol::{
     EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
     RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice,
     TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times,
+    search_window,
 };
 use crate::render;
 
@@ -817,13 +818,8 @@ pub fn run(cli: &Cli, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> Ex
 fn refused_here(request: &Request) -> Option<String> {
     match request {
         Request::CreateEvent(event) => event_times(event).err().map(|error| error.message),
-        Request::Search {
-            tab: SearchTab::People,
-            since,
-            until,
-            ..
-        } if since.is_some() || until.is_some() => {
-            Some("--since and --until keep messages and files, not people".to_owned())
+        Request::Search { tab, since, until, .. } => {
+            search_window(*tab, *since, *until).err().map(|error| error.message)
         }
         _ => None,
     }

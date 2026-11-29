@@ -22,7 +22,7 @@ pub mod search;
 pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
-pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap};
+pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap, search_window};
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.

@@ -2889,8 +2889,12 @@ fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a
 #[test]
 fn a_time_window_on_the_people_tab_is_a_usage_error_told_before_any_app_is_asked() {
     let home = tempfile::tempdir().unwrap();
-    for window in ["--since", "--until"] {
-        let args = ["search", "--kind", "people", "bee", window, "2021-01-01T00:00:00Z"];
+    for window in [
+        &["--since", "2021-01-01T00:00:00Z"][..],
+        &["--until", "2021-02-01T00:00:00Z"],
+        &["--since", "2021-01-01T00:00:00Z", "--until", "2021-02-01T00:00:00Z"],
+    ] {
+        let args = [&["search", "--kind", "people", "bee"][..], window].concat();
         // no app runs on this socket: the error is the window's, not the missing app's
         let run = ctl(home.path(), &home.path().join("nobody.sock"), &args);
         assert_eq!(

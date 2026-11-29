@@ -10,6 +10,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::{CtlError, ErrorCode};
+
 /// How long the app waits at most for the service's part of `search`: one read, bounded by the transport's 30 s.
 /// Past it the answer gives the store's hits and says [`ServiceGap::Timeout`].
 pub const SEARCH_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
@@ -33,6 +35,20 @@ impl SearchTab {
     pub fn is_messages(&self) -> bool {
         *self == Self::Messages
     }
+}
+
+/// Whether `tab` takes the time window `since`..`until`: the People tab takes none.
+///
+/// # Errors
+/// [`ErrorCode::BadRequest`] for a window on the People tab.
+pub fn search_window(tab: SearchTab, since: Option<i64>, until: Option<i64>) -> Result<(), CtlError> {
+    if tab == SearchTab::People && (since.is_some() || until.is_some()) {
+        return Err(CtlError::new(
+            ErrorCode::BadRequest,
+            "--since and --until keep messages and files, not people",
+        ));
+    }
+    Ok(())
 }
 
 /// Where a search hit came from.

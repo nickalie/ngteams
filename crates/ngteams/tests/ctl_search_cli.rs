@@ -574,8 +574,13 @@ fn the_people_tab_gives_the_presence_that_people_gives() {
 #[test]
 fn a_time_window_on_the_people_tab_is_a_usage_error() {
     let lab = Lab::start();
-    for window in ["--since", "--until"] {
-        let run = lab.ngteamsctl(&["search", "--kind", "people", "bee", window, NEW_YEAR_2021]);
+    for window in [
+        &["--since", NEW_YEAR_2021][..],
+        &["--until", NEW_YEAR_2021],
+        &["--since", NEW_YEAR_2021, "--until", "2021-02-01T00:00:00Z"],
+    ] {
+        let args = [&["search", "--kind", "people", "bee"][..], window].concat();
+        let run = lab.ngteamsctl(&args);
         let told = run.usage_error();
         assert!(told.contains("people"), "{run:?}");
     }
