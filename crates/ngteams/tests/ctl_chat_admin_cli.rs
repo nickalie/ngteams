@@ -3,7 +3,8 @@
 //! runs in this process, lab account a's engine on the mock (`teams-mock`, loopback only).
 //!
 //! - `rename`, `add-people`, `mark-unread`, `activity read|unread` and `new-chat --topic`: each changes what a later
-//!   `chats`, `messages`, `members` or `activity` shows, with and without `--wait`, in the text and the `--json` form.
+//!   `chats`, `messages`, `members` or `activity` shows. `rename`, `mark-unread` and `activity` run with and without
+//!   `--wait`, in the text and the `--json` form; `add-people` and `new-chat --topic` run with `--wait`.
 //! - `add-people --history`: each choice goes out as its `shareHistoryTime`; `read` ends each unread mark.
 //! - The errors: `not_a_group_chat`, `unknown_chat`, `unknown_person`, `ambiguous_person`, `bad_request` and
 //!   `unknown_activity`, each with exit 1 and nothing sent; a usage error with exit 2.
@@ -513,9 +514,10 @@ fn a_renamed_chat_is_listed_and_read_by_its_new_name_and_the_old_name_is_gone() 
         (Some("rename_chat"), Some("sent")),
         "{off}"
     );
-    assert_ne!(
+    // b has no profile on the mock, so the name of b's people is "Unknown user"
+    assert_eq!(
         lab.chat(&group)["title"],
-        "Lab roadmap",
+        "Unknown user",
         "the chat is called by its people again"
     );
 }
@@ -596,6 +598,7 @@ fn each_refusal_of_a_chat_or_a_person_has_its_code_sends_nothing_and_the_text_fo
         (&["rename", MEETING_CHAT, "Name"][..], "not_a_group_chat"),
         (&["add-people", MEETING_CHAT, LAB_C], "not_a_group_chat"),
         (&["rename", CHANNEL, "Name"], "not_a_group_chat"),
+        (&["rename", "No such chat", "Name"], "unknown_chat"),
         (&["add-people", CHANNEL, LAB_C], "not_a_group_chat"),
         (&["mark-unread", CHANNEL], "bad_request"),
         (&["add-people", &group, "example"], "ambiguous_person"),
@@ -688,7 +691,7 @@ fn activity_read_unread_and_read_all_in_the_text_form_show_in_a_later_activity()
         "{unread_only}"
     );
 
-    // the item marked unread in the json form, the other one still read
+    // the first item marked unread again in the json form, then the second one read
     let again = lab
         .ngteamsctl(&["--json", "activity", "unread", &first, "--wait"])
         .json();
