@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_app::accounts::{AccountFiles, PersonalAccount, PersonalPaths};
-use teams_app::forget::{self, ForgetError, Forgot};
+use teams_app::forget::{self, ForgetError, Forgot, StoreFile};
 use teams_app::settings::SettingsFile;
 use teams_app::signin;
 use teams_auth::authz::Region;
@@ -356,7 +356,7 @@ impl Inner {
             runtime.block_on(session.stop());
         }
         let store = self.store()?;
-        match runtime.block_on(forget::forget(&self.files, &key, &store)) {
+        match runtime.block_on(forget::forget_with(&self.files, &key, &store, StoreFile::Delete)) {
             Ok(Forgot::Account { .. }) => Ok(()),
             Ok(Forgot::Nothing) => Err(MobileError::NotFound),
             Err(ForgetError::Running { .. }) => Err(MobileError::failed("already running")),

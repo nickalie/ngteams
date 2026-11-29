@@ -330,7 +330,11 @@ fn two_accounts_on_two_servers_each_get_what_their_peer_sends_and_one_goes() -> 
     pull_until_stopped(&sessions[0])?;
     assert!(block_on(secrets.get(&refresh_token_key(&one.id)))?.is_none());
     assert!(block_on(secrets.get(&refresh_token_key(&two.id)))?.is_some());
-    eprintln!("after the removal, the store is a file: {}", store.is_file());
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = store.clone().into_os_string();
+        file.push(suffix);
+        assert!(!Path::new(&file).exists(), "{}", file.display());
+    }
 
     peers[1].send(&chats[1], "still here")?;
     pull_until(&sessions[1], messages_in(&chats[1]))?;

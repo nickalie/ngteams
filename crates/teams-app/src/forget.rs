@@ -1,8 +1,9 @@
 //! Signs out and forgets one account: the desktop's `ngteams --forget <UPN>` and the phone app's account removal. An
 //! own server's account is named `<server>/<UPN>`, or its bare UPN while no other account has it. The account's items
 //! go (the refresh token, the skypetoken and its expiry, each under its id, [`PersonalAccount::id`]), then its region
-//! (`regions/<oid>.json`) and its entry in `accounts.toml`; the other accounts stay as they are. Its store stays
-//! (`store/<oid>.sqlite`, never another account's), to delete by hand.
+//! (`regions/<oid>.json`) and its entry in `accounts.toml`; the other accounts stay as they are. On the desktop its
+//! store stays (`store/<oid>.sqlite`, never another account's), to delete by hand. The phone app deletes it too, with
+//! its `-wal` and `-shm` files ([`StoreFile::Delete`]), as a phone user can't reach the app's private directory.
 //!
 //! Refused while the account's engine runs (an `ngteams` open, in the tray too, or the phone app's engine): that
 //! engine's session keeps the tokens it holds and a renewal of its would store them again, so the account's engine
@@ -23,8 +24,18 @@ use teams_store::{EngineLock, StoreError};
 pub enum Forgot {
     /// No account of that UPN.
     Nothing,
-    /// The account `upn` is forgotten; its store, if a sign-in ever named its object id, stays at `store`.
+    /// The account `upn` is forgotten; its store, if a sign-in ever named its object id and the forget kept it, stays
+    /// at `store`.
     Account { upn: String, store: Option<PathBuf> },
+}
+
+/// What a forget does with the account's store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreFile {
+    /// The store stays, to delete by hand (the desktop).
+    Keep,
+    /// The store and its `-wal` and `-shm` files go (the phone app).
+    Delete,
 }
 
 /// Why the account wasn't forgotten (or not all of it).
@@ -51,6 +62,20 @@ pub enum ForgetError {
 /// [`ForgetError::Running`] while the account's engine runs (nothing deleted); otherwise when `accounts.toml` can't be
 /// read or written, or an item or a file can't be deleted.
 pub async fn forget<S: SecretStore>(files: &AccountFiles, upn: &str, secrets: &S) -> Result<Forgot, ForgetError> {
+    forget_with(files, upn, secrets, StoreFile::Keep).await
+}
+
+/// Forgets the account `upn` names as [`forget`] does, and does `store_file` with its store while its engine lock is
+/// held. A deleted store is not in the [`Forgot::Account`] it gives.
+///
+/// # Errors
+/// As [`forget`]; also when a file of the store can't be deleted (the entry stays then).
+pub async fn forget_with<S: SecretStore>(
+    files: &AccountFiles,
+    upn: &str,
+    secrets: &S,
+    store_file: StoreFile,
+) -> Result<Forgot, ForgetError> {
     let Some(account) = PersonalAccount::find(&files.paths, upn)? else {
         return Ok(Forgot::Nothing);
     };
@@ -71,15 +96,30 @@ pub async fn forget<S: SecretStore>(files: &AccountFiles, upn: &str, secrets: &S
         secrets.delete(&key).await?;
     }
     if let Some(path) = files.paths.region_file(&account) {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(ForgetError::Remove { path, source }),
-        }
+        remove_if_there(path)?;
     }
+    let store = match (store, store_file) {
+        (Some(store), StoreFile::Delete) => {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut path = store.clone().into_os_string();
+                path.push(suffix);
+                remove_if_there(path.into())?;
+            }
+            None
+        }
+        (store, _) => store,
+    };
     PersonalAccount::remove(&files.paths, &id)?;
     Ok(Forgot::Account {
         upn: account.upn,
         store,
     })
+}
+
+fn remove_if_there(path: PathBuf) -> Result<(), ForgetError> {
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(ForgetError::Remove { path, source }),
+    }
 }
