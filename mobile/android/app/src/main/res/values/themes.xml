@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- The window behind Compose has the background of Teams Light, so that the first frame does not flash -->
+  <style name="Theme.NgTeams" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">@color/window_background</item>
+  </style>
+</resources>

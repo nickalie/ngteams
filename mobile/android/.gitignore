@@ -1,0 +1,8 @@
+# Gradle's caches and the outputs of each module, with the generated bindings and jniLibs (scripts/build-android.sh)
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+captures/

@@ -1,5 +1,10 @@
 # The crates that the Android library links must build for Android. Without call media (`teams-core` with no default
 # features) they link no libwebrtc, GStreamer or GPU code. The Android track's branches run it on each push too.
+#
+# `android-app` builds the Android app (mobile/android) through scripts/build-android.sh: the Rust facade for both ABIs,
+# its Kotlin bindings, then Gradle's `check` (ktlint, detekt, Android Lint, the Robolectric tests and the Roborazzi
+# shots), the GitHub debug and release APKs and the Play bundle. Then scripts/check-android-apk.sh checks the 16 KB
+# pages and the size budget of the release APK.
 name: Android check
 
 on:
@@ -59,3 +64,72 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" cargo ndk -t arm64-v8a -t x86_64 -P 29 check --locked \
             -p teams-sdp -p teams-platform -p teams-log -p teams-store -p teams-auth -p teams-proto -p teams-call \
             -p teams-trouter -p teams-core -p teams-media-types -p teams-theme -p teams-app -p teams-mobile --no-default-features
+
+  android-app:
+    name: Android app (build, lint, Robolectric, 16 KB and size checks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the repository toolchain, the Android targets and cargo-ndk
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+      # only main saves the caches: the caches of a branch would push out the caches of main
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: android-app
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Gradle caches
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle/**') }}
+      - name: Gradle caches (read only)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle/**') }}
+      - name: JDK 21, the SDK platform and build tools of the app
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
+      # check: Spotless (ktlint), detekt, Android Lint, the Robolectric tests with the Roborazzi shots against the
+      # committed goldens, and the Play build without self-update
+      - name: Build and check the app
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh --stacktrace check \
+            :app:assembleGithubDebug :app:assembleGithubRelease :app:bundlePlayRelease
+      # the budget holds for the shrunk release APK (unsigned here: the signing job of the release signs it)
+      - name: The 16 KB page check and the size check of the release APK
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh \
+            mobile/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ngteams-android-debug
+          path: mobile/android/app/build/outputs/apk/github/debug/*.apk
+          if-no-files-found: error
+      - name: Upload the reports and the shot comparisons
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            mobile/android/*/build/reports/
+            mobile/android/*/build/outputs/roborazzi/
+          if-no-files-found: ignore
