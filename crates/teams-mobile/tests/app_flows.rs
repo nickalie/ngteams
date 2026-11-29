@@ -511,3 +511,75 @@ fn a_platform_that_refuses_gives_a_clear_end_and_shows_no_secret() -> TestResult
     assert!(secrets.iter().all(|secret| !text.contains(secret.as_str())), "{text}");
     Ok(())
 }
+
+/// Every path under `dir` whose name holds `oid`, and every path below such a directory.
+fn paths_naming(dir: &Path, oid: &str) -> TestResult<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    let mut open = vec![(dir.to_path_buf(), false)];
+    while let Some((at, named_above)) = open.pop() {
+        for entry in std::fs::read_dir(&at)? {
+            let path = entry?.path();
+            let named = named_above
+                || path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(oid));
+            if named {
+                found.push(path.clone());
+            }
+            if path.is_dir() {
+                open.push((path, named));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+#[test]
+fn a_removed_account_keeps_no_data_file_and_a_new_sign_in_starts_it_again() -> TestResult {
+    let (server, ids) = server_with(&[ONE])?;
+    let peer = Peer::start(&server)?;
+    let chat = peer.chat_with(&ids[0])?;
+    let dir = tempfile::tempdir()?;
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+    let one = sign_in(&mobile, &server, ONE)?;
+    let session = block_on(mobile.account(one.id.clone()))?;
+    connected(&session)?;
+    peer.send(&chat, "before the removal")?;
+    pull_until(&session, messages_in(&chat))?;
+    let store = store_of(dir.path(), &one.id)?;
+    let oid = store
+        .file_stem()
+        .ok_or("the store's name")?
+        .to_string_lossy()
+        .into_owned();
+    let files = dir.path().join("files");
+    eprintln!("before the removal: {:?}", paths_naming(&files, &oid)?);
+
+    block_on(mobile.remove(one.id.clone()))?;
+    pull_until_stopped(&session)?;
+    let left = paths_naming(&files, &oid)?;
+    eprintln!("after the removal: {left:?}");
+    let runs = PathBuf::from(format!("{}-runs", store.display()));
+    let data: Vec<_> = left.iter().filter(|path| !path.starts_with(&runs)).collect();
+    assert!(data.is_empty(), "{data:?}");
+    assert!(
+        left.iter()
+            .all(|path| path.is_dir() || path.extension().is_some_and(|extension| extension == "lock")),
+        "{left:?}"
+    );
+    assert!(sealed_files(dir.path())?.is_empty());
+    assert!(block_on(mobile.accounts())?.is_empty());
+    assert_eq!(
+        block_on(mobile.account(one.id.clone())).err(),
+        Some(MobileError::NotFound)
+    );
+
+    let again = sign_in(&mobile, &server, ONE)?;
+    let session = block_on(mobile.account(again.id.clone()))?;
+    connected(&session)?;
+    assert!(store_of(dir.path(), &again.id)?.is_file());
+    peer.send(&chat, "after the new sign-in")?;
+    pull_until(&session, messages_in(&chat))?;
+    Ok(())
+}
