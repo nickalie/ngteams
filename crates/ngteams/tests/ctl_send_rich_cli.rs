@@ -20,6 +20,13 @@
 //! - a mention in a channel thread of a person of its team, the first nameless mention of a member and a mention by a
 //!   UPN that the mock's people search finds (fix task 1120).
 //!
+//! QA 1042 round 2 adds:
+//!
+//! - a nameless mention of a team member in a new channel post right after the start, and in a thread reply;
+//! - the refusals in a standard channel: the account itself, the team's bot, and someone outside the team;
+//! - a private channel: it refuses a mention of a team member and takes a plain post;
+//! - a UPN that the people search finds, of someone outside the chat: it is refused.
+//!
 //! Every text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
@@ -54,8 +61,8 @@ use teams_core::{CallFloor, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
 use teams_mock::{
-    AB_CHAT, ABC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MESSAGING_APP, MIDDLE_TIER_BASE,
-    OUTSIDER, TEAM_CHANNEL, TENANT, TrouterMock,
+    AB_CHAT, ABC_CHAT, CHANNEL, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MESSAGING_APP,
+    MIDDLE_TIER_BASE, OUTSIDER, TEAM_CHANNEL, TENANT, TrouterMock,
 };
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
@@ -802,4 +809,154 @@ fn a_mention_by_a_upn_the_people_search_finds_goes_out_by_its_mri() {
         }]
     );
     assert_eq!(read_back(&lab, ABC_CHAT, &id)["text"], "@Lab B hi");
+}
+
+/// The bot in the mock's team roster: the box does not offer a bot without its app.
+const ROSTER_BOT: &str = "28:00000000-0000-4000-8000-0000000000ee";
+
+/// The requests after the first `before` that are not reads: a `POST` of the people search or of the profile
+/// lookups is a read.
+fn writes_after(runtime: &tokio::runtime::Runtime, lab: &Lab, before: usize) -> Vec<String> {
+    runtime
+        .block_on(lab.mock.received_requests())
+        .iter()
+        .skip(before)
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .filter(|write| write != "POST /searchservice/api/v2/query" && !write.ends_with("/users/fetchShortProfile"))
+        .collect()
+}
+
+#[test]
+fn a_channel_post_right_after_the_start_and_a_thread_reply_mention_the_team_s_people() {
+    let (runtime, _dir, lab) = started_lab();
+    let post = sent(&lab, &[TEAM_CHANNEL, "@Lab C new plan", "--mention", LAB_C]);
+    assert_eq!(
+        posts(&runtime, &lab, TEAM_CHANNEL),
+        [Posted {
+            content: format!("<p>{} new plan</p>", span(0, "Lab C")),
+            mentions: json!([entry(0, LAB_C, "person", "Lab C")]),
+        }]
+    );
+    let row = read_back(&lab, TEAM_CHANNEL, &post);
+    assert_eq!(row["text"], "@Lab C new plan", "{row}");
+    assert_eq!(
+        row["mentions"],
+        json!([{"name": "Lab C", "mri": LAB_C, "kind": "person"}]),
+        "{row}"
+    );
+
+    let bea = format!("{LAB_B}=Bea");
+    let reply = lab
+        .ctl(&[
+            "--json",
+            "send",
+            TEAM_CHANNEL,
+            "@Lab C and @Bea: _done_",
+            "--reply-to",
+            POST,
+            "--markdown",
+            "--mention",
+            LAB_C,
+            "--mention",
+            &bea,
+            "--wait",
+        ])
+        .json();
+    assert_eq!(reply["state"], "sent", "{reply}");
+    let thread = format!("{TEAM_CHANNEL};messageid={POST}");
+    assert_eq!(
+        posts(&runtime, &lab, &thread),
+        [Posted {
+            content: format!("<p>{} and {}: <i>done</i></p>", span(0, "Lab C"), span(1, "Bea")),
+            mentions: json!([entry(0, LAB_C, "person", "Lab C"), entry(1, LAB_B, "person", "Bea")]),
+        }]
+    );
+}
+
+#[test]
+fn a_standard_channel_refuses_the_account_itself_a_bot_of_the_team_and_someone_outside_it() {
+    let (runtime, _dir, lab) = started_lab();
+    lab.ctl(&["--json", "messages", TEAM_CHANNEL]).json();
+    let before = runtime.block_on(lab.mock.received_requests()).len();
+    let thread = format!("{TEAM_CHANNEL};messageid={POST}");
+    let bot = format!("{ROSTER_BOT}=Bot");
+    let own = format!("{LAB_A}=Me");
+    let outsider = format!("{OUTSIDER}=Out");
+    for (channel, text, who) in [
+        (TEAM_CHANNEL, "@Me hi", own.as_str()),
+        (TEAM_CHANNEL, "@Bot hi", bot.as_str()),
+        (TEAM_CHANNEL, "@Out hi", outsider.as_str()),
+        (thread.as_str(), "@Out hi", outsider.as_str()),
+    ] {
+        refused_json(
+            &lab,
+            &["send", channel, text, "--mention", who],
+            "bad_request",
+            "isn't someone to mention here",
+        );
+    }
+    assert_eq!(writes_after(&runtime, &lab, before), Vec::<String>::new());
+}
+
+/// CSA's teams read with `TEAM_CHANNEL` as a private channel of the team: made up.
+fn teams_with_a_private_channel() -> Vec<u8> {
+    json!({"metadata": {"isPartialData": false}, "teams": [{
+        "id": CHANNEL, "displayName": "Made-up team", "memberRoleString": "admin",
+        "teamSiteInformation": {"groupId": "00000000-0000-4000-8000-0000000000d1"}, "tenantId": TENANT,
+        "channels": [
+            {"id": CHANNEL, "displayName": "General", "channelType": 0, "isGeneral": true, "isDeleted": false},
+            {"id": TEAM_CHANNEL, "displayName": "Made-up private", "channelType": 1, "isGeneral": false,
+                "isDeleted": false}
+        ]
+    }]})
+    .to_string()
+    .into_bytes()
+}
+
+#[test]
+fn a_private_channel_still_refuses_a_mention_of_a_team_member_and_takes_a_plain_post() {
+    let runtime = runtime();
+    let mock = Arc::new(runtime.block_on(ChatServiceMock::start()).unwrap());
+    runtime.block_on(mock.serve_bytes(
+        "/api/csa/amer/api/v3/teams/users/me",
+        "application/json",
+        teams_with_a_private_channel(),
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let lab = Lab::start(mock, dir.path());
+    let teams = lab.ctl(&["--json", "teams"]).json();
+    assert!(teams.to_string().contains("Made-up private"), "{teams}");
+    let before = runtime.block_on(lab.mock.received_requests()).len();
+    let c_named = format!("{LAB_C}=Lab C");
+    for (text, who) in [("@Lab B hi", LAB_B), ("@Lab C hi", c_named.as_str())] {
+        refused_json(
+            &lab,
+            &["send", TEAM_CHANNEL, text, "--mention", who],
+            "bad_request",
+            "isn't someone to mention here",
+        );
+    }
+    assert_eq!(writes_after(&runtime, &lab, before), Vec::<String>::new());
+    sent(&lab, &[TEAM_CHANNEL, "a plain made-up post"]);
+    assert_eq!(
+        posts(&runtime, &lab, TEAM_CHANNEL),
+        [Posted {
+            content: "<p>a plain made-up post</p>".to_owned(),
+            mentions: json!([]),
+        }]
+    );
+}
+
+#[test]
+fn a_upn_mention_of_someone_the_search_finds_outside_the_chat_is_refused() {
+    let (runtime, _dir, lab) = started_lab();
+    let before = runtime.block_on(lab.mock.received_requests()).len();
+    refused_json(
+        &lab,
+        &["send", AB_CHAT, "@Lab C hi", "--mention", "lab-c@lab.example.com"],
+        "bad_request",
+        "isn't someone to mention here",
+    );
+    assert_eq!(writes_after(&runtime, &lab, before), Vec::<String>::new());
 }

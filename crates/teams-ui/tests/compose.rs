@@ -1154,6 +1154,45 @@ fn a_mention_is_completed_after_at_from_the_chat_s_members_by_mri() {
     assert!(text.html().starts_with("<p>Lab Bee <readonly"), "{}", text.html());
 }
 
+/// QA 1042 round 2: the wait for a name is the picker's, not the box's.
+#[test]
+fn the_picker_opens_at_once_while_a_name_is_looked_up_and_offers_the_name_when_it_comes() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi a</p>")]);
+    rig.core
+        .people
+        .lock()
+        .unwrap()
+        .insert(LAB_B.to_owned(), named_person(LAB_B, None, true));
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let compose = compose(&view, cx);
+    let picker = |cx: &mut VisualTestContext| cx.update(|_, cx| compose.read(cx).picker().cloned());
+
+    type_text(cx, "hi @");
+    let open = picker(cx).expect("the picker opens at once");
+    assert!(open.loading, "{open:?}");
+    assert!(open.matches.is_empty(), "{open:?}");
+    type_text(cx, "La");
+    assert_eq!(
+        typed(&view, cx),
+        "hi @La",
+        "the box takes keys while the name is looked up"
+    );
+    assert!(picker(cx).is_some_and(|open| open.loading));
+
+    rig.core
+        .people
+        .lock()
+        .unwrap()
+        .insert(LAB_B.to_owned(), named_person(LAB_B, Some("Lab Bee"), false));
+    cx.executor().advance_clock(teams_ui::compose::NAME_WAIT);
+    draw(cx);
+    let open = picker(cx).expect("the picker stays open");
+    assert!(!open.loading, "{open:?}");
+    assert_eq!(offered_names(&open.matches), [(LAB_B, "Lab Bee")]);
+    keys(cx, "enter");
+    assert_eq!(typed(&view, cx), "hi Lab Bee ");
+}
+
 #[test]
 fn a_reply_carries_its_quote_and_escape_cancels_it() {
     let theirs = message(NOON, LAB_B, "<p>question?</p>");
