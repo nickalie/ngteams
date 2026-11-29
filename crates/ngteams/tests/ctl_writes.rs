@@ -359,7 +359,9 @@ fn an_edit_of_a_reply_keeps_its_quote_ahead_of_the_new_text() {
         .requests
         .write(Action::Send {
             conversation: AB_CHAT.to_owned(),
-            text: writes::message_text("my reply", &[quote]).unwrap(),
+            text: compose::message_of(&compose::plain_doc("my reply"), &[quote])
+                .unwrap()
+                .unwrap(),
         })
         .blocking_wait()
         .unwrap();

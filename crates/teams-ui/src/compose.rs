@@ -107,7 +107,7 @@ use gpui::{
 use gpui_component::Disableable as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Selectable as _, Sizable as _, Size};
-use teams_core::{Action, Availability, Capabilities, Transient};
+use teams_core::{Action, Availability, Capabilities, EngineError, Transient};
 use teams_proto::chat::{
     ComposeError, Marks, MessageText, MessageType, Node, Quote, RichText, parse_html, with_everyone_shown,
 };
@@ -795,23 +795,22 @@ pub struct Compose {
 impl EventEmitter<ComposeEvent> for Compose {}
 
 async fn read_candidates(core: Arc<dyn Core>, conversation: String) -> Vec<Candidate> {
-    candidates(core.as_ref(), &conversation).await
+    candidates(core.as_ref(), &conversation).await.unwrap_or_default()
 }
 
 /// The chat's members the picker may offer: work accounts but the account, by name (the MRI for one with no name).
-pub async fn candidates(core: &dyn Core, conversation: &str) -> Vec<Candidate> {
-    let members = core.members(conversation.to_owned()).await.unwrap_or_default();
+///
+/// # Errors
+/// The engine's, from its members or a person read.
+pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
+    let members = core.members(conversation.to_owned()).await?;
     let me = core.me().to_owned();
     let mut found = Vec::new();
     for member in members {
         if member.mri == me || !member.mri.starts_with("8:orgid:") {
             continue;
         }
-        let name = core
-            .person(member.mri.clone())
-            .await
-            .ok()
-            .and_then(|person| person.name);
+        let name = core.person(member.mri.clone()).await?.name;
         found.push(Candidate {
             name: name.unwrap_or_else(|| member.mri.clone()).into(),
             mri: member.mri,
@@ -819,7 +818,7 @@ pub async fn candidates(core: &dyn Core, conversation: &str) -> Vec<Candidate> {
         });
     }
     found.sort_by(|one, other| one.name.cmp(&other.name));
-    found
+    Ok(found)
 }
 
 /// The bots people can mention in `conversation` (a group chat, or a channel or a post's thread in one), each with

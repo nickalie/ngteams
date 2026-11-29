@@ -4,7 +4,7 @@
 //! - **Markdown** (`markdown`): bold, italic, strikethrough, inline code, blocks of code, lists, quotes, headings,
 //!   rules and links. Each line break in a paragraph stays a line break. Without it, the text is plain, as before.
 //! - **Mentions** ([`Mention`]): each one is the person (or everyone) at each `@<name>` in the text. The app knows
-//!   only the people its compose box offers there: the chat's members, and everyone in a group chat.
+//!   only the chat's other members, and everyone in a group chat; not a bot that its compose box can also offer.
 
 use std::str::FromStr;
 

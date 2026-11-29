@@ -6,17 +6,18 @@
 //!   is level 3 at most, as the box makes no other. A block of code drops its language, as the box writes
 //!   `plaintext`. HTML in the markdown stays text. A line break in a paragraph stays one, as Shift+Enter in the box.
 //! - **Mentions** ([`place`]): each `@<name>` outside code becomes a mention atom of the person, shown as `<name>`,
-//!   as the box's picker puts one. The box offers only the chat's members and, in a group chat, Everyone
-//!   ([`compose::candidates`], [`compose::offered`]), so the mentions take only those. A mention that the text does not
-//!   hold, or whom the box does not offer there, is refused: the text never goes out without it.
+//!   as the box's picker puts one. A mention takes only a person of the chat's other members and, in a group chat,
+//!   Everyone ([`compose::candidates`], [`compose::offered`]), not a bot that the box can also offer. A mention that
+//!   the text does not hold, with an empty name, or of someone else, is refused: the text never goes out without it.
 
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use teams_ctl::protocol::{CtlError, EVERYONE, ErrorCode, Mention};
 use teams_proto::chat::{Marks, MessageText, Node};
 use teams_ui::Core;
 use teams_ui::compose::{self, Candidate};
 use teams_ui::editor::doc::{Attrs, Block, Doc, Kind, MAX_INDENT, Run};
 
+use super::address::engine_error;
 use super::writes::person_mri;
 
 /// The highest heading the compose box makes.
@@ -25,8 +26,8 @@ const TOP_HEADING: u8 = 3;
 /// `text` as a message's text after `quotes`, for `conversation`, as the compose box makes it (see the module docs).
 ///
 /// # Errors
-/// [`ErrorCode::BadRequest`]: the text shows nothing, `teams-proto` refuses it, a mention is not one the box offers
-/// there, or the text holds no `@<name>` of it; the engine's.
+/// [`ErrorCode::BadRequest`]: the text shows nothing, `teams-proto` refuses it, a mention is not of another member
+/// (or Everyone in a group chat), its name is empty, or the text holds no `@<name>` of it; the engine's.
 pub async fn message_text(
     core: &dyn Core,
     conversation: &str,
@@ -41,7 +42,9 @@ pub async fn message_text(
         compose::plain_doc(text)
     };
     if !mentions.is_empty() {
-        let offered = compose::candidates(core, teams_proto::stored_conversation(conversation)).await;
+        let offered = compose::candidates(core, teams_proto::stored_conversation(conversation))
+            .await
+            .map_err(|error| engine_error(&error))?;
         let mut named = Vec::with_capacity(mentions.len());
         for mention in mentions {
             named.push(mentioned(core, conversation, &offered, mention).await?);
@@ -62,9 +65,7 @@ pub async fn message_text(
     built(compose::message_of(&doc, quotes))
 }
 
-pub(super) fn built(
-    text: Result<Option<MessageText>, teams_proto::chat::ComposeError>,
-) -> Result<MessageText, CtlError> {
+fn built(text: Result<Option<MessageText>, teams_proto::chat::ComposeError>) -> Result<MessageText, CtlError> {
     match text {
         Ok(Some(text)) => Ok(text),
         Ok(None) => Err(CtlError::new(
@@ -78,7 +79,7 @@ pub(super) fn built(
     }
 }
 
-/// The MRI `mention` names and the name it shows, from what the box offers in `conversation`.
+/// The MRI `mention` names and the name it shows, from the members of `conversation` (see the module docs).
 async fn mentioned(
     core: &dyn Core,
     conversation: &str,
@@ -109,14 +110,23 @@ async fn mentioned(
                 CtlError::new(
                     ErrorCode::BadRequest,
                     format!(
-                        "{} isn't someone to mention here: the compose box offers only the chat's other members \
-                         (`ngteamsctl members`)",
+                        "{} isn't someone to mention here: a mention takes only the chat's other members \
+                         (`ngteamsctl members`), not a bot",
                         mention.who
                     ),
                 )
             })?
     };
     let name = mention.name.clone().unwrap_or_else(|| candidate.name.to_string());
+    if name.trim().is_empty() {
+        return Err(CtlError::new(
+            ErrorCode::BadRequest,
+            format!(
+                "the mention of {} has an empty name: give it one (`<who>=<name>`)",
+                mention.who
+            ),
+        ));
+    }
     Ok((candidate.mri, name))
 }
 
@@ -139,6 +149,8 @@ struct Builder {
     heading: Option<u8>,
     marks: Marks,
     link: Option<String>,
+    /// The open image's address and the link it is in, if any: that link, else the address, links its text.
+    image: Option<(String, Option<String>)>,
     /// The kinds of the lists that are open, the innermost last.
     lists: Vec<Kind>,
     quotes: usize,
@@ -188,9 +200,17 @@ impl Builder {
             Tag::Emphasis => self.marks = self.marks.with(Marks::ITALIC),
             Tag::Strong => self.marks = self.marks.with(Marks::BOLD),
             Tag::Strikethrough => self.marks = self.marks.with(Marks::STRIKE),
+            Tag::Link {
+                link_type: LinkType::Email,
+                dest_url,
+                ..
+            } => self.link = Some(format!("mailto:{dest_url}")),
             Tag::Link { dest_url, .. } => self.link = Some(dest_url.into_string()),
             Tag::Image { dest_url, .. } => {
-                self.link = Some(dest_url.into_string());
+                let address = dest_url.into_string();
+                let outer = self.link.clone();
+                self.link = Some(outer.clone().unwrap_or_else(|| address.clone()));
+                self.image = Some((address, outer));
                 self.image_alt = false;
             }
             _ => {}
@@ -220,10 +240,12 @@ impl Builder {
             TagEnd::Strikethrough => self.marks = self.marks.without(Marks::STRIKE),
             TagEnd::Link => self.link = None,
             TagEnd::Image => {
-                if let Some(address) = self.link.clone().filter(|_| !self.image_alt) {
-                    self.push(&address, self.marks);
+                if let Some((address, outer)) = self.image.take() {
+                    if !self.image_alt {
+                        self.push(&address, self.marks);
+                    }
+                    self.link = outer;
                 }
-                self.link = None;
             }
             _ => {}
         }
@@ -429,6 +451,52 @@ mod tests {
         }
     }
 
+    /// An engine that stopped: it answers every read with [`EngineError::Stopped`].
+    struct Stopped;
+
+    impl Core for Stopped {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        stopped! {
+            members(String) -> Vec<Member>;
+            person(String) -> Person;
+            write(Action) -> OutboxEntry;
+            resend(i64) -> OutboxEntry;
+            transient(Transient) -> TransientSent;
+            own_availability(teams_core::OwnStatus) -> TransientSent;
+            sync() -> CatchUpReport;
+            load_older(String) -> Option<Synced>;
+            conversations(usize) -> Vec<Conversation>;
+            messages(String, Option<PageCursor>, usize) -> MessagePage;
+            message(String, String) -> Option<Message>;
+            reactions(String, String) -> Vec<Reaction>;
+            unread_count(String) -> u64;
+            presence(String) -> Availability;
+            reaction_animation(String) -> Option<Strip>;
+            message_picture(String) -> Option<PictureBytes>;
+            file_thumbnail(String) -> Option<PictureBytes>;
+            file_stream(String, u64, u64) -> FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<OutboxEntry>;
+            outbox_unsettled(String) -> Vec<OutboxEntry>;
+            left_by_earlier_runs() -> Vec<OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<SearchHit>;
+            teams() -> Option<Vec<Team>>;
+            chat_listing() -> ChatListing;
+            sync_conversation(String) -> Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(CallAction) -> CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
     /// `work`'s output: everything [`Roster`] answers is ready at once.
     fn now<T>(work: impl Future<Output = T>) -> T {
         match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
@@ -527,6 +595,55 @@ mod tests {
             &[],
         ));
         assert!(one_to_one.err().unwrap().message.contains("only a group chat"));
+    }
+
+    #[test]
+    fn a_mention_with_an_empty_name_is_refused() {
+        assert!(refused("ping @ now", false, &[mention(BEA, Some(""))]).contains("empty name"));
+        assert!(refused("ping @  now", false, &[mention(BEA, Some(" "))]).contains("empty name"));
+    }
+
+    #[test]
+    fn a_mention_in_a_stopped_engine_is_the_engine_error() {
+        let error = now(message_text(
+            &Stopped,
+            GROUP,
+            "@Bea Lab",
+            false,
+            &[mention(BEA, None)],
+            &[],
+        ))
+        .err()
+        .unwrap();
+        assert_eq!(error.code, engine_error(&EngineError::Stopped).code, "{error:?}");
+    }
+
+    #[test]
+    fn an_email_autolink_is_a_mailto_link() {
+        let text = html("mail <me@example.invalid>", true, &[]).unwrap();
+        assert_eq!(
+            text.html(),
+            "<p>mail <a href=\"mailto:me@example.invalid\" rel=\"noreferrer noopener\" title=\"mailto:me@example.invalid\" target=\"_blank\">me@example.invalid</a></p>"
+        );
+    }
+
+    #[test]
+    fn an_image_in_a_link_keeps_the_link_for_its_text_and_after_it() {
+        let link = "<a href=\"https://example.invalid/run\" rel=\"noreferrer noopener\" title=\"https://example.invalid/run\" target=\"_blank\">";
+        let badge = html(
+            "[![build](https://example.invalid/b.svg)](https://example.invalid/run)",
+            true,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(badge.html(), format!("<p>{link}build</a></p>"));
+        let after = html(
+            "[![x](https://example.invalid/i.png) docs](https://example.invalid/run)",
+            true,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(after.html(), format!("<p>{link}x docs</a></p>"));
     }
 
     #[test]

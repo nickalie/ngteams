@@ -42,7 +42,6 @@ use teams_ctl::protocol::{
     self, CtlError, ErrorCode, Mention, OutboxRow, OwnStatus, Request, Response, SYNC_ANSWER, StatusChoice, SyncReport,
     UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT,
 };
-use teams_proto::chat::{MessageText, Node};
 use teams_proto::{Mri, SearchKind};
 use teams_store::{Conversation, ConversationKind, OutboxEntry, OutboxKind, OutboxState, counts_unread};
 use teams_ui::settings::ManualStatus;
@@ -376,14 +375,6 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>,
         .await
         .map(|row| vec![row])
         .map_err(|error| engine_error(&error))
-}
-
-/// `text`, plain, as a message's text after `quotes`, as the compose box makes it.
-///
-/// # Errors
-/// [`ErrorCode::BadRequest`]: the text shows nothing, or `teams-proto` refuses it (too long, …).
-pub fn message_text(text: &str, quotes: &[Node]) -> Result<MessageText, CtlError> {
-    rich::built(compose::message_of(&compose::plain_doc(text), quotes))
 }
 
 /// The edit of the account's message `id` of `chat` to `text`, its quote kept.

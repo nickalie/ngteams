@@ -515,7 +515,9 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   stays text. Each `--mention <who>[=<name>]` (in JSON, `mentions: [{"who","name"}]`) makes each `@<name>` outside
   code and links a mention, as the box's picker does. `<who>` is an MRI or UPN of another chat member, or
   `everyone` in a group chat. Without `=<name>`, the name is the member's name in the app (`Everyone` for everyone).
-  A text without its `@<name>` is a usage error, and a person whom the box does not offer there is `bad_request`.
+  A `=<name>` that the text does not hold is a usage error. An `@<name>` that is only in code or a link, or only
+  part of a longer word, is `bad_request`, as is a `<who>` without `=<name>` whose name the text does not hold, an
+  empty name, and a `<who>` that is not another member (a bot too, which the box can also offer).
   The app never sends such a text without the mention. `send` to a channel makes a new post. With `--reply-to <post>` (in JSON, `reply_to`), or to
   `<channel>;messageid=<post>`, it replies in the post's thread, as "Reply in thread" does. A reply's id names its
   post's thread. The post must be in the store (`messages` or `thread` on the channel syncs it), else `bad_request`;
