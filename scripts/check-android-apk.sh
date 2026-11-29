@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check an APK of the Android app (mobile/android) against the 16 KB page rule of Google Play and the size budget.
 #
-# - `zipalign -c -P 16` checks that each native library in the APK is aligned to 16 KB in the zip.
+# - `zipalign -c -P 16 4` checks that each native library in the APK is aligned to 16 KB in the zip, and each other
+#   stored entry to 4 bytes. A failure names each entry that is not aligned.
 # - `llvm-readelf -lW` checks that each LOAD segment of each native library is aligned to 16 KB (0x4000) or more.
 # - The APK is at most APK_BUDGET_MB (default 35: the chats budget of the GitHub APK with two ABIs), and each native
 #   library is at most LIB_BUDGET_MB (default 18: the chats budget of one ABI).
@@ -17,6 +18,10 @@ set -euo pipefail
 APK="$1"
 [[ -f "$APK" ]] || {
   echo "no APK at $APK" >&2
+  exit 2
+}
+python3 -I -c 'import sys, zipfile; sys.exit(not zipfile.is_zipfile(sys.argv[1]))' "$APK" || {
+  echo "not an APK (not a zip): $APK" >&2
   exit 2
 }
 APK_BUDGET_MB="${APK_BUDGET_MB:-35}"
@@ -44,10 +49,12 @@ fail() {
   failed=1
 }
 
-if "$ZIPALIGN" -c -P 16 4 "$APK"; then
-  echo "zip alignment: the native libraries are 16 KB-aligned"
+if zipalign_report="$("$ZIPALIGN" -c -v -P 16 4 "$APK" 2>&1)"; then
+  echo "zip alignment: the native libraries are 16 KB-aligned, the other stored entries 4-byte-aligned"
 else
-  fail "zipalign -c -P 16: the native libraries in the APK are not 16 KB-aligned"
+  fail "zipalign -c -P 16 4: these entries are not aligned (a native library to 16 KB, another stored entry to 4 bytes):"
+  bad="$(grep -F '(BAD' <<<"$zipalign_report" || true)"
+  sed 's/^ */  /' <<<"${bad:-$zipalign_report}" >&2
 fi
 
 WORK="$(mktemp -d)"

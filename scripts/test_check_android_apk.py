@@ -90,7 +90,23 @@ class CheckAndroidApk(unittest.TestCase):
         entries = {"lib/arm64-v8a/libteams_mobile.so": elf([0x4000])}
         result = run_check(self.apk(entries, align=False))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("FAIL: zipalign -c -P 16", result.stderr)
+        self.assertIn("FAIL: zipalign -c -P 16 4: these entries are not aligned", result.stderr)
+        self.assertIn("lib/arm64-v8a/libteams_mobile.so (BAD", result.stderr)
+
+    def test_another_entry_that_is_not_aligned_is_named_and_not_called_a_library(self) -> None:
+        # the stored manifest starts at byte 49 (a 30-byte local header and its 19-byte name), not on 4 bytes
+        result = run_check(self.apk({"AndroidManifest.xml": b"<manifest/>"}, align=False))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("AndroidManifest.xml (BAD - 1)", result.stderr)
+        self.assertNotIn("native libraries in the APK are not", result.stderr)
+
+    def test_a_file_that_is_not_a_zip_is_a_usage_error_with_one_message(self) -> None:
+        apk = self.temp / "notzip.apk"
+        apk.write_bytes(b"not a zip")
+        result = run_check(apk)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, f"not an APK (not a zip): {apk}\n")
+        self.assertEqual(result.stdout, "")
 
     def test_an_apk_over_its_budget_fails(self) -> None:
         result = run_check(self.apk({**self.good_libs(), "assets/pad.bin": os.urandom(2 * MIB)}), APK_BUDGET_MB="1")

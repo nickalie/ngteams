@@ -1,6 +1,7 @@
 // The ngteams Android app: Compose over the binding of the Rust facade (:core), in two distributions. `github` is
 // the APK on the GitHub release. `play` is the bundle of Google Play, which must hold no self-update (a Play rule).
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.HostTestBuilder
 
 plugins {
     alias(libs.plugins.android.application)
@@ -77,6 +78,11 @@ android {
 androidComponents {
     // the Play build is only for release: a debug build of it doubles each test run
     beforeVariants(selector().withFlavor("distribution" to "play").withBuildType("debug")) { it.enable = false }
+    // AGP makes a Compose Preview task for each variant, and that task needs the unit test component of the variant.
+    // The release unit tests exist only for it: `test` (and thus `check`) runs the debug unit tests only.
+    beforeVariants(selector().withBuildType("release")) {
+        it.hostTests[HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
     onVariants(selector().withFlavor("distribution" to "play")) { variant ->
         val name = variant.name.replaceFirstChar(Char::uppercase)
         val check =
@@ -84,6 +90,13 @@ androidComponents {
                 manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
             }
         tasks.named("check") { dependsOn(check) }
+    }
+}
+
+// AGP adds the test tasks of the variants to `test` when it evaluates the project
+afterEvaluate {
+    tasks.named("test") {
+        setDependsOn(dependsOn.filterNot { (it as? TaskProvider<*>)?.name.orEmpty().endsWith("ReleaseUnitTest") })
     }
 }
 
