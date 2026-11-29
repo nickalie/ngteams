@@ -48,7 +48,7 @@ sha256 = "cde8d041519369cf92c0270ae28c4b020e747219f9ef42604df9af07b07c4804"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-app/src/lib.rs"]
-sha256 = "e29727a173cf3ceab36e22e9781ea54fd05ebd3b44cb0567ba62bb5da696bf69"
+sha256 = "698db286d5b2d17155fcf112b13e996137749ff719a6f1d84c8407d311b3abea"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/ngteams-server/src/lib.rs"]

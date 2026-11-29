@@ -31,16 +31,14 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::{Sizable as _, Size};
-use teams_auth::admin::{
-    AdminApp, AdminError, AppChanges, BotAuthMode, HealthState, MadeApp, Refusal, TestActivity, UserPage,
-    apps_not_served,
-};
+use teams_auth::admin::{AdminApp, BotAuthMode, HealthState};
 
 use crate::icons::{Glyph, selected_by};
 use crate::keyboard;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
-use crate::user_admin::{AdminProblem, badge, short};
+use crate::user_admin::{badge, short};
+pub use teams_app::admin::{AppAdmin, AppProblem, BotConnection, BotForm};
 
 mod dialog;
 mod forms;
@@ -54,213 +52,6 @@ pub use forms::shown_secret;
 pub const SEARCH_PLACEHOLDER: &str = "Search apps";
 /// The longest bot name the server takes, in characters.
 pub const MAX_BOT_NAME: usize = 30;
-
-/// A bot registered from the form, as the administrator fills it in.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BotForm {
-    pub name: String,
-    pub description: String,
-    pub endpoint: Option<String>,
-    pub auth_mode: BotAuthMode,
-}
-
-/// What a bot's settings name of the server.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BotConnection {
-    /// `https://host[:port]`.
-    pub origin: String,
-    /// The issuer of the server's tokens to bots.
-    pub issuer: String,
-}
-
-/// Why the server didn't do what the administrator asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AppProblem {
-    InvalidName,
-    InvalidEndpoint,
-    /// The address in the endpoint is on a network the server doesn't send to.
-    EndpointNotAllowed,
-    /// The address in the endpoint is a cloud metadata address, which the server never sends to.
-    EndpointMetadata,
-    /// A test activity to a bot that has no endpoint.
-    NoEndpoint,
-    /// A test activity to an app that is off.
-    AppDisabled,
-    UnsignedNotAllowed,
-    InvalidPackage(String),
-    PackageTooLarge,
-    /// The package's app is registered already.
-    AppExists,
-    /// The package's bot is another app's.
-    BotExists,
-    UnknownUser,
-    /// The app is gone (another administrator deleted it).
-    NotFound,
-    /// The package file couldn't be read.
-    File(String),
-    /// What the account management says of the account and the server (not an administrator, signed out, …).
-    Account(AdminProblem),
-}
-
-impl AppProblem {
-    /// The problem in the user's words.
-    #[must_use]
-    pub fn words(&self) -> SharedString {
-        match self {
-            Self::InvalidName => "Enter a name of 1 to 30 characters.".into(),
-            Self::InvalidEndpoint => {
-                "Enter the bot's messaging endpoint as a full https address, like https://bot.example.com/api/messages."
-                    .into()
-            }
-            Self::EndpointNotAllowed => "The server doesn't send to this address. Use a public address, or ask the \
-                 server's operator to allow the bot's private network."
-                .into(),
-            Self::EndpointMetadata => {
-                "This address is a cloud metadata address. The server never sends to it. Use the bot's own address."
-                    .into()
-            }
-            Self::NoEndpoint => "Set the bot's messaging endpoint first.".into(),
-            Self::AppDisabled => "Turn the app on first.".into(),
-            Self::UnsignedNotAllowed => {
-                "This server takes no unsigned bots. Choose Signed, or ask the server's operator to allow them.".into()
-            }
-            Self::InvalidPackage(said) if said.is_empty() => "This isn't a Teams app package the server takes.".into(),
-            Self::InvalidPackage(said) => format!("This app package can't be added: {said}").into(),
-            Self::PackageTooLarge => "This app package is too large. A package can be at most 5 MB.".into(),
-            Self::AppExists => "This app is on the server already.".into(),
-            Self::BotExists => "This package's bot belongs to another app on the server.".into(),
-            Self::UnknownUser => "One of the people chosen is no longer on the server. Choose again.".into(),
-            Self::NotFound => "This app no longer exists.".into(),
-            Self::File(said) => format!("The file can't be read: {said}").into(),
-            Self::Account(AdminProblem::SignedOut) => {
-                "You're signed out of this server. Sign in again to manage apps.".into()
-            }
-            Self::Account(problem) => problem.words(),
-        }
-    }
-
-    /// Its name in the trace.
-    #[must_use]
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::InvalidName => "invalid-name",
-            Self::InvalidEndpoint => "invalid-endpoint",
-            Self::EndpointNotAllowed => "endpoint-not-allowed",
-            Self::EndpointMetadata => "endpoint-metadata",
-            Self::NoEndpoint => "no-endpoint",
-            Self::AppDisabled => "app-disabled",
-            Self::UnsignedNotAllowed => "unsigned-not-allowed",
-            Self::InvalidPackage(_) => "invalid-package",
-            Self::PackageTooLarge => "package-too-large",
-            Self::AppExists => "app-exists",
-            Self::BotExists => "bot-exists",
-            Self::UnknownUser => "unknown-user",
-            Self::NotFound => "not-found",
-            Self::File(_) => "file",
-            Self::Account(problem) => problem.kind(),
-        }
-    }
-
-    /// Whether the server said the account is no administrator any more.
-    #[must_use]
-    pub fn not_admin(&self) -> bool {
-        *self == Self::Account(AdminProblem::NotAdmin)
-    }
-}
-
-impl std::fmt::Display for AppProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.words())
-    }
-}
-
-impl std::error::Error for AppProblem {}
-
-impl From<AdminProblem> for AppProblem {
-    fn from(problem: AdminProblem) -> Self {
-        match problem {
-            AdminProblem::NotFound => Self::NotFound,
-            AdminProblem::InvalidName => Self::InvalidName,
-            other => Self::Account(other),
-        }
-    }
-}
-
-impl From<AdminError> for AppProblem {
-    fn from(error: AdminError) -> Self {
-        if apps_not_served(&error) {
-            return Self::Account(AdminProblem::Other("This server doesn't serve apps.".to_owned()));
-        }
-        let AdminError::Refused { refusal, message, .. } = &error else {
-            return AdminProblem::from(error).into();
-        };
-        match refusal {
-            Refusal::InvalidEndpoint => Self::InvalidEndpoint,
-            Refusal::EndpointNotAllowed => Self::EndpointNotAllowed,
-            Refusal::EndpointMetadata => Self::EndpointMetadata,
-            Refusal::NoEndpoint => Self::NoEndpoint,
-            Refusal::AppDisabled => Self::AppDisabled,
-            Refusal::UnsignedNotAllowed => Self::UnsignedNotAllowed,
-            Refusal::InvalidPackage | Refusal::BotChanged => Self::InvalidPackage(message.clone()),
-            Refusal::PackageTooLarge => Self::PackageTooLarge,
-            Refusal::AppExists => Self::AppExists,
-            Refusal::BotExists => Self::BotExists,
-            Refusal::UnknownUser => Self::UnknownUser,
-            _ => AdminProblem::from(error).into(),
-        }
-    }
-}
-
-/// An own server's apps and bots as the page asks them. Every call blocks until the server answered: the page calls
-/// them off the foreground.
-pub trait AppAdmin: Send + Sync + 'static {
-    /// Every app on the server, by name.
-    ///
-    /// # Errors
-    /// [`AppProblem`], as for every call here.
-    fn apps(&self) -> Result<Vec<AdminApp>, AppProblem>;
-    /// Registers a bot from the form; its secret comes with it.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn register(&self, form: &BotForm) -> Result<MadeApp, AppProblem>;
-    /// Adds the app a Teams app package holds; its bot's secret comes with it.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn upload(&self, package: Vec<u8>) -> Result<MadeApp, AppProblem>;
-    /// Changes the app `id`.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn change(&self, id: &str, changes: &AppChanges) -> Result<AdminApp, AppProblem>;
-    /// Gives the bot of the app `id` a new secret; the old one stops working.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn new_secret(&self, id: &str) -> Result<String, AppProblem>;
-    /// Deletes the app `id`.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn delete(&self, id: &str) -> Result<(), AppProblem>;
-    /// A page of the server's accounts whose name or user name holds `query`, after the user name `after`: who may
-    /// use an app is chosen among them.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn people(&self, query: &str, after: Option<&str>) -> Result<UserPage, AppProblem>;
-    /// What a bot's settings name of the server.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn connection(&self) -> Result<BotConnection, AppProblem>;
-    /// Sends the bot of the app `id` a test activity; how the bot answered.
-    ///
-    /// # Errors
-    /// [`AppProblem`].
-    fn test_activity(&self, id: &str) -> Result<TestActivity, AppProblem>;
-}
 
 /// The app's tile: its first letter on its accent colour (the brand's when it has none).
 pub(crate) fn tile(app: &AdminApp, size: f32, palette: Palette) -> gpui::Div {
@@ -621,7 +412,7 @@ impl ManageApps {
                 .child(words)
         };
         if let Some(problem) = &self.problem {
-            return note(problem.words())
+            return note(problem.words().into())
                 .debug_selector(|| "apps-problem".to_owned())
                 .child(selected_by(
                     "apps-retry",
@@ -720,76 +511,6 @@ impl Render for ManageApps {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn every_problem_has_words_and_a_kind() {
-        let problems = [
-            AppProblem::InvalidName,
-            AppProblem::InvalidEndpoint,
-            AppProblem::UnsignedNotAllowed,
-            AppProblem::InvalidPackage(String::new()),
-            AppProblem::InvalidPackage("no manifest.json".to_owned()),
-            AppProblem::PackageTooLarge,
-            AppProblem::AppExists,
-            AppProblem::BotExists,
-            AppProblem::UnknownUser,
-            AppProblem::NotFound,
-            AppProblem::File("gone".to_owned()),
-            AppProblem::Account(AdminProblem::SignedOut),
-            AppProblem::Account(AdminProblem::NotAdmin),
-            AppProblem::EndpointNotAllowed,
-            AppProblem::NoEndpoint,
-            AppProblem::AppDisabled,
-            AppProblem::EndpointMetadata,
-        ];
-        for problem in &problems {
-            assert!(!problem.words().is_empty() && !problem.kind().is_empty(), "{problem:?}");
-            assert_eq!(problem.to_string(), problem.words().to_string());
-        }
-        assert!(problems[12].not_admin() && !problems[11].not_admin());
-        assert!(problems[4].words().contains("no manifest.json"));
-    }
-
-    #[test]
-    fn the_servers_refusals_become_the_pages_problems() {
-        let refused = |refusal, message: &str| AdminError::Refused {
-            refusal,
-            status: 400,
-            message: message.to_owned(),
-        };
-        let cases = [
-            (refused(Refusal::InvalidEndpoint, ""), AppProblem::InvalidEndpoint),
-            (refused(Refusal::EndpointNotAllowed, ""), AppProblem::EndpointNotAllowed),
-            (refused(Refusal::EndpointMetadata, ""), AppProblem::EndpointMetadata),
-            (refused(Refusal::NoEndpoint, ""), AppProblem::NoEndpoint),
-            (refused(Refusal::AppDisabled, ""), AppProblem::AppDisabled),
-            (refused(Refusal::UnsignedNotAllowed, ""), AppProblem::UnsignedNotAllowed),
-            (
-                refused(Refusal::InvalidPackage, "bad"),
-                AppProblem::InvalidPackage("bad".to_owned()),
-            ),
-            (
-                refused(Refusal::BotChanged, "bot"),
-                AppProblem::InvalidPackage("bot".to_owned()),
-            ),
-            (refused(Refusal::PackageTooLarge, ""), AppProblem::PackageTooLarge),
-            (refused(Refusal::AppExists, ""), AppProblem::AppExists),
-            (refused(Refusal::BotExists, ""), AppProblem::BotExists),
-            (refused(Refusal::UnknownUser, ""), AppProblem::UnknownUser),
-            (refused(Refusal::InvalidName, ""), AppProblem::InvalidName),
-            (refused(Refusal::NotFound, ""), AppProblem::NotFound),
-            (
-                refused(Refusal::NotAdmin, ""),
-                AppProblem::Account(AdminProblem::NotAdmin),
-            ),
-            (AdminError::Unauthorized, AppProblem::Account(AdminProblem::SignedOut)),
-        ];
-        for (error, expected) in cases {
-            assert_eq!(AppProblem::from(error), expected);
-        }
-        let not_served = AppProblem::from(AdminError::UnexpectedResponse { status: 404 });
-        assert!(not_served.words().contains("doesn't serve apps"));
-    }
 
     #[test]
     fn an_app_is_marked_by_what_needs_attention() {

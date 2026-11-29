@@ -37,8 +37,10 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::spinner::Spinner;
 use gpui_component::{Disableable as _, FocusTrapElement as _, Sizable as _, Size};
-use teams_auth::admin::{AdminError, AdminUser, Refusal, UserChanges, UserPage};
+use teams_auth::admin::{AdminUser, UserChanges, UserPage};
 use teams_auth::secrets::Secret;
+
+pub use teams_app::admin::{AdminProblem, MIN_PASSWORD, NewAccount, SHORT_PASSWORD, UserAdmin};
 
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
@@ -48,12 +50,6 @@ use crate::trace::{TraceLine, ViewTrace};
 
 /// How long the search waits after the typing.
 const PAUSE: Duration = Duration::from_millis(250);
-/// The shortest password the server takes.
-pub const MIN_PASSWORD: usize = 8;
-/// What a password shorter than [`MIN_PASSWORD`] is told, wherever one is typed.
-pub const SHORT_PASSWORD: &str = "Use a password of at least 8 characters.";
-// the words name the minimum: they change with it
-const _: () = assert!(MIN_PASSWORD == 8, "SHORT_PASSWORD names another minimum");
 /// What the search asks for when it is empty.
 pub const SEARCH_PLACEHOLDER: &str = "Search by name or user name";
 /// The longest display name and user name the server takes, in characters.
@@ -64,138 +60,6 @@ pub const LONG_NAME: &str = "Use a display name of at most 256 characters.";
 pub const LONG_UPN: &str = "Use a user name of at most 256 characters.";
 // the words name the limit: they change with it
 const _: () = assert!(MAX_NAME == 256, "LONG_NAME and LONG_UPN name another limit");
-
-/// A new account, as the administrator fills it in.
-#[derive(Clone, Debug)]
-pub struct NewAccount {
-    pub upn: String,
-    pub display_name: String,
-    pub password: Secret,
-    pub admin: bool,
-    pub must_change_password: bool,
-}
-
-/// Why the server didn't do what the administrator asked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AdminProblem {
-    LastAdmin,
-    UpnTaken,
-    InvalidUpn,
-    InvalidName,
-    WeakPassword,
-    /// The account is gone (another administrator deleted it).
-    NotFound,
-    /// This account isn't an administrator any more.
-    NotAdmin,
-    /// This account is signed out or disabled.
-    SignedOut,
-    /// The server asks to wait.
-    Wait,
-    Unreachable,
-    Other(String),
-}
-
-impl AdminProblem {
-    /// The problem in the user's words.
-    #[must_use]
-    pub fn words(&self) -> SharedString {
-        match self {
-            Self::LastAdmin => {
-                "This is the server's only administrator. Make another user an administrator first.".into()
-            }
-            Self::UpnTaken => "Another user already has this user name.".into(),
-            Self::InvalidUpn => "Enter a user name like name@example.com.".into(),
-            // the server refuses an empty name and one too long alike
-            Self::InvalidName => "Enter a display name of at most 256 characters.".into(),
-            Self::WeakPassword => SHORT_PASSWORD.into(),
-            Self::NotFound => "This user no longer exists.".into(),
-            Self::NotAdmin => "You're no longer an administrator of this server.".into(),
-            Self::SignedOut => "You're signed out of this server. Sign in again to manage users.".into(),
-            Self::Wait => "The server is busy. Wait a moment, then try again.".into(),
-            Self::Unreachable => "The server can't be reached. Check your connection, then try again.".into(),
-            Self::Other(said) if said.is_empty() => "The server couldn't do this. Try again.".into(),
-            Self::Other(said) => said.clone().into(),
-        }
-    }
-
-    /// Its name in the trace.
-    #[must_use]
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::LastAdmin => "last-admin",
-            Self::UpnTaken => "upn-taken",
-            Self::InvalidUpn => "invalid-upn",
-            Self::InvalidName => "invalid-name",
-            Self::WeakPassword => "weak-password",
-            Self::NotFound => "not-found",
-            Self::NotAdmin => "not-admin",
-            Self::SignedOut => "signed-out",
-            Self::Wait => "wait",
-            Self::Unreachable => "unreachable",
-            Self::Other(_) => "other",
-        }
-    }
-}
-
-impl std::fmt::Display for AdminProblem {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.words())
-    }
-}
-
-impl std::error::Error for AdminProblem {}
-
-impl From<AdminError> for AdminProblem {
-    fn from(error: AdminError) -> Self {
-        match error {
-            AdminError::Refused { refusal, message, .. } => match refusal {
-                Refusal::LastAdmin => Self::LastAdmin,
-                Refusal::UpnTaken => Self::UpnTaken,
-                Refusal::InvalidUpn => Self::InvalidUpn,
-                Refusal::InvalidName => Self::InvalidName,
-                Refusal::WeakPassword => Self::WeakPassword,
-                Refusal::NotFound => Self::NotFound,
-                Refusal::NotAdmin => Self::NotAdmin,
-                Refusal::AccountDisabled => Self::SignedOut,
-                _ => Self::Other(message),
-            },
-            AdminError::Unauthorized => Self::SignedOut,
-            AdminError::Throttled { .. } => Self::Wait,
-            AdminError::Http(_) => Self::Unreachable,
-            other => Self::Other(other.to_string()),
-        }
-    }
-}
-
-/// An own server's account management as the page asks it. Every call blocks until the server answered: the page
-/// calls them off the foreground.
-pub trait UserAdmin: Send + Sync + 'static {
-    /// A page of accounts whose name or user name holds `query`, after the user name `after`.
-    ///
-    /// # Errors
-    /// [`AdminProblem`], as for every call here.
-    fn list(&self, query: &str, after: Option<&str>) -> Result<UserPage, AdminProblem>;
-    /// Adds an account.
-    ///
-    /// # Errors
-    /// [`AdminProblem`].
-    fn add(&self, new: &NewAccount) -> Result<AdminUser, AdminProblem>;
-    /// Changes the account `id`.
-    ///
-    /// # Errors
-    /// [`AdminProblem`].
-    fn change(&self, id: &str, changes: &UserChanges) -> Result<AdminUser, AdminProblem>;
-    /// Deletes the account `id`.
-    ///
-    /// # Errors
-    /// [`AdminProblem`].
-    fn delete(&self, id: &str) -> Result<(), AdminProblem>;
-    /// Replaces the password of the account `id`.
-    ///
-    /// # Errors
-    /// [`AdminProblem`].
-    fn reset_password(&self, id: &str, password: &Secret, must_change: bool) -> Result<(), AdminProblem>;
-}
 
 /// The most of a name a title or a sentence shows, in characters: a longer one ends in an ellipsis.
 const SHOWN_NAME: usize = 60;
@@ -539,7 +403,7 @@ impl UserDialog {
             Err(problem) => {
                 self.trace
                     .record(&TraceLine::new("user-admin", "failed").kind(problem.kind()));
-                self.say(problem.words(), cx);
+                self.say(problem.words().into(), cx);
             }
         }
     }
@@ -1247,7 +1111,7 @@ impl ManageUsers {
                 .child(words)
         };
         if let Some(problem) = &self.problem {
-            return note(problem.words())
+            return note(problem.words().into())
                 .debug_selector(|| "users-problem".to_owned())
                 .child(selected_by(
                     "users-retry",
@@ -1451,30 +1315,5 @@ mod tests {
         for text in ["", "someone", "@example.test", "some one@example.test", "a@b@c.test"] {
             assert!(!looks_like_upn(text), "{text:?}");
         }
-    }
-
-    #[test]
-    fn every_problem_has_words_and_a_kind() {
-        let problems = [
-            AdminProblem::LastAdmin,
-            AdminProblem::UpnTaken,
-            AdminProblem::InvalidUpn,
-            AdminProblem::InvalidName,
-            AdminProblem::WeakPassword,
-            AdminProblem::NotFound,
-            AdminProblem::NotAdmin,
-            AdminProblem::SignedOut,
-            AdminProblem::Wait,
-            AdminProblem::Unreachable,
-            AdminProblem::Other(String::new()),
-            AdminProblem::Other("The server said so.".to_owned()),
-        ];
-        let mut kinds = std::collections::BTreeSet::new();
-        for problem in &problems {
-            assert!(!problem.words().is_empty(), "{problem:?}");
-            kinds.insert(problem.kind());
-        }
-        assert_eq!(kinds.len(), problems.len() - 1);
-        assert_eq!(problems[11].words(), "The server said so.");
     }
 }

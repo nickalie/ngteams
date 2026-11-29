@@ -789,7 +789,7 @@ pub fn child_change(is_dark: bool) -> SandboxResult {
         admin: false,
         must_change_password: true,
     };
-    service.add(&dana).map_err(|problem| problem.words().to_string())?;
+    service.add(&dana).map_err(|problem| problem.words())?;
     let dana = PersonalAccount::pending_on(DANA, &entry)?;
     dana.save(&setup.paths)?;
     let offer = OwnOffer::First {

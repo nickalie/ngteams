@@ -2,6 +2,7 @@
 //! Each engine owns its account's store and sends writes through its outbox.
 
 use crate::accounts_file::{OwnServer, PersonalAccount};
+pub use teams_app::signin::runtime;
 use teams_auth::authz::{CHAT_BASE_GTM, Region};
 use teams_auth::secrets::{Secret, SecretStore};
 use teams_core::CallFloor;
@@ -142,17 +143,6 @@ impl Runner {
             calls,
         })
     }
-}
-
-/// A runtime of its own for a blocking sign-in or forget.
-///
-/// # Errors
-/// When it can't be built.
-pub fn runtime() -> Result<tokio::runtime::Runtime, String> {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|error| format!("can't start the async runtime: {error}"))
 }
 
 /// Whether `account` can start without a sign-in ([`signin::ready`]).

@@ -517,6 +517,17 @@ fn serde_json_text(region: &Region) -> String {
     format!("{:#}\n", region.to_json())
 }
 
+/// A runtime of its own for a blocking sign-in or admin call.
+///
+/// # Errors
+/// When it can't be built.
+pub fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| format!("can't start the async runtime: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     //! The region file's atomic write: an earlier region and a staging file that is not its own are never lost.

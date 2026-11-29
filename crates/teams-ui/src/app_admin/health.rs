@@ -107,7 +107,7 @@ pub fn went(result: &Result<TestActivity, AppProblem>) -> (String, bool) {
                 .unwrap_or_else(|| "no answer".to_owned());
             (format!("The bot didn't take it: {why}."), false)
         }
-        Err(problem) => (problem.words().to_string(), false),
+        Err(problem) => (problem.words(), false),
     }
 }
 

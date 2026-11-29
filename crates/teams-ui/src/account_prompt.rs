@@ -90,7 +90,7 @@ pub use crate::user_admin::SHORT_PASSWORD;
 pub const PASSWORDS_DIFFER: &str = "The passwords don't match.";
 
 /// What the screen says when the new password is the one that must change.
-pub const SAME_PASSWORD: &str = "Choose a password that isn't the current one.";
+pub use teams_app::admin::SAME_PASSWORD;
 
 /// What the screen says while the first administrator is being created, and while a password is being changed.
 pub const CREATING_ADMIN: &str = "Creating the account…";

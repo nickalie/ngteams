@@ -2,16 +2,23 @@
 //! engine. Nothing here draws.
 //!
 //! - [`accounts`]: the accounts file and its paths, which the host gives.
+//! - [`admin`]: what an own server's administrator asks of it (Manage users, Manage apps), and the problems told.
 //! - [`settings`]: the settings file's data, its parse and render, and its private I/O.
 //! - [`ai`]: the AI choices the settings keep (the providers, their kinds, the model of each work).
 //! - [`languages`]: the languages captions, chats and drafts are translated into.
+//! - [`own_admin`]: an own server's account management: its first administrator, a password that must change, and
+//!   the [`admin`] calls of a running account.
+//! - [`own_prompt`]: what the sign-in screen asks about an own server, without the screen.
 //! - [`reactions`]: the reaction keys Teams offers, as the message hover bar's settings keep them.
 //! - [`signin`]: the sign-in steps of an account, over the window the host gives ([`signin::SignInWindow`]).
 //! - [`signin_bound`]: the hosts, request rules and host gate that bound a Microsoft sign-in page.
 
 pub mod accounts;
+pub mod admin;
 pub mod ai;
 pub mod languages;
+pub mod own_admin;
+pub mod own_prompt;
 pub mod reactions;
 pub mod settings;
 pub mod signin;

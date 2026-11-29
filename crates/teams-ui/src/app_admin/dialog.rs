@@ -444,7 +444,7 @@ impl AppDialog {
     fn say_problem(&mut self, problem: &AppProblem, cx: &mut Context<Self>) {
         self.trace
             .record(&TraceLine::new("app-admin", "failed").kind(problem.kind()));
-        self.problem = Some(problem.words());
+        self.problem = Some(problem.words().into());
         cx.notify();
     }
 
@@ -489,10 +489,10 @@ impl AppDialog {
                 let name = Self::value(&self.name, cx);
                 let endpoint = Self::value(&self.endpoint, cx);
                 if name.is_empty() || name.chars().count() > MAX_BOT_NAME {
-                    Some((AppProblem::InvalidName.words(), "invalid-name"))
+                    Some((AppProblem::InvalidName.words().into(), "invalid-name"))
                 } else if !endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://")
                 {
-                    Some((AppProblem::InvalidEndpoint.words(), "invalid-endpoint"))
+                    Some((AppProblem::InvalidEndpoint.words().into(), "invalid-endpoint"))
                 } else {
                     None
                 }
