@@ -158,6 +158,9 @@ function Assert-RecoveredThenHeld([string]$Name, [scriptblock]$Cut, [switch]$Sca
     $log = Join-Path $Logs "$Name.log"
     Assert-That ($code -ne 0) "$Name stops at the held file"
     Assert-That ((Get-Content -Raw -LiteralPath $log) -match 'Found the previous version an interrupted upgrade kept') "$Name recovered the interrupted upgrade first"
+    if ($Scanned) {
+        Assert-That ((Get-Content -Raw -LiteralPath $log) -match 'could not be moved back \(a file in it is open\)') "$Name put the kept bin back by what it holds"
+    }
     Assert-Installed $version
     Assert-That (Test-Path -LiteralPath (Join-Path $app 'bin\recovered.txt')) "$Name put the kept bin back rather than deleting it"
     Assert-That (!(Test-Path -LiteralPath (Join-Path $app 'bin\partial.txt'))) "$Name left nothing of a partial bin"

@@ -355,7 +355,8 @@ begin
   Result := FileExists(Path) or DirExists(Path);
 end;
 
-{ Says that the previous version's Item went aside by its contents (MoveContents): its own folder stayed in place. }
+{ Says that the previous version's Item moves aside or back by its contents, not by one rename of its folder, so that a
+  put back merges it (MergeBack). }
 function ContentsMark(const Item: String): String;
 begin
   Result := PreviousItem(Item) + '.contents';
@@ -405,8 +406,9 @@ begin
     end;
 end;
 
-{ Puts back the previous version's Item that went aside by its contents: each of its items replaces the one of the
-  same name in place, and nothing else there is deleted (a move aside cut short left the rest of it there). }
+{ Puts back the previous version's Item by its contents: each of its items replaces the one of the same name in
+  place, and nothing else there is deleted (a move aside cut short left the rest of it there). True only once the kept
+  Item is gone: the mark stays with a kept folder, so that a later run does not rename it over the restored Item. }
 function MergeBack(const Item: String): Boolean;
 var
   Names: TArrayOfString;
@@ -427,20 +429,22 @@ begin
     if not RenameFile(AddBackslash(PreviousItem(Item)) + Names[I], Installed) then
       Result := False;
   end;
-  if Result and RemoveDir(PreviousItem(Item)) then
+  Result := Result and RemoveDir(PreviousItem(Item));
+  if Result then
     DeleteFile(ContentsMark(Item));
 end;
 
 { Puts the kept bin back by its contents when its rename failed: a folder with an open file in it cannot be renamed,
   but the file itself can, and an on-access scan (Microsoft Defender, the indexer) opens a file it just saw move. The
-  mark comes first, so that a put back cut short merges the rest back. }
-function PutBinBackByContents: Boolean;
+  mark comes first, so that a put back cut short merges the rest back. Only bin, as in MoveItemAside. }
+function PutItemBackByContents(const Item: String): Boolean;
 begin
-  Result := not ItemExists(InstalledItem('bin')) and SaveStringToFile(ContentsMark('bin'), '', False);
+  Result := (Item = 'bin') and DirExists(PreviousItem(Item)) and not ItemExists(InstalledItem(Item)) and
+    SaveStringToFile(ContentsMark(Item), '', False);
   if not Result then
     Exit;
-  Log(PreviousItem('bin') + ' could not be moved back (a file in it is open): moving what it holds instead.');
-  Result := MergeBack('bin');
+  Log(PreviousItem(Item) + ' could not be moved back (a file in it is open): moving what it holds instead.');
+  Result := MergeBack(Item);
 end;
 
 { Puts the previous version's items kept in {#PreviousFolder} back in place, over whatever a failed upgrade left
@@ -468,8 +472,7 @@ begin
         DelTree(InstalledItem(Items[I]), True, True, True)
       else if FileExists(InstalledItem(Items[I])) then
         DeleteFile(InstalledItem(Items[I]));
-      if RenameFile(PreviousItem(Items[I]), InstalledItem(Items[I])) or
-        ((Items[I] = 'bin') and DirExists(PreviousItem(Items[I])) and PutBinBackByContents) then
+      if RenameFile(PreviousItem(Items[I]), InstalledItem(Items[I])) or PutItemBackByContents(Items[I]) then
         Log('Put the previous version''s ' + Items[I] + ' back.')
       else
         Log('The previous version''s ' + Items[I] + ' could not be put back; it is in ' + PreviousItem(Items[I]) + '.');
