@@ -53,8 +53,18 @@ sha256 = "11375ff081a537b7efaed659e4ca8493909241980fc6d5f707875a2130f6cfd5"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-mobile/src/lib.rs"]
-sha256 = "64bd665ba5965a81f35101d28c11135035535216f6a50390e7c8b4e362e0de26"
+sha256 = "61aeded3802b90807d97c5ec64533dd0e3ad79c56388983aff6a4c53dd522f5d"
 reason = "module declarations, re-exports, documentation and UniFFI's scaffolding macro; no executable items of its own"
+
+[unmapped_sources."crates/teams-mobile/src/android.rs"]
+sha256 = "ed64ee7a09d6c941975598a8b51a09127808119e18c4a2f7a5cd41b04cdf69bd"
+reason = "Android-only JNI_OnLoad glue: the platform TLS verifier's and libwebrtc's init with the app's context; selected by cfg(target_os = \"android\") in lib.rs, checked and built by the Android check workflow"
+context = { "crates/teams-mobile/src/lib.rs" = "61aeded3802b90807d97c5ec64533dd0e3ad79c56388983aff6a4c53dd522f5d" }
+
+[unmapped_sources."crates/teams-media/src/devices/android.rs"]
+sha256 = "d6cba99fbc3bc2bbca63bf9fa2a7edd772ab93ba21dde7b5e3fe66c8db082ec1"
+reason = "Android-only AAudio glue: stream builders and the callbacks' raw buffers; the frames, queues and stream thread are devices/callback.rs, whose host tests measure them; selected by cfg(target_os = \"android\") in devices.rs, checked by the Android check workflow"
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4" }
 
 [unmapped_sources."crates/teams-mobile/src/bin/uniffi-bindgen.rs"]
 sha256 = "924649d26e440516732838172e830c4f59dcef1f5a76d4528fb03de9fc2f3dc6"

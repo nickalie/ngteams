@@ -38,6 +38,7 @@ pub mod player;
 pub mod processing;
 #[cfg(any(
     target_os = "linux",
+    target_os = "android",
     all(feature = "gstreamer", any(windows, target_os = "macos", test))
 ))]
 mod queue;

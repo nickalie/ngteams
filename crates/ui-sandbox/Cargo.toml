@@ -21,7 +21,7 @@ pipewire.workspace = true
 tempfile.workspace = true
 # the private PipeWire's socket and client config at the places teams-media's backend looks; the test pattern, the
 # tone and WAV files; the PipeWire backend the probe (src/bin/ui-sandbox-media-probe.rs) opens
-teams-media.workspace = true
+teams-media = { workspace = true, features = ["gstreamer", "effects"] }
 wayland-client.workspace = true
 wayland-protocols-misc.workspace = true
 wayland-protocols-wlr.workspace = true

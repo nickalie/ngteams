@@ -423,6 +423,8 @@ crates that it links: `teams-sdp`, `teams-platform`, `teams-log`, `teams-store`,
 `teams-call`, `teams-trouter`, `teams-core`, `teams-media-types`, `teams-theme` and `teams-app`. `teams-core` builds
 with no default features: without `calls` it links no `teams-media`, thus no libwebrtc, GStreamer or GPU code. The
 workspace takes `teams-core` without default features too, and each desktop crate that makes calls turns `calls` on.
+A second step checks the calls build of the library (`teams-mobile` with feature `calls`): `teams-media` without
+GStreamer and the effects, with its AAudio devices, on LiveKit's prebuilt Android libwebrtc, which the step downloads.
 Warnings fail the job. The NDK is the runner's newest one.
 
 On a host, install the two Rust targets and `cargo-ndk`, set `ANDROID_NDK_HOME`, and run the same command.

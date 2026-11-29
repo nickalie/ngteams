@@ -1,5 +1,6 @@
-//! The bounded queues media crosses threads on: between the PipeWire backend's loop thread and its devices, and
-//! between the native devices' (Windows/macOS) capture threads and their callers.
+//! The bounded queues media crosses threads on: between the PipeWire backend's loop thread and its devices, between
+//! the native devices' (Windows/macOS) capture threads and their callers, and between AAudio's callbacks (Android)
+//! and the call.
 //!
 //! A full queue drops its oldest entries, so whoever reads always gets the newest media: a reader that falls behind
 //! (or starts late) loses the backlog, not the present. The writing side closes it when it ends (the PipeWire loop
@@ -96,7 +97,7 @@ impl<T> Queue<T> {
     }
 
     /// Runs `take` over the entries, oldest first (the speaker's playback takes what it plays from the front).
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "android", test))]
     pub(crate) fn with_items<R>(&self, take: impl FnOnce(&mut VecDeque<T>) -> R) -> R {
         take(&mut self.lock().items)
     }

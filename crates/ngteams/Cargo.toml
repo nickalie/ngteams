@@ -39,7 +39,7 @@ teams-log.workspace = true
 # Native private account files and snapshots.
 teams-platform.workspace = true
 # the calls' devices: the caller selects desktop or sandbox PipeWire at run time
-teams-media.workspace = true
+teams-media = { workspace = true, features = ["gstreamer", "effects"] }
 # the echo service's MRI the test call goes to (`TEAMS_ECHO_BOT_MRI`, from the web bundle)
 teams-proto.workspace = true
 # the host-gated sign-in window, used in-process
@@ -94,7 +94,7 @@ chrono.workspace = true
 gpui-pre = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 # the calls' media in the tests: file devices and the loopback relay; PipeWire tests select sandbox reach
-teams-media = { workspace = true, features = ["test-support"] }
+teams-media = { workspace = true, features = ["gstreamer", "effects", "test-support"] }
 # the mock's calling service with its media: a loopback TURN server and a peer behind each party it plays
 teams-mock = { workspace = true, features = ["media"] }
 teams-proto = { workspace = true, features = ["test-support"] }

@@ -102,8 +102,9 @@ teams-ctl = { path = "crates/teams-ctl" }
 # the app's diagnostic log (M2 Task 24a): installed by the app crates only, through its `install`
 teams-log = { path = "crates/teams-log" }
 # a call's media: Teams' SDP dialect (sdp-ngc-1.0), the relayed libwebrtc peer and its session, the mixer's control
-# plane and the device seam
-teams-media = { path = "crates/teams-media" }
+# plane and the device seam. No default features: the Android calls build takes it without GStreamer and the effects,
+# and each desktop crate turns them on.
+teams-media = { path = "crates/teams-media", default-features = false }
 # the plain types of a call's media that the settings keep (device kinds, noise levels), without the media itself
 teams-media-types = { path = "crates/teams-media-types" }
 # the phone app's Rust facade over UniFFI: the account set, the own-server sign-in, the event pull and the themes
@@ -227,6 +228,10 @@ libc = "0.2.191"
 # FFmpeg's H.264 decoder in it) from GitHub on a clean build (`LK_CUSTOM_WEBRTC` names a local one instead), so the
 # build-time `reqwest` it pulls in never reaches a binary. Pinned exactly: its API moves between patch releases.
 libwebrtc = "=0.3.55"
+# Android only: the JNI of the phone library's `JNI_OnLoad` (teams-mobile), the version rustls-platform-verifier takes
+jni = "0.22.4"
+# ... and the older one that libwebrtc's Android init takes its JavaVM and Context in
+jni-webrtc = { package = "jni", version = "0.21.1" }
 log = "0.4.34"
 # the STUN long-term credential key: MD5(username:realm:password), RFC 8489 9.2.2
 md-5 = "0.11.0"
@@ -244,6 +249,9 @@ pipewire = { version = "0.10.1", features = ["v0_3_49"] }
 # a caption drawn on one of Teams' stickers (teams-ui's "Edit sticker"): shaping, fallback and glyphs, the version
 # GPUI's Linux text system links; MIT OR Apache-2.0
 cosmic-text = "0.19.0"
+# Android only: AAudio (API 29, the app's minimum), the calls' microphone and speaker on a phone
+# (`devices::android`); MIT OR Apache-2.0, the version the tree already locks
+ndk = { version = "0.9.0", default-features = false, features = ["audio", "api-level-29"] }
 # the Public Suffix List, compiled in: which dotted part of a display name ends in a real top-level domain
 psl = "2.1.243"
 # Telegram's animated stickers (`.tgs`, a Lottie animation) rendered to frames (teams-ui's sticker import): pure Rust on
@@ -453,7 +461,8 @@ multiple_unsafe_ops_per_block = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
-# The Android library (`scripts/build-android.sh`): small and stripped, for the APK's size budget (docs/development.md).
+# The Android library (`scripts/build-android.sh`): small (`s`, one codegen unit, whole-program LTO) and stripped, for the
+# size budgets of the APK and the calls library (docs/development.md).
 [profile.android]
 inherits = "release"
 opt-level = "s"

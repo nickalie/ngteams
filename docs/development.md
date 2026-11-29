@@ -55,13 +55,13 @@ store keeps which messages show translated, so they stay so in a later run. See 
 | `crates/teams-trouter` | messaging and calling push sockets, registration, reconnect and typed connection-bound call replies |
 | `crates/teams-call` | call state machine and tracking: offers, redelivery/ended rings, acceptance and media links, one call per account |
 | `crates/teams-core` | account engines, sync, outbox and retries, calendar/team operations and the cross-account call floor |
-| `crates/teams-media` | libwebrtc, relay-only ICE, audio processing, video effects, file/PipeWire devices, GStreamer playback and validated SDP adapters |
+| `crates/teams-media` | libwebrtc, relay-only ICE, audio processing, video effects, file/PipeWire/AAudio devices, GStreamer playback and validated SDP adapters |
 | `crates/teams-sdp` | Teams' SDP dialect and group media control plane, without a media engine |
 | `crates/teams-media-types` | the media's plain types that the settings keep (device kinds, noise levels, stock background keys), without the media |
 | `crates/teams-ui` | GPUI views/models over `Core`, rich-text editor/rendering, accounts, calendar, notifications and call windows |
 | `crates/teams-app` | the app shell without GPUI, for the desktop and the phone app: the accounts file (its paths given by the host), the forget of an account, the sign-in steps over the host's window, the sign-in bound (hosts, request rules, host gate), an own server's admin calls (Manage users, Manage apps, its first administrator, a password that must change) and the steps of its sign-in screen, the settings file's data and private I/O, AI choices, languages and reaction keys |
 | `crates/teams-theme` | the theme catalog without GPUI: the palettes, the seven built-in themes and the appearance choice |
-| `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings |
+| `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings; feature `calls` adds the call media and libwebrtc's Android init |
 | `mobile/android`, `scripts/build-android.sh`, `scripts/check-android-apk.sh` | the Android app (Gradle, modules `:app` and `:core`, flavors `github` and `play`) over `teams-mobile`, its build and its APK check ([Android app](#android-app)) |
 | `crates/teams-ctl` | `ngteamsctl` and the control socket's protocol, socket paths, line codec and client (no GPUI); the app's server is `crates/ngteams/src/ctl/` |
 | `crates/teams-log` | private rotated diagnostic files, full debug HTTP/frame records and logger-owned credential redaction |
@@ -235,6 +235,16 @@ Read-only mode opens no media devices. Native call-device discovery runs on its 
 account engines or the first window. Settings → Calls and devices shows "Preparing media…" until discovery finishes;
 a call started meanwhile waits before its media setup and signaling. If discovery fails, calls stay unavailable for
 that app run and chats keep working.
+
+On Android, the calls build of the phone library (`teams-mobile` with feature `calls`) links `teams-media` without
+GStreamer and the effects (its features `gstreamer` and `effects`, which every desktop crate turns on). Its microphone
+and speaker are AAudio's (`devices::android`), with the voice-call preset that gives the platform's echo cancellation.
+The library links LiveKit's prebuilt Android libwebrtc (`webrtc-android-arm64-release`, `webrtc-android-x64-release`,
+one `LK_CUSTOM_WEBRTC` for each ABI when you give a local one). Build it with `cargo ndk -t arm64-v8a -t x86_64 -P 29
+build --profile android -p teams-mobile --lib --features calls`. The library's build script links it with 16 KB pages.
+The app must load it with `System.loadLibrary("teams_mobile")` before the first FFI call: its `JNI_OnLoad` initializes
+the platform's TLS verifier and, in the calls build, libwebrtc. The calls APK must also hold libwebrtc's Java classes
+(`libwebrtc.jar` of the same archive).
 
 A video a message carries is played in its card by the system's GStreamer (`teams-media`'s `player`: `playbin` on an
 `appsrc` the engine feeds, its frames and sound to appsinks, the sound on the device seam's speaker). The build needs

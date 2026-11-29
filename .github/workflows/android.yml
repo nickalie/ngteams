@@ -1,5 +1,6 @@
 # The crates that the Android library links must build for Android. Without call media (`teams-core` with no default
-# features) they link no libwebrtc, GStreamer or GPU code. The Android track's branches run it on each push too.
+# features) they link no libwebrtc, GStreamer or GPU code. The calls build links libwebrtc and AAudio, still without
+# GStreamer or GPU code. The Android track's branches run it on each push too.
 #
 # `android-app` builds the Android app (mobile/android) through scripts/build-android.sh: the Rust facade for both ABIs,
 # its Kotlin bindings, then Gradle's `check` (ktlint, detekt, Android Lint, the Robolectric tests and the Roborazzi
@@ -64,6 +65,10 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" cargo ndk -t arm64-v8a -t x86_64 -P 29 check --locked \
             -p teams-sdp -p teams-platform -p teams-log -p teams-store -p teams-auth -p teams-proto -p teams-call \
             -p teams-trouter -p teams-core -p teams-media-types -p teams-theme -p teams-app -p teams-mobile --no-default-features
+      - name: Check the calls build of the Android library
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" cargo ndk -t arm64-v8a -t x86_64 -P 29 check --locked \
+            -p teams-mobile --features calls
 
   android-app:
     name: Android app (build, lint, Robolectric, 16 KB and size checks)

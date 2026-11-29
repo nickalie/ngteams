@@ -32,7 +32,7 @@ percent-encoding.workspace = true
 serde_json.workspace = true
 teams-auth.workspace = true
 # the loopback media peer (`media`): a session on the file backend through the loopback TURN server
-teams-media = { workspace = true, features = ["test-support"], optional = true }
+teams-media = { workspace = true, features = ["gstreamer", "effects", "test-support"], optional = true }
 thiserror = { workspace = true, optional = true }
 # the Trouter mock: its own loopback server on a thread of its own, and the wake-up when an event is queued; the
 # front's relay (`front.rs`) reads and writes its connections
@@ -43,7 +43,7 @@ wiremock.workspace = true
 
 [dev-dependencies]
 # its own media peer's test (`tests/media.rs`) and the native session it is the far end of
-teams-media = { workspace = true, features = ["test-support"] }
+teams-media = { workspace = true, features = ["gstreamer", "effects", "test-support"] }
 teams-mock = { path = ".", features = ["media"] }
 # the media peer's test records each side's audio into a directory of its own
 tempfile.workspace = true

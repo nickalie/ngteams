@@ -20,6 +20,9 @@ required-features = ["bindgen"]
 [features]
 # the `uniffi-bindgen` binary: UniFFI's CLI, kept out of the library that the app ships
 bindgen = ["uniffi/cli"]
+# The calls build of the library: the engine's call media (libwebrtc; on Android without GStreamer and the effects,
+# with AAudio) and libwebrtc's Android init at the load
+calls = ["teams-core/calls", "dep:libwebrtc", "dep:jni-webrtc"]
 
 [dependencies]
 log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
@@ -38,6 +41,14 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 uniffi.workspace = true
 zeroize.workspace = true
+
+# The library's load on Android (`JNI_OnLoad`): the platform's TLS verifier, and with `calls` libwebrtc, both
+# initialized with the app's context
+[target.'cfg(target_os = "android")'.dependencies]
+jni.workspace = true
+jni-webrtc = { workspace = true, optional = true }
+libwebrtc = { workspace = true, optional = true }
+rustls-platform-verifier.workspace = true
 
 [dev-dependencies]
 # the tests wait for the facade's calls on an executor without a tokio context, as the app's executor is

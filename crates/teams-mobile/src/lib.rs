@@ -18,12 +18,18 @@
 //! async (a Kotlin `suspend` function), and every other sync call is pure, except [`Mobile::start`]: once per
 //! process it builds the runtime and opens the log, so call it off the main thread.
 //!
+//! **Builds.** Without features the library has the chats and no call media. The `calls` build adds the engine's
+//! calls (libwebrtc, and AAudio on Android). On Android the app loads the library with `System.loadLibrary` first, so
+//! that its load initializes the platform's TLS verifier and, with `calls`, libwebrtc (`android.rs`).
+//!
 //! **Tokens.** The secret store is the sealed-file store of `teams-auth`, sealed by the platform's key
 //! ([`Platform::seal`]: the Android Keystore). The platform seals and opens the token bytes, so a token crosses the FFI
 //! only into [`Platform::seal`] and out of [`Platform::open`]; no other call carries one.
 
 uniffi::setup_scaffolding!();
 
+#[cfg(target_os = "android")]
+mod android;
 mod config;
 mod error;
 mod first_run;

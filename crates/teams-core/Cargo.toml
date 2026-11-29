@@ -46,7 +46,8 @@ serde_json.workspace = true
 teams-auth.workspace = true
 # a call's signaling machine (M3 Task 14): it builds the call writes, the engine sends them through the outbox
 teams-call.workspace = true
-# a call's media: the relay, the session on the devices, Teams' SDP dialect
+# a call's media: the relay, the session on the devices, Teams' SDP dialect (on Android without GStreamer and the
+# effects, below)
 teams-media = { workspace = true, optional = true }
 teams-proto.workspace = true
 teams-store.workspace = true
@@ -56,13 +57,18 @@ thiserror.workspace = true
 # the engine's own runtime (current-thread, on a thread of its own) and its channels; an AI API's runtime (one worker)
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
+# The desktop's calls play a message's video and sounds with GStreamer and have the model-based effects; a phone uses
+# its platform's player and the echo and noise processing of its voice-call audio instead.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+teams-media = { workspace = true, optional = true, features = ["gstreamer", "effects"] }
+
 [dev-dependencies]
 # Synthetic actor/audience credentials for native caption integration tests.
 base64.workspace = true
 # the call session's tests relay through the mock's loopback TURN server
 teams-core = { path = ".", features = ["test-support"] }
 # and run on the file backend
-teams-media = { workspace = true, features = ["test-support"] }
+teams-media = { workspace = true, features = ["gstreamer", "effects", "test-support"] }
 # the sync tests write as the other lab accounts straight to the mock chat service
 reqwest.workspace = true
 rusqlite.workspace = true

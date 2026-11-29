@@ -69,7 +69,7 @@ teams-proto.workspace = true
 teams-store.workspace = true
 # the incoming call's ringtone: the device seam's speaker (the PipeWire selected at startup) and its tones; a call's
 # video frames, turned into the pixels a window draws
-teams-media.workspace = true
+teams-media = { workspace = true, features = ["gstreamer", "effects"] }
 # the diagnostic log's level in the settings (changed live) and the "copy diagnostics" text; never installed here
 teams-log.workspace = true
 teams-platform.workspace = true

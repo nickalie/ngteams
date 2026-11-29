@@ -12,6 +12,8 @@
 //!   follows the user's choice of each kind ([`catalog`]).
 //! - Windows: native WASAPI audio and Media Foundation cameras through `GStreamer`, with live device switching and
 //!   the system's Windows Graphics Capture picker for screen/window sharing.
+//! - Android ([`android`]): the microphone and the speaker on AAudio, with the platform's voice-call processing; the
+//!   app gives the camera.
 //!
 //! Every device hands frames over on threads of its own: a source is read with a timeout and a sink takes a frame and
 //! returns at once, so the caller's thread never waits on an audio server.
@@ -19,6 +21,10 @@
 use std::io;
 use std::time::Duration;
 
+#[cfg(target_os = "android")]
+pub mod android;
+#[cfg(any(target_os = "android", test))]
+mod callback;
 pub mod catalog;
 pub mod deferred;
 pub mod file;

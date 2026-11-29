@@ -1,6 +1,6 @@
 [package]
 name = "teams-media"
-description = "A call's media: Teams' SDP dialect (sdp-ngc-1.0) to and from libwebrtc's SDP, the relayed libwebrtc peer and its session (the microphone through the audio processing to libwebrtc, libwebrtc's audio to the speaker, the camera and the received video), a group call's control plane, the device seam (file, PipeWire and native Windows backends), and the player of a video a message carries (GStreamer's playbin fed by the engine)"
+description = "A call's media: Teams' SDP dialect (sdp-ngc-1.0) to and from libwebrtc's SDP, the relayed libwebrtc peer and its session (the microphone through the audio processing to libwebrtc, libwebrtc's audio to the speaker, the camera and the received video), a group call's control plane, the device seam (file, PipeWire, native Windows and macOS, and Android AAudio backends), and the player of a video a message carries (GStreamer's playbin fed by the engine)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -83,13 +83,17 @@ pipewire.workspace = true
 # the blocking pool a device opens on; the async-io flavour the app's notifications use, so one zbus in the tree)
 zbus.workspace = true
 
+# a phone's microphone and speaker: AAudio, with the voice-call preset and usage (the platform's echo cancellation)
+[target.'cfg(target_os = "android")'.dependencies]
+ndk.workspace = true
+
 [build-dependencies]
 # the person segmentation model (assets/segmentation, ONNX) as Burn code and weights, for the GPU (build.rs)
 burn-onnx = { workspace = true, optional = true }
 
 [dev-dependencies]
 # this crate's own tests run against the loopback TURN server; device tests select sandbox reach explicitly
-teams-media = { workspace = true, features = ["test-support"] }
+teams-media = { workspace = true, features = ["gstreamer", "effects", "test-support"] }
 # the speaker tests' paced audio device: an audio sink of our own that plays in real time and records
 gstreamer-audio.workspace = true
 tempfile.workspace = true
