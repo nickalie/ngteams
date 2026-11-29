@@ -759,6 +759,25 @@ fn a_message_s_row_is_read_before_the_events_after_it_go_out() {
 }
 
 #[test]
+fn a_system_line_is_told_as_a_message_with_its_system_mark() {
+    let app = App::start();
+    let subscriber = app.subscribe(None, kinds(&["message", "presence"]), false).unwrap();
+    let mut line = message(PROJECT, "7", BEE, now_ms(), "");
+    line.message_type = "RichText/Media_CallTranscript".to_owned();
+    line.content = r#"{"callId":"00000000-0000-4000-8000-0000000000c9","isDeleted":false}"#.to_owned();
+    app.tell(0, arrived(line, Applied::Inserted, Source::Delivery));
+    app.mark(0, "marker");
+    let told = app.read_to_marker(&subscriber, "marker");
+    let [CtlEvent::Message { text, row, .. }] = told.as_slice() else {
+        panic!("one message event: {told:?}")
+    };
+    assert_eq!(text, "Transcript is available");
+    assert!(row.system, "{row:?}");
+    assert_eq!(row.chat_title.as_deref(), Some("Project"));
+    quit(&app.cx);
+}
+
+#[test]
 fn an_edit_carries_the_new_text_and_its_row_and_a_delete_only_its_ids() {
     let app = App::start();
     let subscriber = app
