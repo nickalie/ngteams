@@ -441,8 +441,8 @@ const LONGEST_EVENT_DAYS: i64 = 366;
 ///
 /// # Errors
 /// [`ErrorCode::BadRequest`] for a time or date that doesn't read, an end not after the start (a last day before the
-/// first for an all-day event), a length of more than [`LONGEST_EVENT_DAYS`] days, minutes for an all-day event, or a
-/// last day of a series before its start or without a repeat.
+/// first for an all-day event), an end past the calendar's last day, a length of more than [`LONGEST_EVENT_DAYS`] days,
+/// minutes for an all-day event, or a last day of a series before its start or without a repeat.
 pub fn event_times(
     event: &NewEvent,
 ) -> Result<(chrono::NaiveDateTime, chrono::NaiveDateTime, Option<chrono::NaiveDate>), CtlError> {
