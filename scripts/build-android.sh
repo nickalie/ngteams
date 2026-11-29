@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Android app (mobile/android) over the Rust facade (crates/teams-mobile):
 #
-# 1. cargo-ndk builds libteams_mobile.so for arm64-v8a and x86_64 at API 29 (the app's minSdk) into
+# 1. cargo-ndk builds libteams_mobile.so for the ABIs of ngteams.abis (gradle.properties) at API 29 (the app's minSdk) into
 #    mobile/android/core/generated/jniLibs/<abi>/. The libraries link with 16 KB pages.
 # 2. The crate's own `uniffi-bindgen` (feature `bindgen`, a host build) reads the host build of the library and
 #    writes the Kotlin bindings in library mode into mobile/android/core/generated/uniffi/kotlin/. The JVM tests
@@ -77,8 +77,18 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_X86_64_LINUX_
 ndk_env=()
 [[ -z "${RUSTFLAGS+set}" ]] || ndk_env=(RUSTFLAGS="$RUSTFLAGS $PAGES")
 
+abi_flags=()
+IFS=, read -ra abis <<<"$(sed -n 's/^ngteams\.abis=//p' "$ANDROID_DIR/gradle.properties")"
+((${#abis[@]})) || {
+  echo "no ngteams.abis in $ANDROID_DIR/gradle.properties" >&2
+  exit 1
+}
+for abi in "${abis[@]}"; do
+  abi_flags+=(-t "$abi")
+done
+
 rm -rf "${JNI_LIBS:?}"
-env ${ndk_env[@]+"${ndk_env[@]}"} cargo ndk -t arm64-v8a -t x86_64 -P 29 -o "$JNI_LIBS" build -p teams-mobile \
+env ${ndk_env[@]+"${ndk_env[@]}"} cargo ndk "${abi_flags[@]}" -P 29 -o "$JNI_LIBS" build -p teams-mobile \
   --profile "$PROFILE"
 
 # Library mode reads the interface from the metadata symbols of a library. The stripped Android libraries have none,

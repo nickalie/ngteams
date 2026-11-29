@@ -30,8 +30,11 @@ android {
         versionCode = providers.gradleProperty("ngteams.versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("ngteams.versionName").orNull ?: "0.1.0"
         ndk {
-            // the ABIs that scripts/build-android.sh builds the Rust facade for
-            abiFilters += setOf("arm64-v8a", "x86_64")
+            abiFilters +=
+                providers
+                    .gradleProperty("ngteams.abis")
+                    .get()
+                    .split(",")
         }
     }
 

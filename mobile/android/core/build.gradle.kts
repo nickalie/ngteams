@@ -66,8 +66,11 @@ dependencies {
 // or an APK without the library of an ABI.
 val checkGeneratedCore =
     tasks.register("checkGeneratedCore") {
-        // the abiFilters of the app
-        val abis = listOf("arm64-v8a", "x86_64")
+        val abis =
+            providers
+                .gradleProperty("ngteams.abis")
+                .get()
+                .split(",")
         val required =
             listOf("$uniffiBindings/com/nickalie/ngteams/core/ffi/teams_mobile.kt") +
                 abis.map { "$nativeLibs/$it/libteams_mobile.so" }
