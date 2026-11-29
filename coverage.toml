@@ -40,6 +40,7 @@ ngteams-server = { lines = 93, functions = 92, regions = 90 }
 teams-media-types = { lines = 100, functions = 100, regions = 100 }
 teams-theme = { lines = 100, functions = 100, regions = 100 }
 teams-app = { lines = 96, functions = 95, regions = 96 }
+teams-mobile = { lines = 95, functions = 95, regions = 93 }
 
 # Individually inspected sources LLVM does not map. Any content change invalidates the review.
 # These entries never suppress coverage counts when LLVM supplies a mapping for the file.
@@ -48,8 +49,16 @@ sha256 = "cde8d041519369cf92c0270ae28c4b020e747219f9ef42604df9af07b07c4804"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-app/src/lib.rs"]
-sha256 = "698db286d5b2d17155fcf112b13e996137749ff719a6f1d84c8407d311b3abea"
+sha256 = "11375ff081a537b7efaed659e4ca8493909241980fc6d5f707875a2130f6cfd5"
 reason = "module declarations and documentation only; no executable items"
+
+[unmapped_sources."crates/teams-mobile/src/lib.rs"]
+sha256 = "25cd46781daa40351dcfa7ff1eeca4af239700900e534940101d55ad1ac97180"
+reason = "module declarations, re-exports, documentation and UniFFI's scaffolding macro; no executable items of its own"
+
+[unmapped_sources."crates/teams-mobile/src/bin/uniffi-bindgen.rs"]
+sha256 = "924649d26e440516732838172e830c4f59dcef1f5a76d4528fb03de9fc2f3dc6"
+reason = "UniFFI's CLI behind the `bindgen` feature, which the measured build leaves off; one call into uniffi"
 
 [unmapped_sources."crates/ngteams-server/src/lib.rs"]
 sha256 = "5ec05d7b6c95fe303542bbd661d20b1af94f47a21eb64e2c6c0087cf1a8a021e"

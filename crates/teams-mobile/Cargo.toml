@@ -1,0 +1,56 @@
+[package]
+name = "teams-mobile"
+description = "The phone app's Rust facade over UniFFI: the account set with one engine per account, the own-server sign-in, the event pull, the errors and the themes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+# `cdylib`: the `libteams_mobile.so` that the Android app loads through JNA; `lib`: the crate's tests and its binary
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+# UniFFI's bindgen in library mode over a build of the library: it writes the Kotlin bindings (`uniffi.toml`)
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# the `uniffi-bindgen` binary: UniFFI's CLI, kept out of the library that the app ships
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
+# the accounts file, the sign-in steps of an own server, the forget of an account and the settings file
+teams-app.workspace = true
+# the sealed secret store, the region and the token keys
+teams-auth.workspace = true
+# one engine per account (without `calls`: no call media)
+teams-core.workspace = true
+# the diagnostic log, installed once per process
+teams-log.workspace = true
+# the theme catalog
+teams-theme.workspace = true
+thiserror.workspace = true
+# the runtime of the facade's own work (two workers) and the queues of the event pull
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+uniffi.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+# the own server's account management in the tests' in-process server
+ngteams-server.workspace = true
+# the in-process server's certificate authority
+rcgen = { workspace = true, features = ["pem"] }
+tempfile.workspace = true
+# the engines against the mock chat service and its Trouter (`src/session/tests.rs`)
+teams-mock.workspace = true
+teams-proto = { workspace = true, features = ["test-support"] }
+teams-store.workspace = true
+teams-trouter = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

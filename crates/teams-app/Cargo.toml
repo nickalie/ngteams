@@ -26,6 +26,8 @@ teams-proto.workspace = true
 teams-media-types.workspace = true
 # the theme keys and the appearance kept in the settings
 teams-theme.workspace = true
+# a forgotten account's engine lock, held while its items go
+teams-store.workspace = true
 # the settings file's problems
 thiserror.workspace = true
 # the runtime of a blocking sign-in or admin call, and the watch of an administrator's demotion

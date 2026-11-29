@@ -1,0 +1,223 @@
+//! One running account: its engine's requests, and its events by pull.
+//!
+//! A pump task on the facade's runtime owns the engine's handle. It turns each event into a coarse [`Change`] (or
+//! drops it) and queues it, and it adds [`Change::SignedOut`] once the account's session signs out. The app pulls the
+//! queue with [`AccountSession::next_events`] in one coroutine per account, so no callback ever enters Rust again and
+//! a slow app holds back nothing but its own queue. A pull and a request wait on queues only, so they run on the
+//! app's executor, and a cancelled pull loses no change. When the session stops, the pump stops the engine and waits for
+//! its thread; a pull then gets [`MobileError::Stopped`] once the queue is empty.
+
+use std::sync::{Mutex, PoisonError};
+
+use teams_auth::session::SignedOut;
+use teams_core::engine::{EngineHandle, EngineRequests, Event};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+
+use crate::error::MobileError;
+use crate::mobile::AccountInfo;
+
+/// What changed in an account: the app asks the account again for what it shows.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Change {
+    /// The conversation list changed (a catch-up ran).
+    Conversations,
+    /// A conversation's properties, read state or last message changed.
+    Conversation { id: String },
+    /// A conversation's messages changed (a new one, an edit, the account's own send as it settled).
+    Messages { conversation: String },
+    /// Someone started (`on`) or stopped typing in a conversation.
+    Typing {
+        conversation: String,
+        who: Option<String>,
+        on: bool,
+    },
+    /// The push channel's state.
+    Connection { state: ConnectionState },
+    /// The account's teams changed.
+    Teams,
+    /// Someone's presence changed.
+    Presence { mri: String },
+    /// Someone's stored name or picture changed.
+    Person { mri: String },
+    /// The account's session signed out: it must sign in again.
+    SignedOut,
+}
+
+/// The push channel's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ConnectionState {
+    Connected,
+    /// Down for now: it connects again, and a catch-up follows.
+    Disconnected,
+    /// Stopped for good.
+    Stopped,
+}
+
+/// The change that `event` makes, if the app shows any.
+pub(crate) fn change_of(event: &Event) -> Option<Change> {
+    let connection = |state| Some(Change::Connection { state });
+    match event {
+        Event::Connected { .. } => connection(ConnectionState::Connected),
+        Event::Disconnected { .. } => connection(ConnectionState::Disconnected),
+        Event::PushStopped(_) => connection(ConnectionState::Stopped),
+        Event::CaughtUp { .. } => Some(Change::Conversations),
+        Event::Message { conversation, .. } => Some(Change::Messages {
+            conversation: conversation.clone(),
+        }),
+        Event::Queued(entry) | Event::Outbox(entry) => entry
+            .conversation_id
+            .clone()
+            .map(|conversation| Change::Messages { conversation }),
+        Event::Typing {
+            conversation,
+            from,
+            typing,
+        } => Some(Change::Typing {
+            conversation: conversation.clone(),
+            who: from.clone(),
+            on: *typing,
+        }),
+        Event::ReadHorizon { conversation } | Event::ConversationChanged { conversation } => {
+            Some(Change::Conversation {
+                id: conversation.clone(),
+            })
+        }
+        Event::Teams => Some(Change::Teams),
+        Event::Presence { mri, .. } => Some(Change::Presence { mri: mri.clone() }),
+        Event::Profile { mri } => Some(Change::Person { mri: mri.clone() }),
+        _ => None,
+    }
+}
+
+/// One running account (see the module docs).
+#[derive(uniffi::Object)]
+pub struct AccountSession {
+    info: AccountInfo,
+    requests: EngineRequests,
+    changes: tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
+    stop: Mutex<Option<oneshot::Sender<()>>>,
+    pump: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl AccountSession {
+    /// The session of `info`'s running `engine`, its pump on `runtime`; `signed_out` is its session's state.
+    pub(crate) fn over(
+        info: AccountInfo,
+        engine: EngineHandle,
+        signed_out: Option<watch::Receiver<Option<SignedOut>>>,
+        runtime: &Handle,
+    ) -> Self {
+        let (queue, changes) = mpsc::unbounded_channel();
+        let (stop, stopped) = oneshot::channel();
+        let requests = engine.requests();
+        let pump = runtime.spawn(pump(engine, signed_out, queue, stopped));
+        Self {
+            info: AccountInfo { running: true, ..info },
+            requests,
+            changes: tokio::sync::Mutex::new(changes),
+            stop: Mutex::new(Some(stop)),
+            pump: Mutex::new(Some(pump)),
+        }
+    }
+
+    /// Stops the engine and waits until its thread ended.
+    pub(crate) async fn stop(&self) {
+        let stop = self.stop.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(stop) = stop {
+            let _ = stop.send(());
+        }
+        let pump = self.pump.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some(pump) = pump {
+            let _ = pump.await;
+        }
+    }
+}
+
+#[uniffi::export]
+impl AccountSession {
+    /// The account as it was when its engine started.
+    #[must_use]
+    pub fn info(&self) -> AccountInfo {
+        self.info.clone()
+    }
+
+    /// Waits for at least one change and gives up to `max` of them, each one once (a typing change each time).
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] once the engine stopped and every change was pulled.
+    pub async fn next_events(&self, max: u32) -> Result<Vec<Change>, MobileError> {
+        pull(&self.changes, max).await
+    }
+
+    /// Catches the account up with its service now.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the catch-up's kind.
+    pub async fn sync(&self) -> Result<(), MobileError> {
+        self.requests.sync().await?;
+        Ok(())
+    }
+}
+
+/// Waits for the first change of `changes`, then takes the queued ones up to `max` (at least one), each one once and
+/// every typing change.
+async fn pull(
+    changes: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
+    max: u32,
+) -> Result<Vec<Change>, MobileError> {
+    let max = usize::try_from(max).unwrap_or(usize::MAX).max(1);
+    let mut changes = changes.lock().await;
+    let first = changes.recv().await.ok_or(MobileError::Stopped)?;
+    let mut pulled = vec![first];
+    while pulled.len() < max {
+        let Ok(change) = changes.try_recv() else { break };
+        if matches!(change, Change::Typing { .. }) || !pulled.contains(&change) {
+            pulled.push(change);
+        }
+    }
+    Ok(pulled)
+}
+
+/// Runs `engine` until `stopped`, or until the engine ends; see the module docs.
+async fn pump(
+    mut engine: EngineHandle,
+    mut signed_out: Option<watch::Receiver<Option<SignedOut>>>,
+    queue: mpsc::UnboundedSender<Change>,
+    mut stopped: oneshot::Receiver<()>,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => break,
+            out = signed_out_of(&mut signed_out), if signed_out.is_some() => {
+                signed_out = None;
+                if out && queue.send(Change::SignedOut).is_err() {
+                    break;
+                }
+            }
+            event = engine.next_event() => {
+                let Some(event) = event else { break };
+                if let Some(change) = change_of(&event)
+                    && queue.send(change).is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = tokio::task::spawn_blocking(move || engine.shutdown()).await;
+}
+
+/// Whether the session signed out: `false` when its state can no longer change.
+async fn signed_out_of(signed_out: &mut Option<watch::Receiver<Option<SignedOut>>>) -> bool {
+    match signed_out {
+        Some(state) => state.wait_for(Option::is_some).await.is_ok(),
+        None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/support/session_mock.rs"]
+mod tests;

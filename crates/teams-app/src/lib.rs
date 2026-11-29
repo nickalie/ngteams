@@ -4,6 +4,7 @@
 //! - [`accounts`]: the accounts file and its paths, which the host gives.
 //! - [`admin`]: what an own server's administrator asks of it (Manage users, Manage apps), and the problems told.
 //! - [`settings`]: the settings file's data, its parse and render, and its private I/O.
+//! - [`forget`]: one account signed out and forgotten: its tokens, its region and its entry.
 //! - [`ai`]: the AI choices the settings keep (the providers, their kinds, the model of each work).
 //! - [`languages`]: the languages captions, chats and drafts are translated into.
 //! - [`own_admin`]: an own server's account management: its first administrator, a password that must change, and
@@ -16,6 +17,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod ai;
+pub mod forget;
 pub mod languages;
 pub mod own_admin;
 pub mod own_prompt;
