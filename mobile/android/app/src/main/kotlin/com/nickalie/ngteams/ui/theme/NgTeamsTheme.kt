@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import com.nickalie.ngteams.core.ffi.ThemeRecord
 
 val LocalTeamsPalette = staticCompositionLocalOf<TeamsPalette> { error("no NgTeamsTheme around this composable") }
@@ -75,4 +76,26 @@ fun ThemeRecord.teamsPalette(): TeamsPalette =
         frameEnd = argb(frameEnd),
         onFrame = argb(onFrame),
         accent = argb(accent),
+        offSwitch = offSwitchTrack(),
     )
+
+/** A control needs 3:1 to what is around it (WCAG 1.4.11). */
+const val CONTROL_CONTRAST = 3f
+
+// WCAG adds this luminance to each side for the glare of the screen
+private const val FLARE = 0.05f
+
+/** The WCAG contrast ratio of [a] and [b], from 1 to 21. */
+fun contrast(
+    a: Color,
+    b: Color,
+): Float {
+    val (dark, light) = listOf(a.luminance(), b.luminance()).sorted()
+    return (light + FLARE) / (dark + FLARE)
+}
+
+// the desktop's off track (`selected`) is below 2:1 to the sheet, too faint for a control
+private fun ThemeRecord.offSwitchTrack(): Color {
+    val muted = argb(mutedForeground)
+    return if (contrast(muted, argb(surface)) >= CONTROL_CONTRAST) muted else argb(foreground)
+}

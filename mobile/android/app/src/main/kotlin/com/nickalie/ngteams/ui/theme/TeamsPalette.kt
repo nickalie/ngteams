@@ -21,4 +21,6 @@ data class TeamsPalette(
     val frameEnd: Color,
     val onFrame: Color,
     val accent: Color,
+    /** The track of an off switch: [mutedForeground], or the foreground where that is below 3:1 to the surface. */
+    val offSwitch: Color,
 )

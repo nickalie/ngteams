@@ -62,15 +62,22 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 }
 
-// The generated sources come from scripts/build-android.sh, not from Gradle. Say so, instead of a failure on symbols.
+// The generated sources come from scripts/build-android.sh, not from Gradle. Say so, instead of a failure on symbols
+// or an APK without the library of an ABI.
 val checkGeneratedCore =
     tasks.register("checkGeneratedCore") {
-        val required = listOf(uniffiBindings, nativeLibs).map { layout.projectDirectory.dir(it).asFile }
+        // the abiFilters of the app
+        val abis = listOf("arm64-v8a", "x86_64")
+        val required =
+            listOf("$uniffiBindings/com/nickalie/ngteams/core/ffi/teams_mobile.kt") +
+                abis.map { "$nativeLibs/$it/libteams_mobile.so" }
+        val files = required.map { layout.projectDirectory.file(it).asFile }
         doLast {
-            val missing = required.filterNot { it.isDirectory }
+            val missing = files.filterNot { it.isFile }
             check(missing.isEmpty()) {
-                "missing ${missing.joinToString()}: run scripts/build-android.sh (it builds the Rust facade and " +
-                    "writes its Kotlin bindings)"
+                "missing:\n" + missing.joinToString("\n") { "  $it" } +
+                    "\nrun scripts/build-android.sh (it builds the Rust facade for each ABI and writes its " +
+                    "Kotlin bindings)"
             }
         }
     }

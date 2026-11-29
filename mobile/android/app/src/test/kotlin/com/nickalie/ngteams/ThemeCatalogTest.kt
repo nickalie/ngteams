@@ -1,10 +1,12 @@
 package com.nickalie.ngteams
 
 import com.nickalie.ngteams.core.ffi.themes
+import com.nickalie.ngteams.ui.theme.CONTROL_CONTRAST
 import com.nickalie.ngteams.ui.theme.DARK_KEY
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.argb
 import com.nickalie.ngteams.ui.theme.colorScheme
+import com.nickalie.ngteams.ui.theme.contrast
 import com.nickalie.ngteams.ui.theme.defaultTheme
 import com.nickalie.ngteams.ui.theme.teamsPalette
 import org.junit.Assert.assertEquals
@@ -51,5 +53,18 @@ class ThemeCatalogTest {
     @Test
     fun onlyHighContrastIsFlat() {
         assertEquals(listOf("high-contrast"), themes().filterNot { it.depth }.map { it.key })
+    }
+
+    @Test
+    fun anOffSwitchShowsOnTheSheetInEachTheme() {
+        for (theme in themes()) {
+            val track = theme.teamsPalette().offSwitch
+            val ratio = contrast(track, argb(theme.surface))
+            assertTrue("${theme.key}: $ratio", ratio >= CONTROL_CONTRAST)
+        }
+        val solarizedDark = themes().first { it.key == "solarized-dark" }
+        assertEquals(argb(solarizedDark.foreground), solarizedDark.teamsPalette().offSwitch)
+        val light = themes().first { it.key == LIGHT_KEY }
+        assertEquals(argb(light.mutedForeground), light.teamsPalette().offSwitch)
     }
 }

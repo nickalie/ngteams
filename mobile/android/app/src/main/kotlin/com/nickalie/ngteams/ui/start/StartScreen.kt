@@ -23,6 +23,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -226,9 +228,20 @@ private fun Choice(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, colors = switchColors())
         Text(text = label, style = MaterialTheme.typography.bodyLarge)
     }
+}
+
+/** As the desktop draws an off switch: a filled track and a thumb in the sheet's colour. */
+@Composable
+private fun switchColors(): SwitchColors {
+    val track = LocalTeamsPalette.current.offSwitch
+    return SwitchDefaults.colors(
+        uncheckedThumbColor = MaterialTheme.colorScheme.surface,
+        uncheckedTrackColor = track,
+        uncheckedBorderColor = track,
+    )
 }
 
 /**
