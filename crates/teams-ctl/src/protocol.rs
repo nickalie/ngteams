@@ -1567,6 +1567,42 @@ pub struct PersonRow {
     pub name: Option<String>,
 }
 
+/// What a `message` or `message_edited` event tells besides its text, as a `messages` row tells it ([`MessageRow`]),
+/// with the title of its chat. Each field is left out when it is empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventRow {
+    /// The chat's title as `chats` gives it; a channel's `<team> > <channel>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_title: Option<String>,
+    /// It carries cards ([`MessageRow::card`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub card: bool,
+    /// A line that Teams says in the chat ([`MessageRow::system`]).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub system: bool,
+    /// The sender is a bot, an app or a service (`28:`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bot: bool,
+    /// The files and pictures it carries, as `download` names them ([`MessageRow::attachments`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRow>,
+    /// In a channel, a reply's post: the id of the post its thread starts with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<String>,
+    /// A channel post's subject.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// The email that a channel post came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<EmailRow>,
+    /// What a tenant's policy did to it ([`MessageRow::policy`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    /// The previews of the links it carries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<LinkRow>,
+}
+
 /// An event, by its `event` kind. Each carries only what its source holds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
@@ -1586,10 +1622,29 @@ pub enum CtlEvent {
         /// The quotes, links, mentions and origin in its text ([`TextParts`]).
         #[serde(flatten)]
         parts: Box<TextParts>,
+        /// What a `messages` row tells besides its text ([`EventRow`]).
+        #[serde(flatten)]
+        row: Box<EventRow>,
     },
+    /// A message was edited: its new text and row, when the store holds the message.
     MessageEdited {
         chat: String,
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sender_name: Option<String>,
+        /// The new text; absent when the store does not hold the message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        from_me: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        mentions_me: bool,
+        #[serde(flatten)]
+        parts: Box<TextParts>,
+        #[serde(flatten)]
+        row: Box<EventRow>,
     },
     MessageDeleted {
         chat: String,

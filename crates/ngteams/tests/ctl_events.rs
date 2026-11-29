@@ -26,8 +26,8 @@ use teams_core::{
 };
 use teams_ctl::ClientError;
 use teams_ctl::protocol::{
-    Connection, CtlEvent, ErrorCode, EventFilter, EventLine, MessageSource, OutboxState, PersonRow, ReactionRow,
-    UiState, View, WindowState,
+    Connection, CtlEvent, ErrorCode, EventFilter, EventLine, EventRow, MessageSource, OutboxState, PersonRow,
+    ReactionRow, UiState, View, WindowState,
 };
 use teams_proto::Mri;
 use teams_store::{
@@ -471,6 +471,21 @@ fn engine_events(call: CallId) -> Vec<Event> {
 }
 
 /// The events [`engine_events`] are told as, its call's id `call`.
+/// A `message_edited` event of a message the store does not hold: only its ids.
+fn unread_edit(chat: &str, message: &str) -> CtlEvent {
+    CtlEvent::MessageEdited {
+        chat: chat.to_owned(),
+        message: message.to_owned(),
+        sender: None,
+        sender_name: None,
+        text: None,
+        from_me: false,
+        mentions_me: false,
+        parts: Box::default(),
+        row: Box::default(),
+    }
+}
+
 fn told_as(call: &str) -> Vec<CtlEvent> {
     let call = call.to_owned();
     let chat = |chat: &str| chat.to_owned();
@@ -492,10 +507,7 @@ fn told_as(call: &str) -> Vec<CtlEvent> {
         CtlEvent::ChatChanged { chat: chat(PROJECT) },
         CtlEvent::TeamsChanged,
         CtlEvent::Outbox(outbox_row(&outbox_entry())),
-        CtlEvent::MessageEdited {
-            chat: chat(PROJECT),
-            message: REACTED.to_owned(),
-        },
+        unread_edit(PROJECT, REACTED),
         CtlEvent::MessageDeleted {
             chat: chat(PROJECT),
             message: REACTED.to_owned(),
@@ -660,6 +672,10 @@ fn a_new_message_is_told_once_and_never_older_history_or_a_catch_up_from_before_
                 mentions_me,
                 source,
                 parts: Box::default(),
+                row: Box::new(EventRow {
+                    chat_title: Some(title_of(chat).to_owned()),
+                    ..EventRow::default()
+                }),
             },
         )
         .collect();
@@ -690,6 +706,95 @@ fn a_message_event_carries_the_text_s_links_and_mentions() {
     assert_eq!(
         wire["hyperlinks"],
         json!([{"text": "the doc", "url": "https://example.invalid/doc"}])
+    );
+    quit(&app.cx);
+}
+
+/// A chat's title as `chats` gives it.
+fn title_of(chat: &str) -> &'static str {
+    if chat == PROJECT { "Project" } else { "Bee Example" }
+}
+
+#[test]
+fn a_message_s_row_is_read_before_the_events_after_it_go_out() {
+    let app = App::start();
+    let subscriber = app
+        .subscribe(None, kinds(&["message", "typing", "reaction", "presence"]), false)
+        .unwrap();
+    let mut shared = message(PROJECT, "1", BEE, now_ms(), "<p>the plan</p>");
+    let files = json!([{"@type": "http://schema.skype.com/File", "fileName": "plan.pdf", "fileType": "pdf",
+        "objectUrl": "https://example.invalid/plan.pdf",
+        "fileInfo": {"shareUrl": "https://example.invalid/plan.pdf", "fileUrl": "https://example.invalid/plan.pdf"}}]);
+    shared.properties = Some(json!({ "files": files.to_string() }).to_string());
+    app.tell(0, arrived(shared, Applied::Inserted, Source::Delivery));
+    app.tell(0, typing(PROJECT, true));
+    app.tell(0, changed(PROJECT, REACTED, MessageChange::Reaction));
+    app.mark(0, "marker");
+    let told = app.read_to_marker(&subscriber, "marker");
+    let [
+        CtlEvent::Message { row, .. },
+        CtlEvent::Typing { .. },
+        CtlEvent::Reaction { .. },
+    ] = told.as_slice()
+    else {
+        panic!("the events in the order they came: {told:?}")
+    };
+    assert_eq!(row.chat_title.as_deref(), Some("Project"));
+    assert_eq!(row.attachments.len(), 1, "{row:?}");
+    assert_eq!(row.attachments[0].name, "plan.pdf");
+    quit(&app.cx);
+}
+
+#[test]
+fn an_edit_carries_the_new_text_and_its_row_and_a_delete_only_its_ids() {
+    let app = App::start();
+    let subscriber = app
+        .subscribe(None, kinds(&["message_edited", "message_deleted", "presence"]), false)
+        .unwrap();
+    let mut edited = message(
+        ONE_TO_ONE,
+        "2",
+        BEE,
+        now_ms(),
+        r#"<p><at id="0">Someone</at> fixed</p>"#,
+    );
+    edited.edit_time = Some(now_ms());
+    app.tell(
+        0,
+        Event::Message {
+            conversation: ONE_TO_ONE.to_owned(),
+            id: "2".to_owned(),
+            change: MessageChange::Edit,
+            applied: Applied::Updated,
+            message: Some(Box::new(edited)),
+            source: Source::Delivery,
+        },
+    );
+    app.tell(0, changed(ONE_TO_ONE, "2", MessageChange::Delete));
+    app.mark(0, "marker");
+    let told = app.read_to_marker(&subscriber, "marker");
+    assert_eq!(
+        told,
+        [
+            CtlEvent::MessageEdited {
+                chat: ONE_TO_ONE.to_owned(),
+                message: "2".to_owned(),
+                sender: Some(BEE.to_owned()),
+                sender_name: Some("Bee Example".to_owned()),
+                text: Some("Someone fixed".to_owned()),
+                from_me: false,
+                mentions_me: true,
+                parts: Box::default(),
+                row: Box::new(EventRow {
+                    chat_title: Some("Bee Example".to_owned()),
+                    ..EventRow::default()
+                }),
+            },
+            CtlEvent::MessageDeleted {
+                chat: ONE_TO_ONE.to_owned(),
+                message: "2".to_owned(),
+            },
+        ]
     );
     quit(&app.cx);
 }

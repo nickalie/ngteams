@@ -526,8 +526,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   containers and columns too. This includes Adaptive, hero, thumbnail and Office 365 connector (`MessageCard`) cards,
   and the app cards of a link after the message's text. Dates are in UTC. A card with no text says "Sent a card". In
   `messages` and `search` mark each card message (also one whose cards cannot be read) and each message with a link's
-  app cards: in the table such a row starts with `(card)`; in JSON it has `"card": true`. The `message` event has no
-  such mark. `search` finds a card by its text.
+  app cards: in the table such a row starts with `(card)`; in JSON it has `"card": true`. The `message` and
+  `message_edited` events have the same mark. `search` finds a card by its text.
 - **Search**: `search` gives what the app's search gives. By default it gives the messages that the store finds in
   the listed chats and the messages of the service's Messages tab, which also finds channel messages and messages
   older than the store. A message that both found is one row. The rows come the newest first. Each row has its
@@ -644,13 +644,23 @@ ends. Each line is `{"event":"<kind>","account":"<upn>","at":<ms>,…}` and carr
 
 | group | kinds |
 |---|---|
-| messages | `message` (chat, message, sender, text with its structure (see **Text**), `from_me`, `mentions_me`, `source`: push, catch_up or replay; new messages only, never older history), `message_edited`, `message_deleted`, `reaction` (with `--detail`, the message's current reactions), `typing`, `read` (the account's read horizon moved) |
+| messages | `message` (chat, message, sender, text with its structure (see **Text**), `from_me`, `mentions_me`, `source`: push, catch_up or replay; new messages only, never older history; and the row's fields, see below), `message_edited` (the same, without `source`, when the store holds the message), `message_deleted`, `reaction` (with `--detail`, the message's current reactions), `typing`, `read` (the account's read horizon moved) |
 | chats | `chat_changed`, `teams_changed`, `unread` (a chat's count and the account's total, as the badge counts) |
 | people | `presence` (MRI, availability), `own_status` (the account's reported status, whoever changed it) |
 | outbox | `outbox` (row id, write, chat, state: queued, sent, failed, unknown) |
 | calls | `incoming_call`, `ring_ended`, `call` (state, and the reason once ended), `call_participants` (joined, left), `lobby`, `voicemail`, `call_window` (open or closed) |
 | calendar | `meeting_starting` (event id, subject, start, minutes to it, whether it is joinable), at each `--lead` (default 5 and 0 minutes) |
 | app | `connection` (connected, disconnected, stopped), `caught_up`, `catch_up_failed`, `engine_failed`, `signed_out`, `account_added`, `account_removed`, `notification` (a desktop notification shown: title, chat), `ui` (the shown account, view, chat or window changed) |
+
+A `message` event and a `message_edited` event also carry what a `messages` row tells besides the text, each field
+only when there is one: `chat_title` (as `chats` gives it, a channel's `<team> > <channel>`), `card`, `system`, `bot`,
+`attachments` (as `messages` gives them, so `download <chat> <message> --index <n>` saves them), `post` (a channel
+reply's post: `thread <channel> <post>` reads it), `subject`, `email`, `policy` and `links`. A reply's quote is in
+`quotes`. A line names the chat by its id, then its title in parentheses, and gives the text with the marks of a
+`messages` row: `(reply to <post>)`, `(card)`, the attachments and the links. The app reads these fields from the
+store when the event comes, and sends the events in the order they came. The events read no name and no app: the
+sender's name is the one that the message carried, and a forward names its original sender by MRI.
+`message_deleted` carries only the chat and the message.
 
 **Hand-off.** A second `ngteams` on the personal build, with no flags or with one Teams link, doesn't start a second
 app: before taking any lock it asks the app on its socket (`--ctl-socket` when given, else the personal one) to

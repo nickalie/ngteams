@@ -9,7 +9,9 @@
 //! `(reply to <post>)`, a post's ends with its count of replies, and a post's subject comes before its text, after its
 //! email's origin. Under a `messages` table, a line says when the channel was not synced and when nothing older is
 //! stored. A `search` row gives its place and its source; under the table, a line says when the service's part is
-//! missing. Any other control character is shown escaped (`\u{1b}`), so text from the app never drives the terminal.
+//! missing. A `message` or `message_edited` event line names the chat by its id, then its title in parentheses, and
+//! gives the text with the same marks and attachments as a row. Any other control character is shown escaped
+//! (`\u{1b}`), so text from the app never drives the terminal.
 //! `--json` skips all of this ([`crate::cli`]): JSON escapes them itself.
 
 use std::fmt::Write as _;
@@ -25,9 +27,9 @@ pub use recap::{CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVI
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
-    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAction, EventAnswer, EventLine, EventWritten, HistoryEnd,
-    MemberRow, MessageRow, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile, SyncReport,
-    TeamRow, UiState, Unread, View, WindowState,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAction, EventAnswer, EventLine, EventRow, EventWritten,
+    HistoryEnd, MemberRow, MessageRow, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile,
+    SyncReport, TeamRow, UiState, Unread, View, WindowState,
 };
 
 /// Print `response` for a person.
@@ -140,8 +142,24 @@ pub fn event(line: &EventLine) -> String {
 
 fn event_detail(event: &CtlEvent) -> String {
     match event {
-        CtlEvent::MessageEdited { chat, message } | CtlEvent::MessageDeleted { chat, message } => {
-            format!("{chat} {message}")
+        CtlEvent::MessageDeleted { chat, message }
+        | CtlEvent::MessageEdited {
+            chat,
+            message,
+            text: None,
+            ..
+        } => format!("{chat} {message}"),
+        CtlEvent::MessageEdited {
+            chat,
+            message,
+            sender,
+            sender_name,
+            text: Some(text),
+            row,
+            ..
+        } => {
+            let who = sender_name.as_deref().or(sender.as_deref()).unwrap_or("?");
+            format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row))
         }
         CtlEvent::Reaction {
             chat,
@@ -181,13 +199,14 @@ fn message_event(event: &CtlEvent) -> Option<String> {
         from_me,
         mentions_me,
         source,
+        row,
         ..
     } = event
     else {
         return None;
     };
     let who = sender_name.as_deref().or(sender.as_deref()).unwrap_or("?");
-    let mut line = format!("{chat} {message} {who}: {}", one_line(text));
+    let mut line = format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row));
     for (on, flag) in [(*from_me, "[me]"), (*mentions_me, "[@me]")] {
         if on {
             line.push(' ');
@@ -200,6 +219,30 @@ fn message_event(event: &CtlEvent) -> Option<String> {
         crate::protocol::MessageSource::Replay => line.push_str(" [replay]"),
     }
     Some(line)
+}
+
+/// A message event's chat: its id, then its title in parentheses when the event names it.
+fn chat_label(chat: &str, row: &EventRow) -> String {
+    match &row.chat_title {
+        Some(title) => format!("{chat} ({})", one_line(title)),
+        None => chat.to_owned(),
+    }
+}
+
+/// A message event's text with the marks, attachments and links of a `messages` row ([`message_text`]).
+fn row_text(text: &str, row: &EventRow) -> String {
+    message_text(&MessageRow {
+        text: text.to_owned(),
+        card: row.card,
+        system: row.system,
+        attachments: row.attachments.clone(),
+        post: row.post.clone(),
+        subject: row.subject.clone(),
+        email: row.email.clone(),
+        policy: row.policy.clone(),
+        links: row.links.clone(),
+        ..MessageRow::default()
+    })
 }
 
 fn call_event(event: &CtlEvent) -> Option<String> {

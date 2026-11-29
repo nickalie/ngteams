@@ -8,9 +8,9 @@ use std::collections::BTreeSet;
 
 use teams_ctl::protocol::{
     AccountRow, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChannelRow, ChatRow, Connection,
-    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, Hello, HistoryEnd, LinkRow,
-    ManualStatus, MessageRow, MessageSource, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response,
-    SavedFile, SyncReport, TeamRow, UiState, View, WindowState,
+    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, ErrorCode, EventAnswer, EventLine, EventRow, Hello, HistoryEnd,
+    LinkRow, ManualStatus, MessageRow, MessageSource, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow,
+    Response, SavedFile, SyncReport, TeamRow, UiState, View, WindowState,
 };
 use teams_ctl::render::{error, event, kinds, text};
 
@@ -207,6 +207,7 @@ fn person(mri: &str, name: Option<&str>) -> PersonRow {
 /// Each event kind with the line it reads as (its time left out).
 fn samples() -> Vec<(CtlEvent, &'static str)> {
     let mut samples = message_samples();
+    samples.extend(edit_samples());
     samples.extend(chat_samples());
     samples.extend(people_samples());
     samples.extend(call_samples());
@@ -228,6 +229,7 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
                 mentions_me: true,
                 source: MessageSource::CatchUp,
                 parts: Box::default(),
+                row: Box::default(),
             },
             "message 19:x 1 8:orgid:b: a ↵ b [me] [@me] [catch-up]",
         ),
@@ -242,8 +244,109 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
                 mentions_me: false,
                 source: MessageSource::Replay,
                 parts: Box::default(),
+                row: Box::default(),
             },
             "message 19:x 2 ?: again [replay]",
+        ),
+        (
+            CtlEvent::Message {
+                chat: chat(),
+                message: s("3"),
+                sender: Some(s("28:bot")),
+                sender_name: Some(s("Bot")),
+                text: s("see the file"),
+                from_me: false,
+                mentions_me: false,
+                source: MessageSource::Push,
+                parts: Box::default(),
+                row: Box::new(row_sample()),
+            },
+            "message 19:x (A team > A channel) 3 Bot: (reply to 9) (card) (policy: Blocked.) (email from E) Plan ↵ \
+             see the file [1: plan.pdf, pdf] <Doc https://example.invalid/doc>",
+        ),
+    ]
+}
+
+/// A row of a channel reply with every field an event's row has.
+fn row_sample() -> EventRow {
+    EventRow {
+        chat_title: Some(s("A team > A channel")),
+        card: true,
+        system: false,
+        bot: true,
+        attachments: vec![AttachmentRow {
+            index: 1,
+            name: s("plan.pdf"),
+            kind: AttachmentKind::File,
+            file_type: Some(s("pdf")),
+        }],
+        post: Some(s("9")),
+        subject: Some(s("Plan")),
+        email: Some(EmailRow {
+            from: Some(EmailPerson {
+                name: Some(s("E")),
+                address: None,
+            }),
+            recipients: 0,
+            ..EmailRow::default()
+        }),
+        policy: Some(s("Blocked.")),
+        links: vec![LinkRow {
+            url: s("https://example.invalid/doc"),
+            title: s("Doc"),
+            description: None,
+        }],
+    }
+}
+
+fn edit_samples() -> Vec<(CtlEvent, &'static str)> {
+    let chat = || s("19:x");
+    vec![
+        (
+            CtlEvent::MessageEdited {
+                chat: chat(),
+                message: s("1"),
+                sender: None,
+                sender_name: None,
+                text: None,
+                from_me: false,
+                mentions_me: false,
+                parts: Box::default(),
+                row: Box::default(),
+            },
+            "message_edited 19:x 1",
+        ),
+        (
+            CtlEvent::MessageEdited {
+                chat: chat(),
+                message: s("2"),
+                sender: Some(s("8:orgid:b")),
+                sender_name: Some(s("Lab B")),
+                text: Some(s("new\nwords")),
+                from_me: false,
+                mentions_me: true,
+                parts: Box::default(),
+                row: Box::new(EventRow {
+                    chat_title: Some(s("Project")),
+                    system: true,
+                    ..EventRow::default()
+                }),
+            },
+            "message_edited 19:x (Project) 2 Lab B: (system) new ↵ words",
+        ),
+        (
+            CtlEvent::MessageEdited {
+                chat: chat(),
+                message: s("3"),
+                sender: None,
+                sender_name: None,
+                text: Some(s("x")),
+                from_me: false,
+                mentions_me: false,
+                parts: Box::default(),
+                row: Box::default(),
+            },
+            "message_edited 19:x 3 ?: x",
         ),
     ]
 }
@@ -251,13 +354,6 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
 fn chat_samples() -> Vec<(CtlEvent, &'static str)> {
     let chat = || s("19:x");
     vec![
-        (
-            CtlEvent::MessageEdited {
-                chat: chat(),
-                message: s("1"),
-            },
-            "message_edited 19:x 1",
-        ),
         (
             CtlEvent::MessageDeleted {
                 chat: chat(),
@@ -570,6 +666,7 @@ fn control_characters_from_the_app_are_shown_escaped() {
         mentions_me: false,
         source: MessageSource::Push,
         parts: Box::default(),
+        row: Box::default(),
     }));
     assert_eq!(
         untimed(&said),

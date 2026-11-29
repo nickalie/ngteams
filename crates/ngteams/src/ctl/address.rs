@@ -297,6 +297,22 @@ async fn find_channel(core: &dyn Core, wanted: &str) -> Result<Channel, CtlError
     }
 }
 
+/// The title of the stored conversation `id`: a channel's as `teams` gives it, a chat's as `chats` gives it; `None`
+/// when neither the teams nor the store hold it, or a read fails.
+pub async fn title(core: &dyn Core, id: &str) -> Option<String> {
+    if teams_proto::is_team_thread_id(id) {
+        let teams = core.teams().await.ok().flatten()?;
+        return teams.iter().find_map(|team| {
+            team.channels
+                .iter()
+                .find(|channel| channel.id == id)
+                .map(|channel| channel_title(&team.name, &channel.name))
+        });
+    }
+    let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
+    Some(chat_list::chat_name(core, &conversation).await.to_string())
+}
+
 /// A channel's title as `teams` gives it: `<team> > <channel>`.
 #[must_use]
 pub fn channel_title(team: &str, channel: &str) -> String {

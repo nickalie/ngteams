@@ -18,12 +18,19 @@
 //!   channel was last heard before it went down, less the clock's skew); with its plain text as `messages` reads it,
 //!   whether the account sent it and whether it mentions the account. A message without text (a thread's event, a
 //!   call's record) is none;
-//! - `message_edited`, `message_deleted`, `reaction` (with `detail`, the reactions the store holds now, read once the
+//! - `message_edited`: with the new text as `message` gives it, when the store holds the message;
+//! - `message_deleted`, `reaction` (with `detail`, the reactions the store holds now, read once the
 //!   event came), `typing`, `read`, `chat_changed`, `teams_changed`, `presence`, `outbox` (a row as made and as each
 //!   attempt left it);
 //! - the calls: `incoming_call`, `ring_ended`, `call` (with how it ended), `call_participants` (who joined and who left
 //!   since the view the models held before this one), `lobby`, `voicemail`;
 //! - the app's link: `connection`, `caught_up`, `catch_up_failed`, `engine_failed`.
+//!
+//! **A message's row**: a `message` or `message_edited` event with its text also carries what a `messages` row tells
+//! besides it ([`super::reads::event_row`]): its attachments, card and system marks, links, policy notice, a channel
+//! reply's post, and the chat's title. These are store reads that the hub does once the event came, and an event goes
+//! out only after each event before it went out: a subscriber gets the events in the order they came. A reaction's
+//! detail waits in the same order.
 //!
 //! **A filter** ([`Wanted`]): the kinds (`message*` for every kind it starts), the account (UPN, MRI or index), the
 //! chat (its id or title, named when subscribing; an event without a chat isn't one of it), the sender (a message's or a
@@ -32,7 +39,7 @@
 //! everything through.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -48,7 +55,7 @@ use teams_ui::{ActiveCall, Bridge, Core, Tap};
 
 use super::address;
 use super::dispatch::alive;
-use super::reads::{reaction_rows, text_of};
+use super::reads::{event_row, reaction_rows, text_of};
 use crate::app::Running;
 
 /// The most events a subscriber may have not yet written before it is dropped as lagging.
@@ -207,6 +214,10 @@ pub struct Meeting {
 pub struct Hub {
     subscribers: RefCell<Vec<Subscriber>>,
     next: Cell<u64>,
+    /// The lines not yet sent, in the order their events came: the first still read holds those after it.
+    queue: RefCell<VecDeque<Queued>>,
+    /// The number of the next line queued.
+    queued: Cell<u64>,
     /// The calendar's ticker runs ([`super::ticker`]).
     ticking: Cell<bool>,
 }
@@ -282,31 +293,113 @@ impl Hub {
     /// Every stream closed: the quit.
     pub fn close(&self) {
         self.subscribers.borrow_mut().clear();
+        self.queue.borrow_mut().clear();
     }
 
-    /// `event` of `account` to each subscriber that wants it; one that wants a reaction's detail gets it once the
-    /// store's reactions are read through the account's `Core`.
+    /// `event` of `account` to each subscriber that wants it, in the order the events came; one that wants a reaction's
+    /// detail gets it once the store's reactions are read through the account's `Core`.
     pub fn publish(self: &Rc<Self>, account: &Origin, event: CtlEvent, cx: &mut App) {
+        self.tell(account, event, None, cx);
+    }
+
+    /// The `message` or `message_edited` `event` of `account`, the message as stored `message`, to each subscriber
+    /// that wants it, once its row is read ([`event_row`]).
+    pub fn publish_message(self: &Rc<Self>, account: &Origin, event: CtlEvent, message: Message, cx: &mut App) {
+        self.tell(account, event, Some(message), cx);
+    }
+
+    fn tell(self: &Rc<Self>, account: &Origin, event: CtlEvent, message: Option<Message>, cx: &mut App) {
         let line = EventLine {
             account: Some(account.upn.clone()),
             at: now_ms(),
             event,
         };
         let detailing = matches!(line.event, CtlEvent::Reaction { .. });
-        let mut detailed = Vec::new();
+        let (mut plain, mut detailed) = (Vec::new(), Vec::new());
         self.subscribers.borrow_mut().retain(|subscriber| {
-            if !subscriber.wanted.lets(&account.mri, &line.event) {
-                return true;
+            if subscriber.sender.is_closed() {
+                return false;
             }
-            if detailing && subscriber.wanted.filter.detail {
-                detailed.push(subscriber.id);
-                return true;
+            if subscriber.wanted.lets(&account.mri, &line.event) {
+                if detailing && subscriber.wanted.filter.detail {
+                    detailed.push(subscriber.id);
+                } else {
+                    plain.push(subscriber.id);
+                }
             }
-            deliver(&subscriber.sender, line.clone())
+            true
         });
+        if !plain.is_empty() {
+            match message {
+                Some(message) => self.read_row(account, line.clone(), message, plain, cx),
+                None => {
+                    self.enqueue(plain, line.clone(), true);
+                }
+            }
+        }
         if !detailed.is_empty() {
             self.detail(account, line, detailed, cx);
         }
+        self.flush();
+    }
+
+    /// `line` for the subscribers `ids`, queued after the lines before it; `ready` once it can go out.
+    fn enqueue(&self, ids: Vec<u64>, line: EventLine, ready: bool) -> u64 {
+        let number = self.queued.get();
+        self.queued.set(number + 1);
+        self.queue.borrow_mut().push_back(Queued {
+            number,
+            ids,
+            line,
+            ready,
+        });
+        number
+    }
+
+    /// The queued line `number`, now `line` and ready, then each ready line at the queue's head sent.
+    fn ready(&self, number: u64, line: EventLine) {
+        if let Some(queued) = self
+            .queue
+            .borrow_mut()
+            .iter_mut()
+            .find(|queued| queued.number == number)
+        {
+            queued.line = line;
+            queued.ready = true;
+        }
+        self.flush();
+    }
+
+    /// Each ready line at the queue's head to its subscribers.
+    fn flush(&self) {
+        loop {
+            let head = {
+                let mut queue = self.queue.borrow_mut();
+                if !queue.front().is_some_and(|queued| queued.ready) {
+                    return;
+                }
+                queue.pop_front()
+            };
+            if let Some(queued) = head {
+                self.send_to(&queued.ids, &queued.line);
+            }
+        }
+    }
+
+    /// The message event `line` with its row read from `message`, to the subscribers `ids`.
+    fn read_row(self: &Rc<Self>, account: &Origin, mut line: EventLine, message: Message, ids: Vec<u64>, cx: &mut App) {
+        let number = self.enqueue(ids, line.clone(), false);
+        let (hub, core) = (Rc::clone(self), Arc::clone(&account.core));
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Some(text) = text_of(&message) {
+                let read = event_row(&*core, &message, text).await;
+                if let CtlEvent::Message { row, .. } | CtlEvent::MessageEdited { row, .. } = &mut line.event {
+                    **row = read;
+                }
+            }
+            cx.update(|_| hub.ready(number, line));
+        })
+        .detach();
     }
 
     /// The reaction `line` with the message's reactions now, to the subscribers `ids`.
@@ -315,6 +408,7 @@ impl Hub {
             return;
         };
         let reading = account.core.reactions(chat.clone(), message.clone());
+        let number = self.enqueue(ids, line.clone(), false);
         let (hub, me) = (Rc::clone(self), account.mri.clone());
         cx.spawn(async move |cx: &mut AsyncApp| {
             // a read that failed tells no reactions rather than none
@@ -322,7 +416,7 @@ impl Hub {
             if let CtlEvent::Reaction { reactions, .. } = &mut line.event {
                 *reactions = read;
             }
-            cx.update(|_| hub.send_to(&ids, &line));
+            cx.update(|_| hub.ready(number, line));
         })
         .detach();
     }
@@ -332,6 +426,16 @@ impl Hub {
             .borrow_mut()
             .retain(|subscriber| !ids.contains(&subscriber.id) || deliver(&subscriber.sender, line.clone()));
     }
+}
+
+/// A line the hub holds until each line before it went out.
+struct Queued {
+    number: u64,
+    /// The subscribers it goes to, as their filters let it through when it came.
+    ids: Vec<u64>,
+    line: EventLine,
+    /// Its reads are done.
+    ready: bool,
 }
 
 /// The leads, in minutes, `filter` wants `meeting_starting` at: its own, else [`super::ticker::DEFAULT_LEADS`].
@@ -417,10 +521,27 @@ pub fn tap(hub: &Rc<Hub>, upn: &str, bridge: &Entity<Bridge>, cx: &App) {
             return;
         }
         if let Some(mapped) = map(event, &account.mri, cutoff.get(), calls.read(cx).call()) {
-            hub.publish(&account, mapped, cx);
+            match told_message(event, &mapped) {
+                Some(message) => hub.publish_message(&account, mapped, message.clone(), cx),
+                None => hub.publish(&account, mapped, cx),
+            }
         }
     });
     held.set_tap(Some(tap));
+}
+
+/// The stored message whose row the wire's `mapped` event of `event` carries: a `message`'s, or a `message_edited`'s
+/// with its text.
+fn told_message<'e>(event: &'e Event, mapped: &CtlEvent) -> Option<&'e Message> {
+    match (event, mapped) {
+        (
+            Event::Message {
+                message: Some(message), ..
+            },
+            CtlEvent::Message { .. } | CtlEvent::MessageEdited { text: Some(_), .. },
+        ) => Some(message),
+        _ => None,
+    }
 }
 
 /// `event` as the wire tells it, for the account `me`; `None` for one it doesn't tell (see the module docs). `cutoff`:
@@ -490,7 +611,7 @@ fn message_event(
     match change {
         MessageChange::New => new_message(message?, applied, source, me, cutoff),
         _ if applied == Applied::Ignored => None,
-        MessageChange::Edit => Some(CtlEvent::MessageEdited { chat, message: id }),
+        MessageChange::Edit => Some(edited(chat, id, message, me)),
         MessageChange::Delete => Some(CtlEvent::MessageDeleted { chat, message: id }),
         MessageChange::Reaction => Some(CtlEvent::Reaction {
             chat,
@@ -522,7 +643,36 @@ fn new_message(message: &Message, applied: Applied, source: Source, me: &str, cu
         mentions_me: Mentions::of_message(message, me).names_me(),
         source,
         parts: Box::new(read.parts),
+        row: Box::default(),
     })
+}
+
+/// A `message_edited` event, with the new text of `message` when the store holds it.
+fn edited(chat: String, id: String, message: Option<&Message>, me: &str) -> CtlEvent {
+    let Some((message, read)) = message.and_then(|message| text_of(message).map(|read| (message, read))) else {
+        return CtlEvent::MessageEdited {
+            chat,
+            message: id,
+            sender: None,
+            sender_name: None,
+            text: None,
+            from_me: false,
+            mentions_me: false,
+            parts: Box::default(),
+            row: Box::default(),
+        };
+    };
+    CtlEvent::MessageEdited {
+        chat,
+        message: id,
+        sender: message.sender.clone(),
+        sender_name: message.sender_name.clone().filter(|name| !name.trim().is_empty()),
+        text: Some(read.text),
+        from_me: message.sender.as_deref() == Some(me),
+        mentions_me: Mentions::of_message(message, me).names_me(),
+        parts: Box::new(read.parts),
+        row: Box::default(),
+    }
 }
 
 /// A call's event, `call` the call up as the models held it before this one.

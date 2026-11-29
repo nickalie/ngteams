@@ -2335,6 +2335,7 @@ fn said(text: &str) -> CtlEvent {
         mentions_me: false,
         source: MessageSource::Push,
         parts: Box::default(),
+        row: Box::default(),
     }
 }
 

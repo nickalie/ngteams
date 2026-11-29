@@ -33,7 +33,8 @@
 //! - **Events**: `events --follow` prints every event the filters let through until the app closes the stream;
 //!   without `--follow`, `events` prints the first one and exits. `wait <kind>` prints the first event of that kind
 //!   whose JSON line matches `--match`, within `--timeout` (which the connect and the subscribe spend too). A kind
-//!   that names no event kind is a usage error. A refused subscription is an error answer like any other.
+//!   that names no event kind is a usage error. A refused subscription is an error answer like any other. A
+//!   `message` or `message_edited` event carries the fields of a `messages` row ([`crate::protocol::EventRow`]).
 //! - **Cards**: a message's text is the text on its cards ([`crate::protocol::MessageRow::card`]); the table marks such
 //!   a row `(card)`.
 //! - **Channels**: `teams` lists the teams and their channels with their ids. `messages` takes a channel too, and
@@ -247,7 +248,8 @@ pub enum Command {
     #[command(flatten)]
     Recap(RecapCommand),
     /// Print what happens in the app: with `--follow` every event the filters let through, otherwise the first one.
-    /// `events kinds` lists the kinds.
+    /// `events kinds` lists the kinds. A `message` or `message_edited` event gives its text as `messages` does, with
+    /// the chat's title, the attachments (`download` saves them) and a channel reply's post.
     #[command(args_conflicts_with_subcommands = true)]
     Events {
         #[command(subcommand)]

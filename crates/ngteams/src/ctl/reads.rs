@@ -49,9 +49,9 @@ use gpui::{AsyncApp, BackgroundExecutor, Entity};
 use teams_core::activity::{ActivityFilter, ActivityItem, ActivityKind};
 use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
-    ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, Cut, EmailPerson, EmailRow, ErrorCode, HISTORY_LOAD,
-    HistoryEnd, LinkRow, MemberRow, MessageRow, Outcome, ReactionRow, Request, Response, ResponseLine, TEAMS_ANSWER,
-    TeamRow, TextParts, Unread, UnreadRow,
+    ActivityRow, CHANNEL_SYNC, ChannelRow, ChatRow, CtlError, Cut, EmailPerson, EmailRow, ErrorCode, EventRow,
+    HISTORY_LOAD, HistoryEnd, LinkRow, MemberRow, MessageRow, Outcome, ReactionRow, Request, Response, ResponseLine,
+    TEAMS_ANSWER, TeamRow, TextParts, Unread, UnreadRow,
 };
 use teams_proto::StoreApp;
 use teams_proto::chat::card::{CARD_TYPE, message_cards_text};
@@ -1069,7 +1069,6 @@ impl Names {
             (Some(sender), None) => self.name(core, sender, message.sender_name.as_deref()).await,
             (None, _) => message.sender_name.clone(),
         };
-        let own = message.sender.as_deref() == Some(me);
         let reactions = if message.delete_time.is_some() {
             Vec::new()
         } else {
@@ -1080,37 +1079,82 @@ impl Names {
                 .unwrap_or_default();
             reaction_rows(&reactions, me)
         };
-        // the view's text message: a policy's notice and the links' cards go with its text
-        let shows_text = !text.system && message.delete_time.is_none() && message.message_type != CARD_TYPE;
-        let policy = shows_text
-            .then(|| policy_notice::of(message.properties.as_deref(), own))
-            .flatten();
+        let channel = posts.map(|posts| posts.parts(message)).unwrap_or_default();
         MessageRow {
-            id: message.id.clone(),
-            chat: message.conversation_id.clone(),
-            sender: message.sender.clone(),
             sender_name,
-            at: message.arrival_time,
-            text: text.text,
-            card: text.card,
-            // the verdict's own update sets an edit time Teams doesn't show
-            edited: message.edit_time.is_some() && message.delete_time.is_none() && policy.is_none(),
-            deleted: message.delete_time.is_some(),
-            from_me: own,
-            mentions_me: Mentions::of_message(message, me).names_me(),
-            attachments: super::download::attachments(message)
-                .into_iter()
-                .map(|attachment| attachment.row)
-                .collect(),
-            bot: message.sender.as_deref().is_some_and(bot_face::is_bot),
             app: NameMark::of(app.as_ref()) == NameMark::App,
-            system: text.system,
             reactions,
-            policy: policy.map(|notice| policy_notice::words(notice, own).to_owned()),
-            links: if shows_text { link_rows(message) } else { Vec::new() },
-            parts: text.parts,
-            ..posts.map(|posts| posts.parts(message)).unwrap_or_default()
+            post: channel.post,
+            replies: channel.replies,
+            subject: channel.subject,
+            email: channel.email,
+            ..own_row(message, text, me)
         }
+    }
+}
+
+/// `message` as a row, its text `text`, with what the message itself tells: the sender's name as it carried it, and
+/// no app mark, reaction or channel field.
+fn own_row(message: &Message, text: ReadText, me: &str) -> MessageRow {
+    let own = message.sender.as_deref() == Some(me);
+    // the view's text message: a policy's notice and the links' cards go with its text
+    let shows_text = !text.system && message.delete_time.is_none() && message.message_type != CARD_TYPE;
+    let policy = shows_text
+        .then(|| policy_notice::of(message.properties.as_deref(), own))
+        .flatten();
+    MessageRow {
+        id: message.id.clone(),
+        chat: message.conversation_id.clone(),
+        sender: message.sender.clone(),
+        sender_name: message.sender_name.clone().filter(|name| !name.trim().is_empty()),
+        at: message.arrival_time,
+        text: text.text,
+        card: text.card,
+        // the verdict's own update sets an edit time Teams doesn't show
+        edited: message.edit_time.is_some() && message.delete_time.is_none() && policy.is_none(),
+        deleted: message.delete_time.is_some(),
+        from_me: own,
+        mentions_me: Mentions::of_message(message, me).names_me(),
+        attachments: super::download::attachments(message)
+            .into_iter()
+            .map(|attachment| attachment.row)
+            .collect(),
+        bot: message.sender.as_deref().is_some_and(bot_face::is_bot),
+        app: false,
+        system: text.system,
+        reactions: Vec::new(),
+        policy: policy.map(|notice| policy_notice::words(notice, own).to_owned()),
+        links: if shows_text { link_rows(message) } else { Vec::new() },
+        parts: text.parts,
+        ..MessageRow::default()
+    }
+}
+
+/// What a `message` or `message_edited` event tells besides its text (see [`super::events`]): the fields of
+/// `message`'s row that the message itself tells, its text `text`; a channel's post, subject and email; the chat's
+/// title. It reads no name and no app, so that the stream does not wait for the service.
+pub(super) async fn event_row(core: &dyn Core, message: &Message, text: ReadText) -> EventRow {
+    let row = own_row(message, text, core.me());
+    let channel = if in_channel(&message.conversation_id) {
+        // a failed read tells no post rather than a wrong one
+        Posts::read(core, &message.conversation_id)
+            .await
+            .map(|posts| posts.parts(message))
+            .unwrap_or_default()
+    } else {
+        MessageRow::default()
+    };
+    EventRow {
+        chat_title: address::title(core, &message.conversation_id).await,
+        card: row.card,
+        system: row.system,
+        bot: row.bot,
+        attachments: row.attachments,
+        post: channel.post,
+        subject: channel.subject,
+        email: channel.email,
+        policy: row.policy,
+        links: row.links,
     }
 }
 
