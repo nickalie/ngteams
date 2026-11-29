@@ -5,11 +5,13 @@
 //! - **Markdown** ([`markdown_doc`]): each format becomes the block or the mark the box's format bar makes. A heading
 //!   is level 3 at most, as the box makes no other. A block of code drops its language, as the box writes
 //!   `plaintext`. HTML in the markdown stays text. A line break in a paragraph stays one, as Shift+Enter in the box.
-//! - **Mentions** ([`place`]): each `@<name>` outside code and links becomes a mention atom of the person, shown as `<name>`,
-//!   as the box's picker puts one. A mention takes only a person of the chat's other members and, in a group chat,
-//!   Everyone ([`compose::try_candidates`], [`compose::offered`]), not a bot that the box can also offer. A mention that
-//!   the text does not hold, with an empty name, or of someone else, is refused: the text never goes out without it.
+//! - **Mentions** ([`place`]): each `@<name>` outside code and links becomes a mention atom of the person, shown as
+//!   `<name>`, as the box's picker puts one. A mention takes only a person the box offers (the chat's other members,
+//!   a standard channel's team) and, in a group chat, Everyone ([`compose::try_candidates`], [`compose::offered`]),
+//!   not a bot that the box can also offer. A mention that the text does not hold, with an empty name, or of someone
+//!   else, is refused: the text never goes out without it.
 
+use gpui::BackgroundExecutor;
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 use teams_ctl::protocol::{CtlError, EVERYONE, ErrorCode, Mention};
 use teams_proto::chat::{Marks, MessageText, Node};
@@ -23,7 +25,15 @@ use super::writes::person_mri;
 /// The highest heading the compose box makes.
 const TOP_HEADING: u8 = 3;
 
-/// `text` as a message's text after `quotes`, for `conversation`, as the compose box makes it (see the module docs).
+/// The text of a `send` or an `edit`, as its request gives it.
+pub struct Rich<'a> {
+    pub text: &'a str,
+    pub markdown: bool,
+    pub mentions: &'a [Mention],
+}
+
+/// `rich`'s text as a message's text after `quotes`, for `conversation`, as the compose box makes it (see the module
+/// docs). The names of the people offered are waited for as the box's picker waits ([`compose::NAME_WAIT`]).
 ///
 /// # Errors
 /// [`ErrorCode::BadRequest`]: the text shows nothing, `teams-proto` refuses it, a mention is not of another member
@@ -31,18 +41,18 @@ const TOP_HEADING: u8 = 3;
 pub async fn message_text(
     core: &dyn Core,
     conversation: &str,
-    text: &str,
-    markdown: bool,
-    mentions: &[Mention],
+    rich: &Rich<'_>,
     quotes: &[Node],
+    executor: &BackgroundExecutor,
 ) -> Result<MessageText, CtlError> {
-    let mut doc = if markdown {
-        markdown_doc(text)
+    let mut doc = if rich.markdown {
+        markdown_doc(rich.text)
     } else {
-        compose::plain_doc(text)
+        compose::plain_doc(rich.text)
     };
+    let mentions = rich.mentions;
     if !mentions.is_empty() {
-        let offered = compose::try_candidates(core, teams_proto::stored_conversation(conversation))
+        let offered = compose::try_candidates(core, teams_proto::stored_conversation(conversation), executor)
             .await
             .map_err(|error| engine_error(&error))?;
         let mut named = Vec::with_capacity(mentions.len());
@@ -494,8 +504,24 @@ mod tests {
         }
     }
 
+    fn text_of(
+        core: &dyn Core,
+        conversation: &str,
+        text: &str,
+        markdown: bool,
+        mentions: &[Mention],
+    ) -> Result<MessageText, CtlError> {
+        let rich = Rich {
+            text,
+            markdown,
+            mentions,
+        };
+        let executor = gpui::TestAppContext::single().executor();
+        now(message_text(core, conversation, &rich, &[], &executor))
+    }
+
     fn html(text: &str, markdown: bool, mentions: &[Mention]) -> Result<MessageText, CtlError> {
-        now(message_text(&Roster, GROUP, text, markdown, mentions, &[]))
+        text_of(&Roster, GROUP, text, markdown, mentions)
     }
 
     fn refused(text: &str, markdown: bool, mentions: &[Mention]) -> String {
@@ -568,14 +594,13 @@ mod tests {
         assert!(refused("@Me", false, &[mention(ME, Some("Me"))]).contains("isn't someone to mention here"));
         assert!(refused("hi", false, &[mention(BEA, None)]).contains("holds no @Bea Lab"));
         assert!(refused("`@Bea Lab`", true, &[mention(BEA, None)]).contains("holds no @Bea Lab"));
-        let one_to_one = now(message_text(
+        let one_to_one = text_of(
             &Roster,
             "19:a_b@unq.gbl.spaces",
             "@Everyone",
             false,
             &[mention("everyone", None)],
-            &[],
-        ));
+        );
         assert!(one_to_one.err().unwrap().message.contains("only a group chat"));
     }
 
@@ -594,29 +619,21 @@ mod tests {
 
     #[test]
     fn a_failed_person_read_is_the_engine_error() {
-        let error = now(message_text(
-            &Roster,
-            UNREAD_GROUP,
-            "@Bea Lab",
-            false,
-            &[mention(BEA, None)],
-            &[],
-        ))
-        .err()
-        .unwrap();
+        let error = text_of(&Roster, UNREAD_GROUP, "@Bea Lab", false, &[mention(BEA, None)])
+            .err()
+            .unwrap();
         assert_eq!(error.code, engine_error(&EngineError::Stopped).code, "{error:?}");
     }
 
     #[test]
     fn a_mention_in_a_stopped_engine_is_the_engine_error() {
-        let error = now(message_text(
+        let error = text_of(
             &teams_ui::StoppedCore::new(ME),
             GROUP,
             "@Bea Lab",
             false,
             &[mention(BEA, None)],
-            &[],
-        ))
+        )
         .err()
         .unwrap();
         assert_eq!(error.code, engine_error(&EngineError::Stopped).code, "{error:?}");

@@ -39,7 +39,7 @@ use std::task::Poll;
 use gpui::{App, AsyncApp, BackgroundExecutor, Entity};
 use teams_core::{Action, CatchUpReport, SearchScope};
 use teams_ctl::protocol::{
-    self, CtlError, ErrorCode, Mention, OutboxRow, OwnStatus, Request, Response, SYNC_ANSWER, StatusChoice, SyncReport,
+    self, CtlError, ErrorCode, OutboxRow, OwnStatus, Request, Response, SYNC_ANSWER, StatusChoice, SyncReport,
     UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT,
 };
 use teams_proto::{Mri, SearchKind};
@@ -94,7 +94,8 @@ fn waits(request: &Request) -> bool {
 /// isn't found, the engine refused or failed ([`engine_error`]), or the row didn't settle in time.
 pub async fn answer(request: &Request, account: &Addressed, cx: &mut AsyncApp) -> Result<Response, CtlError> {
     let core = &*account.core;
-    answer_rows(written(core, request), waits(request), account, cx).await
+    let executor = cx.background_executor().clone();
+    answer_rows(written(core, request, &executor), waits(request), account, cx).await
 }
 
 /// The rows `written` made for `account`, answered as the module docs tell: the read-only mode refuses them, `written`
@@ -300,28 +301,19 @@ pub(super) async fn write_all(core: &dyn Core, actions: Vec<Action>) -> Result<V
 }
 
 /// The rows `request` made; none for a `read` with nothing to mark.
-async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>, CtlError> {
+async fn written(
+    core: &dyn Core,
+    request: &Request,
+    executor: &BackgroundExecutor,
+) -> Result<Vec<OutboxEntry>, CtlError> {
+    if let Some(action) = message_write(core, request, executor).await {
+        return core
+            .write(action?)
+            .await
+            .map(|row| vec![row])
+            .map_err(|error| engine_error(&error));
+    }
     let action = match request {
-        Request::Send {
-            chat,
-            text,
-            markdown,
-            mentions,
-            reply_to,
-            ..
-        } => {
-            let conversation = thread_reply::send_target(core, chat, reply_to.as_deref()).await?;
-            let text = rich::message_text(core, &conversation, text, *markdown, mentions, &[]).await?;
-            Action::Send { conversation, text }
-        }
-        Request::Edit {
-            chat,
-            message,
-            text,
-            markdown,
-            mentions,
-            ..
-        } => edit(core, chat, message, text, *markdown, mentions).await?,
         Request::Delete { chat, message, .. } => Action::Delete {
             conversation: address::chat(core, chat).await?.id,
             message_id: message.clone(),
@@ -377,14 +369,59 @@ async fn written(core: &dyn Core, request: &Request) -> Result<Vec<OutboxEntry>,
         .map_err(|error| engine_error(&error))
 }
 
+/// The send or the edit `request` is, with its text made as the compose box makes it; `None` for another request.
+async fn message_write(
+    core: &dyn Core,
+    request: &Request,
+    executor: &BackgroundExecutor,
+) -> Option<Result<Action, CtlError>> {
+    Some(match request {
+        Request::Send {
+            chat,
+            text,
+            markdown,
+            mentions,
+            reply_to,
+            ..
+        } => {
+            let rich = rich::Rich {
+                text,
+                markdown: *markdown,
+                mentions,
+            };
+            async {
+                let conversation = thread_reply::send_target(core, chat, reply_to.as_deref()).await?;
+                let text = rich::message_text(core, &conversation, &rich, &[], executor).await?;
+                Ok(Action::Send { conversation, text })
+            }
+            .await
+        }
+        Request::Edit {
+            chat,
+            message,
+            text,
+            markdown,
+            mentions,
+            ..
+        } => {
+            let rich = rich::Rich {
+                text,
+                markdown: *markdown,
+                mentions,
+            };
+            edit(core, chat, message, &rich, executor).await
+        }
+        _ => return None,
+    })
+}
+
 /// The edit of the account's message `id` of `chat` to `text`, its quote kept.
 async fn edit(
     core: &dyn Core,
     chat: &str,
     id: &str,
-    text: &str,
-    markdown: bool,
-    mentions: &[Mention],
+    rich: &rich::Rich<'_>,
+    executor: &BackgroundExecutor,
 ) -> Result<Action, CtlError> {
     let chat = address::chat(core, chat).await?;
     let message = core
@@ -393,7 +430,7 @@ async fn edit(
         .map_err(|error| engine_error(&error))?
         .ok_or_else(|| no_message(id))?;
     let quotes = compose::quotes_of(&compose::rich_text_of(&message));
-    let text = rich::message_text(core, &chat.id, text, markdown, mentions, &quotes).await?;
+    let text = rich::message_text(core, &chat.id, rich, &quotes, executor).await?;
     Ok(Action::Edit {
         conversation: chat.id,
         message_id: message.id,

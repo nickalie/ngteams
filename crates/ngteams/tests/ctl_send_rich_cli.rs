@@ -17,7 +17,8 @@
 //! - two people in one send, and an edit that adds markdown and a mention;
 //! - refusals of the account itself, everyone in a channel or its thread, and an unknown UPN, in the `--json` form;
 //! - the usage error (exit 2) of a named mention that the text does not hold, in the `--json` form;
-//! - two ignored tests that show product bugs Q1 and Q2 of that round.
+//! - a mention in a channel thread of a person of its team, the first nameless mention of a member and a mention by a
+//!   UPN that the mock's people search finds (fix task 1120).
 //!
 //! Every text is made up.
 
@@ -36,7 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use clap::Parser as _;
-use ctl_support::{pump_until, pump_until_done, quit};
+use ctl_support::{pump_advancing_until_done, pump_until, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
@@ -123,7 +124,8 @@ fn ngteamsctl(cx: &TestAppContext, socket: &Path, args: &[&str]) -> Run {
         .env("XDG_RUNTIME_DIR", logs.path())
         .env("TZ", "UTC");
     let thread = std::thread::spawn(move || command.output().unwrap());
-    pump_until_done(cx, &thread);
+    // the app's timers (a name lookup's wait among them) run at about the real clock's pace
+    pump_advancing_until_done(cx, &thread, Duration::from_millis(2));
     let output = thread.join().unwrap();
     assert!(
         output.status.code() != Some(101),
@@ -660,7 +662,6 @@ fn a_send_mentions_two_people_and_an_edit_adds_markdown_and_a_mention() {
 }
 
 #[test]
-#[ignore = "QA 1042 round 1, Q2: the engine keeps no channel members, so no one is offered to mention"]
 fn a_reply_in_a_channel_thread_mentions_a_member_of_the_channel() {
     let (runtime, _dir, lab) = started_lab();
     lab.ctl(&["--json", "messages", TEAM_CHANNEL]).json();
@@ -706,8 +707,6 @@ fn a_reply_in_a_channel_thread_mentions_a_member_of_the_channel() {
 
 #[test]
 fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn_sends_nothing() {
-    // a UPN is looked for by the service's people search, which the mock does not serve
-    const UNSERVED_SEARCH: &str = "the search couldn't be read";
     let (runtime, _dir, lab) = started_lab();
     lab.ctl(&["--json", "messages", TEAM_CHANNEL]).json();
     let own = sent(&lab, &[AB_CHAT, "a made-up text"]);
@@ -742,19 +741,14 @@ fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn
                 "--mention",
                 "nobody@lab.example.test=Nobody",
             ],
-            UNSERVED_SEARCH,
+            "no one is nobody@lab.example.test",
         ),
         (
             vec!["edit", AB_CHAT, &own, "@Everyone", "--mention", "everyone"],
             "only a group chat",
         ),
     ] {
-        let code = if error == UNSERVED_SEARCH {
-            "engine"
-        } else {
-            "bad_request"
-        };
-        refused_json(&lab, &args, code, error);
+        refused_json(&lab, &args, "bad_request", error);
     }
     let after: Vec<String> = runtime
         .block_on(lab.mock.received_requests())
@@ -762,7 +756,8 @@ fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn
         .skip(before)
         .filter(|request| request.method.as_str() != "GET")
         .map(|request| format!("{} {}", request.method, request.url.path()))
-        .filter(|write| write != "POST /searchservice/api/v2/query")
+        // reads sent as a POST: the people search and the profile lookups of the team's people
+        .filter(|write| write != "POST /searchservice/api/v2/query" && !write.ends_with("/users/fetchShortProfile"))
         .collect();
     assert_eq!(after, Vec::<String>::new(), "no write reached the service");
 }
@@ -782,7 +777,6 @@ fn a_named_mention_missing_from_the_text_is_a_usage_error_with_json_too() {
 }
 
 #[test]
-#[ignore = "QA 1042 round 1, Q1: a member's name is not known yet at its first nameless mention"]
 fn the_first_nameless_mention_of_a_member_takes_the_name_members_shows() {
     let (runtime, _dir, lab) = started_lab();
     let id = sent(&lab, &[ABC_CHAT, "@Lab C hi", "--mention", LAB_C]);
@@ -794,4 +788,18 @@ fn the_first_nameless_mention_of_a_member_takes_the_name_members_shows() {
         }]
     );
     assert_eq!(read_back(&lab, ABC_CHAT, &id)["text"], "@Lab C hi");
+}
+
+#[test]
+fn a_mention_by_a_upn_the_people_search_finds_goes_out_by_its_mri() {
+    let (runtime, _dir, lab) = started_lab();
+    let id = sent(&lab, &[ABC_CHAT, "@Lab B hi", "--mention", "lab-b@lab.example.com"]);
+    assert_eq!(
+        posts(&runtime, &lab, ABC_CHAT),
+        [Posted {
+            content: format!("<p>{} hi</p>", span(0, "Lab B")),
+            mentions: json!([entry(0, LAB_B, "person", "Lab B")]),
+        }]
+    );
+    assert_eq!(read_back(&lab, ABC_CHAT, &id)["text"], "@Lab B hi");
 }

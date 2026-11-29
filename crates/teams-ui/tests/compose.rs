@@ -24,6 +24,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{LAB_A, LAB_B, Rig, Written, outbox_row};
+
+/// Lab C (made up, as the lab accounts are in the tests).
+const LAB_C: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
 use gpui::{
     Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, point, px, size,
@@ -797,11 +800,122 @@ fn a_failed_person_read_offers_the_mri_to_the_picker_and_fails_a_strict_read() {
         vec![Member::new(LAB_A, None), Member::new(LAB_B, None)],
     );
     core.failed_people.lock().unwrap().insert(LAB_B.to_owned());
-    let offered = candidates(&core, GROUP).now_or_never().unwrap().unwrap();
+    let executor = TestAppContext::single().executor();
+    let offered = candidates(&core, GROUP, &executor).now_or_never().unwrap().unwrap();
     let offered: Vec<(&str, &str)> = offered.iter().map(|c| (c.mri.as_str(), c.name.as_ref())).collect();
     assert_eq!(offered, [(LAB_B, LAB_B)]);
-    let strict = try_candidates(&core, GROUP).now_or_never().unwrap();
+    let strict = try_candidates(&core, GROUP, &executor).now_or_never().unwrap();
     assert!(matches!(strict, Err(teams_core::EngineError::Stopped)), "{strict:?}");
+}
+
+fn named_person(mri: &str, name: Option<&str>, looking: bool) -> teams_core::Person {
+    teams_core::Person {
+        mri: mri.to_owned(),
+        name: name.map(str::to_owned),
+        from: name.map(|_| teams_core::NameFrom::ShortProfile),
+        picture: None,
+        looking,
+    }
+}
+
+fn offered_names(offered: &[Candidate]) -> Vec<(&str, &str)> {
+    offered.iter().map(|c| (c.mri.as_str(), c.name.as_ref())).collect()
+}
+
+#[gpui::test]
+async fn a_name_whose_lookup_runs_is_waited_for_and_one_that_never_comes_is_the_mri(cx: &mut TestAppContext) {
+    let core = Arc::new(common::FakeCore::default());
+    core.members.lock().unwrap().insert(
+        GROUP.to_owned(),
+        vec![
+            Member::new(LAB_A, None),
+            Member::new(LAB_B, None),
+            Member::new(LAB_C, None),
+        ],
+    );
+    core.people.lock().unwrap().extend([
+        (LAB_B.to_owned(), named_person(LAB_B, None, true)),
+        (LAB_C.to_owned(), named_person(LAB_C, None, true)),
+    ]);
+    let executor = cx.executor();
+    let read = cx.spawn({
+        let core = Arc::clone(&core);
+        let executor = executor.clone();
+        async move |_| candidates(core.as_ref(), GROUP, &executor).await
+    });
+    executor.run_until_parked();
+    core.people
+        .lock()
+        .unwrap()
+        .insert(LAB_B.to_owned(), named_person(LAB_B, Some("Lab B"), false));
+    executor.advance_clock(teams_ui::compose::NAME_WAIT);
+    let offered = read.await.unwrap();
+    assert_eq!(offered_names(&offered), [(LAB_C, LAB_C), (LAB_B, "Lab B")]);
+}
+
+#[test]
+fn a_standard_channel_offers_its_team_s_people_and_a_private_one_its_stored_members() {
+    use futures_util::FutureExt as _;
+    const TEAM: &str = "19:labteam0001@thread.tacv2";
+    const PRIVATE: &str = "19:labprivate0001@thread.tacv2";
+    let core = common::FakeCore::default();
+    let channel = |id: &str, kind| teams_store::TeamChannel {
+        id: id.to_owned(),
+        name: id.to_owned(),
+        general: id == TEAM,
+        kind,
+        shown: true,
+        about: teams_store::ChannelAbout::default(),
+    };
+    *core.teams.lock().unwrap() = Some(vec![teams_store::Team {
+        id: TEAM.to_owned(),
+        name: "Made-up team".to_owned(),
+        channels: vec![
+            channel(TEAM, teams_store::ChannelKind::Standard),
+            channel(PRIVATE, teams_store::ChannelKind::Private),
+        ],
+        ..teams_store::Team::default()
+    }]);
+    let member = |mri: &str, name: &str| teams_core::TeamMember {
+        mri: mri.to_owned(),
+        name: name.to_owned(),
+        email: None,
+        title: None,
+        location: None,
+        owner: false,
+        guest: false,
+        moderator: false,
+    };
+    core.team_rosters.lock().unwrap().insert(
+        TEAM.to_owned(),
+        vec![
+            member(LAB_A, "Lab A"),
+            member(LAB_C, "Lab C"),
+            member(LAB_B, ""),
+            member(LAB_C, "Lab C"),
+            member("28:made-up-bot", "Bot"),
+        ],
+    );
+    core.names.lock().unwrap().insert(LAB_B.to_owned(), "Lab B".to_owned());
+    core.members
+        .lock()
+        .unwrap()
+        .insert(PRIVATE.to_owned(), vec![Member::new(LAB_C, None)]);
+    let executor = TestAppContext::single().executor();
+    let thread = format!("{TEAM};messageid=1760000000000");
+    for conversation in [TEAM, thread.as_str()] {
+        let offered = try_candidates(&core, conversation, &executor)
+            .now_or_never()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            offered_names(&offered),
+            [(LAB_B, "Lab B"), (LAB_C, "Lab C")],
+            "{conversation}"
+        );
+    }
+    let offered = candidates(&core, PRIVATE, &executor).now_or_never().unwrap().unwrap();
+    assert_eq!(offered_names(&offered), [(LAB_C, LAB_C)]);
 }
 
 #[test]

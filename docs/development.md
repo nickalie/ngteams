@@ -513,8 +513,10 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   strikethrough, inline code, blocks of code, lists, quotes, headings (level 3 at most) and links. The app sends the
   same HTML that its compose box sends for those formats. A line break stays a line break, and HTML in the markdown
   stays text. Each `--mention <who>[=<name>]` (in JSON, `mentions: [{"who","name"}]`) makes each `@<name>` outside
-  code and links a mention, as the box's picker does. `<who>` is an MRI or UPN of another chat member, or
-  `everyone` in a group chat. Without `=<name>`, the name is the member's name in the app (`Everyone` for everyone).
+  code and links a mention, as the box's picker does. `<who>` is an MRI or UPN of another chat member (in a standard
+  channel or its threads, a person of the team), or `everyone` in a group chat. Without `=<name>`, the name is the
+  member's name in the app (`Everyone` for everyone); a name that the app still looks up gets 3 seconds at most.
+  Marks around a mention (`**@Bea**`) are not kept: the mention goes out without them.
   A `=<name>` that the text does not hold, or an empty `=<name>`, is a usage error on the command line. An
   `@<name>` that is only in code or a link, or that more letters or digits follow (`@Beatrice` for `Bea`), is
   `bad_request`. So is a `<who>` without `=<name>` whose name the text does not hold, an empty name in JSON or of a

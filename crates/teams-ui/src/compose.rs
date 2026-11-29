@@ -7,8 +7,8 @@
 //!   Blank lines at either end aren't sent. A URL typed stays text, as the capture's link inserted with its text went
 //!   out (`lines.json`'s `unlinked_content`); a link is one the format bar's "Insert link" made. A mention is an atom of
 //!   the editor naming its MRI, completed after `@` from the chat's members ([`Core::members`], their names from
-//!   [`Core::person`]) and only from them: a mention is never read from typed text, only by the MRI the picker put in
-//!   it; the picker shows each member's presence dot (M2 Task 17: the engine is asked about the people offered each
+//!   [`Core::person`]; in a standard channel its team's people, [`Core::team_roster`]) and only from them: a mention
+//!   is never read from typed text, only by the MRI the picker put in it; the picker shows each member's presence dot (M2 Task 17: the engine is asked about the people offered each
 //!   time they are shown). In a group chat it offers Everyone after the members ([`offered`]), as the web client does:
 //!   it names the chat's id, and the message mentions everyone in the chat (`docs/protocol/chat.md`, "A mention of
 //!   everyone"). It offers, after the members, the bots of the apps added
@@ -99,10 +99,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Bounds, Context, Entity, EventEmitter, Global, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, actions, anchored, deferred,
-    div, prelude::FluentBuilder as _, px, relative, rgb,
+    AnyElement, App, AppContext as _, AsyncApp, BackgroundExecutor, Bounds, Context, Entity, EventEmitter, Global,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, PathPromptOptions, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, actions,
+    anchored, deferred, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
 use gpui_component::Disableable as _;
 use gpui_component::tooltip::Tooltip;
@@ -794,48 +794,138 @@ pub struct Compose {
 
 impl EventEmitter<ComposeEvent> for Compose {}
 
-async fn read_candidates(core: Arc<dyn Core>, conversation: String) -> Vec<Candidate> {
-    candidates(core.as_ref(), &conversation).await.unwrap_or_default()
+async fn read_candidates(core: Arc<dyn Core>, conversation: String, executor: BackgroundExecutor) -> Vec<Candidate> {
+    candidates(core.as_ref(), &conversation, &executor)
+        .await
+        .unwrap_or_default()
 }
 
-/// The chat's members the picker may offer: work accounts but the account, by name (the MRI for one with no name or
-/// whose person read failed).
+/// The people the picker may offer in `conversation`, by name (the MRI for one with no name or whose person read
+/// failed): the work accounts but the account among the chat's members, or, in a standard channel or a post's thread
+/// in one, among its team's people ([`Core::team_roster`]), as the engine keeps no channel's members. A name whose
+/// lookup runs is waited for, [`NAME_WAIT`] at most, so a member just seen is not offered by MRI.
 ///
 /// # Errors
 /// The engine's, from its members read.
-pub async fn candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
-    members_by_name(core, conversation, false).await
+pub async fn candidates(
+    core: &dyn Core,
+    conversation: &str,
+    executor: &BackgroundExecutor,
+) -> Result<Vec<Candidate>, EngineError> {
+    people_by_name(core, conversation, false, executor).await
 }
 
-/// As [`candidates`], but a failed person read is an error too: a caller with no picker to show the failure.
+/// As [`candidates`], but a failed person or team read is an error too: a caller with no picker to show the failure.
 ///
 /// # Errors
-/// The engine's, from its members read or a person read.
-pub async fn try_candidates(core: &dyn Core, conversation: &str) -> Result<Vec<Candidate>, EngineError> {
-    members_by_name(core, conversation, true).await
+/// The engine's, from its members read, the team's read or a person read.
+pub async fn try_candidates(
+    core: &dyn Core,
+    conversation: &str,
+    executor: &BackgroundExecutor,
+) -> Result<Vec<Candidate>, EngineError> {
+    people_by_name(core, conversation, true, executor).await
 }
 
-async fn members_by_name(core: &dyn Core, conversation: &str, strict: bool) -> Result<Vec<Candidate>, EngineError> {
-    let members = core.members(conversation.to_owned()).await?;
-    let me = core.me().to_owned();
-    let mut found = Vec::new();
-    for member in members {
-        if member.mri == me || !member.mri.starts_with("8:orgid:") {
-            continue;
-        }
-        let name = match core.person(member.mri.clone()).await {
-            Ok(person) => person.name,
-            Err(error) if strict => return Err(error),
-            Err(_) => None,
-        };
-        found.push(Candidate {
-            name: name.unwrap_or_else(|| member.mri.clone()).into(),
-            mri: member.mri,
-            app: None,
-        });
+/// How long the picker waits, at most, for the names whose lookup runs.
+pub const NAME_WAIT: Duration = Duration::from_secs(3);
+/// How often a name whose lookup runs is asked again.
+const NAME_POLL: Duration = Duration::from_millis(200);
+
+/// A person to offer, with their name once known and whether its lookup still runs.
+struct Named {
+    mri: String,
+    name: Option<String>,
+    looking: bool,
+}
+
+impl Named {
+    fn waits(&self) -> bool {
+        self.name.is_none() && self.looking
     }
+}
+
+async fn people_by_name(
+    core: &dyn Core,
+    conversation: &str,
+    strict: bool,
+    executor: &BackgroundExecutor,
+) -> Result<Vec<Candidate>, EngineError> {
+    let mut people = match channel_of_team(core, conversation).await {
+        Some((team, ChannelKind::Standard)) => team_people(core, team, strict).await?,
+        _ => chat_people(core, conversation, strict).await?,
+    };
+    let deadline = executor.now() + NAME_WAIT;
+    while people.iter().any(Named::waits) && executor.now() < deadline {
+        executor.timer(NAME_POLL).await;
+        for person in people.iter_mut().filter(|person| person.waits()) {
+            *person = named(core, std::mem::take(&mut person.mri), strict).await?;
+        }
+    }
+    let mut seen = BTreeSet::new();
+    people.retain(|person| seen.insert(person.mri.clone()));
+    let mut found: Vec<Candidate> = people
+        .into_iter()
+        .map(|person| Candidate {
+            name: person.name.unwrap_or_else(|| person.mri.clone()).into(),
+            mri: person.mri,
+            app: None,
+        })
+        .collect();
     found.sort_by(|one, other| one.name.cmp(&other.name));
     Ok(found)
+}
+
+/// Whether `mri` is someone the picker offers: a work account, not the account itself.
+fn offerable(core: &dyn Core, mri: &str) -> bool {
+    mri != core.me() && mri.starts_with("8:orgid:")
+}
+
+async fn chat_people(core: &dyn Core, conversation: &str, strict: bool) -> Result<Vec<Named>, EngineError> {
+    let members = core.members(conversation.to_owned()).await?;
+    let mut people = Vec::new();
+    for member in members.into_iter().filter(|member| offerable(core, &member.mri)) {
+        people.push(named(core, member.mri, strict).await?);
+    }
+    Ok(people)
+}
+
+/// The team's people, with the names its read gives (an empty one looked up as a member's is).
+async fn team_people(core: &dyn Core, team: String, strict: bool) -> Result<Vec<Named>, EngineError> {
+    let roster = match core.team_roster(team).await {
+        Ok(roster) => roster,
+        Err(error) if strict => return Err(error),
+        Err(_) => Vec::new(),
+    };
+    let mut people = Vec::new();
+    for member in roster.into_iter().filter(|member| offerable(core, &member.mri)) {
+        if member.name.trim().is_empty() {
+            people.push(named(core, member.mri, strict).await?);
+        } else {
+            people.push(Named {
+                mri: member.mri,
+                name: Some(member.name),
+                looking: false,
+            });
+        }
+    }
+    Ok(people)
+}
+
+async fn named(core: &dyn Core, mri: String, strict: bool) -> Result<Named, EngineError> {
+    match core.person(mri.clone()).await {
+        Ok(person) => Ok(Named {
+            mri,
+            name: person.name,
+            looking: person.looking,
+        }),
+        Err(error) if strict => Err(error),
+        Err(_) => Ok(Named {
+            mri,
+            name: None,
+            looking: false,
+        }),
+    }
 }
 
 /// The bots people can mention in `conversation` (a group chat, or a channel or a post's thread in one), each with
@@ -1905,7 +1995,11 @@ impl Compose {
         if self.candidates.is_some() || self.reading.is_some() {
             return;
         }
-        let read = read_candidates(Arc::clone(&self.core), self.conversation.clone());
+        let read = read_candidates(
+            Arc::clone(&self.core),
+            self.conversation.clone(),
+            cx.background_executor().clone(),
+        );
         let served = self.core.capabilities();
         let bots = (served.apps || served.outgoing_webhooks)
             .then(|| read_bots(Arc::clone(&self.core), self.conversation.clone(), served));

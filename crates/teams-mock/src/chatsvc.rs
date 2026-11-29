@@ -194,6 +194,9 @@ fn handle(state: &mut State, request: &Request) -> ResponseTemplate {
     if let Some(answer) = crate::team_pages::serve(request) {
         return answer;
     }
+    if let Some(answer) = crate::people_search::serve(request) {
+        return answer;
+    }
     if let Some(answer) = crate::channels::serve(state, request) {
         return answer;
     }

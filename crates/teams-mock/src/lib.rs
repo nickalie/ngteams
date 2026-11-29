@@ -51,6 +51,7 @@
 //! same made-up working week for every account, repeated every week.
 //!
 //! **The team pages** (`team_pages.rs`): what Manage team and "Your teams and channels" read, made up.
+//! **The people search** (`people_search.rs`): Substrate's results search, people only: the lab accounts, made up.
 //! **The apps** (`apps.rs`): the apps added for the account, to chats and to teams, kept as the writes add and remove
 //! them ([`ChatServiceMock::apps_added`]).
 //!
@@ -115,6 +116,7 @@ mod meeting_options;
 pub mod mixer;
 mod outgoing_webhooks;
 mod peers;
+mod people_search;
 mod reads;
 mod roster;
 pub mod signal;
