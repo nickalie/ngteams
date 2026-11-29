@@ -299,8 +299,8 @@ async fn find_channel(core: &dyn Core, wanted: &str) -> Result<Channel, CtlError
 
 /// The title of the stored conversation `id` from the stored data alone: a channel's as `teams` gives it, a chat's
 /// as [`chat_list::stored_chat_name`] gives it (a bot's 1:1 chat by the name its messages gave, not by its app; a bot
-/// found by its member or a `28:` sender in `page`); `None` when neither the teams nor the store hold it, or a read
-/// fails.
+/// found by its member, or by a `28:` sender in `page` or in the chat's newest stored messages); `None` when neither
+/// the teams nor the store hold it, or a read fails.
 pub async fn title(core: &dyn Core, id: &str, page: &[Message]) -> Option<String> {
     if teams_proto::is_team_thread_id(id) {
         let teams = core.teams().await.ok().flatten()?;
