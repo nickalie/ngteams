@@ -40,7 +40,11 @@ $choice = 'HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\m
 New-Item -ItemType Directory -Force $Logs | Out-Null
 
 function Assert-That([bool]$Condition, [string]$What) {
-    if (!$Condition) { throw "FAILED: $What" }
+    if (!$Condition) {
+        $log = Get-ChildItem -LiteralPath $Logs -Filter '*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($log) { Write-Host "The last Setup log, $($log.Name):"; Get-Content -LiteralPath $log.FullName | Write-Host }
+        throw "FAILED: $What"
+    }
     Write-Output "ok: $What"
 }
 
@@ -141,14 +145,16 @@ function Assert-FailedUpdate([string]$Name, [string]$Hold, [string]$Older, [stri
 
 # A setup run over an upgrade cut short, which $Cut sets up by hand in previous-version, with LICENSE-MIT held open so
 # that, once recovered, Setup stops before upgrading: the previous version must be whole again, bin\recovered.txt
-# with it, and nothing set aside.
-function Assert-RecoveredThenHeld([string]$Name, [scriptblock]$Cut) {
+# with it, and nothing set aside. With $Scanned, the kept bin\recovered.txt is open all the while with delete sharing,
+# as an on-access scan holds a file it just saw move: the kept bin cannot be renamed back, only what it holds.
+function Assert-RecoveredThenHeld([string]$Name, [scriptblock]$Cut, [switch]$Scanned) {
     $kept = Join-Path $app 'previous-version'
     Set-Content (Join-Path $app 'bin\recovered.txt') 'the previous version'
     New-Item -ItemType Directory $kept | Out-Null
     & $Cut $kept
     $held = [IO.File]::Open((Join-Path $app 'LICENSE-MIT'), 'Open', 'Read', 'Read')
-    try { $code = (Invoke-Setup $Installer $Name)[-1] } finally { $held.Close() }
+    $scan = if ($Scanned) { [IO.File]::Open((Join-Path $kept 'bin\recovered.txt'), 'Open', 'Read', 'ReadWrite, Delete') }
+    try { $code = (Invoke-Setup $Installer $Name)[-1] } finally { $held.Close(); if ($scan) { $scan.Close() } }
     $log = Join-Path $Logs "$Name.log"
     Assert-That ($code -ne 0) "$Name stops at the held file"
     Assert-That ((Get-Content -Raw -LiteralPath $log) -match 'Found the previous version an interrupted upgrade kept') "$Name recovered the interrupted upgrade first"
@@ -235,6 +241,8 @@ Assert-That ((Get-RegistryValue $choice 'ProgId') -eq $userChoice) "the user's m
 # Upgrades cut short (Setup killed) at each place recovery tells apart.
 # The move aside, after bin: the marker is still in place.
 Assert-RecoveredThenHeld "recover-move-$version" { param($Kept) Move-Item -LiteralPath (Join-Path $app 'bin') -Destination $Kept }
+# The same while a scan holds a file in the kept bin.
+Assert-RecoveredThenHeld "recover-move-scanned-$version" { param($Kept) Move-Item -LiteralPath (Join-Path $app 'bin') -Destination $Kept } -Scanned
 # The putting back, before bin: share and the files are back, a failed upgrade's partial bin is in place.
 Assert-RecoveredThenHeld "recover-put-back-$version" {
     param($Kept)

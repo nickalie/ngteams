@@ -413,7 +413,9 @@ var
   I: Integer;
   Installed: String;
 begin
-  Result := True;
+  Result := ForceDirectories(InstalledItem(Item));
+  if not Result then
+    Exit;
   Names := FolderItems(PreviousItem(Item));
   for I := 0 to GetArrayLength(Names) - 1 do
   begin
@@ -427,6 +429,18 @@ begin
   end;
   if Result and RemoveDir(PreviousItem(Item)) then
     DeleteFile(ContentsMark(Item));
+end;
+
+{ Puts the kept bin back by its contents when its rename failed: a folder with an open file in it cannot be renamed,
+  but the file itself can, and an on-access scan (Microsoft Defender, the indexer) opens a file it just saw move. The
+  mark comes first, so that a put back cut short merges the rest back. }
+function PutBinBackByContents: Boolean;
+begin
+  Result := not ItemExists(InstalledItem('bin')) and SaveStringToFile(ContentsMark('bin'), '', False);
+  if not Result then
+    Exit;
+  Log(PreviousItem('bin') + ' could not be moved back (a file in it is open): moving what it holds instead.');
+  Result := MergeBack('bin');
 end;
 
 { Puts the previous version's items kept in {#PreviousFolder} back in place, over whatever a failed upgrade left
@@ -454,7 +468,8 @@ begin
         DelTree(InstalledItem(Items[I]), True, True, True)
       else if FileExists(InstalledItem(Items[I])) then
         DeleteFile(InstalledItem(Items[I]));
-      if RenameFile(PreviousItem(Items[I]), InstalledItem(Items[I])) then
+      if RenameFile(PreviousItem(Items[I]), InstalledItem(Items[I])) or
+        ((Items[I] = 'bin') and DirExists(PreviousItem(Items[I])) and PutBinBackByContents) then
         Log('Put the previous version''s ' + Items[I] + ' back.')
       else
         Log('The previous version''s ' + Items[I] + ' could not be put back; it is in ' + PreviousItem(Items[I]) + '.');
