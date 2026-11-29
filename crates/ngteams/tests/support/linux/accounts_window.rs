@@ -68,6 +68,8 @@ mod admin_qa;
 mod card_qa;
 #[path = "accounts_hidden_qa.rs"]
 mod hidden_qa;
+#[path = "accounts_new_password_qa.rs"]
+mod new_password_qa;
 #[path = "accounts_own.rs"]
 mod own;
 #[path = "../own_server.rs"]
@@ -232,7 +234,7 @@ const QA_PREFIX: &str = "qa_";
 type Scene = (&'static str, fn(&Sandbox) -> SandboxResult);
 
 /// The scenes, each the app started afresh (see the module docs).
-const SCENES: [Scene; 37] = [
+const SCENES: [Scene; 39] = [
     (
         "two_accounts_and_an_own_servers_account_added",
         two_accounts_in_one_window,
@@ -277,6 +279,12 @@ const SCENES: [Scene; 37] = [
     ("admin_password_change_at_480", |_| admin::password_change_at_480(false)),
     ("admin_password_change_at_480_dark", |_| {
         admin::password_change_at_480(true)
+    }),
+    ("admin_new_password_refusals_at_480", |_| {
+        new_password_qa::refusals_at_480(false)
+    }),
+    ("admin_new_password_refusals_at_480_dark", |_| {
+        new_password_qa::refusals_at_480(true)
     }),
     ("qa_admin_first_run_on_the_binary", admin_qa::first_run_on_the_binary),
     ("qa_manage_users_seeded", admin_qa::manage_users_seeded),

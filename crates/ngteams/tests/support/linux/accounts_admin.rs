@@ -57,11 +57,11 @@ use teams_ui::account_prompt::{MUST_CHANGE, NO_ADMIN_YET};
 /// The administrator's password, typed into the form.
 const ADMIN_PASSWORD: &str = "first admin horse";
 /// The users the administrator adds.
-const DANA: &str = "dana@lab.example.test";
+pub(super) const DANA: &str = "dana@lab.example.test";
 const EVAN: &str = "evan@lab.example.test";
 /// The password Dana is given, and the one she chooses.
-const GIVEN: &str = "temporary horse 1";
-const CHOSEN: &str = "chosen battery 2";
+pub(super) const GIVEN: &str = "temporary horse 1";
+pub(super) const CHOSEN: &str = "chosen battery 2";
 
 /// Waits for the trace's next `user-admin` line of `change` and `kind`.
 pub(super) fn admin_line(trace: &mut TraceReader, running: &Running, change: &str, kind: &str) -> SandboxResult {
