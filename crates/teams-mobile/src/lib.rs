@@ -1,0 +1,34 @@
+//! `teams-mobile`: the phone app's Rust facade. The Android app reaches it through `UniFFI` (proc macros, library
+//! mode); the crate's own `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings over the built
+//! library. It holds no engine logic: the engine is `teams-core`'s, the app shell `teams-app`'s, and this crate only
+//! converts their types to FFI records and runs them.
+//!
+//! - [`Mobile`]: one per process ([`Mobile::start`]). It holds the account set, one engine per account as on the
+//!   desktop, all accounts side by side on one call floor, and the own-server sign-in steps.
+//! - [`AccountSession`]: one running account. Its events come by pull ([`AccountSession::next_events`]), never by
+//!   callback, as coarse [`Change`]s: the app asks again when one comes.
+//! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
+//! - [`themes`]: the theme catalog, from the same constants as the desktop's.
+//!
+//! **Threads.** The facade owns one tokio runtime with two workers for its own work: the sign-ins, the starts of the
+//! engines and the event pulls. Each engine keeps its own thread and runtime. No call blocks its caller: a call that
+//! does I/O is async (a Kotlin `suspend` function), and a sync call is pure.
+//!
+//! **Tokens.** The secret store is the sealed-file store of `teams-auth`, sealed by the platform's key
+//! ([`Platform::seal`]: the Android Keystore). A token never crosses the FFI.
+
+uniffi::setup_scaffolding!();
+
+mod config;
+mod error;
+mod mobile;
+mod own;
+mod session;
+mod theme;
+
+pub use config::{Config, Platform, PlatformError};
+pub use error::MobileError;
+pub use mobile::{AccountInfo, Mobile};
+pub use own::{NewAdminForm, OwnServerForm, OwnSignInEnd};
+pub use session::{AccountSession, Change, ConnectionState};
+pub use theme::{ThemeRecord, themes};

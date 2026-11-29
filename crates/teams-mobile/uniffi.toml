@@ -1,0 +1,7 @@
+# UniFFI's Kotlin bindings of the phone app's facade, generated in library mode by the crate's own `uniffi-bindgen`.
+[bindings.kotlin]
+# the Android app's core module holds them under its own namespace
+package_name = "com.nickalie.ngteams.core.ffi"
+# Android's cleaner (android.system.SystemCleaner from API 34, else JNA's) in place of java.lang.ref.Cleaner, which
+# Android Lint refuses below API 33
+android = true

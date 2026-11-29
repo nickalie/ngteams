@@ -14,6 +14,7 @@ members = [
     "crates/teams-log",
     "crates/teams-media",
     "crates/teams-media-types",
+    "crates/teams-mobile",
     "crates/teams-sdp",
     "crates/teams-mock",
     "crates/teams-platform",
@@ -50,6 +51,7 @@ default-members = [
     "crates/teams-log",
     "crates/teams-media",
     "crates/teams-media-types",
+    "crates/teams-mobile",
     "crates/teams-sdp",
     "crates/teams-mock",
     "crates/teams-platform",
@@ -104,6 +106,8 @@ teams-log = { path = "crates/teams-log" }
 teams-media = { path = "crates/teams-media" }
 # the plain types of a call's media that the settings keep (device kinds, noise levels), without the media itself
 teams-media-types = { path = "crates/teams-media-types" }
+# the phone app's Rust facade over UniFFI: the account set, the own-server sign-in, the event pull and the themes
+teams-mobile = { path = "crates/teams-mobile" }
 teams-sdp = { path = "crates/teams-sdp" }
 # tests only: a crate takes it under [dev-dependencies], never [dependencies] (crates/teams-mock/tests/mock.rs checks)
 teams-mock = { path = "crates/teams-mock" }
@@ -311,6 +315,9 @@ trybuild = "1.0.122"
 unicode-bidi = "0.3.18"
 # the own server's search folds accents (NFKD), the version the workspace already links
 unicode-normalization = "0.1.26"
+# teams-mobile alone: its Kotlin bindings through UniFFI's proc macros, and the crate's own `uniffi-bindgen` binary
+# (`cli`, behind its `bindgen` feature) that writes them from the built library
+uniffi = "0.32.2"
 url = "2.5.8"
 # The UI sandbox's virtual keyboard and pointer: a Wayland client of the nested niri, on the versions GPUI already
 # links (wayland-client, the wlr protocols) and the misc protocols built for them (`zwp_virtual_keyboard_v1`).
