@@ -26,6 +26,14 @@ pub struct OwnServerForm {
     pub ca_file: String,
 }
 
+impl OwnServerForm {
+    /// The id that a sign-in of `user` on this server gives its account; `None` when the form or `user` is not valid.
+    pub(crate) fn account_id(&self, user: &str) -> Option<String> {
+        let server = OwnServer::parse(&self.address, &self.ca_file).ok()?;
+        Some(PersonalAccount::pending_on(user, &server).ok()?.id())
+    }
+}
+
 /// The first administrator as the setup form holds it.
 #[derive(uniffi::Record)]
 pub struct NewAdminForm {

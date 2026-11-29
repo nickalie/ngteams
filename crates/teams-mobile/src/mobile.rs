@@ -114,28 +114,27 @@ impl Mobile {
         task.await.unwrap_or(Err(MobileError::Stopped))
     }
 
-    /// Runs the blocking own-server `work` (see [`Mobile::blocking`]) for a new account or the account `again`; after
-    /// a sign-in, the session that ran on the account's old tokens stops.
+    /// Runs the blocking own-server `work` (see [`Mobile::blocking`]) for the account `again`, or for a new sign-in
+    /// whose account gets the id `new`; after a sign-in, the session that ran on the account's old tokens stops.
     async fn own(
         &self,
         again: Option<String>,
+        new: Option<String>,
         work: impl FnOnce(Own, Option<PersonalAccount>) -> OwnSignInEnd + Send + 'static,
     ) -> Result<OwnSignInEnd, MobileError> {
         self.blocking(move |inner, runtime| {
-            let Some(id) = again else {
-                let before = inner.running_sessions();
-                let ended = work(inner.own(), None);
-                if let OwnSignInEnd::Signed { account } = &ended {
-                    inner.stop_session_of(&account.id, &before, runtime);
-                }
-                return Ok(ended);
+            let again = again
+                .map(|id| inner.find(&id).map(|account| account.id()))
+                .transpose()?;
+            let Some(key) = again.clone().or(new) else {
+                return Ok(work(inner.own(), None));
             };
-            let account = inner.find(&id)?;
-            let key = account.id();
             let lock = inner.start_lock(&key);
             // held across the sign-in: no `account` starts an engine on the tokens that the sign-in replaces
             let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            let ended = work(inner.own(), Some(account));
+            // read again under the lock: a removal can have taken the account
+            let account = again.map(|key| inner.find(&key)).transpose()?;
+            let ended = work(inner.own(), account);
             if matches!(ended, OwnSignInEnd::Signed { .. })
                 && let Some(old) = inner.take_session(&key)
             {
@@ -205,8 +204,11 @@ impl Mobile {
         password: String,
     ) -> Result<OwnSignInEnd, MobileError> {
         let password = Secret::new(password);
-        self.own(again, move |own, again| own.sign_in(again, &server, &user, &password))
-            .await
+        let new = server.account_id(&user);
+        self.own(again, new, move |own, again| {
+            own.sign_in(again, &server, &user, &password)
+        })
+        .await
     }
 
     /// Creates the first administrator of a new own server, then signs it in.
@@ -218,7 +220,9 @@ impl Mobile {
         server: OwnServerForm,
         admin: NewAdminForm,
     ) -> Result<OwnSignInEnd, MobileError> {
-        self.own(None, move |own, _| own.create_admin(&server, &admin)).await
+        let new = server.account_id(&admin.user);
+        self.own(None, new, move |own, _| own.create_admin(&server, &admin))
+            .await
     }
 
     /// Replaces a password that the own server wants changed (after [`OwnSignInEnd::MustChangePassword`]), then signs
@@ -234,8 +238,9 @@ impl Mobile {
         current: String,
         new: String,
     ) -> Result<OwnSignInEnd, MobileError> {
+        let id = server.account_id(&user);
         let (current, new) = (Secret::new(current), Secret::new(new));
-        self.own(again, move |own, again| {
+        self.own(again, id, move |own, again| {
             own.change_password(again, &server, &user, &current, &new)
         })
         .await
@@ -306,32 +311,6 @@ impl Inner {
     fn start_lock(&self, id: &str) -> Arc<Mutex<()>> {
         let mut locks = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(locks.entry(id.to_ascii_lowercase()).or_default())
-    }
-
-    fn running_sessions(&self) -> BTreeMap<String, Arc<AccountSession>> {
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// Stops the running session of the account `id` when it is the one that ran in `before`: a session that started
-    /// later runs on the new tokens.
-    fn stop_session_of(
-        &self,
-        id: &str,
-        before: &BTreeMap<String, Arc<AccountSession>>,
-        runtime: &tokio::runtime::Handle,
-    ) {
-        let key = id.to_ascii_lowercase();
-        let Some(old) = before.get(&key) else {
-            return;
-        };
-        let lock = self.start_lock(id);
-        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        if sessions.get(&key).is_some_and(|running| Arc::ptr_eq(running, old)) {
-            sessions.remove(&key);
-            drop(sessions);
-            runtime.block_on(old.stop());
-        }
     }
 
     fn session(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<Arc<AccountSession>, MobileError> {

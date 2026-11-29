@@ -4,7 +4,7 @@
 
 mod support;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use futures_util::future::join;
@@ -255,6 +255,96 @@ fn a_new_sign_in_of_a_running_account_stops_its_engine() -> TestResult {
     pull_until_stopped(&old)?;
     assert!(!Arc::ptr_eq(&old, &new));
     Ok(())
+}
+
+/// The made-up key of [`Xor`](support::Xor), whose next seal waits once it is armed: a sign-in stays in flight while it
+/// stores its tokens.
+#[derive(Default)]
+struct Gated {
+    armed: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl Gated {
+    /// Arms the next seal: it says on the first channel that it waits, and waits for the second.
+    fn arm(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (reached, waits) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        *self.armed.lock().unwrap_or_else(PoisonError::into_inner) = Some((reached, released));
+        (waits, release)
+    }
+}
+
+impl Platform for Gated {
+    fn seal(&self, plain: Vec<u8>) -> Result<Vec<u8>, PlatformError> {
+        let armed = self.armed.lock().unwrap_or_else(PoisonError::into_inner).take();
+        if let Some((reached, released)) = armed {
+            let _ = reached.send(());
+            let _ = released.recv_timeout(Duration::from_secs(60));
+        }
+        support::Xor.seal(plain)
+    }
+
+    fn open(&self, sealed: Vec<u8>) -> Result<Vec<u8>, PlatformError> {
+        support::Xor.open(sealed)
+    }
+}
+
+/// Starts the engine of a signed-in account while a sign-in of it (`again` or a new one) stores its tokens: the engine
+/// starts only after the sign-in, on the new tokens, and keeps running.
+fn an_engine_waits_for_a_sign_in_in_flight(again: bool) -> TestResult {
+    let server = OwnServer::start()?;
+    server.add_admin()?;
+    server.add_user(ONE, "One Example")?;
+    let dir = tempfile::tempdir()?;
+    let gated = Arc::new(Gated::default());
+    let mobile = Mobile::open(&config(&dir, Arc::clone(&gated) as Arc<dyn Platform>))?;
+    let one = sign_in(&mobile, &server, ONE)?;
+
+    let (waits, release) = gated.arm();
+    let again = again.then(|| one.id.clone());
+    let ended = std::thread::scope(|scope| -> Result<_, String> {
+        let signing =
+            scope.spawn(|| block_on(mobile.own_sign_in(again, form(&server), ONE.to_owned(), PASSWORD.to_owned())));
+        waits
+            .recv_timeout(Duration::from_secs(60))
+            .map_err(|error| error.to_string())?;
+        let starting = scope.spawn(|| block_on(mobile.account(one.id.clone())));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !starting.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let started_in_flight = starting.is_finished();
+        let _ = release.send(());
+        let ended = signing.join().map_err(|_| "the sign-in panicked")?;
+        let started = starting.join().map_err(|_| "the start panicked")?;
+        Ok((started_in_flight, ended, started))
+    })?;
+    let (started_in_flight, ended, started) = ended;
+    assert!(
+        !started_in_flight,
+        "an engine started on the tokens that the sign-in replaces"
+    );
+    assert_eq!(signed(ended?)?.id, one.id);
+    let started = started?;
+    assert!(Arc::ptr_eq(&started, &block_on(mobile.account(one.id.clone()))?));
+    pull_until(&started, |change| {
+        matches!(
+            change,
+            Change::Connection {
+                state: ConnectionState::Connected
+            }
+        )
+    })
+}
+
+#[test]
+fn an_engine_waits_for_a_new_sign_in_in_flight() -> TestResult {
+    an_engine_waits_for_a_sign_in_in_flight(false)
+}
+
+#[test]
+fn an_engine_waits_for_a_sign_in_again_in_flight() -> TestResult {
+    an_engine_waits_for_a_sign_in_in_flight(true)
 }
 
 /// A platform whose key is gone: it seals and opens nothing.
