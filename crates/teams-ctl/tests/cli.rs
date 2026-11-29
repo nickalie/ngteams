@@ -2885,3 +2885,21 @@ fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a
         assert_eq!(run.code, 2, "{args:?}: {}", run.stderr);
     }
 }
+
+#[test]
+fn a_time_window_on_the_people_tab_is_a_usage_error_told_before_any_app_is_asked() {
+    let home = tempfile::tempdir().unwrap();
+    for window in ["--since", "--until"] {
+        let args = ["search", "--kind", "people", "bee", window, "2021-01-01T00:00:00Z"];
+        // no app runs on this socket: the error is the window's, not the missing app's
+        let run = ctl(home.path(), &home.path().join("nobody.sock"), &args);
+        assert_eq!(
+            (run.code, run.stderr.as_str()),
+            (
+                2,
+                "ngteamsctl: --since and --until keep messages and files, not people\n"
+            ),
+            "{args:?}"
+        );
+    }
+}

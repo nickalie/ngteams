@@ -572,7 +572,6 @@ fn the_people_tab_gives_the_presence_that_people_gives() {
 }
 
 #[test]
-#[ignore = "QA 1039 Q1: the app refuses the window (exit 1), the client does not tell it as a usage error"]
 fn a_time_window_on_the_people_tab_is_a_usage_error() {
     let lab = Lab::start();
     for window in ["--since", "--until"] {

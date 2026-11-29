@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser as _;
-use ctl_support::{pumped, pumped_advancing, quit};
+use ctl_support::{ask, pumped, pumped_advancing, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
@@ -32,8 +32,10 @@ use teams_auth::token::{EntraConfig, TokenClient, TokenError};
 use teams_core::account::AccountEngine;
 use teams_core::engine::{self, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
+use teams_ctl::ClientError;
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
+use teams_ctl::protocol::{ErrorCode, Request, SearchTab};
 use teams_mock::{CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, TEAM_CHANNEL, TENANT};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
@@ -479,8 +481,21 @@ fn the_people_tab_gives_the_services_people_without_a_window() {
     assert!(table.starts_with("MRI "), "{table}");
     assert!(table.contains("Dee Example"), "{table}");
     let (exit, out, err) = lab.ctl(&["search", "--kind", "people", "dee", "--since", NEW_YEAR_2021]);
-    assert_eq!(exit, 1, "{out}");
-    assert!(err.contains("bad_request"), "{err}");
+    assert_eq!(exit, 2, "{out}");
+    assert!(err.contains("not people"), "{err}");
+
+    // the app refuses the window too, for a client that does not check it
+    let request = Request::Search {
+        query: "dee".to_owned(),
+        limit: None,
+        since: Some(1_609_459_200_000),
+        until: None,
+        tab: SearchTab::People,
+    };
+    match ask(&lab.cx, &lab.socket, None, request) {
+        Err(ClientError::Server(error)) => assert_eq!(error.code, ErrorCode::BadRequest, "{error:?}"),
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

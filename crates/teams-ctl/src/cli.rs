@@ -36,7 +36,8 @@
 //! - **Channels**: `teams` lists the teams and their channels with their ids. `messages` takes a channel too, and
 //!   `thread` reads one of its threads; the app syncs the channel first, within [`CHANNEL_SYNC`].
 //! - **History**: `messages` loads older history from the service when the store holds too few, within
-//!   [`HISTORY_LOAD`]. `--since` and `--until` ([`TimeArg`]) keep a time window, on `search` and `activity` too.
+//!   [`HISTORY_LOAD`]. `--since` and `--until` ([`TimeArg`]) keep a time window, on `search` and `activity` too;
+//!   on `search --kind people` they are a usage error.
 //! - **Rows**: a `messages` row marks a bot's or an app's sender, a system line, a tenant policy's notice, its links'
 //!   previews and its reactions, as the chat view shows them ([`crate::render`] for the table).
 //! - **Downloads**: `messages` lists the attachments of each message. `download` asks the app to save them in the
@@ -779,11 +780,8 @@ pub fn run(cli: &Cli, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> Ex
         Ok(None) => return local(&cli.command, out),
         Err(error) => return told(err, Exit::NoApp, &format!("the command couldn't be read: {error}")),
     };
-    // a time the app would refuse is a usage error, told before any app is asked
-    if let Request::CreateEvent(event) = &request
-        && let Err(error) = event_times(event)
-    {
-        return told(err, Exit::NoApp, &error.message);
+    if let Some(message) = refused_here(&request) {
+        return told(err, Exit::NoApp, &message);
     }
     let path = match socket(cli, env) {
         Ok(path) => path,
@@ -812,6 +810,22 @@ pub fn run(cli: &Cli, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> Ex
             stream(cli, client, filter, &Until::Events { follow: *follow }, out, err)
         }
         (request, _) => ask(cli, client, request, out, err),
+    }
+}
+
+/// Why the app would refuse `request` as it reads, told as a usage error before any app is asked.
+fn refused_here(request: &Request) -> Option<String> {
+    match request {
+        Request::CreateEvent(event) => event_times(event).err().map(|error| error.message),
+        Request::Search {
+            tab: SearchTab::People,
+            since,
+            until,
+            ..
+        } if since.is_some() || until.is_some() => {
+            Some("--since and --until keep messages and files, not people".to_owned())
+        }
+        _ => None,
     }
 }
 
