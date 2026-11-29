@@ -1,6 +1,8 @@
 package com.nickalie.ngteams
 
 import com.nickalie.ngteams.core.ffi.Config
+import com.nickalie.ngteams.core.ffi.FirstRunChoices
+import com.nickalie.ngteams.core.ffi.FirstRunStatus
 import com.nickalie.ngteams.core.ffi.Mobile
 import com.nickalie.ngteams.core.ffi.PlatformException
 import com.nickalie.ngteams.ui.theme.DARK_KEY
@@ -17,7 +19,7 @@ class MobileThemeTest {
     val dir = TemporaryFolder()
 
     @Test
-    fun withoutASavedChoiceTheThemeFollowsTheSystem() =
+    fun withoutSavedChoicesTheThemeFollowsTheSystemAndTheFirstRunWaits() =
         runTest {
             val files = dir.newFolder("files")
             val mobile =
@@ -25,6 +27,8 @@ class MobileThemeTest {
             assertEquals(LIGHT_KEY, mobile.activeTheme(systemDark = false).key)
             assertEquals(DARK_KEY, mobile.activeTheme(systemDark = true).key)
             assertEquals(emptyList<Any>(), mobile.accounts())
+            // the tests share one facade (docs/backlog/android-jvm-tests-share-one-facade.md): no test confirms
+            assertEquals(FirstRunStatus(false, FirstRunChoices(true, true, true)), mobile.firstRun())
         }
 
     @Test

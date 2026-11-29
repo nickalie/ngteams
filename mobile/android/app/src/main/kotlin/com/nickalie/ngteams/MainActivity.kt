@@ -10,13 +10,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.nickalie.ngteams.core.ffi.Config
+import com.nickalie.ngteams.core.ffi.FirstRunChoices
+import com.nickalie.ngteams.core.ffi.FirstRunStatus
 import com.nickalie.ngteams.core.ffi.Mobile
+import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.ThemeRecord
 import com.nickalie.ngteams.ui.start.StartScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import com.nickalie.ngteams.ui.theme.defaultTheme
+import kotlinx.coroutines.launch
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -39,8 +45,48 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(mobile: Mobile) {
     FacadeTheme(mobile::activeTheme) {
-        StartScreen()
+        Start(mobile::firstRun, mobile::confirmFirstRun)
     }
+}
+
+/**
+ * The start screen over the first run of the facade: [firstRun] reads it, [confirm] saves the choices. A confirmation
+ * that [confirm] refuses keeps the screen, with a line that says so.
+ */
+@Composable
+fun Start(
+    firstRun: suspend () -> FirstRunStatus,
+    confirm: suspend (FirstRunChoices) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var status: FirstRunStatus? by remember { mutableStateOf(null) }
+    var unsaved by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(firstRun) {
+        status =
+            try {
+                firstRun()
+            } catch (_: MobileException) {
+                // the facade stopped: the screen asks with the defaults of the desktop
+                FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, true, true))
+            }
+    }
+    StartScreen(
+        status = status,
+        onConfirm = { choices ->
+            scope.launch {
+                try {
+                    confirm(choices)
+                    status = FirstRunStatus(confirmed = true, choices = choices)
+                    unsaved = false
+                } catch (_: MobileException) {
+                    unsaved = true
+                }
+            }
+        },
+        modifier = modifier,
+        unsaved = unsaved,
+    )
 }
 
 /** [content] in the theme that [activeTheme] gives for the system mode, and in the default one until it answers. */

@@ -21,6 +21,7 @@ use teams_theme::SystemMode;
 
 use crate::config::{Config, PlatformSealer};
 use crate::error::MobileError;
+use crate::first_run::{self, FirstRunChoices, FirstRunStatus};
 use crate::own::{NewAdminForm, Own, OwnServerForm, OwnSignInEnd};
 use crate::session::AccountSession;
 use crate::theme::ThemeRecord;
@@ -247,9 +248,28 @@ impl Mobile {
         .await
     }
 
+    /// The first run's screen as the settings file keeps it: confirmed or not, and its switches.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the facade stopped.
+    pub async fn first_run(&self) -> Result<FirstRunStatus, MobileError> {
+        self.blocking(|inner, _| Ok(first_run::status(&inner.settings_file())))
+            .await
+    }
+
+    /// Confirms the first run's screen with `choices`, as "Confirm" on the desktop does: from now on typing, read
+    /// receipts and the account's availability go as their switches say.
+    ///
+    /// # Errors
+    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be read or written; it is not written over.
+    pub async fn confirm_first_run(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
+        self.blocking(move |inner, _| first_run::confirm(&inner.settings_file(), choices))
+            .await
+    }
+
     /// The theme that the saved appearance shows while the system is dark (`system_dark`) or light.
     pub async fn active_theme(&self, system_dark: bool) -> ThemeRecord {
-        let settings = SettingsFile::new(self.inner.files.paths.settings_file());
+        let settings = self.inner.settings_file();
         let system = if system_dark {
             SystemMode::Dark
         } else {
@@ -273,6 +293,10 @@ fn install_log(config: &Config, files: &AccountFiles) {
 }
 
 impl Inner {
+    fn settings_file(&self) -> SettingsFile {
+        SettingsFile::new(self.files.paths.settings_file())
+    }
+
     fn own(&self) -> Own {
         Own {
             files: self.files.clone(),

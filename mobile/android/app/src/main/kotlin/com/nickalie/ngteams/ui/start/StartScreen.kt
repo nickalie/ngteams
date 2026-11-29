@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,26 +16,44 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
+import com.nickalie.ngteams.core.ffi.FirstRunChoices
+import com.nickalie.ngteams.core.ffi.FirstRunStatus
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
-/** The first screen: the name of the app and the first-run text of the desktop. */
+/**
+ * The first screen: the name of the app, then the first-run screen of the desktop (its three switches and "Confirm").
+ * After the confirmation it shows what comes next. While [status] is null (the facade did not answer yet), only the
+ * name shows. [unsaved] shows that the last confirmation was not saved.
+ */
 @Composable
-fun StartScreen(modifier: Modifier = Modifier) {
+fun StartScreen(
+    status: FirstRunStatus?,
+    onConfirm: (FirstRunChoices) -> Unit,
+    modifier: Modifier = Modifier,
+    unsaved: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
     Box(
         modifier =
@@ -53,7 +70,11 @@ fun StartScreen(modifier: Modifier = Modifier) {
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             AppName()
-            FirstRunText()
+            when {
+                status == null -> Unit
+                status.confirmed -> NextStep()
+                else -> FirstRun(status.choices, onConfirm, unsaved = unsaved)
+            }
         }
     }
 }
@@ -80,12 +101,17 @@ private fun AppName(modifier: Modifier = Modifier) {
     }
 }
 
+/** A sheet of the start screen: a shadowed sheet, or flat with a border where the theme has no depth. */
 @Composable
-private fun FirstRunText(modifier: Modifier = Modifier) {
+private fun Sheet(
+    tag: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     val palette = LocalTeamsPalette.current
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier.fillMaxWidth().testTag("first-run"),
+        modifier = modifier.fillMaxWidth().testTag(tag),
         shape = RoundedCornerShape(if (palette.depth) 12.dp else 4.dp),
         color = colors.surface,
         contentColor = colors.onSurface,
@@ -96,48 +122,111 @@ private fun FirstRunText(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = stringResource(R.string.first_run_title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = stringResource(R.string.first_run_intro),
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.mutedForeground,
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Item(stringResource(R.string.first_run_typing))
-                Item(stringResource(R.string.first_run_read_receipts))
-                Item(stringResource(R.string.first_run_presence))
-            }
-            Text(
-                text = stringResource(R.string.first_run_calls),
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.mutedForeground,
-                modifier = Modifier.testTag("first-run-calls"),
-            )
+            content()
         }
     }
 }
 
 @Composable
-private fun Item(
-    text: String,
+private fun FirstRun(
+    saved: FirstRunChoices,
+    onConfirm: (FirstRunChoices) -> Unit,
+    modifier: Modifier = Modifier,
+    unsaved: Boolean = false,
+) {
+    val palette = LocalTeamsPalette.current
+    var choices by remember(saved) { mutableStateOf(saved) }
+    Sheet("first-run", modifier) {
+        Text(
+            text = stringResource(R.string.first_run_title),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = stringResource(R.string.first_run_intro),
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.mutedForeground,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Choice(
+                id = "send-typing",
+                label = stringResource(R.string.first_run_typing),
+                checked = choices.sendTyping,
+                onChange = { choices = choices.copy(sendTyping = it) },
+            )
+            Choice(
+                id = "send-read-receipts",
+                label = stringResource(R.string.first_run_read_receipts),
+                checked = choices.sendReadReceipts,
+                onChange = { choices = choices.copy(sendReadReceipts = it) },
+            )
+            Choice(
+                id = "send-presence",
+                label = stringResource(R.string.first_run_presence),
+                checked = choices.sendPresence,
+                onChange = { choices = choices.copy(sendPresence = it) },
+            )
+        }
+        Text(
+            text = stringResource(R.string.first_run_calls),
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.mutedForeground,
+            modifier = Modifier.testTag("first-run-calls"),
+        )
+        if (unsaved) {
+            Text(
+                text = stringResource(R.string.first_run_unsaved),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("first-run-unsaved"),
+            )
+        }
+        Button(
+            onClick = { onConfirm(choices) },
+            modifier = Modifier.fillMaxWidth().testTag("first-run-confirm"),
+        ) {
+            Text(stringResource(R.string.first_run_confirm))
+        }
+    }
+}
+
+/** A switch and its label: the whole row toggles it, as one control for TalkBack. */
+@Composable
+private fun Choice(
+    id: String,
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+                .padding(vertical = 4.dp)
+                .testTag("first-run-$id"),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Spacer(
-            modifier =
-                Modifier
-                    .padding(top = 7.dp)
-                    .size(6.dp)
-                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+        Switch(checked = checked, onCheckedChange = null)
+        Text(text = label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
+/** What follows the confirmation: the choices are saved, and a later version of the app signs in. */
+@Composable
+private fun NextStep(modifier: Modifier = Modifier) {
+    Sheet("start-next", modifier) {
+        Text(
+            text = stringResource(R.string.start_saved),
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
         )
-        Text(text = text, style = MaterialTheme.typography.bodyLarge)
+        Text(
+            text = stringResource(R.string.start_sign_in_later),
+            style = MaterialTheme.typography.bodyMedium,
+            color = LocalTeamsPalette.current.mutedForeground,
+        )
     }
 }

@@ -281,13 +281,16 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
    (`-Pngteams.hostLibDir`), so the tests and shots use the real theme catalog.
 3. Gradle runs in `mobile/android` with the given tasks and options.
 
-The JVM tests run on Robolectric. `StartScreenShotTest` writes a Roborazzi shot of the start screen for each of the
-seven themes into `app/src/test/screenshots`. A plain test run compares the shots with these goldens. After a
+The JVM tests run on Robolectric. `StartScreenShotTest` writes two Roborazzi shots of the start screen for each of
+the seven themes into `app/src/test/screenshots`: the first run with its switches (`start_<theme>.png`) and the
+screen after "Confirm" (`start-confirmed_<theme>.png`). `test` and `check` run the unit tests of the debug variants
+only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
 
-`scripts/check-android-apk.sh` checks an APK. It runs `zipalign -c -P 16` and `llvm-readelf` on each native library
-for the 16 KB pages, and it compares the sizes with the budget. The budget applies to the release APK, which R8
+`scripts/check-android-apk.sh` checks an APK. It runs `zipalign -c -P 16 4` and `llvm-readelf` on each native library
+for the 16 KB pages, and it compares the sizes with the budget. A zipalign failure names each entry that is not
+aligned. A file that is not a zip stops the script with exit code 2. The budget applies to the release APK, which R8
 shrinks. It is 35 MiB for the APK and 18 MiB for each
 library (`APK_BUDGET_MB`, `LIB_BUDGET_MB`). The `android-app` job of the [Android check](ci.md#android-check) runs
 both scripts.
