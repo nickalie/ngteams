@@ -24,7 +24,8 @@
 //!
 //! - a nameless mention of a team member in a new channel post right after the start, and in a thread reply;
 //! - the refusals in a standard channel: the account itself, the team's bot, and someone outside the team;
-//! - a private channel: it refuses a mention of a team member and takes a plain post;
+//! - a private channel: it offers nobody yet, as the engine stores no channel's members (a known gap, in
+//!   `docs/backlog/channel-composer-what-is-left.md`), and takes a plain post;
 //! - a UPN that the people search finds, of someone outside the chat: it is refused.
 //!
 //! Every text is made up.
@@ -607,18 +608,9 @@ fn markdown_keeps_raw_html_as_text_and_makes_each_heading_level_three_at_most() 
 #[test]
 fn a_send_mentions_two_people_and_an_edit_adds_markdown_and_a_mention() {
     let (runtime, _dir, lab) = started_lab();
-    // each named here: a nameless mention fails while the app does not know the name yet (QA 1042 round 1, Q1)
-    let (b_named, c_named) = (format!("{LAB_B}=Lab B"), format!("{LAB_C}=Lab C"));
     let id = sent(
         &lab,
-        &[
-            ABC_CHAT,
-            "@Lab B, @Lab C: ping",
-            "--mention",
-            &b_named,
-            "--mention",
-            &c_named,
-        ],
+        &[ABC_CHAT, "@Lab B, @Lab C: ping", "--mention", LAB_B, "--mention", LAB_C],
     );
     assert_eq!(
         posts(&runtime, &lab, ABC_CHAT),
@@ -712,6 +704,19 @@ fn a_reply_in_a_channel_thread_mentions_a_member_of_the_channel() {
     );
 }
 
+/// The requests after the first `before` that are not reads: a `POST` of the people search or of the profile
+/// lookups is a read.
+fn writes_after(runtime: &tokio::runtime::Runtime, lab: &Lab, before: usize) -> Vec<String> {
+    runtime
+        .block_on(lab.mock.received_requests())
+        .iter()
+        .skip(before)
+        .filter(|request| request.method.as_str() != "GET")
+        .map(|request| format!("{} {}", request.method, request.url.path()))
+        .filter(|write| write != "POST /searchservice/api/v2/query" && !write.ends_with("/users/fetchShortProfile"))
+        .collect()
+}
+
 #[test]
 fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn_sends_nothing() {
     let (runtime, _dir, lab) = started_lab();
@@ -757,16 +762,11 @@ fn a_mention_of_the_account_itself_of_everyone_in_a_channel_or_of_an_unknown_upn
     ] {
         refused_json(&lab, &args, "bad_request", error);
     }
-    let after: Vec<String> = runtime
-        .block_on(lab.mock.received_requests())
-        .iter()
-        .skip(before)
-        .filter(|request| request.method.as_str() != "GET")
-        .map(|request| format!("{} {}", request.method, request.url.path()))
-        // reads sent as a POST: the people search and the profile lookups of the team's people
-        .filter(|write| write != "POST /searchservice/api/v2/query" && !write.ends_with("/users/fetchShortProfile"))
-        .collect();
-    assert_eq!(after, Vec::<String>::new(), "no write reached the service");
+    assert_eq!(
+        writes_after(&runtime, &lab, before),
+        Vec::<String>::new(),
+        "no write reached the service"
+    );
 }
 
 #[test]
@@ -813,19 +813,6 @@ fn a_mention_by_a_upn_the_people_search_finds_goes_out_by_its_mri() {
 
 /// The bot in the mock's team roster: the box does not offer a bot without its app.
 const ROSTER_BOT: &str = "28:00000000-0000-4000-8000-0000000000ee";
-
-/// The requests after the first `before` that are not reads: a `POST` of the people search or of the profile
-/// lookups is a read.
-fn writes_after(runtime: &tokio::runtime::Runtime, lab: &Lab, before: usize) -> Vec<String> {
-    runtime
-        .block_on(lab.mock.received_requests())
-        .iter()
-        .skip(before)
-        .filter(|request| request.method.as_str() != "GET")
-        .map(|request| format!("{} {}", request.method, request.url.path()))
-        .filter(|write| write != "POST /searchservice/api/v2/query" && !write.ends_with("/users/fetchShortProfile"))
-        .collect()
-}
 
 #[test]
 fn a_channel_post_right_after_the_start_and_a_thread_reply_mention_the_team_s_people() {
@@ -915,7 +902,7 @@ fn teams_with_a_private_channel() -> Vec<u8> {
 }
 
 #[test]
-fn a_private_channel_still_refuses_a_mention_of_a_team_member_and_takes_a_plain_post() {
+fn a_private_channel_offers_nobody_yet_as_no_channel_s_members_are_stored_and_takes_a_plain_post() {
     let runtime = runtime();
     let mock = Arc::new(runtime.block_on(ChatServiceMock::start()).unwrap());
     runtime.block_on(mock.serve_bytes(

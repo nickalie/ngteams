@@ -818,8 +818,8 @@ pub async fn candidates(
 /// As [`candidates`], but a failed person or team read is an error too: a caller with no picker to show the failure.
 ///
 /// # Errors
-/// The engine's, from its members read, the team's read or a person read; [`EngineError::RosterUnread`] for an empty
-/// team.
+/// The engine's, from its members read, the teams read, the team's read or a person read;
+/// [`EngineError::RosterUnread`] for an empty team, or for a channel while the teams list is not read yet.
 pub async fn try_candidates(
     core: &dyn Core,
     conversation: &str,
@@ -852,7 +852,12 @@ async fn people_by_name(
     strict: bool,
     executor: &BackgroundExecutor,
 ) -> Result<Vec<Candidate>, EngineError> {
-    let mut people = match channel_of_team(core, conversation).await {
+    let place = if strict {
+        read_channel_of_team(core, conversation).await?
+    } else {
+        channel_of_team(core, conversation).await
+    };
+    let mut people = match place {
         Some((team, ChannelKind::Standard)) => team_people(core, team, strict).await?,
         _ => chat_people(core, conversation, strict).await?,
     };
@@ -970,6 +975,18 @@ async fn read_bots(core: Arc<dyn Core>, conversation: String, served: Capabiliti
 /// The team whose channel `conversation` is (or a post's thread in), by the team's thread id.
 pub(crate) async fn channel_team(core: &dyn Core, conversation: &str) -> Option<String> {
     channel_of_team(core, conversation).await.map(|(team, _)| team)
+}
+
+/// [`channel_of_team`], but an unread teams list is an error: a team's channel then isn't known as one.
+async fn read_channel_of_team(
+    core: &dyn Core,
+    conversation: &str,
+) -> Result<Option<(String, ChannelKind)>, EngineError> {
+    let channel = conversation.split(';').next().unwrap_or(conversation);
+    if teams_proto::is_team_thread_id(channel) && core.teams().await?.is_none() {
+        return Err(EngineError::RosterUnread);
+    }
+    Ok(channel_of_team(core, conversation).await)
 }
 
 /// [`channel_team`], with the channel's kind.

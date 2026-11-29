@@ -29,8 +29,9 @@ or a read nobody has made yet:
     folder), or the client recycles in the folder the upload answered.
   - `UploadedFile` holds an own-drive file and a channel file, told apart by `channel()`. An enum of the two kinds
     would keep the own-drive accessors (`site`, `item_url`) off a channel file.
-- **Mentions in a channel.** The box's picker offers a chat's stored members; a channel stores none, so it offers
-  nobody. Teams offers the team's people and the channel and the team themselves (`@channel`, `@team`).
+- **Mentions in a channel.** A standard channel and its threads offer the team's people. A private or shared channel
+  still offers nobody: the picker reads its stored members, and the engine stores no channel's members. Teams offers
+  the channel's people there, and in every channel also the channel and the team themselves (`@channel`, `@team`).
 - **"Send to: thread and channel".** Teams' thread box can also post the reply to the channel; the app says "Send to:
   thread only" and sends only to the thread until that write is captured.
 - **Typing and the read horizon.** A channel's box sends no typing and its view no read receipt (no capture showed a

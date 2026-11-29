@@ -924,6 +924,14 @@ fn a_standard_channel_offers_its_team_s_people_and_a_private_one_its_stored_memb
         matches!(strict, Err(teams_core::EngineError::RosterUnread)),
         "{strict:?}"
     );
+    *core.teams.lock().unwrap() = None;
+    let offered = candidates(&core, &thread, &executor).now_or_never().unwrap().unwrap();
+    assert!(offered.is_empty());
+    let strict = try_candidates(&core, &thread, &executor).now_or_never().unwrap();
+    assert!(
+        matches!(strict, Err(teams_core::EngineError::RosterUnread)),
+        "an unread teams list: {strict:?}"
+    );
 }
 
 #[test]
@@ -1184,7 +1192,8 @@ fn the_picker_opens_at_once_while_a_name_is_looked_up_and_offers_the_name_when_i
         .lock()
         .unwrap()
         .insert(LAB_B.to_owned(), named_person(LAB_B, Some("Lab Bee"), false));
-    cx.executor().advance_clock(teams_ui::compose::NAME_WAIT);
+    // a little over one poll: the name shows when it comes, not at the end of the wait
+    cx.executor().advance_clock(Duration::from_millis(250));
     draw(cx);
     let open = picker(cx).expect("the picker stays open");
     assert!(!open.loading, "{open:?}");
