@@ -172,23 +172,21 @@ fn fitted(parts: Vec<TranscriptPartRow>, mut room: usize) -> (Vec<TranscriptPart
         if taken > room {
             return (kept, true);
         }
-        let had_lines = !lines.is_empty();
-        let mut room_left = room - taken;
+        room -= taken;
         let mut cut = false;
         for line in lines {
             let taken = row_size(&line);
-            if taken > room_left {
+            if taken > room {
                 cut = true;
                 break;
             }
-            room_left -= taken;
+            room -= taken;
             part.lines.push(line);
         }
-        if cut && had_lines && part.lines.is_empty() {
+        if cut && part.lines.is_empty() {
             // A part kept with no lines would read as an empty transcript.
             return (kept, true);
         }
-        room = room_left;
         kept.push(part);
         if cut {
             return (kept, true);
