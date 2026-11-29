@@ -758,6 +758,10 @@ context = { "crates/teams-ui/src/stickers/video.rs" = "2406691ca7c649fe33866175a
 sha256 = "452a3d46fba292a881121a707495748825d6575843b73da0cec88c8c6dc30685"
 reason = "re-export of teams-app::own_admin and documentation only; no executable items"
 
+[unmapped_sources."crates/ngteams/src/forget.rs"]
+sha256 = "c1f24b5fb4ec61057fdc16893cbf0c3193611c0d44cff94d4fe4d4dfcb12cad6"
+reason = "re-export of teams-app::forget and documentation only; no executable items"
+
 [unmapped_sources."crates/teams-ctl/src/protocol/people.rs"]
 sha256 = "74b42607dc3b375a0b2a0f323d198f4a236e3b08c3954bedd341963113275eb3"
 reason = "wire types with derived serde, Clone, Debug, PartialEq and Default impls, and three constants only; no authored executable bodies"
