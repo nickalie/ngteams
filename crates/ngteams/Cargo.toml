@@ -101,7 +101,7 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time
 wiremock.workspace = true
 # an own server's certificate authority, for its `ca_file` (`tests/accounts_window.rs`)
 rcgen = { workspace = true, features = ["pem"] }
-# a token request's own error, for what the Manage users page says of it (`tests/support/own_admin_tokens.rs`)
+# an own server's URLs and its HTTP client in the tests (`tests/support/own_server_nodes.rs`)
 reqwest.workspace = true
 # a synthetic Teams app package uploaded through Manage apps (`tests/support/own_admin_apps.rs`)
 zip.workspace = true

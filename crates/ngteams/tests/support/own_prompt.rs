@@ -66,7 +66,7 @@ fn dana_must_change(dir: &tempfile::TempDir) -> TestResult<(OwnServer, Setup)> {
         admin: false,
         must_change_password: true,
     };
-    service.add(&dana).map_err(|problem| problem.words().to_string())?;
+    service.add(&dana).map_err(|problem| problem.words())?;
     drop(service);
     sessions.shutdown_background();
     PersonalAccount::pending_on(DANA, &entry)?.save(&setup.paths)?;

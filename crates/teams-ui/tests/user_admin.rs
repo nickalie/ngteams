@@ -655,7 +655,7 @@ fn a_display_name_too_long_is_said_before_it_is_sent(cx: &mut TestAppContext) {
     assert_eq!(server.asked().len(), 1, "nothing was asked of the server");
     // the server's own refusal says the same
     assert_eq!(
-        AdminProblem::InvalidName.words().as_ref(),
+        AdminProblem::InvalidName.words().as_str(),
         "Enter a display name of at most 256 characters."
     );
     opened.fill("frank@example.test", &long_name(256), "a made-up password");

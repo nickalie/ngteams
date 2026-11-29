@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use teams_auth::token::{EntraError, TokenError};
-use teams_ui::user_admin::AdminProblem;
 
 use super::token_problem;
+use crate::admin::AdminProblem;
 
 fn grant_refused() -> EntraError {
     EntraError {
