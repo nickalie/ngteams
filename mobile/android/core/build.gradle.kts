@@ -1,13 +1,14 @@
 // The binding of the Rust facade: the Kotlin that UniFFI generates for crates/teams-mobile and its
-// libteams_mobile.so for each ABI. scripts/build-android.sh writes both under build/generated (never committed).
+// libteams_mobile.so for each ABI. scripts/build-android.sh writes both under generated/ (never committed),
+// outside build/ so that a Gradle clean keeps them.
 // The bindings load the library through JNA.
 plugins {
     alias(libs.plugins.android.library)
 }
 
 // relative to the module, as the variant API takes them
-val uniffiBindings = "build/generated/uniffi/kotlin"
-val nativeLibs = "build/generated/jniLibs"
+val uniffiBindings = "generated/uniffi/kotlin"
+val nativeLibs = "generated/jniLibs"
 
 android {
     namespace = "com.nickalie.ngteams.core"

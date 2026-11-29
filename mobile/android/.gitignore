@@ -2,6 +2,7 @@
 .gradle/
 .kotlin/
 build/
+core/generated/
 local.properties
 .idea/
 *.iml

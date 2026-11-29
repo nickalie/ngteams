@@ -430,7 +430,7 @@ On a host, install the two Rust targets and `cargo-ndk`, set `ANDROID_NDK_HOME`,
 The `android-app` job builds the Android app with `scripts/build-android.sh`. It runs Gradle's `check` in
 `mobile/android`: ktlint (Spotless), detekt, Android Lint with warnings as errors, and the Robolectric tests. The
 Roborazzi shots of these tests must equal the committed goldens. The job also builds the GitHub debug APK, the GitHub
-release APK (shrunk by R8, unsigned) and the Play bundle. The `check` proves that the Play build holds no self-update.
+release APK (shrunk by R8, unsigned) and the Play bundle. The `check` fails if the manifest of the Play build asks for `REQUEST_INSTALL_PACKAGES`.
 Then `scripts/check-android-apk.sh` checks the release APK. Each native library must have 16 KB pages, the APK must be
 35 MiB or less, and each library 18 MiB or less. The job keeps the debug APK as the `ngteams-android-debug` artifact. If a
 step fails, it keeps the Gradle reports and the shot comparisons as `android-reports`. The job uses JDK 21 and

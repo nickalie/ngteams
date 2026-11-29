@@ -9,22 +9,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
 import com.nickalie.ngteams.core.ffi.ThemeRecord
 
 val LocalTeamsPalette = staticCompositionLocalOf<TeamsPalette> { error("no NgTeamsTheme around this composable") }
 
-/** The theme of the desktop with the key [ThemeRecord.key], over Material 3. [fontScale] scales each text style. */
+/** The theme of the desktop with the key [ThemeRecord.key], over Material 3. */
 @Composable
 fun NgTeamsTheme(
     theme: ThemeRecord,
-    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(LocalTeamsPalette provides theme.teamsPalette()) {
         MaterialTheme(
             colorScheme = theme.colorScheme(),
-            typography = Typography().scaled(fontScale),
+            typography = Typography(),
             content = content,
         )
     }
@@ -77,26 +75,4 @@ fun ThemeRecord.teamsPalette(): TeamsPalette =
         frameEnd = argb(frameEnd),
         onFrame = argb(onFrame),
         accent = argb(accent),
-    )
-
-private fun TextStyle.scaled(factor: Float): TextStyle =
-    if (factor == 1f) this else copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
-
-private fun Typography.scaled(factor: Float): Typography =
-    Typography(
-        displayLarge = displayLarge.scaled(factor),
-        displayMedium = displayMedium.scaled(factor),
-        displaySmall = displaySmall.scaled(factor),
-        headlineLarge = headlineLarge.scaled(factor),
-        headlineMedium = headlineMedium.scaled(factor),
-        headlineSmall = headlineSmall.scaled(factor),
-        titleLarge = titleLarge.scaled(factor),
-        titleMedium = titleMedium.scaled(factor),
-        titleSmall = titleSmall.scaled(factor),
-        bodyLarge = bodyLarge.scaled(factor),
-        bodyMedium = bodyMedium.scaled(factor),
-        bodySmall = bodySmall.scaled(factor),
-        labelLarge = labelLarge.scaled(factor),
-        labelMedium = labelMedium.scaled(factor),
-        labelSmall = labelSmall.scaled(factor),
     )

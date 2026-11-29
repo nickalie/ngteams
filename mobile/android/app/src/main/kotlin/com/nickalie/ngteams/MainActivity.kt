@@ -38,10 +38,19 @@ class MainActivity : ComponentActivity() {
 /** The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. */
 @Composable
 fun App(mobile: Mobile) {
-    val systemDark = isSystemInDarkTheme()
-    var theme: ThemeRecord by remember(systemDark) { mutableStateOf(defaultTheme(systemDark)) }
-    LaunchedEffect(mobile, systemDark) { theme = mobile.activeTheme(systemDark) }
-    NgTeamsTheme(theme) {
+    FacadeTheme(mobile::activeTheme) {
         StartScreen()
     }
+}
+
+/** [content] in the theme that [activeTheme] gives for the system mode, and in the default one until it answers. */
+@Composable
+fun FacadeTheme(
+    activeTheme: suspend (systemDark: Boolean) -> ThemeRecord,
+    content: @Composable () -> Unit,
+) {
+    val systemDark = isSystemInDarkTheme()
+    var theme: ThemeRecord by remember(systemDark) { mutableStateOf(defaultTheme(systemDark)) }
+    LaunchedEffect(activeTheme, systemDark) { theme = activeTheme(systemDark) }
+    NgTeamsTheme(theme, content)
 }

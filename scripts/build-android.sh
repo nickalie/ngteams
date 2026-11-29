@@ -2,9 +2,9 @@
 # Build the Android app (mobile/android) over the Rust facade (crates/teams-mobile):
 #
 # 1. cargo-ndk builds libteams_mobile.so for arm64-v8a and x86_64 at API 29 (the app's minSdk) into
-#    mobile/android/core/build/generated/jniLibs/<abi>/. The libraries link with 16 KB pages.
+#    mobile/android/core/generated/jniLibs/<abi>/. The libraries link with 16 KB pages.
 # 2. The crate's own `uniffi-bindgen` (feature `bindgen`, a host build) reads the host build of the library and
-#    writes the Kotlin bindings in library mode into mobile/android/core/build/generated/uniffi/kotlin/. The JVM tests
+#    writes the Kotlin bindings in library mode into mobile/android/core/generated/uniffi/kotlin/. The JVM tests
 #    load the same host library through JNA.
 # 3. Gradle runs in mobile/android with the given tasks (default: :app:assembleGithubDebug).
 #
@@ -63,7 +63,7 @@ fi
 export ANDROID_NDK_HOME
 
 ANDROID_DIR="$ROOT/mobile/android"
-GENERATED="$ANDROID_DIR/core/build/generated"
+GENERATED="$ANDROID_DIR/core/generated"
 JNI_LIBS="$GENERATED/jniLibs"
 BINDINGS="$GENERATED/uniffi/kotlin"
 TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"

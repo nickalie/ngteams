@@ -11,7 +11,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The activity starts the facade and shows the start screen in the theme that the facade gives. */
+/** The activity starts the facade and shows the start screen. FacadeThemeTest checks the theme of the facade. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36])

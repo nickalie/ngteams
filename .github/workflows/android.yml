@@ -108,12 +108,12 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
       # check: Spotless (ktlint), detekt, Android Lint, the Robolectric tests with the Roborazzi shots against the
-      # committed goldens, and the Play build without self-update
+      # committed goldens, and the Play build without REQUEST_INSTALL_PACKAGES
       - name: Build and check the app
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh --stacktrace check \
             :app:assembleGithubDebug :app:assembleGithubRelease :app:bundlePlayRelease
-      # the budget holds for the shrunk release APK (unsigned here: the signing job of the release signs it)
+      # the budget holds for the shrunk release APK (unsigned: release signing comes in a later part)
       - name: The 16 KB page check and the size check of the release APK
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh \

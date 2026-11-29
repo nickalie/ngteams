@@ -250,12 +250,12 @@ The Android app in `mobile/android` is a Gradle Kotlin DSL project with a versio
 (`gradle/libs.versions.toml`) and two modules:
 
 - `:core` holds the Kotlin bindings of `teams-mobile` and `libteams_mobile.so` for `arm64-v8a` and `x86_64`. The
-  bindings load the library through JNA. Both are generated under `core/build/generated`, and nothing generated is
-  committed.
+  bindings load the library through JNA. Both are generated under `core/generated` (outside `build/`, so a Gradle `clean`
+  keeps them), and nothing generated is committed.
 - `:app` is the Compose app. `NgTeamsTheme` takes a theme of the facade (`themes()`, `Mobile.activeTheme`) and maps
   its palette onto Material 3. The tokens that Material 3 has no slot for go into `LocalTeamsPalette`. The keys are
   the keys of the desktop. The flavor `github` gives the APK of the GitHub release. The flavor `play` gives the
-  bundle of Google Play. Its `check` fails if its manifest holds a self-update part. The Play build has no debug
+  bundle of Google Play. Its `check` fails if its manifest asks for `REQUEST_INSTALL_PACKAGES`. The Play build has no debug
   variant.
 
 The minimum is Android 10 (API 29), the target SDK is 36 and the compile SDK is 37. Build it with JDK 21, the
@@ -265,7 +265,7 @@ wrapper. Do not use a global Gradle.
 
 ```sh
 scripts/build-android.sh                       # the Rust facade, its bindings, then :app:assembleGithubDebug
-scripts/build-android.sh check                 # the same, then ktlint, detekt, Android Lint and the JVM tests
+scripts/build-android.sh check                 # the facade and bindings, then ktlint, detekt, Android Lint and the JVM tests (no APK)
 scripts/build-android.sh --profile dev check   # a fast debug build of the library
 scripts/build-android.sh --no-gradle           # only the library and the bindings
 scripts/build-android.sh :app:assembleGithubRelease  # the shrunk release APK (unsigned)

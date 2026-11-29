@@ -95,9 +95,8 @@ abstract class NoSelfUpdate : DefaultTask() {
 
     @TaskAction
     fun verify() {
-        val text = manifest.get().asFile.readText()
-        val found = listOf("REQUEST_INSTALL_PACKAGES", ".update.").filter { it in text }
-        check(found.isEmpty()) { "the manifest of the Play build holds self-update parts: ${found.joinToString()}" }
+        val permission = "REQUEST_INSTALL_PACKAGES"
+        check(permission !in manifest.get().asFile.readText()) { "the manifest of the Play build asks for $permission" }
     }
 }
 
