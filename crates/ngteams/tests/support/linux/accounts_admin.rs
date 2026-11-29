@@ -653,14 +653,16 @@ pub fn first_admin_at_480(dark: bool) -> SandboxResult {
     ensure(status.success(), || format!("the app exited {status}: {stderr}"))
 }
 
-/// An account written by hand whose password must change: its screen asks the password, then a new one twice.
-pub fn password_change_at_480(dark: bool) -> SandboxResult {
-    let Some(sandbox) = narrow()? else {
-        return Ok(());
-    };
-    let (mode, suffix) = if dark { ("change-dark", "-dark") } else { ("change", "") };
-    let (running, _trace, _) = start_with(&sandbox, mode, &[])?;
-    let asked = prompt_active(&sandbox, &running)?;
+/// Starts the account written by hand whose password must change, signs Dana in with her given password and waits
+/// for the form of the new password. Keeps a shot named `shot_name` of that form.
+pub(super) fn at_new_password(
+    sandbox: &Sandbox,
+    dark: bool,
+    shot_name: &str,
+) -> SandboxResult<(Running, TraceReader, VirtualInput)> {
+    let mode = if dark { "change-dark" } else { "change" };
+    let (running, trace, _) = start_with(sandbox, mode, &[])?;
+    let asked = prompt_active(sandbox, &running)?;
     ensure(
         asked.contains(" stage=sign-in ") && asked.contains(&format!(" user={DANA} ")),
         || format!("the screen doesn't ask Dana's password: {asked}"),
@@ -674,7 +676,18 @@ pub fn password_change_at_480(dark: bool) -> SandboxResult {
     ensure(must.contains(MUST_CHANGE), || {
         format!("the new password's form: {must}")
     })?;
-    shot(&sandbox, &format!("ngteams-admin-must-change-480{suffix}.png"))?;
+    shot(sandbox, shot_name)?;
+    Ok((running, trace, input))
+}
+
+/// An account written by hand whose password must change: its screen asks the password, then a new one twice.
+pub fn password_change_at_480(dark: bool) -> SandboxResult {
+    let Some(sandbox) = narrow()? else {
+        return Ok(());
+    };
+    let suffix = if dark { "-dark" } else { "" };
+    let (running, _trace, mut input) =
+        at_new_password(&sandbox, dark, &format!("ngteams-admin-must-change-480{suffix}.png"))?;
     input.type_text(CHOSEN)?;
     input.key(keys::TAB)?;
     input.type_text(CHOSEN)?;

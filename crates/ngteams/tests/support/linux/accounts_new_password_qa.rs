@@ -1,13 +1,14 @@
 //! QA of task 1025: the step that asks for a new password, after the move of the own-server sign-in steps into
 //! `teams-app`. Dana's password must change at her first sign-in. The window refuses a too short password and her
-//! current password with the same words as before, then signs her in with a good one.
+//! current password with the same words as before, from its own check and not the server's, then signs her in
+//! with a good one.
 
-use teams_ui::account_prompt::{MUST_CHANGE, SAME_PASSWORD, SHORT_PASSWORD};
+use teams_ui::account_prompt::{SAME_PASSWORD, SHORT_PASSWORD};
 use ui_sandbox::input::{Modifier, VirtualInput, keys};
 use ui_sandbox::{Running, Sandbox, SandboxResult};
 
-use super::admin::{CHOSEN, DANA, GIVEN, narrow};
-use super::{SIGN_IN, WAIT, ensure, prompt_active, prompt_line, prompt_now, shot, start_with};
+use super::admin::{CHOSEN, GIVEN, at_new_password, narrow};
+use super::{SIGN_IN, WAIT, ensure, prompt_line, prompt_now, shot};
 
 /// A password one character shorter than the minimum.
 const SHORT: &str = "seven 7";
@@ -54,22 +55,9 @@ pub fn refusals_at_480(dark: bool) -> SandboxResult {
     let Some(sandbox) = narrow()? else {
         return Ok(());
     };
-    let (mode, suffix) = if dark { ("change-dark", "-dark") } else { ("change", "") };
-    let (running, _trace, _) = start_with(&sandbox, mode, &[])?;
-    let asked = prompt_active(&sandbox, &running)?;
-    ensure(asked.contains(&format!(" user={DANA} ")), || {
-        format!("the screen does not ask Dana's password: {asked}")
-    })?;
-    let mut input = sandbox.input()?;
-    input.type_text(GIVEN)?;
-    input.key(keys::ENTER)?;
-    let must = prompt_line(&running, SIGN_IN, "the password that must change", |line| {
-        line.contains(" stage=new-password ")
-    })?;
-    ensure(must.contains(MUST_CHANGE), || {
-        format!("the new password's form: {must}")
-    })?;
-    shot(&sandbox, &format!("ngteams-qa1025-new-password-480{suffix}.png"))?;
+    let suffix = if dark { "-dark" } else { "" };
+    let (running, _trace, mut input) =
+        at_new_password(&sandbox, dark, &format!("ngteams-qa1025-new-password-480{suffix}.png"))?;
 
     new_password_typed(&mut input, 0, SHORT, SHORT)?;
     refused(&sandbox, &running, "a too short password", SHORT_PASSWORD)?;
@@ -87,5 +75,16 @@ pub fn refusals_at_480(dark: bool) -> SandboxResult {
         format!("signed in with the new password: {signed}")
     })?;
     let (status, stderr) = running.finish(WAIT)?;
-    ensure(status.success(), || format!("the app exited {status}: {stderr}"))
+    ensure(status.success(), || format!("the app exited {status}: {stderr}"))?;
+    // the server's refusal also prints its words, the window's own check does not
+    ensure(!server_refused(&stderr), || {
+        format!("the server, not the window, refused a password: {stderr}")
+    })
+}
+
+/// Whether `stderr` holds a refusal of a short or the current password that came back from the server.
+fn server_refused(stderr: &str) -> bool {
+    stderr
+        .lines()
+        .any(|line| line.starts_with("teams: ") && (line.contains(SHORT_PASSWORD) || line.contains(SAME_PASSWORD)))
 }
