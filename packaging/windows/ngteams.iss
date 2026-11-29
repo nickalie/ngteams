@@ -429,9 +429,13 @@ begin
     if not RenameFile(AddBackslash(PreviousItem(Item)) + Names[I], Installed) then
       Result := False;
   end;
-  Result := Result and RemoveDir(PreviousItem(Item));
+  if not Result then
+    Exit;
+  Result := RemoveDir(PreviousItem(Item));
   if Result then
-    DeleteFile(ContentsMark(Item));
+    DeleteFile(ContentsMark(Item))
+  else
+    Log('The previous version''s ' + Item + ' is back, but its empty folder ' + PreviousItem(Item) + ' could not be removed yet.');
 end;
 
 { Puts the kept bin back by its contents when its rename failed: a folder with an open file in it cannot be renamed,
@@ -464,7 +468,7 @@ begin
         Log('Put the previous version''s ' + Items[I] + ' back.');
       end
       else
-        Log('The previous version''s ' + Items[I] + ' could not be put back; it is in ' + PreviousItem(Items[I]) + '.');
+        Log('The previous version''s ' + Items[I] + ' is not fully back; what is left of it is in ' + PreviousItem(Items[I]) + '.');
     end
     else if ItemExists(PreviousItem(Items[I])) then
     begin
@@ -475,7 +479,7 @@ begin
       if RenameFile(PreviousItem(Items[I]), InstalledItem(Items[I])) or PutItemBackByContents(Items[I]) then
         Log('Put the previous version''s ' + Items[I] + ' back.')
       else
-        Log('The previous version''s ' + Items[I] + ' could not be put back; it is in ' + PreviousItem(Items[I]) + '.');
+        Log('The previous version''s ' + Items[I] + ' is not fully back; what is left of it is in ' + PreviousItem(Items[I]) + '.');
     end;
   RemoveDir(ExpandConstant('{app}\{#PreviousFolder}'));
 end;
