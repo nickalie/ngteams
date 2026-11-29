@@ -157,7 +157,7 @@ impl SignInClients {
 }
 
 /// Whether `account` can start without a sign-in: a sign-in named its object id, its region is saved, and a refresh
-/// token is stored for it.
+/// token that is not blank is stored for it.
 ///
 /// # Errors
 /// When the store can't be read.
@@ -169,7 +169,11 @@ pub async fn ready<S: SecretStore>(
     if !account.is_signed_in() || !files.paths.region_file(account).is_some_and(|region| region.is_file()) {
         return Ok(false);
     }
-    Ok(store.get(&refresh_token_key(&account.id())).await?.is_some())
+    // a blank token (a damaged file) only gets `invalid_request`, never a sign-out: it counts as none
+    Ok(store
+        .get(&refresh_token_key(&account.id()))
+        .await?
+        .is_some_and(|token| !token.expose().trim().is_empty()))
 }
 
 /// Signs `account` in through the window `window` starts (see the module docs) and gives the account as the sign-in

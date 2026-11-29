@@ -456,7 +456,6 @@ fn a_sealed_token_file_that_opens_to_no_text_signs_the_account_out() -> TestResu
 }
 
 #[test]
-#[ignore = "QA 931 Q1: an empty refresh token starts the engine, which stays disconnected and never signs out"]
 fn an_empty_sealed_token_file_signs_the_account_out() -> TestResult {
     a_damaged_sealed_token_file(b"")
 }

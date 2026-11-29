@@ -132,6 +132,11 @@ async fn a_first_sign_in_stores_the_token_names_the_account_and_saves_its_region
     assert!(store.get(&refresh_token_key(UPN)).await.unwrap().is_some());
     assert!(store.get(&skypetoken_key(UPN)).await.unwrap().is_some());
     assert!(signin::ready(&files, &signed, &store).await.unwrap());
+    for blank in ["", " \n"] {
+        let damaged = MemorySecretStore::new();
+        damaged.put(&refresh_token_key(UPN), &Secret::new(blank)).await.unwrap();
+        assert!(!signin::ready(&files, &signed, &damaged).await.unwrap());
+    }
 
     // a later sign-in that lands in another account stores nothing
     let other = MockServer::start().await;
