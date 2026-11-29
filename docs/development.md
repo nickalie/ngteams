@@ -62,6 +62,7 @@ store keeps which messages show translated, so they stay so in a later run. See 
 | `crates/teams-app` | the app shell without GPUI, for the desktop and the phone app: the accounts file (its paths given by the host), the forget of an account, the sign-in steps over the host's window, the sign-in bound (hosts, request rules, host gate), an own server's admin calls (Manage users, Manage apps, its first administrator, a password that must change) and the steps of its sign-in screen, the settings file's data and private I/O, AI choices, languages and reaction keys |
 | `crates/teams-theme` | the theme catalog without GPUI: the palettes, the seven built-in themes and the appearance choice |
 | `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings |
+| `mobile/android`, `scripts/build-android.sh`, `scripts/check-android-apk.sh` | the Android app (Gradle, modules `:app` and `:core`, flavors `github` and `play`) over `teams-mobile`, its build and its APK check ([Android app](#android-app)) |
 | `crates/teams-ctl` | `ngteamsctl` and the control socket's protocol, socket paths, line codec and client (no GPUI); the app's server is `crates/ngteams/src/ctl/` |
 | `crates/teams-log` | private rotated diagnostic files, full debug HTTP/frame records and logger-owned credential redaction |
 | `crates/teams-platform` | native private-file creation/permissions, Windows identity, selective process-handle transfer and VM-console guard |
@@ -242,6 +243,63 @@ the video's format at run time: `gst-plugins-base` and `gst-plugins-good` (MP4, 
 `gst-libav` (H.264, AAC and most other codecs). Only software video decoders are used (making a hardware one probes
 the GPU's drivers, which can take seconds). A video whose picture no installed plugin decodes says so in its card and
 offers the browser; one whose sound none decodes plays silently.
+
+## Android app
+
+The Android app in `mobile/android` is a Gradle Kotlin DSL project with a version catalog
+(`gradle/libs.versions.toml`) and two modules:
+
+- `:core` holds the Kotlin bindings of `teams-mobile` and `libteams_mobile.so` for `arm64-v8a` and `x86_64`. The
+  bindings load the library through JNA. Both are generated under `core/build/generated`, and nothing generated is
+  committed.
+- `:app` is the Compose app. `NgTeamsTheme` takes a theme of the facade (`themes()`, `Mobile.activeTheme`) and maps
+  its palette onto Material 3. The tokens that Material 3 has no slot for go into `LocalTeamsPalette`. The keys are
+  the keys of the desktop. The flavor `github` gives the APK of the GitHub release. The flavor `play` gives the
+  bundle of Google Play. Its `check` fails if its manifest holds a self-update part. The Play build has no debug
+  variant.
+
+The minimum is Android 10 (API 29), the target SDK is 36 and the compile SDK is 37. Build it with JDK 21, the
+Android SDK (default `~/Android/Sdk`, or `ANDROID_HOME`), its NDK (`ANDROID_NDK_HOME`, default the newest one under
+the SDK), the two Rust targets (`aarch64-linux-android`, `x86_64-linux-android`) and `cargo-ndk`. Use the Gradle
+wrapper. Do not use a global Gradle.
+
+```sh
+scripts/build-android.sh                       # the Rust facade, its bindings, then :app:assembleGithubDebug
+scripts/build-android.sh check                 # the same, then ktlint, detekt, Android Lint and the JVM tests
+scripts/build-android.sh --profile dev check   # a fast debug build of the library
+scripts/build-android.sh --no-gradle           # only the library and the bindings
+scripts/build-android.sh :app:assembleGithubRelease  # the shrunk release APK (unsigned)
+scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk
+```
+
+`scripts/build-android.sh` runs these steps:
+
+1. cargo-ndk builds `libteams_mobile.so` for both ABIs at API 29 with the `android` profile (`opt-level = "s"`, LTO,
+   stripped). The libraries link with 16 KB pages (`-z max-page-size=16384`), as Google Play wants for Android 15.
+2. The host build of the crate's `uniffi-bindgen` (feature `bindgen`) writes the Kotlin in library mode. This build
+   also gives the host `libteams_mobile.so` in `target/debug`. The JVM tests load it through JNA
+   (`-Pngteams.hostLibDir`), so the tests and shots use the real theme catalog.
+3. Gradle runs in `mobile/android` with the given tasks and options.
+
+The JVM tests run on Robolectric. `StartScreenShotTest` writes a Roborazzi shot of the start screen for each of the
+seven themes into `app/src/test/screenshots`. A plain test run compares the shots with these goldens. After a
+change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
+look at each shot, and commit them.
+
+`scripts/check-android-apk.sh` checks an APK. It runs `zipalign -c -P 16` and `llvm-readelf` on each native library
+for the 16 KB pages, and it compares the sizes with the budget. The budget applies to the release APK, which R8
+shrinks. It is 35 MiB for the APK and 18 MiB for each
+library (`APK_BUDGET_MB`, `LIB_BUDGET_MB`). The `android-app` job of the [Android check](ci.md#android-check) runs
+both scripts.
+
+On a host with little free RAM, keep Gradle small and limit cargo:
+
+```sh
+CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 nice scripts/build-android.sh --no-daemon --max-workers=2 check
+```
+
+`gradle.properties` gives the Gradle JVM 2 GiB (`-Xmx2g`). If a daemon runs, stop it with `./gradlew --stop` in
+`mobile/android`.
 
 ## `proto-lab`
 

@@ -416,7 +416,7 @@ window itself and the app's windows run on the Mac console through `scripts/run-
 
 ## Android check
 
-The [Android check workflow](../.github/workflows/android.yml) has one job, `android-check`. It runs on the same pushes
+The [Android check workflow](../.github/workflows/android.yml) has two jobs, `android-check` and `android-app`. It runs on the same pushes
 to `main` as the portability workflows, on pull requests, on merge groups, and on each push to a `team/android-*`
 branch. It runs `cargo ndk -t arm64-v8a -t x86_64 -P 29 check` over the Android library (`teams-mobile`) and the
 crates that it links: `teams-sdp`, `teams-platform`, `teams-log`, `teams-store`, `teams-auth`, `teams-proto`,
@@ -426,6 +426,16 @@ workspace takes `teams-core` without default features too, and each desktop crat
 Warnings fail the job. The NDK is the runner's newest one.
 
 On a host, install the two Rust targets and `cargo-ndk`, set `ANDROID_NDK_HOME`, and run the same command.
+
+The `android-app` job builds the Android app with `scripts/build-android.sh`. It runs Gradle's `check` in
+`mobile/android`: ktlint (Spotless), detekt, Android Lint with warnings as errors, and the Robolectric tests. The
+Roborazzi shots of these tests must equal the committed goldens. The job also builds the GitHub debug APK, the GitHub
+release APK (shrunk by R8, unsigned) and the Play bundle. The `check` proves that the Play build holds no self-update.
+Then `scripts/check-android-apk.sh` checks the release APK. Each native library must have 16 KB pages, the APK must be
+35 MiB or less, and each library 18 MiB or less. The job keeps the debug APK as the `ngteams-android-debug` artifact. If a
+step fails, it keeps the Gradle reports and the shot comparisons as `android-reports`. The job uses JDK 21 and
+installs the SDK platform 37.0 and build tools 36.0.0. The [development guide](development.md#android-app) shows the
+same build on a host.
 
 ## Releases
 

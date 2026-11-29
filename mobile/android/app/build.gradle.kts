@@ -1,0 +1,163 @@
+// The ngteams Android app: Compose over the binding of the Rust facade (:core), in two distributions. `github` is
+// the APK on the GitHub release. `play` is the bundle of Google Play, which must hold no self-update (a Play rule).
+import com.android.build.api.artifact.SingleArtifact
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.roborazzi)
+}
+
+android {
+    namespace = "com.nickalie.ngteams"
+    compileSdk =
+        libs.versions.compileSdk
+            .get()
+            .toInt()
+
+    defaultConfig {
+        applicationId = "com.nickalie.ngteams"
+        minSdk =
+            libs.versions.minSdk
+                .get()
+                .toInt()
+        targetSdk =
+            libs.versions.targetSdk
+                .get()
+                .toInt()
+        // a release build sets both from the release run; local builds keep these
+        versionCode = providers.gradleProperty("ngteams.versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("ngteams.versionName").orNull ?: "0.1.0"
+        ndk {
+            // the ABIs that scripts/build-android.sh builds the Rust facade for
+            abiFilters += setOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    buildTypes {
+        release {
+            // the size budget of the APK (scripts/check-android-apk.sh) holds for the shrunk release build
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+            isDefault = true
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric (the Roborazzi shots) draws with the resources of the app
+            isIncludeAndroidResources = true
+        }
+    }
+
+    lint {
+        warningsAsErrors = true
+        abortOnError = true
+        checkDependencies = true
+        // These checks change with the calendar, not with the code. An upgrade is an edit of libs.versions.toml.
+        disable += setOf("OldTargetApi", "NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
+    }
+}
+
+androidComponents {
+    // the Play build is only for release: a debug build of it doubles each test run
+    beforeVariants(selector().withFlavor("distribution" to "play").withBuildType("debug")) { it.enable = false }
+    onVariants(selector().withFlavor("distribution" to "play")) { variant ->
+        val name = variant.name.replaceFirstChar(Char::uppercase)
+        val check =
+            tasks.register<NoSelfUpdate>("check${name}NoSelfUpdate") {
+                manifest.set(variant.artifacts.get(SingleArtifact.MERGED_MANIFEST))
+            }
+        tasks.named("check") { dependsOn(check) }
+    }
+}
+
+/** Fails when the merged manifest of a Play build can install packages: Play forbids an app that updates itself. */
+abstract class NoSelfUpdate : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val manifest: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val text = manifest.get().asFile.readText()
+        val found = listOf("REQUEST_INSTALL_PACKAGES", ".update.").filter { it in text }
+        check(found.isEmpty()) { "the manifest of the Play build holds self-update parts: ${found.joinToString()}" }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors.set(true)
+        progressiveMode.set(true)
+    }
+}
+
+// The host build of libteams_mobile.so that scripts/build-android.sh makes with the bindings. The JVM tests load it
+// through JNA, so the shots use the theme catalog of the desktop.
+val hostLibDir =
+    providers
+        .gradleProperty("ngteams.hostLibDir")
+        .orElse(
+            rootProject.layout.projectDirectory
+                .dir("../../target/debug")
+                .asFile.absolutePath,
+        )
+
+tasks.withType<Test>().configureEach {
+    // The SDK 36 sandbox of Robolectric reaches into java.base: the FileDescriptor internals, and the cleaner that
+    // its SystemCleaner gives to the UniFFI bindings.
+    jvmArgs(
+        "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+        "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
+    )
+    val dir = hostLibDir.get()
+    inputs.file("$dir/libteams_mobile.so").withPropertyName("hostLib").withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("jna.library.path", dir)
+}
+
+roborazzi {
+    // the goldens are committed next to the tests that write them
+    outputDir.set(file("src/test/screenshots"))
+}
+
+dependencies {
+    implementation(project(":core"))
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.ui)
+    implementation(libs.compose.ui.tooling.preview)
+    implementation(libs.compose.material3)
+    debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
+
+    // JNA's jar holds the host dispatch library that the JVM tests need (the aar holds only the Android ones)
+    testImplementation(libs.jna)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(libs.roborazzi.junit.rule)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+}

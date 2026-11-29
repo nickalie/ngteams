@@ -1,0 +1,103 @@
+# detekt with its default rules (buildUponDefaultConfig) and the Compose rules (io.nlopez.compose.rules:detekt).
+# Spotless (ktlint) owns the format, so the detekt-formatting plugin is not added. Fix a finding in the code. A
+# suppression is `@Suppress("Rule")` on the item, with a comment that says why. There is no baseline file.
+
+build:
+  maxIssues: 0
+
+# The default rules change only where the Compose conventions differ from plain Kotlin (as compose-rules advises).
+naming:
+  FunctionNaming:
+    # composables are named in PascalCase
+    ignoreAnnotated: ['Composable']
+  TopLevelPropertyNaming:
+    # design tokens (`val Ink = Color(...)`) are PascalCase top-level constants
+    # and the usual SCREAMING_CASE for plain `const val`s
+    constantPattern: '[A-Z][A-Za-z0-9]*|[A-Z][_A-Z0-9]*'
+
+style:
+  UnusedPrivateMember:
+    # previews are private and only the IDE and the screenshot tests call them
+    ignoreAnnotated: ['Preview']
+  MagicNumber:
+    # dimensions and colors are literals where they are declared
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+
+complexity:
+  TooManyFunctions:
+    # an implementation's size is its interface's (the UniFFI interfaces the fakes implement), not its own choice
+    ignoreOverridden: true
+  LongParameterList:
+    # a composable takes its state, its events and its modifier as parameters by design
+    ignoreAnnotated: ['Composable']
+
+Compose:
+  ComposableAnnotationNaming:
+    active: true
+  ComposableNaming:
+    active: true
+  ComposableParamOrder:
+    active: true
+  CompositionLocalAllowlist:
+    active: true
+    # the design system's one local: the tokens Material 3's theme has no slot for (ui/theme/NgTeamsTheme.kt)
+    allowedCompositionLocals: ['LocalTeamsPalette']
+  CompositionLocalNaming:
+    active: true
+  ContentEmitterReturningValues:
+    active: true
+  ContentTrailingLambda:
+    active: true
+  ContentSlotReused:
+    active: true
+  DefaultsVisibility:
+    active: true
+  LambdaParameterEventTrailing:
+    active: true
+  LambdaParameterInRestartableEffect:
+    active: true
+  # Material 3 is the app's base: Material 2 is refused outright
+  Material2:
+    active: true
+  ModifierClickableOrder:
+    active: true
+  ModifierComposed:
+    active: true
+  ModifierMissing:
+    active: true
+  ModifierNaming:
+    active: true
+  ModifierNotUsedAtRoot:
+    active: true
+  ModifierReused:
+    active: true
+  ModifierWithoutDefault:
+    active: true
+  MultipleEmitters:
+    active: true
+  MutableParams:
+    active: true
+  MutableStateAutoboxing:
+    active: true
+  MutableStateParam:
+    active: true
+  ParameterNaming:
+    active: true
+  PreviewAnnotationNaming:
+    active: true
+  PreviewNaming:
+    active: false
+  PreviewPublic:
+    active: true
+  RememberMissing:
+    active: true
+  RememberContentMissing:
+    active: true
+  # strong skipping is on (the Kotlin 2 Compose compiler's default), which makes unstable collections harmless
+  UnstableCollections:
+    active: false
+  ViewModelForwarding:
+    active: true
+  ViewModelInjection:
+    active: true

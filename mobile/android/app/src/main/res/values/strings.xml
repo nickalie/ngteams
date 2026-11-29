@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name" translatable="false">ngteams</string>
+  <!-- The first-run text of the desktop (crates/teams-ui/src/first_run.rs) -->
+  <string name="first_run_title">What this app sends on its own</string>
+  <string name="first_run_intro">These go out without you clicking anything. Nothing of them is sent until you confirm; you can change each later in Settings.</string>
+  <string name="first_run_typing">Typing indicators while you type</string>
+  <string name="first_run_read_receipts">Read receipts as you read a chat</string>
+  <string name="first_run_presence">Your availability, following this app (or the status you choose)</string>
+  <string name="first_run_calls">Calls: when someone calls you, the call is told it rings here, as any Teams app does. Answering, declining, calling and joining go out only when you click; your microphone opens only then, and your camera only when you turn it on.</string>
+</resources>

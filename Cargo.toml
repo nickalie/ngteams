@@ -453,6 +453,14 @@ multiple_unsafe_ops_per_block = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 
+# The Android library (`scripts/build-android.sh`): small and stripped, for the APK's size budget (docs/development.md).
+[profile.android]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
 # Debug builds keep line tables only (file:line in backtraces and panics, no variable info for a debugger): full
 # debuginfo, statically linked into every test binary, grew target/ to hundreds of GB.
 [profile.dev]
