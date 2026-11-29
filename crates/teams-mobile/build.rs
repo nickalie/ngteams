@@ -17,8 +17,15 @@ fn main() {
 
 #[cfg(feature = "calls")]
 fn export_webrtc_jni() {
+    // The symbol list comes from the libwebrtc archive that these variables select.
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-env-changed=LK_CUSTOM_WEBRTC");
+    println!("cargo::rerun-if-env-changed=LK_DEBUG_WEBRTC");
+    println!("cargo::rerun-if-env-changed=ANDROID_NDK_HOME");
     if let Err(error) = webrtc_sys_build::configure_jni_symbols() {
-        eprintln!("libwebrtc's JNI functions could not be exported: {error:#}");
-        std::process::exit(1);
+        println!("cargo::error=libwebrtc's JNI functions could not be exported: {error:#}");
+        return;
     }
+    let archive = webrtc_sys_build::webrtc_dir().join("lib").join("libwebrtc.a");
+    println!("cargo::rerun-if-changed={}", archive.display());
 }

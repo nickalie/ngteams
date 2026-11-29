@@ -23,7 +23,7 @@ enum LoadError {
     #[error("the process has no application")]
     NoApplication,
     #[cfg(feature = "calls")]
-    #[error("libwebrtc's Android init failed (is libwebrtc.jar in the APK?)")]
+    #[error("libwebrtc's Android context init failed (its ContextUtils class is missing or its initialize threw)")]
     Webrtc,
 }
 

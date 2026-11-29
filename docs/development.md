@@ -247,11 +247,14 @@ build --profile android -p teams-mobile --lib --features calls`. The library's b
 The app must load it with `System.loadLibrary("teams_mobile")` before the first FFI call: its `JNI_OnLoad` initializes
 the platform's TLS verifier and, in the calls build, libwebrtc. The library's build script also keeps and exports
 libwebrtc's `Java_livekit_org_webrtc_*` JNI functions. Every APK (chats and calls) must hold the verifier's Java part:
-the `rustls:rustls-platform-verifier` Maven package from the crate's Maven repository, at the version in `Cargo.lock`
-(the crate's README has the Gradle setup), and the ProGuard rule
+the `rustls:rustls-platform-verifier` Maven package from the crate's Maven repository, at the version of
+`rustls-platform-verifier-android` in `Cargo.lock` (the crate's README has the Gradle setup), and the ProGuard rule
 `-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }`. Without it the library loads, but every
 HTTPS request and the Trouter socket fail at the certificate check. The calls APK must also hold libwebrtc's Java
-classes (`libwebrtc.jar` of the same archive). A failed load writes its cause to logcat (tag `teams_mobile`).
+classes (`libwebrtc.jar` of the same archive) and the ProGuard rule `-keep class livekit.org.webrtc.** { *; }`: the
+native code finds these classes only through JNI. A failed load writes its cause to logcat (tag `teams_mobile`).
+Without `libwebrtc.jar`, libwebrtc's own init stops the process at the load, with libwebrtc's fatal log and no
+`teams_mobile` line.
 
 A video a message carries is played in its card by the system's GStreamer (`teams-media`'s `player`: `playbin` on an
 `appsrc` the engine feeds, its frames and sound to appsinks, the sound on the device seam's speaker). The build needs
