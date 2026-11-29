@@ -234,8 +234,25 @@ fn an_account_that_signs_in_again_starts_a_new_engine() -> TestResult {
     };
     let again = block_on(mobile.own_sign_in(Some(one.id.clone()), blank, ONE.to_owned(), PASSWORD.to_owned()))?;
     assert_eq!(signed(again)?.id, one.id);
-    pull_until_stopped(&old)?;
     let new = block_on(mobile.account(one.id.clone()))?;
+    pull_until_stopped(&old)?;
+    assert!(!Arc::ptr_eq(&old, &new));
+    Ok(())
+}
+
+#[test]
+fn a_new_sign_in_of_a_running_account_stops_its_engine() -> TestResult {
+    let server = OwnServer::start()?;
+    server.add_admin()?;
+    server.add_user(ONE, "One Example")?;
+    let dir = tempfile::tempdir()?;
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+    let one = sign_in(&mobile, &server, ONE)?;
+    let old = block_on(mobile.account(one.id.clone()))?;
+
+    assert_eq!(sign_in(&mobile, &server, ONE)?.id, one.id);
+    let new = block_on(mobile.account(one.id.clone()))?;
+    pull_until_stopped(&old)?;
     assert!(!Arc::ptr_eq(&old, &new));
     Ok(())
 }
