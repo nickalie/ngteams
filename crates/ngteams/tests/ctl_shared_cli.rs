@@ -6,6 +6,9 @@
 //! - **A chat** with files and links in several messages, a deleted message's file, and a text message.
 //! - **A channel** with a post's file and a reply's link, named by its id.
 //! - **A chat with none**, and a name that no chat has.
+//! - **A mixed chat**: the account's own file and link, a message with two files and a link, and an edited message
+//!   that kept one of its files. Each file has its own link and bytes, so a download by a wrong index shows.
+//! - **A paged chat** with two links at one time, and **a big chat** whose 1000 rows do not fit on one answer's line.
 //!
 //! Every id, link, name and byte is made up. Nothing leaves loopback.
 
@@ -40,6 +43,7 @@ use teams_core::{CallFloor, Outbox};
 use teams_ctl::cli::{self, Cli};
 use teams_ctl::path::Env;
 use teams_ctl::protocol::{Cut, ErrorCode, Outcome, Response, ResponseLine, Shared, SharedKind};
+use teams_ctl::render::{MORE_SHARED, SHARED_CUT, older_shared};
 use teams_mock::{CHAT_BASE, LAB_A, LAB_B, TENANT};
 use teams_proto::{Author, Client, Credentials, FileDownload, HttpTransport, Mri};
 use teams_store::{Conversation, ConversationKind, Member, Message, Store};
@@ -77,6 +81,49 @@ const DELETED: &str = "1700000002000";
 const BOTH: &str = "1700000001000";
 /// A message with text only.
 const BARE: &str = "1700000000000";
+const MIXED: &str = "19:00000000000000000000000000cli000mixed@thread.v2";
+const MIXED_TOPIC: &str = "Mixed things";
+/// The account's own message: a file and a link.
+const OWN: &str = "1700000013000";
+/// Two files and a link.
+const PAIR: &str = "1700000012000";
+/// An edit removed the first of its two files.
+const EDITED: &str = "1700000011000";
+/// Each file of `MIXED`: its name, its link, its download's path and its bytes.
+const MIXED_FILES: [(&str, &str, &str, &[u8]); 4] = [
+    (
+        "own.xlsx",
+        "https://contoso-my.sharepoint.com/:x:/g/personal/made_up_user_contoso_test/MadeUpCliMixed01",
+        "/personal/made_up_user_contoso_test/_layouts/15/mixed-own.aspx",
+        b"made-up own sheet",
+    ),
+    (
+        "alpha.pdf",
+        "https://contoso-my.sharepoint.com/:b:/g/personal/made_up_user_contoso_test/MadeUpCliMixed02",
+        "/personal/made_up_user_contoso_test/_layouts/15/mixed-alpha.aspx",
+        b"made-up alpha bytes",
+    ),
+    (
+        "beta.docx",
+        "https://contoso-my.sharepoint.com/:w:/g/personal/made_up_user_contoso_test/MadeUpCliMixed03",
+        "/personal/made_up_user_contoso_test/_layouts/15/mixed-beta.aspx",
+        b"made-up beta, other bytes",
+    ),
+    (
+        "final.pdf",
+        "https://contoso-my.sharepoint.com/:b:/g/personal/made_up_user_contoso_test/MadeUpCliMixed04",
+        "/personal/made_up_user_contoso_test/_layouts/15/mixed-final.aspx",
+        b"made-up final bytes",
+    ),
+];
+const PAGED: &str = "19:00000000000000000000000000cli000paged@thread.v2";
+const PAGED_TOPIC: &str = "Paged things";
+const BIG: &str = "19:00000000000000000000000000cli00000big@thread.v2";
+const BIG_TOPIC: &str = "Big things";
+/// The messages of `BIG` and the links of each: 1000 rows that do not fit on one answer's line.
+const BIG_MESSAGES: usize = 200;
+/// Five links of 4.5 kB stay under the 64 KiB of text that a message is read to.
+const BIG_LINKS: usize = 5;
 
 /// When this binary runs as `ngteamsctl` (see the module docs), it does what the `ngteamsctl` binary does.
 #[test]
@@ -192,7 +239,80 @@ fn conversation(store: &mut Store, id: &str, kind: ConversationKind, topic: &str
         .unwrap();
 }
 
+/// `MIXED`: the account's own file and link, two files and a link, and an edited message that kept one file.
+fn seed_mixed(store: &mut Store) {
+    conversation(store, MIXED, ConversationKind::Group, MIXED_TOPIC);
+    let [own, alpha, beta, last] = MIXED_FILES.map(|(name, link, _, _)| entry(name, link));
+    let mut mine = message(
+        MIXED,
+        OWN,
+        r#"<p>mine <a href="https://example.com/made-up-own">https://example.com/made-up-own</a></p>"#,
+        &json!([own]),
+    );
+    mine.sender = Some(LAB_A.to_owned());
+    mine.sender_name = Some("bot-a".to_owned());
+    let pair = message(
+        MIXED,
+        PAIR,
+        r#"<p>both <a href="https://example.com/made-up-pair">pair-link</a></p>"#,
+        &json!([alpha, beta]),
+    );
+    // the store keeps the edit: the draft's file is gone from its files
+    let mut edited = message(MIXED, EDITED, "<p>only the final one</p>", &json!([last]));
+    edited.edit_time = Some(1_700_000_019_000);
+    edited.version = 1_700_000_019_000;
+    for message in [mine, pair, edited] {
+        store.upsert_message(&message, None).unwrap();
+    }
+}
+
+/// The link of `PAGED`'s item `n`.
+fn paged_link(n: usize) -> String {
+    format!("https://example.com/made-up-paged-{n}")
+}
+
+/// `PAGED`: seven links in six messages, the two of the fourth message at one time.
+fn seed_paged(store: &mut Store) {
+    conversation(store, PAGED, ConversationKind::Group, PAGED_TOPIC);
+    let anchor = |n: usize| format!(r#"<a href="{0}">{0}</a>"#, paged_link(n));
+    let bodies = [
+        anchor(1),
+        anchor(2),
+        anchor(3),
+        format!("{} {}", anchor(4), anchor(5)),
+        anchor(6),
+        anchor(7),
+    ];
+    for (at, body) in bodies.iter().enumerate() {
+        let id = (1_700_000_100_000 - 1000 * i64::try_from(at).unwrap()).to_string();
+        store
+            .upsert_message(&message(PAGED, &id, &format!("<p>{body}</p>"), &json!([])), None)
+            .unwrap();
+    }
+}
+
+/// The link `n` of `BIG`'s message `m`: about 4.5 kB, so 1000 rows are more than one answer's line.
+fn big_link(m: usize, n: usize) -> String {
+    format!("https://example.com/made-up-big/{m}/{n}?pad={}", "p".repeat(4500))
+}
+
+fn seed_big(store: &mut Store) {
+    conversation(store, BIG, ConversationKind::Group, BIG_TOPIC);
+    for m in 0..BIG_MESSAGES {
+        let body = (0..BIG_LINKS)
+            .map(|n| format!(r#"<a href="{0}">{0}</a>"#, big_link(m, n)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let id = (1_700_001_000_000 - 1000 * i64::try_from(m).unwrap()).to_string();
+        store
+            .upsert_message(&message(BIG, &id, &format!("<p>{body}</p>"), &json!([])), None)
+            .unwrap();
+    }
+}
+
 fn seed(store: &mut Store) {
+    seed_mixed(store);
+    seed_paged(store);
     conversation(store, CHAT, ConversationKind::Group, TOPIC);
     conversation(store, QUIET, ConversationKind::Group, QUIET_TOPIC);
     conversation(store, CHANNEL, ConversationKind::Channel, "Plans");
@@ -221,7 +341,36 @@ fn seed(store: &mut Store) {
     }
 }
 
+/// `link`'s file at `download`, with `bytes`.
+async fn serve_file(server: &MockServer, link: &str, download: &str, bytes: &[u8]) {
+    let item = json!({
+        "id": "made-up-cli-file", "size": bytes.len(),
+        "@microsoft.graph.downloadUrl": format!("https://contoso-my.sharepoint.com{download}?UniqueId=made-up&tempauth=made-up"),
+    });
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/v1.0/shares/{}/driveItem",
+            FileDownload::of(link).unwrap().share()
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(item))
+        .mount(server)
+        .await;
+    let range = format!("bytes 0-{}/{}", bytes.len() - 1, bytes.len());
+    Mock::given(method("GET"))
+        .and(path(download))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("Content-Range", range)
+                .set_body_bytes(bytes),
+        )
+        .mount(server)
+        .await;
+}
+
 async fn serve(server: &MockServer) {
+    for (_, link, download, bytes) in MIXED_FILES {
+        serve_file(server, link, download, bytes).await;
+    }
     let item = json!({
         "id": "made-up-cli-file", "size": FILE_BYTES.len(),
         "@microsoft.graph.downloadUrl": format!("https://contoso-my.sharepoint.com{DOWNLOAD}?UniqueId=made-up&tempauth=made-up"),
@@ -257,6 +406,18 @@ struct Lab {
 
 impl Lab {
     fn start(read_only: bool) -> Self {
+        Self::seeded(read_only, seed)
+    }
+
+    /// The lab whose store also holds `BIG`.
+    fn big() -> Self {
+        Self::seeded(false, |store| {
+            seed(store);
+            seed_big(store);
+        })
+    }
+
+    fn seeded(read_only: bool, seed: impl FnOnce(&mut Store)) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -501,4 +662,186 @@ fn a_listed_file_downloads_by_its_row_also_in_the_read_only_app() {
     let saved = lab.folder("here").join(&row.name);
     assert_eq!(std::fs::read(&saved).unwrap(), FILE_BYTES);
     assert_eq!(names_in(&lab.folder("here")), ["notes.docx"]);
+}
+
+/// The rows of `run`'s table, each as its words after the time; and the lines under the table.
+fn table_of(run: &Run) -> (Vec<Vec<String>>, Vec<String>) {
+    assert_eq!(run.code, 0, "{run:?}");
+    let (rows, notes): (Vec<&str>, Vec<&str>) = run.stdout.lines().skip(4).partition(|line| !line.starts_with('('));
+    let rows = rows
+        .iter()
+        .map(|line| line.split_whitespace().skip(2).map(str::to_owned).collect())
+        .collect();
+    (rows, notes.into_iter().map(str::to_owned).collect())
+}
+
+/// The `--until` that the line under a cut page gives.
+fn until_of(notes: &[String]) -> Option<String> {
+    notes.iter().find_map(|note| {
+        let rest = note.strip_prefix("(--until ")?;
+        Some(rest.split_whitespace().next()?.to_owned())
+    })
+}
+
+#[test]
+fn an_agent_downloads_each_listed_file_by_its_row_and_gets_its_bytes() {
+    let lab = Lab::start(false);
+    let (rows, notes) = table_of(&lab.ctl("list", &["shared", MIXED_TOPIC]));
+    let short: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|row| [1, 2, 3, 4].iter().map(|&at| row[at].as_str()).collect())
+        .collect();
+    assert_eq!(
+        short,
+        [
+            ["excel", "own.xlsx", OWN, "1"],
+            ["link", "https://example.com/made-up-own", OWN, "-"],
+            ["pdf", "alpha.pdf", PAIR, "1"],
+            ["word", "beta.docx", PAIR, "2"],
+            ["link", "pair-link", PAIR, "-"],
+            ["pdf", "final.pdf", EDITED, "1"],
+        ],
+        "{rows:?}"
+    );
+    assert!(notes.is_empty(), "{notes:?}");
+
+    let shared = answer_of(&lab.ctl("list", &["--json", "shared", MIXED_TOPIC, "--kind", "files"]));
+    let got: Vec<_> = shared
+        .items
+        .iter()
+        .map(|row| {
+            (
+                row.name.as_str(),
+                row.message.as_str(),
+                row.index,
+                row.sender.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("own.xlsx", OWN, Some(1), Some(LAB_A)),
+            ("alpha.pdf", PAIR, Some(1), Some(LAB_B)),
+            ("beta.docx", PAIR, Some(2), Some(LAB_B)),
+            ("final.pdf", EDITED, Some(1), Some(LAB_B)),
+        ]
+    );
+    assert_eq!(shared.items[0].sender_name.as_deref(), Some("bot-a"));
+    for (at, row) in shared.items.iter().enumerate() {
+        let folder = format!("row-{at}");
+        let index = row.index.unwrap().to_string();
+        let run = lab.ctl(&folder, &["download", MIXED_TOPIC, &row.message, "--index", &index]);
+        assert_eq!(run.code, 0, "{run:?}");
+        let (_, _, _, bytes) = MIXED_FILES.iter().find(|file| file.0 == row.name).unwrap();
+        assert_eq!(
+            std::fs::read(lab.folder(&folder).join(&row.name)).unwrap(),
+            *bytes,
+            "{row:?}"
+        );
+        assert_eq!(names_in(&lab.folder(&folder)), std::slice::from_ref(&row.name));
+    }
+}
+
+#[test]
+fn a_person_follows_each_page_s_until_line_to_the_last_page() {
+    let lab = Lab::start(false);
+    let (mut until, mut links, mut pages) = (None::<String>, Vec::new(), Vec::new());
+    loop {
+        let mut args = vec!["shared", PAGED_TOPIC, "--limit", "4"];
+        if let Some(until) = &until {
+            args.extend(["--until", until.as_str()]);
+        }
+        let (rows, notes) = table_of(&lab.ctl("list", &args));
+        pages.push((rows.len(), notes.clone()));
+        links.extend(rows.into_iter().map(|row| row.last().unwrap().clone()));
+        until = until_of(&notes);
+        if until.is_none() {
+            break;
+        }
+    }
+    assert_eq!(links, (1..=7).map(paged_link).collect::<Vec<_>>());
+    // the first page leaves out the second link of the fourth message's time, so it holds three
+    assert_eq!(
+        pages,
+        [
+            (3, vec![MORE_SHARED.to_owned(), older_shared(1_700_000_098_000)]),
+            (4, vec![]),
+        ]
+    );
+}
+
+#[test]
+fn a_page_too_large_for_one_line_is_cut_on_a_whole_time_and_its_until_gives_the_rest() {
+    let lab = Lab::big();
+    let first = answer_of(&lab.ctl("big", &["--json", "shared", BIG_TOPIC, "--limit", "1000"]));
+    assert_eq!(first.cut, Some(Cut::Line), "{} rows", first.items.len());
+    let kept = first.items.len();
+    assert!(kept > 0 && kept < BIG_MESSAGES * BIG_LINKS, "{kept}");
+    assert_eq!(kept % BIG_LINKS, 0, "a cut page holds the whole of each message's time");
+    let until = first.until.unwrap();
+    assert_eq!(Some(until), first.items.last().map(|row| row.time));
+
+    let (rows, notes) = table_of(&lab.ctl("big", &["shared", BIG_TOPIC, "--limit", "1000"]));
+    assert_eq!(rows.len(), kept);
+    assert_eq!(notes, [SHARED_CUT.to_owned(), older_shared(until)]);
+
+    let next = until_of(&notes).unwrap();
+    let rest = answer_of(&lab.ctl(
+        "big",
+        &["--json", "shared", BIG_TOPIC, "--limit", "1000", "--until", &next],
+    ));
+    assert_eq!((rest.cut, rest.until), (None, None));
+    let all: Vec<String> = first
+        .items
+        .iter()
+        .chain(&rest.items)
+        .map(|row| row.url.clone())
+        .collect();
+    let want: Vec<String> = (0..BIG_MESSAGES)
+        .flat_map(|m| (0..BIG_LINKS).map(move |n| big_link(m, n)))
+        .collect();
+    assert_eq!(all.len(), want.len());
+    assert!(all == want, "the two pages give each link once, the newest first");
+}
+
+#[test]
+fn the_files_alias_prints_what_shared_prints() {
+    let lab = Lab::start(false);
+    for options in [
+        &[TOPIC][..],
+        &["--json", MIXED_TOPIC][..],
+        &[MIXED_TOPIC, "--kind", "files", "--search", "ALPH"][..],
+        &["--json", MIXED_TOPIC, "--kind", "links", "--limit", "1"][..],
+        &[QUIET_TOPIC][..],
+    ] {
+        let run = |command: &str| {
+            let (json, rest) = match options.split_first() {
+                Some((&"--json", rest)) => (true, rest),
+                _ => (false, options),
+            };
+            let mut args: Vec<&str> = json.then_some("--json").into_iter().collect();
+            args.push(command);
+            args.extend(rest);
+            lab.ctl("alias", &args)
+        };
+        let (shared, files) = (run("shared"), run("files"));
+        assert_eq!(shared.code, 0, "{shared:?}");
+        assert_eq!((shared.stdout, shared.code), (files.stdout, files.code), "{options:?}");
+    }
+    let alpha = answer_of(&lab.ctl("alias", &["--json", "files", MIXED_TOPIC, "--search", "ALPH"]));
+    let names: Vec<_> = alpha.items.iter().map(|row| (row.name.as_str(), row.index)).collect();
+    assert_eq!(names, [("alpha.pdf", Some(1))]);
+}
+
+#[test]
+fn an_unknown_chat_is_an_error_in_json_too() {
+    let lab = Lab::start(false);
+    let run = lab.ctl("list", &["--json", "files", "No such chat"]);
+    assert_eq!(run.code, 1, "{run:?}");
+    let line: ResponseLine = serde_json::from_str(run.stdout.trim()).unwrap();
+    let Outcome::Error(error) = line.outcome else {
+        panic!("{run:?}");
+    };
+    assert_eq!(error.code, ErrorCode::UnknownChat, "{run:?}");
 }
