@@ -26,7 +26,6 @@ use teams_ctl::protocol::{
     ServiceGap, search_window,
 };
 use teams_proto::{Found, FoundFile, FoundMessage, SearchKind};
-use teams_ui::chat_list;
 use teams_ui::presence::Presences;
 use teams_ui::search::{self, MAX_HITS};
 use teams_ui::{Core, bot_face};
@@ -379,7 +378,7 @@ impl Places {
             return Some(title.clone());
         }
         if !self.chats.contains_key(id) {
-            let title = chat_title(core, id).await;
+            let title = address::chat_title(core, id).await;
             self.chats.insert(id.to_owned(), title);
         }
         self.chats
@@ -389,12 +388,6 @@ impl Places {
             .or_else(|| named.map(str::to_owned))
             .filter(|place| !place.trim().is_empty())
     }
-}
-
-/// The title the chat list gives the stored chat `id`.
-async fn chat_title(core: &dyn Core, id: &str) -> Option<String> {
-    let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
-    Some(chat_list::chat_name(core, &conversation).await.to_string())
 }
 
 #[cfg(test)]

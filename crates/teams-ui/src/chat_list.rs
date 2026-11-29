@@ -271,6 +271,15 @@ async fn chat_bot(
     one_to_one_bot(core, &conversation.id, members, page).await
 }
 
+/// The `28:` member a 1:1 chat has, with no read of an app.
+fn member_bot(conversation: &Conversation, members: &[Member], me: &str) -> Option<String> {
+    (conversation.kind == ConversationKind::OneToOne)
+        .then(|| members.iter().find(|member| member.mri != me))
+        .flatten()
+        .filter(|member| crate::bot_face::is_bot(&member.mri))
+        .map(|member| member.mri.clone())
+}
+
 /// The bot the 1:1 chat `id` is with, as [`ChatRow::bot`] finds it from the chat's `members` and a `page` of its
 /// messages; `None` when it is with a person.
 pub(crate) async fn one_to_one_bot(core: &dyn Core, id: &str, members: &[Member], page: &[Message]) -> Option<String> {
@@ -345,7 +354,21 @@ fn withheld(message: &Message) -> Option<crate::policy_notice::PolicyNotice> {
 /// What a chat is called, as its row in the list names it (see the module docs).
 pub async fn chat_name(core: &dyn Core, conversation: &Conversation) -> SharedString {
     let members = core.members(conversation.id.clone()).await.unwrap_or_default();
-    name_of(core, conversation, &members, &[]).await.name
+    name_of(core, conversation, &members, &[], Apps::Read).await.name
+}
+
+/// What a chat is called from the store alone: [`chat_name`], except that a bot's 1:1 chat is named by the name its
+/// messages gave, never by its app, as an app's read can wait on the service.
+pub async fn stored_chat_name(core: &dyn Core, conversation: &Conversation) -> SharedString {
+    let members = core.members(conversation.id.clone()).await.unwrap_or_default();
+    name_of(core, conversation, &members, &[], Apps::Unread).await.name
+}
+
+/// Whether a chat's name may read a bot's app.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Apps {
+    Read,
+    Unread,
 }
 
 /// The preview line of a chat from its newest messages (newest first), as Teams' list words it: the newest text
@@ -447,14 +470,23 @@ pub fn joined(names: &[String], more: usize) -> String {
 }
 
 /// What a chat is called (see the module docs).
-async fn name_of(core: &dyn Core, conversation: &Conversation, members: &[Member], page: &[Message]) -> Naming {
+async fn name_of(
+    core: &dyn Core,
+    conversation: &Conversation,
+    members: &[Member],
+    page: &[Message],
+    apps: Apps,
+) -> Naming {
     let topic = conversation
         .topic
         .as_deref()
         .map(str::trim)
         .filter(|topic| !topic.is_empty())
         .filter(|_| conversation.kind != ConversationKind::OneToOne);
-    let bot = chat_bot(core, conversation, members, page).await;
+    let bot = match apps {
+        Apps::Read => chat_bot(core, conversation, members, page).await,
+        Apps::Unread => member_bot(conversation, members, core.me()),
+    };
     let others = others(conversation, members, core.me(), bot.as_deref());
     let kind = RowKind::of(&conversation.kind);
     // a meeting's chat shows its calendar, never its people: only its topic is read
@@ -492,20 +524,7 @@ async fn name_of(core: &dyn Core, conversation: &Conversation, members: &[Member
     // a 1:1 chat shows the other member's picture and presence (a bot has none to read), a bot's chat its app
     if conversation.kind == ConversationKind::OneToOne && others.len() == 1 {
         let (mri, person) = shown.swap_remove(0);
-        if crate::bot_face::is_bot(&mri) {
-            return bot_named(core, mri, person, people).await;
-        }
-        let name = person.as_ref().and_then(|person| person.name.clone());
-        return Naming {
-            named: name.is_some(),
-            name: name.unwrap_or_else(|| unnamed(&mri).into()),
-            picture: person.and_then(|person| person.picture),
-            partner: has_presence(&mri).then_some(mri),
-            bot: None,
-            faces: Vec::new(),
-            people,
-            chat_with: None,
-        };
+        return one_to_one_named(core, mri, person, people, apps).await;
     }
     let faces = if kind == RowKind::Group && others.len() > 1 {
         half_faces(&shown)
@@ -541,6 +560,48 @@ async fn bot_named(core: &dyn Core, mri: String, person: Option<Shown>, people: 
         picture: app.as_ref().and_then(|app| app.picture.clone()),
         partner: None,
         bot: Some(Box::new(ChatBot { mri, app })),
+        faces: Vec::new(),
+        people,
+        chat_with: None,
+    }
+}
+
+/// A 1:1 chat with `mri`: a person's by their name, picture and presence; a bot's by its app when `apps` reads it.
+async fn one_to_one_named(
+    core: &dyn Core,
+    mri: String,
+    person: Option<Shown>,
+    people: Vec<String>,
+    apps: Apps,
+) -> Naming {
+    if crate::bot_face::is_bot(&mri) {
+        return match apps {
+            Apps::Read => bot_named(core, mri, person, people).await,
+            Apps::Unread => unread_bot_named(mri, person, people),
+        };
+    }
+    let name = person.as_ref().and_then(|person| person.name.clone());
+    Naming {
+        named: name.is_some(),
+        name: name.unwrap_or_else(|| unnamed(&mri).into()),
+        picture: person.and_then(|person| person.picture),
+        partner: has_presence(&mri).then_some(mri),
+        bot: None,
+        faces: Vec::new(),
+        people,
+        chat_with: None,
+    }
+}
+
+/// A 1:1 chat with the bot `mri`, its app not read: named by the name its messages gave (`person`), else "Bot".
+fn unread_bot_named(mri: String, person: Option<Shown>, people: Vec<String>) -> Naming {
+    let name = person.and_then(|person| person.name);
+    Naming {
+        named: name.is_some(),
+        name: name.unwrap_or_else(|| unnamed(&mri).into()),
+        picture: None,
+        partner: None,
+        bot: Some(Box::new(ChatBot { mri, app: None })),
         faces: Vec::new(),
         people,
         chat_with: None,
@@ -749,7 +810,7 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
         faces,
         people,
         chat_with,
-    } = name_of(core, conversation, &members, &page).await;
+    } = name_of(core, conversation, &members, &page, Apps::Read).await;
     let (preview, previewed) = previewing(&page, core.me());
     let row = ChatRow {
         kind: RowKind::of(&conversation.kind),

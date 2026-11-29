@@ -653,12 +653,12 @@ ends. Each line is `{"event":"<kind>","account":"<upn>","at":<ms>,…}` and carr
 | app | `connection` (connected, disconnected, stopped), `caught_up`, `catch_up_failed`, `engine_failed`, `signed_out`, `account_added`, `account_removed`, `notification` (a desktop notification shown: title, chat), `ui` (the shown account, view, chat or window changed) |
 
 A `message` event and a `message_edited` event also carry what a `messages` row tells besides the text, each field
-only when there is one: `chat_title` (as `chats` gives it, a channel's `<team> > <channel>`), `card`, `system`, `bot`,
+only when there is one: `chat_title` (as `chats` gives it, a channel's `<team> > <channel>`; a bot's 1:1 chat by the name its messages gave, not by its app), `card`, `system`, `bot`,
 `attachments` (as `messages` gives them, so `download <chat> <message> --index <n>` saves them), `post` (a channel
 reply's post: `thread <channel> <post>` reads it), `subject`, `email`, `policy` and `links`. A reply's quote is in
 `quotes`. A line names the chat by its id, then its title in parentheses, and gives the text with the marks of a
 `messages` row: `(reply to <post>)`, `(card)`, the attachments and the links. The app reads these fields from the
-store when the event comes, and sends the events in the order they came. The events read no name and no app: the
+store when the event comes, and sends the events in the order they came. The events read no name and no app from the service: the
 sender's name is the one that the message carried, and a forward names its original sender by MRI.
 `message_deleted` carries only the chat and the message.
 

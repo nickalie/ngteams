@@ -21,7 +21,9 @@ use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext
 use teams_core::{Availability, ChatListing, Event};
 use teams_store::{ChannelKind, Conversation, ConversationKind, Member, Message, Team, TeamChannel};
 use teams_ui::ViewTrace;
-use teams_ui::chat_list::{BOT, ChatList, ChatRow, ECHO, NOTES, RowKind, UNKNOWN_USER, arrange, joined, unnamed};
+use teams_ui::chat_list::{
+    BOT, ChatList, ChatRow, ECHO, NOTES, RowKind, UNKNOWN_USER, arrange, chat_name, joined, stored_chat_name, unnamed,
+};
 use teams_ui::chat_window::{ChatWindow, FIRST_PAGE, NEXT_PAGE, SeeMore};
 use teams_ui::settings::{Settings, SettingsModel};
 use teams_ui::shell::{Main, Shell, ShellParts};
@@ -558,6 +560,52 @@ fn a_bot_is_never_titled_or_watched_by_its_mri() {
     assert!(cx.update(|_, cx| !list.read(cx).all_rows().any(|row| row.id == QUIET)));
     assert!(cx.update(|_, cx| list.read(cx).row(QUIET).is_some()));
     assert_eq!(rig.shutdowns(), 0, "the list never stops the engine");
+}
+
+/// `future`'s output: the fake core answers at once, so one poll ends it.
+fn at_once<T>(future: impl std::future::Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    match future
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the fake core answers at once"),
+    }
+}
+
+#[test]
+fn a_bot_s_chat_is_named_by_its_app_and_from_the_store_alone_by_what_it_is() {
+    let rig = seeded();
+    let apps = teams_proto::AppDefinitions::read_answer(
+        serde_json::json!([{"id": "00000000-0000-4000-8000-00000000a0bb", "name": "Made-up Helper",
+            "developerName": "Made-up Maker", "version": "1.0.0",
+            "bots": [{"id": "00000000-0000-4000-8000-0000000000bb", "scopes": ["personal"]}]}])
+        .to_string()
+        .as_bytes(),
+    );
+    rig.core
+        .bot_apps
+        .lock()
+        .unwrap()
+        .insert("00000000-0000-4000-8000-0000000000bb".to_owned(), apps[0].clone());
+    let core: &dyn teams_ui::Core = &*rig.core;
+    let names = |id: &str, kind| {
+        let conversation = chat(id, kind, None, 1);
+        at_once(async {
+            (
+                chat_name(core, &conversation).await.to_string(),
+                stored_chat_name(core, &conversation).await.to_string(),
+            )
+        })
+    };
+    assert_eq!(
+        names(A_BOT, ConversationKind::OneToOne),
+        ("Made-up Helper".to_owned(), BOT.to_owned())
+    );
+    // a person's chat is named alike both ways
+    let (read, stored) = names(AB, ConversationKind::OneToOne);
+    assert_eq!(read, stored);
 }
 
 #[test]

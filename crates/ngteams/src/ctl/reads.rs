@@ -1132,12 +1132,13 @@ fn own_row(message: &Message, text: ReadText, me: &str) -> MessageRow {
 
 /// What a `message` or `message_edited` event tells besides its text (see [`super::events`]): the fields of
 /// `message`'s row that the message itself tells, its text `text`; a channel's post, subject and email; the chat's
-/// title. It reads no name and no app, so that the stream does not wait for the service.
+/// title from the stored data alone ([`address::title`]). It reads no name and no app from the service, so that
+/// the stream does not wait for it.
 pub(super) async fn event_row(core: &dyn Core, message: &Message, text: ReadText) -> EventRow {
     let row = own_row(message, text, core.me());
     let channel = if in_channel(&message.conversation_id) {
         // a failed read tells no post rather than a wrong one
-        Posts::read(core, &message.conversation_id)
+        Posts::of_message(core, message)
             .await
             .map(|posts| posts.parts(message))
             .unwrap_or_default()
@@ -1189,6 +1190,21 @@ impl Posts {
             *replies.entry(post.clone()).or_default() += 1;
         }
         Ok(Self { roots, replies })
+    }
+
+    /// The post of the channel message `message` alone, with no reply counts.
+    async fn of_message(core: &dyn Core, message: &Message) -> Result<Self, CtlError> {
+        let roots = core
+            .reply_roots(message.conversation_id.clone())
+            .await
+            .map_err(|error| engine_error(&error))?
+            .into_iter()
+            .filter(|(id, post)| *id == message.id && id != post)
+            .collect();
+        Ok(Self {
+            roots,
+            replies: HashMap::new(),
+        })
     }
 
     /// The post that message `id` belongs to: its own id for a post.

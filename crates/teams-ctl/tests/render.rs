@@ -261,7 +261,7 @@ fn message_samples() -> Vec<(CtlEvent, &'static str)> {
                 parts: Box::default(),
                 row: Box::new(row_sample()),
             },
-            "message 19:x (A team > A channel) 3 Bot: (reply to 9) (card) (policy: Blocked.) (email from E) Plan ↵ \
+            "message 19:x (A team > A channel) 3 Bot (bot): (reply to 9) (card) (policy: Blocked.) (email from E) Plan ↵ \
              see the file [1: plan.pdf, pdf] <Doc https://example.invalid/doc>",
         ),
     ]
@@ -332,21 +332,24 @@ fn edit_samples() -> Vec<(CtlEvent, &'static str)> {
                     ..EventRow::default()
                 }),
             },
-            "message_edited 19:x (Project) 2 Lab B: (system) new ↵ words",
+            "message_edited 19:x (Project) 2 Lab B: (system) new ↵ words [@me]",
         ),
         (
             CtlEvent::MessageEdited {
                 chat: chat(),
                 message: s("3"),
-                sender: None,
-                sender_name: None,
+                sender: Some(s("28:helper")),
+                sender_name: Some(s("Helper")),
                 text: Some(s("x")),
-                from_me: false,
+                from_me: true,
                 mentions_me: false,
                 parts: Box::default(),
-                row: Box::default(),
+                row: Box::new(EventRow {
+                    bot: true,
+                    ..EventRow::default()
+                }),
             },
-            "message_edited 19:x 3 ?: x",
+            "message_edited 19:x 3 Helper (bot): x [me]",
         ),
     ]
 }

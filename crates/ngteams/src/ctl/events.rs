@@ -33,9 +33,9 @@
 //! detail waits in the same order.
 //!
 //! **A filter** ([`Wanted`]): the kinds (`message*` for every kind it starts), the account (UPN, MRI or index), the
-//! chat (its id or title, named when subscribing; an event without a chat isn't one of it), the sender (a message's or a
-//! typing's: an MRI, a name in any case, or one of the app's accounts by UPN; anyone else's UPN is refused, as nothing
-//! here maps it to an MRI) and messages that mention the account. Each one set narrows the stream; none set lets
+//! chat (its id or title, named when subscribing; an event without a chat isn't one of it), the sender (a message's, an
+//! edit's or a typing's: an MRI, a name in any case, or one of the app's accounts by UPN; anyone else's UPN is refused,
+//! as nothing here maps it to an MRI) and messages or edits that mention the account. Each one set narrows the stream; none set lets
 //! everything through.
 
 use std::cell::{Cell, RefCell};
@@ -118,6 +118,9 @@ impl Wanted {
             let sent = match event {
                 CtlEvent::Message {
                     sender, sender_name, ..
+                }
+                | CtlEvent::MessageEdited {
+                    sender, sender_name, ..
                 } => from.is(sender.as_deref(), sender_name.as_deref()),
                 CtlEvent::Typing { who, .. } => from.is(who.as_deref(), None),
                 _ => false,
@@ -126,7 +129,11 @@ impl Wanted {
                 return false;
             }
         }
-        !self.filter.mentions_me || matches!(event, CtlEvent::Message { mentions_me: true, .. })
+        !self.filter.mentions_me
+            || matches!(
+                event,
+                CtlEvent::Message { mentions_me: true, .. } | CtlEvent::MessageEdited { mentions_me: true, .. }
+            )
     }
 }
 

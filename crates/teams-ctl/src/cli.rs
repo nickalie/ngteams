@@ -609,10 +609,10 @@ pub struct FilterArgs {
     /// Only this chat's events (its id or title).
     #[arg(long, value_name = "CHAT")]
     pub chat: Option<String>,
-    /// Only messages and typing from this person: an MRI, a display name, or one of the app's accounts by UPN.
+    /// Only messages, edits and typing from this person: an MRI, a display name, or one of the app's accounts by UPN.
     #[arg(long, value_name = "WHO")]
     pub from: Option<String>,
-    /// Only messages that mention the account.
+    /// Only messages and edits that mention the account.
     #[arg(long)]
     pub mentions: bool,
     /// A `reaction` event carries the message's current reactions.

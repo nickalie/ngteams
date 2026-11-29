@@ -297,8 +297,9 @@ async fn find_channel(core: &dyn Core, wanted: &str) -> Result<Channel, CtlError
     }
 }
 
-/// The title of the stored conversation `id`: a channel's as `teams` gives it, a chat's as `chats` gives it; `None`
-/// when neither the teams nor the store hold it, or a read fails.
+/// The title of the stored conversation `id` from the stored data alone: a channel's as `teams` gives it, a chat's
+/// as [`chat_list::stored_chat_name`] gives it (a bot's 1:1 chat by the name its messages gave, not by its app);
+/// `None` when neither the teams nor the store hold it, or a read fails.
 pub async fn title(core: &dyn Core, id: &str) -> Option<String> {
     if teams_proto::is_team_thread_id(id) {
         let teams = core.teams().await.ok().flatten()?;
@@ -309,6 +310,12 @@ pub async fn title(core: &dyn Core, id: &str) -> Option<String> {
                 .map(|channel| channel_title(&team.name, &channel.name))
         });
     }
+    let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
+    Some(chat_list::stored_chat_name(core, &conversation).await.to_string())
+}
+
+/// The title that `chats` gives the stored chat `id`; `None` when the store does not hold it, or a read fails.
+pub async fn chat_title(core: &dyn Core, id: &str) -> Option<String> {
     let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
     Some(chat_list::chat_name(core, &conversation).await.to_string())
 }

@@ -1487,11 +1487,11 @@ pub struct EventFilter {
     /// Only this chat's events (id or title).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
-    /// Only a message or a typing from this person: by MRI, by display name in any case, or one of the app's accounts
-    /// by UPN (anyone else's UPN is refused as a bad request).
+    /// Only a message, an edit or a typing from this person: by MRI, by display name in any case, or one of the app's
+    /// accounts by UPN (anyone else's UPN is refused as a bad request).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
-    /// Only messages that mention the account.
+    /// Only messages and edits that mention the account.
     #[serde(default)]
     pub mentions_me: bool,
     /// A `reaction` event carries the message's current reactions.

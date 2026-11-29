@@ -9,8 +9,9 @@
 //! `(reply to <post>)`, a post's ends with its count of replies, and a post's subject comes before its text, after its
 //! email's origin. Under a `messages` table, a line says when the channel was not synced and when nothing older is
 //! stored. A `search` row gives its place and its source; under the table, a line says when the service's part is
-//! missing. A `message` or `message_edited` event line names the chat by its id, then its title in parentheses, and
-//! gives the text with the same marks and attachments as a row. Any other control character is shown escaped
+//! missing. A `message` or `message_edited` event line names the chat by its id, then its title in parentheses, puts
+//! `(bot)` after a bot's name, gives the text with the same marks and attachments as a row, and ends with `[me]` for
+//! the account's own message and `[@me]` for one that mentions it. Any other control character is shown escaped
 //! (`\u{1b}`), so text from the app never drives the terminal.
 //! `--json` skips all of this ([`crate::cli`]): JSON escapes them itself.
 
@@ -155,11 +156,14 @@ fn event_detail(event: &CtlEvent) -> String {
             sender,
             sender_name,
             text: Some(text),
+            from_me,
+            mentions_me,
             row,
             ..
         } => {
-            let who = sender_name.as_deref().or(sender.as_deref()).unwrap_or("?");
-            format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row))
+            let who = event_sender(sender.as_deref(), sender_name.as_deref(), row);
+            let line = format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row));
+            with_flags(line, *from_me, *mentions_me)
         }
         CtlEvent::Reaction {
             chat,
@@ -205,20 +209,36 @@ fn message_event(event: &CtlEvent) -> Option<String> {
     else {
         return None;
     };
-    let who = sender_name.as_deref().or(sender.as_deref()).unwrap_or("?");
-    let mut line = format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row));
-    for (on, flag) in [(*from_me, "[me]"), (*mentions_me, "[@me]")] {
-        if on {
-            line.push(' ');
-            line.push_str(flag);
-        }
-    }
+    let who = event_sender(sender.as_deref(), sender_name.as_deref(), row);
+    let line = format!("{} {message} {who}: {}", chat_label(chat, row), row_text(text, row));
+    let mut line = with_flags(line, *from_me, *mentions_me);
     match source {
         crate::protocol::MessageSource::Push => {}
         crate::protocol::MessageSource::CatchUp => line.push_str(" [catch-up]"),
         crate::protocol::MessageSource::Replay => line.push_str(" [replay]"),
     }
     Some(line)
+}
+
+/// A message event's sender: the name it carried, else its MRI, with `(bot)` after a bot's.
+fn event_sender(sender: Option<&str>, sender_name: Option<&str>, row: &EventRow) -> String {
+    let who = sender_name.or(sender).unwrap_or("?");
+    if row.bot {
+        format!("{who} (bot)")
+    } else {
+        who.to_owned()
+    }
+}
+
+/// A message event's `line` with `[me]` for the account's own message and `[@me]` for one that mentions it.
+fn with_flags(mut line: String, from_me: bool, mentions_me: bool) -> String {
+    for (on, flag) in [(from_me, "[me]"), (mentions_me, "[@me]")] {
+        if on {
+            line.push(' ');
+            line.push_str(flag);
+        }
+    }
+    line
 }
 
 /// A message event's chat: its id, then its title in parentheses when the event names it.

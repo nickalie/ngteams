@@ -144,6 +144,19 @@ fn changed(chat: &str, id: &str, change: MessageChange) -> Event {
     }
 }
 
+/// The edit of `message`, delivered with its new text.
+fn edit(mut message: Message) -> Event {
+    message.edit_time = Some(message.arrival_time);
+    Event::Message {
+        conversation: message.conversation_id.clone(),
+        id: message.id.clone(),
+        change: MessageChange::Edit,
+        applied: Applied::Updated,
+        message: Some(Box::new(message)),
+        source: Source::Delivery,
+    }
+}
+
 fn typing(chat: &str, on: bool) -> Event {
     Event::Typing {
         conversation: chat.to_owned(),
@@ -470,7 +483,6 @@ fn engine_events(call: CallId) -> Vec<Event> {
     ]
 }
 
-/// The events [`engine_events`] are told as, its call's id `call`.
 /// A `message_edited` event of a message the store does not hold: only its ids.
 fn unread_edit(chat: &str, message: &str) -> CtlEvent {
     CtlEvent::MessageEdited {
@@ -486,6 +498,7 @@ fn unread_edit(chat: &str, message: &str) -> CtlEvent {
     }
 }
 
+/// The events [`engine_events`] are told as, its call's id `call`.
 fn told_as(call: &str) -> Vec<CtlEvent> {
     let call = call.to_owned();
     let chat = |chat: &str| chat.to_owned();
@@ -831,7 +844,8 @@ fn each_filter_narrows_the_stream_and_two_subscribers_get_their_own() {
         app.tell(0, arrived(message, Applied::Inserted, Source::Delivery));
     }
     for event in [
-        changed(PROJECT, "1", MessageChange::Edit),
+        edit(message(PROJECT, "1", BEE, now, "<p>Hi again</p>")),
+        edit(message(ONE_TO_ONE, "2", BEE, now, mention)),
         typing(PROJECT, true),
         typing(ONE_TO_ONE, false),
         Event::Teams,
@@ -840,7 +854,10 @@ fn each_filter_narrows_the_stream_and_two_subscribers_get_their_own() {
     }
     app.mark(0, "marker");
     let read = app.read_to_marker(&prefixed, "marker");
-    assert_eq!(ids(read), ["message 1", "message 2", "message 3", "edited 1"]);
+    assert_eq!(
+        ids(read),
+        ["message 1", "message 2", "message 3", "edited 1", "edited 2"]
+    );
     // the marker isn't Project's: the Project subscriber reads to its last event
     let read = app.read_until(&in_project, |line| matches!(line.event, CtlEvent::Typing { .. }));
     assert_eq!(ids(events(read)), ["message 1", "message 3", "typing 19:00000"]);
@@ -850,10 +867,21 @@ fn each_filter_narrows_the_stream_and_two_subscribers_get_their_own() {
     let read = app.read_until(&from_bee, |line| {
         matches!(line.event, CtlEvent::Typing { on: false, .. })
     });
-    let typed = ["message 1", "message 2", "typing 19:00000", "typing 19:00000"];
+    // an edit is the sender's and mentions as its message does
+    let typed = [
+        "message 1",
+        "message 2",
+        "edited 1",
+        "edited 2",
+        "typing 19:00000",
+        "typing 19:00000",
+    ];
     assert_eq!(ids(events(read)), typed);
-    let read = app.read_until(&mentioning, |_| true);
-    assert_eq!(ids(events(read)), ["message 2"]);
+    let read = app.read_until(
+        &mentioning,
+        |line| matches!(&line.event, CtlEvent::MessageEdited { message, .. } if message == "2"),
+    );
+    assert_eq!(ids(events(read)), ["message 2", "edited 2"]);
     quit(&app.cx);
 }
 

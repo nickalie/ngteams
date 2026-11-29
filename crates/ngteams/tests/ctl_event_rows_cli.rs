@@ -43,12 +43,14 @@ use teams_mock::{
     AB_CHAT, CHAT_BASE, CSA_BASE, ChatEvent, ChatServiceMock, EventKind, LAB_A, LAB_B, MESSAGING_APP, MIDDLE_TIER_BASE,
     TEAM_CHANNEL, TENANT, TrouterMock,
 };
-use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
+use teams_proto::{Author, Client, Credentials, FileDownload, HttpTransport, Mri};
 use teams_store::Store;
 use teams_trouter::{Options, Trouter, TrouterCredentials};
 use teams_ui::bus::BusError;
 use teams_ui::{SettingsFile, ViewTrace};
 use tokio::sync::broadcast;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, ResponseTemplate};
 
 /// The JSON array of arguments that makes this binary run as `ngteamsctl`.
 const CHILD_ARGS: &str = "CTL_EVENT_ROWS_CLI_ARGS";
@@ -64,7 +66,10 @@ const HTML: &str = "RichText/Html";
 /// The channel's title as `teams` gives it.
 const CHANNEL_TITLE: &str = "A made-up team > A made-up channel";
 /// A file that b shares.
-const FILE_LINK: &str = "https://example.invalid/sites/lab/Shared%20Documents/plan.pdf";
+const FILE_LINK: &str = "https://contoso-my.sharepoint.com/:b:/g/personal/made_up_user_contoso_test/MadeUpEventPlan01";
+/// Where the shared file downloads from.
+const FILE_DOWNLOAD: &str = "/personal/made_up_user_contoso_test/_layouts/15/event-download.aspx";
+const FILE_BYTES: &[u8] = b"made-up event plan bytes";
 
 /// When this binary runs as `ngteamsctl` (see the module docs), it does what the `ngteamsctl` binary does.
 #[test]
@@ -317,6 +322,27 @@ fn shares_a_file(message: &mut Value) {
     message["properties"]["files"] = Value::String(files.to_string());
 }
 
+/// Serves the file that b shares as Graph and SharePoint serve it: its drive item, then its bytes.
+async fn serve_the_file(mock: &ChatServiceMock) {
+    let item = json!({
+        "id": "made-up-event-file", "size": FILE_BYTES.len(),
+        "@microsoft.graph.downloadUrl":
+            format!("https://contoso-my.sharepoint.com{FILE_DOWNLOAD}?UniqueId=made-up&tempauth=made-up"),
+    });
+    let download = FileDownload::of(FILE_LINK).unwrap();
+    let share = download.share();
+    mock.mount(
+        Mock::given(method("GET"))
+            .and(path(format!("/v1.0/shares/{share}/driveItem")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(item))
+            // over the mock's own answer to every request
+            .with_priority(1),
+    )
+    .await;
+    mock.serve_ranged(FILE_DOWNLOAD, "application/pdf", FILE_BYTES.to_vec())
+        .await;
+}
+
 /// The title of a's chat with b, as `chats` gives it.
 fn chat_title(lab: &Lab) -> String {
     let chats = lab.ctl(&["--json", "chats"]).json();
@@ -331,7 +357,7 @@ fn chat_title(lab: &Lab) -> String {
 
 #[test]
 fn a_message_event_carries_its_file_and_its_chat_s_title_and_download_saves_the_file() {
-    let (_runtime, _dir, lab) = started_lab();
+    let (runtime, _dir, lab) = started_lab();
     let title = chat_title(&lab);
     let args = [
         "--json",
@@ -365,6 +391,29 @@ fn a_message_event_carries_its_file_and_its_chat_s_title_and_download_saves_the_
         .find(|row| row["id"] == event["message"])
         .unwrap_or_else(|| panic!("no row of the event: {messages}"));
     assert_eq!(row["attachments"], event["attachments"], "{row}");
+    runtime.block_on(serve_the_file(&lab.mock));
+    let out = tempfile::tempdir().unwrap();
+    let message = event["message"].as_str().unwrap();
+    let args = [
+        "download",
+        AB_CHAT,
+        message,
+        "--index",
+        "1",
+        "--out",
+        out.path().to_str().unwrap(),
+    ];
+    let run = lab.ctl(&args);
+    let saved = out.path().join("plan.pdf");
+    assert_eq!(
+        (run.code, run.stdout.trim()),
+        (
+            0,
+            format!("saved {} ({} bytes)", saved.display(), FILE_BYTES.len()).as_str()
+        ),
+        "{run:?}"
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), FILE_BYTES);
 
     let args = [
         "wait",
