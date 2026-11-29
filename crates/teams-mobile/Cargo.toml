@@ -40,12 +40,15 @@ uniffi.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+# the tests wait for the facade's calls on an executor without a tokio context, as the app's executor is
+futures-executor.workspace = true
+futures-util.workspace = true
 # the own server's account management in the tests' in-process server
 ngteams-server.workspace = true
 # the in-process server's certificate authority
 rcgen = { workspace = true, features = ["pem"] }
 tempfile.workspace = true
-# the engines against the mock chat service and its Trouter (`src/session/tests.rs`)
+# the engines against the mock chat service and its Trouter (`tests/support/session_mock.rs`)
 teams-mock.workspace = true
 teams-proto = { workspace = true, features = ["test-support"] }
 teams-store.workspace = true

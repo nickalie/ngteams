@@ -10,12 +10,15 @@
 //! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
 //! - [`themes`]: the theme catalog, from the same constants as the desktop's.
 //!
-//! **Threads.** The facade owns one tokio runtime with two workers for its own work: the sign-ins, the starts of the
-//! engines and the event pulls. Each engine keeps its own thread and runtime. No call blocks its caller: a call that
-//! does I/O is async (a Kotlin `suspend` function), and a sync call is pure.
+//! **Threads.** The facade owns one tokio runtime with two workers for the event pumps. The sign-ins, the account
+//! files and the starts and stops of the engines run on its blocking threads, because they read files and the
+//! platform's key. Each engine keeps its own thread and runtime. No call blocks its caller: a call that does I/O is
+//! async (a Kotlin `suspend` function), and every other sync call is pure, except [`Mobile::start`]: once per
+//! process it builds the runtime and opens the log, so call it off the main thread.
 //!
 //! **Tokens.** The secret store is the sealed-file store of `teams-auth`, sealed by the platform's key
-//! ([`Platform::seal`]: the Android Keystore). A token never crosses the FFI.
+//! ([`Platform::seal`]: the Android Keystore). The platform seals and opens the token bytes, so a token crosses the FFI
+//! only into [`Platform::seal`] and out of [`Platform::open`]; no other call carries one.
 
 uniffi::setup_scaffolding!();
 

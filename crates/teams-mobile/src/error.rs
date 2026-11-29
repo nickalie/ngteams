@@ -1,5 +1,6 @@
 //! The one error of the facade. No variant carries a token, a code or a URL with a code: a `reason` is what the user
-//! is told, a `kind` is the engine's name of its error ([`teams_core::engine::EngineError::kind`]).
+//! is told, a `kind` names what failed: the engine's name of its error ([`teams_core::engine::EngineError::kind`]), or
+//! one of the facade's own: `runtime`, `secrets`, `store`, `transport`, `files` or `already running`.
 
 use teams_app::accounts::PersonalError;
 use teams_auth::secrets::SecretError;

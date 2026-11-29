@@ -5,9 +5,8 @@
 //! signed-in account and runs until the account is removed or the process ends.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_app::accounts::{AccountFiles, PersonalAccount, PersonalPaths};
 use teams_app::forget::{self, ForgetError, Forgot};
@@ -69,12 +68,12 @@ struct Inner {
     sealer: Arc<dyn Sealer>,
     floor: CallFloor,
     sessions: Mutex<BTreeMap<String, Arc<AccountSession>>>,
-    /// Held while an engine starts: two calls never start two engines of one account.
-    starting: tokio::sync::Mutex<()>,
+    /// One lock per account, held while its engine starts or stops: two calls never run two engines of one account,
+    /// and a slow start holds back no other account.
+    starting: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
 }
 
 static STARTED: Mutex<Option<Arc<Mobile>>> = Mutex::new(None);
-static LOG: OnceLock<()> = OnceLock::new();
 
 impl Mobile {
     /// A facade over `config` that is not the process's: for tests, which open several in one process. It installs no
@@ -98,32 +97,38 @@ impl Mobile {
                 sealer: Arc::new(PlatformSealer(Arc::clone(&config.platform))),
                 floor: CallFloor::new(),
                 sessions: Mutex::new(BTreeMap::new()),
-                starting: tokio::sync::Mutex::new(()),
+                starting: Mutex::new(BTreeMap::new()),
             }),
         }))
     }
 
-    /// Runs `work` on the facade's runtime and gives its answer to any executor.
-    async fn run<T: Send + 'static>(
+    /// Runs the blocking `work` on a blocking thread of the runtime: it runs to its end even when the caller stops
+    /// waiting.
+    async fn blocking<T: Send + 'static>(
         &self,
-        work: impl Future<Output = Result<T, MobileError>> + Send + 'static,
+        work: impl FnOnce(&Inner, &tokio::runtime::Handle) -> Result<T, MobileError> + Send + 'static,
     ) -> Result<T, MobileError> {
-        self.runtime.spawn(work).await.unwrap_or(Err(MobileError::Stopped))
+        let inner = Arc::clone(&self.inner);
+        let runtime = self.runtime.handle().clone();
+        let task = self.runtime.spawn_blocking(move || work(&inner, &runtime));
+        task.await.unwrap_or(Err(MobileError::Stopped))
     }
 
-    /// Runs the blocking `work` with the facade's own-server steps on a blocking thread of the runtime.
-    async fn own(&self, work: impl FnOnce(Own) -> OwnSignInEnd + Send + 'static) -> Result<OwnSignInEnd, MobileError> {
-        let inner = Arc::clone(&self.inner);
-        let task = self.runtime.spawn_blocking(move || work(inner.own()));
-        let ended = task.await.map_err(|_| MobileError::Stopped)?;
-        if let OwnSignInEnd::Signed { account } = &ended {
-            // a session of the account that signs in again runs on the old tokens: the next `account` starts anew
-            let old = self.inner.take_session(&account.id);
-            if let Some(old) = old {
-                old.stop().await;
+    /// Runs the blocking own-server `work` (see [`Mobile::blocking`]); after a sign-in, the account's running session
+    /// stops.
+    async fn own(
+        &self,
+        work: impl FnOnce(&Inner) -> Result<OwnSignInEnd, MobileError> + Send + 'static,
+    ) -> Result<OwnSignInEnd, MobileError> {
+        self.blocking(move |inner, runtime| {
+            let ended = work(inner)?;
+            if let OwnSignInEnd::Signed { account } = &ended {
+                // a session of the account that signs in again runs on the old tokens: the next `account` starts anew
+                inner.stop_session(&account.id, runtime);
             }
-        }
-        Ok(ended)
+            Ok(ended)
+        })
+        .await
     }
 }
 
@@ -142,7 +147,7 @@ impl Mobile {
             return Ok(Arc::clone(mobile));
         }
         let mobile = Self::open(&config)?;
-        LOG.get_or_init(|| install_log(&config, &mobile.inner.files));
+        install_log(&config, &mobile.inner.files);
         *started = Some(Arc::clone(&mobile));
         Ok(mobile)
     }
@@ -152,8 +157,7 @@ impl Mobile {
     /// # Errors
     /// [`MobileError::Refused`] when the accounts file cannot be read.
     pub async fn accounts(&self) -> Result<Vec<AccountInfo>, MobileError> {
-        let inner = Arc::clone(&self.inner);
-        self.run(async move { inner.accounts() }).await
+        self.blocking(|inner, _| inner.accounts()).await
     }
 
     /// The running session of the account `id`; its engine starts on the first call.
@@ -162,9 +166,7 @@ impl Mobile {
     /// [`MobileError::NotFound`] for no such account, [`MobileError::SignedOut`] when it has no tokens, or why its
     /// engine did not start.
     pub async fn account(&self, id: String) -> Result<Arc<AccountSession>, MobileError> {
-        let inner = Arc::clone(&self.inner);
-        let runtime = self.runtime.handle().clone();
-        self.run(async move { inner.session(&id, &runtime).await }).await
+        self.blocking(move |inner, runtime| inner.session(&id, runtime)).await
     }
 
     /// Removes the account `id`: its engine stops, its tokens, region and entry go. Its store stays.
@@ -172,8 +174,7 @@ impl Mobile {
     /// # Errors
     /// [`MobileError::NotFound`] for no such account, or why something of it did not go.
     pub async fn remove(&self, id: String) -> Result<(), MobileError> {
-        let inner = Arc::clone(&self.inner);
-        self.run(async move { inner.remove(&id).await }).await
+        self.blocking(move |inner, runtime| inner.remove(&id, runtime)).await
     }
 
     /// Signs in on an own server with a password: a new account, or `again` (the id of an account that signs in
@@ -188,9 +189,12 @@ impl Mobile {
         user: String,
         password: String,
     ) -> Result<OwnSignInEnd, MobileError> {
-        let again = self.inner.again(again.as_deref())?;
         let password = Secret::new(password);
-        self.own(move |own| own.sign_in(again, &server, &user, &password)).await
+        self.own(move |inner| {
+            let again = inner.again(again.as_deref())?;
+            Ok(inner.own().sign_in(again, &server, &user, &password))
+        })
+        .await
     }
 
     /// Creates the first administrator of a new own server, then signs it in.
@@ -202,7 +206,8 @@ impl Mobile {
         server: OwnServerForm,
         admin: NewAdminForm,
     ) -> Result<OwnSignInEnd, MobileError> {
-        self.own(move |own| own.create_admin(&server, &admin)).await
+        self.own(move |inner| Ok(inner.own().create_admin(&server, &admin)))
+            .await
     }
 
     /// Replaces a password that the own server wants changed (after [`OwnSignInEnd::MustChangePassword`]), then signs
@@ -218,10 +223,12 @@ impl Mobile {
         current: String,
         new: String,
     ) -> Result<OwnSignInEnd, MobileError> {
-        let again = self.inner.again(again.as_deref())?;
         let (current, new) = (Secret::new(current), Secret::new(new));
-        self.own(move |own| own.change_password(again, &server, &user, &current, &new))
-            .await
+        self.own(move |inner| {
+            let again = inner.again(again.as_deref())?;
+            Ok(inner.own().change_password(again, &server, &user, &current, &new))
+        })
+        .await
     }
 
     /// The theme that the saved appearance shows while the system is dark (`system_dark`) or light.
@@ -289,24 +296,45 @@ impl Inner {
         id.map(|id| self.find(id)).transpose()
     }
 
-    async fn session(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<Arc<AccountSession>, MobileError> {
-        let _starting = self.starting.lock().await;
-        if let Some(session) = self.running(id) {
+    /// The lock of the account `id` (see [`Inner::starting`]).
+    fn start_lock(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.starting.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(locks.entry(id.to_ascii_lowercase()).or_default())
+    }
+
+    /// Stops the running session of the account `id`, if one runs.
+    fn stop_session(&self, id: &str, runtime: &tokio::runtime::Handle) {
+        let lock = self.start_lock(id);
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(old) = self.take_session(id) {
+            runtime.block_on(old.stop());
+        }
+    }
+
+    fn session(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<Arc<AccountSession>, MobileError> {
+        let key = self.find(id)?.id();
+        let lock = self.start_lock(&key);
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = self.running(&key) {
             return Ok(session);
         }
-        let account = self.find(id)?;
+        // read again under the lock: a removal or a sign-in can have changed the entry
+        let account = self.find(&key)?;
         let store = self.store()?;
-        if !signin::ready(&self.files, &account, &store).await.unwrap_or(false) {
+        if !runtime
+            .block_on(signin::ready(&self.files, &account, &store))
+            .unwrap_or(false)
+        {
             return Err(MobileError::SignedOut);
         }
-        if account.server.is_some() && signin::region_again(&self.files, &account, &store).await.is_err() {
+        if account.server.is_some()
+            && runtime
+                .block_on(signin::region_again(&self.files, &account, &store))
+                .is_err()
+        {
             log::info!("an own server's region was not asked again: the saved one is used");
         }
-        let (files, floor) = (self.files.clone(), self.floor.clone());
-        let named = account.clone();
-        let started = tokio::task::spawn_blocking(move || start_engine(&files, &named, floor, store))
-            .await
-            .map_err(|_| MobileError::Stopped)??;
+        let started = start_engine(&self.files, &account, self.floor.clone(), store)?;
         let session = Arc::new(AccountSession::over(
             AccountInfo::of(&account, true),
             started.handle,
@@ -314,17 +342,19 @@ impl Inner {
             runtime,
         ));
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.insert(account.id().to_ascii_lowercase(), Arc::clone(&session));
+        sessions.insert(key.to_ascii_lowercase(), Arc::clone(&session));
         Ok(session)
     }
 
-    async fn remove(&self, id: &str) -> Result<(), MobileError> {
-        let account = self.find(id)?;
-        if let Some(session) = self.take_session(&account.id()) {
-            session.stop().await;
+    fn remove(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<(), MobileError> {
+        let key = self.find(id)?.id();
+        let lock = self.start_lock(&key);
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = self.take_session(&key) {
+            runtime.block_on(session.stop());
         }
         let store = self.store()?;
-        match forget::forget(&self.files, &account.id(), &store).await {
+        match runtime.block_on(forget::forget(&self.files, &key, &store)) {
             Ok(Forgot::Account { .. }) => Ok(()),
             Ok(Forgot::Nothing) => Err(MobileError::NotFound),
             Err(ForgetError::Running { .. }) => Err(MobileError::failed("already running")),

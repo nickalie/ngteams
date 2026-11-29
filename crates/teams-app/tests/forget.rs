@@ -45,7 +45,7 @@ async fn signed_in(
 }
 
 #[tokio::test]
-async fn a_forget_waits_for_the_engine_lock_then_takes_one_account_and_keeps_the_other() -> TestResult {
+async fn a_forget_is_refused_while_the_engine_lock_is_held_then_takes_one_account_and_keeps_the_other() -> TestResult {
     let dir = tempfile::tempdir()?;
     let files = files_in(&dir);
     let secrets = MemorySecretStore::new();

@@ -4,12 +4,12 @@
 
 mod support;
 
-use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_util::future::join;
 use support::own_server::{OwnServer, PASSWORD};
-use support::{TestResult, block_on, config, xor_platform};
+use support::{TestResult, block_on, config, within, xor_platform};
 use teams_mobile::{
     AccountInfo, AccountSession, Change, ConnectionState, Mobile, MobileError, NewAdminForm, OwnServerForm,
     OwnSignInEnd, Platform, PlatformError,
@@ -41,7 +41,7 @@ fn sign_in(mobile: &Mobile, server: &OwnServer, user: &str) -> TestResult<Accoun
 fn pull_until(session: &AccountSession, wanted: impl Fn(&Change) -> bool) -> TestResult {
     let deadline = Instant::now() + Duration::from_secs(60);
     while Instant::now() < deadline {
-        let changes = block_on(timeout(session.next_events(64)))??;
+        let changes = within(session.next_events(64))??;
         assert!(!changes.is_empty());
         if changes.iter().any(&wanted) {
             return Ok(());
@@ -50,14 +50,10 @@ fn pull_until(session: &AccountSession, wanted: impl Fn(&Change) -> bool) -> Tes
     Err("the change did not come".into())
 }
 
-async fn timeout<T>(work: impl Future<Output = T>) -> TestResult<T> {
-    Ok(tokio::time::timeout(Duration::from_secs(60), work).await?)
-}
-
 /// Pulls until the session stopped.
 fn pull_until_stopped(session: &AccountSession) -> TestResult {
     loop {
-        match block_on(timeout(session.next_events(64)))? {
+        match within(session.next_events(64))? {
             Ok(_) => {}
             Err(MobileError::Stopped) => return Ok(()),
             Err(other) => return Err(format!("not stopped: {other}").into()),
@@ -85,6 +81,7 @@ fn two_accounts_sign_in_run_side_by_side_tell_their_changes_and_go_one_by_one() 
     let first = block_on(mobile.account(one.id.clone()))?;
     assert!(first.info().running);
     assert!(Arc::ptr_eq(&first, &block_on(mobile.account(one.id.to_uppercase()))?));
+    assert!(Arc::ptr_eq(&first, &block_on(mobile.account(ONE.to_owned()))?));
     let second = block_on(mobile.account(two.id.clone()))?;
     let running: Vec<bool> = block_on(mobile.accounts())?
         .iter()
@@ -204,6 +201,20 @@ fn a_password_that_must_change_is_replaced_then_signs_in() -> TestResult {
     assert!(matches!(wrong, OwnSignInEnd::Failed { .. }), "{wrong:?}");
     let changed = block_on(mobile.own_change_password(None, form(&server), ONE.to_owned(), PASSWORD.to_owned(), new))?;
     assert_eq!(signed(changed)?.upn, ONE);
+    Ok(())
+}
+
+#[test]
+fn two_calls_at_once_for_one_account_start_one_engine() -> TestResult {
+    let server = OwnServer::start()?;
+    server.add_admin()?;
+    server.add_user(ONE, "One Example")?;
+    let dir = tempfile::tempdir()?;
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+    let one = sign_in(&mobile, &server, ONE)?;
+
+    let (first, second) = block_on(join(mobile.account(one.id.clone()), mobile.account(ONE.to_owned())));
+    assert!(Arc::ptr_eq(&first?, &second?));
     Ok(())
 }
 

@@ -143,7 +143,8 @@ impl AccountSession {
         self.info.clone()
     }
 
-    /// Waits for at least one change and gives up to `max` of them, each one once (a typing change each time).
+    /// Waits for at least one change and gives up to `max` of them, each one once (a typing change each time, and a
+    /// connection change only as the last state that the batch saw).
     ///
     /// # Errors
     /// [`MobileError::Stopped`] once the engine stopped and every change was pulled.
@@ -161,8 +162,8 @@ impl AccountSession {
     }
 }
 
-/// Waits for the first change of `changes`, then takes the queued ones up to `max` (at least one), each one once and
-/// every typing change.
+/// Waits for the first change of `changes`, then takes the queued ones up to `max` (at least one), each one once, every
+/// typing change, and of the connection changes only the last.
 async fn pull(
     changes: &tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
     max: u32,
@@ -173,7 +174,10 @@ async fn pull(
     let mut pulled = vec![first];
     while pulled.len() < max {
         let Ok(change) = changes.try_recv() else { break };
-        if matches!(change, Change::Typing { .. }) || !pulled.contains(&change) {
+        if matches!(change, Change::Connection { .. }) {
+            pulled.retain(|pulled| !matches!(pulled, Change::Connection { .. }));
+            pulled.push(change);
+        } else if matches!(change, Change::Typing { .. }) || !pulled.contains(&change) {
             pulled.push(change);
         }
     }

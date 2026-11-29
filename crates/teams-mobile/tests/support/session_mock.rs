@@ -306,3 +306,22 @@ async fn a_pull_gives_each_change_once_and_every_typing_change() {
     drop(queue);
     assert_eq!(super::pull(&changes, 4).await, Err(MobileError::Stopped));
 }
+
+#[tokio::test]
+async fn a_pull_ends_on_the_last_connection_state_of_its_batch() {
+    let (queue, changes) = tokio::sync::mpsc::unbounded_channel();
+    let state = |state| Change::Connection { state };
+    for change in [
+        state(ConnectionState::Connected),
+        Change::Teams,
+        state(ConnectionState::Disconnected),
+        state(ConnectionState::Connected),
+    ] {
+        queue.send(change).unwrap();
+    }
+    let changes = tokio::sync::Mutex::new(changes);
+    assert_eq!(
+        super::pull(&changes, 8).await,
+        Ok(vec![Change::Teams, state(ConnectionState::Connected)])
+    );
+}

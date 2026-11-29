@@ -12948,6 +12948,8 @@ version = "0.1.0"
 name = "teams-mobile"
 version = "0.1.0"
 dependencies = [
+ "futures-executor",
+ "futures-util",
  "log",
  "ngteams-server",
  "rcgen",

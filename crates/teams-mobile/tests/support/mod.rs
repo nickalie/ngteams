@@ -4,7 +4,11 @@
 pub mod own_server;
 
 use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::{Either, select};
 
 use teams_mobile::{Config, Platform, PlatformError};
 
@@ -36,12 +40,23 @@ pub fn config(dir: &tempfile::TempDir, platform: Arc<dyn Platform>) -> Config {
     }
 }
 
-/// Waits for `work` on a runtime of the test's own, as the app's executor waits for a `suspend` call.
-#[expect(clippy::panic, reason = "a test without its runtime cannot run")]
+/// Waits for `work` without a tokio context, as the app's executor waits for a `suspend` call.
 pub fn block_on<T>(work: impl Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
-    match runtime {
-        Ok(runtime) => runtime.block_on(work),
-        Err(error) => panic!("the test's runtime: {error}"),
+    futures_executor::block_on(work)
+}
+
+/// Waits for `work` as [`block_on`] does, for a minute at most: only the timer runs on a runtime of the test's own.
+pub fn within<T>(work: impl Future<Output = T>) -> TestResult<T> {
+    let timer = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_time()
+        .build()?;
+    let limit = {
+        let _timer = timer.enter();
+        tokio::time::sleep(Duration::from_secs(60))
+    };
+    match block_on(select(pin!(work), pin!(limit))) {
+        Either::Left((done, _)) => Ok(done),
+        Either::Right(_) => Err("no answer within a minute".into()),
     }
 }
