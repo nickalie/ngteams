@@ -7,7 +7,8 @@
 //! - **A channel** with a post's file and a reply's link, named by its id.
 //! - **A chat with none**, and a name that no chat has.
 //! - **A mixed chat**: the account's own file and link, a message with two files and a link, and an edited message
-//!   that kept one of its files. Each file has its own link and bytes, so a download by a wrong index shows.
+//!   whose stored files are only the one that the edit kept. Each file has its own link and bytes, so a download by
+//!   a wrong index shows.
 //! - **A paged chat** with two links at one time, and **a big chat** whose 1000 rows do not fit on one answer's line.
 //!
 //! Every id, link, name and byte is made up. Nothing leaves loopback.
@@ -87,7 +88,7 @@ const MIXED_TOPIC: &str = "Mixed things";
 const OWN: &str = "1700000013000";
 /// Two files and a link.
 const PAIR: &str = "1700000012000";
-/// An edit removed the first of its two files.
+/// An edited message: the store keeps only the file that the edit kept.
 const EDITED: &str = "1700000011000";
 /// Each file of `MIXED`: its name, its link, its download's path and its bytes.
 const MIXED_FILES: [(&str, &str, &str, &[u8]); 4] = [
@@ -291,7 +292,8 @@ fn seed_paged(store: &mut Store) {
     }
 }
 
-/// The link `n` of `BIG`'s message `m`: about 4.5 kB, so 1000 rows are more than one answer's line.
+/// The link `n` of `BIG`'s message `m`: about 4.5 kB, as both the row's link and its name, so 1000 rows are more than
+/// one answer's line.
 fn big_link(m: usize, n: usize) -> String {
     format!("https://example.com/made-up-big/{m}/{n}?pad={}", "p".repeat(4500))
 }
@@ -371,28 +373,7 @@ async fn serve(server: &MockServer) {
     for (_, link, download, bytes) in MIXED_FILES {
         serve_file(server, link, download, bytes).await;
     }
-    let item = json!({
-        "id": "made-up-cli-file", "size": FILE_BYTES.len(),
-        "@microsoft.graph.downloadUrl": format!("https://contoso-my.sharepoint.com{DOWNLOAD}?UniqueId=made-up&tempauth=made-up"),
-    });
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "/v1.0/shares/{}/driveItem",
-            FileDownload::of(OTHER).unwrap().share()
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(item))
-        .mount(server)
-        .await;
-    let range = format!("bytes 0-{}/{}", FILE_BYTES.len() - 1, FILE_BYTES.len());
-    Mock::given(method("GET"))
-        .and(path(DOWNLOAD))
-        .respond_with(
-            ResponseTemplate::new(206)
-                .insert_header("Content-Range", range)
-                .set_body_bytes(FILE_BYTES),
-        )
-        .mount(server)
-        .await;
+    serve_file(server, OTHER, DOWNLOAD, FILE_BYTES).await;
 }
 
 /// a's app with its engine on wiremock, serving its control socket.
@@ -747,7 +728,7 @@ fn an_agent_downloads_each_listed_file_by_its_row_and_gets_its_bytes() {
 fn a_person_follows_each_page_s_until_line_to_the_last_page() {
     let lab = Lab::start(false);
     let (mut until, mut links, mut pages) = (None::<String>, Vec::new(), Vec::new());
-    loop {
+    for _ in 0..4 {
         let mut args = vec!["shared", PAGED_TOPIC, "--limit", "4"];
         if let Some(until) = &until {
             args.extend(["--until", until.as_str()]);
@@ -760,6 +741,7 @@ fn a_person_follows_each_page_s_until_line_to_the_last_page() {
             break;
         }
     }
+    assert!(until.is_none(), "paging never ended: {pages:?}");
     assert_eq!(links, (1..=7).map(paged_link).collect::<Vec<_>>());
     // the first page leaves out the second link of the fourth message's time, so it holds three
     assert_eq!(
