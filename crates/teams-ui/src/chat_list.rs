@@ -358,10 +358,15 @@ pub async fn chat_name(core: &dyn Core, conversation: &Conversation) -> SharedSt
 
 /// What a chat is called from the store alone: [`chat_name`], except that a bot's 1:1 chat is named by the name its
 /// messages gave, never by its app, as an app's read can wait on the service. A bot is found by its `28:` member,
-/// else by a `28:` sender in `page`.
+/// else by a `28:` sender in `page` or in the chat's newest stored messages, as the list finds it.
 pub async fn stored_chat_name(core: &dyn Core, conversation: &Conversation, page: &[Message]) -> SharedString {
     let members = core.members(conversation.id.clone()).await.unwrap_or_default();
-    name_of(core, conversation, &members, page, Apps::Unread).await.name
+    let alone = conversation.kind == ConversationKind::OneToOne && members.iter().all(|member| member.mri == core.me());
+    let mut page = page.to_vec();
+    if alone && let Ok(stored) = core.messages(conversation.id.clone(), None, PREVIEW_PAGE).await {
+        page.extend(stored.messages);
+    }
+    name_of(core, conversation, &members, &page, Apps::Unread).await.name
 }
 
 /// Whether a chat's name may read a bot's app.

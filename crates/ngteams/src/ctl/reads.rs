@@ -1548,9 +1548,11 @@ mod tests {
     const BOT_CHAT: &str =
         "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-0000000000bb@unq.gbl.spaces";
 
-    /// A bot's 1:1 chat stored with `members`; an app read fails the test, as the event stream must not wait on one.
+    /// A bot's 1:1 chat stored with `members` and the messages `stored`; an app read fails the test, as the event
+    /// stream must not wait on one.
     struct BotChat {
         members: Vec<Member>,
+        stored: Vec<Message>,
     }
 
     impl Core for BotChat {
@@ -1572,6 +1574,13 @@ mod tests {
             Reply::ready(Ok(self.members.clone()))
         }
 
+        fn messages(&self, _: String, _: Option<PageCursor>, _: usize) -> Reply<MessagePage> {
+            Reply::ready(Ok(MessagePage {
+                messages: self.stored.clone(),
+                next: None,
+            }))
+        }
+
         fn bot_app(&self, _: String) -> Reply<Option<teams_proto::StoreApp>> {
             panic!("an event's title reads no app")
         }
@@ -1581,7 +1590,6 @@ mod tests {
         }
 
         stopped! {
-            messages(String, Option<PageCursor>, usize) -> MessagePage;
             load_older(String) -> Option<Synced>;
             write(Action) -> OutboxEntry;
             resend(i64) -> OutboxEntry;
@@ -1619,24 +1627,40 @@ mod tests {
 
     #[gpui::test]
     async fn a_bot_s_chat_is_titled_on_an_event_from_the_store_alone() {
-        let mut said = message(1);
-        said.conversation_id = BOT_CHAT.to_owned();
-        said.sender = Some(BOT.to_owned());
-        let title = async |members: &[&str]| {
+        let in_chat = |at: i64, sender: &str| {
+            let mut said = message(at);
+            said.conversation_id = BOT_CHAT.to_owned();
+            said.sender = Some(sender.to_owned());
+            said
+        };
+        let from_bot = in_chat(1, BOT);
+        let from_me = in_chat(2, ME);
+        let title = async |members: &[&str], stored: &[&Message], said: &Message| {
             let core = BotChat {
                 members: members.iter().map(|mri| Member::new(mri, None)).collect(),
+                stored: stored.iter().map(|&message| message.clone()).collect(),
             };
-            event_row(&core, &said, ReadText::default()).await.chat_title
+            event_row(&core, said, ReadText::default()).await.chat_title
         };
         assert_eq!(
-            title(&[ME, BOT]).await.as_deref(),
+            title(&[ME, BOT], &[], &from_me).await.as_deref(),
             Some(chat_list::BOT),
             "a `28:` member"
         );
         assert_eq!(
-            title(&[]).await.as_deref(),
+            title(&[], &[], &from_bot).await.as_deref(),
             Some(chat_list::BOT),
             "no member stored: the bot's message names it"
+        );
+        assert_eq!(
+            title(&[], &[&from_me, &from_bot], &from_me).await.as_deref(),
+            Some(chat_list::BOT),
+            "no member stored: the bot's stored message names it on the account's own message"
+        );
+        assert_eq!(
+            title(&[], &[&from_me], &from_me).await.as_deref(),
+            Some(chat_list::UNKNOWN_USER),
+            "no message from the bot stored: its id alone names no bot"
         );
     }
 

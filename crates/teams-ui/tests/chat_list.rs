@@ -611,6 +611,15 @@ fn a_bot_s_chat_is_named_by_its_app_and_from_the_store_alone_by_what_it_is() {
     assert_eq!(stored(std::slice::from_ref(&sent)), BOT);
     assert_eq!(stored(&[]), UNKNOWN_USER);
     assert_eq!(at_once(chat_name(core, &conversation)).to_string(), "Made-up Helper");
+    // the bot's stored message names it too, as the list finds it, also on the account's own message
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(A_BOT.to_owned(), vec![sent.clone()]);
+    let own = message(A_BOT, "2", core.me(), "hello", 2);
+    assert_eq!(stored(std::slice::from_ref(&own)), BOT);
+    assert_eq!(stored(&[]), BOT);
     // a person's chat is named alike both ways
     let (read, stored) = names(AB, ConversationKind::OneToOne);
     assert_eq!(read, stored);
