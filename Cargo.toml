@@ -232,6 +232,8 @@ libwebrtc = "=0.3.55"
 jni = "0.22.4"
 # ... and the older one that libwebrtc's Android init takes its JavaVM and Context in
 jni-webrtc = { package = "jni", version = "0.21.1" }
+# ... and the build helper of libwebrtc's bindings, whose JNI exports the phone library's build script repeats
+webrtc-sys-build = "=0.3.21"
 log = "0.4.34"
 # the STUN long-term credential key: MD5(username:realm:password), RFC 8489 9.2.2
 md-5 = "0.11.0"

@@ -18,9 +18,11 @@
 //! async (a Kotlin `suspend` function), and every other sync call is pure, except [`Mobile::start`]: once per
 //! process it builds the runtime and opens the log, so call it off the main thread.
 //!
-//! **Builds.** Without features the library has the chats and no call media. The `calls` build adds the engine's
-//! calls (libwebrtc, and AAudio on Android). On Android the app loads the library with `System.loadLibrary` first, so
-//! that its load initializes the platform's TLS verifier and, with `calls`, libwebrtc (`android.rs`).
+//! **Builds.** Without features the library has the chats and no call media. The `calls` build links the engine's
+//! call media (libwebrtc, and AAudio on Android) and initializes libwebrtc at the load, but the engines still start
+//! without calls: the facade does not give them devices yet. On Android the app loads the library with
+//! `System.loadLibrary` first, so that its load initializes the platform's TLS verifier and, with `calls`, libwebrtc
+//! (`android.rs`).
 //!
 //! **Tokens.** The secret store is the sealed-file store of `teams-auth`, sealed by the platform's key
 //! ([`Platform::seal`]: the Android Keystore). The platform seals and opens the token bytes, so a token crosses the FFI

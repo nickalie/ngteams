@@ -239,12 +239,19 @@ that app run and chats keep working.
 On Android, the calls build of the phone library (`teams-mobile` with feature `calls`) links `teams-media` without
 GStreamer and the effects (its features `gstreamer` and `effects`, which every desktop crate turns on). Its microphone
 and speaker are AAudio's (`devices::android`), with the voice-call preset that gives the platform's echo cancellation.
+The engines do not get calls yet: the facade does not give them these devices, so the calls build only links the call
+media and initializes libwebrtc.
 The library links LiveKit's prebuilt Android libwebrtc (`webrtc-android-arm64-release`, `webrtc-android-x64-release`,
 one `LK_CUSTOM_WEBRTC` for each ABI when you give a local one). Build it with `cargo ndk -t arm64-v8a -t x86_64 -P 29
 build --profile android -p teams-mobile --lib --features calls`. The library's build script links it with 16 KB pages.
 The app must load it with `System.loadLibrary("teams_mobile")` before the first FFI call: its `JNI_OnLoad` initializes
-the platform's TLS verifier and, in the calls build, libwebrtc. The calls APK must also hold libwebrtc's Java classes
-(`libwebrtc.jar` of the same archive).
+the platform's TLS verifier and, in the calls build, libwebrtc. The library's build script also keeps and exports
+libwebrtc's `Java_livekit_org_webrtc_*` JNI functions. Every APK (chats and calls) must hold the verifier's Java part:
+the `rustls:rustls-platform-verifier` Maven package from the crate's Maven repository, at the version in `Cargo.lock`
+(the crate's README has the Gradle setup), and the ProGuard rule
+`-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }`. Without it the library loads, but every
+HTTPS request and the Trouter socket fail at the certificate check. The calls APK must also hold libwebrtc's Java
+classes (`libwebrtc.jar` of the same archive). A failed load writes its cause to logcat (tag `teams_mobile`).
 
 A video a message carries is played in its card by the system's GStreamer (`teams-media`'s `player`: `playbin` on an
 `appsrc` the engine feeds, its frames and sound to appsinks, the sound on the device seam's speaker). The build needs

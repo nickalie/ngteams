@@ -334,11 +334,13 @@ mod tests {
         assert_eq!(out, ramp(480, 4));
     }
 
-    /// A stream that counts its opens and drops, and keeps the reopen handle its error callback would have.
+    /// A stream that counts its opens and drops, notes the drops each open saw, and keeps the reopen handle its error
+    /// callback would have.
     #[derive(Clone, Default)]
     struct Fake {
         opens: Arc<AtomicUsize>,
         drops: Arc<AtomicUsize>,
+        drops_at_open: Arc<Mutex<Vec<usize>>>,
         fail_from: Arc<Mutex<Option<usize>>>,
         reopen: Arc<Mutex<Option<Reopen>>>,
     }
@@ -353,6 +355,10 @@ mod tests {
 
     impl Fake {
         fn open(&self, reopen: Reopen) -> Result<FakeStream, DeviceError> {
+            self.drops_at_open
+                .lock()
+                .unwrap()
+                .push(self.drops.load(Ordering::SeqCst));
             let open = self.opens.fetch_add(1, Ordering::SeqCst);
             if self.fail_from.lock().unwrap().is_some_and(|from| open >= from) {
                 return Err(DeviceError::Native("no device".to_owned()));
@@ -412,8 +418,8 @@ mod tests {
         fake.disconnect();
         Fake::wait_for(&fake.opens, 2);
         assert_eq!(
-            fake.drops.load(Ordering::SeqCst),
-            1,
+            *fake.drops_at_open.lock().unwrap(),
+            [0, 1],
             "the old stream is dropped before the new one opens"
         );
         for _ in 0..2 {
