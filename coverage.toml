@@ -132,7 +132,7 @@ sha256 = "0f7139e9fde996fa5771555828e546ab5bf8dd4d9eeb3f220cd351ba6b9779ad"
 reason = "module declarations, re-exports and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-media/src/lib.rs"]
-sha256 = "613f6a3d4678cd96ec98094252624044f14082f07bcc02c487bf7efd9cb3fa48"
+sha256 = "420b3401f026412d21bac6569e96c538dbc79faccbcbd5176a9cc0bc06070d27"
 reason = "module declarations and derived error type only; no authored executable bodies"
 
 [unmapped_sources."crates/teams-media/src/video.rs"]
@@ -589,27 +589,27 @@ context = { "crates/proto-lab/src/lib.rs" = "8d3871c865c472e3b5bcd76d93027c67ff8
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire.rs"]
 sha256 = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3"
 reason = "Linux-only PipeWire device and loop-thread backend, selected by the cfg(target_os = \"linux\") module in devices.rs; absent from native Windows compilation and still required by the Linux inventory."
-context = { "crates/teams-media/src/devices.rs" = "c83d5f121ae6f2da5c51d853d2afbf7a7a0a18ed95285bda6cdd4478aa35c8d5" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/listing.rs"]
 sha256 = "b8ad34b4f46e935c7ed2b28a92ee32dc8eed5cd564170b99ddf307ed0e8e30ea"
 reason = "Linux-only PipeWire registry and default-device watcher, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "c83d5f121ae6f2da5c51d853d2afbf7a7a0a18ed95285bda6cdd4478aa35c8d5", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/serve.rs"]
 sha256 = "f8dee682c0c58b16a9edb653a8fa6853bd17f4a14c974ccec8937f710e508781"
 reason = "Linux-only PipeWire loop-thread command handler, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "c83d5f121ae6f2da5c51d853d2afbf7a7a0a18ed95285bda6cdd4478aa35c8d5", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/streams.rs"]
 sha256 = "21f93a9c7adb2d9837beb72855ed97e4b11b180dffff28e23fb73ad07ad05c95"
 reason = "Linux-only PipeWire audio/video stream callbacks, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "c83d5f121ae6f2da5c51d853d2afbf7a7a0a18ed95285bda6cdd4478aa35c8d5", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "466fedaf426d315e5d4fdfbb821d4d079f413029dbd604b0a5968e1947f954a3" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/portal.rs"]
 sha256 = "0bfffc1309a9cea78bdcdfd4d00e8847097a758fa6fc3b87dff8ea8b2b0e9b44"
 reason = "Linux-only D-Bus camera and screen-cast portal boundary, selected by cfg(target_os = \"linux\") in devices.rs; absent from native Windows compilation and still required by the Linux inventory."
-context = { "crates/teams-media/src/devices.rs" = "c83d5f121ae6f2da5c51d853d2afbf7a7a0a18ed95285bda6cdd4478aa35c8d5" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4" }
 
 [unmapped_sources_windows."crates/teams-signin/src/engine.rs"]
 sha256 = "4770ca42f017d9a03fe9782ba5b624a7eef7f67d8831178a0a3eb6cd0fd22c8b"
