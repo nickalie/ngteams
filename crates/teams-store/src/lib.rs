@@ -59,6 +59,7 @@ pub use blocked_copies::BlockedCopy;
 pub use calendar::StoredEvent;
 pub use call_transcripts::{CallTranscript, TranscriptLine};
 pub use conversations::{Conversation, ConversationKind, Forgotten, ForgottenThread, Member};
+pub use file::remove_files;
 pub use messages::{Message, MessagePage, PageCursor, Reaction, ReactionChange, counts_unread};
 pub use outbox::{AttemptOutcome, CheckFailed, NewOutboxEntry, OutboxEntry, OutboxKind, OutboxState};
 pub use pictures::PictureCache;

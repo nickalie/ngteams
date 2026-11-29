@@ -3,7 +3,7 @@
 //! go (the refresh token, the skypetoken and its expiry, each under its id, [`PersonalAccount::id`]), then its region
 //! (`regions/<oid>.json`) and its entry in `accounts.toml`; the other accounts stay as they are. On the desktop its
 //! store stays (`store/<oid>.sqlite`, never another account's), to delete by hand. The phone app deletes it too, with
-//! its `-wal` and `-shm` files ([`StoreFile::Delete`]), as a phone user can't reach the app's private directory.
+//! its side files and its picture cache ([`StoreFile::Delete`], [`teams_store::remove_files`]), as a phone user can't reach the app's private directory.
 //!
 //! Refused while the account's engine runs (an `ngteams` open, in the tray too, or the phone app's engine): that
 //! engine's session keeps the tokens it holds and a renewal of its would store them again, so the account's engine
@@ -34,7 +34,7 @@ pub enum Forgot {
 pub enum StoreFile {
     /// The store stays, to delete by hand (the desktop).
     Keep,
-    /// The store and its `-wal` and `-shm` files go (the phone app).
+    /// The store, its side files and its picture cache go (the phone app).
     Delete,
 }
 
@@ -50,6 +50,9 @@ pub enum ForgetError {
     Lock(StoreError),
     #[error(transparent)]
     Secrets(#[from] SecretError),
+    /// A file of the store can't be deleted: the entry stays.
+    #[error(transparent)]
+    Store(StoreError),
     #[error("{}: {source}", path.display())]
     Remove { path: PathBuf, source: std::io::Error },
 }
@@ -100,11 +103,7 @@ pub async fn forget_with<S: SecretStore>(
     }
     let store = match (store, store_file) {
         (Some(store), StoreFile::Delete) => {
-            for suffix in ["", "-wal", "-shm"] {
-                let mut path = store.clone().into_os_string();
-                path.push(suffix);
-                remove_if_there(path.into())?;
-            }
+            teams_store::remove_files(&store).map_err(ForgetError::Store)?;
             None
         }
         (store, _) => store,

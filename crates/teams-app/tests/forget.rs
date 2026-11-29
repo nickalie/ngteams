@@ -8,7 +8,7 @@ use teams_app::forget::{ForgetError, Forgot, StoreFile, forget, forget_with};
 use teams_auth::authz::{skypetoken_expiry_key, skypetoken_key};
 use teams_auth::refresh::refresh_token_key;
 use teams_auth::secrets::{MemorySecretStore, Secret, SecretKey, SecretStore as _};
-use teams_store::EngineLock;
+use teams_store::{EngineLock, PictureCache, StoreError};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -114,7 +114,8 @@ async fn a_pending_account_goes_without_a_lock_and_a_region_that_will_not_go_kee
 }
 
 #[tokio::test]
-async fn a_forget_that_deletes_the_store_takes_its_wal_and_shm_too_and_keeps_the_other_store() -> TestResult {
+async fn a_forget_that_deletes_the_store_takes_its_side_files_and_picture_cache_and_keeps_the_other_store() -> TestResult
+{
     let dir = tempfile::tempdir()?;
     let files = files_in(&dir);
     let secrets = MemorySecretStore::new();
@@ -123,12 +124,16 @@ async fn a_forget_that_deletes_the_store_takes_its_wal_and_shm_too_and_keeps_the
         let account = signed_in(&files, upn, oid, &secrets).await?;
         let store = files.paths.store_file(&account).ok_or("no store file")?;
         fs::create_dir_all(store.parent().ok_or("no store dir")?)?;
-        let parts: Vec<_> = ["", "-wal", "-shm"]
-            .iter()
-            .map(|suffix| {
-                let mut part = store.clone().into_os_string();
-                part.push(suffix);
-                std::path::PathBuf::from(part)
+        let cache = PictureCache::file_beside(&store);
+        fs::create_dir_all(cache.parent().ok_or("no cache dir")?)?;
+        let parts: Vec<_> = [&store, &cache]
+            .into_iter()
+            .flat_map(|file| {
+                ["", "-wal", "-shm", "-journal"].map(|suffix| {
+                    let mut part = file.clone().into_os_string();
+                    part.push(suffix);
+                    std::path::PathBuf::from(part)
+                })
             })
             .collect();
         for part in &parts {
@@ -145,6 +150,8 @@ async fn a_forget_that_deletes_the_store_takes_its_wal_and_shm_too_and_keeps_the
         }
     );
     assert!(stores[0].iter().all(|part| !part.exists()), "{:?}", stores[0]);
+    let first_cache_dir = stores[0][4].parent().ok_or("no cache dir")?;
+    assert!(!first_cache_dir.exists(), "{}", first_cache_dir.display());
     assert!(stores[1].iter().all(|part| part.is_file()), "{:?}", stores[1]);
     assert_eq!(files.accounts()?.len(), 1);
     Ok(())
@@ -163,7 +170,7 @@ async fn a_store_part_that_will_not_go_keeps_the_entry() -> TestResult {
     fs::create_dir_all(wal.join("kept"))?;
     let failed = forget_with(&files, UPN, &secrets, StoreFile::Delete).await;
     assert!(
-        matches!(&failed, Err(ForgetError::Remove { path, .. }) if *path == wal),
+        matches!(&failed, Err(ForgetError::Store(StoreError::File { path, .. })) if *path == wal),
         "{failed:?}"
     );
     assert_eq!(files.accounts()?, vec![one]);

@@ -62,6 +62,39 @@ fn tighten(path: &Path) -> std::io::Result<()> {
     private::restrict_file(path)
 }
 
+/// Deletes the store at `store` with its side files, then its picture cache ([`crate::PictureCache::file_beside`])
+/// with its side files and the cache's directory when empty. What is not there is skipped; `<store>-runs/` stays.
+/// Call it only while the account's engine lock is held, so no engine has the store open.
+///
+/// # Errors
+/// [`StoreError::File`] for a file that is there and can't be deleted.
+pub fn remove_files(store: &Path) -> Result<(), StoreError> {
+    remove_with_sides(store)?;
+    let cache = crate::PictureCache::file_beside(store);
+    remove_with_sides(&cache)?;
+    if let Some(dir) = cache.parent() {
+        match std::fs::remove_dir(dir) {
+            Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty) => {
+                return Err(failed(dir)(error));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Deletes the database at `path` and its side files, skipping what is not there.
+pub(crate) fn remove_with_sides(path: &Path) -> Result<(), StoreError> {
+    let sides = SIDE_FILES.map(|suffix| side_file(path, suffix));
+    for gone in std::iter::once(path.to_path_buf()).chain(sides) {
+        match std::fs::remove_file(&gone) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(failed(&gone)(error)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn side_file(path: &Path, suffix: &str) -> PathBuf {
     let mut name = OsString::from(path.as_os_str());
     name.push(suffix);
@@ -77,5 +110,49 @@ mod tests {
         let path = Path::new("invalid\0store.sqlite");
         let error = prepare(path).unwrap_err();
         assert!(matches!(error, StoreError::File { path: failed, .. } if failed == path));
+    }
+
+    #[test]
+    fn removing_files_that_are_not_there_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        remove_files(&dir.path().join("store.sqlite")).unwrap();
+    }
+
+    #[test]
+    fn a_cache_directory_with_other_files_stays_and_the_runs_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store.sqlite");
+        let cache = crate::PictureCache::file_beside(&store);
+        let cache_dir = cache.parent().unwrap();
+        let runs = side_file(&store, "-runs");
+        std::fs::create_dir_all(cache_dir).unwrap();
+        std::fs::create_dir_all(&runs).unwrap();
+        std::fs::write(&store, "made-up").unwrap();
+        std::fs::write(&cache, "made-up").unwrap();
+        std::fs::write(cache_dir.join("other"), "made-up").unwrap();
+        remove_files(&store).unwrap();
+        assert!(!store.exists() && !cache.exists());
+        assert!(cache_dir.join("other").is_file() && runs.is_dir());
+    }
+
+    #[test]
+    fn a_cache_file_that_will_not_go_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store.sqlite");
+        let cache = crate::PictureCache::file_beside(&store);
+        std::fs::create_dir_all(cache.join("kept")).unwrap();
+        let error = remove_files(&store).unwrap_err();
+        assert!(matches!(error, StoreError::File { path, .. } if path == cache));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_path_that_is_a_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("store.sqlite");
+        let cache_dir = side_file(&store, "-cache");
+        std::fs::write(&cache_dir, "made-up").unwrap();
+        let error = remove_files(&store).unwrap_err();
+        assert!(matches!(error, StoreError::File { .. }), "{error:?}");
     }
 }

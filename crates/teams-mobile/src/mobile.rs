@@ -183,7 +183,8 @@ impl Mobile {
         self.blocking(move |inner, runtime| inner.session(&id, runtime)).await
     }
 
-    /// Removes the account `id`: its engine stops, its tokens, region and entry go. Its store stays.
+    /// Removes the account `id`: its engine stops, and its tokens, region, store (with its side files and picture
+    /// cache) and entry go.
     ///
     /// # Errors
     /// [`MobileError::NotFound`] for no such account, or why something of it did not go.
@@ -362,7 +363,9 @@ impl Inner {
             Err(ForgetError::Running { .. }) => Err(MobileError::failed("already running")),
             Err(ForgetError::Personal(error)) => Err(error.into()),
             Err(ForgetError::Secrets(error)) => Err(error.into()),
-            Err(ForgetError::Lock(_) | ForgetError::Remove { .. }) => Err(MobileError::failed("files")),
+            Err(ForgetError::Lock(_) | ForgetError::Store(_) | ForgetError::Remove { .. }) => {
+                Err(MobileError::failed("files"))
+            }
         }
     }
 }

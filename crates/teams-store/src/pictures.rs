@@ -70,7 +70,7 @@ impl PictureCache {
             Err(error @ StoreError::SchemaTooNew { .. }) => Err(error),
             Err(error) => {
                 log::info!("the picture cache couldn't be opened ({error}): it is made anew, empty");
-                remove(path)?;
+                file::remove_with_sides(path)?;
                 Self::connect(path, limit)
             }
             opened => opened,
@@ -185,21 +185,4 @@ fn total(conn: &Connection) -> Result<i64, StoreError> {
 /// A SHA-256: what the cache finds a picture by (of its key), and what its bytes are checked against.
 fn hash(data: &[u8]) -> Vec<u8> {
     Sha256::digest(data).to_vec()
-}
-
-/// Removes the cache's file and SQLite's files beside it, the ones there are.
-fn remove(path: &Path) -> Result<(), StoreError> {
-    let sides = file::SIDE_FILES.map(|suffix| file::side_file(path, suffix));
-    for gone in std::iter::once(path.to_path_buf()).chain(sides) {
-        match std::fs::remove_file(&gone) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(StoreError::File {
-                    path: gone,
-                    source: error,
-                });
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
