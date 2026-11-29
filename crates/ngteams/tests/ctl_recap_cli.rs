@@ -1,0 +1,614 @@
+//! QA of task 1043: a person reads a meeting's recap and its transcripts with `ngteamsctl calendar recap`,
+//! `calendar transcript`, `recap` and `transcript`, against the running app. Each `ngteamsctl` run is a process of its
+//! own: this test binary started again, which runs `teams_ctl::cli` as the `ngteamsctl` binary does. The app runs in
+//! this process, lab account a's engine on the mock's middle tier (`teams-mock`, loopback only), its MCPS and the
+//! personal site of the transcripts answered by the test's own synthetic answers.
+//!
+//! - **a recap**: a meeting with a recording and its transcript, by its event and by its chat, as text and as `--json`.
+//! - **a transcript**: the same meeting's transcript as timed lines with the speaker, all parts and `--part`.
+//! - **none**: a meeting that left nothing answers no parts and no transcript, not an error.
+//! - **errors**: an unknown event is `unknown_event`, an event with no Teams meeting `no_meeting`, an unknown chat
+//!   `unknown_chat`, a part that isn't one `bad_request`.
+//! - **a failed service**: a recap read that fails is `engine`; a transcript read that fails names its part. With
+//!   captions saved on this computer, a recap read that fails still gives them (`teams_unread`).
+//!
+//! Every id, name, address, link and text is made up.
+
+// test code throughout (its helpers unwrap like the tests do)
+#![cfg(test)]
+#![cfg(target_os = "linux")]
+
+#[expect(dead_code, reason = "the shared harness holds more than this test uses")]
+mod ctl_support;
+
+use std::future::{self, Future};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use clap::Parser as _;
+use ctl_support::{pump_until_done, quit};
+use gpui::TestAppContext;
+use ngteams::accounts::{Runner, Started};
+use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
+use ngteams::app::{self, Launch};
+use ngteams::setup::Setup;
+use serde_json::{Value, json};
+use teams_auth::authz::{AuthzClient, Region};
+use teams_auth::secrets::{MemorySecretStore, Secret};
+use teams_auth::session::Session;
+use teams_auth::token::{EntraConfig, TokenClient, TokenError};
+use teams_core::account::AccountEngine;
+use teams_core::engine::{self, EngineHandle, EngineOptions, Parts};
+use teams_core::{CallFloor, Outbox, TranscriptWrite};
+use teams_ctl::cli::{self, Cli};
+use teams_ctl::path::Env;
+use teams_ctl::protocol::local_today;
+use teams_ctl::render::{NO_FILES, NO_PARTS, NO_TRANSCRIPT, TEAMS_UNREAD};
+use teams_mock::{CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, MIDDLE_TIER_BASE, TENANT};
+use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
+use teams_store::{Store, TranscriptLine};
+use teams_ui::bus::BusError;
+use teams_ui::{SettingsFile, ViewTrace};
+use wiremock::matchers::{method, path, path_regex, query_param};
+use wiremock::{Mock, ResponseTemplate};
+
+/// The JSON array of arguments that makes this binary run as `ngteamsctl`.
+const CHILD_ARGS: &str = "CTL_RECAP_CLI_ARGS";
+/// The files the child writes its stdout and its stderr in.
+const CHILD_OUT: &str = "CTL_RECAP_CLI_OUT";
+const CHILD_ERR: &str = "CTL_RECAP_CLI_ERR";
+/// The name of the test that is the child.
+const CHILD_TEST: &str = "ngteamsctl_child";
+
+const UPN: &str = "bot-a@lab.example.test";
+const MCPS: &str = "https://teams.microsoft.com/api/mcps/amer";
+/// "Product all hands": its event's meeting chat (the mock's calendar names it by the event's place in its week).
+const ALL_HANDS: &str = "Product all hands";
+const ALL_HANDS_CHAT: &str = "19:meeting_MadeUpMeeting02@thread.v2";
+/// "Design crit": its chat is in the chat list too, by that title.
+const CRIT: &str = "Design crit";
+const CRIT_CHAT: &str = "19:meeting_MadeUpMeeting14@thread.v2";
+const RECORDING: &str = "https://contoso-my.sharepoint.com/:v:/g/personal/made_up_user_contoso_test/MadeUpRecording01";
+const TRANSCRIPT: &str = "https://contoso-my.sharepoint.com/personal/made_up_user_contoso_test/_api/v2.1/drives/b!madeup/items/ITEM1/versions/current/media/transcripts/t1/content";
+const VTT_PATH: &str =
+    "/personal/made_up_user_contoso_test/_api/v2.1/drives/b!madeup/items/ITEM1/media/transcripts/t1/streamContent";
+/// 2026-11-20T10:00:00Z and 45 minutes later, as .NET ticks.
+const START_TICKS: &str = "639307656000000000";
+const END_TICKS: &str = "639307683000000000";
+const VTT: &str = "WEBVTT\n\n\
+    u1-0\n00:00:01.000 --> 00:00:03.500\n<v Avery Example>Made-up words to start.</v>\n\n\
+    u2-0\n00:01:05.000 --> 00:01:07.000\n<v Riley Placeholder>A made-up answer.</v>\n";
+
+/// When this binary runs as `ngteamsctl` (see the module docs), it does what the `ngteamsctl` binary does.
+#[test]
+#[ignore = "run by ngteamsctl() as the ngteamsctl binary"]
+fn ngteamsctl_child() {
+    let args: Vec<String> = serde_json::from_str(&std::env::var(CHILD_ARGS).unwrap()).unwrap();
+    let mut out = std::fs::File::create(std::env::var(CHILD_OUT).unwrap()).unwrap();
+    let mut err = std::fs::File::create(std::env::var(CHILD_ERR).unwrap()).unwrap();
+    let code = match Cli::try_parse_from(std::iter::once("ngteamsctl".to_owned()).chain(args)) {
+        Ok(parsed) => cli::run(&parsed, &Env::from_process(), &mut out, &mut err) as i32,
+        Err(error) => {
+            use std::io::Write as _;
+            let _ = write!(err, "{error}");
+            error.exit_code()
+        }
+    };
+    std::process::exit(code);
+}
+
+/// What an `ngteamsctl` run printed and how it exited.
+#[derive(Debug)]
+struct Run {
+    code: i32,
+    stdout: String,
+    stderr: String,
+}
+
+impl Run {
+    fn json(&self) -> Value {
+        assert_eq!(self.code, 0, "{self:?}");
+        let line: Value = serde_json::from_str(&self.stdout).unwrap_or_else(|error| panic!("{error}: {self:?}"));
+        line["ok"].clone()
+    }
+
+    fn text(&self) -> &str {
+        assert_eq!(self.code, 0, "{self:?}");
+        &self.stdout
+    }
+
+    /// The error of a `--json` run that failed: its code and its message.
+    fn error(&self) -> (String, String) {
+        assert_eq!(self.code, 1, "{self:?}");
+        let line: Value = serde_json::from_str(&self.stdout).unwrap_or_else(|error| panic!("{error}: {self:?}"));
+        let error = &line["error"];
+        (
+            error["code"].as_str().unwrap_or_default().to_owned(),
+            error["message"].as_str().unwrap_or_default().to_owned(),
+        )
+    }
+}
+
+/// `ngteamsctl <args>` against `socket`, while the test thread steps the app.
+fn ngteamsctl(cx: &TestAppContext, socket: &Path, args: &[&str]) -> Run {
+    let logs = tempfile::tempdir().unwrap();
+    let (out, err) = (logs.path().join("out"), logs.path().join("err"));
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", CHILD_TEST, "--ignored", "--test-threads=1", "--quiet"])
+        .current_dir(logs.path())
+        .env_clear()
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|value| ("LLVM_PROFILE_FILE", value)))
+        .env(CHILD_ARGS, serde_json::to_string(args).unwrap())
+        .env(CHILD_OUT, &out)
+        .env(CHILD_ERR, &err)
+        .env("NGTEAMS_CTL_SOCKET", socket)
+        .env("HOME", logs.path())
+        .env("XDG_RUNTIME_DIR", logs.path())
+        .env("TZ", "UTC");
+    let thread = std::thread::spawn(move || command.output().unwrap());
+    pump_until_done(cx, &thread);
+    let output = thread.join().unwrap();
+    assert!(
+        output.status.code() != Some(101),
+        "ngteamsctl {args:?} panicked: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let run = Run {
+        code: output.status.code().unwrap_or(-1),
+        stdout: std::fs::read_to_string(&out).unwrap_or_default(),
+        stderr: std::fs::read_to_string(&err).unwrap_or_default(),
+    };
+    println!(
+        "$ ngteamsctl {}\nexit {}\n{}{}",
+        args.join(" "),
+        run.code,
+        run.stdout,
+        run.stderr
+    );
+    run
+}
+
+/// a's token, as the mock hands it out.
+struct Tokens(String);
+
+impl Credentials for Tokens {
+    fn bearer(&self, _audience: &str) -> impl Future<Output = Result<Secret, TokenError>> + Send {
+        future::ready(Ok(Secret::new(self.0.clone())))
+    }
+
+    fn bearer_rejected(&self, audience: &str, _: &Secret) -> impl Future<Output = Result<Secret, TokenError>> + Send {
+        self.bearer(audience)
+    }
+}
+
+/// a's engine on the mock without a push channel or calling: its calendar read from the mock's middle tier, its
+/// recaps from MCPS on the mock's origin.
+fn a_engine(mock: &ChatServiceMock, store: &Path) -> EngineHandle {
+    let tokens = Arc::new(Tokens(mock.token(LAB_A).unwrap()));
+    let origin = mock.origin();
+    let http = || {
+        HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
+            .unwrap()
+            .with_middle_tier(MIDDLE_TIER_BASE)
+            .unwrap()
+            .with_mcps(MCPS)
+            .unwrap()
+    };
+    engine::start(Parts {
+        calls: None,
+        store: Store::open(store).unwrap(),
+        client: Arc::new(Client::new(http())),
+        outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(LAB_A), "bot-a")),
+        push: None,
+        options: EngineOptions::default(),
+        known_names: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn started(handle: EngineHandle) -> Started<MemorySecretStore> {
+    let mut account = PersonalAccount::new(UPN, LAB_A.strip_prefix("8:orgid:").unwrap(), TENANT).unwrap();
+    account.name = Some("bot-a".to_owned());
+    let session = Session::new(
+        UPN,
+        MemorySecretStore::new(),
+        TokenClient::new(EntraConfig::teams_native().with_authority("http://127.0.0.1:9/")).unwrap(),
+        AuthzClient::with_endpoint("http://127.0.0.1:9/authz").unwrap(),
+        Region::default(),
+    );
+    Started {
+        account,
+        engine: AccountEngine {
+            handle,
+            session: Arc::new(session),
+        },
+        calls: None,
+    }
+}
+
+/// Keeps captions of a call in `chat` as saved on this computer, as the recorder keeps them: one line by Lab B.
+async fn save_captions(handle: &EngineHandle, chat: &str) {
+    let at = 1_795_000_000_000;
+    let id = handle
+        .transcript(TranscriptWrite::Open {
+            conversation: chat.to_owned(),
+            title: Some(CRIT.to_owned()),
+            at,
+            rejoin_ms: 0,
+        })
+        .await
+        .unwrap();
+    let line = TranscriptLine {
+        utterance: "made-up-utterance".to_owned(),
+        speaker: Some(LAB_B.to_owned()),
+        speaker_name: Some("Lab Account B".to_owned()),
+        started_at: at + 2_000,
+        ended_at: at + 4_000,
+        text: "Made-up saved words.".to_owned(),
+    };
+    handle
+        .transcript(TranscriptWrite::Lines { id, lines: vec![line] })
+        .await
+        .unwrap();
+}
+
+/// a's app on the mock, serving its control socket.
+struct Lab {
+    mock: ChatServiceMock,
+    socket: PathBuf,
+    cx: TestAppContext,
+    runtime: tokio::runtime::Runtime,
+    _dir: tempfile::TempDir,
+}
+
+impl Lab {
+    fn start() -> Self {
+        Self::start_with(false)
+    }
+
+    /// The app, synced, the chat of "Design crit" in its chat list, with captions saved of a call in it when `saved`.
+    fn start_with(saved: bool) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let mock = runtime.block_on(ChatServiceMock::start()).unwrap();
+        assert!(mock.add_meeting_chat(CRIT_CHAT, CRIT, &[LAB_B, LAB_A]));
+        let dir = tempfile::tempdir().unwrap();
+        let handle = {
+            let _entered = runtime.enter();
+            a_engine(&mock, &dir.path().join("a.sqlite"))
+        };
+        if saved {
+            runtime.block_on(save_captions(&handle, CRIT_CHAT));
+        }
+        let socket = dir.path().join("run/ngteams/ctl.sock");
+        let cx = TestAppContext::single();
+        let launch = Launch {
+            first: started(handle),
+            others: Vec::new(),
+            settings: app::settings(SettingsFile::new(dir.path().join("settings.toml")), None),
+            bus: Err(BusError::NotGiven),
+            sign_in_again: Rc::new(|_| Rc::new(|_| {})),
+            runner: Runner {
+                setup: Setup::new(PersonalPaths::new(dir.path().join("config"), dir.path().join("data"))).unwrap(),
+                floor: CallFloor::new(),
+                devices: None,
+            },
+            read_only: false,
+            trace: Arc::new(ViewTrace::off()),
+            ctl: Some(socket.clone()),
+        };
+        assert!(cx.update(|cx| app::launch(cx, launch)).is_ok(), "the window opens");
+        cx.run_until_parked();
+        let lab = Self {
+            mock,
+            socket,
+            cx,
+            runtime,
+            _dir: dir,
+        };
+        let synced = lab.ctl(&["sync"]);
+        assert_eq!(synced.code, 0, "{synced:?}");
+        lab
+    }
+
+    fn ctl(&self, args: &[&str]) -> Run {
+        ngteamsctl(&self.cx, &self.socket, args)
+    }
+
+    /// The id of the first event of this week called `subject`.
+    fn id_of(&self, subject: &str) -> String {
+        let today = local_today();
+        let last = (0..6).fold(today, |day, _| day.succ_opt().unwrap());
+        let (from, to) = (
+            today.format("%Y-%m-%d").to_string(),
+            last.format("%Y-%m-%d").to_string(),
+        );
+        let answer = self.ctl(&["--json", "calendar", "--from", &from, "--to", &to]).json();
+        let week = answer["events"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no events: {answer}"));
+        week.iter()
+            .find(|event| event["subject"] == subject)
+            .and_then(|event| event["id"].as_str())
+            .unwrap_or_else(|| panic!("no {subject} this week: {week:?}"))
+            .to_owned()
+    }
+
+    /// MCPS answers each read of `chat`'s contents with `response`.
+    fn contents(&self, chat: &str, response: ResponseTemplate) {
+        let mock = Mock::given(method("GET"))
+            .and(path_regex("^/api/mcps/amer/contents/?$"))
+            .and(query_param("threadId", chat))
+            .respond_with(response)
+            .with_priority(1);
+        self.runtime.block_on(self.mock.mount(mock));
+    }
+
+    /// The personal site answers each read of the transcript's `WebVTT` with `response`.
+    fn transcript(&self, response: ResponseTemplate) {
+        let mock = Mock::given(method("GET"))
+            .and(path(VTT_PATH))
+            .respond_with(response)
+            .with_priority(1);
+        self.runtime.block_on(self.mock.mount(mock));
+    }
+
+    /// "Product all hands" left a recording and its transcript.
+    fn recorded(&self) {
+        let metadata = json!({"callId": "made-up-call", "driveId": "b!madeup", "driveItemId": "ITEM1",
+            "startTime": START_TICKS, "endTime": END_TICKS});
+        let answer = json!({"resources": [
+            {"type": "Recording", "location": RECORDING, "metadata": metadata},
+            {"type": "TranscriptV2", "location": TRANSCRIPT, "metadata": metadata},
+        ]});
+        self.contents(ALL_HANDS_CHAT, ResponseTemplate::new(200).set_body_json(answer));
+        self.transcript(ResponseTemplate::new(200).set_body_string(VTT));
+    }
+
+    /// How many reads of the transcript's `WebVTT` the mock took.
+    fn transcript_reads(&self) -> usize {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.url.path() == VTT_PATH)
+            .count()
+    }
+}
+
+impl Drop for Lab {
+    fn drop(&mut self) {
+        quit(&self.cx);
+    }
+}
+
+#[test]
+fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
+    let lab = Lab::start();
+    lab.recorded();
+    let id = lab.id_of(ALL_HANDS);
+
+    let recap = lab.ctl(&["--json", "calendar", "recap", &id]).json();
+    assert_eq!(recap["kind"], "recap", "{recap}");
+    assert_eq!(recap["chat"], ALL_HANDS_CHAT, "{recap}");
+    assert_eq!(recap["title"], ALL_HANDS, "{recap}");
+    assert_eq!(
+        recap["parts"],
+        json!([{"part": 1, "start": 1_795_168_800_000_i64, "end": 1_795_171_500_000_i64, "recording": RECORDING,
+            "link": RECORDING, "transcript": "teams"}]),
+        "{recap}"
+    );
+    assert_eq!(recap["files"], json!([]), "{recap}");
+    assert!(recap.get("teams_unread").is_none(), "{recap}");
+
+    let text = lab.ctl(&["calendar", "recap", &id]);
+    let text = text.text();
+    assert!(
+        text.starts_with(&format!("title: {ALL_HANDS}\nchat:  {ALL_HANDS_CHAT}\n\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains("1     2026-11-20 10:00  2026-11-20 10:45  teams       "),
+        "{text}"
+    );
+    assert!(text.contains(RECORDING), "{text}");
+    assert!(text.ends_with(&format!("\n{NO_FILES}\n")), "{text}");
+
+    lab.contents(
+        CRIT_CHAT,
+        ResponseTemplate::new(200).set_body_json(json!({"resources": [
+            {"type": "Recording", "location": RECORDING, "metadata": {"driveItemId": "ITEM2"}},
+        ]})),
+    );
+    for named in [CRIT, CRIT_CHAT, "design CRIT"] {
+        let recap = lab.ctl(&["--json", "recap", named]).json();
+        assert_eq!(
+            (recap["chat"].clone(), recap["title"].clone()),
+            (json!(CRIT_CHAT), json!(CRIT)),
+            "{recap}"
+        );
+        assert_eq!(recap["parts"][0]["transcript"], "none", "{recap}");
+        assert_eq!(recap["parts"][0]["recording"], RECORDING, "{recap}");
+    }
+}
+
+#[test]
+fn a_person_reads_a_meeting_s_transcript_as_timed_lines_with_the_speaker() {
+    let lab = Lab::start();
+    lab.recorded();
+    let id = lab.id_of(ALL_HANDS);
+
+    let read = lab.ctl(&["--json", "calendar", "transcript", &id]).json();
+    assert_eq!(read["kind"], "transcript", "{read}");
+    assert_eq!(read["chat"], ALL_HANDS_CHAT, "{read}");
+    assert_eq!(
+        read["parts"],
+        json!([{"part": 1, "start": 1_795_168_800_000_i64, "source": "teams", "lines": [
+            {"at": 1_000, "end": 3_500, "speaker": "Avery Example", "text": "Made-up words to start."},
+            {"at": 65_000, "end": 67_000, "speaker": "Riley Placeholder", "text": "A made-up answer."},
+        ]}]),
+        "{read}"
+    );
+
+    let run = lab.ctl(&["calendar", "transcript", &id, "--part", "1"]);
+    assert_eq!(
+        run.text(),
+        format!(
+            "title: {ALL_HANDS}\n\
+             chat:  {ALL_HANDS_CHAT}\n\
+             \n\
+             part 1 (teams, 2026-11-20 10:00)\n\
+             [00:00:01] Avery Example: Made-up words to start.\n\
+             [00:01:05] Riley Placeholder: A made-up answer.\n"
+        )
+    );
+
+    let (code, message) = lab
+        .ctl(&["--json", "calendar", "transcript", &id, "--part", "2"])
+        .error();
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("bad_request", "the recap has 1 part: it has no part 2")
+    );
+}
+
+#[test]
+fn a_meeting_that_left_nothing_answers_no_parts_and_no_transcript() {
+    let lab = Lab::start();
+    lab.contents(
+        CRIT_CHAT,
+        ResponseTemplate::new(200).set_body_json(json!({"resources": []})),
+    );
+
+    let recap = lab.ctl(&["--json", "recap", CRIT]).json();
+    assert_eq!(
+        recap,
+        json!({"kind": "recap", "chat": CRIT_CHAT, "title": CRIT, "parts": [], "files": []})
+    );
+    let run = lab.ctl(&["recap", CRIT]);
+    assert_eq!(
+        run.text(),
+        format!("title: {CRIT}\nchat:  {CRIT_CHAT}\n\n{NO_PARTS}\n\n{NO_FILES}\n")
+    );
+
+    let read = lab.ctl(&["--json", "transcript", CRIT]).json();
+    assert_eq!(read["parts"], json!([]), "{read}");
+    let run = lab.ctl(&["transcript", CRIT]);
+    assert_eq!(
+        run.text(),
+        format!("title: {CRIT}\nchat:  {CRIT_CHAT}\n\n{NO_TRANSCRIPT}\n")
+    );
+    let (code, message) = lab.ctl(&["--json", "transcript", CRIT, "--part", "1"]).error();
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("bad_request", "the meeting left no recap: it has no part 1")
+    );
+}
+
+#[test]
+fn an_unknown_event_a_plain_event_and_an_unknown_chat_are_clear_errors() {
+    let lab = Lab::start();
+
+    for command in ["recap", "transcript"] {
+        let (code, message) = lab.ctl(&["--json", "calendar", command, "AAMkNoSuchEvent"]).error();
+        assert_eq!(
+            (code.as_str(), message.as_str()),
+            (
+                "unknown_event",
+                "no event AAMkNoSuchEvent in the calendar: `ngteamsctl calendar` lists them"
+            )
+        );
+    }
+    let run = lab.ctl(&["calendar", "recap", "AAMkNoSuchEvent"]);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(run.stderr.starts_with("ngteamsctl: unknown_event: "), "{run:?}");
+
+    let release = lab.id_of("Release day");
+    let (code, message) = lab.ctl(&["--json", "calendar", "recap", &release]).error();
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("no_meeting", "Release day isn't a Teams meeting: it has no recap")
+    );
+
+    let (code, _) = lab.ctl(&["--json", "recap", "No such chat"]).error();
+    assert_eq!(code, "unknown_chat");
+}
+
+#[test]
+fn a_service_that_fails_is_an_engine_error_that_names_what_was_not_read() {
+    let lab = Lab::start();
+    lab.contents(CRIT_CHAT, ResponseTemplate::new(500));
+    for command in ["recap", "transcript"] {
+        let (code, message) = lab.ctl(&["--json", command, CRIT]).error();
+        assert_eq!(
+            (code, message),
+            (
+                "engine".to_owned(),
+                format!("the recap of {CRIT_CHAT} couldn't be read: try again")
+            )
+        );
+    }
+    let run = lab.ctl(&["recap", CRIT]);
+    assert_eq!(run.code, 1, "{run:?}");
+    assert!(run.stderr.starts_with("ngteamsctl: engine: the recap of "), "{run:?}");
+
+    let metadata = json!({"driveItemId": "ITEM1"});
+    lab.contents(
+        ALL_HANDS_CHAT,
+        ResponseTemplate::new(200).set_body_json(json!({"resources": [
+            {"type": "TranscriptV2", "location": TRANSCRIPT, "metadata": metadata},
+        ]})),
+    );
+    lab.transcript(ResponseTemplate::new(503));
+    let id = lab.id_of(ALL_HANDS);
+    let (code, message) = lab.ctl(&["--json", "calendar", "transcript", &id]).error();
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        ("engine", "the transcript of part 1 couldn't be read: try again")
+    );
+    assert!(lab.transcript_reads() >= 1);
+
+    let recap = lab.ctl(&["--json", "calendar", "recap", &id]).json();
+    assert_eq!(
+        recap["parts"][0]["transcript"], "teams",
+        "a recap reads no transcript: {recap}"
+    );
+}
+
+#[test]
+fn captions_saved_on_this_computer_stay_readable_when_teams_recap_fails() {
+    let lab = Lab::start_with(true);
+    lab.contents(CRIT_CHAT, ResponseTemplate::new(500));
+
+    let recap = lab.ctl(&["--json", "recap", CRIT]).json();
+    assert_eq!(recap["teams_unread"], true, "{recap}");
+    assert_eq!(
+        recap["parts"],
+        json!([{"part": 1, "start": 1_795_000_000_000_i64, "end": 1_795_000_004_000_i64, "transcript": "saved"}]),
+        "{recap}"
+    );
+    let run = lab.ctl(&["recap", CRIT]);
+    assert!(run.text().contains(&format!("\n{TEAMS_UNREAD}\n")), "{run:?}");
+    assert!(run.text().contains("  saved here  -\n"), "{run:?}");
+
+    let read = lab.ctl(&["--json", "transcript", CRIT]).json();
+    assert_eq!(
+        read["parts"],
+        json!([{"part": 1, "start": 1_795_000_000_000_i64, "source": "saved", "lines": [
+            {"at": 2_000, "end": 4_000, "speaker": "Lab Account B", "text": "Made-up saved words."},
+        ]}]),
+        "{read}"
+    );
+    let run = lab.ctl(&["transcript", CRIT, "--part", "1"]);
+    assert!(
+        run.text()
+            .ends_with("(saved here, 2026-11-18 11:06)\n[00:00:02] Lab Account B: Made-up saved words.\n"),
+        "{run:?}"
+    );
+}

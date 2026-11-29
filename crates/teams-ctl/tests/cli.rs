@@ -30,10 +30,11 @@ use teams_ctl::protocol::{
     ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
     EventFilter, EventLine, EventWritten, FileRow, HISTORY_LOAD, Hello, HistoryEnd, HitSource, ManualStatus, MemberRow,
     MessageRow, MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus, PEOPLE_ANSWER,
-    PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RepeatChoice, Request, RequestLine, Response,
-    ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile, SearchTab, ServiceGap, SharedHistory, StatusChoice, SyncReport,
-    TEAMS_ANSWER, TeamRow, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread, UnreadRow, View,
-    WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
+    PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RECAP_ANSWER, Recap, RecapPartRow,
+    RepeatChoice, Request, RequestLine, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile, SearchTab,
+    ServiceGap, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle, TranscriptLineRow,
+    TranscriptPartRow, TranscriptSource, Transcripts, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread,
+    UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
 };
 
 fn accept(listener: &UnixListener) -> teams_ctl::transport::Stream {
@@ -2905,5 +2906,123 @@ fn a_time_window_on_the_people_tab_is_a_usage_error_told_before_any_app_is_asked
             ),
             "{args:?}"
         );
+    }
+}
+
+fn recap_cases() -> Vec<Case> {
+    let recap = Response::Recap(Box::new(Recap {
+        chat: s("19:meeting_x@thread.v2"),
+        title: Some(s("Review")),
+        parts: vec![RecapPartRow {
+            part: 1,
+            recording: Some(s("https://lab.invalid/r")),
+            transcript: TranscriptSource::Teams,
+            ..RecapPartRow::default()
+        }],
+        ..Recap::default()
+    }));
+    let transcripts = Response::Transcript(Box::new(Transcripts {
+        chat: s("19:meeting_x@thread.v2"),
+        title: None,
+        parts: vec![TranscriptPartRow {
+            part: 2,
+            start: None,
+            source: TranscriptSource::Saved,
+            lines: vec![TranscriptLineRow {
+                at: 61_000,
+                end: 62_000,
+                speaker: Some(s("Lab B")),
+                text: s("Made-up words."),
+            }],
+        }],
+    }));
+    vec![
+        Case {
+            args: &["calendar", "recap", "AAMk-synthetic"],
+            account: None,
+            request: Request::Recap {
+                event: Some(s("AAMk-synthetic")),
+                chat: None,
+            },
+            response: recap.clone(),
+            shows: &["title: Review", "1     -      -    teams       https://lab.invalid/r"],
+        },
+        Case {
+            args: &["recap", "Lab plans", "--account", "1"],
+            account: Some("1"),
+            request: Request::Recap {
+                event: None,
+                chat: Some(s("Lab plans")),
+            },
+            response: recap,
+            shows: &["chat:  19:meeting_x@thread.v2", "No files were shared."],
+        },
+        Case {
+            args: &["calendar", "transcript", "AAMk-synthetic", "--part", "2"],
+            account: None,
+            request: Request::Transcript {
+                event: Some(s("AAMk-synthetic")),
+                chat: None,
+                part: Some(2),
+            },
+            response: transcripts.clone(),
+            shows: &["part 2 (saved here)", "[00:01:01] Lab B: Made-up words."],
+        },
+        Case {
+            args: &["transcript", "19:meeting_x@thread.v2"],
+            account: None,
+            request: Request::Transcript {
+                event: None,
+                chat: Some(s("19:meeting_x@thread.v2")),
+                part: None,
+            },
+            response: transcripts,
+            shows: &["chat: 19:meeting_x@thread.v2"],
+        },
+    ]
+}
+
+#[test]
+fn each_recap_read_asks_its_request_and_prints_its_answer() {
+    for case in recap_cases() {
+        let args = case.args;
+        let (run, request) = run_one(Server::answering(case.response), args);
+        assert_eq!(run.code, 0, "{args:?}: {}", run.stderr);
+        assert_eq!(request.request, case.request, "{args:?}");
+        assert_eq!(request.account.as_deref(), case.account, "{args:?}");
+        for shown in case.shows {
+            assert!(run.stdout.contains(shown), "{args:?}: {shown:?} not in\n{}", run.stdout);
+        }
+    }
+}
+
+#[test]
+fn a_recap_read_is_waited_for_past_the_app_s_bound_and_takes_a_part_from_1() {
+    let parsed = |args: &[&str]| Cli::try_parse_from([&["ngteamsctl"][..], args].concat());
+    let default = Timeouts::default().read;
+    for args in [
+        &["recap", "Lab plans"][..],
+        &["transcript", "Lab plans"],
+        &["calendar", "recap", "AAMk"],
+        &["calendar", "transcript", "AAMk", "--part", "1"],
+    ] {
+        assert_eq!(
+            answer_time(&parsed(args).unwrap().command),
+            RECAP_ANSWER + default,
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        answer_time(&parsed(&["calendar", "show", "AAMk"]).unwrap().command),
+        CALENDAR_ANSWER + default
+    );
+    for args in [
+        &["recap"][..],
+        &["transcript"],
+        &["calendar", "recap"],
+        &["transcript", "Lab plans", "--part", "0"],
+        &["calendar", "transcript", "AAMk", "--part", "x"],
+    ] {
+        assert!(parsed(args).is_err(), "{args:?}");
     }
 }

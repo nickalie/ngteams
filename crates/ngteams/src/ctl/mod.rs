@@ -18,6 +18,7 @@
 //! - [`download`]: the attachments of a message saved in a folder, read by the account's engine.
 //! - [`people`]: the people search, one person's profile card and others' presence, through the account's `Core`.
 //! - [`search`]: what the app's search gives: the store's and the service's messages, people or files.
+//! - [`recap`]: a meeting's recap and its transcripts, through the account's `Core`.
 //! - [`links`]: a Teams link opened (a meeting join link's pre-join), what a second launch hands over.
 //! - [`events`]: the event stream a `subscribe` turns a connection into, fed by each account's bridge tap,
 //! - [`watch`]: by the app's own state where it changes (unread, own status, sign-out, notifications, the window),
@@ -40,6 +41,7 @@ pub mod links;
 pub mod listener;
 pub mod people;
 pub mod reads;
+pub mod recap;
 pub mod search;
 pub mod text;
 pub mod thread_reply;

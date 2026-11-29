@@ -257,7 +257,7 @@ fn event_answer(response: &EventResponse) -> Option<EventAnswer> {
 
 /// The error of event `id`'s read: [`ErrorCode::UnknownEvent`] when the service has no such event, otherwise the
 /// engine's, the event named.
-fn unread(id: &str, error: &EngineError) -> CtlError {
+pub(super) fn unread(id: &str, error: &EngineError) -> CtlError {
     if matches!(error, EngineError::NoSuchEvent) {
         return CtlError::new(
             ErrorCode::UnknownEvent,

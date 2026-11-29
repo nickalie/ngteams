@@ -18,7 +18,10 @@ use std::io::{self, Write};
 use chrono::{DateTime, Local};
 
 mod people;
+mod recap;
 mod search;
+
+pub use recap::{EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, SAVING, TEAMS_UNREAD, UNAVAILABLE};
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
@@ -88,6 +91,8 @@ fn unescaped(response: &Response) -> String {
         Response::People { people } => people::people_table(people),
         Response::Person(card) => people::person_card(card),
         Response::Presence { people } => people::presence_table(people),
+        Response::Recap(read) => recap::recap(read),
+        Response::Transcript(read) => recap::transcripts(read),
     }
 }
 

@@ -19,6 +19,7 @@
 //! - `download` ([`download`]): attachments of a message saved through the account addressed, a read.
 //! - `people`, `person` and `presence` ([`people`]): the people reads through the account addressed.
 //! - `search` ([`search`]): what the app's search gives, the store's and the service's, through the account addressed.
+//! - `recap` and `transcript` ([`recap`]): a meeting's recap and its transcripts through the account addressed.
 //! - `open-link` ([`links`]): a meeting's join link opened in its pre-join, any other link showing the window.
 //! - `subscribe` ([`events`]): answered `subscribed` with the stream the connection writes from then on.
 //!
@@ -35,7 +36,7 @@ use teams_ui::{Account, Bridge, Desktop, Engine, Link, Status};
 
 use super::address::{self, Addressed};
 use super::listener::Answer;
-use super::{calendar, calls, chat_admin, download, events, links, people, reads, search, ui, writes};
+use super::{calendar, calls, chat_admin, download, events, links, people, reads, recap, search, ui, writes};
 use crate::app::Running;
 
 /// The app's version, as `hello` and `status` tell it.
@@ -101,6 +102,9 @@ async fn ask(
     }
     if search::serves(request) {
         return search::answer(running, account, request, cx).await;
+    }
+    if recap::serves(request) {
+        return recap::answer(running, account, request, cx).await;
     }
     if writes::serves_status(request) {
         return cx.update(|cx| writes::own_status(&alive(running, cx)?, account, request, cx));

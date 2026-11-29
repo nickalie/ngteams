@@ -74,9 +74,11 @@ fn request_index(request: &Request) -> usize {
         Request::MarkUnread { .. } => 51,
         Request::ActivityRead { .. } => 52,
         Request::ActivityAllRead { .. } => 53,
+        Request::Recap { .. } => 54,
+        Request::Transcript { .. } => 55,
     }
 }
-const REQUESTS: usize = 54;
+const REQUESTS: usize = 56;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -174,6 +176,10 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":89,"cmd":"activity_read","item":"1700000000001","unread":true,"wait":true}"#,
     r#"{"id":90,"cmd":"activity_all_read"}"#,
     r#"{"id":91,"cmd":"activity_all_read","wait":true}"#,
+    r#"{"id":92,"cmd":"recap","event":"AAMk-synthetic"}"#,
+    r#"{"id":93,"cmd":"recap","chat":"Lab plans"}"#,
+    r#"{"id":94,"cmd":"transcript","event":"AAMk-synthetic","part":2}"#,
+    r#"{"id":95,"cmd":"transcript","chat":"19:meeting_x@thread.v2"}"#,
 ];
 
 /// `text` read as a `T` and written again: the same JSON.
@@ -305,9 +311,11 @@ fn response_index(response: &Response) -> usize {
         Response::Person(_) => 24,
         Response::Presence { .. } => 25,
         Response::EventWritten(_) => 26,
+        Response::Recap(_) => 27,
+        Response::Transcript(_) => 28,
     }
 }
-const RESPONSES: usize = 27;
+const RESPONSES: usize = 29;
 
 /// One `ok` answer of each kind (and of each value of their enums).
 const RESPONSE_LINES: &[&str] = &[
@@ -368,6 +376,10 @@ const RESPONSE_LINES: &[&str] = &[
     r#"{"id":51,"ok":{"kind":"event_written","action":"created"}}"#,
     r#"{"id":52,"ok":{"kind":"event_written","action":"cancelled","id":"AAMk-synthetic"}}"#,
     r#"{"id":53,"ok":{"kind":"event_written","action":"deleted","id":"AAMk-synthetic"}}"#,
+    r#"{"id":54,"ok":{"kind":"recap","chat":"19:meeting_x@thread.v2","title":"Review","parts":[{"part":1,"start":1,"end":2,"recording":"https://lab.invalid/r","link":"https://lab.invalid/r","transcript":"teams"},{"part":2,"start":3,"end":4,"transcript":"saved"},{"part":3,"link":"https://lab.invalid/i","transcript":"unavailable"},{"part":4,"recording":"https://lab.invalid/s","transcript":"none"}],"files":[{"name":"notes.docx","url":"https://lab.invalid/f","time":5,"sender":"Lab B"},{"name":"a.txt","url":"https://lab.invalid/a","time":6}],"saving":true,"teams_unread":true}}"#,
+    r#"{"id":55,"ok":{"kind":"recap","chat":"19:x@thread.v2","parts":[],"files":[]}}"#,
+    r#"{"id":56,"ok":{"kind":"transcript","chat":"19:meeting_x@thread.v2","title":"Review","parts":[{"part":1,"start":1,"source":"teams","lines":[{"at":0,"end":1500,"speaker":"Lab B","text":"Made-up words."},{"at":2000,"end":2500,"text":"No speaker."}]},{"part":3,"source":"unavailable","lines":[]}]}}"#,
+    r#"{"id":57,"ok":{"kind":"transcript","chat":"19:x@thread.v2","parts":[]}}"#,
 ];
 
 #[test]

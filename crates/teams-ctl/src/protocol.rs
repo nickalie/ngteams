@@ -18,15 +18,20 @@
 use serde::{Deserialize, Serialize};
 
 pub mod people;
+pub mod recap;
 pub mod search;
 pub mod text;
 
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
+pub use recap::{
+    RECAP_ANSWER, Recap, RecapFileRow, RecapPartRow, TranscriptLineRow, TranscriptPartRow, TranscriptSource,
+    Transcripts,
+};
 pub use search::{FileRow, HitSource, SEARCH_ANSWER, SearchTab, ServiceGap, search_window};
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// How long a write asked to `wait` waits for its outbox row to settle before it answers [`ErrorCode::Timeout`]: past
 /// the outbox's own retries of a send that keeps failing for a while.
@@ -415,6 +420,22 @@ pub enum Request {
     /// The presence of these people (each as [`Request::Person`] names them), as the presence badges read it; at most
     /// [`PRESENCE_MOST`].
     Presence { people: Vec<String> },
+    /// The recap of a meeting, named by its calendar event or by its chat (one of the two), as the Recap tab shows it.
+    Recap {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+    },
+    /// The transcripts of a meeting named as [`Request::Recap`] names it: each part's, or only part `part` (from 1).
+    Transcript {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<u32>,
+    },
 }
 
 /// How much of a group chat's history the people [`Request::AddPeople`] adds see, as "Add people" offers it.
@@ -786,6 +807,8 @@ pub enum Response {
     Presence {
         people: Vec<PresenceRow>,
     },
+    Recap(Box<Recap>),
+    Transcript(Box<Transcripts>),
 }
 
 /// The server's half of `hello`.

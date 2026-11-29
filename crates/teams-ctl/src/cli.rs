@@ -27,6 +27,9 @@
 //!   one still unanswered then may still go out ([`UNANSWERED_EVENT_WRITE`]). `join meeting <id>` opens a meeting's
 //!   pre-join as the calendar's Join does, and with `--now` joins it as the pre-join's Join now does, answering with
 //!   the call's row as `join` does.
+//! - **Recaps**: `calendar recap <id>` and `recap <chat>` show a meeting's recap as its chat's Recap tab shows it,
+//!   `calendar transcript <id>` and `transcript <chat>` its transcripts as timed lines with the speaker; the app
+//!   answers within [`RECAP_ANSWER`]. A meeting that left nothing answers no parts, not an error.
 //! - **Events**: `events --follow` prints every event the filters let through until the app closes the stream;
 //!   without `--follow`, `events` prints the first one and exits. `wait <kind>` prints the first event of that kind
 //!   whose JSON line matches `--match`, within `--timeout` (which the connect and the subscribe spend too). A kind
@@ -68,17 +71,19 @@ use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
     EventFilter, EventLine, HISTORY_LOAD, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER, PRESENCE_WAIT,
-    RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice,
-    TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times,
-    search_window,
+    RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER, SYNC_ANSWER, SearchTab,
+    StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp,
+    event_times, search_window,
 };
 use crate::render;
 
 mod chat_admin;
 mod people;
+mod recap;
 
 pub use chat_admin::{ActivityCommand, ActivityReadArgs, ChatAdminCommand};
 pub use people::PeopleCommand;
+pub use recap::{PartArg, RecapCommand};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -216,7 +221,7 @@ pub enum Command {
     /// Bring the window to the front.
     Activate,
     /// The account's calendar events: today's, or those of the days `--from` and `--to` name; `calendar show <id>`
-    /// one event; `respond`, `create` and `cancel` write the calendar.
+    /// one event; `recap` and `transcript` its meeting's recap; `respond`, `create` and `cancel` write the calendar.
     #[command(args_conflicts_with_subcommands = true)]
     Calendar {
         #[command(subcommand)]
@@ -239,6 +244,8 @@ pub enum Command {
     Call(CallCommand),
     #[command(flatten)]
     People(PeopleCommand),
+    #[command(flatten)]
+    Recap(RecapCommand),
     /// Print what happens in the app: with `--follow` every event the filters let through, otherwise the first one.
     /// `events kinds` lists the kinds.
     #[command(args_conflicts_with_subcommands = true)]
@@ -437,13 +444,23 @@ pub enum JoinCommand {
     },
 }
 
-/// `calendar show`, `respond`, `create` and `cancel`.
+/// `calendar show`, `recap`, `transcript`, `respond`, `create` and `cancel`.
 #[derive(Debug, Subcommand)]
 pub enum CalendarCommand {
     /// One event, by its id as `calendar` lists it, read whole as the event card shows it: the organizer and your
     /// answer, how its series repeats, its join link, its text, who it invites (optional ones marked) and, on your own
     /// meeting, how each answered.
     Show { event: String },
+    /// A meeting's recap, by its event's id as `calendar` lists it, as its chat's Recap tab shows it: each part's
+    /// recording and transcript, the captions saved on this computer and the files shared in its chat.
+    Recap { event: String },
+    /// A meeting's transcripts, by its event's id as `calendar` lists it, as timed lines with the speaker: each
+    /// part's, or one part's.
+    Transcript {
+        event: String,
+        #[command(flatten)]
+        part: PartArg,
+    },
     /// Answer an invitation as the event card's Accept, Tentative and Decline do.
     Respond {
         /// The event's id, as `calendar` lists it.
@@ -1037,6 +1054,7 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
             .map_err(|error| io::Error::new(error.kind(), format!("stdin couldn't be read: {error}")))?,
         Command::Call(call) => call_request(call),
         Command::People(people) => people.request(),
+        Command::Recap(recap) => recap.request(),
         Command::ChatAdmin(admin) => admin.request(),
         Command::Status { command } => status_request(command.as_ref()),
         Command::Sync => Request::Sync,
@@ -1308,6 +1326,8 @@ fn window_op(op: WindowArg) -> WindowOp {
 fn calendar_request(command: &CalendarCommand) -> Request {
     match command {
         CalendarCommand::Show { event } => Request::CalendarEvent { event: event.clone() },
+        CalendarCommand::Recap { event } => recap::event_recap(event),
+        CalendarCommand::Transcript { event, part } => recap::event_transcript(event, *part),
         CalendarCommand::Respond {
             event,
             answer,
@@ -1332,6 +1352,18 @@ fn calendar_request(command: &CalendarCommand) -> Request {
             series: *series,
         },
     }
+}
+
+/// Whether `command` reads a meeting's recap, by its event or by its chat.
+fn reads_recap(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Recap(_)
+            | Command::Calendar {
+                command: Some(CalendarCommand::Recap { .. } | CalendarCommand::Transcript { .. }),
+                ..
+            }
+    )
 }
 
 /// Whether `command` writes the calendar.
@@ -1391,8 +1423,8 @@ fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err
 /// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`] and a calendar write's past [`EVENT_WRITE_ANSWER`],
 /// `messages` past a channel's sync ([`CHANNEL_SYNC`]) and the load of older history ([`HISTORY_LOAD`]), `thread` past
 /// a channel's sync, `teams` past the teams' first read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`]
-/// ([`PRESENCE_WAIT`] more for `presence` and `person`), so the app's answer (its own timeout too) comes first;
-/// any other's the client's default.
+/// ([`PRESENCE_WAIT`] more for `presence` and `person`), a recap read's past [`RECAP_ANSWER`], so the app's answer
+/// (its own timeout too) comes first; any other's the client's default.
 #[must_use]
 pub fn answer_time(command: &Command) -> Duration {
     let slack = Timeouts::default().read;
@@ -1403,6 +1435,7 @@ pub fn answer_time(command: &Command) -> Duration {
         Command::Call(CallCommand::Calls) => slack,
         Command::Call(_) => CALL_ANSWER + slack,
         command if writes_calendar(command) => EVENT_WRITE_ANSWER + slack,
+        command if reads_recap(command) => RECAP_ANSWER + slack,
         Command::Calendar { .. } => CALENDAR_ANSWER + slack,
         Command::Download(_) => DOWNLOAD_ANSWER + slack,
         Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,

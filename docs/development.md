@@ -432,6 +432,10 @@ ngteamsctl activity read <item-id> | --all [--wait]   # mark an item read, or "M
 ngteamsctl activity unread <item-id> [--wait]
 ngteamsctl calendar [--today | --from YYYY-MM-DD [--to YYYY-MM-DD]]
 ngteamsctl calendar show <event-id>         # the event card's details: attendees, answers, join link, series, text
+ngteamsctl calendar recap <event-id>        # the Recap tab: parts (recording, transcript), saved captions, shared files
+ngteamsctl calendar transcript <event-id> [--part N]   # timed lines with the speaker
+ngteamsctl recap <chat>                     # the same, by the meeting's chat (a 1:1 or group chat: its calls)
+ngteamsctl transcript <chat> [--part N]
 
 ngteamsctl window show|hide|toggle|focus    # hide needs a tray item (no_tray)
 ngteamsctl activate
@@ -584,6 +588,18 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `recurrence` and `body`. An answer is `organizer`, `accepted`, `tentative`, `declined` or `not_responded`. An
   event id that the calendar doesn't have gives `unknown_event` (`calendar show`, `join meeting`, `calendar respond`
   and `calendar cancel`).
+- **Recaps**: `calendar recap` and `recap` read what the meeting chat's Recap tab shows, through the same `Core`
+  reads: Teams' recordings and transcripts as parts (Part 1, Part 2, by their start), the live captions of its
+  calls saved on this computer as parts of their own (Teams' transcript of the same time wins), and the files
+  shared in the chat. A part gives its `start`, `end`, the `recording`'s sharing link, the item's `link` and
+  `transcript`: `teams`, `saved`, `unavailable` (Teams lists one but gives no address, as for a 1:1 or group
+  call) or `none`. `saving` says that a recording is still being saved. The app's AI summary is made only when
+  the user asks for it, so the recap does not give one. `calendar transcript` and `transcript` give each part's
+  transcript (or `--part N`'s) as lines: `at` and `end` (ms into the part), `speaker` and `text`, one for each
+  paragraph of a speaker's turn. A meeting that left nothing gives no parts, not an error. An event with no Teams
+  meeting is `no_meeting`, and a part that the recap does not have is `bad_request`. When Teams' recap cannot be
+  read, the answer is `engine`; but if captions are saved, they are the parts, with `teams_unread`. The read-only
+  app reads recaps too.
 - **Calendar writes** go through the outbox as the calendar's own writes do: one attempt, and nothing is sent again
   after an unknown outcome. Each answers `event_written` with `action` (`accepted`, `tentative`, `declined`,
   `created`, `cancelled` or `deleted`) and the event's `id`. `calendar respond` answers an invitation as the event
@@ -609,8 +625,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
   `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
   `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
-  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 4 (version 3
-  had no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
+  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 5 (version 4
+  had no `recap` and `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

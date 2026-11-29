@@ -41,21 +41,25 @@ pub fn read_shared<V: 'static>(
 
 /// The chat `conversation`'s stored messages, the newest first (up to [`PAGES`] pages of them).
 pub fn read_messages<V: 'static>(core: Arc<dyn Core>, conversation: String, cx: &mut Context<V>) -> Task<Vec<Message>> {
-    cx.spawn(async move |_, _| {
-        let mut messages: Vec<Message> = Vec::new();
-        let mut before: Option<PageCursor> = None;
-        for _ in 0..PAGES {
-            let Ok(page) = core.messages(conversation.clone(), before.clone(), PAGE).await else {
-                break;
-            };
-            messages.extend(page.messages);
-            match page.next {
-                Some(next) => before = Some(next),
-                None => break,
-            }
+    cx.spawn(async move |_, _| stored_messages(&*core, conversation).await)
+}
+
+/// The chat `conversation`'s stored messages, the newest first (up to [`PAGES`] pages of them), as
+/// [`read_messages`] reads them; what was read before a page that failed.
+pub async fn stored_messages(core: &dyn Core, conversation: String) -> Vec<Message> {
+    let mut messages: Vec<Message> = Vec::new();
+    let mut before: Option<PageCursor> = None;
+    for _ in 0..PAGES {
+        let Ok(page) = core.messages(conversation.clone(), before.clone(), PAGE).await else {
+            break;
+        };
+        messages.extend(page.messages);
+        match page.next {
+            Some(next) => before = Some(next),
+            None => break,
         }
-        messages
-    })
+    }
+    messages
 }
 
 /// The Shared tab (see the module docs).
