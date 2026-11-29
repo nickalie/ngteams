@@ -753,7 +753,8 @@ pub fn mentioned_bots(properties: Option<&str>) -> std::collections::BTreeMap<te
 }
 
 /// `properties.mentions` read by `teams-proto`'s own message reader; nothing when it isn't in a captured form.
-fn read_mentions(properties: Option<&str>) -> Vec<Mention> {
+#[must_use]
+pub fn read_mentions(properties: Option<&str>) -> Vec<Mention> {
     let Some(properties) = properties.and_then(|text| serde_json::from_str::<Value>(text).ok()) else {
         return Vec::new();
     };

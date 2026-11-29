@@ -2,13 +2,15 @@
 //! links, the mentions, where a forwarded message came from, and whether the app read only the first part of it.
 //!
 //! The plain `text` keeps the structure with marks too: a quote's lines start with `> `, after a line that names
-//! its sender (`> <name> wrote:`, or `> Forwarded from <name>:` for a forwarded message); a link whose text is not
-//! its URL is `<text> (<url>)`; a mention is `@<name>`; a list's items start with `- ` or `<n>. `; a table's rows
-//! are `| <cell> | <cell> |`; a block of code is in a ```` ``` ```` fence; a cut message ends with [`CUT_MARK`].
+//! its sender when the quote names one (`> <name> wrote:`; a plain quote has only its `> ` lines), or
+//! `> Forwarded from <name>:` for a forwarded message; a link whose text is not its URL is `<text> (<url>)`; a
+//! mention is `@<name>`; a list's items start with `- ` or `<n>. `; a table's rows are `| <cell> | <cell> |`; a
+//! block of code is in a ```` ``` ```` fence; the text of a cut message ends with [`CUT_MARK`]. The sender's own
+//! words can hold these marks too: the JSON fields are the structure.
 
 use serde::{Deserialize, Serialize};
 
-/// The last line of the text of a message that the app read only in part (`truncated`).
+/// The line after the text of a message that the app read only in part (`truncated`); its cards' text comes after it.
 pub const CUT_MARK: &str = "[cut: the app reads only the first 64 KiB of a message]";
 
 /// What a message's text holds besides its words. Each field is left out when it is empty.
@@ -42,6 +44,7 @@ pub struct QuoteRow {
     pub sender: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_name: Option<String>,
+    /// The quote's own text: a quote in it is left out, as it is a row of its own.
     pub text: String,
 }
 

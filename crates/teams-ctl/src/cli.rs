@@ -127,9 +127,9 @@ pub enum Command {
     /// from the service, as the chat view does on a scroll back. A card's text is the text on the card: each text,
     /// fact and button. A row marks a bot `(bot)` or an app `(app)`, a system line `(system)`, a tenant policy's
     /// notice `(policy: …)`, and gives the links' previews `<title url>` and the reactions `{kindxcount}` (`*`: the
-    /// account's own). The text keeps its structure: a quote's lines start with `> ` under the line that names its
-    /// sender, a link is `text (url)`, a mention `@name`, list items `- ` or `1. `, table rows `| a | b |`, code in a
-    /// fence.
+    /// account's own). The text keeps its structure: a quote's lines start with `> `, under `> name wrote:` when it
+    /// names its sender; a link is `text (url)`, a mention `@name`, list items `- ` or `1. `, table rows
+    /// `| a | b |`, code in a fence.
     Messages {
         /// The chat's id or title, or the channel's id, `<team> > <channel>` or name (`ngteamsctl teams`).
         chat: String,

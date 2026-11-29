@@ -5,12 +5,12 @@
 //! a reader what the view shows: a quote is someone else's words, a link opens its URL, a mention names a person.
 //! The mentions' MRIs and a forward's origin come from the message's `properties`, as the view reads them.
 
-use serde_json::{Map, Value, json};
 use teams_ctl::protocol::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 use teams_proto::chat::{
-    Code, EVERYONE_MENTION_NAME, Field, Forwarded, List, Mention, MentionKind, Node, Quote, RichText, Table, parse_html,
+    Code, EVERYONE_MENTION_NAME, Forwarded, List, Mention, MentionKind, Node, Quote, RichText, Table, parse_html,
 };
 use teams_store::Message;
+use teams_ui::{forwarded::forwarded_from, rich_text::read_mentions};
 
 /// A message's text and its structure.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,8 +23,8 @@ pub struct Marked {
 /// sender, when the caller knows it (else the header names their MRI).
 #[must_use]
 pub fn of_message(message: &Message, forward_name: Option<&str>) -> Marked {
-    let (mentions, forwarded) = read_properties(message.properties.as_deref());
-    let origin = forwarded.map(|forwarded| origin(&forwarded, forward_name));
+    let mentions = read_mentions(message.properties.as_deref());
+    let origin = forwarded_from(message.properties.as_deref()).map(|forwarded| origin(&forwarded, forward_name));
     marked(&parse_html(&message.content), &mentions, origin)
 }
 
@@ -33,6 +33,7 @@ pub fn of_message(message: &Message, forward_name: Option<&str>) -> Marked {
 pub fn marked(rich: &RichText, mentions: &[Mention], origin: Option<ForwardedRow>) -> Marked {
     let mut writer = Writer {
         mentions,
+        own_only: false,
         parts: TextParts {
             forwarded: origin,
             truncated: rich.truncated,
@@ -63,35 +64,15 @@ fn origin(forwarded: &Forwarded, name: Option<&str>) -> ForwardedRow {
     }
 }
 
-/// The mentions and the forward's origin that `properties` (a stored message's, JSON text) give, read as
-/// `teams-proto` reads them; a form no capture showed gives none.
-fn read_properties(properties: Option<&str>) -> (Vec<Mention>, Option<Forwarded>) {
-    let Some(properties) = properties.and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok()) else {
-        return (Vec::new(), None);
-    };
-    let Ok(message) =
-        serde_json::from_value::<teams_proto::chat::Message>(json!({ "id": "0", "properties": properties }))
-    else {
-        return (Vec::new(), None);
-    };
-    let mentions = match message.mentions() {
-        Field::Known(mentions) => mentions,
-        _ => Vec::new(),
-    };
-    let forwarded = match message.forwarded() {
-        Field::Known(forwarded) => Some(forwarded),
-        _ => None,
-    };
-    (mentions, forwarded)
-}
-
 struct Writer<'a> {
     mentions: &'a [Mention],
+    /// Writes a quote's own text only: the quotes in it are left out, as each is a row of its own.
+    own_only: bool,
     parts: TextParts,
 }
 
 impl Writer<'_> {
-    /// Writes `nodes` to `out`; `quoted` inside a reply's or a plain quote, whose mentions are another message's.
+    /// Writes `nodes` to `out`; `quoted` inside a reply's quote, whose mentions are another message's.
     fn walk(&mut self, nodes: &[Node], out: &mut String, quoted: bool) {
         for node in nodes {
             match node {
@@ -177,8 +158,12 @@ impl Writer<'_> {
 
     /// A quote as a block of `> ` lines under a line that names whose words they are.
     fn quote(&mut self, quote: &Quote, out: &mut String, quoted: bool) {
+        if self.own_only {
+            return;
+        }
+        let quoted = quoted || quote.message_id.is_some();
         let mut body = String::new();
-        self.walk(&quote.body, &mut body, quoted || !quote.forward);
+        self.walk(&quote.body, &mut body, quoted);
         let body = body.trim_end_matches('\n');
         let header = if quote.forward {
             let from = self
@@ -192,7 +177,7 @@ impl Writer<'_> {
                 message: quote.message_id.clone(),
                 sender: quote.sender.clone(),
                 sender_name: quote.sender_name.clone(),
-                text: body.to_owned(),
+                text: self.own_text(&quote.body, quoted),
             });
             quote
                 .sender_name
@@ -210,6 +195,18 @@ impl Writer<'_> {
             }
             out.push('\n');
         }
+    }
+
+    /// The text of a quote's `body` without the quotes in it, so that a row's size does not grow with their depth.
+    fn own_text(&self, body: &[Node], quoted: bool) -> String {
+        let mut own = Writer {
+            mentions: self.mentions,
+            own_only: true,
+            parts: TextParts::default(),
+        };
+        let mut text = String::new();
+        own.walk(body, &mut text, quoted);
+        text.trim_end_matches('\n').to_owned()
     }
 
     /// A table as `| a | b |` rows, a header row followed by a `| --- |` rule.
@@ -387,8 +384,7 @@ mod tests {
         let properties = r#"{"mentions":[
             {"itemid":"0","mri":"8:orgid:bbbb","mentionType":"person","displayName":"Bo"},
             {"itemid":"1","mri":"19:chat@thread.v2","mentionType":"everyone","displayName":"Alle"}]}"#;
-        let (mentions, forwarded) = read_properties(Some(properties));
-        assert!(forwarded.is_none());
+        let mentions = read_mentions(Some(properties));
         let marked = marked(&parse_html(html), &mentions, None);
         assert_eq!(marked.text, "@Bo @Everyone @Cy");
         assert_eq!(
@@ -434,7 +430,7 @@ mod tests {
         let properties = r#"{"originalMessageContext":{"originalSender":"8:orgid:cccc",
             "originalSentTime":"2026-11-20T09:00:00.000Z","messageId":"1763629200000",
             "originalThreadId":"19:abc@thread.v2","threadType":"chat"}}"#;
-        let (_, forwarded) = read_properties(Some(properties));
+        let forwarded = forwarded_from(Some(properties));
         let origin = forwarded.map(|forwarded| super::origin(&forwarded, Some("Cy Example")));
         let marked = marked(&parse_html(html), &[], origin);
         assert_eq!(marked.text, "> Forwarded from Cy Example:\n> the original words");
@@ -484,11 +480,41 @@ mod tests {
     }
 
     #[test]
-    fn properties_in_another_form_give_nothing() {
-        assert_eq!(read_properties(None).0.len(), 0);
-        assert_eq!(read_properties(Some("not json")).0.len(), 0);
-        assert!(read_properties(Some(r#"{"mentions":"[{]"}"#)).0.is_empty());
-        assert!(read_properties(Some(r#"{"originalMessageContext":"x"}"#)).1.is_none());
+    fn a_mention_in_a_plain_quote_is_the_message_s_own() {
+        let html = concat!(
+            r#"<blockquote><p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">"#,
+            r#"Alle</span> hi</p></blockquote>"#,
+        );
+        let mentions = read_mentions(Some(
+            r#"{"mentions":[{"itemid":"0","mri":"19:chat@thread.v2","mentionType":"everyone"}]}"#,
+        ));
+        let marked = marked(&parse_html(html), &mentions, None);
+        assert_eq!(marked.text, "> @Everyone hi");
+        assert_eq!(marked.parts.mentions[0].mri.as_deref(), Some("19:chat@thread.v2"));
+    }
+
+    #[test]
+    fn a_quote_s_row_keeps_its_own_text_and_not_the_quotes_in_it() {
+        let depth = 30;
+        let code = format!("<pre><code>{}</code></pre>", "line\n".repeat(2000));
+        let html = format!(
+            "{}{code}{}",
+            "<blockquote><p>level</p>".repeat(depth),
+            "</blockquote>".repeat(depth)
+        );
+        let marked = text(&html);
+        assert_eq!(marked.parts.quotes.len(), depth);
+        let (innermost, outer) = marked.parts.quotes.split_first().expect("the quotes");
+        assert!(
+            innermost.text.starts_with("level\n```\nline\n"),
+            "{}",
+            &innermost.text[..40]
+        );
+        for quote in outer {
+            assert_eq!(quote.text, "level");
+        }
+        let rows: usize = marked.parts.quotes.iter().map(|quote| quote.text.len()).sum();
+        assert!(rows < 2 * code.len(), "{rows}");
     }
 
     #[test]

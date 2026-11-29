@@ -343,12 +343,11 @@ fn check_mention_and_forward(answer: &Value, posted: &Posted) {
     assert_eq!(mention["mentions_me"], true);
 
     let forward = row(answer, &posted.forward);
-    let from = forward["forwarded"]["sender_name"].as_str().unwrap_or(LAB_A).to_owned();
     assert_eq!(
-        forward["text"],
-        format!("> Forwarded from {from}:\n> the forwarded words"),
+        forward["text"], "> Forwarded from Lab A:\n> the forwarded words",
         "{forward}"
     );
+    assert_eq!(forward["forwarded"]["sender_name"], "Lab A");
     assert_eq!(forward["forwarded"]["sender"], LAB_A);
     assert_eq!(forward["forwarded"]["at"], 1_795_165_200_000_i64);
     assert_eq!(forward["forwarded"]["chat"], AB_CHAT);
@@ -427,7 +426,10 @@ fn a_person_reads_the_marks_in_the_table() {
         let line = line(table, id);
         assert!(line.contains(mark), "{mark} not in {line}");
     }
-    assert!(line(table, &posted.forward).contains("> Forwarded from "), "{table}");
+    assert!(
+        line(table, &posted.forward).contains("> Forwarded from Lab A: ↵ "),
+        "{table}"
+    );
 }
 
 #[test]

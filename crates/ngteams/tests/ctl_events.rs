@@ -668,6 +668,33 @@ fn a_new_message_is_told_once_and_never_older_history_or_a_catch_up_from_before_
 }
 
 #[test]
+fn a_message_event_carries_the_text_s_links_and_mentions() {
+    let app = App::start();
+    let messages = app.subscribe(None, kinds(&["message", "presence"]), false).unwrap();
+    let html = concat!(
+        r#"<p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Bee</span> read "#,
+        r#"<a href="https://example.invalid/doc">the doc</a></p>"#,
+    );
+    let mut message = message(PROJECT, "1", ME, now_ms(), html);
+    message.properties = Some(json!({"mentions": [{"itemid": "0", "mri": BEE, "mentionType": "person"}]}).to_string());
+    app.tell(0, arrived(message, Applied::Inserted, Source::Delivery));
+    app.mark(0, "marker");
+    let mut lines = app.read_until(&messages, |line| is_marker(line, "marker"));
+    lines.pop();
+    let [line] = lines.as_slice() else {
+        panic!("one message event: {lines:?}")
+    };
+    let wire = serde_json::to_value(line).unwrap();
+    assert_eq!(wire["text"], "@Bee read the doc (https://example.invalid/doc)");
+    assert_eq!(wire["mentions"], json!([{"name": "Bee", "mri": BEE, "kind": "person"}]));
+    assert_eq!(
+        wire["hyperlinks"],
+        json!([{"text": "the doc", "url": "https://example.invalid/doc"}])
+    );
+    quit(&app.cx);
+}
+
+#[test]
 fn each_filter_narrows_the_stream_and_two_subscribers_get_their_own() {
     let app = App::start();
     let prefixed = app.subscribe(None, kinds(&["message*", "presence"]), false).unwrap();
