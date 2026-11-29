@@ -636,7 +636,6 @@ fn a_person_reads_a_forward_in_the_captured_shape() {
 }
 
 #[test]
-#[ignore = "product issue Q1 of QA 1036: an inner forward's header repeats the outer forward's origin"]
 fn a_person_reads_a_forward_of_a_forward() {
     let (_runtime, _dir, lab, posted) = started_lab();
     let answer = lab.ctl(&["--json", "messages", AB_CHAT, "--limit", "30"]).json();
@@ -651,7 +650,6 @@ fn a_person_reads_a_forward_of_a_forward() {
 }
 
 #[test]
-#[ignore = "product issue Q2 of QA 1036: a mention in a forward's original is listed as the message's own"]
 fn a_mention_in_a_forward_is_the_original_s() {
     let (_runtime, _dir, lab, posted) = started_lab();
     let answer = lab.ctl(&["--json", "messages", AB_CHAT, "--limit", "30"]).json();

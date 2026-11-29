@@ -34,6 +34,7 @@ pub fn marked(rich: &RichText, mentions: &[Mention], origin: Option<ForwardedRow
     let mut writer = Writer {
         mentions,
         own_only: false,
+        origin_named: false,
         parts: TextParts {
             forwarded: origin,
             truncated: rich.truncated,
@@ -68,11 +69,13 @@ struct Writer<'a> {
     mentions: &'a [Mention],
     /// Writes a quote's own text only: the quotes in it are left out, as each is a row of its own.
     own_only: bool,
+    /// The first forward's header names the origin; the view draws a header on the first forward card only.
+    origin_named: bool,
     parts: TextParts,
 }
 
 impl Writer<'_> {
-    /// Writes `nodes` to `out`; `quoted` inside a reply's quote, whose mentions are another message's.
+    /// Writes `nodes` to `out`; `quoted` inside a reply's quote or a forward, whose mentions are another message's.
     fn walk(&mut self, nodes: &[Node], out: &mut String, quoted: bool) {
         for node in nodes {
             match node {
@@ -161,18 +164,13 @@ impl Writer<'_> {
         if self.own_only {
             return;
         }
-        let quoted = quoted || quote.message_id.is_some();
+        let quoted = quoted || quote.forward || quote.message_id.is_some();
+        // the outer forward's header comes first: it names the origin
+        let forward_header = quote.forward.then(|| self.forward_header());
         let mut body = String::new();
         self.walk(&quote.body, &mut body, quoted);
         let body = body.trim_end_matches('\n');
-        let header = if quote.forward {
-            let from = self
-                .parts
-                .forwarded
-                .as_ref()
-                .and_then(|origin| origin.sender_name.clone().or_else(|| origin.sender.clone()));
-            Some(from.map_or_else(|| "Forwarded:".to_owned(), |from| format!("Forwarded from {from}:")))
-        } else {
+        let header = forward_header.or_else(|| {
             self.parts.quotes.push(QuoteRow {
                 message: quote.message_id.clone(),
                 sender: quote.sender.clone(),
@@ -185,7 +183,7 @@ impl Writer<'_> {
                 .filter(|name| !name.trim().is_empty())
                 .or(quote.sender.as_deref())
                 .map(|name| format!("{name} wrote:"))
-        };
+        });
         new_line(out);
         for line in header.as_deref().into_iter().chain(body.split('\n')) {
             out.push('>');
@@ -197,11 +195,22 @@ impl Writer<'_> {
         }
     }
 
+    /// The first forward's header names the message's origin; a later one, a forward of a forward, names none.
+    fn forward_header(&mut self) -> String {
+        let from = (!self.origin_named)
+            .then_some(self.parts.forwarded.as_ref())
+            .flatten()
+            .and_then(|origin| origin.sender_name.clone().or_else(|| origin.sender.clone()));
+        self.origin_named = true;
+        from.map_or_else(|| "Forwarded:".to_owned(), |from| format!("Forwarded from {from}:"))
+    }
+
     /// The text of a quote's `body` without the quotes in it, so that a row's size does not grow with their depth.
     fn own_text(&self, body: &[Node], quoted: bool) -> String {
         let mut own = Writer {
             mentions: self.mentions,
             own_only: true,
+            origin_named: true,
             parts: TextParts::default(),
         };
         let mut text = String::new();
@@ -459,6 +468,35 @@ mod tests {
             marked(&parse_html(html), &[], Some(origin)).text,
             "> Forwarded from 8:orgid:cccc:\n> w"
         );
+    }
+
+    #[test]
+    fn only_the_outer_forward_of_a_forward_names_the_origin() {
+        let forward = r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Forward">"#;
+        let html = format!("{forward}{forward}<p>w</p></blockquote></blockquote>");
+        let origin = ForwardedRow {
+            sender_name: Some("Cy Example".to_owned()),
+            ..ForwardedRow::default()
+        };
+        assert_eq!(
+            marked(&parse_html(&html), &[], Some(origin)).text,
+            "> Forwarded from Cy Example:\n> > Forwarded:\n> > w"
+        );
+    }
+
+    #[test]
+    fn a_mention_in_a_forward_is_the_original_s() {
+        let html = concat!(
+            r#"<blockquote itemscope="" itemtype="http://schema.skype.com/Forward">"#,
+            r#"<p><span itemscope="" itemtype="http://schema.skype.com/Mention" itemid="0">Bo</span> look</p>"#,
+            r#"</blockquote>"#,
+        );
+        let mentions = read_mentions(Some(
+            r#"{"mentions":[{"itemid":"0","mri":"8:orgid:bbbb","mentionType":"person"}]}"#,
+        ));
+        let marked = marked(&parse_html(html), &mentions, None);
+        assert_eq!(marked.text, "> Forwarded:\n> @Bo look");
+        assert!(marked.parts.mentions.is_empty());
     }
 
     #[test]
