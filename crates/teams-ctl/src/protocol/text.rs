@@ -5,8 +5,8 @@
 //! its sender when the quote names one (`> <name> wrote:`; a plain quote has only its `> ` lines), or
 //! `> Forwarded from <name>:` for a forwarded message; a link whose text is not its URL is `<text> (<url>)`; a
 //! mention is `@<name>`; a list's items start with `- ` or `<n>. `; a table's rows are `| <cell> | <cell> |`; a
-//! block of code is in a ```` ``` ```` fence; the text of a cut message ends with [`CUT_MARK`]. The sender's own
-//! words can hold these marks too: the JSON fields are the structure.
+//! block of code is in a ```` ``` ```` fence; a cut message's text is followed by the line [`CUT_MARK`] (its cards'
+//! text comes after it). The sender's own words can hold these marks too: the JSON fields are the structure.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,8 @@ pub const CUT_MARK: &str = "[cut: the app reads only the first 64 KiB of a messa
 /// What a message's text holds besides its words. Each field is left out when it is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextParts {
-    /// The quotes in its text, in their order: a reply's quote of another message, or a plain quote.
+    /// The quotes in its text, in their order, but a quote in another quote comes before it: a reply's quote of
+    /// another message, or a plain quote.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub quotes: Vec<QuoteRow>,
     /// The links in its text, in their order, each with the URL that the app opens.

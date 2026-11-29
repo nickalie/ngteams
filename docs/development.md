@@ -551,7 +551,7 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   ```` ``` ```` fence with its language. A message longer than the 64 KiB that the app reads has the line
   `[cut: the app reads only the first 64 KiB of a message]` after its text (and before the text of its cards). The
   sender's own words can hold these marks too: the JSON fields are the structure. In JSON, each of these has optional fields: `quotes`
-  (`message`, `sender`, `sender_name`, and `text`, the quote's own text without the quotes in it), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`),
+  (`message`, `sender`, `sender_name`, and `text`, the quote's own text without the quotes in it; a quote in another quote comes before it), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`),
   `forwarded` (`sender`, `sender_name`, `at`, `chat`, `message`) and `truncated`. In the `message` event, a forward
   names its original sender by MRI.
 - **Downloads**: `messages` lists the attachments of each message after its text, `[<index>: <name>, <type>]`
