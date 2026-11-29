@@ -2811,6 +2811,32 @@ fn midnight(day: chrono::NaiveDate) -> i64 {
 }
 
 #[test]
+fn search_fails_when_the_app_answers_another_tab_than_the_kind_asked() {
+    let messages = || Response::Search {
+        messages: vec![message("8", "the budget")],
+        people: Vec::new(),
+        files: Vec::new(),
+        tab: SearchTab::Messages,
+        service: None,
+    };
+    for args in [
+        &["search", "--kind", "people", "lab"][..],
+        &["search", "--kind", "files", "lab", "--json"],
+    ] {
+        let (run, _) = run_one(Server::answering(messages()), args);
+        assert_eq!(run.code, 1, "{args:?}: {}", run.stdout);
+        assert_eq!(run.stdout, "", "{args:?}");
+        assert!(
+            run.stderr.contains("does not know `search --kind`: restart it"),
+            "{args:?}: {}",
+            run.stderr
+        );
+    }
+    let (run, _) = run_one(Server::answering(messages()), &["search", "--kind", "messages", "lab"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+}
+
+#[test]
 fn search_and_activity_keep_a_window_by_dates_and_a_time_that_does_not_read_is_a_usage_error() {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
     let (run, request) = run_one(

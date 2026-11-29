@@ -1122,11 +1122,25 @@ fn search_request(search: &SearchArgs) -> Request {
         limit: search.limit,
         since: search.window.since(),
         until: search.window.until(),
-        tab: match search.kind {
-            SearchKindArg::Messages => SearchTab::Messages,
-            SearchKindArg::People => SearchTab::People,
-            SearchKindArg::Files => SearchTab::Files,
-        },
+        tab: search_tab(search.kind),
+    }
+}
+
+/// The tab `search --kind` asks for.
+fn search_tab(kind: SearchKindArg) -> SearchTab {
+    match kind {
+        SearchKindArg::Messages => SearchTab::Messages,
+        SearchKindArg::People => SearchTab::People,
+        SearchKindArg::Files => SearchTab::Files,
+    }
+}
+
+/// Whether `outcome` answers `command`, a `search`, with another tab than it asked for: an app older than
+/// `search --kind` answers each kind with messages.
+fn other_tab(command: &Command, outcome: &Outcome) -> bool {
+    match (command, outcome) {
+        (Command::Search(search), Outcome::Ok(Response::Search { tab, .. })) => *tab != search_tab(search.kind),
+        _ => false,
     }
 }
 
@@ -1434,6 +1448,13 @@ fn answered(cli: &Cli, line: ResponseLine, out: &mut dyn Write, err: &mut dyn Wr
             printed
         }
     };
+    if other_tab(&cli.command, &line.outcome) {
+        return told(
+            err,
+            Exit::Error,
+            "the running app is older and does not know `search --kind`: restart it",
+        );
+    }
     if cli.json {
         let printed = written(json_line(out, &line));
         return match &line.outcome {

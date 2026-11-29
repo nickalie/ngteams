@@ -3,8 +3,8 @@
 //!
 //! - **Messages** (the default tab): the store's hits in the listed chats ([`Core::search`], as the results' store
 //!   part finds them) and the service's Messages tab ([`Core::search_service`]), which finds channel messages and
-//!   messages older than the store too. A message that both found is one row, marked `store`; the rest are marked
-//!   `service`. The rows come the newest first, in the time window asked, at most the limit, and stop where the line
+//!   messages older than the store too. A message that both found is one row; each hit of the store is marked
+//!   `store`, the service's other hits `service`. The rows come the newest first, in the time window asked, at most the limit, and stop where the line
 //!   is full. A service hit that the store holds is the stored message's row; else its row is what the service gave
 //!   (its text the snippet around the match). Each row names its place: `<team> > <channel>` for a channel of the
 //!   account's teams, the chat's title as the chat list names it, else the people the service named.
@@ -21,17 +21,17 @@ use std::pin::pin;
 use gpui::{AsyncApp, Entity, WeakEntity};
 use teams_core::SearchScope;
 use teams_ctl::protocol::{
-    CtlError, ErrorCode, FileRow, HitSource, MessageRow, Request, Response, SEARCH_ANSWER, SearchTab, ServiceGap,
+    CtlError, ErrorCode, FileRow, HitSource, MessageRow, PeopleRow, Request, Response, SEARCH_ANSWER, SearchTab,
+    ServiceGap,
 };
 use teams_proto::{Found, FoundFile, FoundMessage, SearchKind};
-use teams_ui::chat_list::{self, ALL_CHATS};
+use teams_ui::chat_list;
 use teams_ui::presence::Presences;
 use teams_ui::search::{self, MAX_HITS};
 use teams_ui::{Core, bot_face};
 
 use super::address::{self, channel_title, engine_error};
-use super::dispatch::alive;
-use super::people::people_row;
+use super::people::{people_rows, with_presences};
 use super::reads::{Fitting, MAX_MESSAGES, Names, Window, count, in_channel, text_of};
 use super::writes::before;
 use crate::app::Running;
@@ -63,14 +63,7 @@ pub async fn answer(
     else {
         return Err(CtlError::new(ErrorCode::BadRequest, "not a search"));
     };
-    let (core, presences) = cx.update(|cx| {
-        let running = alive(running, cx)?;
-        let running = running.read(cx);
-        let addressed = address::account(running, account, cx)?;
-        let (_, _, bridge) = address::known(running, Some(&addressed.mri), cx)?;
-        let presences = bridge.read(cx).models().presence.clone();
-        Ok::<_, CtlError>((addressed.core, presences))
-    })?;
+    let (core, presences) = with_presences(running, account, cx)?;
     let core = &*core;
     let window = Window::new(*since, *until);
     match tab {
@@ -91,15 +84,37 @@ async fn service(core: &dyn Core, query: &str, kind: SearchKind, cx: &AsyncApp) 
     }
 }
 
-/// A search answer of `tab`'s rows, the service's gap given.
-fn answered(tab: SearchTab, service: Option<ServiceGap>) -> Response {
+/// A search answer of the tab of `rows`, the service's gap given.
+fn answered(rows: Rows, service: Option<ServiceGap>) -> Response {
+    let (mut messages, mut people, mut files) = (Vec::new(), Vec::new(), Vec::new());
+    let tab = match rows {
+        Rows::Messages(rows) => {
+            messages = rows;
+            SearchTab::Messages
+        }
+        Rows::People(rows) => {
+            people = rows;
+            SearchTab::People
+        }
+        Rows::Files(rows) => {
+            files = rows;
+            SearchTab::Files
+        }
+    };
     Response::Search {
-        messages: Vec::new(),
-        people: Vec::new(),
-        files: Vec::new(),
+        messages,
+        people,
+        files,
         tab,
         service,
     }
+}
+
+/// The rows of one tab of a search answer.
+enum Rows {
+    Messages(Vec<MessageRow>),
+    People(Vec<PeopleRow>),
+    Files(Vec<FileRow>),
 }
 
 /// The words to search for: the query trimmed, of at least one character.
@@ -127,25 +142,13 @@ async fn people(
     }
     let query = words(query)?;
     let limit = count(limit, usize::MAX, usize::MAX);
-    let mut answer = answered(SearchTab::People, None);
-    match service(core, query, SearchKind::People, cx).await {
+    Ok(match service(core, query, SearchKind::People, cx).await {
         Ok(found) => {
-            let rows = cx.update(|cx| {
-                let presences = presences.read(cx);
-                found
-                    .people
-                    .into_iter()
-                    .take(limit)
-                    .map(|person| people_row(person, presences))
-                    .collect()
-            });
-            if let Response::Search { people, .. } = &mut answer {
-                *people = rows;
-            }
+            let rows = people_rows(found.people, limit, presences, cx);
+            answered(Rows::People(rows), None)
         }
-        Err(gap) => answer = answered(SearchTab::People, Some(gap)),
-    }
-    Ok(answer)
+        Err(gap) => answered(Rows::People(Vec::new()), Some(gap)),
+    })
 }
 
 async fn files(
@@ -157,17 +160,10 @@ async fn files(
 ) -> Result<Response, CtlError> {
     let query = words(query)?;
     let limit = count(limit, MAX_HITS, MAX_MESSAGES);
-    match service(core, query, SearchKind::Files, cx).await {
-        Ok(found) => {
-            let rows = file_rows(found.files, window, limit);
-            let mut answer = answered(SearchTab::Files, None);
-            if let Response::Search { files, .. } = &mut answer {
-                *files = rows;
-            }
-            Ok(answer)
-        }
-        Err(gap) => Ok(answered(SearchTab::Files, Some(gap))),
-    }
+    Ok(match service(core, query, SearchKind::Files, cx).await {
+        Ok(found) => answered(Rows::Files(file_rows(found.files, window, limit)), None),
+        Err(gap) => answered(Rows::Files(Vec::new()), Some(gap)),
+    })
 }
 
 /// The files changed in `window` (with a window, only those with a known time), at most `limit`, on the wire.
@@ -254,7 +250,7 @@ async fn messages(
     };
     let mut names = Names::new(cx, None);
     let mut places = Places::default();
-    let mut rows = Fitting::new(answered(SearchTab::Messages, Some(ServiceGap::Timeout)));
+    let mut rows = Fitting::new(answered(Rows::Messages(Vec::new()), Some(ServiceGap::Timeout)));
     for hit in merged(stored, found, window) {
         if rows.rows.len() == limit {
             break;
@@ -266,11 +262,7 @@ async fn messages(
             break;
         }
     }
-    let mut answer = answered(SearchTab::Messages, gap);
-    if let Response::Search { messages, .. } = &mut answer {
-        *messages = rows.rows;
-    }
-    Ok(answer)
+    Ok(answered(Rows::Messages(rows.rows), gap))
 }
 
 /// The store's hits of `query` in the listed chats, in `window`, as many as `limit` needs.
@@ -406,8 +398,7 @@ impl Places {
 
 /// The title the chat list gives the stored chat `id`.
 async fn chat_title(core: &dyn Core, id: &str) -> Option<String> {
-    let conversations = core.conversations(ALL_CHATS).await.ok()?;
-    let conversation = conversations.into_iter().find(|conversation| conversation.id == id)?;
+    let conversation = core.conversation(id.to_owned()).await.ok().flatten()?;
     Some(chat_list::chat_name(core, &conversation).await.to_string())
 }
 

@@ -21,6 +21,8 @@
 //! search gives more than once is one match. Nobody is [`ErrorCode::UnknownPerson`]; several people are
 //! [`ErrorCode::AmbiguousPerson`], with each one's MRI and name.
 
+use std::sync::Arc;
+
 use gpui::{App, AsyncApp, Entity, WeakEntity};
 use teams_core::presence::has_presence;
 use teams_core::profile_card::has_card;
@@ -59,14 +61,7 @@ pub async fn answer(
     request: &Request,
     cx: &mut AsyncApp,
 ) -> Result<Response, CtlError> {
-    let (core, presences) = cx.update(|cx| {
-        let running = alive(running, cx)?;
-        let running = running.read(cx);
-        let addressed = address::account(running, account, cx)?;
-        let (_, _, bridge) = address::known(running, Some(&addressed.mri), cx)?;
-        let presences = bridge.read(cx).models().presence.clone();
-        Ok::<_, CtlError>((addressed.core, presences))
-    })?;
+    let (core, presences) = with_presences(running, account, cx)?;
     let core = &*core;
     let executor = cx.background_executor().clone();
     let late = format!("the people weren't read in {}s", PEOPLE_ANSWER.as_secs());
@@ -74,14 +69,7 @@ pub async fn answer(
         Request::People { query, limit } => {
             let found = within(PEOPLE_ANSWER, &late, search(core, query), &executor).await?;
             let limit = limit.map_or(usize::MAX, |limit| usize::try_from(limit).unwrap_or(usize::MAX));
-            let people = cx.update(|cx| {
-                let presences = presences.read(cx);
-                found
-                    .into_iter()
-                    .take(limit)
-                    .map(|person| people_row(person, presences))
-                    .collect()
-            });
+            let people = people_rows(found, limit, &presences, cx);
             Ok(Response::People { people })
         }
         Request::Person { who } => {
@@ -394,7 +382,40 @@ fn known_name(availability: &Availability) -> Option<String> {
     (*availability != Availability::Unknown).then(|| availability_name(availability))
 }
 
-pub(super) fn people_row(person: FoundPerson, presences: &Presences) -> PeopleRow {
+/// The addressed account's core, and the presences that its views know.
+pub(super) fn with_presences(
+    running: &WeakEntity<Running>,
+    account: Option<&str>,
+    cx: &mut AsyncApp,
+) -> Result<(Arc<dyn Core>, Entity<Presences>), CtlError> {
+    cx.update(|cx| {
+        let running = alive(running, cx)?;
+        let running = running.read(cx);
+        let addressed = address::account(running, account, cx)?;
+        let (_, _, bridge) = address::known(running, Some(&addressed.mri), cx)?;
+        let presences = bridge.read(cx).models().presence.clone();
+        Ok((addressed.core, presences))
+    })
+}
+
+/// The first `limit` of `found` as rows, each with the presence the app knows now.
+pub(super) fn people_rows(
+    found: Vec<FoundPerson>,
+    limit: usize,
+    presences: &Entity<Presences>,
+    cx: &AsyncApp,
+) -> Vec<PeopleRow> {
+    cx.update(|cx| {
+        let presences = presences.read(cx);
+        found
+            .into_iter()
+            .take(limit)
+            .map(|person| people_row(person, presences))
+            .collect()
+    })
+}
+
+fn people_row(person: FoundPerson, presences: &Presences) -> PeopleRow {
     let presence = person.mri.as_deref().and_then(|mri| known_name(&presences.of(mri)));
     PeopleRow {
         mri: person.mri,
