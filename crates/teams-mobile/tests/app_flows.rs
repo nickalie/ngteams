@@ -342,6 +342,20 @@ fn two_accounts_on_two_servers_each_get_what_their_peer_sends_and_one_goes() -> 
     Ok(())
 }
 
+/// Waits until no engine holds the lock of `store`: a dropped facade does not wait for its engines to stop.
+fn engine_stopped(store: &Path) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match teams_store::EngineLock::hold(store) {
+            Ok(_) => return Ok(()),
+            Err(teams_store::StoreError::EngineRunning { .. }) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
 /// The store file of the facade's account `id`, `<files>/data/store/<oid>.sqlite`.
 fn store_of(dir: &Path, id: &str) -> TestResult<PathBuf> {
     let paths = PersonalPaths::new(dir.join("files/config"), dir.join("files/data"));
@@ -362,7 +376,11 @@ fn a_restart_over_the_same_files_brings_both_accounts_back_and_a_sign_in_again_k
         let session = block_on(mobile.account(id.clone()))?;
         connected(&session)?;
     }
+    let stores = [store_of(dir.path(), &one.id)?, store_of(dir.path(), &two.id)?];
     drop(mobile);
+    for store in &stores {
+        engine_stopped(store)?;
+    }
 
     let mobile = Mobile::open(&config(&dir, xor_platform()))?;
     let back: Vec<(String, bool, bool)> = block_on(mobile.accounts())?
@@ -426,8 +444,8 @@ fn signed_in_then_damaged(
     Ok(secrets)
 }
 
-/// Starts the account `ONE` after `damage` replaced its sealed files: a clear error that shows no token, or a session
-/// that tells it signed out.
+/// Starts the account `ONE` after `damage` replaced its sealed files: a signed-out error that shows no token, or a
+/// session that tells it signed out.
 fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
     let server = OwnServer::start()?;
     server.add_admin()?;
@@ -439,10 +457,7 @@ fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
     match block_on(mobile.account(id)) {
         Err(error) => {
             eprintln!("damage {damage:?}: {error:?}");
-            assert!(
-                matches!(error, MobileError::SignedOut | MobileError::Failed { .. }),
-                "{error:?}"
-            );
+            assert_eq!(error, MobileError::SignedOut);
             let text = shown(&error);
             assert!(secrets.iter().all(|secret| !text.contains(secret.as_str())), "{text}");
         }
@@ -577,7 +592,10 @@ fn a_removed_account_keeps_no_data_file_and_a_new_sign_in_starts_it_again() -> T
 
     let again = sign_in(&mobile, &server, ONE)?;
     let session = block_on(mobile.account(again.id.clone()))?;
-    connected(&session)?;
+    // the first catch-up into the new store brings back the message from before the removal
+    if !connected(&session)?.contains(&Change::Conversations) {
+        pull_until(&session, |change| *change == Change::Conversations)?;
+    }
     assert!(store_of(dir.path(), &again.id)?.is_file());
     peer.send(&chat, "after the new sign-in")?;
     pull_until(&session, messages_in(&chat))?;
