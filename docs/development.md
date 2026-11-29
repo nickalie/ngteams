@@ -289,7 +289,8 @@ change to what the app shows, record them again with `scripts/build-android.sh :
 look at each shot, and commit them.
 
 `scripts/check-android-apk.sh` checks an APK. It runs `zipalign -c -P 16 4` and `llvm-readelf` on each native library
-for the 16 KB pages, and it compares the sizes with the budget. A zipalign failure names each entry that is not
+for the 16 KB pages, and it compares the sizes with the budget. A library that is not a readable ELF file or has no
+LOAD segment fails. A zipalign failure names each entry that is not
 aligned. A file that is not a zip stops the script with exit code 2. The budget applies to the release APK, which R8
 shrinks. It is 35 MiB for the APK and 18 MiB for each
 library (`APK_BUDGET_MB`, `LIB_BUDGET_MB`). The `android-app` job of the [Android check](ci.md#android-check) runs

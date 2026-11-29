@@ -9,8 +9,8 @@
 //!   callback, as coarse [`Change`]s: the app asks again when one comes.
 //! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
 //! - [`themes`]: the theme catalog, from the same constants as the desktop's.
-//! - [`Mobile::first_run`] and [`Mobile::confirm_first_run`]: the first run's screen of the desktop, in its settings
-//!   file.
+//! - [`Mobile::first_run`], [`Mobile::choose_first_run`] and [`Mobile::confirm_first_run`]: the first run's screen of
+//!   the desktop, in its settings file.
 //!
 //! **Threads.** The facade owns one tokio runtime with two workers for the event pumps. The sign-ins, the account
 //! files and the starts and stops of the engines run on its blocking threads, because they read files and the

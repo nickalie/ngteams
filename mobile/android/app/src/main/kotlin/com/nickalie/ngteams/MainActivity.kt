@@ -23,6 +23,8 @@ import com.nickalie.ngteams.ui.start.StartScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import com.nickalie.ngteams.ui.theme.defaultTheme
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -45,44 +47,52 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(mobile: Mobile) {
     FacadeTheme(mobile::activeTheme) {
-        Start(mobile::firstRun, mobile::confirmFirstRun)
+        Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun)
     }
 }
 
 /**
- * The start screen over the first run of the facade: [firstRun] reads it, [confirm] saves the choices. A confirmation
- * that [confirm] refuses keeps the screen, with a line that says so.
+ * The start screen over the first run of the facade: [firstRun] reads it, [choose] saves each change of a switch (so a
+ * new activity shows the switches as the user left them), [confirm] saves the choices and the confirmation. The calls
+ * go one after the other, in the order of the clicks. A change or a confirmation that the facade refuses keeps the
+ * screen, with a line that says so.
  */
 @Composable
 fun Start(
     firstRun: suspend () -> FirstRunStatus,
+    choose: suspend (FirstRunChoices) -> Unit,
     confirm: suspend (FirstRunChoices) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var status: FirstRunStatus? by remember { mutableStateOf(null) }
     var unsaved by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(firstRun) {
-        status =
-            try {
-                firstRun()
-            } catch (_: MobileException) {
-                // the facade stopped: the screen asks with the defaults of the desktop
-                FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, true, true))
+    val inOrder = remember { Mutex() }
+    LaunchedEffect(firstRun) { status = firstRun() }
+
+    fun save(
+        choices: FirstRunChoices,
+        call: suspend (FirstRunChoices) -> Unit,
+        saved: () -> Unit = {},
+    ) {
+        scope.launch {
+            inOrder.withLock {
+                unsaved =
+                    try {
+                        call(choices)
+                        saved()
+                        false
+                    } catch (_: MobileException) {
+                        true
+                    }
             }
+        }
     }
     StartScreen(
         status = status,
+        onChoose = { choices -> save(choices, choose) },
         onConfirm = { choices ->
-            scope.launch {
-                try {
-                    confirm(choices)
-                    status = FirstRunStatus(confirmed = true, choices = choices)
-                    unsaved = false
-                } catch (_: MobileException) {
-                    unsaved = true
-                }
-            }
+            save(choices, confirm) { status = FirstRunStatus(confirmed = true, choices = choices) }
         },
         modifier = modifier,
         unsaved = unsaved,

@@ -86,6 +86,17 @@ class CheckAndroidApk(unittest.TestCase):
         self.assertIn("FAIL: lib/arm64-v8a/libold.so: LOAD segments aligned below 16 KB (0x1000 )", result.stderr)
         self.assertNotIn("libteams_mobile.so: LOAD", result.stderr)
 
+    def test_a_library_that_is_not_elf_fails_and_is_named(self) -> None:
+        result = run_check(self.apk({**self.good_libs(), "lib/arm64-v8a/libjunk.so": b"not an ELF file"}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL: lib/arm64-v8a/libjunk.so: not a readable ELF file", result.stderr)
+        self.assertNotIn("libjunk.so has 16 KB", result.stdout)
+
+    def test_a_library_with_no_load_segment_fails_and_is_named(self) -> None:
+        result = run_check(self.apk({**self.good_libs(), "lib/arm64-v8a/libempty.so": elf([])}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("FAIL: lib/arm64-v8a/libempty.so: no LOAD segment", result.stderr)
+
     def test_a_library_that_is_not_zip_aligned_fails(self) -> None:
         entries = {"lib/arm64-v8a/libteams_mobile.so": elf([0x4000])}
         result = run_check(self.apk(entries, align=False))

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_app::accounts::{AccountFiles, PersonalAccount, PersonalPaths};
 use teams_app::forget::{self, ForgetError, Forgot, StoreFile};
-use teams_app::settings::SettingsFile;
+use teams_app::settings::{Settings, SettingsFile};
 use teams_app::signin;
 use teams_auth::authz::Region;
 use teams_auth::secrets::Secret;
@@ -21,7 +21,7 @@ use teams_theme::SystemMode;
 
 use crate::config::{Config, PlatformSealer};
 use crate::error::MobileError;
-use crate::first_run::{self, FirstRunChoices, FirstRunStatus};
+use crate::first_run::{FirstRun, FirstRunChoices, FirstRunStatus};
 use crate::own::{NewAdminForm, Own, OwnServerForm, OwnSignInEnd};
 use crate::session::AccountSession;
 use crate::theme::ThemeRecord;
@@ -72,6 +72,7 @@ struct Inner {
     /// One lock per account, held while its engine starts or stops: two calls never run two engines of one account,
     /// and a slow start holds back no other account.
     starting: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
+    first_run: Arc<FirstRun>,
 }
 
 static STARTED: Mutex<Option<Arc<Mobile>>> = Mutex::new(None);
@@ -90,6 +91,7 @@ impl Mobile {
             .build()
             .map_err(|_| MobileError::failed("runtime"))?;
         let paths = PersonalPaths::new(config.config_dir(), config.data_dir());
+        let first_run = Arc::new(FirstRun::new(SettingsFile::new(paths.settings_file())));
         Ok(Arc::new(Self {
             runtime,
             inner: Arc::new(Inner {
@@ -99,6 +101,7 @@ impl Mobile {
                 floor: CallFloor::new(),
                 sessions: Mutex::new(BTreeMap::new()),
                 starting: Mutex::new(BTreeMap::new()),
+                first_run,
             }),
         }))
     }
@@ -248,23 +251,35 @@ impl Mobile {
         .await
     }
 
-    /// The first run's screen as the settings file keeps it: confirmed or not, and its switches.
+    /// The first run's screen as the settings keep it: confirmed or not, and its switches. When the facade stopped,
+    /// the screen waits with the defaults of the desktop.
+    pub async fn first_run(&self) -> FirstRunStatus {
+        let first_run = Arc::clone(&self.inner.first_run);
+        match self.runtime.spawn_blocking(move || first_run.status()).await {
+            Ok(status) => status,
+            Err(_) => FirstRunStatus::of(&Settings::default()),
+        }
+    }
+
+    /// Saves the switches of the first run's screen while it waits, as each switch on the desktop does; the screen
+    /// stays unconfirmed.
     ///
     /// # Errors
-    /// [`MobileError::Stopped`] when the facade stopped.
-    pub async fn first_run(&self) -> Result<FirstRunStatus, MobileError> {
-        self.blocking(|inner, _| Ok(first_run::status(&inner.settings_file())))
-            .await
+    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, [`MobileError::Stopped`] when
+    /// the facade stopped.
+    pub async fn choose_first_run(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
+        self.blocking(move |inner, _| inner.first_run.choose(choices)).await
     }
 
     /// Confirms the first run's screen with `choices`, as "Confirm" on the desktop does: from now on typing, read
-    /// receipts and the account's availability go as their switches say.
+    /// receipts and the account's availability go as their switches say. A settings file that cannot be read is not
+    /// written over: as on the desktop, the confirmation then holds in memory for this run.
     ///
     /// # Errors
-    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be read or written; it is not written over.
+    /// [`MobileError::Failed`] (`settings`) when the settings file cannot be written, [`MobileError::Stopped`] when
+    /// the facade stopped.
     pub async fn confirm_first_run(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
-        self.blocking(move |inner, _| first_run::confirm(&inner.settings_file(), choices))
-            .await
+        self.blocking(move |inner, _| inner.first_run.confirm(choices)).await
     }
 
     /// The theme that the saved appearance shows while the system is dark (`system_dark`) or light.

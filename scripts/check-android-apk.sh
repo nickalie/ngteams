@@ -73,11 +73,19 @@ libs=0
 while IFS= read -r -d '' lib; do
   libs=$((libs + 1))
   rel="${lib#"$WORK"/}"
+  headers="$("$READELF" -lW "$lib" 2>/dev/null)" || {
+    fail "$rel: not a readable ELF file"
+    continue
+  }
   small=""
+  loads=0
   while IFS= read -r align; do
+    loads=$((loads + 1))
     ((align >= 16384)) || small+="$align "
-  done < <("$READELF" -lW "$lib" | awk '$1 == "LOAD" { print $NF }')
-  if [[ -n "$small" ]]; then
+  done < <(awk '$1 == "LOAD" { print $NF }' <<<"$headers")
+  if ((loads == 0)); then
+    fail "$rel: no LOAD segment"
+  elif [[ -n "$small" ]]; then
     fail "$rel: LOAD segments aligned below 16 KB ($small)"
   else
     echo "ELF alignment: $rel has 16 KB LOAD segments"

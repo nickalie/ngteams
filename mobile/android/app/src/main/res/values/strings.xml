@@ -3,7 +3,7 @@
   <string name="app_name" translatable="false">ngteams</string>
   <!-- The first-run screen of the desktop (crates/teams-ui/src/first_run.rs) -->
   <string name="first_run_title">What this app sends on its own</string>
-  <string name="first_run_intro">These go out without you clicking anything. Nothing of them is sent until you confirm; you can change each later in Settings.</string>
+  <string name="first_run_intro">These go out without you clicking anything. Nothing of them is sent until you confirm.</string>
   <string name="first_run_typing">Typing indicators while you type</string>
   <string name="first_run_read_receipts">Read receipts as you read a chat</string>
   <string name="first_run_presence">Your availability, following this app (or the status you choose)</string>
@@ -12,5 +12,5 @@
   <string name="first_run_unsaved">Your choices were not saved. Try again.</string>
   <!-- After "Confirm": the sign-in of an account comes in a later part of the Android app -->
   <string name="start_saved">Your choices are saved</string>
-  <string name="start_sign_in_later">You can change each later in Settings. Sign-in to an account comes in a later version of this app.</string>
+  <string name="start_sign_in_later">Sign-in to an account comes in a later version of this app.</string>
 </resources>

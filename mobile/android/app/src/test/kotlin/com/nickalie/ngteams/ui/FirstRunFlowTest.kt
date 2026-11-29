@@ -30,15 +30,17 @@ class FirstRunFlowTest {
     val compose = createComposeRule()
 
     private val waiting = FirstRunStatus(confirmed = false, choices = FirstRunChoices(true, true, true))
+    private val chosen = mutableListOf<FirstRunChoices>()
     private val confirmed = mutableListOf<FirstRunChoices>()
 
     private fun show(
         status: FirstRunStatus,
+        choose: suspend (FirstRunChoices) -> Unit = { chosen += it },
         confirm: suspend (FirstRunChoices) -> Unit = { confirmed += it },
     ) {
         val theme = themes().first { it.key == LIGHT_KEY }
         compose.setContent {
-            NgTeamsTheme(theme) { Start({ status }, confirm) }
+            NgTeamsTheme(theme) { Start({ status }, choose, confirm) }
         }
     }
 
@@ -60,6 +62,7 @@ class FirstRunFlowTest {
         compose.onNodeWithTag("first-run-confirm").performScrollTo().performClick()
 
         compose.waitForIdle()
+        assertEquals(listOf(FirstRunChoices(false, true, true), FirstRunChoices(false, true, false)), chosen)
         assertEquals(listOf(FirstRunChoices(false, true, false)), confirmed)
         compose.onNodeWithTag("start-next").assertIsDisplayed()
         compose.onNodeWithText("Your choices are saved").assertIsDisplayed()
@@ -90,5 +93,14 @@ class FirstRunFlowTest {
         compose.onNodeWithTag("first-run-unsaved").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("first-run-confirm").assertExists()
         compose.onNodeWithTag("start-next").assertDoesNotExist()
+    }
+
+    @Test
+    fun aChangeThatIsNotSavedSaysSo() {
+        show(waiting, choose = { throw MobileException.Failed("settings") })
+
+        compose.onNodeWithTag("first-run-send-read-receipts").performClick().assertIsOff()
+
+        compose.onNodeWithTag("first-run-unsaved").performScrollTo().assertIsDisplayed()
     }
 }

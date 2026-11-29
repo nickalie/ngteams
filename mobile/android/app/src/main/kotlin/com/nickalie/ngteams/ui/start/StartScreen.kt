@@ -45,13 +45,15 @@ import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 /**
  * The first screen: the name of the app, then the first-run screen of the desktop (its three switches and "Confirm").
  * After the confirmation it shows what comes next. While [status] is null (the facade did not answer yet), only the
- * name shows. [unsaved] shows that the last confirmation was not saved.
+ * name shows. [onChoose] gets the switches after each change, [onConfirm] gets them on "Confirm". [unsaved] shows that
+ * the last change or confirmation was not saved.
  */
 @Composable
 fun StartScreen(
     status: FirstRunStatus?,
     onConfirm: (FirstRunChoices) -> Unit,
     modifier: Modifier = Modifier,
+    onChoose: (FirstRunChoices) -> Unit = {},
     unsaved: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -73,7 +75,7 @@ fun StartScreen(
             when {
                 status == null -> Unit
                 status.confirmed -> NextStep()
-                else -> FirstRun(status.choices, onConfirm, unsaved = unsaved)
+                else -> FirstRun(status.choices, onChoose, onConfirm, unsaved = unsaved)
             }
         }
     }
@@ -130,12 +132,17 @@ private fun Sheet(
 @Composable
 private fun FirstRun(
     saved: FirstRunChoices,
+    onChoose: (FirstRunChoices) -> Unit,
     onConfirm: (FirstRunChoices) -> Unit,
     modifier: Modifier = Modifier,
     unsaved: Boolean = false,
 ) {
     val palette = LocalTeamsPalette.current
     var choices by remember(saved) { mutableStateOf(saved) }
+    val change = { changed: FirstRunChoices ->
+        choices = changed
+        onChoose(changed)
+    }
     Sheet("first-run", modifier) {
         Text(
             text = stringResource(R.string.first_run_title),
@@ -147,26 +154,7 @@ private fun FirstRun(
             style = MaterialTheme.typography.bodyMedium,
             color = palette.mutedForeground,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Choice(
-                id = "send-typing",
-                label = stringResource(R.string.first_run_typing),
-                checked = choices.sendTyping,
-                onChange = { choices = choices.copy(sendTyping = it) },
-            )
-            Choice(
-                id = "send-read-receipts",
-                label = stringResource(R.string.first_run_read_receipts),
-                checked = choices.sendReadReceipts,
-                onChange = { choices = choices.copy(sendReadReceipts = it) },
-            )
-            Choice(
-                id = "send-presence",
-                label = stringResource(R.string.first_run_presence),
-                checked = choices.sendPresence,
-                onChange = { choices = choices.copy(sendPresence = it) },
-            )
-        }
+        Choices(choices, change)
         Text(
             text = stringResource(R.string.first_run_calls),
             style = MaterialTheme.typography.bodySmall,
@@ -187,6 +175,35 @@ private fun FirstRun(
         ) {
             Text(stringResource(R.string.first_run_confirm))
         }
+    }
+}
+
+/** The three switches; [onChange] gets all three after a change of one. */
+@Composable
+private fun Choices(
+    choices: FirstRunChoices,
+    onChange: (FirstRunChoices) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Choice(
+            id = "send-typing",
+            label = stringResource(R.string.first_run_typing),
+            checked = choices.sendTyping,
+            onChange = { onChange(choices.copy(sendTyping = it)) },
+        )
+        Choice(
+            id = "send-read-receipts",
+            label = stringResource(R.string.first_run_read_receipts),
+            checked = choices.sendReadReceipts,
+            onChange = { onChange(choices.copy(sendReadReceipts = it)) },
+        )
+        Choice(
+            id = "send-presence",
+            label = stringResource(R.string.first_run_presence),
+            checked = choices.sendPresence,
+            onChange = { onChange(choices.copy(sendPresence = it)) },
+        )
     }
 }
 
