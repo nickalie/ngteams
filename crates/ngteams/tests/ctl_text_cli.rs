@@ -85,9 +85,10 @@ const FORWARD_TWICE: &str = "<blockquote itemtype=\"http://schema.skype.com/Forw
 const FORWARD_MENTION: &str = "<blockquote itemtype=\"http://schema.skype.com/Forward\">\
      <p><span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">bot-b</span> \
      look</p></blockquote>";
-/// The forward that b posts while `wait` and `events` listen: a link whose text is its URL, a mention of everyone.
+/// The forward of a forward that b posts while `wait` listens.
 const PUSHED: &str = "<blockquote itemtype=\"http://schema.skype.com/Forward\">\
      <blockquote itemtype=\"http://schema.skype.com/Forward\"><p>pushed words</p></blockquote></blockquote>";
+/// What b posts while `events` listens: a mention of everyone and a link whose text is its URL.
 const PUSHED_TEXT: &str = "<p><span itemscope=\"\" itemtype=\"http://schema.skype.com/Mention\" itemid=\"0\">Alle</span> \
      read <a href=\"https://example.invalid/runbook\">https://example.invalid/runbook</a> now</p>";
 
@@ -302,14 +303,13 @@ impl Lab {
 
     /// `ngteamsctl <args>` while b posts `content` in a's chat with b, again and again until the run ends: the run's
     /// subscription can start after the first post.
-    fn ctl_while_posting(&self, content: &str, args: &[&str]) -> Run {
+    fn ctl_while_posting(&self, content: &str, properties: fn(&mut Value), args: &[&str]) -> Run {
         let done = Arc::new(AtomicBool::new(false));
         let poster = {
             let (mock, done, content) = (Arc::clone(&self.mock), Arc::clone(&done), content.to_owned());
             std::thread::spawn(move || {
                 while !done.load(Ordering::Relaxed) {
-                    mock.add_message_with(AB_CHAT, B, HTML, &content, forwarded_by_a)
-                        .unwrap();
+                    mock.add_message_with(AB_CHAT, B, HTML, &content, properties).unwrap();
                     std::thread::sleep(Duration::from_millis(300));
                 }
             })
@@ -783,7 +783,7 @@ fn wait_args<'a>(json: bool) -> Vec<&'a str> {
 fn a_person_waits_for_a_new_message_and_its_event_keeps_the_structure() {
     let (_runtime, _dir, lab, _posted) = started_lab();
 
-    let run = lab.ctl_while_posting(PUSHED, &wait_args(true));
+    let run = lab.ctl_while_posting(PUSHED, forwarded_by_a, &wait_args(true));
     assert_eq!(run.code, 0, "{run:?}");
     let event: Value = serde_json::from_str(run.stdout.trim()).unwrap_or_else(|error| panic!("{error}: {run:?}"));
     assert_eq!(event["event"], "message", "{event}");
@@ -795,7 +795,7 @@ fn a_person_waits_for_a_new_message_and_its_event_keeps_the_structure() {
     assert_eq!(event["forwarded"]["at"], 1_795_165_200_000_i64, "{event}");
     assert!(event["forwarded"].get("sender_name").is_none(), "{event}");
 
-    let run = lab.ctl_while_posting(PUSHED, &wait_args(false));
+    let run = lab.ctl_while_posting(PUSHED, forwarded_by_a, &wait_args(false));
     assert_eq!(run.code, 0, "{run:?}");
     assert!(run.stdout.contains(&format!("{header} ↵ ")), "{run:?}");
 }
@@ -803,25 +803,11 @@ fn a_person_waits_for_a_new_message_and_its_event_keeps_the_structure() {
 #[test]
 fn a_person_follows_events_and_a_message_event_keeps_mentions_and_links() {
     let (_runtime, _dir, lab, _posted) = started_lab();
-    let posting = |args: &[&str]| {
-        let done = Arc::new(AtomicBool::new(false));
-        let poster = {
-            let (mock, done) = (Arc::clone(&lab.mock), Arc::clone(&done));
-            std::thread::spawn(move || {
-                while !done.load(Ordering::Relaxed) {
-                    mock.add_message_with(AB_CHAT, B, HTML, PUSHED_TEXT, mentions_everyone)
-                        .unwrap();
-                    std::thread::sleep(Duration::from_millis(300));
-                }
-            })
-        };
-        let run = lab.ctl(args);
-        done.store(true, Ordering::Relaxed);
-        poster.join().unwrap();
-        run
-    };
-
-    let run = posting(&["--json", "events", "--kind", "message", "--chat", AB_CHAT]);
+    let run = lab.ctl_while_posting(
+        PUSHED_TEXT,
+        mentions_everyone,
+        &["--json", "events", "--kind", "message", "--chat", AB_CHAT],
+    );
     assert_eq!(run.code, 0, "{run:?}");
     let event: Value = serde_json::from_str(run.stdout.trim()).unwrap_or_else(|error| panic!("{error}: {run:?}"));
     assert_eq!(event["event"], "message", "{event}");
@@ -840,7 +826,11 @@ fn a_person_follows_events_and_a_message_event_keeps_mentions_and_links() {
         assert!(event.get(field).is_none(), "{field} in {event}");
     }
 
-    let run = posting(&["events", "--kind", "message", "--chat", AB_CHAT]);
+    let run = lab.ctl_while_posting(
+        PUSHED_TEXT,
+        mentions_everyone,
+        &["events", "--kind", "message", "--chat", AB_CHAT],
+    );
     assert_eq!(run.code, 0, "{run:?}");
     assert!(run.stdout.contains(&format!("@Everyone read {RUNBOOK} now")), "{run:?}");
 }

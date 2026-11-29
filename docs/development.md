@@ -545,13 +545,14 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
 - **Text**: `messages`, `thread`, `search` and the `message` event give the text with the structure that the chat
   view draws, read from the same sanitized rich text. A quote is a block of `> ` lines, under `> <name> wrote:` when
   it names its sender (a plain quote has only its `> ` lines); a forwarded message's block is under
-  `> Forwarded from <name>:`. A link whose text is not its URL is
+  `> Forwarded from <name>:` (a forward inside it is under `> Forwarded:`). A link whose text is not its URL is
   `<text> (<url>)`, and a mention is `@<name>`. A list item starts with `- ` or `<n>. ` (a nested list is indented),
   a table row is `| <cell> | <cell> |` (a header row has a `| --- |` row after it), and a block of code is in a
   ```` ``` ```` fence with its language. A message longer than the 64 KiB that the app reads has the line
   `[cut: the app reads only the first 64 KiB of a message]` after its text (and before the text of its cards). The
   sender's own words can hold these marks too: the JSON fields are the structure. In JSON, each of these has optional fields: `quotes`
-  (`message`, `sender`, `sender_name`, and `text`, the quote's own text without the quotes in it; a quote in another quote comes before it), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`),
+  (`message`, `sender`, `sender_name`, and `text`, the quote's own text without the quotes in it; a quote in another quote comes before it), `hyperlinks` (`text`, `url`), `mentions` (`name`, `mri`, `kind`; only the message's own: a mention in a reply's quote or a forward is the
+  original's),
   `forwarded` (`sender`, `sender_name`, `at`, `chat`, `message`) and `truncated`. In the `message` event, a forward
   names its original sender by MRI.
 - **Downloads**: `messages` lists the attachments of each message after its text, `[<index>: <name>, <type>]`
