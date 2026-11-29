@@ -30,11 +30,15 @@ android {
         versionCode = providers.gradleProperty("ngteams.versionCode").orNull?.toInt() ?: 1
         versionName = providers.gradleProperty("ngteams.versionName").orNull ?: "0.1.0"
         ndk {
-            abiFilters +=
+            // a literal, because lint reads it (ChromeOsAbiSupport)
+            abiFilters += setOf("arm64-v8a", "x86_64")
+            val abis =
                 providers
                     .gradleProperty("ngteams.abis")
                     .get()
                     .split(",")
+                    .toSet()
+            check(abiFilters == abis) { "abiFilters $abiFilters must be ngteams.abis $abis (gradle.properties)" }
         }
     }
 
