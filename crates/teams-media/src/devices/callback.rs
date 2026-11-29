@@ -384,14 +384,8 @@ mod tests {
 
     #[test]
     fn a_microphone_hands_its_callbacks_frames_to_the_call_and_drops_its_stream_at_the_end() {
-        let fake = Fake::default();
-        let feed: Arc<Mutex<Option<Capture>>> = Arc::default();
-        let (opener, into) = (fake.clone(), Arc::clone(&feed));
-        let mut microphone = microphone("test-microphone", move |capture, reopen| {
-            *into.lock().unwrap() = Some(capture);
-            opener.open(reopen)
-        })
-        .unwrap();
+        let (fake, feed, open) = driven::<Capture>();
+        let mut microphone = microphone("test-microphone", open).unwrap();
         feed.lock().unwrap().as_mut().unwrap().take(&ramp(0, FRAME_SAMPLES));
         let frame = microphone.next_frame(LONG).unwrap().unwrap();
         assert_eq!(frame.samples()[..], ramp(0, FRAME_SAMPLES)[..]);
@@ -407,14 +401,8 @@ mod tests {
 
     #[test]
     fn a_disconnected_speaker_opens_again_and_keeps_playing() {
-        let fake = Fake::default();
-        let feed: Arc<Mutex<Option<Playback>>> = Arc::default();
-        let (opener, from) = (fake.clone(), Arc::clone(&feed));
-        let mut speaker = speaker("test-speaker", move |playback, reopen| {
-            *from.lock().unwrap() = Some(playback);
-            opener.open(reopen)
-        })
-        .unwrap();
+        let (fake, feed, open) = driven::<Playback>();
+        let mut speaker = speaker("test-speaker", open).unwrap();
         fake.disconnect();
         Fake::wait_for(&fake.opens, 2);
         assert_eq!(
@@ -489,14 +477,10 @@ mod tests {
     /// AAudio's callbacks are not of one length: odd, short, longer than a frame, and changing.
     const ODD_LENGTHS: [usize; 9] = [1, 7, 479, 481, 13, 960, 2047, 3, 441];
 
-    /// A sample whose value is its index, exact for each index below 2^24.
-    fn exact(index: usize) -> f32 {
-        let index = u32::try_from(index).unwrap();
-        f32::from(u16::try_from(index >> 16).unwrap()) * 65_536.0 + f32::from(u16::try_from(index & 0xffff).unwrap())
-    }
-
+    /// Samples whose values are their indices, exact for each index below 2^24.
+    #[expect(clippy::cast_precision_loss, reason = "the test indices stay below 2^24")]
     fn exact_ramp(from: usize, count: usize) -> Vec<f32> {
-        (from..from + count).map(exact).collect()
+        (from..from + count).map(|index| index as f32).collect()
     }
 
     fn is_whole_frame(frame: &AudioFrame) -> bool {
@@ -559,29 +543,42 @@ mod tests {
                 previous = frame.samples()[0];
             }
         }
-        let mut last = None;
-        while let Some(frame) = microphone.next_frame(NOW).unwrap() {
-            last = Some(frame);
-        }
+        assert_eq!(
+            microphone.frames.with_items(|items| items.len()),
+            MICROPHONE_FRAMES,
+            "a slow reader leaves the queue full"
+        );
         let newest = (sent / FRAME_SAMPLES - 1) * FRAME_SAMPLES;
-        assert_eq!(last.unwrap().samples()[..], exact_ramp(newest, FRAME_SAMPLES)[..]);
+        for kept in (0..MICROPHONE_FRAMES).rev() {
+            let frame = microphone.next_frame(NOW).unwrap().unwrap();
+            let from = newest - kept * FRAME_SAMPLES;
+            assert_eq!(frame.samples()[..], exact_ramp(from, FRAME_SAMPLES)[..]);
+        }
+        assert_eq!(microphone.next_frame(NOW).unwrap(), None);
     }
 
     #[test]
     fn a_long_run_with_a_fast_call_keeps_the_speaker_at_200_ms_and_in_order() {
         let (_fake, feed, open) = driven();
         let mut speaker = speaker("test-speaker", open).unwrap();
-        let (mut sent, mut previous, mut out) = (0, -1.0, Vec::new());
+        let (mut sent, mut previous, mut queued, mut overflows, mut out) = (0, -1.0, 0, 0, Vec::new());
         for (callback, length) in ODD_LENGTHS.iter().cycle().take(20_000).enumerate() {
             for _ in 0..=callback % 2 {
                 let frame = AudioFrame::from_samples(&exact_ramp(sent, FRAME_SAMPLES)).unwrap();
                 speaker.play(&frame).unwrap();
                 sent += FRAME_SAMPLES;
+                overflows += usize::from(queued + FRAME_SAMPLES > SPEAKER_SAMPLES);
+                queued = (queued + FRAME_SAMPLES).min(SPEAKER_SAMPLES);
             }
-            assert!(speaker.samples.with_items(|items| items.len()) <= SPEAKER_SAMPLES);
+            assert_eq!(
+                speaker.samples.with_items(|items| items.len()),
+                queued,
+                "the speaker holds at most 200 ms"
+            );
             out.clear();
             out.resize(*length, 1.0);
             let silence = feed.lock().unwrap().as_mut().unwrap().fill(&mut out);
+            queued -= *length - silence;
             if callback >= 2 {
                 assert_eq!(
                     silence, 0,
@@ -593,6 +590,7 @@ mod tests {
                 previous = *sample;
             }
         }
+        assert!(overflows > 100, "the call filled the speaker's 200 ms: {overflows}");
     }
 
     #[test]
@@ -663,7 +661,11 @@ mod tests {
             Fake::wait_for(&fake.opens, opens);
             speaker.play(&AudioFrame::silence()).unwrap();
         }
-        Fake::wait_for(&fake.drops, 5);
+        assert_eq!(
+            *fake.drops_at_open.lock().unwrap(),
+            [0, 1, 2, 3, 4, 5],
+            "each old stream is dropped before the next opens"
+        );
         drop(speaker);
         assert_eq!(fake.opens.load(Ordering::SeqCst), 6);
         assert_eq!(fake.drops.load(Ordering::SeqCst), 6, "each stream is dropped once");
