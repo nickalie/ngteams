@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::Parser as _;
-use ctl_support::{WAIT, pump_until_done, quit};
+use ctl_support::{pump_advancing_until_done, pump_until_done, quit};
 use gpui::TestAppContext;
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
@@ -224,13 +224,7 @@ fn ngteamsctl_quiet(cx: &TestAppContext, socket: &Path, args: &[&str]) -> Run {
 /// [`ngteamsctl`] while the app's clock goes `step` forward at each step, so that the app's own time bounds come.
 fn ngteamsctl_advancing(cx: &TestAppContext, socket: &Path, args: &[&str], step: Duration) -> Run {
     let child = spawn(socket, args);
-    let start = Instant::now();
-    while !child.thread.is_finished() {
-        cx.executor().advance_clock(step);
-        cx.run_until_parked();
-        assert!(start.elapsed() < WAIT, "the client wasn't answered in time");
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    pump_advancing_until_done(cx, &child.thread, step);
     let run = finish(child, args);
     echo(args, &run);
     run
@@ -702,6 +696,20 @@ fn a_meeting_that_left_nothing_answers_no_parts_and_no_transcript() {
         (code.as_str(), message.as_str()),
         ("bad_request", "the meeting left no recap: it has no part 1")
     );
+
+    let crit = lab.id_of(CRIT);
+    let recap = lab.ctl(&["--json", "calendar", "recap", &crit]).json();
+    assert_eq!(recap["parts"], json!([]), "{recap}");
+    assert!(
+        lab.ctl(&["calendar", "recap", &crit])
+            .text()
+            .contains(&format!("\n{NO_PARTS}\n")),
+    );
+    assert!(
+        lab.ctl(&["calendar", "transcript", &crit])
+            .text()
+            .ends_with(&format!("\n{NO_TRANSCRIPT}\n")),
+    );
 }
 
 #[test]
@@ -1080,28 +1088,17 @@ fn errors_and_their_exit_codes_are_those_of_the_other_reads() {
         ("no_meeting", "Release day isn't a Teams meeting: it has no recap")
     );
 
-    lab.contents(
-        CRIT_CHAT,
-        ResponseTemplate::new(200).set_body_json(json!({"resources": []})),
-    );
     let crit = lab.id_of(CRIT);
-    let recap = lab.ctl(&["--json", "calendar", "recap", &crit]).json();
-    assert_eq!(recap["parts"], json!([]), "{recap}");
-    assert!(
-        lab.ctl(&["calendar", "recap", &crit])
-            .text()
-            .contains(&format!("\n{NO_PARTS}\n")),
-    );
-    assert!(
-        lab.ctl(&["calendar", "transcript", &crit])
-            .text()
-            .ends_with(&format!("\n{NO_TRANSCRIPT}\n")),
-    );
-
     let nowhere = lab.dir.path().join("no-app.sock");
+    let other = ngteamsctl(&lab.cx, &nowhere, &["messages", CRIT]);
+    assert_eq!(other.code, 2, "no app on the socket: {other:?}");
+    assert!(
+        other.stderr.starts_with("ngteamsctl: no ngteams is running on "),
+        "{other:?}"
+    );
     for args in [&["recap", CRIT][..], &["calendar", "transcript", &crit]] {
         let run = ngteamsctl(&lab.cx, &nowhere, args);
-        assert_eq!(run.code, 2, "no app on the socket: {run:?}");
+        assert_eq!((run.code, &run.stderr), (other.code, &other.stderr), "as `messages`");
     }
 }
 

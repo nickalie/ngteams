@@ -173,6 +173,10 @@ pub fn pump_until_done<T>(cx: &TestAppContext, thread: &JoinHandle<T>) {
     pump_while_running(cx, thread, None);
 }
 
+pub fn pump_advancing_until_done<T>(cx: &TestAppContext, thread: &JoinHandle<T>, step: Duration) {
+    pump_while_running(cx, thread, Some(step));
+}
+
 fn pump_while_running<T>(cx: &TestAppContext, thread: &JoinHandle<T>, step: Option<Duration>) {
     let start = Instant::now();
     while !thread.is_finished() {
