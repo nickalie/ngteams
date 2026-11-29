@@ -7,10 +7,12 @@
 //!   as the tab lists them. A channel's are the store's: `messages` on the channel syncs it. `pick` and `search`
 //!   keep what the tab's pills and keyword box keep ([`filtered`]), `since` and `until` a time window, `limit` the
 //!   newest of them ([`SHARED_ROWS`] by default, [`MAX_SHARED_ROWS`] at most).
+//! - **A page's end**: a cut answer ends before the items of the first time that it leaves out ([`whole`]), so
+//!   `--until` its last row's time gives the next page and skips nothing.
 //! - **A file's row** names its message and its index among the attachments of the message, as `download` numbers
 //!   them: the message's files come first, in their order ([`chat_view::files_of`]).
-//! - **Who shared**: each sender's name from the engine ([`Core::person`]), as the tab names them, all of them within
-//!   [`SHARED_NAMES`]; else the name that the message carried.
+//! - **Who shared**: each sender's name from the engine ([`Core::person`]), as the tab names them, those it gave
+//!   within [`SHARED_NAMES`]; else the name that the message carried.
 //! - **The line's cap**: the answer keeps the rows that fit on one line of at most [`MAX_LINE`] bytes, and says that
 //!   it was `cut`.
 //!
@@ -19,7 +21,8 @@
 use std::collections::HashMap;
 use std::pin::pin;
 
-use futures_util::future::join_all;
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
 use gpui::{AsyncApp, BackgroundExecutor, WeakEntity};
 use teams_ctl::codec::{self, MAX_LINE};
 use teams_ctl::protocol::{
@@ -35,6 +38,7 @@ use teams_ui::shared_view::stored_messages;
 use super::address;
 use super::dispatch::alive;
 use super::download::file_type;
+use super::reads::Window;
 use super::writes::{before, within};
 use crate::app::Running;
 
@@ -50,8 +54,7 @@ struct Ask<'a> {
     pick: SharedPick,
     search: Option<&'a str>,
     limit: usize,
-    since: Option<i64>,
-    until: Option<i64>,
+    window: Window,
 }
 
 /// `request`, a `shared` read, answered for `account` (see the module docs).
@@ -84,8 +87,7 @@ pub async fn answer(
         pick: *pick,
         search: search.as_deref(),
         limit: super::reads::count(*limit, SHARED_ROWS as usize, MAX_SHARED_ROWS as usize),
-        since: *since,
-        until: *until,
+        window: Window::new(*since, *until),
     };
     let executor = cx.background_executor().clone();
     let late = format!("the shared items weren't read in {}s", SHARED_ANSWER.as_secs());
@@ -108,7 +110,7 @@ async fn shared(
     let by_id: HashMap<&str, &Message> = messages.iter().map(|message| (message.id.as_str(), message)).collect();
     let rows = items
         .iter()
-        .map(|item| row(item, by_id.get(item.message.as_str()).copied(), &names));
+        .filter_map(|item| Some(row(item, by_id.get(item.message.as_str())?, &names)));
     let title = address::title(core, &target.id, &messages).await;
     let frame = Shared {
         chat: target.id,
@@ -119,7 +121,8 @@ async fn shared(
     Ok(fit(frame, rows, more))
 }
 
-/// The items of `all` that `ask` keeps, the newest first, at most its limit; and whether more were kept.
+/// The items of `all` that `ask` keeps, the newest first, at most its limit and cut on a [`whole`] time; and whether
+/// more were kept.
 fn kept<'a>(all: &'a [SharedItem], ask: Ask<'_>) -> (Vec<&'a SharedItem>, bool) {
     let filter = match ask.pick {
         SharedPick::All => SharedFilter::Recent,
@@ -128,12 +131,22 @@ fn kept<'a>(all: &'a [SharedItem], ask: Ask<'_>) -> (Vec<&'a SharedItem>, bool) 
     };
     let mut items: Vec<&SharedItem> = filtered(all, filter, ask.search.unwrap_or_default())
         .into_iter()
-        .filter(|item| ask.since.is_none_or(|since| item.time >= since))
-        .filter(|item| ask.until.is_none_or(|until| item.time < until))
+        .filter(|item| ask.window.holds(item.time))
         .collect();
-    let more = items.len() > ask.limit;
+    let next = items.get(ask.limit).map(|item| item.time);
     items.truncate(ask.limit);
-    (items, more)
+    if let Some(next) = next {
+        whole(&mut items, next, |item| item.time);
+    }
+    (items, next.is_some())
+}
+
+/// `rows`, the newest first, without its last rows of the time `next`, which the next page then gives; all of them
+/// when each has that time.
+fn whole<T>(rows: &mut Vec<T>, next: i64, time: impl Fn(&T) -> i64) {
+    if let Some(last) = rows.iter().rposition(|row| time(row) != next) {
+        rows.truncate(last + 1);
+    }
 }
 
 /// The engine's name of each sender of `items`, of those it gave within [`SHARED_NAMES`].
@@ -141,26 +154,31 @@ async fn names(core: &dyn Core, items: &[&SharedItem], executor: &BackgroundExec
     let mut senders: Vec<String> = items.iter().filter_map(|item| item.sender.clone()).collect();
     senders.sort();
     senders.dedup();
-    let reads = join_all(senders.into_iter().map(|mri| async move {
-        let name = core.person(mri.clone()).await.ok().and_then(|person| person.name);
-        name.map(|name| (mri, name))
-    }));
-    let deadline = pin!(executor.timer(SHARED_NAMES));
-    before(deadline, reads)
-        .await
-        .unwrap_or_default()
+    let mut reads: FuturesUnordered<_> = senders
         .into_iter()
-        .flatten()
-        .collect()
+        .map(|mri| async move {
+            let name = core.person(mri.clone()).await.ok().and_then(|person| person.name);
+            name.map(|name| (mri, name))
+        })
+        .collect();
+    let mut names = HashMap::new();
+    let gather = async {
+        while let Some(read) = reads.next().await {
+            names.extend(read);
+        }
+    };
+    let deadline = pin!(executor.timer(SHARED_NAMES));
+    before(deadline, gather).await;
+    names
 }
 
-/// `item` on the wire; `message` is the message that shared it, when it is found.
-fn row(item: &SharedItem, message: Option<&Message>, names: &HashMap<String, String>) -> SharedRow {
+/// `item` on the wire; `message` is the message that shared it.
+fn row(item: &SharedItem, message: &Message, names: &HashMap<String, String>) -> SharedRow {
     let (kind, file_type, index) = match &item.kind {
         SharedKind::File(file) => (
             RowKind::File,
             Some(file_type(file.kind()).to_owned()),
-            message.and_then(|message| index_of(message, file)),
+            index_of(message, file),
         ),
         SharedKind::Link => (RowKind::Link, None, None),
     };
@@ -189,7 +207,8 @@ fn index_of(message: &Message, file: &teams_proto::chat::SharedFile) -> Option<u
     u32::try_from(at + 1).ok()
 }
 
-/// `frame` with the `rows` that fit on its line: cut at the limit when `more` were kept, or where a row does not fit.
+/// `frame` with the `rows` that fit on its line: cut at the limit when `more` were kept, or on a [`whole`] time where
+/// a row does not fit.
 fn fit(mut frame: Shared, rows: impl Iterator<Item = SharedRow>, more: bool) -> Shared {
     let line = ResponseLine {
         id: u64::MAX,
@@ -202,6 +221,7 @@ fn fit(mut frame: Shared, rows: impl Iterator<Item = SharedRow>, more: bool) -> 
         let size = codec::encode(&row).map_or(usize::MAX, |line| line.len());
         if size > room {
             frame.cut = Some(Cut::Line);
+            whole(&mut frame.items, row.time, |item| item.time);
             break;
         }
         room -= size;
@@ -264,8 +284,7 @@ mod tests {
             pick: SharedPick::All,
             search: None,
             limit: 50,
-            since: None,
-            until: None,
+            window: Window::default(),
         }
     }
 
@@ -274,7 +293,7 @@ mod tests {
         let names = HashMap::from([(ME.to_owned(), "Made Up".to_owned())]);
         let rows = items.iter().map(|item| {
             let message = messages.iter().find(|message| message.id == item.message);
-            row(item, message, &names)
+            row(item, message.unwrap(), &names)
         });
         fit(Shared::default(), rows, more)
     }
@@ -330,36 +349,62 @@ mod tests {
         };
         assert_eq!(names(search), ["b.docx"]);
         let window = Ask {
-            since: Some(2000),
-            until: Some(3000),
+            window: Window::new(Some(2000), Some(3000)),
             ..ask()
         };
         assert_eq!(names(window), ["a.pdf", "b.docx"]);
-        let limited = Ask { limit: 2, ..ask() };
+        let limited = Ask { limit: 3, ..ask() };
         let read = rows(&all, &messages, limited);
-        assert_eq!(read.items.len(), 2);
+        assert_eq!(read.items.len(), 3);
         assert_eq!(read.cut, Some(Cut::Limit));
     }
 
     #[test]
-    fn a_sender_the_engine_did_not_name_keeps_the_messages_name_and_a_lost_message_no_index() {
+    fn a_page_ends_before_the_items_of_the_time_it_leaves_out() {
+        let messages = messages();
+        let all = shared_items(&messages);
+        let page = |ask: Ask<'_>| -> (Vec<String>, Option<Cut>) {
+            let read = rows(&all, &messages, ask);
+            (read.items.into_iter().map(|row| row.name).collect(), read.cut)
+        };
+        let (first, cut) = page(Ask { limit: 2, ..ask() });
+        assert_eq!((first, cut), (vec!["the wiki".to_owned()], Some(Cut::Limit)));
+        let next = Ask {
+            window: Window::new(None, Some(3000)),
+            ..ask()
+        };
+        assert_eq!(page(next).0, ["a.pdf", "b.docx", "old.txt"]);
+        let files = Ask {
+            pick: SharedPick::Files,
+            limit: 1,
+            ..ask()
+        };
+        assert_eq!(page(files), (vec!["a.pdf".to_owned()], Some(Cut::Limit)));
+    }
+
+    #[test]
+    fn a_sender_the_engine_did_not_name_keeps_the_messages_name() {
         let messages = messages();
         let all = shared_items(&messages);
         let file = all.iter().find(|item| item.is_file()).unwrap();
-        let shown = row(file, None, &HashMap::new());
+        let shown = row(file, &messages[1], &HashMap::new());
         assert_eq!(shown.sender_name.as_deref(), Some("made-up me"));
-        assert_eq!(shown.index, None);
     }
 
     #[test]
     fn rows_past_the_line_are_cut() {
-        let big = SharedRow {
-            name: "x".repeat(MAX_LINE / 2),
+        let big = |time| SharedRow {
+            name: "x".repeat(MAX_LINE / 3),
+            time,
             ..SharedRow::default()
         };
-        let read = fit(Shared::default(), [big.clone(), big.clone(), big].into_iter(), false);
-        assert_eq!(read.items.len(), 1);
+        let read = fit(Shared::default(), [big(3), big(2), big(1)].into_iter(), false);
+        assert_eq!(read.items.len(), 2);
         assert_eq!(read.cut, Some(Cut::Line));
+        let read = fit(Shared::default(), [big(3), big(2), big(2)].into_iter(), false);
+        assert_eq!(read.items.iter().map(|row| row.time).collect::<Vec<_>>(), [3]);
+        let read = fit(Shared::default(), [big(2), big(2), big(2)].into_iter(), false);
+        assert_eq!(read.items.len(), 2);
     }
 
     #[test]

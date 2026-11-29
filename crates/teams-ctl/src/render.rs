@@ -26,7 +26,7 @@ mod search;
 mod shared;
 
 pub use recap::{CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVING, TEAMS_UNREAD, UNAVAILABLE};
-pub use shared::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT};
+pub use shared::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT, older_shared};
 
 use crate::protocol::{
     AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,

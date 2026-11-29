@@ -6,7 +6,7 @@
 #![cfg(test)]
 
 use teams_ctl::protocol::{Cut, Response, Shared, SharedKind, SharedRow};
-use teams_ctl::render::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT, text};
+use teams_ctl::render::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT, older_shared, text};
 
 fn s(text: &str) -> String {
     text.to_owned()
@@ -100,6 +100,26 @@ fn nothing_shared_reads_as_the_tab_s_sentence_and_a_cut_as_its_line() {
     assert!(limited.ends_with(&format!("{MORE_SHARED}\n")), "{limited}");
     let cut = read(Vec::new(), Some(Cut::Line));
     assert!(cut.ends_with(&format!("{SHARED_CUT}\n")), "{cut}");
+    let at = |time| SharedRow {
+        time,
+        ..SharedRow::default()
+    };
+    let paged = read(vec![at(1_700_000_000_500), at(1_700_000_000_250)], Some(Cut::Line));
+    assert!(
+        paged.ends_with(&format!("{SHARED_CUT}\n{}\n", older_shared(1_700_000_000_250))),
+        "{paged}"
+    );
+    assert_eq!(
+        older_shared(1_700_000_000_250),
+        "(--until 2023-11-14T22:13:20.250Z gives the older items)"
+    );
+    let one_time = read(vec![at(5), at(5)], Some(Cut::Limit));
+    assert!(one_time.ends_with(&format!("{MORE_SHARED}\n")), "{one_time}");
+    assert!(!read(vec![at(5), at(4)], None).contains("--until"));
+    assert_eq!(
+        older_shared(i64::MAX),
+        format!("(--until {} gives the older items)", i64::MAX)
+    );
     let untitled = text(&Response::Shared(Box::new(Shared {
         chat: s("19:y@thread.v2"),
         ..Shared::default()

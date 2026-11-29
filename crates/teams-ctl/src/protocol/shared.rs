@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use super::Cut;
 
-/// How long the app takes at most to answer `shared`: the chat's stored messages and the names of who shared, each
-/// name read bounded by [`SHARED_NAMES`]. Past it the app answers [`super::ErrorCode::Timeout`].
+/// How long the app takes at most to answer `shared`: the chat's stored messages and the names of who shared, all of
+/// them together bounded by [`SHARED_NAMES`]. Past it the app answers [`super::ErrorCode::Timeout`].
 pub const SHARED_ANSWER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// How long `shared` waits for the names of who shared, all of them together; then the names that the messages
-/// carried are given.
+/// carried are given for those not read by then.
 pub const SHARED_NAMES: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// How many rows `shared` gives without a limit.
