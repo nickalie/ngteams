@@ -209,7 +209,7 @@ fn a_part_s_ai_summary_follows_the_tables() {
                 text: s("A step nobody took."),
             },
         ],
-        questions: Vec::new(),
+        questions: vec![s("A made-up question?")],
         made_with: s("Claude Sonnet"),
         made_at: 0,
     };
@@ -241,7 +241,9 @@ fn a_part_s_ai_summary_follows_the_tables() {
          - Made-up topic\n  - A point.\n  - Another point.\n\
          Next steps:\n\
          - Lab B: A made-up step.\n\
-         - A step nobody took.\n"
+         - A step nobody took.\n\
+         Questions raised:\n\
+         - A made-up question?\n"
     );
 }
 

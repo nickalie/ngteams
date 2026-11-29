@@ -22,6 +22,7 @@
 //! A meeting that left nothing answers no parts: that is an answer, not an error. Each answers within
 //! [`RECAP_ANSWER`].
 
+use futures_util::future::join_all;
 use gpui::{AsyncApp, WeakEntity};
 use teams_core::EngineError;
 use teams_ctl::codec::{self, MAX_LINE};
@@ -144,7 +145,7 @@ fn fitting(response: Response) -> Result<Response, CtlError> {
     }
     Err(CtlError::new(
         ErrorCode::Engine,
-        "the recap is too large to send on the control socket: read its transcripts with `transcript`",
+        "the recap is too large to send on the control socket",
     ))
 }
 
@@ -171,17 +172,23 @@ fn fitted(parts: Vec<TranscriptPartRow>, mut room: usize) -> (Vec<TranscriptPart
         if taken > room {
             return (kept, true);
         }
-        room -= taken;
+        let had_lines = !lines.is_empty();
+        let mut room_left = room - taken;
         let mut cut = false;
         for line in lines {
             let taken = row_size(&line);
-            if taken > room {
+            if taken > room_left {
                 cut = true;
                 break;
             }
-            room -= taken;
+            room_left -= taken;
             part.lines.push(line);
         }
+        if cut && had_lines && part.lines.is_empty() {
+            // A part kept with no lines would read as an empty transcript.
+            return (kept, true);
+        }
+        room = room_left;
         kept.push(part);
         if cut {
             return (kept, true);
@@ -349,14 +356,19 @@ async fn transcripts(core: &dyn Core, named: Named<'_>, wanted: Option<u32>) -> 
             .filter(|(_, part)| source(part) != TranscriptSource::None)
             .collect(),
     };
-    let mut parts = Vec::with_capacity(chosen.len());
-    for (at, part) in chosen {
-        let source = source(part);
-        let lines = match source {
+    let saved = &read.saved;
+    // At once, so that slow reads of some parts cannot use all of RECAP_ANSWER.
+    let reads = join_all(chosen.iter().map(|&(at, part)| async move {
+        match source(part) {
             TranscriptSource::Teams => teams_lines(core, part, at).await,
-            TranscriptSource::Saved => saved_lines(core, part, &read.saved, at).await,
+            TranscriptSource::Saved => saved_lines(core, part, saved, at).await,
             TranscriptSource::Unavailable | TranscriptSource::None => Ok(Vec::new()),
-        };
+        }
+    }))
+    .await;
+    let mut parts = Vec::with_capacity(chosen.len());
+    for ((at, part), lines) in chosen.into_iter().zip(reads) {
+        let source = source(part);
         let (lines, unread) = match lines {
             Ok(lines) => (lines, false),
             Err(error) if wanted.is_some() || error.code == ErrorCode::Stopped => return Err(error),
@@ -659,10 +671,21 @@ mod tests {
         let (kept, cut) = fitted(parts.clone(), empty - 1);
         assert!(cut);
         assert!(kept.is_empty());
-        let (kept, cut) = fitted(parts, empty + 2 * row_size(&line("one")));
+        let (kept, cut) = fitted(parts.clone(), empty + 2 * row_size(&line("one")));
         assert!(cut);
         assert_eq!(kept, [transcript_part(1, &["one", "two"])]);
+        let (kept, cut) = fitted(parts.clone(), empty - 1 + row_size(&line("one")));
+        assert!(cut);
+        assert!(kept.is_empty());
+        let (kept, cut) = fitted(parts, empty * 2 + 2 * row_size(&line("one")));
+        assert!(cut);
+        assert_eq!(kept, [transcript_part(1, &["one", "two"])]);
+        let silent = vec![transcript_part(1, &[])];
+        assert_eq!(fitted(silent.clone(), empty), (silent, false));
+    }
 
+    #[test]
+    fn a_transcript_too_large_for_a_line_is_cut_to_fit() {
         let read = Transcripts {
             chat: "19:made-up".to_owned(),
             parts: vec![transcript_part(1, &["one"])],

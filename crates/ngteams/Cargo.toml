@@ -17,6 +17,8 @@ path = "src/main.rs"
 # the control socket's requests, from its connections' threads to GPUI's foreground
 async-channel.workspace = true
 clap.workspace = true
+# the ctl's transcript reads of a meeting's parts, all at once
+futures-util.workspace = true
 # the app's window: GPUI's Linux platform, Wayland only
 gpui-pre.workspace = true
 gpui-pre-platform.workspace = true

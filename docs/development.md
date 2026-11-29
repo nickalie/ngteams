@@ -600,9 +600,9 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   kept summary and never starts the AI tool. `saving` says that a recording is still being saved.
   `calendar transcript` and `transcript` give each part's transcript (or `--part N`'s) as lines: `at` and `end` (ms
   into the part), `speaker` and `text`, one for each paragraph of a speaker's turn. When a part's transcript cannot
-  be read, that part has `unread` and no lines, and the other parts are given; with `--part N` it is `engine`. An
-  answer that is too large for one line of the socket keeps the parts and lines that fit and has `cut`; read one part
-  with `--part N`. A meeting that left nothing gives no parts, not an error. An event with no Teams meeting is
+  be read, that part has `unread` and no lines, and the other parts are given; with `--part N` it is `engine`. A
+  transcript that is too large for one line of the socket keeps the parts and lines that fit and has `cut`; read one
+  part with `--part N`. A recap that is too large for one line is `engine`. A meeting that left nothing gives no parts, not an error. An event with no Teams meeting is
   `no_meeting`, and a part that the recap does not have is `bad_request`. When Teams' recap cannot be read, the
   answer is `engine`; but if captions are saved, they are the parts, and the recap and the transcript have
   `teams_unread`. The read-only app reads recaps too.

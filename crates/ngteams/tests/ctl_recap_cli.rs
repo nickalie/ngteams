@@ -492,22 +492,7 @@ fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
     assert!(text.contains(RECORDING), "{text}");
     assert!(text.ends_with(&format!("\n{NO_FILES}\n")), "{text}");
 
-    let made = keep_summary(&lab, RECORDING);
-    let recap = lab.ctl(&["--json", "calendar", "recap", &id]).json();
-    assert_eq!(
-        recap["parts"][0]["summary"],
-        json!({"purpose": "A made-up purpose.", "takeaways": ["A made-up takeaway."],
-            "topics": [{"title": "Made-up topic", "points": ["A made-up point."]}],
-            "next_steps": [{"owner": "Lab Account B", "text": "A made-up step."}],
-            "made_with": made.made_with(), "made_at": 1_795_172_000_000_i64}),
-        "{recap}"
-    );
-    let text = lab.ctl(&["calendar", "recap", &id]);
-    assert!(
-        text.text().contains("\nMeeting purpose: A made-up purpose.\n"),
-        "{text:?}"
-    );
-    assert!(text.text().contains("- Lab Account B: A made-up step.\n"), "{text:?}");
+    the_kept_summary_follows(&lab, &id);
 
     lab.contents(
         CRIT_CHAT,
@@ -525,6 +510,26 @@ fn a_person_reads_a_recorded_meeting_s_recap_by_its_event_and_by_its_chat() {
         assert_eq!(recap["parts"][0]["transcript"], "none", "{recap}");
         assert_eq!(recap["parts"][0]["recording"], RECORDING, "{recap}");
     }
+}
+
+/// The recap of the event `id` gives the summary kept for its part, and shows it after the tables.
+fn the_kept_summary_follows(lab: &Lab, id: &str) {
+    let made = keep_summary(lab, RECORDING);
+    let recap = lab.ctl(&["--json", "calendar", "recap", id]).json();
+    assert_eq!(
+        recap["parts"][0]["summary"],
+        json!({"purpose": "A made-up purpose.", "takeaways": ["A made-up takeaway."],
+            "topics": [{"title": "Made-up topic", "points": ["A made-up point."]}],
+            "next_steps": [{"owner": "Lab Account B", "text": "A made-up step."}],
+            "made_with": made.made_with(), "made_at": 1_795_172_000_000_i64}),
+        "{recap}"
+    );
+    let text = lab.ctl(&["calendar", "recap", id]);
+    assert!(
+        text.text().contains("\nMeeting purpose: A made-up purpose.\n"),
+        "{text:?}"
+    );
+    assert!(text.text().contains("- Lab Account B: A made-up step.\n"), "{text:?}");
 }
 
 #[test]

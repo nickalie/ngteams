@@ -25,7 +25,7 @@ pub const EMPTY: &str = "The transcript is empty.";
 /// What `transcript` says of a part whose transcript could not be read.
 pub const PART_UNREAD: &str = "The transcript couldn't be read: try again, or read only this part with --part.";
 /// What `transcript` says when the answer was too large to send whole.
-pub const CUT: &str = "The answer was too large: the parts after the last one shown are left out. Read one part \
+pub const CUT: &str = "The answer was too large: what follows the last line shown is left out. Read one part \
 with --part.";
 
 pub(super) fn recap(recap: &Recap) -> String {

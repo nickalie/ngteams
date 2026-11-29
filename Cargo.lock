@@ -8128,6 +8128,7 @@ dependencies = [
  "diesel-async",
  "embed-resource",
  "flate2",
+ "futures-util",
  "gpui-pre",
  "gpui-pre-platform",
  "image",
