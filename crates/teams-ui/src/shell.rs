@@ -109,6 +109,7 @@ mod account_menu;
 mod apps;
 mod bot_chat;
 mod channel_management;
+mod chat_find;
 mod chat_people;
 mod chat_rename;
 mod meeting_cards;
@@ -202,8 +203,8 @@ struct Bound;
 
 impl Global for Bound {}
 
-/// Binds the shell's keys (Ctrl+K: the switcher; Ctrl+E, Ctrl+Shift+F: the search; Ctrl+Alt+G: its go-to mode; Alt+Left
-/// and Alt+Right: Back and Forward) and the chat view's, once per app.
+/// Binds the shell's keys (Ctrl+K: the switcher; Ctrl+E, Ctrl+Shift+F: the search; Ctrl+Alt+G: its go-to mode; Ctrl+F:
+/// Find in chat; Alt+Left and Alt+Right: Back and Forward) and the chat view's, once per app.
 pub fn init(cx: &mut App) {
     chat_view::init(cx);
     if cx.has_global::<Bound>() {
@@ -220,6 +221,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(secondary!("n"), NewMessage, None),
         KeyBinding::new(secondary!("e"), FocusSearch, None),
         KeyBinding::new(secondary!("shift-f"), FocusSearch, None),
+        // Teams' "Find in current chat or channel"
+        KeyBinding::new(secondary!("f"), crate::chat_find::FindInChat, None),
         KeyBinding::new(secondary!("alt-g"), GoToChat, None),
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
@@ -339,6 +342,8 @@ pub struct Shell {
     drafts: std::collections::HashMap<String, Entity<crate::compose::Compose>>,
     /// The channel opened in the conversation pane, with the names its header shows.
     channel: Option<(Entity<ChannelView>, ChannelChosen)>,
+    /// Find in chat, beside the conversation it searches.
+    find: Option<(Entity<crate::chat_find::ChatFind>, Subscription)>,
     /// This open channel has appeared in a successful team list, so a later absence can establish removal.
     channel_listed: bool,
     /// The meeting that runs in the channel shown, as last read ([`Self::read_channel_meetup`]): its header's Join.
@@ -541,6 +546,7 @@ impl Shell {
             kept_new: Vec::new(),
             people: chat_people::State::default(),
             rename: chat_rename::State::default(),
+            find: None,
             _subscriptions: [
                 cx.observe_window_activation(window, Self::sync_activity_active),
                 opened,
@@ -3012,6 +3018,9 @@ impl Shell {
                 this.focus_search(SearchMode::Search, window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoToChat, window, cx| this.focus_search(SearchMode::GoTo, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::chat_find::FindInChat, window, cx| {
+                this.find_in_chat(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go_back(window, cx)))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go_forward(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleListPane, _, cx| this.toggle_list_pane(cx)))
@@ -3483,7 +3492,10 @@ impl Shell {
             .flex_col()
             .bg(rgb(palette.background));
         match &self.main {
-            Main::Chat(id) => self.chat_pane(id, pane, palette, window, cx),
+            Main::Chat(id) => {
+                let chat = self.chat_pane(id, pane, palette, window, cx);
+                self.with_find(id, chat, cx)
+            }
             Main::Channel(id) => {
                 let shown = self
                     .channel
@@ -3506,7 +3518,7 @@ impl Shell {
                     .debug_selector(|| "channel-header".to_owned());
                 let body = div().flex_1().min_h_0().children(shown.map(|(view, _)| view.clone()));
                 let body = crate::motion::rise(body, SharedString::from(format!("channel-in-{id}")), 10.0, cx);
-                pane.child(header).child(body).into_any_element()
+                self.with_find(id, pane.child(header).child(body).into_any_element(), cx)
             }
             Main::NewChat => self.new_chat_pane(pane, palette, cx),
             Main::TeamsPage => match self.teams_page() {
@@ -3750,6 +3762,7 @@ impl Render for Shell {
         let palette = theme::current(cx);
         self.sync_activity_active(window, cx);
         self.sync_new_message_row(cx);
+        self.drop_stale_find(cx);
         self.history.note(&self.main);
         let suggestions = self.search_suggestions(palette, window, cx);
         let overlay = |view: AnyView| {

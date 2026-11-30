@@ -251,6 +251,12 @@ name = "rtl_text_window"
 harness = false
 
 [[test]]
+# Find in chat beside a chat and a channel, each of its states, over the fake engine, in the UI sandbox,
+# screenshotted in each theme under `target/ui-shots/chat-find-*.png`
+name = "chat_find_window"
+harness = false
+
+[[test]]
 # a bot's chat, its intro and the mention picker's bot, over the fake engine, in the UI sandbox,
 # screenshotted in each theme under `target/ui-shots/bot-chat-*.png`
 name = "bot_chat_window"

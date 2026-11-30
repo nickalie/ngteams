@@ -131,6 +131,7 @@ pub mod channel_dialog;
 pub mod channel_management;
 pub mod channel_menu;
 pub mod channel_view;
+pub mod chat_find;
 pub mod chat_list;
 pub mod chat_people;
 pub mod chat_rename;

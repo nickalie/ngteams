@@ -1701,7 +1701,7 @@ fn keyed_card(selector: String, key: String, palette: Palette) -> gpui::Stateful
 }
 
 /// The text around a match, the matched terms marked as Teams marks them.
-fn marked(text: &SharedString, matched: &[std::ops::Range<usize>], palette: Palette) -> StyledText {
+pub(crate) fn marked(text: &SharedString, matched: &[std::ops::Range<usize>], palette: Palette) -> StyledText {
     let mark = HighlightStyle {
         background_color: Some(rgba(0xffc8_3d66).into()),
         font_weight: Some(FontWeight::SEMIBOLD),

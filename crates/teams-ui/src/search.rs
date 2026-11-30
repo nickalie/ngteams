@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use gpui::{App, Entity, SharedString};
-use teams_store::search::{MATCH_END, MATCH_START};
+use teams_store::search::{MATCH_END, MATCH_START, SearchHit};
 
 use crate::bridge::Core;
 use crate::chat_list::{ChatList, RowKind};
@@ -91,6 +91,16 @@ pub async fn find(core: &dyn Core, query: String, chats: Vec<(String, SharedStri
         return Vec::new();
     };
     let names: HashMap<String, SharedString> = chats.into_iter().collect();
+    hits_of(core, found, &names).await
+}
+
+/// The store's hits as the views show them: those of the conversations of `names` (named so), the sender's name as
+/// the engine has it ("You" for the account), the snippet's marks taken out; at most [`MAX_HITS`].
+pub async fn hits_of<S: std::hash::BuildHasher>(
+    core: &dyn Core,
+    found: Vec<SearchHit>,
+    names: &HashMap<String, SharedString, S>,
+) -> Vec<Hit> {
     let mut senders: HashMap<String, SharedString> = HashMap::new();
     let mut hits = Vec::new();
     for hit in found {

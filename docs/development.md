@@ -899,8 +899,9 @@ The Activity pane opens with Ctrl+1. Shift+Esc marks all activity as read; Ctrl+
 Ctrl+Alt+M toggles @Mentions.
 
 The three-pane window provides chats, teams/channels, a rich-text compose box, search and calendar. Ctrl+K opens
-the chat/command switcher, Ctrl+E searches, Ctrl+2 focuses the chat list, and Ctrl+4 opens Calendar. Message-list
-keys include `r` reply, `a` react, `e` edit own message, Delete own message, Ctrl+C copy and Escape clear selection.
+the chat/command switcher, Ctrl+E searches, Ctrl+F finds in the open chat or channel, Ctrl+2 focuses the chat list,
+and Ctrl+4 opens Calendar. Message-list keys include `r` reply, `a` react, `e` edit own message, Delete own message,
+Ctrl+C copy and Escape clear selection.
 The compose editor supports formatting, emoji, mentions and quotes; Enter sends, Shift+Enter inserts a line break,
 and expanded formatting mode uses Ctrl+Enter to send. A meeting chat's header has Teams' Chat, Shared and Recap tabs:
 Recap plays the meeting's recordings with their transcripts (search, download), as a recording's "View recap" opens

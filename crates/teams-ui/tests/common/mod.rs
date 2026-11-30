@@ -518,6 +518,46 @@ impl FakeCore {
         Reply::ready(Ok(answer()))
     }
 
+    /// The store's search, played on the messages held that arrived before `before`: a message of a conversation of
+    /// `within`, not deleted, whose content holds every term (any case), the newest first, the first term marked in its
+    /// snippet (the content as it is).
+    fn played_search(
+        &self,
+        asked: &'static str,
+        query: &str,
+        within: &[String],
+        before: i64,
+        limit: usize,
+    ) -> Reply<Vec<SearchHit>> {
+        locked(&self.searches).push(query.to_owned());
+        self.answer(asked, || {
+            let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+            let mut hits: Vec<SearchHit> = locked(&self.messages)
+                .values()
+                .flatten()
+                .filter(|message| within.contains(&message.conversation_id))
+                .filter(|message| message.delete_time.is_none() && message.arrival_time < before)
+                .filter(|message| {
+                    let content = message.content.to_lowercase();
+                    !terms.is_empty() && terms.iter().all(|term| content.contains(term.as_str()))
+                })
+                .map(|message| SearchHit {
+                    conversation_id: message.conversation_id.clone(),
+                    message_id: message.id.clone(),
+                    arrival_time: message.arrival_time,
+                    sender: message.sender.clone(),
+                    sender_name: message.sender_name.clone(),
+                    snippet: marked(&message.content, &terms[0]),
+                })
+                .collect();
+            hits.sort_by(|one, other| {
+                (other.arrival_time, &other.message_id).cmp(&(one.arrival_time, &one.message_id))
+            });
+            hits.truncate(limit);
+            hits
+        })
+    }
+
     /// What the engine's store keeps of a mark's write: the mark 1 ms before the message it names (the newest without
     /// one), or none once it ends.
     fn keep_mark(&self, action: &Action) {
@@ -1552,37 +1592,14 @@ impl Core for FakeCore {
         self.answer("search_service", || answer)
     }
 
-    /// The store's search, played on the messages held: a message of a conversation of `within`, not deleted, whose
-    /// content holds every term (any case), the newest first, the first term marked in its snippet (the content as it
-    /// is).
+    /// The store's search, played on the messages held ([`FakeCore::played_search`]).
     fn search(&self, query: String, within: Vec<String>, limit: usize) -> Reply<Vec<SearchHit>> {
-        locked(&self.searches).push(query.clone());
-        self.answer("search", || {
-            let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-            let mut hits: Vec<SearchHit> = locked(&self.messages)
-                .values()
-                .flatten()
-                .filter(|message| within.contains(&message.conversation_id))
-                .filter(|message| message.delete_time.is_none())
-                .filter(|message| {
-                    let content = message.content.to_lowercase();
-                    !terms.is_empty() && terms.iter().all(|term| content.contains(term.as_str()))
-                })
-                .map(|message| SearchHit {
-                    conversation_id: message.conversation_id.clone(),
-                    message_id: message.id.clone(),
-                    arrival_time: message.arrival_time,
-                    sender: message.sender.clone(),
-                    sender_name: message.sender_name.clone(),
-                    snippet: marked(&message.content, &terms[0]),
-                })
-                .collect();
-            hits.sort_by(|one, other| {
-                (other.arrival_time, &other.message_id).cmp(&(one.arrival_time, &one.message_id))
-            });
-            hits.truncate(limit);
-            hits
-        })
+        self.played_search("search", &query, &within, i64::MAX, limit)
+    }
+
+    /// [`Core::search`]'s play, of the messages that arrived before `before` only.
+    fn search_before(&self, query: String, within: Vec<String>, before: i64, limit: usize) -> Reply<Vec<SearchHit>> {
+        self.played_search("search_before", &query, &within, before, limit)
     }
 
     fn teams(&self) -> Reply<Option<Vec<Team>>> {
