@@ -5,9 +5,10 @@
 //! - **Only the store** ([`Core::search`]): the engine's index of each stored message's plain text.
 //! - **The query** is what the user typed, at least [`MIN_QUERY`] characters; the store quotes it, so nothing typed is
 //!   read as search syntax.
-//! - **The hits** are those of the chats the chat list shows (a channel's or the account's own streams' are left
-//!   out), at most [`MAX_HITS`]: the chat's name as the list has it, the sender (their name as the engine has it,
-//!   "You" for the account), the time, and the text around the match with the matched terms marked.
+//! - **The hits** of the title bar's search are those of the chats the chat list shows (a channel's or the account's
+//!   own streams' are left out), at most [`MAX_HITS`]. Each hit has the chat's name as the list has it, the sender
+//!   (their name as the engine has it, "You" for the account), the time, and the text around the match with the
+//!   matched terms marked.
 //! - What the results show is traced ([`trace_hits`]: the hits' conversation and message ids), never a query or a text.
 
 use std::collections::{HashMap, HashSet};
