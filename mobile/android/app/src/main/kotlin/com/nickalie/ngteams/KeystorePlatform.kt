@@ -21,6 +21,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** How long a seal waits before it tries the same key again: a short failure of the Keystore can end in this time. */
+private const val RETRY_PAUSE_MS = 250L
+
 /** The first byte of a sealed secret: the form of the bytes after it (the IV, then the cipher text with its tag). */
 private const val FORM: Byte = 1
 private const val IV_BYTES = 12
@@ -44,7 +47,7 @@ enum class KeyFailure {
     /** The key is invalid for good: only a new key seals again. */
     Dead,
 
-    /** The Keystore failed for a short time (it is busy or restarts): the key stays. */
+    /** The Keystore says that the failure is for a short time (Android 13 and later only): the key stays. */
     Transient,
 
     /** Nothing more is known. */
@@ -54,12 +57,14 @@ enum class KeyFailure {
 /**
  * The platform of the facade: it seals each secret of the facade (the tokens of the accounts) with AES-256-GCM under
  * one key of [keys]. A seal makes the key if there is none, or a new one if the key is invalid: dead, or failed twice
- * and not for a short time. Each replacement goes to [replaced] by the name of its failure. An open fails if the key is
+ * (with [pause] between the two tries) and not for a short time. Each replacement goes to [replaced] by the name of its
+ * failure. An open fails if the key is
  * gone or invalid, so the facade shows the account signed out, and its next sign-in seals with a new key.
  */
 class SealingPlatform(
     private val keys: SealKeys,
     private val replaced: (String) -> Unit = {},
+    private val pause: () -> Unit = { Thread.sleep(RETRY_PAUSE_MS) },
 ) : Platform {
     private val lock = Any()
 
@@ -90,6 +95,7 @@ class SealingPlatform(
     @Suppress("SwallowedException")
     private fun sealAgain(plain: ByteArray): ByteArray? =
         try {
+            pause()
             sealWith(keys.existing() ?: keys.create(), plain)
         } catch (again: GeneralSecurityException) {
             val failure = failureOf(again)
@@ -213,4 +219,5 @@ fun keystorePlatform(context: Context): Platform =
         AndroidKeystoreKeys(
             strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE),
         ),
-    ) { failure -> Log.w("ngteams", "the Keystore key was replaced after $failure") }
+        replaced = { failure -> Log.w("ngteams", "the Keystore key was replaced after $failure") },
+    )

@@ -15,6 +15,7 @@ use teams_app::signin;
 use teams_auth::authz::Region;
 use teams_auth::secrets::Secret;
 use teams_auth::secrets::sealed::{SealedFileStore, Sealer};
+use teams_auth::session::SignedOut;
 use teams_core::CallFloor;
 use teams_core::account::{self, Account};
 use teams_theme::SystemMode;
@@ -110,7 +111,7 @@ impl Mobile {
     /// waiting.
     async fn blocking<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Inner, &tokio::runtime::Handle) -> Result<T, MobileError> + Send + 'static,
+        work: impl FnOnce(&Arc<Inner>, &tokio::runtime::Handle) -> Result<T, MobileError> + Send + 'static,
     ) -> Result<T, MobileError> {
         let inner = Arc::clone(&self.inner);
         let runtime = self.runtime.handle().clone();
@@ -183,7 +184,7 @@ impl Mobile {
     ///
     /// # Errors
     /// [`MobileError::NotFound`] for no such account, [`MobileError::SignedOut`] when it has no tokens or its running
-    /// session signed out (its tokens then go), or why its engine did not start.
+    /// session signed out (the tokens go as soon as the service refuses them), or why its engine did not start.
     pub async fn account(&self, id: String) -> Result<Arc<AccountSession>, MobileError> {
         self.blocking(move |inner, runtime| inner.session(&id, runtime)).await
     }
@@ -372,7 +373,11 @@ impl Inner {
         Arc::clone(locks.entry(id.to_ascii_lowercase()).or_default())
     }
 
-    fn session(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<Arc<AccountSession>, MobileError> {
+    fn session(
+        self: &Arc<Self>,
+        id: &str,
+        runtime: &tokio::runtime::Handle,
+    ) -> Result<Arc<AccountSession>, MobileError> {
         let key = self.find(id)?.id();
         let lock = self.start_lock(&key);
         let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -385,13 +390,7 @@ impl Inner {
             let signed_out = session.signed_out();
             runtime.block_on(session.stop());
             if signed_out {
-                // the service refused these tokens, so no later run may start on them
-                let gone = self
-                    .store()
-                    .is_ok_and(|store| runtime.block_on(forget::delete_tokens(&key, &store)).is_ok());
-                if !gone {
-                    log::warn!("the tokens that the service refused did not go");
-                }
+                self.delete_refused(&key, runtime);
                 return Err(MobileError::SignedOut);
             }
         }
@@ -420,7 +419,49 @@ impl Inner {
         ));
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.insert(key.to_ascii_lowercase(), Arc::clone(&session));
+        self.delete_when_refused(key, &session, started.session.watch_signed_out(), runtime);
         Ok(session)
+    }
+
+    /// Deletes the tokens of `session` once its service refuses them, while it is still the account's session: no
+    /// later run, also after the process ends, may start on them. The session stays, so the app still pulls its
+    /// [`Change::SignedOut`](crate::session::Change::SignedOut).
+    fn delete_when_refused(
+        self: &Arc<Self>,
+        key: String,
+        session: &Arc<AccountSession>,
+        mut signed_out: tokio::sync::watch::Receiver<Option<SignedOut>>,
+        runtime: &tokio::runtime::Handle,
+    ) {
+        let inner = Arc::downgrade(self);
+        let session = Arc::downgrade(session);
+        let handle = runtime.clone();
+        runtime.spawn(async move {
+            if signed_out.wait_for(Option::is_some).await.is_err() {
+                return;
+            }
+            let _ = tokio::task::spawn_blocking(move || {
+                let Some(inner) = inner.upgrade() else { return };
+                let lock = inner.start_lock(&key);
+                // under the lock: a sign-in that replaced these tokens has also taken this session out
+                let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                let current = inner.running(&key).zip(session.upgrade());
+                if current.is_some_and(|(current, session)| Arc::ptr_eq(&current, &session)) {
+                    inner.delete_refused(&key, &handle);
+                }
+            })
+            .await;
+        });
+    }
+
+    /// Deletes the tokens of the account `key`, which its service refused. The caller holds its start lock.
+    fn delete_refused(&self, key: &str, runtime: &tokio::runtime::Handle) {
+        let gone = self
+            .store()
+            .is_ok_and(|store| runtime.block_on(forget::delete_tokens(key, &store)).is_ok());
+        if !gone {
+            log::warn!("the tokens that the service refused did not go");
+        }
     }
 
     fn sign_out(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<(), MobileError> {

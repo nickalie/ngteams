@@ -339,6 +339,18 @@ fn sealed_files(dir: &Path) -> TestResult<Vec<(PathBuf, Vec<u8>)>> {
     Ok(files)
 }
 
+/// Waits until no sealed file is left in `dir`.
+fn tokens_gone(dir: &Path) -> TestResult {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !sealed_files(dir)?.is_empty() {
+        if Instant::now() >= deadline {
+            return Err("the sealed files stay".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
 /// What the app can show of `error`: its text and its debug form.
 fn shown(error: &MobileError) -> String {
     format!("{error} {error:?}")
@@ -385,10 +397,13 @@ fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
         Ok(session) => {
             let pulled = pull_until(&session, |change| *change == Change::SignedOut)?;
             eprintln!("damage {damage:?}: started, then {pulled:?}");
+            // the refused tokens go without a later `account`, so no run of a new process starts on them
+            tokens_gone(dir.path())?;
+            drop(session);
+            drop(mobile);
+            let mobile = Mobile::open(&config(&dir, xor_platform()))?;
             assert_eq!(block_on(mobile.account(id.clone())).err(), Some(MobileError::SignedOut));
-            // the refused tokens went, so no later run starts on them
             assert_eq!(block_on(mobile.account(id)).err(), Some(MobileError::SignedOut));
-            assert!(sealed_files(dir.path())?.is_empty());
         }
     }
     Ok(())

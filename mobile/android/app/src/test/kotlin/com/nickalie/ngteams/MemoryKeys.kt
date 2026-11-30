@@ -53,4 +53,4 @@ class MemoryKeys : SealKeys {
 }
 
 /** The sealer of the app over a key in memory. */
-fun testPlatform(): Platform = SealingPlatform(MemoryKeys())
+fun testPlatform(): Platform = SealingPlatform(MemoryKeys(), pause = {})

@@ -290,9 +290,10 @@ certificate authorities.
 
 The facade seals the tokens with `SealingPlatform`: AES-256-GCM under one key in the Android Keystore (StrongBox if
 the device has it, no user authentication, so tokens renew while the screen is locked). If the Keystore loses the key or
-the key becomes invalid, the tokens do not open and the accounts show signed out. The next sign-in makes a new key. A
-short failure of the Keystore does not replace the key: the seal fails, and the key stays for the tokens of the other
-accounts.
+the key becomes invalid, the tokens do not open and the accounts show signed out. The next sign-in makes a new key. On
+Android 13 and later, a failure that the Keystore marks as transient does not replace the key: the seal fails, and the
+key stays for the tokens of the other accounts. A seal tries the same key again 250 ms after any other failure of the
+key, and a second failure replaces the key (at once if the key is permanently invalid).
 Backup and device transfer exclude all files of the app.
 
 The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate

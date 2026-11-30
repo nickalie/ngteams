@@ -12,7 +12,8 @@ import org.junit.Test
 class SealingPlatformTest {
     private val keys = MemoryKeys()
     private val replaced = mutableListOf<String>()
-    private val platform = SealingPlatform(keys) { replaced += it }
+    private var pauses = 0
+    private val platform = SealingPlatform(keys, replaced = { replaced += it }, pause = { pauses += 1 })
     private val secret = "a made-up refresh token".toByteArray()
 
     @Test
@@ -63,6 +64,7 @@ class SealingPlatformTest {
         assertArrayEquals(secret, platform.open(platform.seal(secret)))
         assertArrayEquals(secret, platform.open(sealed))
         assertEquals(emptyList<String>(), replaced)
+        assertEquals(1, pauses)
     }
 
     @Test
@@ -71,6 +73,7 @@ class SealingPlatformTest {
         keys.failing(1, KeyFailure.Transient)
         val failed = assertThrows(PlatformException.Key::class.java) { platform.seal(secret) }
         assertEquals("UnrecoverableKeyException", failed.reason)
+        assertEquals(0, pauses)
         assertArrayEquals(secret, platform.open(sealed))
         assertEquals(emptyList<String>(), replaced)
     }
