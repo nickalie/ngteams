@@ -72,8 +72,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
         // The build of the emulator e2e tests (scripts/android-e2e.sh): debuggable, with its own application id, so
-        // it never replaces an installed github build. It is never released: release.yml builds github and play
-        // release only.
+        // it never replaces an installed github build. It is never released: no release workflow builds it, and a
+        // release must name the github or play release tasks, never `assemble`.
         create("qa") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".qa"

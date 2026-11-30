@@ -6,26 +6,24 @@
 #[expect(dead_code, reason = "this binary does not ask for a setup code")]
 mod support;
 
+#[path = "support/peer.rs"]
+mod peer;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use support::own_server::{OwnServer, PASSWORD};
+use peer::Peer;
+use support::own_server::{self, OwnServer, PASSWORD};
 use support::{TestResult, Xor, block_on, config, within, xor_platform};
-use teams_app::accounts::{self, AccountFiles, PersonalAccount, PersonalPaths};
+use teams_app::accounts::{PersonalAccount, PersonalPaths};
 use teams_app::admin::{AdminProblem, SAME_PASSWORD};
-use teams_app::signin;
-use teams_auth::authz::Region;
 use teams_auth::refresh::refresh_token_key;
 use teams_auth::secrets::sealed::{SealedFileStore, Sealer};
-use teams_auth::secrets::{MemorySecretStore, Secret, SecretError, SecretStore};
-use teams_core::engine::{Action, EngineRequests};
-use teams_core::{CallFloor, Transient, account};
+use teams_auth::secrets::{SecretError, SecretStore};
 use teams_mobile::{
     AccountInfo, AccountSession, Change, ConnectionState, Mobile, MobileError, OwnServerForm, OwnSignInEnd, Platform,
 };
-use teams_proto::Mri;
-use teams_proto::chat::MessageText;
 
 const ONE: &str = "one@example.test";
 const TWO: &str = "two@example.test";
@@ -127,86 +125,6 @@ fn pull_until_stopped(session: &AccountSession) -> TestResult {
     Err("the session did not stop".into())
 }
 
-/// Another user's client on an own server: an engine of `teams-core` with its tokens in memory.
-struct Peer {
-    requests: EngineRequests,
-    engine: Option<account::AccountEngine<MemorySecretStore>>,
-    runtime: tokio::runtime::Runtime,
-    _dir: tempfile::TempDir,
-}
-
-impl Peer {
-    fn start(server: &OwnServer) -> TestResult<Self> {
-        let dir = tempfile::tempdir()?;
-        let files = AccountFiles::new(PersonalPaths::new(dir.path().join("config"), dir.path().join("data")));
-        let own = accounts::OwnServer::parse(&server.origin, &server.ca_file.display().to_string())?;
-        let store = MemorySecretStore::new();
-        let account =
-            signin::runtime()?.block_on(signin::add_own(&files, PEER, &own, &Secret::new(PASSWORD), &store))?;
-        let region_file = files.paths.region_file(&account).ok_or("the peer's region file")?;
-        let parts = account::Account {
-            upn: account.id(),
-            mri: account.mri().ok_or("the peer's MRI")?.as_str().to_owned(),
-            display_name: "Peer Example".to_owned(),
-            store_file: files.paths.store_file(&account).ok_or("the peer's store file")?,
-            region: Region::load(&region_file)?,
-            secrets: store,
-            push: true,
-            known_names: Vec::new(),
-            calls: None,
-            read_only: false,
-        };
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(1)
-            .enable_all()
-            .build()?;
-        let engine = {
-            let _context = runtime.enter();
-            account::start_for_cloud(parts, CallFloor::new(), &account.cloud()?)?
-        };
-        Ok(Self {
-            requests: engine.handle.requests(),
-            engine: Some(engine),
-            runtime,
-            _dir: dir,
-        })
-    }
-
-    /// A new 1:1 chat with the user of object id `other`; its id.
-    fn chat_with(&self, other: &str) -> TestResult<String> {
-        let created = block_on(self.requests.write(Action::CreateChat {
-            others: vec![Mri::new(format!("8:orgid:{other}"))],
-            topic: None,
-        }))?;
-        Ok(created.message_id.ok_or("the new chat's id")?)
-    }
-
-    fn send(&self, chat: &str, text: &str) -> TestResult {
-        let sent = block_on(self.requests.write(Action::Send {
-            conversation: chat.to_owned(),
-            text: MessageText::plain(text)?,
-        }))?;
-        assert!(sent.message_id.is_some(), "{sent:?}");
-        Ok(())
-    }
-
-    fn types(&self, chat: &str) -> TestResult {
-        block_on(self.requests.transient(Transient::Typing {
-            conversation: chat.to_owned(),
-        }))?;
-        Ok(())
-    }
-}
-
-impl Drop for Peer {
-    fn drop(&mut self) {
-        if let Some(engine) = self.engine.take() {
-            let _context = self.runtime.enter();
-            engine.handle.shutdown();
-        }
-    }
-}
-
 /// A server with an administrator, `users` and the peer; the users' object ids.
 fn server_with(users: &[&str]) -> TestResult<(OwnServer, Vec<String>)> {
     let server = OwnServer::start()?;
@@ -274,7 +192,10 @@ struct TwoServers {
 fn two_servers() -> TestResult<TwoServers> {
     let (first, one) = server_with(&[ONE])?;
     let (second, two) = server_with(&[TWO])?;
-    let peers = [Peer::start(&first)?, Peer::start(&second)?];
+    let peers = [
+        Peer::start(&first, PEER, "Peer Example")?,
+        Peer::start(&second, PEER, "Peer Example")?,
+    ];
     let chats = [peers[0].chat_with(&one[0])?, peers[1].chat_with(&two[0])?];
     Ok(TwoServers {
         servers: [first, second],
@@ -366,7 +287,7 @@ fn store_of(dir: &Path, id: &str) -> TestResult<PathBuf> {
 #[test]
 fn a_restart_over_the_same_files_brings_both_accounts_back_and_a_sign_in_again_keeps_the_pull() -> TestResult {
     let (server, ids) = server_with(&[ONE, TWO])?;
-    let peer = Peer::start(&server)?;
+    let peer = Peer::start(&server, PEER, "Peer Example")?;
     let chat = peer.chat_with(&ids[0])?;
     let dir = tempfile::tempdir()?;
     let mobile = Mobile::open(&config(&dir, xor_platform()))?;
@@ -553,7 +474,7 @@ fn paths_naming(dir: &Path, oid: &str) -> TestResult<Vec<PathBuf>> {
 #[test]
 fn a_removed_account_keeps_no_data_file_and_a_new_sign_in_starts_it_again() -> TestResult {
     let (server, ids) = server_with(&[ONE])?;
-    let peer = Peer::start(&server)?;
+    let peer = Peer::start(&server, PEER, "Peer Example")?;
     let chat = peer.chat_with(&ids[0])?;
     let dir = tempfile::tempdir()?;
     let mobile = Mobile::open(&config(&dir, xor_platform()))?;

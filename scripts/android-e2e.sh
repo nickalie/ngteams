@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The emulator e2e tests of the Android app (mobile/android, src/androidTest) on the team host:
 #
-# 1. Takes the host lock (flock), so one run at a time.
+# 1. Takes the host lock (flock on /tmp/ngteams-android-e2e.lock), so one run on the host at a time.
 # 2. Builds the qa APK and its test APK (scripts/build-android.sh) and the harness
 #    (crates/teams-mobile/examples/android_e2e_harness.rs), unless --no-build.
 # 3. Needs 3 GB of available RAM, else it stops with a plain message.
@@ -14,7 +14,8 @@
 # 7. On exit, also on a failure, an interrupt or the timeout, stops the harness, its port maps and the emulator that
 #    it started. It never touches another AVD or emulator.
 #
-# The logs and the instrumentation output go to target/android-e2e/ (a screenshot and logcat too when a test fails).
+# The logs and the instrumentation output go to target/android-e2e/ (a screenshot and logcat too after a failure or
+# the timeout, if the emulator runs).
 #
 # Usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]
 #   --no-build  use the APKs and the harness of the last build
@@ -85,12 +86,18 @@ done
 [[ -r /dev/kvm && -w /dev/kvm ]] || fail "the emulator needs read and write access to /dev/kvm"
 
 mkdir -p "$ANDROID_AVD_HOME" "$OUT"
-exec 9>"$ANDROID_AVD_HOME/$AVD.lock"
-flock -n 9 || fail "another run holds $ANDROID_AVD_HOME/$AVD.lock: one e2e run at a time"
+# The console port and the adb server are the same for each user and each AVD home, so the lock is too. It opens for
+# read only, because the file of another user in /tmp does not open for write.
+LOCK=/tmp/ngteams-android-e2e.lock
+[[ -e "$LOCK" ]] || : >>"$LOCK"
+exec 9<"$LOCK"
+flock -n 9 || fail "another run holds $LOCK: one e2e run on the host at a time"
+rm -f "$OUT"/*.txt "$OUT"/failure.png "$OUT"/emulator.log "$OUT"/harness.log
 
 HARNESS_PID=""
 EMULATOR_PID=""
 WATCHDOG_PID=""
+CHILD_PID=""
 ADB_STARTED=0
 STATUS=1
 
@@ -106,6 +113,18 @@ log_holders() {
   done | sort -u
 }
 
+# Runs a long command in the background and waits for it. A signal interrupts `wait` at once, but the shell runs a trap
+# only after a command in the foreground ends. The command gets none of the private fds 7 to 9: a process that stays
+# (a Gradle or adb daemon) must not keep the lock.
+run() {
+  local status=0
+  "$@" 7>&- 8>&- 9>&- &
+  CHILD_PID=$!
+  wait "$CHILD_PID" || status=$?
+  CHILD_PID=""
+  return "$status"
+}
+
 # Waits up to $2 seconds for the process $1 to end.
 wait_gone() {
   local deadline=$((SECONDS + $2))
@@ -113,13 +132,33 @@ wait_gone() {
   ! kill -0 "$1" 2>/dev/null
 }
 
+# The state of the device after a failure or the timeout, while the emulator runs. Not after an interrupt: the user
+# wants the run to stop.
+keep_failure_state() {
+  ((STATUS != 0 && STATUS != 130)) && [[ -n "$EMULATOR_PID" ]] && kill -0 "$EMULATOR_PID" 2>/dev/null || return 0
+  timeout 30 "$ADB" -s "$SERIAL" exec-out screencap -p >"$OUT/failure.png" 2>/dev/null
+  timeout 60 "$ADB" -s "$SERIAL" logcat -d >"$OUT/logcat.txt" 2>/dev/null
+  [[ -s "$OUT/failure.png" ]] || rm -f "$OUT/failure.png"
+  [[ -s "$OUT/logcat.txt" ]] || rm -f "$OUT/logcat.txt"
+}
+
 cleanup() {
   set +e
-  trap - EXIT INT TERM
+  # a trap runs with the redirections of the command that it interrupts
+  exec >&7 2>&8
+  # a second interrupt must not stop the cleanup
+  trap - EXIT
+  trap '' INT TERM
   if [[ -n "$WATCHDOG_PID" ]]; then
     pkill -P "$WATCHDOG_PID" 2>/dev/null
     kill "$WATCHDOG_PID" 2>/dev/null
   fi
+  if [[ -n "$CHILD_PID" ]] && kill -0 "$CHILD_PID" 2>/dev/null; then
+    kill -TERM "$CHILD_PID" 2>/dev/null
+    wait_gone "$CHILD_PID" 30 || kill -KILL "$CHILD_PID" 2>/dev/null
+    wait "$CHILD_PID" 2>/dev/null
+  fi
+  keep_failure_state
   if [[ -n "$HARNESS_PID" ]]; then
     touch "$RUN/stop"
     wait_gone "$HARNESS_PID" 20 || kill -KILL "$HARNESS_PID" 2>/dev/null
@@ -147,29 +186,28 @@ cleanup() {
   fi
   exit "$STATUS"
 }
+exec 7>&1 8>&2
 trap cleanup EXIT
 trap 'STATUS=130; exit 130' INT
 trap 'STATUS=143; exit 143' TERM
 
-# The limit of the whole run: TERM starts the cleanup. The shell runs its trap only after the command in the
-# foreground ends, so that command (each one is under `timeout`, which signals its process group) gets TERM too.
-# Its stderr is closed, so the shell prints no "Terminated" when the cleanup stops its sleep.
-exec 8>&2
+# The limit of the whole run: TERM starts the cleanup at once, because each long command runs through `run`. The
+# cleanup stops the command of `run`. Its stderr is closed, so the shell prints no "Terminated" when the cleanup stops
+# its sleep.
 (
   sleep "$LIMIT"
   echo "android-e2e: the run took more than $LIMIT s" >&8
   kill -TERM $$
-  pkill -TERM -P $$
-) 2>/dev/null &
+) 2>/dev/null 7>&- 9>&- &
 WATCHDOG_PID=$!
 
 if ((BUILD)); then
   echo "android-e2e: build the qa APKs and the harness"
   export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}" CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
   export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-line-tables-only}"
-  timeout 3600 nice cargo build -p teams-mobile --example android_e2e_harness >"$OUT/build-harness.log" 2>&1 ||
+  run timeout 3600 nice cargo build -p teams-mobile --example android_e2e_harness >"$OUT/build-harness.log" 2>&1 ||
     fail "the harness build failed: read $OUT/build-harness.log"
-  timeout 3600 nice scripts/build-android.sh --no-daemon --max-workers=2 \
+  run timeout 3600 nice scripts/build-android.sh --no-daemon --max-workers=2 \
     :app:assembleGithubQa :app:assembleGithubQaAndroidTest >"$OUT/build-apk.log" 2>&1 ||
     fail "the APK build failed: read $OUT/build-apk.log"
 fi
@@ -181,7 +219,7 @@ available_kb="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
 ((available_kb >= NEED_KB)) ||
   fail "the emulator needs 3 GB of available RAM, but only $((available_kb / 1024)) MB are available; stop other work and run again"
 
-if timeout 10 "$ADB" start-server 2>&1 | grep -q "daemon started"; then ADB_STARTED=1; fi
+if timeout 10 "$ADB" start-server 2>&1 7>&- 8>&- 9>&- | grep -q "daemon started"; then ADB_STARTED=1; fi
 if timeout 10 "$ADB" devices | grep -q "^$SERIAL\b"; then
   name="$(timeout 10 "$ADB" -s "$SERIAL" emu avd name 2>/dev/null | head -n 1 | tr -d '\r')"
   [[ "$name" == "$AVD" ]] || fail "port $PORT is in use by the emulator of AVD '$name': set NGTEAMS_E2E_PORT"
@@ -210,15 +248,14 @@ fi
 
 [[ ! -d "$RUN" ]] || rm -rf "${RUN:?}"
 mkdir -p "$RUN/tmp"
-rm -f "$OUT"/*.txt "$OUT"/failure.png "$OUT"/emulator.log "$OUT"/harness.log
 
 echo "android-e2e: start the harness"
-TMPDIR="$RUN/tmp" "$HARNESS" "$RUN/ready" "$RUN/stop" >"$OUT/harness.log" 2>&1 &
+TMPDIR="$RUN/tmp" "$HARNESS" "$RUN/ready" "$RUN/stop" >"$OUT/harness.log" 2>&1 7>&- 8>&- 9>&- &
 HARNESS_PID=$!
 
 echo "android-e2e: boot $AVD on $SERIAL"
 "$EMULATOR" -avd "$AVD" -port "$PORT" -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-  -memory 2048 -cores 2 -gpu swiftshader_indirect -no-metrics >"$OUT/emulator.log" 2>&1 &
+  -memory 2048 -cores 2 -gpu swiftshader_indirect -no-metrics >"$OUT/emulator.log" 2>&1 7>&- 8>&- 9>&- &
 EMULATOR_PID=$!
 
 deadline=$((SECONDS + 120))
@@ -242,7 +279,7 @@ until [[ "$(timeout 10 "$ADB" -s "$SERIAL" shell getprop sys.boot_completed 2>/d
 done
 echo "android-e2e: booted in $((SECONDS - boot_start)) s"
 
-device() { timeout 120 "$ADB" -s "$SERIAL" "$@"; }
+device() { run timeout 120 "$ADB" -s "$SERIAL" "$@"; }
 for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
   device shell settings put global "$scale" 0
 done
@@ -260,7 +297,7 @@ device install -r -t "$TEST_APK" >>"$OUT/install.txt"
 failed=0
 for class in "${CLASSES[@]}"; do
   echo "android-e2e: run $class"
-  timeout 300 "$ADB" -s "$SERIAL" shell am instrument -w -r \
+  run timeout 300 "$ADB" -s "$SERIAL" shell am instrument -w -r \
     -e class "com.nickalie.ngteams.e2e.$class" \
     -e ownOrigin "$OWN_ORIGIN" -e mockOrigin "$MOCK_ORIGIN" -e caPem "$CA_PEM" \
     "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
@@ -271,12 +308,8 @@ for class in "${CLASSES[@]}"; do
   else
     echo "android-e2e: $class FAIL: read $OUT/$class.txt" >&2
     failed=1
-    timeout 30 "$ADB" -s "$SERIAL" exec-out screencap -p >"$OUT/failure.png" 2>/dev/null || true
     break
   fi
 done
-if ((failed)); then
-  timeout 60 "$ADB" -s "$SERIAL" logcat -d >"$OUT/logcat.txt" 2>/dev/null || true
-  exit 1
-fi
+((!failed)) || exit 1
 STATUS=0

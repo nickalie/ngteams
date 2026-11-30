@@ -341,7 +341,8 @@ scripts/android-e2e.sh --timeout 1200  # the limit of the whole run in seconds (
 
 The script does these steps:
 
-1. It takes a host lock (`flock` on `ngteams-phone.lock` in the AVD home), so only one run occurs at a time.
+1. It takes a host lock (`flock` on `/tmp/ngteams-android-e2e.lock`), so only one run occurs on the host at a time.
+   The lock is the same for each user and each AVD home, because the console port and the adb server are too.
 2. It builds the harness (`cargo build -p teams-mobile --example android_e2e_harness`) and the qa APK and its test
    APK (`scripts/build-android.sh --no-daemon --max-workers=2 :app:assembleGithubQa :app:assembleGithubQaAndroidTest`).
    It sets `CARGO_BUILD_JOBS=2`, `CARGO_INCREMENTAL=0` and line-table debug information if the caller did not.
@@ -356,7 +357,8 @@ The script does these steps:
    `127.0.0.1` on the device.
 7. It installs the two APKs and runs each test class in an instrumentation run of its own, in a fixed order.
 8. On exit (also after a failure, an interrupt or the timeout), it stops the harness, removes the port maps, and
-   stops the emulator that it started. If the run started the adb server and no other device uses it, it stops the
+   stops the emulator that it started. An interrupt or the timeout also stops the build, the install or the test
+   class that runs at that time. The cleanup starts at once and a second interrupt does not stop it. If the run started the adb server and no other device uses it, it stops the
    adb server too.
 
 The harness (`crates/teams-mobile/examples/android_e2e_harness.rs`) is a host tool. It is an example of the crate,
@@ -377,7 +379,8 @@ The tests:
   authority, and the mock service answers HTTP.
 
 The logs go to `target/android-e2e/`: the build logs, `harness.log`, `emulator.log` and the output of each test
-class (`<class>.txt`). After a failure, the script also keeps `logcat.txt` and a screenshot (`failure.png`).
+class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the script also keeps
+`logcat.txt` and a screenshot (`failure.png`). A failure before the boot (for example in the build) has neither.
 
 The `android-app` job of the [Android check](ci.md#android-check) runs the same script on the KVM of the GitHub runner.
 

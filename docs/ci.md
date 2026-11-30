@@ -446,7 +446,7 @@ After the APK check, the `android-app` job runs the emulator e2e tests with `scr
 KVM: a udev rule gives the job access to `/dev/kvm`, and `sdkmanager` installs the emulator and the image
 `system-images;android-36;google_apis;x86_64`. The script builds the harness and the qa APKs, boots the AVD
 `ngteams-phone` and runs the instrumented tests. If a step fails, the job keeps `target/android-e2e/` (the logs, the
-test output, logcat and a screenshot) as `android-e2e`. The [development guide](development.md#emulator-e2e-tests-scriptsandroid-e2esh)
+test output, and logcat and a screenshot if the emulator ran) as `android-e2e`. The [development guide](development.md#emulator-e2e-tests-scriptsandroid-e2esh)
 describes the script.
 
 ## Releases
