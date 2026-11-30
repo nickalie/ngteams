@@ -89,7 +89,8 @@ mkdir -p "$ANDROID_AVD_HOME" "$OUT"
 # The console port and the adb server are the same for each user and each AVD home, so the lock is too. It opens for
 # read only, because the file of another user in /tmp does not open for write.
 LOCK=/tmp/ngteams-android-e2e.lock
-[[ -e "$LOCK" ]] || : >>"$LOCK"
+# a umask of 077 must not stop the other users before the clear message of flock
+[[ -e "$LOCK" ]] || { : >>"$LOCK" && chmod a+r "$LOCK"; }
 exec 9<"$LOCK"
 flock -n 9 || fail "another run holds $LOCK: one e2e run on the host at a time"
 rm -f "$OUT"/*.txt "$OUT"/failure.png "$OUT"/emulator.log "$OUT"/harness.log
@@ -155,7 +156,8 @@ cleanup() {
   fi
   if [[ -n "$CHILD_PID" ]] && kill -0 "$CHILD_PID" 2>/dev/null; then
     kill -TERM "$CHILD_PID" 2>/dev/null
-    wait_gone "$CHILD_PID" 30 || kill -KILL "$CHILD_PID" 2>/dev/null
+    # `timeout` leads a process group of its own: KILL its group, so that no child of the command stays
+    wait_gone "$CHILD_PID" 30 || kill -KILL -- "-$CHILD_PID" 2>/dev/null || kill -KILL "$CHILD_PID" 2>/dev/null
     wait "$CHILD_PID" 2>/dev/null
   fi
   keep_failure_state
@@ -234,7 +236,8 @@ fi
 
 if [[ ! -f "$ANDROID_AVD_HOME/$AVD.ini" ]]; then
   echo "android-e2e: create the AVD $AVD in $ANDROID_AVD_HOME"
-  echo no | timeout 120 "$AVDMANAGER" create avd -n "$AVD" -k "$IMAGE" -d pixel_6 \
+  # a job in the background reads /dev/null, so the answer "no" goes through a pipe in the job
+  run timeout 120 sh -c 'echo no | "$@"' sh "$AVDMANAGER" create avd -n "$AVD" -k "$IMAGE" -d pixel_6 \
     -p "$ANDROID_AVD_HOME/$AVD.avd" >"$OUT/avdmanager.log" 2>&1 || fail "avdmanager failed: read $OUT/avdmanager.log"
   cat >>"$ANDROID_AVD_HOME/$AVD.avd/config.ini" <<'EOF'
 hw.ramSize=2048
