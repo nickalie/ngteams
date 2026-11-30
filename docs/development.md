@@ -63,6 +63,7 @@ store keeps which messages show translated, so they stay so in a later run. See 
 | `crates/teams-theme` | the theme catalog without GPUI: the palettes, the seven built-in themes and the appearance choice |
 | `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings; feature `calls` adds the call media and libwebrtc's Android init |
 | `mobile/android`, `scripts/build-android.sh`, `scripts/check-android-apk.sh` | the Android app (Gradle, modules `:app` and `:core`, flavors `github` and `play`) over `teams-mobile`, its build and its APK check ([Android app](#android-app)) |
+| `scripts/sign-android.sh`, `scripts/test-sign-android.sh`, `scripts/android-release-key.sh`, `packaging/android/` | the release signing of the Android app, its dry run, the script that makes the key, and the committed certificate SHA-256 ([Android signing](ci.md#android-signing)) |
 | `crates/teams-ctl` | `ngteamsctl` and the control socket's protocol, socket paths, line codec and client (no GPUI); the app's server is `crates/ngteams/src/ctl/` |
 | `crates/teams-log` | private rotated diagnostic files, full debug HTTP/frame records and logger-owned credential redaction |
 | `crates/teams-platform` | native private-file creation/permissions, Windows identity, selective process-handle transfer and VM-console guard |
@@ -274,7 +275,8 @@ The Android app in `mobile/android` is a Gradle Kotlin DSL project with a versio
   keeps them), and nothing generated is committed.
 - `:app` is the Compose app. `NgTeamsTheme` takes a theme of the facade (`themes()`, `Mobile.activeTheme`) and maps
   its palette onto Material 3. The tokens that Material 3 has no slot for go into `LocalTeamsPalette`. The keys are
-  the keys of the desktop. The flavor `github` gives the APK of the GitHub release. The flavor `play` gives the
+  the keys of the desktop. The flavor `github` gives the APK of the GitHub release, which updates itself from the
+  latest release (`app/src/github`, [Android signing](ci.md#android-signing)). The flavor `play` gives the
   bundle of Google Play. Its `check` fails if its manifest asks for `REQUEST_INSTALL_PACKAGES`. The Play build has no debug
   variant.
 

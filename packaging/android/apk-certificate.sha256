@@ -1,0 +1,5 @@
+# The SHA-256 of the certificate of the ngteams APK signing key, as 64 lowercase hex digits on one line.
+# scripts/android-release-key.sh prints it. Lines that start with "#" are comments.
+# PLACEHOLDER: no key exists yet. While the line below is "no-key-yet", release.yml does not sign or publish the APK,
+# and the self-update of the github build stays off.
+no-key-yet

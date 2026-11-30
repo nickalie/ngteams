@@ -14,4 +14,14 @@
   <string name="start_saved">Your choices are saved</string>
   <string name="start_held">Your settings file could not be read: your choices hold until the app closes</string>
   <string name="start_sign_in_later">Sign-in to an account comes in a later version of this app.</string>
+  <!-- The self-update of the github build -->
+  <string name="update_available_title">Update available</string>
+  <string name="update_available">ngteams %1$s is available. Do you want to install it now?</string>
+  <string name="update_install">Update</string>
+  <string name="update_later">Not now</string>
+  <string name="update_working_title">Updating</string>
+  <string name="update_working">Downloading and checking ngteams %1$s…</string>
+  <string name="update_failed_title">Update failed</string>
+  <string name="update_failed">ngteams %1$s was not installed: %2$s</string>
+  <string name="update_ok">OK</string>
 </resources>

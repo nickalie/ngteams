@@ -5,7 +5,7 @@
 # `android-app` builds the Android app (mobile/android) through scripts/build-android.sh: the Rust facade for both ABIs,
 # its Kotlin bindings, then Gradle's `check` (ktlint, detekt, Android Lint, the Robolectric tests and the Roborazzi
 # shots), the GitHub debug and release APKs and the Play bundle. Then scripts/check-android-apk.sh checks the 16 KB
-# pages and the size budget of the release APK.
+# pages and the size budget of the release APK, and scripts/test-sign-android.sh signs it with throwaway keys.
 name: Android check
 
 on:
@@ -125,11 +125,15 @@ jobs:
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh --stacktrace check \
             :app:assembleGithubDebug :app:assembleGithubRelease :app:bundlePlayRelease
-      # the budget holds for the shrunk release APK (unsigned: release signing comes in a later part)
+      # the budget holds for the shrunk release APK (unsigned: release.yml signs it)
       - name: The 16 KB page check and the size check of the release APK
         run: |
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh \
             mobile/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk
+      - name: The dry run of the release signing, with throwaway keys
+        run: |
+          scripts/test-sign-android.sh mobile/android/app/build/outputs/apk/github/release/app-github-release-unsigned.apk \
+            mobile/android/app/build/outputs/bundle/playRelease/app-play-release.aab
       - name: Upload the debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

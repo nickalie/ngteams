@@ -1,5 +1,6 @@
 # Every push to main: build native Linux and Windows x86_64 packages (the Windows zip and its per-user installer) and
-# the macOS arm64 app (ngteams.app in a zip and a dmg), and publish one GitHub release.
+# the macOS arm64 app (ngteams.app in a zip and a dmg), and the Android APK (signed only with the ngteams APK key), and
+# publish one GitHub release.
 #
 # Packages carry no web engine: the app finds WPE WebKit 2.54+ on the system or downloads a pinned runtime the first
 # time it needs one. The runtime is built from ngterm's portable WPE prefix (pinned by digest, attestation-checked; WPE
@@ -34,6 +35,11 @@ on:
       - scripts/windows-*
       - scripts/lib/windows-runner.ps1
       - scripts/macos-gstreamer.sh
+      - mobile/**
+      - '!mobile/**/*.md'
+      - scripts/build-android.sh
+      - scripts/check-android-apk.sh
+      - scripts/sign-android.sh
   workflow_dispatch:
     inputs:
       coverage_only:
@@ -438,9 +444,177 @@ jobs:
             dist/*.dmg
           if-no-files-found: error
 
+  # The Android app: the unsigned `github` APK (the release asset, which updates itself from these releases) and the
+  # unsigned `play` bundle (for Google Play, without self-update). It holds no secret: android-sign signs them.
+  # versionCode is the run number and versionName the release version.
+  android:
+    if: ${{ !inputs.coverage_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      certificate: ${{ steps.key.outputs.certificate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        run: |
+          workspace="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          echo "VERSION=$workspace.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          echo "version=$workspace.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+      # While packaging/android/apk-certificate.sha256 holds the placeholder, android-sign does not run: no APK key exists.
+      - name: APK key
+        id: key
+        run: |
+          certificate="$(scripts/sign-android.sh certificate)"
+          echo "certificate=$certificate" >> "$GITHUB_OUTPUT"
+          if [[ -z "$certificate" ]]; then
+            note='No APK key yet (packaging/android/apk-certificate.sha256 holds the placeholder): the APK is not signed or published. See docs/ci.md, "Android signing".'
+            echo "::notice::$note"
+            echo "**Android:** $note" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Install the repository toolchain, the Android targets and cargo-ndk
+        run: |
+          rustup show active-toolchain
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+      # the caches of android.yml on main, read only
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: android-app
+          save-if: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle/**') }}
+      - name: JDK 21, the SDK platform and build tools of the app
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
+      - name: Unsigned release APK and Play bundle
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/build-android.sh --stacktrace \
+            -Pngteams.versionCode="$GITHUB_RUN_NUMBER" -Pngteams.versionName="$VERSION" \
+            :app:assembleGithubRelease :app:bundlePlayRelease
+          mkdir dist
+          outputs=mobile/android/app/build/outputs
+          cp "$outputs/apk/github/release/app-github-release-unsigned.apk" "dist/ngteams-$VERSION-android-unsigned.apk"
+          cp "$outputs/bundle/playRelease/app-play-release.aab" "dist/ngteams-$VERSION-play-unsigned.aab"
+      - name: The 16 KB page check, the size check and the version of the APK
+        run: |
+          apk="dist/ngteams-$VERSION-android-unsigned.apk"
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh "$apk"
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | head -n 1)"
+          echo "$badging"
+          [[ "$badging" == *"versionCode='$GITHUB_RUN_NUMBER'"* && "$badging" == *"versionName='$VERSION'"* ]] ||
+            { echo "::error::the APK is not version $VERSION ($GITHUB_RUN_NUMBER)"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android-unsigned
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs the APK with apksigner and the Play bundle with jarsigner, with the ngteams APK key (also the app signing key
+  # of Google Play), in the environment `release` (main only). It builds nothing: the packages come as data. The key
+  # must have the certificate in packaging/android/apk-certificate.sha256, else the job fails. While the environment
+  # has no signing secrets, the job signs nothing and the release goes out without the APK.
+  android-sign:
+    needs: android
+    if: github.ref == 'refs/heads/main' && needs.android.outputs.certificate != ''
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.android.outputs.version }}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-android-unsigned
+          path: ${{ runner.temp }}/in
+      - name: Signing secrets
+        id: secrets
+        env:
+          HAS_ANDROID_APK_KEYSTORE: ${{ secrets.ANDROID_APK_KEYSTORE != '' }}
+          HAS_ANDROID_APK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_APK_KEYSTORE_PASSWORD != '' }}
+          HAS_ANDROID_APK_KEY_PASSWORD: ${{ secrets.ANDROID_APK_KEY_PASSWORD != '' }}
+          ANDROID_APK_KEY_ALIAS: ${{ vars.ANDROID_APK_KEY_ALIAS }}
+        run: |
+          missing=()
+          for secret in ANDROID_APK_KEYSTORE ANDROID_APK_KEYSTORE_PASSWORD ANDROID_APK_KEY_PASSWORD; do
+            has="HAS_$secret"
+            [[ "${!has}" == true ]] || missing+=("secret $secret")
+          done
+          [[ -n "$ANDROID_APK_KEY_ALIAS" ]] || missing+=("variable ANDROID_APK_KEY_ALIAS")
+          if ((${#missing[@]})); then
+            note="The environment release has no ${missing[*]}: the APK is not signed or published. See docs/ci.md, \"Android signing\"."
+            echo "::notice::$note"
+            echo "**Android:** $note" >> "$GITHUB_STEP_SUMMARY"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: JDK 21 and the build tools
+        if: steps.secrets.outputs.sign == 'true'
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0" > /dev/null
+      - name: Sign the APK and the Play bundle
+        if: steps.secrets.outputs.sign == 'true'
+        env:
+          SIGN_KEYSTORE: ${{ secrets.ANDROID_APK_KEYSTORE }}
+          SIGN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_APK_KEYSTORE_PASSWORD }}
+          SIGN_KEY_PASSWORD: ${{ secrets.ANDROID_APK_KEY_PASSWORD }}
+          SIGN_KEY_ALIAS: ${{ vars.ANDROID_APK_KEY_ALIAS }}
+        run: |
+          mkdir -p dist "$RUNNER_TEMP/play"
+          scripts/sign-android.sh sign "$RUNNER_TEMP/in/ngteams-$VERSION-android-unsigned.apk" \
+            "dist/ngteams-$VERSION-android.apk" "$RUNNER_TEMP/in/ngteams-$VERSION-play-unsigned.aab" \
+            "$RUNNER_TEMP/play/ngteams-$VERSION-play.aab"
+      - name: The 16 KB page check and the size check of the signed APK
+        if: steps.secrets.outputs.sign == 'true'
+        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh "dist/ngteams-$VERSION-android.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.secrets.outputs.sign == 'true'
+        id: upload
+        with:
+          name: release-android
+          path: dist/*.apk
+          if-no-files-found: error
+      # not a release asset: the Google Play part uploads it
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.secrets.outputs.sign == 'true'
+        with:
+          name: release-android-play
+          path: ${{ runner.temp }}/play/*.aab
+          if-no-files-found: error
+          retention-days: 30
+
+  # A release with no signed APK (no key, or no signing secrets yet) still publishes the other assets.
   publish:
-    if: github.ref == 'refs/heads/main' && !inputs.coverage_only
-    needs: [build, windows, macos, tests]
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && !inputs.coverage_only
+      && needs.build.result == 'success' && needs.windows.result == 'success' && needs.macos.result == 'success'
+      && needs.tests.result == 'success' && needs.android.result == 'success'
+      && (needs.android-sign.result == 'success' || needs.android-sign.result == 'skipped') }}
+    needs: [build, windows, macos, tests, android, android-sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -469,6 +643,14 @@ jobs:
         with:
           artifact-ids: ${{ needs.macos.outputs.artifact_id }}
           path: ${{ runner.temp }}/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android-sign.outputs.artifact_id != ''
+        with:
+          artifact-ids: ${{ needs.android-sign.outputs.artifact_id }}
+          path: ${{ runner.temp }}/dist
+      - name: Without the APK
+        if: needs.android-sign.outputs.artifact_id == ''
+        run: echo "**Android:** this release has no APK (no APK key or no signing secrets yet; see the android jobs)." >> "$GITHUB_STEP_SUMMARY"
       - name: Checksums and attestation subjects
         run: |
           cd "$RUNNER_TEMP/dist"

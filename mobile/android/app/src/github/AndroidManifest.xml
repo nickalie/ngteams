@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The self-update of the GitHub build (update/). The Play build has none of it: Play forbids an app that updates
+     itself, and the check of the Play build fails on REQUEST_INSTALL_PACKAGES. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+  <application>
+    <receiver
+        android:name=".update.InstallResultReceiver"
+        android:exported="false" />
+  </application>
+
+</manifest>

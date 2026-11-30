@@ -1,0 +1,87 @@
+package com.nickalie.ngteams.update
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+
+/** The network reads of the update. Call them off the main thread. */
+interface UpdateHttp {
+    /** The body of [url], at most [limit] bytes. */
+    fun fetch(
+        url: String,
+        limit: Long,
+    ): ByteArray
+
+    /** Writes [url] into [into], which must be exactly [size] bytes. */
+    fun download(
+        url: String,
+        into: File,
+        size: Long,
+    )
+}
+
+/** [UpdateHttp] over [HttpURLConnection], with the headers of the desktop updater. Only `https` URLs open. */
+class UrlConnectionHttp(
+    private val userAgent: String,
+) : UpdateHttp {
+    override fun fetch(
+        url: String,
+        limit: Long,
+    ): ByteArray =
+        open(url).use { body ->
+            val bytes = ByteArrayOutputStream()
+            copy(body, limit) { buffer, read -> bytes.write(buffer, 0, read) }
+            bytes.toByteArray()
+        }
+
+    override fun download(
+        url: String,
+        into: File,
+        size: Long,
+    ) {
+        val total =
+            open(url).use { body ->
+                into.outputStream().use { out -> copy(body, size) { buffer, read -> out.write(buffer, 0, read) } }
+            }
+        if (total != size) throw IOException("the download ended early")
+    }
+
+    private fun copy(
+        body: InputStream,
+        limit: Long,
+        write: (ByteArray, Int) -> Unit,
+    ): Long {
+        val buffer = ByteArray(CHUNK)
+        var total = 0L
+        while (true) {
+            val read = body.read(buffer)
+            if (read < 0) return total
+            total += read
+            if (total > limit) throw IOException("the download is larger than the release says")
+            write(buffer, read)
+        }
+    }
+
+    private fun open(url: String): InputStream {
+        if (!url.startsWith("https://")) throw IOException("not an https URL")
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = TIMEOUT_MS
+        connection.readTimeout = TIMEOUT_MS
+        connection.setRequestProperty("User-Agent", userAgent)
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        val status = connection.responseCode
+        if (status != HttpURLConnection.HTTP_OK) {
+            connection.disconnect()
+            throw IOException("GitHub answered $status")
+        }
+        return connection.inputStream
+    }
+
+    private companion object {
+        const val CHUNK = 64 * 1024
+        const val TIMEOUT_MS = 30_000
+    }
+}

@@ -9,6 +9,26 @@ plugins {
     alias(libs.plugins.roborazzi)
 }
 
+// The SHA-256 of the APK key certificate (packaging/android/apk-certificate.sha256, as scripts/sign-android.sh reads it):
+// one line of 64 lowercase hex digits, or the placeholder "no-key-yet", which gives an empty value.
+val apkCertificate =
+    providers
+        .fileContents(rootProject.layout.projectDirectory.file("../../packaging/android/apk-certificate.sha256"))
+        .asText
+        .map { text ->
+            val value =
+                text
+                    .lines()
+                    .map(String::trim)
+                    .filter { it.isNotEmpty() && !it.startsWith("#") }
+                    .joinToString("")
+            when {
+                value == "no-key-yet" -> ""
+                Regex("[0-9a-f]{64}").matches(value) -> value
+                else -> error("packaging/android/apk-certificate.sha256 must hold one SHA-256 or no-key-yet")
+            }
+        }
+
 android {
     namespace = "com.nickalie.ngteams"
     compileSdk =
@@ -53,6 +73,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     flavorDimensions += "distribution"
@@ -60,6 +81,8 @@ android {
         create("github") {
             dimension = "distribution"
             isDefault = true
+            // the self-update installs only an APK with this certificate; empty (self-update off) while no key exists
+            buildConfigField("String", "APK_CERTIFICATE_SHA256", "\"${apkCertificate.get()}\"")
         }
         create("play") {
             dimension = "distribution"
@@ -162,6 +185,7 @@ dependencies {
     implementation(project(":core"))
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(platform(libs.compose.bom))

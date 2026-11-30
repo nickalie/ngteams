@@ -22,6 +22,9 @@ import com.nickalie.ngteams.core.ffi.ThemeRecord
 import com.nickalie.ngteams.ui.start.StartScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import com.nickalie.ngteams.ui.theme.defaultTheme
+import com.nickalie.ngteams.update.AppUpdate
+import com.nickalie.ngteams.update.UpdatePrompt
+import com.nickalie.ngteams.update.appUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -39,15 +42,24 @@ class MainActivity : ComponentActivity() {
                     platform = NoKeyPlatform,
                 ),
             )
-        setContent { App(mobile) }
+        val update = appUpdate(this)
+        update?.check()
+        setContent { App(mobile, update) }
     }
 }
 
-/** The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. */
+/**
+ * The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. [update] is
+ * the self-update of the `github` build, if it is on.
+ */
 @Composable
-fun App(mobile: Mobile) {
+fun App(
+    mobile: Mobile,
+    update: AppUpdate? = null,
+) {
     FacadeTheme(mobile::activeTheme) {
         Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun)
+        update?.let { UpdatePrompt(it) }
     }
 }
 

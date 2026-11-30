@@ -436,7 +436,8 @@ The `android-app` job builds the Android app with `scripts/build-android.sh`. It
 Roborazzi shots of these tests must equal the committed goldens. The job also builds the GitHub debug APK, the GitHub
 release APK (shrunk by R8, unsigned) and the Play bundle. The `check` fails if the manifest of the Play build asks for `REQUEST_INSTALL_PACKAGES`.
 Then `scripts/check-android-apk.sh` checks the release APK. Each native library must have 16 KB pages, the APK must be
-35 MiB or less, and each library 18 MiB or less. The job keeps the debug APK as the `ngteams-android-debug` artifact. If a
+35 MiB or less, and each library 18 MiB or less. `scripts/test-sign-android.sh` then signs the release APK and the
+bundle with throwaway keys ([Android signing](#android-signing)). The job keeps the debug APK as the `ngteams-android-debug` artifact. If a
 step fails, it keeps the Gradle reports and the shot comparisons as `android-reports`. The job uses JDK 21 and
 installs the SDK platform 37.0 and build tools 36.0.0. The [development guide](development.md#android-app) shows the
 same build on a host.
@@ -463,8 +464,13 @@ for package upgrades), marked latest, targeting the pushed commit. Linux x86_64 
 `ngteams-<version>-windows-x86_64.zip` and the per-user installer `ngteams-<version>-windows-x86_64-setup.exe`, both
 from the same staged, hash-checked folder; `macos-latest` produces `ngteams.app` for Apple silicon as
 `ngteams-<version>-macos-arm64.zip` and `.dmg` (`scripts/package-macos.sh`, GStreamer's runtime inside). `SHA256SUMS` and GitHub build-provenance attestations cover every asset,
-including the runtime below. Publishing requires the tests and the three native build jobs (Linux, Windows, macOS), so a failing one holds
-every platform's release, and runs only on `main`; a
+including the runtime below. The `android` job builds the unsigned `github` APK and the unsigned `play` bundle with
+`scripts/build-android.sh` (`versionCode` is the run number, `versionName` the release version) and checks the APK
+with `scripts/check-android-apk.sh`. The `android-sign` job signs them (see [Android signing](#android-signing)), and
+the signed APK `ngteams-<version>-android.apk` goes on the release with the other assets. Publishing requires the
+tests and the four build jobs (Linux, Windows, macOS, Android), so a failing one holds every platform's release, and
+runs only on `main`. A release without a signed APK (no key or no signing secrets yet) still publishes the other
+assets; a
 manual branch dispatch builds artifacts without publishing. The `macos` job checks the zip's app before it uploads
 it: its code signature, its release marker and version, no link to the build's GStreamer prefix, and the display-free
 `--build-identity` and `ngteamsctl --help`.
@@ -588,6 +594,48 @@ repository secrets; any left unset leaves the ad hoc path:
 the AppImage and the installed `.deb`, `--install-web-engine` into a private `XDG_DATA_HOME`, `ngteams-web --probe`
 on that installed runtime with the build's WPE prefix moved away, and `apt` installing the `.deb`. It holds only a
 read token; artifacts move to `publish`, which alone may write.
+
+### Android signing
+
+One key signs the GitHub APK and, through Play App Signing, the Google Play app, so a user can move between them
+without an uninstall. The SHA-256 of its certificate is in
+[`packaging/android/apk-certificate.sha256`](../packaging/android/apk-certificate.sha256). Until the key exists, the
+file holds the placeholder `no-key-yet`:
+
+- the `android` job writes a notice in the run summary, `android-sign` does not run, and the release has no APK;
+- the self-update of the `github` build is off, because it has no certificate to compare.
+
+`android-sign` builds nothing. It runs only on `main`, in the GitHub environment `release`, with these secrets and
+this variable of the environment:
+
+- `ANDROID_APK_KEYSTORE`: the PKCS12 keystore, base64;
+- `ANDROID_APK_KEYSTORE_PASSWORD` and `ANDROID_APK_KEY_PASSWORD`: its passwords (the same value for a PKCS12 keystore);
+- `ANDROID_APK_KEY_ALIAS` (a variable, not a secret): the alias of the key, `ngteams`.
+
+If one of them is missing, the job writes a notice in the run summary and signs nothing, and the release has no APK.
+Else `scripts/sign-android.sh sign` signs the APK with `apksigner` (after `zipalign -P 16`) and the bundle with
+`jarsigner`. It refuses a key whose certificate SHA-256 is not the committed one, before and after it signs. The
+signed bundle stays a workflow artifact (`release-android-play`) for the Google Play part; it is not a release asset.
+
+To make the key and turn signing on:
+
+1. Run `scripts/android-release-key.sh <new directory outside the repository>`. It makes the keystore (RSA 4096,
+   alias `ngteams`, valid 36500 days) and a random password file, both mode 0600. It prints the certificate SHA-256
+   and the `gh` commands of the next steps. It runs none of them.
+2. Back up the directory, for example in a private keys repository with an encrypted copy and a printed recovery
+   sheet. A lost key cannot sign updates of the app.
+3. Run the printed `gh api` commands: they make the environment `release` and limit it to `main`.
+4. Run the printed `gh secret set` and `gh variable set` commands. They read the passwords from the file, not from
+   the command line.
+5. Commit the printed SHA-256 in place of `no-key-yet`. The next release signs the APK and publishes it.
+
+`scripts/test-sign-android.sh UNSIGNED_APK UNSIGNED_AAB` is the dry run of the signing with throwaway keys. It signs
+with a key that has its own certificate file, shows the certificate with `apksigner verify --print-certs`, and checks
+that another key, the placeholder and a malformed file are refused. The `android-app` job of the Android check runs it.
+
+The `github` build updates itself from the latest release. It downloads `SHA256SUMS` and the APK, checks the
+checksum, the package name, a higher version code and the one signer certificate against the committed SHA-256, and
+then gives the APK to the platform installer. The `play` build has no self-update and no `REQUEST_INSTALL_PACKAGES`.
 
 ### Updating the pinned WPE prefix
 
