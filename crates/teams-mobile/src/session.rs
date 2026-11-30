@@ -99,6 +99,7 @@ pub struct AccountSession {
     changes: tokio::sync::Mutex<mpsc::UnboundedReceiver<Change>>,
     stop: Mutex<Option<oneshot::Sender<()>>>,
     pump: Mutex<Option<JoinHandle<()>>>,
+    signed_out: Option<watch::Receiver<Option<SignedOut>>>,
 }
 
 impl AccountSession {
@@ -112,6 +113,7 @@ impl AccountSession {
         let (queue, changes) = mpsc::unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         let requests = engine.requests();
+        let state = signed_out.clone();
         let pump = runtime.spawn(pump(engine, signed_out, queue, stopped));
         Self {
             info: AccountInfo { running: true, ..info },
@@ -119,7 +121,22 @@ impl AccountSession {
             changes: tokio::sync::Mutex::new(changes),
             stop: Mutex::new(Some(stop)),
             pump: Mutex::new(Some(pump)),
+            signed_out: state,
         }
+    }
+
+    /// Whether its session signed out: its one [`Change::SignedOut`] can already be pulled, so a new run needs this.
+    pub(crate) fn signed_out(&self) -> bool {
+        self.signed_out.as_ref().is_some_and(|state| state.borrow().is_some())
+    }
+
+    /// Whether its engine stopped, by [`AccountSession::stop`] or on its own.
+    pub(crate) fn ended(&self) -> bool {
+        self.pump
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_none_or(JoinHandle::is_finished)
     }
 
     /// Stops the engine and waits until its thread ended.

@@ -9,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,42 +20,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.ui.common.Sheet
-import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.launch
 
 /**
@@ -95,9 +76,7 @@ fun SignInScreen(
     val scroll = rememberScrollState()
     // a new form starts at its title, as the desktop's card shows it whole
     LaunchedEffect(state.stage) { scroll.scrollTo(0) }
-    BackHandler(enabled = state.stage != Stage.SignIn || onCancel != null) {
-        if (state.stage != Stage.SignIn) state.back() else onCancel?.invoke()
-    }
+    SignInBack(state, onCancel)
     Box(
         modifier =
             modifier
@@ -229,5 +208,18 @@ private fun Buttons(
                 Text(stringResource(R.string.sign_in_cancel))
             }
         }
+    }
+}
+
+/** Back goes to the form before, or cancels the sign-in; never while a call runs. */
+@Composable
+private fun SignInBack(
+    state: SignInState,
+    onCancel: (() -> Unit)?,
+) {
+    BackHandler(enabled = state.stage != Stage.SignIn || onCancel != null) {
+        // a cancel drops the result of the call, but the account still signs in
+        if (state.working) return@BackHandler
+        if (state.stage != Stage.SignIn) state.back() else onCancel?.invoke()
     }
 }

@@ -375,7 +375,7 @@ fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
     let secrets = signed_in_then_damaged(&server, &dir, Some(damage))?;
     let mobile = Mobile::open(&config(&dir, xor_platform()))?;
     let id = block_on(mobile.accounts())?.first().ok_or("the account")?.id.clone();
-    match block_on(mobile.account(id)) {
+    match block_on(mobile.account(id.clone())) {
         Err(error) => {
             eprintln!("damage {damage:?}: {error:?}");
             assert_eq!(error, MobileError::SignedOut);
@@ -385,6 +385,7 @@ fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
         Ok(session) => {
             let pulled = pull_until(&session, |change| *change == Change::SignedOut)?;
             eprintln!("damage {damage:?}: started, then {pulled:?}");
+            assert_eq!(block_on(mobile.account(id)).err(), Some(MobileError::SignedOut));
         }
     }
     Ok(())

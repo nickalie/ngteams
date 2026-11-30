@@ -2,7 +2,7 @@
 //!
 //! The account set is the desktop's: the accounts file (`teams-app`) names the accounts, one engine runs per account,
 //! and all of them run side by side on one call floor. An engine starts on the first [`Mobile::account`] of a
-//! signed-in account and runs until the account is removed, signs in again, or the process ends.
+//! signed-in account and runs until the account signs out, is removed, signs in again, or the process ends.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -376,7 +376,16 @@ impl Inner {
         let lock = self.start_lock(&key);
         let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = self.running(&key) {
-            return Ok(session);
+            if !session.signed_out() && !session.ended() {
+                return Ok(session);
+            }
+            // a new run can come after its one Change::SignedOut was pulled: it must see the account signed out
+            self.take_session(&key);
+            let signed_out = session.signed_out();
+            runtime.block_on(session.stop());
+            if signed_out {
+                return Err(MobileError::SignedOut);
+            }
         }
         // read again under the lock: a removal or a sign-in can have changed the entry
         let account = self.find(&key)?;

@@ -45,6 +45,16 @@ class SealingPlatformTest {
     }
 
     @Test
+    fun anInvalidKeyOpensNothingAndTheNextSealMakesANewKey() {
+        val sealed = platform.seal(secret)
+        keys.broken()
+        assertThrows(PlatformException.Key::class.java) { platform.open(sealed) }
+
+        val again = platform.seal(secret)
+        assertArrayEquals(secret, platform.open(again))
+    }
+
+    @Test
     fun changedOrStrangeBytesDoNotOpen() {
         val sealed = platform.seal(secret)
         sealed[sealed.size - 1] = (sealed.last() + 1).toByte()

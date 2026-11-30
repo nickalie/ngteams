@@ -7,10 +7,10 @@
 # 3. Needs 3 GB of available RAM, else it stops with a plain message.
 # 4. Creates the AVD ngteams-phone in its own AVD home if it is absent. It boots it headless, with no audio, no
 #    snapshot and its data wiped, on its own console port.
-# 5. Starts the harness (an own server behind TLS with a test certificate authority, and the mock chat service, all
-#    with made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
+# 5. Starts the harness (two own servers behind TLS with a test certificate authority, one of them with no
+#    administrator, and the mock chat service, all with made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
 # 6. Installs the qa APKs and runs each test class in an instrumentation run of its own, in a fixed order
-#    (RelaunchE2eTest needs the app data that FirstRunE2eTest leaves).
+#    (each class goes on from the app data of the class before it).
 # 7. On exit, also on a failure, an interrupt or the timeout, stops the harness, its port maps and the emulator that
 #    it started. It never touches another AVD or emulator.
 #

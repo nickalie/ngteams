@@ -57,7 +57,7 @@ class CaFiles(
             CaChoice(name = displayName(uri) ?: copy.name, path = copy.absolutePath)
         }
 
-    /** The bytes of [input], at most one more than [MAX_BYTES]. */
+    /** The bytes of [input], at most one buffer more than [MAX_BYTES]. */
     private fun readLimited(input: InputStream): ByteArray {
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)

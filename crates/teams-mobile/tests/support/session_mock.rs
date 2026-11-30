@@ -150,6 +150,7 @@ async fn a_message_reaches_both_accounts_as_changes_and_a_stopped_session_says_s
         &runtime,
     );
     assert!(b.info().running);
+    assert!(!a.signed_out() && !b.signed_out() && !b.ended());
 
     let connected = Change::Connection {
         state: ConnectionState::Connected,
@@ -172,9 +173,11 @@ async fn a_message_reaches_both_accounts_as_changes_and_a_stopped_session_says_s
 
     signs_out.send(Some(SignedOut::NotSignedIn)).unwrap();
     pull_until(&b, |change| *change == Change::SignedOut).await;
+    assert!(b.signed_out());
 
     b.stop().await;
     b.stop().await;
+    assert!(b.ended());
     loop {
         match b.next_events(16).await {
             Ok(_) => {}

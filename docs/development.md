@@ -284,13 +284,14 @@ The app process (`NgTeamsApplication`) loads `libteams_mobile.so` with `System.l
 the bindings. JNA loads the library with `dlopen`, which does not call `JNI_OnLoad`, and the TLS verifier of the
 platform (`rustls-platform-verifier`) gets the context of the app only in `JNI_OnLoad`. The Java part of that verifier
 is the Maven artifact `org.rustls:rustls-platform-verifier` from the Maven repository of the crate on GitHub. `:core`
-takes its version from the `rustls-platform-verifier-android` entry in `Cargo.lock`. Its manifest adds a network
-security config, which permits cleartext HTTP only to the hosts of the revocation lists of certificate authorities.
+takes its version from the `rustls-platform-verifier-android` entry in `Cargo.lock` (the root build script sets it).
+Its manifest adds a network security config, which permits cleartext HTTP only to the hosts of the revocation lists of
+certificate authorities.
 
 The facade seals the tokens with `SealingPlatform`: AES-256-GCM under one key in the Android Keystore (StrongBox if
-the device has it, no user authentication, so tokens renew while the screen is locked). If the Keystore loses the key,
-the tokens do not open and the accounts show signed out. The next sign-in makes a new key. Backup and device transfer
-exclude all files of the app.
+the device has it, no user authentication, so tokens renew while the screen is locked). If the Keystore loses the key or
+the key becomes invalid, the tokens do not open and the accounts show signed out. The next sign-in makes a new key.
+Backup and device transfer exclude all files of the app.
 
 The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate
 authority file from the file picker of the system. The app keeps a copy of that file in `files/config/certificates`.

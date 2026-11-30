@@ -38,7 +38,7 @@ compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
-# no version here: the version of its crate in Cargo.lock (core/build.gradle.kts)
+# no version here: the version of its crate in Cargo.lock (the root build.gradle.kts)
 rustls-platform-verifier = { module = "org.rustls:rustls-platform-verifier" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

@@ -8,8 +8,10 @@ import android.security.keystore.StrongBoxUnavailableException
 import com.nickalie.ngteams.core.ffi.Platform
 import com.nickalie.ngteams.core.ffi.PlatformException
 import java.security.GeneralSecurityException
+import java.security.InvalidKeyException
 import java.security.KeyStore
 import java.security.ProviderException
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -32,23 +34,39 @@ interface SealKeys {
 
 /**
  * The platform of the facade: it seals each secret of the facade (the tokens of the accounts) with AES-256-GCM under
- * one key of [keys]. A seal makes the key if there is none. An open fails if the key is gone, so the facade shows the
- * account signed out, and its next sign-in seals with a new key.
+ * one key of [keys]. A seal makes the key if there is none, or a new one if the key is invalid. An open fails if the
+ * key is gone or invalid, so the facade shows the account signed out, and its next sign-in seals with a new key.
  */
 class SealingPlatform(
     private val keys: SealKeys,
 ) : Platform {
     private val lock = Any()
 
+    @Suppress("SwallowedException")
     override fun seal(plain: ByteArray): ByteArray =
         guarded {
-            val key = synchronized(lock) { keys.existing() ?: keys.create() }
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val iv = cipher.iv
-            check(iv.size == IV_BYTES) { "the IV has ${iv.size} bytes" }
-            byteArrayOf(FORM) + iv + cipher.doFinal(plain)
+            // under the lock, so that no seal uses a key that a replacement then makes useless
+            synchronized(lock) {
+                try {
+                    sealWith(keys.existing() ?: keys.create(), plain)
+                } catch (_: InvalidKeyException) {
+                    sealWith(keys.create(), plain)
+                } catch (_: UnrecoverableKeyException) {
+                    sealWith(keys.create(), plain)
+                }
+            }
         }
+
+    private fun sealWith(
+        key: SecretKey,
+        plain: ByteArray,
+    ): ByteArray {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        check(iv.size == IV_BYTES) { "the IV has ${iv.size} bytes" }
+        return byteArrayOf(FORM) + iv + cipher.doFinal(plain)
+    }
 
     override fun open(sealed: ByteArray): ByteArray =
         guarded {

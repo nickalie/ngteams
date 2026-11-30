@@ -80,7 +80,7 @@ fun StartScreen(
 }
 
 @Composable
-fun AppName(modifier: Modifier = Modifier) {
+private fun AppName(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
