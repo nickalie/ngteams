@@ -4,6 +4,7 @@ import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +16,7 @@ import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.TrustManagerFactory
 
 private const val TIMEOUT_MILLIS = 10_000
@@ -39,6 +41,19 @@ class HarnessReachE2eTest {
         connection.readTimeout = TIMEOUT_MILLIS
         try {
             assertEquals(HttpsURLConnection.HTTP_NO_CONTENT, connection.responseCode)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Test
+    fun theOwnServerFailsTheTlsHandshakeWithTheSystemTrust() {
+        // only the test certificate authority trusts the certificate of the own server
+        val connection = URL("${argument("ownOrigin")}/health/live").openConnection() as HttpsURLConnection
+        connection.connectTimeout = TIMEOUT_MILLIS
+        connection.readTimeout = TIMEOUT_MILLIS
+        try {
+            assertThrows(SSLHandshakeException::class.java) { connection.responseCode }
         } finally {
             connection.disconnect()
         }
