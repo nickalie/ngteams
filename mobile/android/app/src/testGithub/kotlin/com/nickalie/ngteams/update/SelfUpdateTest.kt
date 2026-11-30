@@ -116,6 +116,7 @@ class SelfUpdateTest {
     private fun update(
         http: UpdateHttp,
         signers: List<ByteArray> = listOf(signer),
+        hold: RetryHold = hold(),
     ): SelfUpdate {
         val app = InstalledApp("com.nickalie.ngteams", 1)
         val check = ApkCheck({ ApkFacts("com.nickalie.ngteams", 2, signers) }, app, certificate)
@@ -127,7 +128,7 @@ class SelfUpdateTest {
                 installed = requireNotNull(ReleaseVersion.parse("0.1.0.1")),
                 downloads = File(folder.root, "update"),
                 launch = { launched += it },
-                hold = hold(),
+                hold = hold,
             )
         return SelfUpdate(TestScope(dispatcher), dispatcher, parts)
     }
@@ -272,6 +273,20 @@ class SelfUpdateTest {
         assertEquals(asked + 1, github.asked.size)
         advance(10 * 3_600_000)
         assertEquals("no check after one that succeeds", asked + 1, github.asked.size)
+    }
+
+    @Test
+    fun aHoldThatCannotBeWrittenStillDelaysTheNextCheck() {
+        val github = FakeGitHub()
+        github.limits[LATEST_RELEASE_API] = RateLimited(120_000)
+        // a folder in place of the hold file: its write fails
+        val update = update(github, hold = RetryHold(folder.root) { dispatcher.scheduler.currentTime })
+        update.check()
+        assertEquals(1, github.asked.size)
+        advance(149_999)
+        assertEquals("nothing before GitHub's wait and the margin", 1, github.asked.size)
+        advance(1)
+        assertEquals(2, github.asked.size)
     }
 
     @Test

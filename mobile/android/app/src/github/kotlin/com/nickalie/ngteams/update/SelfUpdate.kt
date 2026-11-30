@@ -66,8 +66,9 @@ class SelfUpdate(
         }
     }
 
-    private suspend fun checkWhenFree() {
-        val remaining = withContext(io) { parts.hold.remainingMs() }
+    /** Checks once the hold and [leastMs] are over; [leastMs] also holds when the hold file cannot be written. */
+    private suspend fun checkWhenFree(leastMs: Long = 0) {
+        val remaining = maxOf(withContext(io) { parts.hold.remainingMs() }, leastMs)
         if (remaining > 0) delay(remaining)
         val found =
             try {
@@ -95,7 +96,7 @@ class SelfUpdate(
         val delay = retryDelayMs(limited.waitMs, deferrals)
         deferrals += 1
         withContext(io) { parts.hold.hold(delay) }
-        scope.launch { checkWhenFree() }
+        scope.launch { checkWhenFree(delay) }
     }
 
     override fun install() {

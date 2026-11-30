@@ -223,6 +223,13 @@ fn a_bad_download_says_update_failed_and_the_next_check_or_a_press_tries_again(c
     assert_eq!(downloads(), 2, "the next check downloads again");
     assert_eq!(fs::read_to_string(root.join(IDENTITY)).unwrap(), "0.1.0.5\n");
     assert_eq!(app.quits.get(), 0);
+    // a rate limit of the next check holds the press back too, until GitHub's wait is over
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    checked(cx);
+    failed_at_its_checksum(cx);
+    assert_eq!(pressed(cx), None);
+    assert_eq!(downloads(), 2, "no download during the rate limit");
+    cx.executor().advance_clock(NO_WAIT_GIVEN + RETRY_MARGIN);
     // the release's file mended: the press downloads it again at once, and offers the restart
     feed.serve(&path, Reply::ok(bytes));
     assert_eq!(pressed(cx), None);
@@ -502,6 +509,27 @@ fn a_rate_limited_download_holds_the_next_check_back_for_its_wait(cx: &mut TestA
     advance(cx, Duration::from_secs(1));
     assert_eq!(checks(&feed), 2);
     assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+}
+
+#[gpui::test]
+fn a_download_that_stays_rate_limited_doubles_the_delay(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let asset = format!("/download/v0.1.0.7/{}", Format::Archive.asset(version("0.1.0.7")));
+    feed.serve(&asset, Reply::status("429 Too Many Requests"));
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 1);
+    let mut asked = 1;
+    // the check before each download finds the release: that does not end the limits in a row
+    for delay in [90, 180, 360] {
+        advance(cx, Duration::from_secs(delay - 1));
+        assert_eq!(checks(&feed), asked, "nothing before {delay} s");
+        advance(cx, Duration::from_secs(1));
+        asked += 1;
+        assert_eq!(checks(&feed), asked, "a check at {delay} s");
+    }
+    assert_eq!(status(cx), UpdateStatus::None);
 }
 
 #[test]

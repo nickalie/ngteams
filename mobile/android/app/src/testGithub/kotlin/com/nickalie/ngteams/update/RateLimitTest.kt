@@ -104,8 +104,10 @@ class RateLimitTest {
         hold.hold(90_000)
         now += 30_000
         assertEquals(60_000L, RetryHold(file) { now }.remainingMs())
-        now = -10 * DEFER_MAX_MS
-        assertEquals(DEFER_MAX_MS, hold.remainingMs())
+        hold.hold(retryDelayMs(WAIT_MAX_MS, 0))
+        assertEquals(WAIT_MAX_MS + RETRY_MARGIN_MS, hold.remainingMs())
+        now = -10 * HOLD_MAX_MS
+        assertEquals(HOLD_MAX_MS, hold.remainingMs())
         file.writeText("not a time")
         assertEquals(0L, hold.remainingMs())
     }

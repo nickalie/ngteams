@@ -92,11 +92,14 @@ class UrlConnectionHttp(
     private fun reason(connection: HttpURLConnection): String =
         runCatching {
             connection.errorStream?.use { body ->
-                val bytes = ByteArrayOutputStream()
                 val buffer = ByteArray(REASON_LIMIT)
-                val read = body.read(buffer)
-                if (read > 0) bytes.write(buffer, 0, read)
-                bytes.toString(Charsets.UTF_8.name())
+                var length = 0
+                while (length < buffer.size) {
+                    val read = body.read(buffer, length, buffer.size - length)
+                    if (read < 0) break
+                    length += read
+                }
+                String(buffer, 0, length, Charsets.UTF_8)
             }
         }.getOrNull().orEmpty()
 

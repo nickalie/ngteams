@@ -88,9 +88,12 @@ fun retryDelayMs(
 /** Enough doublings to pass [DEFER_MAX_MS] from any wait, and few enough that a shift cannot overflow. */
 private const val MAX_DOUBLINGS = 20
 
+/** The longest hold: the longest wait of GitHub and the margin after it ([retryDelayMs]). */
+const val HOLD_MAX_MS = WAIT_MAX_MS + RETRY_MARGIN_MS
+
 /**
  * The time before which no request goes to GitHub, kept in [file] so that a new process also waits. A time further
- * away than any delay (a clock that moved back) counts as [DEFER_MAX_MS] from [now].
+ * away than any delay (a clock that moved back) counts as [HOLD_MAX_MS] from [now].
  */
 class RetryHold(
     private val file: File,
@@ -99,7 +102,7 @@ class RetryHold(
     /** How long requests must still wait, 0 when they need not. */
     fun remainingMs(): Long {
         val until = runCatching { file.readText().trim().toLong() }.getOrNull() ?: return 0
-        return (until - now()).coerceIn(0, DEFER_MAX_MS)
+        return (until - now()).coerceIn(0, HOLD_MAX_MS)
     }
 
     /** Holds requests back for [delayMs] from now. */

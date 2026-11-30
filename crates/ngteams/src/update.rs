@@ -245,7 +245,10 @@ pub fn check(cx: &mut App) -> Option<Task<()>> {
 }
 
 fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
-    answered(&found, cx);
+    // a release found goes on to its download: only the download's result ends the limits in a row
+    if !matches!(found, Ok(Some(_))) {
+        answered(&found, cx);
+    }
     let release = match found {
         Ok(Some(release)) => release,
         Ok(None) => return,
@@ -260,6 +263,7 @@ fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
     };
     let flow = cx.global_mut::<Flow>();
     if flow.busy || flow.prepared.is_some() || flow.installed.is_some() {
+        flow.deferrals = 0;
         return;
     }
     if flow.release.as_ref() != Some(&release) {
@@ -267,6 +271,7 @@ fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
     }
     flow.release = Some(release.clone());
     if let Some(install) = flow.updater.installation.format().nix() {
+        flow.deferrals = 0;
         button::set_status(manual(release.version, install), cx);
         return;
     }
