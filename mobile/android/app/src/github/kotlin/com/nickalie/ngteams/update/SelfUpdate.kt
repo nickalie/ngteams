@@ -84,7 +84,7 @@ class SelfUpdate(
             } catch (_: JSONException) {
                 null
             }
-        // a release found goes on to its download: only the download's result ends the limits in a row
+        // a release found waits for its download: only the download's result ends the limits in a row
         if (found == null) deferrals = 0
         release = found
         if (found != null && current.value == UpdateState.Idle) {

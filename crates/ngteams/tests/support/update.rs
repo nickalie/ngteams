@@ -12,7 +12,10 @@ use teams_ui::update::{self as button, UpdateStatus, Waiting};
 use teams_update::fakes::{Feed, Reply, archive_bytes, program, publish, tree};
 use teams_update::{Format, IDENTITY, Installation, NixInstall, Places, Restart, Source, Version};
 
-use super::{EVERY, NO_WAIT_GIVEN, RETRY_MARGIN, Started, Updater, check, deferral, percent, start, updating_build};
+use super::{
+    EVERY, Flow, NO_WAIT_GIVEN, RETRY_MARGIN, Started, Updater, check, deferral, found_release, percent, start,
+    updating_build,
+};
 
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -572,4 +575,29 @@ fn a_release_found_on_a_nix_install_ends_the_limits_in_a_row(cx: &mut TestAppCon
     assert_eq!(checks(&feed), 3, "nothing before 90 s");
     advance(cx, Duration::from_secs(1));
     assert_eq!(checks(&feed), 4, "the delay did not double");
+}
+
+#[gpui::test]
+fn a_release_found_during_a_download_keeps_the_limits_in_a_row(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let asset = format!("/download/v0.1.0.7/{}", Format::Archive.asset(version("0.1.0.7")));
+    feed.serve(&asset, Reply::ok(vec![0; 10]));
+    let _app = started(cx, installation, &feed);
+    checked(cx);
+    failed_at_its_checksum(cx);
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    checked(cx);
+    cx.executor().advance_clock(NO_WAIT_GIVEN + RETRY_MARGIN);
+    // the press starts a download that GitHub limits too, while the check of the same time finds the release
+    feed.serve(&asset, Reply::status("429 Too Many Requests"));
+    assert_eq!(cx.update(button::press), None);
+    let release = cx.update(|cx| cx.global::<Flow>().release.clone());
+    assert!(release.is_some());
+    cx.update(|cx| found_release(Ok(release), cx));
+    cx.run_until_parked();
+    advance(cx, Duration::from_secs(179));
+    assert!(cx.update(check).is_none(), "the delay doubled");
+    advance(cx, Duration::from_secs(1));
+    assert!(cx.update(check).is_some());
 }

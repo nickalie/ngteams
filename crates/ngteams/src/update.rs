@@ -245,7 +245,7 @@ pub fn check(cx: &mut App) -> Option<Task<()>> {
 }
 
 fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
-    // a release found goes on to its download: only the download's result ends the limits in a row
+    // a release found waits for its download, whose result ends the limits in a row; a Nix install downloads nothing
     if !matches!(found, Ok(Some(_))) {
         answered(&found, cx);
     }
