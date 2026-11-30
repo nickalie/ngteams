@@ -12,19 +12,40 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowPackageInstaller
 import java.io.File
 import java.io.IOException
 
 /** [SessionInstaller] over the PackageInstaller of Robolectric, with a synthetic APK. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], shadows = [SessionInstallerTest.PlatformPackageInstaller::class])
 class SessionInstallerTest {
+    /** Throws for a session that it does not hold, as the platform does. */
+    @Implements(PackageInstaller::class)
+    class PlatformPackageInstaller : ShadowPackageInstaller() {
+        @Implementation
+        override fun abandonSession(sessionId: Int) {
+            if (getSessionInfo(sessionId) == null) throw SecurityException("no session $sessionId")
+            super.abandonSession(sessionId)
+        }
+    }
+
     @get:Rule
     val folder = TemporaryFolder()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val platform: PackageInstaller = context.packageManager.packageInstaller
     private val installer = SessionInstaller(context)
+
+    @Test
+    fun theShadowThrowsForAnAbandonedSession() {
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        val id = platform.createSession(params)
+        platform.abandonSession(id)
+        assertThrows(SecurityException::class.java) { platform.abandonSession(id) }
+    }
 
     @Test
     fun aCommittedSessionStaysOpenUntilItIsAbandoned() {

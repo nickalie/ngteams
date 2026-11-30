@@ -14,7 +14,10 @@ interface ApkInstaller {
     /** Starts the install of [apk] and returns the id of its session; [InstallResultReceiver] gets the result. */
     fun install(apk: File): Int
 
-    /** Stops the install session [id] that waits for the confirmation of the user. */
+    /**
+     * Abandons the open install session [id], which waits for the user or was left by an earlier process. A finished
+     * session is ignored.
+     */
     fun abandon(id: Int)
 
     /** The ids of the install sessions of this app that are still open, also from an earlier process. */

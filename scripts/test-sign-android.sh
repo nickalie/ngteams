@@ -97,6 +97,7 @@ ln -s "$(command -v keytool)" "$WORK/jdk/bin/keytool"
 cat >"$WORK/jdk/bin/jarsigner" <<SHIM
 #!/usr/bin/env bash
 [[ -s "$WORK/signed.apk" ]] && touch "$WORK/apk-was-written"
+echo partial >"$WORK/signed.aab"
 exit 1
 SHIM
 chmod +x "$WORK/jdk/bin/jarsigner"
