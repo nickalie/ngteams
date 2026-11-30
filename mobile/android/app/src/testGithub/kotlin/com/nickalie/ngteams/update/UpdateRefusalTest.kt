@@ -219,7 +219,8 @@ class UpdateRefusalTest {
     }
 
     @Test
-    fun theSameVersionIsNotOffered() = assertNoOffer(Release(tag = "v0.1.0.1", assets = emptyList()))
+    fun theSameVersionIsNotOffered() =
+        assertNoOffer(Release(tag = "v0.1.0.1", assets = listOf("ngteams-0.1.0.1-android.apk", "SHA256SUMS")))
 
     @Test
     fun anOlderVersionIsNotOffered() =

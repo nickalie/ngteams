@@ -49,8 +49,11 @@ class ReleasesTest {
 
     @Test
     fun theSameOrAnOlderReleaseIsNotOffered() {
-        assertNull(newerRelease(release(tag = "v0.1.0.100"), installed))
-        assertNull(newerRelease(release(tag = "v0.1.0.99"), installed))
+        for (version in listOf("0.1.0.100", "0.1.0.99")) {
+            val tag = "v$version"
+            val assets = listOf(asset("ngteams-$version-android.apk", tag), asset("SHA256SUMS", tag))
+            assertNull(newerRelease(release(tag = tag, assets = assets), installed))
+        }
     }
 
     @Test
