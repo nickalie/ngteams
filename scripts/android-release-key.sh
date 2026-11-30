@@ -20,12 +20,13 @@ die() {
 }
 
 (($# == 1)) || die "usage: scripts/android-release-key.sh OUT_DIR"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 [[ ! -e "$1" ]] || die "$1 exists: give a new directory, so that no key is overwritten"
 command -v keytool >/dev/null || die "no keytool (install a JDK)"
 command -v openssl >/dev/null || die "no openssl"
 
-parent="$(cd "$(dirname "$1")" && pwd)" || die "the parent of $1 does not exist"
+# physical paths, so that a symlink into the repository is refused too
+parent="$(cd "$(dirname "$1")" && pwd -P)" || die "the parent of $1 does not exist"
 OUT="$parent/$(basename "$1")"
 [[ "$OUT/" != "$ROOT/"* ]] || die "$OUT is inside the repository: keep the key outside it"
 
@@ -41,7 +42,7 @@ keytool -genkeypair -storetype PKCS12 -keystore "$KEYSTORE" -alias "$ALIAS" -key
   die "keytool could not make the key"
 chmod 600 "$KEYSTORE"
 digest="$(keytool -list -v -storetype PKCS12 -keystore "$KEYSTORE" -alias "$ALIAS" -storepass:env KEY_PASSWORD |
-  sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
+  sed -n 's/^[[:space:]]*SHA256: //p' | sed -n 1p | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
 unset KEY_PASSWORD
 [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "could not read the certificate SHA-256 of $KEYSTORE"
 

@@ -101,7 +101,7 @@ sign() {
 
   local key
   key="$("$KEYTOOL" -list -v -keystore "$work/keystore" -storetype PKCS12 -alias "$SIGN_KEY_ALIAS" \
-    -storepass:env SIGN_KEYSTORE_PASSWORD 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | plain_digest)" ||
+    -storepass:env SIGN_KEYSTORE_PASSWORD 2>/dev/null | sed -n 's/^[[:space:]]*SHA256: //p' | sed -n 1p | plain_digest)" ||
     true
   [[ -n "$key" ]] || die "the keystore does not open with SIGN_KEYSTORE_PASSWORD, or holds no key $SIGN_KEY_ALIAS"
   [[ "$key" == "$expected" ]] ||
@@ -109,11 +109,13 @@ sign() {
 
   # until both outputs verify, any exit (a failed tool or verification too) deletes them
   # shellcheck disable=SC2064 # the paths are fixed now
-  trap "rm -rf '${work:?}'; ((VERIFIED)) || rm -f $(printf '%q ' "$apk_out" "$aab_out")" EXIT
-  rm -f "$apk_out" "$aab_out"
+  trap "rm -rf '${work:?}'; ((VERIFIED)) || rm -f $(printf '%q ' "$apk_out" "$apk_out.idsig" "$aab_out")" EXIT
+  rm -f "$apk_out" "$apk_out.idsig" "$aab_out"
   "$ZIPALIGN" -P 16 -f 4 "$apk_in" "$work/aligned.apk"
+  # no v4 (APK.idsig): only an incremental adb install uses it, and the self-update and the release take the APK only
   "$APKSIGNER" sign --ks "$work/keystore" --ks-type PKCS12 --ks-key-alias "$SIGN_KEY_ALIAS" \
-    --ks-pass env:SIGN_KEYSTORE_PASSWORD --key-pass env:SIGN_KEY_PASSWORD --out "$apk_out" "$work/aligned.apk"
+    --ks-pass env:SIGN_KEYSTORE_PASSWORD --key-pass env:SIGN_KEY_PASSWORD --v4-signing-enabled false \
+    --out "$apk_out" "$work/aligned.apk"
   "$JARSIGNER" -keystore "$work/keystore" -storetype PKCS12 -storepass:env SIGN_KEYSTORE_PASSWORD \
     -keypass:env SIGN_KEY_PASSWORD -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$aab_out" "$aab_in" \
     "$SIGN_KEY_ALIAS" >/dev/null

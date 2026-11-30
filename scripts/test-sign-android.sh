@@ -7,7 +7,8 @@
 #    must show that certificate, and the signed APK must pass scripts/check-android-apk.sh.
 # 2. A second throwaway key is refused before it signs, and no output is left.
 # 3. The placeholder certificate file and a file in another form are refused.
-# 4. A run that fails after the APK is signed (a jarsigner that fails) deletes the outputs that did not verify.
+# 4. A run that fails after the APK is signed (a jarsigner that fails) deletes the outputs that did not verify,
+#    also an earlier v4 signature (APK.idsig). A run that passes leaves no v4 signature.
 # The keys, their passwords and all outputs are in a private temporary directory, removed on exit.
 set -euo pipefail
 
@@ -41,7 +42,7 @@ throwaway_key() {
     -validity 1 -dname "CN=ngteams throwaway $name" -storepass:env SIGN_KEYSTORE_PASSWORD \
     -keypass:env SIGN_KEY_PASSWORD >/dev/null 2>&1
   keytool -list -v -storetype PKCS12 -keystore "$WORK/$name.p12" -alias throwaway \
-    -storepass:env SIGN_KEYSTORE_PASSWORD | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 |
+    -storepass:env SIGN_KEYSTORE_PASSWORD | sed -n 's/^[[:space:]]*SHA256: //p' | sed -n 1p |
     tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]'
 }
 
@@ -64,6 +65,7 @@ printed="$("$APKSIGNER" verify --print-certs "$WORK/signed.apk" |
   sed -En 's/^(Signer #[0-9]+|V[0-9.]+ Signer( #[0-9]+)?):? certificate SHA-256 digest: //p' | sort -u)"
 [[ "$printed" == "$right" ]] || fail "apksigner shows $printed, not the throwaway certificate $right"
 echo "   apksigner verify --print-certs: $printed"
+[[ ! -e "$WORK/signed.apk.idsig" ]] || fail "the signing left a v4 signature (signed.apk.idsig)"
 "$ROOT/scripts/check-android-apk.sh" "$WORK/signed.apk" >/dev/null || fail "the signed APK fails scripts/check-android-apk.sh"
 echo "   the signed APK passes scripts/check-android-apk.sh (16 KB pages, size)"
 
@@ -101,12 +103,14 @@ echo partial >"$WORK/signed.aab"
 exit 1
 SHIM
 chmod +x "$WORK/jdk/bin/jarsigner"
+echo stale >"$WORK/signed.apk.idsig"
 if JAVA_HOME="$WORK/jdk" SIGN_KEYSTORE="$(base64 -w0 "$WORK/right.p12")" APK_CERTIFICATE_FILE="$WORK/right.sha256" \
   "$SIGN" sign "$APK" "$WORK/signed.apk" "$AAB" "$WORK/signed.aab" 2>/dev/null; then
   fail "a failed jarsigner signed"
 fi
 [[ -e "$WORK/apk-was-written" ]] || fail "the run stopped before apksigner wrote the APK"
-[[ ! -e "$WORK/signed.apk" && ! -e "$WORK/signed.aab" ]] || fail "a failure after the signing left an output"
+[[ ! -e "$WORK/signed.apk" && ! -e "$WORK/signed.apk.idsig" && ! -e "$WORK/signed.aab" ]] ||
+  fail "a failure after the signing left an output"
 echo "   the signed APK was written, then deleted with the failure"
 
 echo "the dry run passed; the throwaway keys are deleted on exit"

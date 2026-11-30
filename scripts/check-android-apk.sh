@@ -33,7 +33,7 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
 fi
 ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name zipalign 2>/dev/null | sort -V | tail -n 1)"
 READELF="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -mindepth 3 -maxdepth 3 -name llvm-readelf 2>/dev/null |
-  head -n 1)"
+  sed -n 1p)"
 [[ -x "$ZIPALIGN" ]] || {
   echo "no zipalign under $ANDROID_HOME/build-tools" >&2
   exit 2

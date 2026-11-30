@@ -513,7 +513,8 @@ jobs:
         run: |
           apk="dist/ngteams-$VERSION-android-unsigned.apk"
           ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" scripts/check-android-apk.sh "$apk"
-          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | head -n 1)"
+          # not head: it exits early, and the SIGPIPE of aapt2 then fails the step under pipefail
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging "$apk" | sed -n 1p)"
           echo "$badging"
           [[ "$badging" == *"versionCode='$GITHUB_RUN_NUMBER'"* && "$badging" == *"versionName='$VERSION'"* ]] ||
             { echo "::error::the APK is not version $VERSION ($GITHUB_RUN_NUMBER)"; exit 1; }
