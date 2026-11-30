@@ -280,6 +280,24 @@ The Android app in `mobile/android` is a Gradle Kotlin DSL project with a versio
   bundle of Google Play. Its `check` fails if its manifest asks for `REQUEST_INSTALL_PACKAGES`. The Play build has no debug
   variant.
 
+The app process (`NgTeamsApplication`) loads `libteams_mobile.so` with `System.loadLibrary` before the first call of
+the bindings. JNA loads the library with `dlopen`, which does not call `JNI_OnLoad`, and the TLS verifier of the
+platform (`rustls-platform-verifier`) gets the context of the app only in `JNI_OnLoad`. The Java part of that verifier
+is the Maven artifact `org.rustls:rustls-platform-verifier` from the Maven repository of the crate on GitHub. `:core`
+takes its version from the `rustls-platform-verifier-android` entry in `Cargo.lock`. Its manifest adds a network
+security config, which permits cleartext HTTP only to the hosts of the revocation lists of certificate authorities.
+
+The facade seals the tokens with `SealingPlatform`: AES-256-GCM under one key in the Android Keystore (StrongBox if
+the device has it, no user authentication, so tokens renew while the screen is locked). If the Keystore loses the key,
+the tokens do not open and the accounts show signed out. The next sign-in makes a new key. Backup and device transfer
+exclude all files of the app.
+
+The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate
+authority file from the file picker of the system. The app keeps a copy of that file in `files/config/certificates`.
+The address of a new server shows the form of the first administrator, and a password that must change shows the form
+of a new password. The rail of the accounts is the desktop's: "+" adds an account, a tap shows another account, and
+the menu of the shown account has "Sign out" (the account stays, signed out) and "Sign out and remove".
+
 The minimum is Android 10 (API 29), the target SDK is 36 and the compile SDK is 37. Build it with JDK 21, the
 Android SDK (default `~/Android/Sdk`, or `ANDROID_HOME`), its NDK (`ANDROID_NDK_HOME`, default the newest one under
 the SDK), the two Rust targets (`aarch64-linux-android`, `x86_64-linux-android`) and `cargo-ndk`. Use the Gradle
@@ -303,9 +321,10 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
    (`-Pngteams.hostLibDir`), so the tests and shots use the real theme catalog.
 3. Gradle runs in `mobile/android` with the given tasks and options.
 
-The JVM tests run on Robolectric. `StartScreenShotTest` writes two Roborazzi shots of the start screen for each of
-the seven themes into `app/src/test/screenshots`: the first run with its switches (`start_<theme>.png`) and the
-screen after "Confirm" (`start-confirmed_<theme>.png`). `test` and `check` run the unit tests of the debug variants
+The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each screen for each of the seven themes
+into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
+forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
+(`accounts*_<theme>.png`, `account-menu_<theme>.png`). `test` and `check` run the unit tests of the debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
@@ -365,17 +384,28 @@ The script does these steps:
 The harness (`crates/teams-mobile/examples/android_e2e_harness.rs`) is a host tool. It is an example of the crate,
 so it builds with the dev-dependencies of the crate and never goes into the app. It starts an own server
 (`ngteams-server` in-process on SQLite) behind TLS with a certificate of a made-up certificate authority (`rcgen`).
-The server has an administrator, two made-up users and a 1:1 chat with two messages. The harness also starts the
-mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins and the CA file to a
-ready file, and it stops when the script asks or when the script ends. All data is synthetic and stays on loopback.
-The tests get the origins and the PEM of the certificate authority (base64) as instrumentation arguments.
+The server has an administrator, two made-up users, a made-up user whose password must change, and a 1:1 chat with
+two messages. It starts a second own server with no administrator and makes its setup code. The harness also starts
+the mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins, the CA files,
+the users, the password and the setup code to a ready file, and it stops when the script asks or when the script
+ends. All data is synthetic and stays on loopback. The tests get these values as instrumentation arguments (the PEM
+files and the password in base64).
 
-The tests:
+The tests run in this order, and each class goes on from the app data of the class before it:
 
-- `FirstRunE2eTest`: on an app with no data, the first-run screen shows. "Confirm" shows the next screen. The app
-  has no sign-in choice yet, so the next screen says that sign-in comes in a later version.
-- `RelaunchE2eTest`: a new process starts on the next screen, because the facade keeps the confirmation in the files
-  of the app. It needs the app data that `FirstRunE2eTest` leaves.
+- `FirstRunE2eTest`: on an app with no data, the first-run screen shows. "Confirm" shows the sign-in.
+- `SignInErrorsE2eTest`: a wrong password, a server that only the test certificate authority trusts (without the CA
+  file, the TLS verifier of the platform refuses it), and a server that does not answer. Each shows the error of the
+  desktop and stores nothing.
+- `TwoAccountsE2eTest`: two users of the own server sign in, with the test certificate authority in the CA field.
+  The test answers the file picker of the system with Espresso-Intents. The rail switches between the accounts.
+- `RelaunchE2eTest`: in a new process, both accounts are still signed in: the facade opens their tokens, which the
+  key in the Android Keystore sealed.
+- `FirstAdminE2eTest`: the address of the second server shows the form of the first administrator. The setup code
+  creates the administrator, which signs in.
+- `NewPasswordE2eTest`: a user whose password must change gets the form of a new password, then signs in.
+- `SignOutE2eTest`: "Sign out" keeps the account signed out until it signs in again. "Sign out and remove" takes it
+  off the rail and the device.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

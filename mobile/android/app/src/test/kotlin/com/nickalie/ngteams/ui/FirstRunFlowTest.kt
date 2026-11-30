@@ -1,5 +1,8 @@
 package com.nickalie.ngteams.ui
 
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -23,6 +26,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+private const val SAVED = "after the first run"
+private const val HELD = "after the first run, held"
+
 /** The first run on the start screen: the saved switches, a change, "Confirm", and what follows it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -41,7 +47,11 @@ class FirstRunFlowTest {
     ) {
         val theme = themes().first { it.key == LIGHT_KEY }
         compose.setContent {
-            NgTeamsTheme(theme) { Start({ status }, choose, confirm) }
+            NgTeamsTheme(theme) {
+                Start({ status }, choose, confirm) { held ->
+                    Text(if (held) HELD else SAVED, Modifier.testTag("start-next"))
+                }
+            }
         }
     }
 
@@ -66,7 +76,7 @@ class FirstRunFlowTest {
         assertEquals(listOf(FirstRunChoices(false, true, true), FirstRunChoices(false, true, false)), chosen)
         assertEquals(listOf(FirstRunChoices(false, true, false)), confirmed)
         compose.onNodeWithTag("start-next").assertIsDisplayed()
-        compose.onNodeWithText("Your choices are saved").assertIsDisplayed()
+        compose.onNodeWithText(SAVED).assertIsDisplayed()
         compose.onNodeWithTag("first-run").assertDoesNotExist()
     }
 
@@ -100,10 +110,8 @@ class FirstRunFlowTest {
 
         compose.onNodeWithTag("first-run-confirm").performScrollTo().performClick()
 
-        compose
-            .onNodeWithText("Your settings file could not be read: your choices hold until the app closes")
-            .assertIsDisplayed()
-        compose.onNodeWithText("Your choices are saved").assertDoesNotExist()
+        compose.onNodeWithText(HELD).assertIsDisplayed()
+        compose.onNodeWithText(SAVED).assertDoesNotExist()
     }
 
     @Test

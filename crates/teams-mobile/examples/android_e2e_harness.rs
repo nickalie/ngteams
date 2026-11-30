@@ -4,17 +4,18 @@
 //!
 //! It starts:
 //! - an own server (`ngteams-server` in-process, SQLite in a temporary directory) behind TLS with a certificate of a
-//!   made-up certificate authority, with an administrator, two made-up users and a 1:1 chat that holds two messages
-//!   the second user sent;
+//!   made-up certificate authority, with an administrator, two made-up users, a made-up user whose password must
+//!   change, and a 1:1 chat that holds two messages the second user sent;
+//! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
 //! - the mock chat service of `teams-mock` (its world of made-up accounts and chats) and its Trouter, for the Microsoft
 //!   paths.
 //!
-//! Then it writes `key=value` lines to `READY_FILE` (the origins, the CA file, the users) and runs until `STOP_FILE`
+//! Then it writes `key=value` lines to `READY_FILE` (the origins, the CA files, the users, the password and the setup
+//! code) and runs until `STOP_FILE`
 //! exists or its parent process ends. Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
 
-#[expect(dead_code, reason = "the harness asks for no setup code and no password change")]
 #[path = "../tests/support/own_server.rs"]
 mod own_server;
 
@@ -26,14 +27,16 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use own_server::OwnServer;
+use own_server::{OwnServer, PASSWORD};
 use peer::Peer;
 use teams_mock::ChatServiceMock;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// The user that the app signs in as (in a later part).
+/// The user that the app signs in as.
 const USER: &str = "alex@example.test";
+/// The user whose password must change at the first sign-in.
+const CHANGE: &str = "casey@example.test";
 /// The user whose client sends the made-up messages.
 const PEER: &str = "sam@example.test";
 const MESSAGES: [&str; 2] = ["Hello from the e2e harness", "A second made-up message"];
@@ -50,6 +53,9 @@ fn main() -> Result {
     server.add_admin()?;
     let user = server.add_user(USER, "Alex Example")?;
     server.add_user(PEER, "Sam Example")?;
+    server.add_user_to_change(CHANGE, "Casey Example")?;
+    let new = OwnServer::start()?;
+    let setup_code = new.setup_code()?;
     let peer = Peer::start(&server, PEER, "Sam Example")?;
     let chat = peer.chat_with(&user)?;
     for text in MESSAGES {
@@ -68,8 +74,13 @@ fn main() -> Result {
         &[
             ("own_origin", server.origin.as_str()),
             ("ca_file", &server.ca_file.display().to_string()),
+            ("new_origin", new.origin.as_str()),
+            ("new_ca_file", &new.ca_file.display().to_string()),
+            ("setup_code", &setup_code),
             ("user", USER),
             ("peer", PEER),
+            ("change_user", CHANGE),
+            ("password", PASSWORD),
             ("chat", &chat),
             ("mock_origin", &mock.origin()),
             ("trouter_origin", trouter.origin()),
@@ -82,6 +93,7 @@ fn main() -> Result {
     drop(trouter);
     drop(mock);
     drop(peer);
+    drop(new);
     drop(server);
     Ok(())
 }

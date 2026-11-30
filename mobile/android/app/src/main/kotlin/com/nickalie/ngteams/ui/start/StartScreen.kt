@@ -1,6 +1,5 @@
 package com.nickalie.ngteams.ui.start
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -17,11 +16,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
@@ -42,13 +39,14 @@ import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.FirstRunChoices
 import com.nickalie.ngteams.core.ffi.FirstRunStatus
+import com.nickalie.ngteams.ui.common.Sheet
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
 /**
  * The first screen: the name of the app, then the first-run screen of the desktop (its three switches and "Confirm").
- * After the confirmation it shows what comes next. While [status] is null (the facade did not answer yet), only the
- * name shows. [onChoose] gets the switches after each change, [onConfirm] gets them on "Confirm". [unsaved] shows that
- * the last change or confirmation was not saved.
+ * While [status] is null (the facade did not answer yet) or confirmed, only the name shows: the app then shows the
+ * sign-in or the accounts. [onChoose] gets the switches after each change, [onConfirm] gets them on "Confirm".
+ * [unsaved] shows that the last change or confirmation was not saved.
  */
 @Composable
 fun StartScreen(
@@ -74,17 +72,15 @@ fun StartScreen(
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             AppName()
-            when {
-                status == null -> Unit
-                status.confirmed -> NextStep(held = status.held)
-                else -> FirstRun(status.choices, onChoose, onConfirm, unsaved = unsaved)
+            if (status != null && !status.confirmed) {
+                FirstRun(status.choices, onChoose, onConfirm, unsaved = unsaved)
             }
         }
     }
 }
 
 @Composable
-private fun AppName(modifier: Modifier = Modifier) {
+fun AppName(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -102,32 +98,6 @@ private fun AppName(modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.testTag("start-app-name"),
         )
-    }
-}
-
-/** A sheet of the start screen: a shadowed sheet, or flat with a border where the theme has no depth. */
-@Composable
-private fun Sheet(
-    tag: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val palette = LocalTeamsPalette.current
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = modifier.fillMaxWidth().testTag(tag),
-        shape = RoundedCornerShape(if (palette.depth) 12.dp else 4.dp),
-        color = colors.surface,
-        contentColor = colors.onSurface,
-        shadowElevation = if (palette.depth) 2.dp else 0.dp,
-        border = BorderStroke(1.dp, colors.outline),
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            content()
-        }
     }
 }
 
@@ -242,27 +212,4 @@ private fun switchColors(): SwitchColors {
         uncheckedTrackColor = track,
         uncheckedBorderColor = track,
     )
-}
-
-/**
- * What follows the confirmation: the choices are saved, or [held] until the app closes because the settings file could
- * not be read, and a later version of the app signs in.
- */
-@Composable
-private fun NextStep(
-    held: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Sheet("start-next", modifier) {
-        Text(
-            text = stringResource(if (held) R.string.start_held else R.string.start_saved),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = stringResource(R.string.start_sign_in_later),
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalTeamsPalette.current.mutedForeground,
-        )
-    }
 }

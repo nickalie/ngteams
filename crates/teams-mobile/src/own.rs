@@ -34,6 +34,13 @@ impl OwnServerForm {
     }
 }
 
+/// Whether the server `form` names needs its first administrator: `Some(code_required)` when it does; `None` when it
+/// has one, or when the form names no server or the server does not answer.
+pub(crate) fn needs_admin(form: &OwnServerForm) -> Option<bool> {
+    let server = OwnServer::parse(&form.address, &form.ca_file).ok()?;
+    own_admin::needs_admin(&server).ok().flatten()
+}
+
 /// The first administrator as the setup form holds it.
 #[derive(uniffi::Record)]
 pub struct NewAdminForm {
@@ -55,6 +62,9 @@ pub enum OwnSignInEnd {
     MustChangePassword,
     /// The sign-in stored nothing, for `reason` (what the user is told).
     Failed { reason: String },
+    /// The password that had to change is replaced, but the sign-in with the new one stored nothing, for `reason`: the
+    /// app shows the sign-in form again, which asks for the new password.
+    PasswordChanged { reason: String },
     /// The first administrator was not created: `reason` is what the user is told, `code` says the setup code was
     /// wrong, and `admin_exists` says the server has an administrator now (the setup form no longer applies).
     SetupFailed {
@@ -73,6 +83,14 @@ impl OwnSignInEnd {
             Ended::NeedsAdmin(code_required) => Self::NeedsAdmin { code_required },
             Ended::MustChangePassword => Self::MustChangePassword,
             Ended::Failed(reason) => Self::Failed { reason },
+        }
+    }
+
+    /// How the sign-in after a password change ended.
+    fn after_change(ended: Ended) -> Self {
+        match ended {
+            Ended::Failed(reason) => Self::PasswordChanged { reason },
+            ended => Self::of(ended),
         }
     }
 
@@ -162,7 +180,7 @@ impl Own {
     ) -> OwnSignInEnd {
         let steps = OwnSteps { accounts: self, again };
         match steps.change_password(&form.address, &form.ca_file, user, current, new) {
-            Ok(server) => OwnSignInEnd::of(steps.signed_in_after_change(&server, user, new)),
+            Ok(server) => OwnSignInEnd::after_change(steps.signed_in_after_change(&server, user, new)),
             Err(reason) => OwnSignInEnd::Failed { reason },
         }
     }
@@ -183,5 +201,25 @@ impl OwnAccounts for Own {
 
     fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, String> {
         self.blocking(async |store| signin::sign_in_own_again(&self.files, account, password, store).await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use teams_app::own_prompt::{Ended, PASSWORD_CHANGED};
+
+    use super::OwnSignInEnd;
+
+    #[test]
+    fn a_sign_in_that_fails_after_the_change_says_that_the_password_is_set() {
+        let reason = format!("x can't be reached. {PASSWORD_CHANGED}");
+        assert_eq!(
+            OwnSignInEnd::after_change(Ended::Failed(reason.clone())),
+            OwnSignInEnd::PasswordChanged { reason }
+        );
+        assert_eq!(
+            OwnSignInEnd::after_change(Ended::MustChangePassword),
+            OwnSignInEnd::MustChangePassword
+        );
     }
 }

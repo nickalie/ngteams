@@ -20,8 +20,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The start screen in each theme of the desktop: the first run with a switch off, and the screen after "Confirm". Each
- * theme is light or dark, so it has one shot of each.
+ * The start screen in each theme of the desktop: the first run with a switch off. Each theme is light or dark, so it
+ * has one shot.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -44,17 +44,6 @@ class StartScreenShotTest(
         compose.onNodeWithTag("first-run-calls").assertIsDisplayed()
         compose.onNodeWithTag("first-run-confirm").assertIsDisplayed()
         compose.onNodeWithTag("start").captureRoboImage("src/test/screenshots/start_$key.png")
-    }
-
-    @Test
-    fun afterConfirm() {
-        val theme = themes().first { it.key == key }
-        val status = FirstRunStatus(confirmed = true, choices = FirstRunChoices(true, true, true), held = false)
-        compose.setContent {
-            NgTeamsTheme(theme) { StartScreen(status, onChoose = {}, onConfirm = {}) }
-        }
-        compose.onNodeWithTag("start-next").assertIsDisplayed()
-        compose.onNodeWithTag("start").captureRoboImage("src/test/screenshots/start-confirmed_$key.png")
     }
 
     companion object {

@@ -1,5 +1,6 @@
 package com.nickalie.ngteams
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -8,6 +9,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -19,6 +21,17 @@ import com.nickalie.ngteams.core.ffi.FirstRunStatus
 import com.nickalie.ngteams.core.ffi.Mobile
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.ThemeRecord
+import com.nickalie.ngteams.ui.accounts.AccountActions
+import com.nickalie.ngteams.ui.accounts.AccountSet
+import com.nickalie.ngteams.ui.accounts.AccountsScreen
+import com.nickalie.ngteams.ui.accounts.AccountsState
+import com.nickalie.ngteams.ui.accounts.Ask
+import com.nickalie.ngteams.ui.accounts.RunEnd
+import com.nickalie.ngteams.ui.signin.CaChoice
+import com.nickalie.ngteams.ui.signin.CaFiles
+import com.nickalie.ngteams.ui.signin.SignInScreen
+import com.nickalie.ngteams.ui.signin.SignInState
+import com.nickalie.ngteams.ui.signin.SignIns
 import com.nickalie.ngteams.ui.start.StartScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import com.nickalie.ngteams.ui.theme.defaultTheme
@@ -39,35 +52,43 @@ class MainActivity : ComponentActivity() {
                 Config(
                     filesDir = filesDir.absolutePath,
                     logDir = File(filesDir, "logs").absolutePath,
-                    platform = NoKeyPlatform,
+                    platform = keystorePlatform(this),
                 ),
             )
+        // next to the accounts file of the facade (files/config)
+        val caFiles = CaFiles(File(filesDir, "config/certificates"), contentResolver)
         val update = appUpdate(this)
         update?.check()
-        setContent { App(mobile, update) }
+        setContent { App(mobile, caFiles::keep, update) }
     }
 }
 
 /**
- * The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. [update] is
- * the self-update of the `github` build, if it is on.
+ * The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. The first
+ * run shows until it is confirmed, then the sign-in or the accounts. [keepCa] keeps a certificate authority file that
+ * the user picked. [update] is the self-update of the `github` build, if it is on.
  */
 @Composable
 fun App(
     mobile: Mobile,
+    keepCa: suspend (Uri) -> CaChoice,
     update: AppUpdate? = null,
 ) {
+    val accounts = remember(mobile) { FacadeAccounts(mobile) }
     FacadeTheme(mobile::activeTheme) {
-        Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun)
+        Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun) { held ->
+            Accounts(accounts, accounts, keepCa, held = held)
+        }
         update?.let { UpdatePrompt(it) }
     }
 }
 
 /**
- * The start screen over the first run of the facade: [firstRun] reads it, [choose] saves each change of a switch (so a
- * new activity shows the switches as the user left them), [confirm] saves the choices and the confirmation. The calls
- * go one after the other, in the order of the clicks. A change or a confirmation that the facade refuses keeps the
- * screen, with a line that says so.
+ * The first run over the facade: [firstRun] reads it, [choose] saves each change of a switch (so a new activity shows
+ * the switches as the user left them), [confirm] saves the choices and the confirmation. The calls go one after the
+ * other, in the order of the clicks. A change or a confirmation that the facade refuses keeps the screen, with a line
+ * that says so. After the confirmation, [content] shows; its `held` says that the choices hold only until the app
+ * closes.
  */
 @Composable
 fun Start(
@@ -75,6 +96,7 @@ fun Start(
     choose: suspend (FirstRunChoices) -> Unit,
     confirm: suspend (FirstRunChoices) -> Unit,
     modifier: Modifier = Modifier,
+    content: @Composable (held: Boolean) -> Unit,
 ) {
     var status: FirstRunStatus? by remember { mutableStateOf(null) }
     var unsaved by remember { mutableStateOf(false) }
@@ -100,15 +122,75 @@ fun Start(
             }
         }
     }
-    StartScreen(
-        status = status,
-        onChoose = { choices -> save(choices, choose) },
-        onConfirm = { choices ->
-            save(choices, confirm) { status = status?.copy(confirmed = true, choices = choices) }
-        },
-        modifier = modifier,
-        unsaved = unsaved,
-    )
+    val shown = status
+    if (shown != null && shown.confirmed) {
+        content(shown.held)
+    } else {
+        StartScreen(
+            status = shown,
+            onChoose = { choices -> save(choices, choose) },
+            onConfirm = { choices ->
+                save(choices, confirm) { status = status?.copy(confirmed = true, choices = choices) }
+            },
+            modifier = modifier,
+            unsaved = unsaved,
+        )
+    }
+}
+
+/**
+ * The accounts of [set]: the sign-in while there is none or one is asked for, else the rail and the shown account.
+ * Each account runs while it shows in the list. [held] says on the first sign-in that the settings file could not be
+ * read.
+ */
+@Composable
+fun Accounts(
+    set: AccountSet,
+    signIns: SignIns,
+    keepCa: suspend (Uri) -> CaChoice,
+    modifier: Modifier = Modifier,
+    held: Boolean = false,
+) {
+    val state = remember(set) { AccountsState(set) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(state) { state.load() }
+    val accounts = state.accounts ?: return
+    for (account in accounts) {
+        key(account.id, state.run(account.id)) {
+            LaunchedEffect(Unit) { state.runAccount(account.id) }
+        }
+    }
+    val shown = accounts.firstOrNull { it.id == state.shown }
+    if (state.signingIn || shown == null) {
+        val ask = state.asking
+        val signIn = remember(ask) { SignInState(again = (ask as? Ask.Again)?.account) }
+        SignInScreen(
+            state = signIn,
+            signIns = signIns,
+            keepCa = keepCa,
+            onSignIn = { account -> scope.launch { state.signed(account) } },
+            modifier = modifier,
+            onCancel = if (accounts.isEmpty()) null else state::cancel,
+            held = held && accounts.isEmpty(),
+        )
+    } else {
+        AccountsScreen(
+            accounts = accounts,
+            shown = shown,
+            end = state.end(shown.id),
+            signedOut = { id -> state.end(id) == RunEnd.SignedOut },
+            actions =
+                AccountActions(
+                    onShow = state::show,
+                    onAdd = { state.ask(Ask.New) },
+                    onSignInAgain = { account -> state.ask(Ask.Again(account)) },
+                    onSignOut = { id -> scope.launch { state.signOut(id) } },
+                    onRemove = { id -> scope.launch { state.remove(id) } },
+                ),
+            modifier = modifier,
+            problem = state.problem,
+        )
+    }
 }
 
 /** [content] in the theme that [activeTheme] gives for the system mode, and in the default one until it answers. */

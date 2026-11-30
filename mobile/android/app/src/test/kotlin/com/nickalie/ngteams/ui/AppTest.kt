@@ -10,8 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.nickalie.ngteams.MainActivity
-import com.nickalie.ngteams.NoKeyPlatform
 import com.nickalie.ngteams.core.ffi.Mobile
+import com.nickalie.ngteams.testPlatform
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
@@ -70,7 +70,7 @@ class AppTest {
     private fun waitUntilFacadeSendsTyping(sendTyping: Boolean) {
         val filesDir = compose.activity.filesDir
         // the activity started the facade: this gives the same one
-        val config = FacadeConfig(filesDir.absolutePath, File(filesDir, "logs").absolutePath, NoKeyPlatform)
+        val config = FacadeConfig(filesDir.absolutePath, File(filesDir, "logs").absolutePath, testPlatform())
         val mobile = Mobile.start(config)
         compose.waitUntil { runBlocking { mobile.firstRun().choices.sendTyping == sendTyping } }
     }

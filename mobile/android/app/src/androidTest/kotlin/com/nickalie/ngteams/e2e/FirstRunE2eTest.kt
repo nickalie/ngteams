@@ -13,9 +13,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The first start of the app on a device with no app data: the first-run screen shows, and "Confirm" shows the next
- * screen. The app has no sign-in choice yet, so the next screen says that sign-in comes later.
- * scripts/android-e2e.sh runs this class first, then [RelaunchE2eTest] in a new process.
+ * The first start of the app on a device with no app data: the first-run screen shows, and "Confirm" shows the
+ * sign-in of the first account, which has no way back. scripts/android-e2e.sh runs this class first.
  */
 @RunWith(AndroidJUnit4::class)
 class FirstRunE2eTest {
@@ -23,7 +22,7 @@ class FirstRunE2eTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun theFirstRunScreenShowsAndConfirmShowsTheNextScreen() {
+    fun theFirstRunScreenShowsAndConfirmShowsTheSignIn() {
         compose.waitForTag("first-run")
         compose.onNodeWithTag("start-app-name").assertIsDisplayed()
         compose
@@ -32,9 +31,10 @@ class FirstRunE2eTest {
             .assertIsDisplayed()
             .performClick()
 
-        compose.waitForTag("start-next")
-        compose.onNodeWithText("Your choices are saved").assertIsDisplayed()
-        compose.onNodeWithText("Sign-in to an account comes in a later version of this app.").assertIsDisplayed()
+        compose.waitForTag("sign-in")
+        compose.onNodeWithText("Sign in to Teams").assertIsDisplayed()
+        compose.onNodeWithText("Enter your server's address and your account on it.").assertIsDisplayed()
+        compose.onNodeWithTag("sign-in-cancel").assertDoesNotExist()
         compose.onNodeWithTag("first-run").assertDoesNotExist()
     }
 }

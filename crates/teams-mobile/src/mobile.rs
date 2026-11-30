@@ -22,7 +22,7 @@ use teams_theme::SystemMode;
 use crate::config::{Config, PlatformSealer};
 use crate::error::MobileError;
 use crate::first_run::{FirstRun, FirstRunChoices, FirstRunStatus};
-use crate::own::{NewAdminForm, Own, OwnServerForm, OwnSignInEnd};
+use crate::own::{self, NewAdminForm, Own, OwnServerForm, OwnSignInEnd};
 use crate::session::AccountSession;
 use crate::theme::ThemeRecord;
 
@@ -194,6 +194,24 @@ impl Mobile {
     /// [`MobileError::NotFound`] for no such account, or why something of it did not go.
     pub async fn remove(&self, id: String) -> Result<(), MobileError> {
         self.blocking(move |inner, runtime| inner.remove(&id, runtime)).await
+    }
+
+    /// Signs the account `id` out: its engine stops and its tokens go, but its entry, region and store stay. The
+    /// account then shows signed out ([`Mobile::account`] gives [`MobileError::SignedOut`]) until it signs in again
+    /// ([`Mobile::own_sign_in`] with `again`).
+    ///
+    /// # Errors
+    /// [`MobileError::NotFound`] for no such account, or why its tokens did not go.
+    pub async fn sign_out(&self, id: String) -> Result<(), MobileError> {
+        self.blocking(move |inner, runtime| inner.sign_out(&id, runtime)).await
+    }
+
+    /// Whether the own server the form names still needs its first administrator, as the desktop asks once its
+    /// address is entered: `Some(code_required)` when it does, `None` when it has one, or when the form names no
+    /// server or the server does not answer (the sign-in then says why).
+    pub async fn own_needs_admin(&self, server: OwnServerForm) -> Option<bool> {
+        let asked = self.runtime.spawn_blocking(move || own::needs_admin(&server));
+        asked.await.ok().flatten()
     }
 
     /// Signs in on an own server with a password: a new account, or `again` (the id of an account that signs in
@@ -386,6 +404,17 @@ impl Inner {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.insert(key.to_ascii_lowercase(), Arc::clone(&session));
         Ok(session)
+    }
+
+    fn sign_out(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<(), MobileError> {
+        let key = self.find(id)?.id();
+        let lock = self.start_lock(&key);
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = self.take_session(&key) {
+            runtime.block_on(session.stop());
+        }
+        let store = self.store()?;
+        Ok(runtime.block_on(forget::delete_tokens(&key, &store))?)
     }
 
     fn remove(&self, id: &str, runtime: &tokio::runtime::Handle) -> Result<(), MobileError> {

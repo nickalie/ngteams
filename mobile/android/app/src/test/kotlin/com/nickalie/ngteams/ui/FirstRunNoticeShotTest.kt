@@ -3,7 +3,6 @@ package com.nickalie.ngteams.ui
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.nickalie.ngteams.DESKTOP_THEME_KEYS
@@ -20,8 +19,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The two notices of the first run in each theme of the desktop: the line of a save that failed, and the screen after a
- * confirmation that holds only for this run. The shots show only the sheet, so that the line is easy to read.
+ * The notice of the first run in each theme of the desktop: the line of a save that failed. The shots show only the
+ * sheet, so that the line is easy to read. SignInShotTest has the notice of a confirmation that holds only for this
+ * run.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -43,19 +43,6 @@ class FirstRunNoticeShotTest(
         }
         compose.onNodeWithTag("first-run-unsaved").assertIsDisplayed()
         compose.onNodeWithTag("first-run").captureRoboImage("src/test/screenshots/first-run-unsaved_$key.png")
-    }
-
-    @Test
-    fun aConfirmationThatHoldsForThisRun() {
-        val theme = themes().first { it.key == key }
-        val status = FirstRunStatus(confirmed = true, choices = choices, held = true)
-        compose.setContent {
-            NgTeamsTheme(theme) { StartScreen(status, onChoose = {}, onConfirm = {}) }
-        }
-        compose
-            .onNodeWithText("Your settings file could not be read: your choices hold until the app closes")
-            .assertIsDisplayed()
-        compose.onNodeWithTag("start-next").captureRoboImage("src/test/screenshots/start-held_$key.png")
     }
 
     companion object {

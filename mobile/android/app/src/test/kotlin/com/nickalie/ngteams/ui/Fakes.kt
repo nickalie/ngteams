@@ -1,0 +1,105 @@
+package com.nickalie.ngteams.ui
+
+import com.nickalie.ngteams.core.ffi.AccountInfo
+import com.nickalie.ngteams.core.ffi.MobileException
+import com.nickalie.ngteams.core.ffi.NewAdminForm
+import com.nickalie.ngteams.core.ffi.OwnServerForm
+import com.nickalie.ngteams.core.ffi.OwnSignInEnd
+import com.nickalie.ngteams.ui.accounts.AccountSet
+import com.nickalie.ngteams.ui.accounts.RunEnd
+import com.nickalie.ngteams.ui.signin.SignIns
+import kotlinx.coroutines.CompletableDeferred
+
+const val SERVER = "https://chat.example.test"
+
+/** A made-up account of the own server [SERVER]. */
+fun account(
+    upn: String,
+    name: String?,
+) = AccountInfo(
+    id = "$SERVER/$upn",
+    upn = upn,
+    name = name,
+    server = SERVER,
+    signedIn = true,
+    running = false,
+)
+
+/** The own-server steps of a test: each call is recorded and answered from [ends] in order. */
+class FakeSignIns(
+    vararg ends: OwnSignInEnd,
+) : SignIns {
+    val ends = ArrayDeque(ends.toList())
+    val calls = mutableListOf<String>()
+    var needsAdmin: Boolean? = null
+
+    private fun next(call: String): OwnSignInEnd {
+        calls += call
+        return ends.removeFirstOrNull() ?: throw MobileException.Stopped()
+    }
+
+    override suspend fun needsAdmin(server: OwnServerForm): Boolean? {
+        calls += "needsAdmin ${server.address} ${server.caFile}"
+        return needsAdmin
+    }
+
+    override suspend fun signIn(
+        again: String?,
+        server: OwnServerForm,
+        user: String,
+        password: String,
+    ) = next("signIn $again ${server.address} ${server.caFile} $user $password")
+
+    override suspend fun createAdmin(
+        server: OwnServerForm,
+        admin: NewAdminForm,
+    ) = next("createAdmin ${server.address} ${admin.code} ${admin.user} ${admin.displayName} ${admin.password}")
+
+    override suspend fun changePassword(
+        again: String?,
+        server: OwnServerForm,
+        user: String,
+        current: String,
+        new: String,
+    ) = next("changePassword $again ${server.address} $user $current $new")
+}
+
+/** The account set of a test: [accounts] in order; each run ends when the test ends it. */
+class FakeAccountSet(
+    vararg accounts: AccountInfo,
+) : AccountSet {
+    val accounts = accounts.toMutableList()
+    val calls = mutableListOf<String>()
+    private val runs = mutableMapOf<String, CompletableDeferred<RunEnd>>()
+    var refuse = false
+
+    /** Ends the run of [id] with [end]. */
+    fun end(
+        id: String,
+        end: RunEnd,
+    ) {
+        runs[id]?.complete(end)
+    }
+
+    override suspend fun accounts(): List<AccountInfo> = accounts.toList()
+
+    override suspend fun run(id: String): RunEnd {
+        calls += "run $id"
+        val end = CompletableDeferred<RunEnd>()
+        runs[id] = end
+        return end.await()
+    }
+
+    override suspend fun signOut(id: String) {
+        calls += "signOut $id"
+        if (refuse) throw MobileException.Failed("secrets")
+        end(id, RunEnd.Stopped)
+    }
+
+    override suspend fun remove(id: String) {
+        calls += "remove $id"
+        if (refuse) throw MobileException.Failed("files")
+        accounts.removeAll { it.id == id }
+        end(id, RunEnd.Stopped)
+    }
+}

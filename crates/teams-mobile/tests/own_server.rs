@@ -381,3 +381,61 @@ fn an_account_whose_tokens_cannot_be_opened_or_stored_is_signed_out() -> TestRes
     assert!(matches!(ended, OwnSignInEnd::Failed { .. }), "{ended:?}");
     Ok(())
 }
+
+#[test]
+fn a_signed_out_account_stays_signed_out_until_it_signs_in_again() -> TestResult {
+    let server = OwnServer::start()?;
+    server.add_admin()?;
+    server.add_user(ONE, "One Example")?;
+    let dir = tempfile::tempdir()?;
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+    let one = sign_in(&mobile, &server, ONE)?;
+    let session = block_on(mobile.account(one.id.clone()))?;
+
+    block_on(mobile.sign_out(one.id.clone()))?;
+    pull_until_stopped(&session)?;
+    let held = block_on(mobile.accounts())?;
+    assert_eq!(held.len(), 1);
+    assert!(held[0].signed_in && !held[0].running, "{held:?}");
+    assert_eq!(
+        block_on(mobile.account(one.id.clone())).err(),
+        Some(MobileError::SignedOut)
+    );
+    // a second sign-out finds no tokens to delete, and that is no error
+    block_on(mobile.sign_out(one.id.clone()))?;
+
+    let again = block_on(mobile.own_sign_in(Some(one.id.clone()), form(&server), ONE.to_owned(), PASSWORD.to_owned()))?;
+    assert_eq!(signed(again)?.id, one.id);
+    let session = block_on(mobile.account(one.id.clone()))?;
+    pull_until(&session, |change| {
+        *change
+            == Change::Connection {
+                state: ConnectionState::Connected,
+            }
+    })?;
+    assert_eq!(
+        block_on(mobile.sign_out("nobody@example.test".to_owned())).err(),
+        Some(MobileError::NotFound)
+    );
+    Ok(())
+}
+
+#[test]
+fn the_address_of_a_new_server_tells_that_it_needs_its_first_administrator() -> TestResult {
+    let server = OwnServer::start()?;
+    let dir = tempfile::tempdir()?;
+    let mobile = Mobile::open(&config(&dir, xor_platform()))?;
+
+    assert_eq!(block_on(mobile.own_needs_admin(form(&server))), Some(true));
+    server.add_admin()?;
+    assert_eq!(block_on(mobile.own_needs_admin(form(&server))), None);
+    let not_a_server = OwnServerForm {
+        address: "http://chat.example.test".to_owned(),
+        ca_file: String::new(),
+    };
+    assert_eq!(block_on(mobile.own_needs_admin(not_a_server)), None);
+    let gone = form(&server);
+    drop(server);
+    assert_eq!(block_on(mobile.own_needs_admin(gone)), None);
+    Ok(())
+}

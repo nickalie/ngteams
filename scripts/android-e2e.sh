@@ -67,7 +67,9 @@ APP_APK="$APKS/github/qa/app-github-qa.apk"
 TEST_APK="$APKS/androidTest/github/qa/app-github-qa-androidTest.apk"
 APP_ID=com.nickalie.ngteams.qa
 RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
-CLASSES=(FirstRunE2eTest RelaunchE2eTest HarnessReachE2eTest)
+# The order matters: each class goes on from the app data that the class before it left.
+CLASSES=(FirstRunE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest FirstAdminE2eTest NewPasswordE2eTest
+  SignOutE2eTest HarnessReachE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
 
@@ -272,6 +274,8 @@ OWN_ORIGIN="$(ready own_origin)"
 MOCK_ORIGIN="$(ready mock_origin)"
 TROUTER_ORIGIN="$(ready trouter_origin)"
 CA_PEM="$(base64 -w0 "$(ready ca_file)")"
+NEW_ORIGIN="$(ready new_origin)"
+NEW_CA_PEM="$(base64 -w0 "$(ready new_ca_file)")"
 
 boot_start=$SECONDS
 deadline=$((SECONDS + 420))
@@ -289,7 +293,7 @@ done
 device shell svc power stayon true
 device shell wm dismiss-keyguard || true
 
-for origin in "$OWN_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN"; do
+for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN"; do
   port="${origin##*:}"
   device reverse "tcp:$port" "tcp:$port" >/dev/null
 done
@@ -303,6 +307,9 @@ for class in "${CLASSES[@]}"; do
   run timeout 300 "$ADB" -s "$SERIAL" shell am instrument -w -r \
     -e class "com.nickalie.ngteams.e2e.$class" \
     -e ownOrigin "$OWN_ORIGIN" -e mockOrigin "$MOCK_ORIGIN" -e caPem "$CA_PEM" \
+    -e newOrigin "$NEW_ORIGIN" -e newCaPem "$NEW_CA_PEM" -e setupCode "$(ready setup_code)" \
+    -e user "$(ready user)" -e peer "$(ready peer)" -e changeUser "$(ready change_user)" \
+    -e passwordBase64 "$(ready password | tr -d "\n" | base64 -w0)" \
     "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
   # am instrument exits 0 also when a test fails: its output says how the run ended
   if grep -q "^INSTRUMENTATION_CODE: -1" "$OUT/$class.txt" && grep -q "^OK (" "$OUT/$class.txt" &&

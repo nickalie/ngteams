@@ -49,6 +49,8 @@ kotlin {
 }
 
 dependencies {
+    // the Java side of the TLS verifier of the Rust library (JNI_OnLoad gives it the context of the app)
+    implementation(libs.rustls.platform.verifier)
     // the public types of the generated bindings are JNA's (Pointer, Structure)
     api(libs.jna) {
         artifact {

@@ -1,0 +1,117 @@
+package com.nickalie.ngteams.e2e
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.Intents.intending
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.platform.app.InstrumentationRegistry
+import com.nickalie.ngteams.core.ffi.Config
+import com.nickalie.ngteams.core.ffi.Mobile
+import com.nickalie.ngteams.core.ffi.Platform
+import com.nickalie.ngteams.core.ffi.PlatformException
+import java.io.File
+
+/**
+ * The synthetic services of scripts/android-e2e.sh, from its instrumentation arguments: the own server with its users,
+ * the second own server with no administrator yet, and the PEM files of their certificate authorities (base64).
+ */
+object Harness {
+    private val arguments get() = InstrumentationRegistry.getArguments()
+
+    private fun argument(name: String): String =
+        checkNotNull(arguments.getString(name)) { "no instrumentation argument $name (run scripts/android-e2e.sh)" }
+
+    val ownOrigin get() = argument("ownOrigin")
+    val caPem get() = argument("caPem")
+    val newOrigin get() = argument("newOrigin")
+    val newCaPem get() = argument("newCaPem")
+    val setupCode get() = argument("setupCode")
+    val user get() = argument("user")
+    val peer get() = argument("peer")
+    val changeUser get() = argument("changeUser")
+    val password get() = String(Base64.decode(argument("passwordBase64"), Base64.DEFAULT))
+}
+
+/** The facade of the app process: the activity started it, so this gives the same one. */
+fun facade(): Mobile {
+    val files = InstrumentationRegistry.getInstrumentation().targetContext.filesDir
+    return Mobile.start(Config(files.absolutePath, File(files, "logs").absolutePath, Unused))
+}
+
+/** The facade ignores the config of a later start, and with it this platform. */
+private object Unused : Platform {
+    override fun seal(plain: ByteArray): ByteArray = throw PlatformException.Key("unused")
+
+    override fun open(sealed: ByteArray): ByteArray = throw PlatformException.Key("unused")
+}
+
+/**
+ * Picks the certificate authority [pemBase64] in the CA field, as the file [name]: the file picker of the system is
+ * answered with a file in the cache of the app.
+ */
+fun ComposeTestRule.pickCa(
+    pemBase64: String,
+    name: String,
+) {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val file = File(context.cacheDir, name)
+    file.writeBytes(Base64.decode(pemBase64, Base64.DEFAULT))
+    Intents.init()
+    try {
+        val picked = Intent().setData(Uri.fromFile(file))
+        intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
+            .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, picked))
+        onNodeWithTag("sign-in-ca-choose").performScrollTo().performClick()
+        waitForText(name)
+    } finally {
+        Intents.release()
+    }
+}
+
+/** Types [text] into the field with the tag `sign-in-[field]`. */
+fun ComposeTestRule.type(
+    field: String,
+    text: String,
+) {
+    onNodeWithTag("sign-in-$field").performScrollTo().performTextReplacement(text)
+}
+
+/** Fills the sign-in form for [user] on [origin], with the certificate authority [caPem] if it is set. */
+fun ComposeTestRule.fillSignIn(
+    origin: String,
+    user: String,
+    password: String,
+    caPem: String? = Harness.caPem,
+    caName: String = "harness-ca.pem",
+) {
+    waitForTag("sign-in-server")
+    type("server", origin)
+    if (caPem != null) pickCa(caPem, caName)
+    type("user", user)
+    type("password", password)
+}
+
+/** Clicks the button that sends the form. */
+fun ComposeTestRule.send() {
+    onNodeWithTag("sign-in-send").performScrollTo().performClick()
+}
+
+/** Signs [user] in on the own server of the harness, and waits for the accounts with [name] shown. */
+fun ComposeTestRule.signIn(
+    user: String,
+    name: String,
+) {
+    fillSignIn(Harness.ownOrigin, user, Harness.password)
+    send()
+    waitForTag("accounts")
+    waitForText(name)
+}

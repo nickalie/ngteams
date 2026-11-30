@@ -197,6 +197,8 @@ tasks.withType<Test>().configureEach {
     val dir = hostLibDir.get()
     inputs.file("$dir/libteams_mobile.so").withPropertyName("hostLib").withPathSensitivity(PathSensitivity.NONE)
     systemProperty("jna.library.path", dir)
+    // NgTeamsApplication loads the library with System.loadLibrary, as on the device
+    systemProperty("java.library.path", dir)
 }
 
 roborazzi {
@@ -231,6 +233,8 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
 
     androidTestImplementation(libs.androidx.test.runner)
+    // the e2e tests answer the file picker of the system with the certificate authority of the harness
+    androidTestImplementation(libs.androidx.test.espresso.intents)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

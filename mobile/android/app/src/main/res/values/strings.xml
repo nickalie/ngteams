@@ -10,10 +10,59 @@
   <string name="first_run_calls">Calls: when someone calls you, the call is told it rings here, as any Teams app does. Answering, declining, calling and joining go out only when you click; your microphone opens only then, and your camera only when you turn it on.</string>
   <string name="first_run_confirm">Confirm</string>
   <string name="first_run_unsaved">Your choices were not saved. Try again.</string>
-  <!-- After "Confirm": the sign-in of an account comes in a later part of the Android app -->
-  <string name="start_saved">Your choices are saved</string>
+  <!-- After "Confirm", when the settings file could not be read -->
   <string name="start_held">Your settings file could not be read: your choices hold until the app closes</string>
-  <string name="start_sign_in_later">Sign-in to an account comes in a later version of this app.</string>
+  <!-- The own-server sign-in of the desktop (crates/teams-ui/src/account_prompt.rs, crates/teams-app/src/admin.rs) -->
+  <string name="sign_in_title">Sign in to Teams</string>
+  <string name="sign_in_asks">Enter your server\'s address and your account on it.</string>
+  <string name="sign_in_asks_again">Enter your password to sign in again.</string>
+  <string name="sign_in_asks_first">Enter your password to sign in.</string>
+  <string name="sign_in_working">Signing in…</string>
+  <string name="sign_in_send">Sign in</string>
+  <string name="sign_in_cancel">Cancel</string>
+  <string name="sign_in_back">Back</string>
+  <string name="sign_in_server">Server address</string>
+  <string name="sign_in_server_placeholder" translatable="false">https://chat.example.com</string>
+  <string name="sign_in_user">User name</string>
+  <string name="sign_in_password">Password</string>
+  <string name="sign_in_show_password">Show password</string>
+  <string name="sign_in_ca_file">Certificate authority file (optional)</string>
+  <string name="sign_in_ca_none">No file chosen</string>
+  <string name="sign_in_ca_choose">Choose file</string>
+  <string name="sign_in_ca_clear">Remove file</string>
+  <string name="sign_in_ca_unread">That file can\'t be opened.</string>
+  <string name="sign_in_ca_too_large">That file is too large for a certificate authority file.</string>
+  <string name="setup_title">Create the administrator account</string>
+  <string name="setup_asks">This server has no administrator yet. Create the administrator account to finish setting it up.</string>
+  <string name="setup_working">Creating the account…</string>
+  <string name="setup_send">Create account</string>
+  <string name="setup_code">Setup code</string>
+  <string name="setup_code_placeholder" translatable="false">XXXXX-XXXXX-XXXXX-XXXXX-XXXXX</string>
+  <string name="setup_display_name">Display name</string>
+  <string name="new_password_title">Choose a new password</string>
+  <string name="new_password_asks">Your administrator asks you to choose a new password before you sign in.</string>
+  <string name="new_password_working">Changing your password…</string>
+  <string name="new_password_send">Change password and sign in</string>
+  <string name="confirm_password">Confirm password</string>
+  <string name="sign_in_server_line">Server: %1$s</string>
+  <string name="sign_in_user_line">User name: %1$s</string>
+  <string name="not_a_server">Enter your server\'s address, like https://chat.example.com</string>
+  <string name="not_a_user">Enter your user name on the server, like name@example.com</string>
+  <string name="no_password">Enter your password</string>
+  <string name="no_setup_code">Enter the setup code the server printed when it started.</string>
+  <string name="no_display_name">Enter the name others see.</string>
+  <string name="short_password">Use a password of at least 8 characters.</string>
+  <string name="passwords_differ">The passwords don\'t match.</string>
+  <string name="same_password">Choose a password that isn\'t the current one.</string>
+  <string name="sign_in_stopped">The sign-in did not go through. Try again.</string>
+  <!-- The account rail and the account menu of the desktop (crates/teams-ui/src/shell.rs, shell/account_menu.rs) -->
+  <string name="rail_add_account">Add an account</string>
+  <string name="account_menu_sign_out">Sign out</string>
+  <string name="account_menu_remove">Sign out and remove</string>
+  <string name="account_signed_out">Signed out: sign in again to use this account</string>
+  <string name="account_sign_in_again">Sign in</string>
+  <string name="account_failed">This account did not start: %1$s</string>
+  <string name="account_not_done">That did not go through. Try again.</string>
   <!-- The self-update of the github build -->
   <string name="update_available_title">Update available</string>
   <string name="update_available">ngteams %1$s is available. Do you want to install it now?</string>

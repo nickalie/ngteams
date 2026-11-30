@@ -27,7 +27,45 @@ spotless {
     }
 }
 
+// The version of the Kotlin part of rustls-platform-verifier must be the version of its crate
+// rustls-platform-verifier-android in Cargo.lock (the crate's README, "Gradle Setup"). The catalog names it without a
+// version, and each module resolves it to this one.
+abstract class RustlsVerifierVersion : ValueSource<String, RustlsVerifierVersion.Params> {
+    interface Params : ValueSourceParameters {
+        val lockFile: RegularFileProperty
+    }
+
+    override fun obtain(): String {
+        val lines =
+            parameters.lockFile
+                .get()
+                .asFile
+                .readLines()
+        val at = lines.indexOfFirst { it.trim() == "name = \"rustls-platform-verifier-android\"" }
+        check(at >= 0) { "rustls-platform-verifier-android is not in Cargo.lock" }
+        return lines
+            .drop(at + 1)
+            .first { it.trimStart().startsWith("version = ") }
+            .substringAfter('"')
+            .substringBefore('"')
+    }
+}
+
+val rustlsVerifierVersion =
+    providers.of(RustlsVerifierVersion::class.java) {
+        parameters.lockFile.set(layout.projectDirectory.file("../../Cargo.lock"))
+    }
+
 subprojects {
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.rustls" && requested.name == "rustls-platform-verifier") {
+                useVersion(rustlsVerifierVersion.get())
+                because("the Kotlin part must be the version of the crate in Cargo.lock")
+            }
+        }
+    }
+
     apply(plugin = "com.diffplug.spotless")
     apply(plugin = "io.gitlab.arturbosch.detekt")
 

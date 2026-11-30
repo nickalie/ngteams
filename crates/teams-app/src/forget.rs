@@ -95,9 +95,7 @@ pub async fn forget_with<S: SecretStore>(
         None => None,
     };
     let id = account.id();
-    for key in [refresh_token_key(&id), skypetoken_key(&id), skypetoken_expiry_key(&id)] {
-        secrets.delete(&key).await?;
-    }
+    delete_tokens(&id, secrets).await?;
     if let Some(path) = files.paths.region_file(&account) {
         remove_if_there(path)?;
     }
@@ -113,6 +111,18 @@ pub async fn forget_with<S: SecretStore>(
         upn: account.upn,
         store,
     })
+}
+
+/// Deletes the items of the account `id` ([`PersonalAccount::id`]): its refresh token, its skypetoken and the
+/// skypetoken's expiry. Its entry, region and store stay, so the account shows signed out until it signs in again.
+///
+/// # Errors
+/// An item can't be deleted.
+pub async fn delete_tokens<S: SecretStore>(id: &str, secrets: &S) -> Result<(), SecretError> {
+    for key in [refresh_token_key(id), skypetoken_key(id), skypetoken_expiry_key(id)] {
+        secrets.delete(&key).await?;
+    }
+    Ok(())
 }
 
 fn remove_if_there(path: PathBuf) -> Result<(), ForgetError> {
