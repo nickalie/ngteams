@@ -331,7 +331,8 @@ CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 nice scripts/build-android.sh --no-daemon
 
 `scripts/android-e2e.sh` runs the instrumented tests of `app/src/androidTest` on an emulator of the host. They run on
 the `qa` build type: a debuggable build with the application id `com.nickalie.ngteams.qa`, so it never replaces
-another build of the app. Only the `github` flavor has it, and no release builds it.
+another build of the app. Only the `github` flavor has it, and no release builds it. Its self-update is off,
+because its version name (`-qa`) is not a release version.
 
 ```sh
 scripts/android-e2e.sh                 # build the qa APKs and the harness, then boot, install and test
