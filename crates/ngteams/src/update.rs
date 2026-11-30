@@ -6,7 +6,11 @@
 //!   run as the user's own app. `main` asks only in that mode, never `--lab` or `--read-only`. A source build
 //!   (`scripts/install.sh`) never checks: it updates as it was installed, `git pull && scripts/install.sh`.
 //! - **When** ([`FIRST_CHECK`], then every [`EVERY`]): offline or rate-limited, nothing is shown and the next check
-//!   tries again. One anonymous request an hour is far under GitHub's limit of 60 per address. GitHub is no Teams
+//!   tries again. One anonymous request an hour is far under GitHub's limit of 60 per address.
+//! - **A rate limit** (of the check or of a download), as ngterm's: no request goes to GitHub before the wait that
+//!   GitHub asks for ([`teams_update::limit`]), plus [`RETRY_MARGIN`]. The next check then runs after that time
+//!   ([`NO_WAIT_GIVEN`] when GitHub gave none). A limit that continues doubles the delay, up to [`EVERY`] but never
+//!   under GitHub's wait. Any other result ends the doubling. GitHub is no Teams
 //!   service: it gets no token and no account data, only the app's name and version as its `User-Agent`.
 //! - **The download**, as ngterm's: a check that finds a newer release downloads and verifies the release's asset for
 //!   this installation at once, in the background, the button showing how far. Offline or rate-limited, nothing is
@@ -29,7 +33,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, Global, SharedString, Task};
 use teams_ui::update::{self as button, Holds, UpdateStatus};
@@ -41,6 +45,10 @@ use crate::accounts_file::PersonalPaths;
 pub const FIRST_CHECK: Duration = Duration::from_secs(30);
 /// The checks after it.
 pub const EVERY: Duration = Duration::from_hours(1);
+/// How long after GitHub's rate-limit wait the next check runs.
+pub const RETRY_MARGIN: Duration = Duration::from_secs(30);
+/// The wait after a rate limit for which GitHub gave no time.
+pub const NO_WAIT_GIVEN: Duration = Duration::from_secs(60);
 
 /// What checks for and installs this installation's updates.
 #[derive(Clone, Debug)]
@@ -103,7 +111,12 @@ struct Flow {
     restart: Rc<Cell<Option<Restart>>>,
     /// The app's quit.
     quit: Rc<dyn Fn(&mut App)>,
-    _checks: Option<Task<()>>,
+    /// No request goes to GitHub before this time, after a rate limit.
+    not_before: Option<Instant>,
+    /// The rate limits in a row, which double the delay.
+    deferrals: u32,
+    /// The checks that run by themselves; `None` in tests that check with [`check`].
+    checks: Option<Task<()>>,
 }
 
 impl Global for Flow {}
@@ -139,17 +152,7 @@ pub fn start(started: Started, cx: &mut App) {
     .detach();
     button::on_press(Rc::new(press), cx);
     button::holds_with(holds, cx);
-    let checks = first_check.map(|first| {
-        cx.spawn(async move |cx: &mut AsyncApp| {
-            cx.background_executor().timer(first).await;
-            loop {
-                if let Some(checking) = cx.update(check) {
-                    checking.await;
-                }
-                cx.background_executor().timer(EVERY).await;
-            }
-        })
-    });
+    let checks = first_check.map(|first| checks_after(first, cx));
     cx.set_global(Flow {
         updater,
         release: None,
@@ -158,16 +161,73 @@ pub fn start(started: Started, cx: &mut App) {
         busy: false,
         restart,
         quit,
-        _checks: checks,
+        not_before: None,
+        deferrals: 0,
+        checks,
     });
+}
+
+/// The checks that run by themselves: the first after `first`, then one each [`EVERY`].
+fn checks_after(first: Duration, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(first).await;
+        loop {
+            // detached: a rate limit that the check meets replaces this task
+            if let Some(checking) = cx.update(check) {
+                checking.detach();
+            }
+            cx.background_executor().timer(EVERY).await;
+        }
+    })
+}
+
+/// Whether a rate limit still holds requests to GitHub back.
+fn limited(cx: &App) -> bool {
+    let now = cx.background_executor().now();
+    cx.try_global::<Flow>()
+        .and_then(|flow| flow.not_before)
+        .is_some_and(|not_before| now < not_before)
+}
+
+/// Records how a request to GitHub ended: a rate limit holds the next ones back and moves the next check after its
+/// wait; anything else ends the limits in a row.
+fn answered<T>(result: &Result<T, Error>, cx: &mut App) {
+    let now = cx.background_executor().now();
+    let flow = cx.global_mut::<Flow>();
+    let Err(limit @ Error::RateLimited { .. }) = result else {
+        flow.deferrals = 0;
+        return;
+    };
+    let delay = deferral(limit.retry_after(), flow.deferrals);
+    flow.deferrals = flow.deferrals.saturating_add(1);
+    flow.not_before = Some(now + delay);
+    log::info!("updates: GitHub's rate limit: the next check in {} s", delay.as_secs());
+    if flow.checks.is_some() {
+        let checks = checks_after(delay, cx);
+        cx.global_mut::<Flow>().checks = Some(checks);
+    }
+}
+
+/// The delay of the next check after the `deferrals + 1`-th rate limit in a row, for which GitHub asked `retry_after`.
+fn deferral(retry_after: Option<Duration>, deferrals: u32) -> Duration {
+    let least = retry_after.unwrap_or(NO_WAIT_GIVEN).saturating_add(RETRY_MARGIN);
+    least
+        .saturating_mul(2_u32.saturating_pow(deferrals))
+        .min(EVERY)
+        .max(least)
 }
 
 fn version(version: Version) -> SharedString {
     version.to_string().into()
 }
 
-/// Asks GitHub for a newer release, unless a download or install is under way or waits; one found is downloaded.
+/// Asks GitHub for a newer release, unless a download or install is under way or waits, or a rate limit holds it
+/// back; one found is downloaded.
 pub fn check(cx: &mut App) -> Option<Task<()>> {
+    if limited(cx) {
+        log::info!("updates: no check now: GitHub's rate limit holds it back");
+        return None;
+    }
     let flow = cx.try_global::<Flow>()?;
     if flow.busy || flow.prepared.is_some() || flow.installed.is_some() {
         return None;
@@ -185,10 +245,11 @@ pub fn check(cx: &mut App) -> Option<Task<()>> {
 }
 
 fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
+    answered(&found, cx);
     let release = match found {
         Ok(Some(release)) => release,
         Ok(None) => return,
-        Err(error @ (Error::Offline | Error::RateLimited)) => {
+        Err(error @ (Error::Offline | Error::RateLimited { .. })) => {
             log::info!("updates: no check now: {error}");
             return;
         }
@@ -233,7 +294,9 @@ fn press(cx: &mut App) {
         restart_when_ready(cx);
     } else if flow.prepared.is_some() {
         install(cx);
-    } else if let Some(release) = flow.release.clone() {
+    } else if let Some(release) = flow.release.clone()
+        && !limited(cx)
+    {
         download(release, cx);
     }
 }
@@ -277,13 +340,14 @@ fn download(release: Release, cx: &mut App) {
         let prepared = preparing.await;
         cx.update(|cx| {
             cx.global_mut::<Flow>().busy = false;
+            answered(&prepared, cx);
             match prepared {
                 Ok(prepared) => {
                     log::info!("updates: {shown} is downloaded and verified");
                     cx.global_mut::<Flow>().prepared = Some(prepared);
                     button::set_status(UpdateStatus::Ready(shown), cx);
                 }
-                Err(error @ (Error::Offline | Error::RateLimited)) => {
+                Err(error @ (Error::Offline | Error::RateLimited { .. })) => {
                     log::info!("updates: the download of {shown} stopped, the next check tries again: {error}");
                     button::set_status(UpdateStatus::None, cx);
                 }

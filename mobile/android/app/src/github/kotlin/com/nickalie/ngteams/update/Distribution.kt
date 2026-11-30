@@ -40,6 +40,7 @@ object SelfUpdates {
                 installed = version,
                 downloads = File(app.cacheDir, "update"),
                 launch = { app.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                hold = RetryHold(File(app.filesDir, "update-not-before"), System::currentTimeMillis),
             )
         return SelfUpdate(MainScope(), Dispatchers.IO, parts).also { instance = it }
     }

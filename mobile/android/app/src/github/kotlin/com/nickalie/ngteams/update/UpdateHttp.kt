@@ -7,7 +7,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** The network reads of the update. Call them off the main thread. */
+/** The network reads of the update. Call them off the main thread. A rate limit of GitHub throws [RateLimited]. */
 interface UpdateHttp {
     /** The body of [url], at most [limit] bytes. */
     fun fetch(
@@ -80,13 +80,28 @@ class UrlConnectionHttp(
         }
         val status = connection.responseCode
         if (status != HttpURLConnection.HTTP_OK) {
+            val limited =
+                rateLimit(status, connection::getHeaderField, { reason(connection) }, System.currentTimeMillis())
             connection.disconnect()
-            throw IOException("GitHub answered $status")
+            throw limited ?: IOException("GitHub answered $status")
         }
         return connection.inputStream
     }
 
+    /** The start of the body of a refusal, which can name the secondary rate limit. */
+    private fun reason(connection: HttpURLConnection): String =
+        runCatching {
+            connection.errorStream?.use { body ->
+                val bytes = ByteArrayOutputStream()
+                val buffer = ByteArray(REASON_LIMIT)
+                val read = body.read(buffer)
+                if (read > 0) bytes.write(buffer, 0, read)
+                bytes.toString(Charsets.UTF_8.name())
+            }
+        }.getOrNull().orEmpty()
+
     private companion object {
+        const val REASON_LIMIT = 4 * 1024
         const val CHUNK = 64 * 1024
         const val TIMEOUT_MS = 30_000
     }

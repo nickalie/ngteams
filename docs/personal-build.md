@@ -182,7 +182,11 @@ still does not sign in or drive that personal account in sending mode. Follow [t
 
 A copy installed from a release package updates itself from GitHub's releases (`crates/teams-update`,
 `crates/ngteams/src/update.rs`), as ngterm does: an anonymous check of the latest release an hour, no token or account
-data sent. A newer release's matching asset is downloaded and verified against `SHA256SUMS` in the background at once;
+data sent. The check and the download use no GitHub token and no `gh` CLI. If GitHub limits requests (a 429, or a 403
+with `X-RateLimit-Remaining: 0`), the app shows nothing and sends no request before the wait that GitHub asks for
+(`Retry-After`, else `X-RateLimit-Reset`, at most one hour) and 30 seconds more. With no wait from GitHub, it waits
+one minute. A limit that continues doubles the delay, up to one hour. The Android `github` build does the same, also
+after a restart of the app. A newer release's matching asset is downloaded and verified against `SHA256SUMS` in the background at once;
 the title bar's Restart to update then installs it and restarts. The restart waits while a call is up, a message is
 unsent or a channel file is still uploading or being removed. A per-user copy (the `.tar.gz` installed by its `install.sh` into `~/.local/opt/ngteams`, an AppImage, the
 Windows installer's copy) replaces its own files with no password; a system package (`.deb`, `.rpm`, Arch) goes

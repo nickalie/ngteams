@@ -115,7 +115,7 @@ impl Source {
     /// updates it; `None` when there is none.
     ///
     /// # Errors
-    /// [`Error::Offline`] and [`Error::RateLimited`] for a later try; a release without its asset or checksums, or an
+    /// [`Error::Offline`] and [`Error::RateLimited`] (with GitHub's wait) for a later try; a release without its asset or checksums, or an
     /// answer that can't be read, says so.
     pub fn check(&self, installation: &Installation, current: Version) -> Result<Option<Release>, Error> {
         let mut response = self
@@ -125,11 +125,13 @@ impl Source {
             .header("Accept", "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28")
             .call()?;
+        if let Some(limited) = crate::limit::rate_limit(&mut response) {
+            return Err(limited);
+        }
         match response.status().as_u16() {
             200 => {}
             // no release published yet
             404 => return Ok(None),
-            403 | 429 => return Err(Error::RateLimited),
             status => return Err(error(format!("GitHub answered {status}. Try again later."))),
         }
         let bytes = bounded(

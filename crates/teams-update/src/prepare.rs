@@ -69,7 +69,7 @@ impl Source {
     /// A small file of the release (its checksums).
     fn fetch(&self, url: &str) -> Result<Vec<u8>, Error> {
         let mut response = self.agent.get(url).call()?;
-        expect_ok(response.status().as_u16())?;
+        expect_ok(&mut response)?;
         bounded(
             response.body_mut().as_reader(),
             CHECKSUMS_LIMIT,
@@ -86,7 +86,7 @@ impl Source {
         progress: &mut impl FnMut(u64, u64),
     ) -> Result<(), Error> {
         let mut response = self.agent.get(&release.url).call()?;
-        expect_ok(response.status().as_u16())?;
+        expect_ok(&mut response)?;
         let mut reader = response.body_mut().as_reader();
         let mut file = File::create(target)?;
         let mut hash = Sha256::new();
@@ -117,10 +117,12 @@ impl Source {
     }
 }
 
-fn expect_ok(status: u16) -> Result<(), Error> {
-    match status {
+fn expect_ok(response: &mut ureq::http::Response<ureq::Body>) -> Result<(), Error> {
+    if let Some(limited) = crate::limit::rate_limit(response) {
+        return Err(limited);
+    }
+    match response.status().as_u16() {
         200 => Ok(()),
-        403 | 429 => Err(Error::RateLimited),
         status => Err(error(format!(
             "GitHub answered {status} for the release's files. Try again later."
         ))),

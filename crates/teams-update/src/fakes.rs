@@ -52,6 +52,20 @@ impl Reply {
             cut: false,
         }
     }
+
+    /// The same reply with `headers` (`Name: value` lines, each ended by CRLF) added.
+    #[must_use]
+    pub fn with_headers(mut self, headers: &str) -> Self {
+        self.headers.push_str(headers);
+        self
+    }
+
+    /// The same reply with `body`.
+    #[must_use]
+    pub fn with_body(mut self, body: impl Into<Vec<u8>>) -> Self {
+        self.body = body.into();
+        self
+    }
 }
 
 /// The feed, serving `routes` by path until dropped; what it was asked is kept.

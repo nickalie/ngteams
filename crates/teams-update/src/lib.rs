@@ -10,7 +10,8 @@
 //!   goes to GitHub, and the request carries only a `User-Agent` naming the app and its version. A draft, a prerelease
 //!   (the `web-engine-<key>` runtimes'), the running version and anything older are never offered. Offline and
 //!   GitHub's rate limit come back as [`Error::Offline`] and [`Error::RateLimited`], for the caller to try again later
-//!   without bothering the user.
+//!   without bothering the user. A rate limit carries the wait that GitHub asks for ([`limit`]), and the caller sends
+//!   no request before it.
 //! - **The download** ([`Source::prepare`]) takes exactly the asset matching how this copy was installed
 //!   ([`Format::asset`]) and the release's `SHA256SUMS`, both at the URLs GitHub's release download serves them from,
 //!   over HTTPS only, with no proxy. Redirects are followed (GitHub serves an asset from its storage host); the
@@ -49,6 +50,7 @@ mod check;
 pub mod fakes;
 mod install;
 mod installation;
+pub mod limit;
 mod prepare;
 #[cfg(unix)]
 mod privileged;
@@ -133,9 +135,10 @@ pub enum Error {
     /// GitHub couldn't be reached: the next check tries again.
     #[error("GitHub can't be reached right now. Check your connection and try again.")]
     Offline,
-    /// GitHub turned the request down for its rate limit: the next check tries again.
+    /// GitHub turned the request down for its rate limit: the next try waits at least `retry_after`, GitHub's own
+    /// wait (at most [`limit::WAIT_MAX`]); `None` when GitHub gave none.
     #[error("GitHub is limiting requests right now. Try again later.")]
-    RateLimited,
+    RateLimited { retry_after: Option<std::time::Duration> },
     /// The password prompt for the package manager was closed: nothing changed.
     #[error("The update wasn't installed: the password prompt was closed.")]
     Cancelled,
@@ -146,6 +149,17 @@ pub enum Error {
 /// Why a Nix install does not download an update.
 pub(crate) const NIX_UPDATES: &str =
     "This copy runs from the Nix store, so it cannot update itself. Update it with Nix.";
+
+impl Error {
+    /// The wait that GitHub asks for before the next request, after a rate limit.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::RateLimited { retry_after } => *retry_after,
+            _ => None,
+        }
+    }
+}
 
 pub(crate) fn error(message: impl Into<String>) -> Error {
     Error::Message(message.into())

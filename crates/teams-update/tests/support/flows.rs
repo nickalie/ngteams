@@ -104,13 +104,11 @@ fn rate_limits_offline_and_bad_answers_are_told_apart() {
     let installation = archive_installation(home.path(), "0.1.0.5");
     let feed = Feed::start().unwrap();
     let source = Source::local(&feed.base);
-    for status in ["403 Forbidden", "429 Too Many Requests"] {
-        feed.serve("/latest", Reply::status(status));
-        assert!(matches!(
-            source.check(&installation, version("0.1.0.5")),
-            Err(Error::RateLimited)
-        ));
-    }
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    assert!(matches!(
+        source.check(&installation, version("0.1.0.5")),
+        Err(Error::RateLimited { retry_after: None })
+    ));
     feed.serve("/latest", Reply::status("500 Internal Server Error"));
     let error = source.check(&installation, version("0.1.0.5")).unwrap_err();
     assert_eq!(error.to_string(), "GitHub answered 500. Try again later.");
@@ -171,7 +169,7 @@ fn a_release_missing_or_misplacing_its_files_is_refused() {
 
 /// A release whose asset `serve` gives, prepared against `installation`: the error, with the stage checked gone and
 /// the installation unchanged.
-fn refused(installation: &Installation, serve: impl FnOnce(&Feed, &str)) -> Error {
+pub(super) fn refused(installation: &Installation, serve: impl FnOnce(&Feed, &str)) -> Error {
     let feed = Feed::start().unwrap();
     let asset = installation.format().asset(version("0.1.0.6"));
     publish(&feed, "v0.1.0.6", &asset, &archive_bytes("0.1.0.6", |_| {}).unwrap());
@@ -254,7 +252,7 @@ fn a_download_that_doesnt_match_its_checksum_changes_nothing() {
     let limited = refused(&installation, |feed, _| {
         feed.serve("/download/v0.1.0.6/SHA256SUMS", Reply::status("429 Too Many Requests"));
     });
-    assert!(matches!(limited, Error::RateLimited));
+    assert!(matches!(limited, Error::RateLimited { .. }));
     let binary = refused(&installation, |feed, _| {
         feed.serve("/download/v0.1.0.6/SHA256SUMS", Reply::ok(vec![0xff, 0xfe]));
     });

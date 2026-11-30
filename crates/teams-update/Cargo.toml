@@ -15,6 +15,8 @@ test-support = []
 [dependencies]
 # the release archive (`.tar.gz`) unpacked into its stage
 flate2.workspace = true
+# the HTTP date of GitHub's `Retry-After` and `Date` (`limit`)
+httpdate.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

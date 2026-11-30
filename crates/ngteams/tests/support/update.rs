@@ -5,13 +5,14 @@ use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::TestAppContext;
 use teams_ui::update::{self as button, UpdateStatus, Waiting};
 use teams_update::fakes::{Feed, Reply, archive_bytes, program, publish, tree};
 use teams_update::{Format, IDENTITY, Installation, NixInstall, Places, Restart, Source, Version};
 
-use super::{Started, Updater, check, percent, start, updating_build};
+use super::{EVERY, NO_WAIT_GIVEN, RETRY_MARGIN, Started, Updater, check, deferral, percent, start, updating_build};
 
 fn version(text: &str) -> Version {
     Version::parse(text).unwrap()
@@ -36,6 +37,16 @@ struct App {
 }
 
 fn started(cx: &mut TestAppContext, installation: Installation, feed: &Feed) -> App {
+    started_with(cx, installation, feed, None)
+}
+
+/// [`started`], with the checks that run by themselves when `first_check` is given.
+fn started_with(
+    cx: &mut TestAppContext,
+    installation: Installation,
+    feed: &Feed,
+    first_check: Option<Duration>,
+) -> App {
     let app = App {
         restart: Rc::default(),
         quits: Rc::default(),
@@ -54,7 +65,7 @@ fn started(cx: &mut TestAppContext, installation: Installation, feed: &Feed) -> 
                 holds: Rc::new(move |_| holds.get()),
                 restart,
                 quit: Rc::new(move |_| quits.set(quits.get() + 1)),
-                first_check: None,
+                first_check,
             },
             cx,
         );
@@ -231,11 +242,11 @@ fn a_download_cut_by_the_network_or_a_rate_limit_shows_nothing_and_the_next_chec
     let asset = Format::Archive.asset(version("0.1.0.7"));
     let path = format!("/download/v0.1.0.7/{asset}");
     let app = started(cx, installation, &feed);
-    for answer in ["429 Too Many Requests", "403 Forbidden"] {
-        feed.serve(&path, Reply::status(answer));
-        checked(cx);
-        assert_eq!(status(cx), UpdateStatus::None, "{answer}");
-    }
+    feed.serve(&path, Reply::status("429 Too Many Requests"));
+    checked(cx);
+    assert_eq!(status(cx), UpdateStatus::None, "a rate limit");
+    assert!(cx.update(check).is_none(), "no request before GitHub's wait");
+    cx.executor().advance_clock(NO_WAIT_GIVEN + RETRY_MARGIN);
     // the connection lost part way through the download
     feed.serve(&path, Reply::cut(bytes.clone()));
     checked(cx);
@@ -253,11 +264,12 @@ fn offline_rate_limited_or_nothing_newer_shows_nothing(cx: &mut TestAppContext) 
     let app = started(cx, installation, &feed);
     checked(cx);
     assert_eq!(status(cx), UpdateStatus::None, "the running version");
-    for answer in ["429 Too Many Requests", "403 Forbidden", "500 Internal Server Error"] {
+    for answer in ["403 Forbidden", "500 Internal Server Error", "429 Too Many Requests"] {
         feed.serve("/latest", Reply::status(answer));
         checked(cx);
         assert_eq!(status(cx), UpdateStatus::None, "{answer}");
     }
+    cx.executor().advance_clock(NO_WAIT_GIVEN + RETRY_MARGIN);
     drop(feed);
     checked(cx);
     assert_eq!(status(cx), UpdateStatus::None);
@@ -416,4 +428,88 @@ fn path_lookup_failure_is_logged_with_the_reason() {
             .iter()
             .any(|(_, line)| line == "updates: not for this copy (synthetic current_exe failure)")
     );
+}
+
+#[gpui::test]
+fn a_plain_403_of_the_download_says_update_failed(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    let _app = started(cx, installation, &feed);
+    feed.serve(&format!("/download/v0.1.0.7/{asset}"), Reply::status("403 Forbidden"));
+    checked(cx);
+    assert!(matches!(status(cx), UpdateStatus::Failed { .. }), "{:?}", status(cx));
+}
+
+/// How many requests went to `/latest` of `feed`.
+fn checks(feed: &Feed) -> usize {
+    feed.requests()
+        .iter()
+        .filter(|request| request.starts_with("GET /latest "))
+        .count()
+}
+
+fn advance(cx: &mut TestAppContext, by: Duration) {
+    cx.executor().advance_clock(by);
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_next_check_waits_for_github_and_a_limit_that_continues_doubles_the_delay(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.5");
+    let limited = Reply::status("429 Too Many Requests").with_headers("Retry-After: 120\r\n");
+    feed.serve("/latest", limited);
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 1);
+    let mut asked = 1;
+    for delay in [150, 300, 600, 1200, 2400, 3600, 3600] {
+        advance(cx, Duration::from_secs(delay - 1));
+        assert_eq!(checks(&feed), asked, "nothing before {delay} s");
+        assert!(cx.update(check).is_none(), "a check by hand waits too");
+        advance(cx, Duration::from_secs(1));
+        asked += 1;
+        assert_eq!(checks(&feed), asked, "one check after {delay} s");
+    }
+    // a check that succeeds ends the limits in a row: the checks run each hour again
+    feed.serve("/latest", Reply::status("404 Not Found"));
+    advance(cx, EVERY);
+    assert_eq!(checks(&feed), asked + 1);
+    advance(cx, EVERY.saturating_sub(Duration::from_secs(1)));
+    assert_eq!(checks(&feed), asked + 1);
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), asked + 2);
+    assert_eq!(status(cx), UpdateStatus::None);
+}
+
+#[gpui::test]
+fn a_rate_limited_download_holds_the_next_check_back_for_its_wait(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, bytes) = archive_case(home.path(), "0.1.0.7");
+    let asset = format!("/download/v0.1.0.7/{}", Format::Archive.asset(version("0.1.0.7")));
+    feed.serve(
+        &asset,
+        Reply::status("403 Forbidden").with_headers("X-RateLimit-Remaining: 0\r\nRetry-After: 600\r\n"),
+    );
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 1);
+    assert_eq!(status(cx), UpdateStatus::None, "a rate limit shows nothing");
+    feed.serve(&asset, Reply::ok(bytes));
+    advance(cx, Duration::from_secs(629));
+    assert_eq!(checks(&feed), 1, "nothing before GitHub's wait and the margin");
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 2);
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+}
+
+#[test]
+fn the_delay_after_a_limit_is_never_under_githubs_wait() {
+    let wait = |seconds| Some(Duration::from_secs(seconds));
+    assert_eq!(deferral(None, 0), NO_WAIT_GIVEN + RETRY_MARGIN);
+    assert_eq!(deferral(wait(0), 2), RETRY_MARGIN * 4);
+    assert_eq!(deferral(wait(3600), 0), EVERY + RETRY_MARGIN);
+    assert_eq!(deferral(wait(3600), 9), EVERY + RETRY_MARGIN);
+    assert_eq!(deferral(wait(600), u32::MAX), EVERY);
 }

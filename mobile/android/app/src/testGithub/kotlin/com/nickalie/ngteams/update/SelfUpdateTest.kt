@@ -37,12 +37,16 @@ class SelfUpdateTest {
     ) : UpdateHttp {
         val asked = mutableListOf<String>()
 
+        /** The rate limit that each request to a URL here gets. */
+        val limits = mutableMapOf<String, RateLimited>()
+
         override fun fetch(
             url: String,
             limit: Long,
         ): ByteArray {
             asked += url
             if (offline) throw IOException("offline")
+            limits[url]?.let { throw it }
             return when (url) {
                 LATEST_RELEASE_API -> {
                     release().toByteArray()
@@ -64,6 +68,7 @@ class SelfUpdateTest {
             size: Long,
         ) {
             asked += url
+            limits[url]?.let { throw it }
             into.writeBytes(apkBytes)
         }
 
@@ -99,11 +104,19 @@ class SelfUpdateTest {
             override fun openSessions(): List<Int> = leftovers
         }
 
+    private val dispatcher = UnconfinedTestDispatcher()
+
+    private fun hold() = RetryHold(File(folder.root, "hold"), { dispatcher.scheduler.currentTime })
+
+    private fun advance(ms: Long) {
+        dispatcher.scheduler.advanceTimeBy(ms)
+        dispatcher.scheduler.runCurrent()
+    }
+
     private fun update(
         http: UpdateHttp,
         signers: List<ByteArray> = listOf(signer),
     ): SelfUpdate {
-        val dispatcher = UnconfinedTestDispatcher()
         val app = InstalledApp("com.nickalie.ngteams", 1)
         val check = ApkCheck({ ApkFacts("com.nickalie.ngteams", 2, signers) }, app, certificate)
         val parts =
@@ -114,6 +127,7 @@ class SelfUpdateTest {
                 installed = requireNotNull(ReleaseVersion.parse("0.1.0.1")),
                 downloads = File(folder.root, "update"),
                 launch = { launched += it },
+                hold = hold(),
             )
         return SelfUpdate(TestScope(dispatcher), dispatcher, parts)
     }
@@ -234,6 +248,68 @@ class SelfUpdateTest {
         assertEquals(InstallResult.Failed(null), installResult(status(PackageInstaller.STATUS_FAILURE)))
         assertEquals(InstallResult.Failed(null), installResult(status(PackageInstaller.STATUS_PENDING_USER_ACTION)))
         assertEquals(null, installResult(Intent("other")))
+    }
+
+    @Test
+    fun aRateLimitedCheckShowsNothingAndWaitsForGitHubThenDoublesTheDelay() {
+        val github = FakeGitHub()
+        github.limits[LATEST_RELEASE_API] = RateLimited(120_000)
+        val update = update(github)
+        update.check()
+        assertEquals(UpdateState.Idle, update.state.value)
+        var asked = 1
+        for (delay in listOf(150_000L, 300_000, 600_000, 1_200_000, 2_400_000, 3_600_000, 3_600_000)) {
+            advance(delay - 1)
+            assertEquals("nothing before $delay ms", asked, github.asked.size)
+            advance(1)
+            asked += 1
+            assertEquals("one check after $delay ms", asked, github.asked.size)
+        }
+        assertEquals(UpdateState.Idle, update.state.value)
+        github.limits.clear()
+        advance(3_600_000)
+        assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+        assertEquals(asked + 1, github.asked.size)
+        advance(10 * 3_600_000)
+        assertEquals("no check after one that succeeds", asked + 1, github.asked.size)
+    }
+
+    @Test
+    fun aHoldOfAnEarlierProcessDelaysTheFirstCheck() {
+        hold().hold(90_000)
+        val github = FakeGitHub()
+        val update = update(github)
+        update.check()
+        assertTrue(github.asked.isEmpty())
+        advance(89_999)
+        assertTrue(github.asked.isEmpty())
+        advance(1)
+        assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+    }
+
+    @Test
+    fun aRateLimitedDownloadShowsNothingAndOffersTheUpdateAgainAfterTheWait() {
+        val github = FakeGitHub()
+        val sums = "${RELEASE_DOWNLOADS}v0.1.0.2/SHA256SUMS"
+        val apk = "${RELEASE_DOWNLOADS}v0.1.0.2/$name"
+        for (limited in listOf(sums, apk)) {
+            installed.clear()
+            github.asked.clear()
+            github.limits[limited] = RateLimited(null)
+            val update = update(github)
+            update.check()
+            update.install()
+            assertEquals(limited, UpdateState.Idle, update.state.value)
+            assertFalse(File(folder.root, "update").exists())
+            update.install()
+            advance(NO_WAIT_GIVEN_MS + RETRY_MARGIN_MS - 1)
+            assertEquals(limited, listOf(LATEST_RELEASE_API), github.asked.filter { it == LATEST_RELEASE_API })
+            github.limits.clear()
+            advance(1)
+            assertEquals(limited, UpdateState.Available("0.1.0.2"), update.state.value)
+            update.install()
+            assertEquals(listOf(name), installed.map(File::getName))
+        }
     }
 
     private companion object {

@@ -13236,6 +13236,7 @@ name = "teams-update"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "httpdate",
  "libc",
  "serde",
  "serde_json",

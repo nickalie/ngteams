@@ -124,6 +124,7 @@ class UpdateRefusalTest {
                 installed = requireNotNull(ReleaseVersion.parse("0.1.0.1")),
                 downloads = downloads(),
                 launch = {},
+                hold = RetryHold(File(folder.root, "hold"), { dispatcher.scheduler.currentTime }),
             )
         return SelfUpdate(TestScope(dispatcher), dispatcher, parts)
     }

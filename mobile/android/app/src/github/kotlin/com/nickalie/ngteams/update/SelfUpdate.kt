@@ -3,6 +3,7 @@ package com.nickalie.ngteams.update
 import android.content.Intent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,11 +24,15 @@ class UpdateParts(
     val downloads: File,
     /** Shows the confirmation of the platform installer. */
     val launch: (Intent) -> Unit,
+    /** Holds requests to GitHub back after its rate limit, also across processes. */
+    val hold: RetryHold,
 )
 
 /**
  * The self-update of the `github` build from the GitHub releases. A check reads the latest release ([newerRelease]).
- * If the check cannot read it, nothing shows: the next start tries again. Install downloads `SHA256SUMS` and the
+ * If the check cannot read it, nothing shows: the next start tries again. After a rate limit of GitHub ([RateLimited])
+ * of the check or of a download, nothing shows and no request goes to GitHub before the delay ([retryDelayMs]); then
+ * the check runs again. Install downloads `SHA256SUMS` and the
  * APK, checks them ([ApkCheck]) and gives the APK to the platform installer. State changes run on [scope], the
  * network and the files on [io]. The check also abandons the install sessions that an earlier process left open, and
  * the results of each abandoned session are ignored.
@@ -40,6 +45,7 @@ class SelfUpdate(
     private val current = MutableStateFlow<UpdateState>(UpdateState.Idle)
     private var checked = false
     private var release: ReleaseApk? = null
+    private var deferrals = 0
 
     @Volatile private var session: Int? = null
     private var confirmation: Intent? = null
@@ -51,23 +57,45 @@ class SelfUpdate(
         if (checked) return
         checked = true
         scope.launch {
-            val found =
-                try {
-                    withContext(io) {
-                        parts.installer.openSessions().forEach(::abandon)
-                        val json = parts.http.fetch(LATEST_RELEASE_API, METADATA_LIMIT).decodeToString()
-                        newerRelease(json, parts.installed)
-                    }
-                } catch (_: IOException) {
-                    null
-                } catch (_: JSONException) {
-                    null
-                }
-            release = found
-            if (found != null && current.value == UpdateState.Idle) {
-                current.value = UpdateState.Available(found.version.toString())
+            try {
+                withContext(io) { parts.installer.openSessions().forEach(::abandon) }
+            } catch (_: IOException) {
+                return@launch
             }
+            checkWhenFree()
         }
+    }
+
+    private suspend fun checkWhenFree() {
+        val remaining = withContext(io) { parts.hold.remainingMs() }
+        if (remaining > 0) delay(remaining)
+        val found =
+            try {
+                withContext(io) {
+                    val json = parts.http.fetch(LATEST_RELEASE_API, METADATA_LIMIT).decodeToString()
+                    newerRelease(json, parts.installed)
+                }
+            } catch (limited: RateLimited) {
+                defer(limited)
+                return
+            } catch (_: IOException) {
+                null
+            } catch (_: JSONException) {
+                null
+            }
+        deferrals = 0
+        release = found
+        if (found != null && current.value == UpdateState.Idle) {
+            current.value = UpdateState.Available(found.version.toString())
+        }
+    }
+
+    /** Holds requests back for the delay of [limited], then checks again. */
+    private suspend fun defer(limited: RateLimited) {
+        val delay = retryDelayMs(limited.waitMs, deferrals)
+        deferrals += 1
+        withContext(io) { parts.hold.hold(delay) }
+        scope.launch { checkWhenFree() }
     }
 
     override fun install() {
@@ -79,6 +107,13 @@ class SelfUpdate(
             val reason =
                 try {
                     withContext(io) { fetchCheckInstall(target) }
+                    deferrals = 0
+                    return@launch
+                } catch (limited: RateLimited) {
+                    withContext(io) { parts.downloads.deleteRecursively() }
+                    release = null
+                    current.value = UpdateState.Idle
+                    defer(limited)
                     return@launch
                 } catch (error: ApkRefused) {
                     error.message

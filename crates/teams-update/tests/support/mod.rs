@@ -3,6 +3,8 @@
 
 #[cfg(unix)]
 mod flows;
+#[cfg(unix)]
+mod limits;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -139,6 +141,10 @@ fn network_failures_read_as_offline_and_the_rest_says_what_happened() {
         "{other}"
     );
     assert!(Error::Offline.to_string().contains("can't be reached"));
-    assert!(Error::RateLimited.to_string().contains("limiting"));
+    assert!(
+        Error::RateLimited { retry_after: None }
+            .to_string()
+            .contains("limiting")
+    );
     assert!(Error::Cancelled.to_string().contains("password prompt was closed"));
 }
