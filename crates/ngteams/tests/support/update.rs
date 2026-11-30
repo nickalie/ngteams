@@ -712,7 +712,9 @@ fn a_failure_between_rate_limits_starts_the_delay_again(cx: &mut TestAppContext)
     advance(cx, Duration::from_secs(90));
     assert_eq!(checks(&feed), 2);
     feed.serve("/latest", Reply::status("500 Internal Server Error"));
-    advance(cx, Duration::from_secs(180));
+    advance(cx, Duration::from_secs(179));
+    assert_eq!(checks(&feed), 2, "nothing before the doubled delay");
+    advance(cx, Duration::from_secs(1));
     assert_eq!(checks(&feed), 3, "the delay doubled");
     feed.serve("/latest", Reply::status("429 Too Many Requests"));
     advance(cx, EVERY);

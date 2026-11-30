@@ -2,7 +2,9 @@ package com.nickalie.ngteams.update
 
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.json.JSONArray
@@ -117,6 +119,7 @@ class SelfUpdateTest {
         http: UpdateHttp,
         signers: List<ByteArray> = listOf(signer),
         hold: RetryHold = hold(),
+        scope: CoroutineScope = TestScope(dispatcher),
     ): SelfUpdate {
         val app = InstalledApp("com.nickalie.ngteams", 1)
         val check = ApkCheck({ ApkFacts("com.nickalie.ngteams", 2, signers) }, app, certificate)
@@ -130,7 +133,7 @@ class SelfUpdateTest {
                 launch = { launched += it },
                 hold = hold,
             )
-        return SelfUpdate(TestScope(dispatcher), dispatcher, parts)
+        return SelfUpdate(scope, dispatcher, parts)
     }
 
     @Test
@@ -350,9 +353,11 @@ class SelfUpdateTest {
     fun aRateLimitOfAnEarlierProcessHoldsTheChecksOfTheNextOneBack() {
         val before = FakeGitHub()
         before.limits[LATEST_RELEASE_API] = RateLimited(600_000)
-        update(before).check()
+        val earlier = TestScope(dispatcher)
+        update(before, scope = earlier).check()
         assertEquals(listOf(LATEST_RELEASE_API), before.asked)
         assertTrue(File(folder.root, "hold").exists())
+        earlier.cancel()
 
         // the app restarts: a new process reads the same hold file
         val after = FakeGitHub()
@@ -365,6 +370,7 @@ class SelfUpdateTest {
         advance(1)
         assertEquals(listOf(LATEST_RELEASE_API), after.asked)
         assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+        assertEquals("the earlier process stopped", listOf(LATEST_RELEASE_API), before.asked)
     }
 
     private companion object {
