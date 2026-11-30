@@ -15,7 +15,9 @@ const val RETRY_MARGIN_MS = 30L * 1000
 /** The wait after a rate limit for which GitHub gave no time. */
 const val NO_WAIT_GIVEN_MS = 60L * 1000
 
-/** The longest delay after a rate limit: a rate limit that continues doubles the delay, up to this. */
+/**
+ * The cap on the doubling after rate limits in a row. One wait of GitHub and the margin can be longer ([HOLD_MAX_MS]).
+ */
 const val DEFER_MAX_MS = WAIT_MAX_MS
 
 /**

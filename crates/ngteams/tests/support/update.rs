@@ -130,15 +130,26 @@ fn a_newer_release_downloads_by_itself_and_the_press_restarts_into_it(cx: &mut T
     assert!(cx.update(check).is_none());
 }
 
+/// A NixOS install of 0.1.0.5 in `home`, and a feed offering 0.1.0.7.
+fn nix_case(home: &Path) -> (Installation, Feed) {
+    let root = home.join("store/ngteams-unwrapped/opt/ngteams");
+    tree(&root, "0.1.0.5", Format::Nix(NixInstall::NixOs)).unwrap();
+    let installation = Installation::detect(&places(root.join("usr/bin/ngteams"), home)).unwrap();
+    let feed = Feed::start().unwrap();
+    publish_nix_release(&feed);
+    (installation, feed)
+}
+
+fn publish_nix_release(feed: &Feed) {
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    publish(feed, "v0.1.0.7", &asset, &archive_bytes("0.1.0.7", |_| {}).unwrap());
+}
+
 #[gpui::test]
 fn a_nix_install_downloads_nothing_and_its_press_copies_the_nix_command(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("store/ngteams-unwrapped/opt/ngteams");
-    tree(&root, "0.1.0.5", Format::Nix(NixInstall::NixOs)).unwrap();
-    let installation = Installation::detect(&places(root.join("usr/bin/ngteams"), home.path())).unwrap();
-    let feed = Feed::start().unwrap();
-    let asset = Format::Archive.asset(version("0.1.0.7"));
-    publish(&feed, "v0.1.0.7", &asset, &archive_bytes("0.1.0.7", |_| {}).unwrap());
+    let (installation, feed) = nix_case(home.path());
+    let root = installation.root().to_path_buf();
     let app = started(cx, installation, &feed);
     checked(cx);
     let command = "sudo nix flake update ngteams --flake /etc/nixos && sudo nixos-rebuild switch --flake /etc/nixos";
@@ -540,4 +551,25 @@ fn the_delay_after_a_limit_is_never_under_githubs_wait() {
     assert_eq!(deferral(wait(3600), 0), EVERY + RETRY_MARGIN);
     assert_eq!(deferral(wait(3600), 9), EVERY + RETRY_MARGIN);
     assert_eq!(deferral(wait(600), u32::MAX), EVERY);
+}
+
+#[gpui::test]
+fn a_release_found_on_a_nix_install_ends_the_limits_in_a_row(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed) = nix_case(home.path());
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 1);
+    publish_nix_release(&feed);
+    advance(cx, Duration::from_secs(90));
+    assert_eq!(checks(&feed), 2);
+    assert!(matches!(status(cx), UpdateStatus::Manual { .. }));
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    advance(cx, EVERY);
+    assert_eq!(checks(&feed), 3);
+    advance(cx, Duration::from_secs(89));
+    assert_eq!(checks(&feed), 3, "nothing before 90 s");
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 4, "the delay did not double");
 }

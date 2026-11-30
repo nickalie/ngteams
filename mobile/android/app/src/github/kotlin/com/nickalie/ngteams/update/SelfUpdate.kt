@@ -84,7 +84,8 @@ class SelfUpdate(
             } catch (_: JSONException) {
                 null
             }
-        deferrals = 0
+        // a release found goes on to its download: only the download's result ends the limits in a row
+        if (found == null) deferrals = 0
         release = found
         if (found != null && current.value == UpdateState.Idle) {
             current.value = UpdateState.Available(found.version.toString())
@@ -123,6 +124,7 @@ class SelfUpdate(
                 } catch (error: SecurityException) {
                     error.message
                 }
+            deferrals = 0
             withContext(io) { parts.downloads.deleteRecursively() }
             current.value = UpdateState.Failed(version, reason ?: "unknown error")
         }

@@ -327,6 +327,25 @@ class SelfUpdateTest {
         }
     }
 
+    @Test
+    fun aDownloadThatStaysRateLimitedDoublesTheDelay() {
+        val github = FakeGitHub()
+        github.limits["${RELEASE_DOWNLOADS}v0.1.0.2/$name"] = RateLimited(null)
+        val update = update(github)
+        update.check()
+        var checks = 1
+        // the check before each download finds the release: that does not end the limits in a row
+        for (delay in listOf(NO_WAIT_GIVEN_MS + RETRY_MARGIN_MS, 2 * (NO_WAIT_GIVEN_MS + RETRY_MARGIN_MS))) {
+            update.install()
+            advance(delay - 1)
+            assertEquals("nothing before $delay ms", checks, github.asked.count { it == LATEST_RELEASE_API })
+            advance(1)
+            checks += 1
+            assertEquals("a check at $delay ms", checks, github.asked.count { it == LATEST_RELEASE_API })
+            assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+        }
+    }
+
     private companion object {
         const val SESSION = 7
         const val LEFTOVER = 3

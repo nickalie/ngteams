@@ -263,7 +263,6 @@ fn found_release(found: Result<Option<Release>, Error>, cx: &mut App) {
     };
     let flow = cx.global_mut::<Flow>();
     if flow.busy || flow.prepared.is_some() || flow.installed.is_some() {
-        flow.deferrals = 0;
         return;
     }
     if flow.release.as_ref() != Some(&release) {
