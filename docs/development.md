@@ -376,7 +376,8 @@ The tests:
 - `RelaunchE2eTest`: a new process starts on the next screen, because the facade keeps the confirmation in the files
   of the app. It needs the app data that `FirstRunE2eTest` leaves.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
-  authority, and the mock service answers HTTP.
+  authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
+  service answers HTTP.
 
 The logs go to `target/android-e2e/`: the build logs, `harness.log`, `emulator.log` and the output of each test
 class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the script also keeps

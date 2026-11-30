@@ -13,6 +13,7 @@ import java.net.Socket
 import java.net.URI
 import java.net.URL
 import java.security.KeyStore
+import java.security.cert.CertPathValidatorException
 import java.security.cert.CertificateFactory
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
@@ -23,7 +24,8 @@ private const val TIMEOUT_MILLIS = 10_000
 
 /**
  * The services of the harness, from the device through `adb reverse`: the own server answers over TLS with the
- * certificate of the test certificate authority, and the mock service answers HTTP on loopback. The instrumentation
+ * certificate of the test certificate authority, the system trust fails its TLS handshake, so only the test
+ * certificate authority trusts it, and the mock service answers HTTP on loopback. The instrumentation
  * arguments of scripts/android-e2e.sh give the origins and the PEM of the certificate authority (base64).
  */
 @RunWith(AndroidJUnit4::class)
@@ -53,7 +55,12 @@ class HarnessReachE2eTest {
         connection.connectTimeout = TIMEOUT_MILLIS
         connection.readTimeout = TIMEOUT_MILLIS
         try {
-            assertThrows(SSLHandshakeException::class.java) { connection.responseCode }
+            val error = assertThrows(SSLHandshakeException::class.java) { connection.responseCode }
+            // a closed connection or a TLS alert also fails the handshake, but only a trust failure proves the check
+            assertTrue(
+                "the handshake failed for a different reason: $error",
+                generateSequence<Throwable>(error) { it.cause }.any { it is CertPathValidatorException },
+            )
         } finally {
             connection.disconnect()
         }
