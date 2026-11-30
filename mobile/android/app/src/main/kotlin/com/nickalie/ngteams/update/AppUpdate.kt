@@ -17,6 +17,11 @@ sealed interface UpdateState {
         val version: String,
     ) : UpdateState
 
+    /** The platform installer waits for the user to confirm the install of [version]. */
+    data class Confirm(
+        val version: String,
+    ) : UpdateState
+
     /** The update to [version] stopped for [reason]. */
     data class Failed(
         val version: String,
@@ -34,6 +39,9 @@ interface AppUpdate {
     /** Downloads the available release, checks it and gives it to the platform installer. */
     fun install()
 
-    /** Closes the offer or the failure until the next start of the app. */
+    /** Shows the confirmation of the platform installer again. */
+    fun confirm()
+
+    /** Closes the offer or the failure until the next start of the app; cancels a waiting confirmation. */
     fun dismiss()
 }

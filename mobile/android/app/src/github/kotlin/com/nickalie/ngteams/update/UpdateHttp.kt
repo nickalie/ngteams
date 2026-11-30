@@ -23,7 +23,10 @@ interface UpdateHttp {
     )
 }
 
-/** [UpdateHttp] over [HttpURLConnection], with the headers of the desktop updater. Only `https` URLs open. */
+/**
+ * [UpdateHttp] over [HttpURLConnection]. Only `https` URLs open. Like the desktop updater, each request sends the user
+ * agent, and only the [LATEST_RELEASE_API] request sends the GitHub API headers.
+ */
 class UrlConnectionHttp(
     private val userAgent: String,
 ) : UpdateHttp {
@@ -71,7 +74,10 @@ class UrlConnectionHttp(
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         connection.setRequestProperty("User-Agent", userAgent)
-        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        if (url == LATEST_RELEASE_API) {
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        }
         val status = connection.responseCode
         if (status != HttpURLConnection.HTTP_OK) {
             connection.disconnect()

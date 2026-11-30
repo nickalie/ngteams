@@ -81,7 +81,20 @@ class SelfUpdateTest {
     }
 
     private val installed = mutableListOf<File>()
+    private val abandoned = mutableListOf<Int>()
     private val launched = mutableListOf<Intent>()
+
+    private val installer =
+        object : ApkInstaller {
+            override fun install(apk: File): Int {
+                installed += apk
+                return SESSION
+            }
+
+            override fun abandon(id: Int) {
+                abandoned += id
+            }
+        }
 
     private fun update(
         http: UpdateHttp,
@@ -94,7 +107,7 @@ class SelfUpdateTest {
             UpdateParts(
                 http = http,
                 check = check,
-                installer = { installed += it },
+                installer = installer,
                 installed = requireNotNull(ReleaseVersion.parse("0.1.0.1")),
                 downloads = File(folder.root, "update"),
                 launch = { launched += it },
@@ -117,9 +130,34 @@ class SelfUpdateTest {
 
         val confirm = Intent("confirm")
         update.installResult(InstallResult.NeedsYou(confirm))
+        assertEquals(UpdateState.Confirm("0.1.0.2"), update.state.value)
         assertEquals(listOf(confirm), launched)
         update.installResult(InstallResult.Done)
         assertEquals(UpdateState.Idle, update.state.value)
+        assertTrue(abandoned.isEmpty())
+    }
+
+    @Test
+    fun aConfirmationThatDidNotShowOpensAgainOrCancels() {
+        val update = update(FakeGitHub())
+        update.confirm()
+        update.check()
+        update.install()
+        update.confirm()
+        assertTrue(launched.isEmpty())
+
+        val confirm = Intent("confirm")
+        update.installResult(InstallResult.NeedsYou(confirm))
+        update.confirm()
+        assertEquals(listOf(confirm, confirm), launched)
+
+        update.dismiss()
+        assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+        assertEquals(listOf(SESSION), abandoned)
+        update.installResult(InstallResult.Aborted)
+        assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+        update.confirm()
+        assertEquals(2, launched.size)
     }
 
     @Test
@@ -163,5 +201,9 @@ class SelfUpdateTest {
         assertEquals(InstallResult.Failed(null), installResult(status(PackageInstaller.STATUS_FAILURE)))
         assertEquals(InstallResult.Failed(null), installResult(status(PackageInstaller.STATUS_PENDING_USER_ACTION)))
         assertEquals(null, installResult(Intent("other")))
+    }
+
+    private companion object {
+        const val SESSION = 7
     }
 }

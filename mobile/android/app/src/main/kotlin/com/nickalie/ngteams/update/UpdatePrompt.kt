@@ -15,7 +15,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 
-/** The dialog of [update]: the offer of a newer release, the progress of its download, or why it failed. */
+/**
+ * The dialog of [update]: the offer of a newer release, the progress of its download, the wait for the confirmation of
+ * the platform installer, or why it failed.
+ */
 @Composable
 fun UpdatePrompt(
     update: AppUpdate,
@@ -52,6 +55,21 @@ fun UpdatePrompt(
                         LinearProgressIndicator()
                     }
                 },
+                modifier = modifier,
+            )
+        }
+
+        is UpdateState.Confirm -> {
+            AlertDialog(
+                onDismissRequest = update::dismiss,
+                confirmButton = {
+                    TextButton(onClick = update::confirm) { Text(stringResource(R.string.update_confirm_open)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = update::dismiss) { Text(stringResource(R.string.update_cancel)) }
+                },
+                title = { Text(stringResource(R.string.update_confirm_title)) },
+                text = { Text(stringResource(R.string.update_confirm, now.version)) },
                 modifier = modifier,
             )
         }

@@ -21,6 +21,10 @@
   <string name="update_later">Not now</string>
   <string name="update_working_title">Updating</string>
   <string name="update_working">Downloading and checking ngteams %1$s…</string>
+  <string name="update_confirm_title">Confirm the update</string>
+  <string name="update_confirm">Android must ask you to install ngteams %1$s. If its prompt is not open, open it again.</string>
+  <string name="update_confirm_open">Open the prompt</string>
+  <string name="update_cancel">Cancel</string>
   <string name="update_failed_title">Update failed</string>
   <string name="update_failed">ngteams %1$s was not installed: %2$s</string>
   <string name="update_ok">OK</string>

@@ -45,6 +45,10 @@ class UpdatePromptTest(
             state.value = UpdateState.Working("0.1.0.2")
         }
 
+        override fun confirm() {
+            calls += "confirm"
+        }
+
         override fun dismiss() {
             calls += "dismiss"
             state.value = UpdateState.Idle
@@ -75,6 +79,21 @@ class UpdatePromptTest(
         compose.onNodeWithText("Not now").performClick()
         compose.onNodeWithText("Update available").assertDoesNotExist()
         assertEquals(listOf("dismiss"), update.calls)
+    }
+
+    @Test
+    fun aWaitingConfirmationOpensAgainOrCancels() {
+        val update = FakeUpdate(UpdateState.Confirm("0.1.0.2"))
+        show(update)
+        compose
+            .onNodeWithText(
+                "Android must ask you to install ngteams 0.1.0.2. If its prompt is not open, open it again.",
+            ).assertIsDisplayed()
+        if (key == SHOT_ALL_STATES) captureScreenRoboImage("src/test/screenshots/update-confirm_$key.png")
+        compose.onNodeWithText("Open the prompt").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Confirm the update").assertDoesNotExist()
+        assertEquals(listOf("confirm", "dismiss"), update.calls)
     }
 
     @Test

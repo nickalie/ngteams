@@ -10,9 +10,12 @@ import androidx.core.content.IntentCompat
 import java.io.File
 
 /** Gives a checked APK to the platform installer. */
-fun interface ApkInstaller {
-    /** Starts the install of [apk]; [InstallResultReceiver] gets the result. */
-    fun install(apk: File)
+interface ApkInstaller {
+    /** Starts the install of [apk] and returns the id of its session; [InstallResultReceiver] gets the result. */
+    fun install(apk: File): Int
+
+    /** Stops the install session [id] that waits for the confirmation of the user. */
+    fun abandon(id: Int)
 }
 
 /** What the platform installer said about an install. */
@@ -40,7 +43,7 @@ class SessionInstaller(
 ) : ApkInstaller {
     private val context = context.applicationContext
 
-    override fun install(apk: File) {
+    override fun install(apk: File): Int {
         val installer = context.packageManager.packageInstaller
         val params =
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -48,6 +51,29 @@ class SessionInstaller(
                 setSize(apk.length())
             }
         val id = installer.createSession(params)
+        var committed = false
+        try {
+            write(installer, id, apk)
+            committed = true
+        } finally {
+            if (!committed) installer.abandonSession(id)
+        }
+        return id
+    }
+
+    override fun abandon(id: Int) {
+        try {
+            context.packageManager.packageInstaller.abandonSession(id)
+        } catch (_: SecurityException) {
+            // the session is already finished or gone
+        }
+    }
+
+    private fun write(
+        installer: PackageInstaller,
+        id: Int,
+        apk: File,
+    ) {
         installer.openSession(id).use { session ->
             apk.inputStream().use { input ->
                 session.openWrite("base.apk", 0, apk.length()).use { output ->

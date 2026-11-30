@@ -635,7 +635,8 @@ that another key, the placeholder and a malformed file are refused. The `android
 
 The `github` build updates itself from the latest release. It downloads `SHA256SUMS` and the APK, checks the
 checksum, the package name, a higher version code and the one signer certificate against the committed SHA-256, and
-then gives the APK to the platform installer. The `play` build has no self-update and no `REQUEST_INSTALL_PACKAGES`.
+then gives the APK to the platform installer. While the installer waits for the user, the dialog can open its prompt
+again or cancel the install session. The `play` build has no self-update and no `REQUEST_INSTALL_PACKAGES`.
 
 ### Updating the pinned WPE prefix
 

@@ -72,7 +72,8 @@ if SIGN_KEYSTORE="$(base64 -w0 "$WORK/wrong.p12")" APK_CERTIFICATE_FILE="$WORK/r
   "$SIGN" sign "$APK" "$WORK/signed.apk" "$AAB" "$WORK/signed.aab" 2>"$WORK/wrong.err"; then
   fail "the wrong key signed"
 fi
-grep -q "not the committed $right" "$WORK/wrong.err" || fail "the refusal does not name the committed certificate"
+grep -q "the key's certificate is $wrong, not the committed $right" "$WORK/wrong.err" ||
+  fail "the refusal is not the check before the signing"
 [[ ! -e "$WORK/signed.apk" && ! -e "$WORK/signed.aab" ]] || fail "the refused key left an output"
 echo "   refused: $(cat "$WORK/wrong.err")"
 

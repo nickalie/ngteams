@@ -8,7 +8,7 @@
 #       signs the unsigned APK with apksigner (after `zipalign -P 16`) and the unsigned bundle with jarsigner. The key
 #       comes from SIGN_KEYSTORE (the PKCS12 keystore, base64), SIGN_KEYSTORE_PASSWORD, SIGN_KEY_ALIAS and
 #       SIGN_KEY_PASSWORD. Before it signs, the certificate of the key must be the committed one. After it signs,
-#       the certificate of each output must be the committed one too, else the output is deleted.
+#       each output must verify with the committed certificate, else both outputs are deleted.
 #
 # Environment: ANDROID_HOME (default ~/Android/Sdk); APK_CERTIFICATE_FILE (default: the committed file; the dry run
 # gives its own). The keystore goes to a 0600 file in a private temporary directory that is removed on exit. The
@@ -19,6 +19,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CERTIFICATE_FILE="${APK_CERTIFICATE_FILE:-$ROOT/packaging/android/apk-certificate.sha256}"
 PLACEHOLDER=no-key-yet
+VERIFIED=0
 
 die() {
   echo "sign-android.sh: $*" >&2
@@ -106,6 +107,9 @@ sign() {
   [[ "$key" == "$expected" ]] ||
     die "the key's certificate is $key, not the committed $expected: the secrets are not the ngteams APK key"
 
+  # until both outputs verify, any exit (a failed tool or verification too) deletes them
+  # shellcheck disable=SC2064 # the paths are fixed now
+  trap "rm -rf '${work:?}'; ((VERIFIED)) || rm -f $(printf '%q ' "$apk_out" "$aab_out")" EXIT
   rm -f "$apk_out" "$aab_out"
   "$ZIPALIGN" -P 16 -f 4 "$apk_in" "$work/aligned.apk"
   "$APKSIGNER" sign --ks "$work/keystore" --ks-type PKCS12 --ks-key-alias "$SIGN_KEY_ALIAS" \
@@ -120,11 +124,11 @@ sign() {
     local file="${signed%:*}" kind="${signed##*:}" got
     if [[ "$kind" == apk ]]; then got="$(apk_certificate "$file")"; else got="$(aab_certificate "$file")"; fi
     if [[ "$got" != "$expected" ]]; then
-      rm -f "$apk_out" "$aab_out"
       die "$(basename "$file") is signed by $got, not the committed $expected"
     fi
     echo "$(basename "$file"): signed and verified (certificate SHA-256 $got)"
   done
+  VERIFIED=1
 }
 
 (($# >= 1)) || usage

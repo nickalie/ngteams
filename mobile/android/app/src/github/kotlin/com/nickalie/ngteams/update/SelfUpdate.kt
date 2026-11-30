@@ -39,6 +39,9 @@ class SelfUpdate(
     private var checked = false
     private var release: ReleaseApk? = null
 
+    @Volatile private var session: Int? = null
+    private var confirmation: Intent? = null
+
     override val state: StateFlow<UpdateState> = current.asStateFlow()
 
     override fun check() {
@@ -85,33 +88,63 @@ class SelfUpdate(
         }
     }
 
+    override fun confirm() {
+        if (current.value !is UpdateState.Confirm) return
+        confirmation?.let(parts.launch)
+    }
+
     override fun dismiss() {
-        when (current.value) {
-            is UpdateState.Available, is UpdateState.Failed -> current.value = UpdateState.Idle
-            else -> Unit
+        when (val now = current.value) {
+            is UpdateState.Available, is UpdateState.Failed -> {
+                current.value = UpdateState.Idle
+            }
+
+            is UpdateState.Confirm -> {
+                session?.let(parts.installer::abandon)
+                finishInstall()
+                current.value = UpdateState.Available(now.version)
+            }
+
+            is UpdateState.Idle, is UpdateState.Working -> {}
         }
     }
 
     /** What the platform installer said about the install. */
     fun installResult(result: InstallResult) {
-        val version = (current.value as? UpdateState.Working)?.version ?: return
+        val version =
+            when (val now = current.value) {
+                is UpdateState.Working -> now.version
+                is UpdateState.Confirm -> now.version
+                else -> return
+            }
         when (result) {
             is InstallResult.NeedsYou -> {
+                // the launch can fail silently while the app is in the background: the dialog can launch it again
+                confirmation = result.confirm
+                current.value = UpdateState.Confirm(version)
                 parts.launch(result.confirm)
             }
 
             InstallResult.Aborted -> {
+                finishInstall()
                 current.value = UpdateState.Available(version)
             }
 
             is InstallResult.Failed -> {
+                finishInstall()
                 current.value = UpdateState.Failed(version, result.message ?: "the installer refused it")
             }
 
             InstallResult.Done -> {
+                finishInstall()
                 current.value = UpdateState.Idle
             }
         }
+    }
+
+    private fun finishInstall() {
+        session = null
+        confirmation = null
     }
 
     private fun fetchCheckInstall(target: ReleaseApk) {
@@ -122,6 +155,6 @@ class SelfUpdate(
         val apk = File(dir, target.name)
         parts.http.download(target.url, apk, target.size)
         parts.check.verify(apk, target.name, checksums)
-        parts.installer.install(apk)
+        session = parts.installer.install(apk)
     }
 }
