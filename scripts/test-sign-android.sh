@@ -7,6 +7,7 @@
 #    must show that certificate, and the signed APK must pass scripts/check-android-apk.sh.
 # 2. A second throwaway key is refused before it signs, and no output is left.
 # 3. The placeholder certificate file and a file in another form are refused.
+# 4. A run that fails after the APK is signed (a jarsigner that fails) deletes the outputs that did not verify.
 # The keys, their passwords and all outputs are in a private temporary directory, removed on exit.
 set -euo pipefail
 
@@ -88,5 +89,23 @@ if APK_CERTIFICATE_FILE="$WORK/malformed.sha256" "$SIGN" certificate 2>/dev/null
   fail "a malformed certificate file passed"
 fi
 [[ ! -e "$WORK/signed.apk" ]] || fail "the placeholder left an output"
+
+echo "4. delete the outputs when a step after the signing fails"
+# a jarsigner that fails once apksigner has written the signed APK
+mkdir "$WORK/jdk" "$WORK/jdk/bin"
+ln -s "$(command -v keytool)" "$WORK/jdk/bin/keytool"
+cat >"$WORK/jdk/bin/jarsigner" <<SHIM
+#!/usr/bin/env bash
+[[ -s "$WORK/signed.apk" ]] && touch "$WORK/apk-was-written"
+exit 1
+SHIM
+chmod +x "$WORK/jdk/bin/jarsigner"
+if JAVA_HOME="$WORK/jdk" SIGN_KEYSTORE="$(base64 -w0 "$WORK/right.p12")" APK_CERTIFICATE_FILE="$WORK/right.sha256" \
+  "$SIGN" sign "$APK" "$WORK/signed.apk" "$AAB" "$WORK/signed.aab" 2>/dev/null; then
+  fail "a failed jarsigner signed"
+fi
+[[ -e "$WORK/apk-was-written" ]] || fail "the run stopped before apksigner wrote the APK"
+[[ ! -e "$WORK/signed.apk" && ! -e "$WORK/signed.aab" ]] || fail "a failure after the signing left an output"
+echo "   the signed APK was written, then deleted with the failure"
 
 echo "the dry run passed; the throwaway keys are deleted on exit"

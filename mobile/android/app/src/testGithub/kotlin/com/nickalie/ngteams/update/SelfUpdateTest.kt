@@ -83,17 +83,20 @@ class SelfUpdateTest {
     private val installed = mutableListOf<File>()
     private val abandoned = mutableListOf<Int>()
     private val launched = mutableListOf<Intent>()
+    private val leftovers = mutableListOf<Int>()
 
     private val installer =
         object : ApkInstaller {
             override fun install(apk: File): Int {
                 installed += apk
-                return SESSION
+                return SESSION + installed.size - 1
             }
 
             override fun abandon(id: Int) {
                 abandoned += id
             }
+
+            override fun openSessions(): List<Int> = leftovers
         }
 
     private fun update(
@@ -129,10 +132,10 @@ class SelfUpdateTest {
         assertEquals(listOf(name), installed.map(File::getName))
 
         val confirm = Intent("confirm")
-        update.installResult(InstallResult.NeedsYou(confirm))
+        update.installResult(SESSION, InstallResult.NeedsYou(confirm))
         assertEquals(UpdateState.Confirm("0.1.0.2"), update.state.value)
         assertEquals(listOf(confirm), launched)
-        update.installResult(InstallResult.Done)
+        update.installResult(SESSION, InstallResult.Done)
         assertEquals(UpdateState.Idle, update.state.value)
         assertTrue(abandoned.isEmpty())
     }
@@ -147,17 +150,47 @@ class SelfUpdateTest {
         assertTrue(launched.isEmpty())
 
         val confirm = Intent("confirm")
-        update.installResult(InstallResult.NeedsYou(confirm))
+        update.installResult(SESSION, InstallResult.NeedsYou(confirm))
         update.confirm()
         assertEquals(listOf(confirm, confirm), launched)
 
         update.dismiss()
         assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
         assertEquals(listOf(SESSION), abandoned)
-        update.installResult(InstallResult.Aborted)
+        update.installResult(SESSION, InstallResult.Aborted)
         assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
         update.confirm()
         assertEquals(2, launched.size)
+    }
+
+    @Test
+    fun aLateResultOfACancelledSessionDoesNotEndTheNextInstall() {
+        val update = update(FakeGitHub())
+        update.check()
+        update.install()
+        update.installResult(SESSION, InstallResult.NeedsYou(Intent("confirm")))
+        update.dismiss()
+        update.install()
+        assertEquals(UpdateState.Working("0.1.0.2"), update.state.value)
+
+        update.installResult(SESSION, InstallResult.Aborted)
+        assertEquals(UpdateState.Working("0.1.0.2"), update.state.value)
+        val next = Intent("next")
+        update.installResult(SESSION + 1, InstallResult.NeedsYou(next))
+        assertEquals(UpdateState.Confirm("0.1.0.2"), update.state.value)
+        assertEquals(next, launched.last())
+    }
+
+    @Test
+    fun theCheckAbandonsTheSessionsOfAnEarlierProcess() {
+        leftovers += listOf(LEFTOVER, LEFTOVER + 1)
+        val update = update(FakeGitHub())
+        update.check()
+        assertEquals(listOf(LEFTOVER, LEFTOVER + 1), abandoned)
+
+        update.install()
+        update.installResult(LEFTOVER, InstallResult.Aborted)
+        assertEquals(UpdateState.Working("0.1.0.2"), update.state.value)
     }
 
     @Test
@@ -186,10 +219,10 @@ class SelfUpdateTest {
         val update = update(FakeGitHub())
         update.check()
         update.install()
-        update.installResult(InstallResult.Aborted)
+        update.installResult(SESSION, InstallResult.Aborted)
         assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
         update.install()
-        update.installResult(InstallResult.Failed("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
+        update.installResult(SESSION, InstallResult.Failed("INSTALL_FAILED_UPDATE_INCOMPATIBLE"))
         assertEquals(UpdateState.Failed("0.1.0.2", "INSTALL_FAILED_UPDATE_INCOMPATIBLE"), update.state.value)
     }
 
@@ -205,5 +238,6 @@ class SelfUpdateTest {
 
     private companion object {
         const val SESSION = 7
+        const val LEFTOVER = 3
     }
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** What the self-update uses: the network, the APK check, the installer, and where the APK downloads to. */
 class UpdateParts(
@@ -28,7 +29,8 @@ class UpdateParts(
  * The self-update of the `github` build from the GitHub releases. A check reads the latest release ([newerRelease]).
  * If the check cannot read it, nothing shows: the next start tries again. Install downloads `SHA256SUMS` and the
  * APK, checks them ([ApkCheck]) and gives the APK to the platform installer. State changes run on [scope], the
- * network and the files on [io].
+ * network and the files on [io]. The check also abandons the install sessions that an earlier process left open, and
+ * the results of each abandoned session are ignored.
  */
 class SelfUpdate(
     private val scope: CoroutineScope,
@@ -41,6 +43,7 @@ class SelfUpdate(
 
     @Volatile private var session: Int? = null
     private var confirmation: Intent? = null
+    private val abandoned: MutableSet<Int> = ConcurrentHashMap.newKeySet()
 
     override val state: StateFlow<UpdateState> = current.asStateFlow()
 
@@ -51,6 +54,7 @@ class SelfUpdate(
             val found =
                 try {
                     withContext(io) {
+                        parts.installer.openSessions().forEach(::abandon)
                         val json = parts.http.fetch(LATEST_RELEASE_API, METADATA_LIMIT).decodeToString()
                         newerRelease(json, parts.installed)
                     }
@@ -100,7 +104,7 @@ class SelfUpdate(
             }
 
             is UpdateState.Confirm -> {
-                session?.let(parts.installer::abandon)
+                session?.let(::abandon)
                 finishInstall()
                 current.value = UpdateState.Available(now.version)
             }
@@ -109,8 +113,13 @@ class SelfUpdate(
         }
     }
 
-    /** What the platform installer said about the install. */
-    fun installResult(result: InstallResult) {
+    /** What the platform installer said about the install session [id]. */
+    fun installResult(
+        id: Int,
+        result: InstallResult,
+    ) {
+        // a late result of an abandoned session must not end the install that follows it
+        if (id in abandoned) return
         val version =
             when (val now = current.value) {
                 is UpdateState.Working -> now.version
@@ -140,6 +149,11 @@ class SelfUpdate(
                 current.value = UpdateState.Idle
             }
         }
+    }
+
+    private fun abandon(id: Int) {
+        abandoned += id
+        parts.installer.abandon(id)
     }
 
     private fun finishInstall() {

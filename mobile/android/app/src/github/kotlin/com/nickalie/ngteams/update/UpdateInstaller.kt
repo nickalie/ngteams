@@ -16,6 +16,9 @@ interface ApkInstaller {
 
     /** Stops the install session [id] that waits for the confirmation of the user. */
     fun abandon(id: Int)
+
+    /** The ids of the install sessions of this app that are still open, also from an earlier process. */
+    fun openSessions(): List<Int>
 }
 
 /** What the platform installer said about an install. */
@@ -69,6 +72,10 @@ class SessionInstaller(
         }
     }
 
+    override fun openSessions(): List<Int> =
+        context.packageManager.packageInstaller.mySessions
+            .map { it.sessionId }
+
     private fun write(
         installer: PackageInstaller,
         id: Int,
@@ -96,6 +103,9 @@ class SessionInstaller(
         }
     }
 }
+
+/** The session id of a status broadcast that has none. */
+const val NO_SESSION = -1
 
 /** The action of the status broadcasts of the installer. */
 const val ACTION_INSTALL_STATUS = "com.nickalie.ngteams.INSTALL_STATUS"
@@ -133,6 +143,7 @@ class InstallResultReceiver : BroadcastReceiver() {
         intent: Intent,
     ) {
         val result = installResult(intent) ?: return
-        SelfUpdates.current()?.installResult(result)
+        val id = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, NO_SESSION)
+        SelfUpdates.current()?.installResult(id, result)
     }
 }

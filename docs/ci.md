@@ -631,12 +631,14 @@ To make the key and turn signing on:
 
 `scripts/test-sign-android.sh UNSIGNED_APK UNSIGNED_AAB` is the dry run of the signing with throwaway keys. It signs
 with a key that has its own certificate file, shows the certificate with `apksigner verify --print-certs`, and checks
-that another key, the placeholder and a malformed file are refused. The `android-app` job of the Android check runs it.
+that another key, the placeholder and a malformed file are refused, and that a failure after the signing deletes the
+outputs. The `android-app` job of the Android check runs it.
 
 The `github` build updates itself from the latest release. It downloads `SHA256SUMS` and the APK, checks the
 checksum, the package name, a higher version code and the one signer certificate against the committed SHA-256, and
 then gives the APK to the platform installer. While the installer waits for the user, the dialog can open its prompt
-again or cancel the install session. The `play` build has no self-update and no `REQUEST_INSTALL_PACKAGES`.
+again or cancel the install session. At start it abandons the install sessions that an earlier process left open,
+and it ignores the late results of each abandoned session. The `play` build has no self-update and no `REQUEST_INSTALL_PACKAGES`.
 
 ### Updating the pinned WPE prefix
 
