@@ -1,5 +1,7 @@
 package com.nickalie.ngteams.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,6 +18,7 @@ import com.nickalie.ngteams.ui.signin.SignInScreen
 import com.nickalie.ngteams.ui.signin.SignInState
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +38,7 @@ class SignInFlowTest {
 
     private val signed = mutableListOf<AccountInfo>()
     private var cancelled = false
+    private var back: OnBackPressedDispatcher? = null
 
     private fun show(
         signIns: FakeSignIns,
@@ -43,6 +47,7 @@ class SignInFlowTest {
     ) {
         val theme = themes().first { it.key == LIGHT_KEY }
         compose.setContent {
+            back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             NgTeamsTheme(theme) {
                 SignInScreen(
                     state = state,
@@ -252,6 +257,26 @@ class SignInFlowTest {
 
         compose.onNodeWithTag("sign-in-cancel").performScrollTo().performClick()
         assertEquals(true, cancelled)
+    }
+
+    @Test
+    fun backDoesNothingWhileTheSignInRuns() {
+        val alex = account(USER, "Alex Example")
+        val held = CompletableDeferred<Unit>()
+        val signIns = FakeSignIns(OwnSignInEnd.Signed(alex)).apply { this.held = held }
+        show(signIns, cancel = true)
+        fill()
+        send()
+        compose.waitUntil { signIns.calls.any { it.startsWith("held signIn") } }
+        compose.runOnIdle { requireNotNull(back).onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(false, cancelled)
+        compose.onNodeWithTag("sign-in-send").assertIsNotEnabled()
+
+        held.complete(Unit)
+        compose.waitUntil { signed.isNotEmpty() }
+        assertEquals(listOf(alex), signed)
+        assertEquals(false, cancelled)
     }
 
     @Test

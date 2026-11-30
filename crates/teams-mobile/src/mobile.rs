@@ -178,11 +178,12 @@ impl Mobile {
         self.blocking(|inner, _| inner.accounts()).await
     }
 
-    /// The running session of the account `id`; its engine starts on the first call.
+    /// The running session of the account `id`; its engine starts on the first call, and again after the last one
+    /// stopped.
     ///
     /// # Errors
-    /// [`MobileError::NotFound`] for no such account, [`MobileError::SignedOut`] when it has no tokens, or why its
-    /// engine did not start.
+    /// [`MobileError::NotFound`] for no such account, [`MobileError::SignedOut`] when it has no tokens or its running
+    /// session signed out (its tokens then go), or why its engine did not start.
     pub async fn account(&self, id: String) -> Result<Arc<AccountSession>, MobileError> {
         self.blocking(move |inner, runtime| inner.session(&id, runtime)).await
     }
@@ -384,6 +385,13 @@ impl Inner {
             let signed_out = session.signed_out();
             runtime.block_on(session.stop());
             if signed_out {
+                // the service refused these tokens, so no later run may start on them
+                let gone = self
+                    .store()
+                    .is_ok_and(|store| runtime.block_on(forget::delete_tokens(&key, &store)).is_ok());
+                if !gone {
+                    log::warn!("the tokens that the service refused did not go");
+                }
                 return Err(MobileError::SignedOut);
             }
         }

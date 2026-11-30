@@ -385,7 +385,10 @@ fn a_damaged_sealed_token_file(damage: &[u8]) -> TestResult {
         Ok(session) => {
             let pulled = pull_until(&session, |change| *change == Change::SignedOut)?;
             eprintln!("damage {damage:?}: started, then {pulled:?}");
+            assert_eq!(block_on(mobile.account(id.clone())).err(), Some(MobileError::SignedOut));
+            // the refused tokens went, so no later run starts on them
             assert_eq!(block_on(mobile.account(id)).err(), Some(MobileError::SignedOut));
+            assert!(sealed_files(dir.path())?.is_empty());
         }
     }
     Ok(())

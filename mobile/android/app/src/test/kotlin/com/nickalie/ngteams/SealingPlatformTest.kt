@@ -11,7 +11,8 @@ import org.junit.Test
 
 class SealingPlatformTest {
     private val keys = MemoryKeys()
-    private val platform = SealingPlatform(keys)
+    private val replaced = mutableListOf<String>()
+    private val platform = SealingPlatform(keys) { replaced += it }
     private val secret = "a made-up refresh token".toByteArray()
 
     @Test
@@ -52,6 +53,40 @@ class SealingPlatformTest {
 
         val again = platform.seal(secret)
         assertArrayEquals(secret, platform.open(again))
+        assertEquals(listOf("InvalidKeyException"), replaced)
+    }
+
+    @Test
+    fun aKeyThatFailsOnceSealsAgainWithTheSameKey() {
+        val sealed = platform.seal(secret)
+        keys.failing(1, KeyFailure.Unknown)
+        assertArrayEquals(secret, platform.open(platform.seal(secret)))
+        assertArrayEquals(secret, platform.open(sealed))
+        assertEquals(emptyList<String>(), replaced)
+    }
+
+    @Test
+    fun aShortFailureOfTheKeystoreFailsTheSealAndKeepsTheKey() {
+        val sealed = platform.seal(secret)
+        keys.failing(1, KeyFailure.Transient)
+        val failed = assertThrows(PlatformException.Key::class.java) { platform.seal(secret) }
+        assertEquals("UnrecoverableKeyException", failed.reason)
+        assertArrayEquals(secret, platform.open(sealed))
+        assertEquals(emptyList<String>(), replaced)
+    }
+
+    @Test
+    fun aKeyThatFailsTwiceOrIsDeadIsReplaced() {
+        val sealed = platform.seal(secret)
+        keys.failing(2, KeyFailure.Unknown)
+        assertArrayEquals(secret, platform.open(platform.seal(secret)))
+        assertThrows(PlatformException.Key::class.java) { platform.open(sealed) }
+
+        val second = platform.seal(secret)
+        keys.failing(1, KeyFailure.Dead)
+        assertArrayEquals(secret, platform.open(platform.seal(secret)))
+        assertThrows(PlatformException.Key::class.java) { platform.open(second) }
+        assertEquals(listOf("UnrecoverableKeyException", "UnrecoverableKeyException"), replaced)
     }
 
     @Test

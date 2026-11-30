@@ -219,6 +219,37 @@ async fn a_dropped_session_stops_its_engine_and_a_gone_session_state_is_left() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_whose_pump_ended_by_itself_says_it_ended() {
+    let mock = ChatServiceMock::start().await.unwrap();
+    let trouter = mock.start_trouter().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let session = AccountSession::over(
+        info(LAB_A),
+        engine(&mock, &trouter, LAB_A, dir.path()),
+        None,
+        &Handle::current(),
+    );
+    pull_until(&session, |change| *change == Change::Conversations).await;
+    assert!(!session.ended());
+    // with no receiver, the next change ends the pump without a stop
+    session.changes.lock().await.close();
+    session
+        .requests
+        .write(Action::Send {
+            conversation: AB_CHAT.into(),
+            text: MessageText::plain("made-up hello").unwrap(),
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + WAIT;
+    while !session.ended() {
+        assert!(tokio::time::Instant::now() < deadline, "the pump ended in time");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(session.stop.lock().unwrap().is_some());
+}
+
 #[test]
 fn each_event_that_the_app_shows_makes_its_change() {
     let chat = || "19:made-up@thread.v2".to_owned();

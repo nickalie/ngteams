@@ -2,9 +2,13 @@ package com.nickalie.ngteams
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
+import android.util.Log
 import com.nickalie.ngteams.core.ffi.Platform
 import com.nickalie.ngteams.core.ffi.PlatformException
 import java.security.GeneralSecurityException
@@ -30,32 +34,80 @@ interface SealKeys {
 
     /** A new key in place of the old one. */
     fun create(): SecretKey
+
+    /** What a failure of the key ([existing] or the cipher with its key) says about the key. */
+    fun failure(error: GeneralSecurityException): KeyFailure
+}
+
+/** What a failure of a key says about it. */
+enum class KeyFailure {
+    /** The key is invalid for good: only a new key seals again. */
+    Dead,
+
+    /** The Keystore failed for a short time (it is busy or restarts): the key stays. */
+    Transient,
+
+    /** Nothing more is known. */
+    Unknown,
 }
 
 /**
  * The platform of the facade: it seals each secret of the facade (the tokens of the accounts) with AES-256-GCM under
- * one key of [keys]. A seal makes the key if there is none, or a new one if the key is invalid. An open fails if the
- * key is gone or invalid, so the facade shows the account signed out, and its next sign-in seals with a new key.
+ * one key of [keys]. A seal makes the key if there is none, or a new one if the key is invalid: dead, or failed twice
+ * and not for a short time. Each replacement goes to [replaced] by the name of its failure. An open fails if the key is
+ * gone or invalid, so the facade shows the account signed out, and its next sign-in seals with a new key.
  */
 class SealingPlatform(
     private val keys: SealKeys,
+    private val replaced: (String) -> Unit = {},
 ) : Platform {
     private val lock = Any()
 
-    @Suppress("SwallowedException")
     override fun seal(plain: ByteArray): ByteArray =
         guarded {
             // under the lock, so that no seal uses a key that a replacement then makes useless
             synchronized(lock) {
                 try {
                     sealWith(keys.existing() ?: keys.create(), plain)
-                } catch (_: InvalidKeyException) {
-                    sealWith(keys.create(), plain)
-                } catch (_: UnrecoverableKeyException) {
-                    sealWith(keys.create(), plain)
+                } catch (error: GeneralSecurityException) {
+                    sealAfter(error, plain)
                 }
             }
         }
+
+    /** The seal after [error]: with the same key again, or with a new key if [error] shows that the key is invalid. */
+    private fun sealAfter(
+        error: GeneralSecurityException,
+        plain: ByteArray,
+    ): ByteArray {
+        val failure = failureOf(error)
+        if (failure == null || failure == KeyFailure.Transient) throw error
+        val again = if (failure == KeyFailure.Unknown) sealAgain(plain) else null
+        return again ?: replace(error, plain)
+    }
+
+    /** The seal with the same key again, or null when the key failed again, and not for a short time. */
+    @Suppress("SwallowedException")
+    private fun sealAgain(plain: ByteArray): ByteArray? =
+        try {
+            sealWith(keys.existing() ?: keys.create(), plain)
+        } catch (again: GeneralSecurityException) {
+            val failure = failureOf(again)
+            if (failure == null || failure == KeyFailure.Transient) throw again
+            null
+        }
+
+    private fun replace(
+        error: GeneralSecurityException,
+        plain: ByteArray,
+    ): ByteArray {
+        replaced(error.javaClass.simpleName)
+        return sealWith(keys.create(), plain)
+    }
+
+    /** What [error] says about the key, or null when it is no failure of the key. */
+    private fun failureOf(error: GeneralSecurityException): KeyFailure? =
+        if (error is InvalidKeyException || error is UnrecoverableKeyException) keys.failure(error) else null
 
     private fun sealWith(
         key: SecretKey,
@@ -119,6 +171,18 @@ class AndroidKeystoreKeys(
             generate(strongBox = false)
         }
 
+    override fun failure(error: GeneralSecurityException): KeyFailure {
+        val chain = generateSequence<Throwable>(error) { it.cause }.take(CAUSES).toList()
+        return when {
+            chain.any { it is KeyPermanentlyInvalidatedException } -> KeyFailure.Dead
+
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                chain.any { it is KeyStoreException && it.isTransientFailure } -> KeyFailure.Transient
+
+            else -> KeyFailure.Unknown
+        }
+    }
+
     private fun generate(strongBox: Boolean): SecretKey {
         val spec =
             KeyGenParameterSpec
@@ -139,6 +203,7 @@ class AndroidKeystoreKeys(
         const val PROVIDER = "AndroidKeyStore"
         const val ALIAS = "ngteams-secrets"
         const val KEY_BITS = 256
+        const val CAUSES = 8
     }
 }
 
@@ -148,4 +213,4 @@ fun keystorePlatform(context: Context): Platform =
         AndroidKeystoreKeys(
             strongBox = context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE),
         ),
-    )
+    ) { failure -> Log.w("ngteams", "the Keystore key was replaced after $failure") }

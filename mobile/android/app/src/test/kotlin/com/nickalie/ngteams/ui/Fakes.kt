@@ -25,13 +25,17 @@ fun account(
     running = false,
 )
 
-/** The own-server steps of a test: each call is recorded and answered from [ends] in order. */
+/**
+ * The own-server steps of a test: each call is recorded and answered from [ends] in order; a sign-in answers only
+ * after [held] completes, if a test set it.
+ */
 class FakeSignIns(
     vararg ends: OwnSignInEnd,
 ) : SignIns {
     val ends = ArrayDeque(ends.toList())
     val calls = mutableListOf<String>()
     var needsAdmin: Boolean? = null
+    var held: CompletableDeferred<Unit>? = null
 
     private fun next(call: String): OwnSignInEnd {
         calls += call
@@ -48,7 +52,14 @@ class FakeSignIns(
         server: OwnServerForm,
         user: String,
         password: String,
-    ) = next("signIn $again ${server.address} ${server.caFile} $user $password")
+    ): OwnSignInEnd {
+        val call = "signIn $again ${server.address} ${server.caFile} $user $password"
+        held?.let {
+            calls += "held $call"
+            it.await()
+        }
+        return next(call)
+    }
 
     override suspend fun createAdmin(
         server: OwnServerForm,
