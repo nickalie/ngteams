@@ -346,6 +346,27 @@ class SelfUpdateTest {
         }
     }
 
+    @Test
+    fun aRateLimitOfAnEarlierProcessHoldsTheChecksOfTheNextOneBack() {
+        val before = FakeGitHub()
+        before.limits[LATEST_RELEASE_API] = RateLimited(600_000)
+        update(before).check()
+        assertEquals(listOf(LATEST_RELEASE_API), before.asked)
+        assertTrue(File(folder.root, "hold").exists())
+
+        // the app restarts: a new process reads the same hold file
+        val after = FakeGitHub()
+        val update = update(after)
+        update.check()
+        assertTrue(after.asked.isEmpty())
+        advance(629_999)
+        assertTrue("no request before GitHub's wait", after.asked.isEmpty())
+        assertEquals(UpdateState.Idle, update.state.value)
+        advance(1)
+        assertEquals(listOf(LATEST_RELEASE_API), after.asked)
+        assertEquals(UpdateState.Available("0.1.0.2"), update.state.value)
+    }
+
     private companion object {
         const val SESSION = 7
         const val LEFTOVER = 3

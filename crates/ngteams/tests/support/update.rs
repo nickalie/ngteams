@@ -601,3 +601,125 @@ fn a_release_found_during_a_download_keeps_the_limits_in_a_row(cx: &mut TestAppC
     advance(cx, Duration::from_secs(1));
     assert!(cx.update(check).is_some());
 }
+
+/// No request to the feed carries a credential.
+fn anonymous(feed: &Feed) {
+    let asked = feed.requests().join("\n").to_ascii_lowercase();
+    for credential in ["authorization", "token", "cookie"] {
+        assert!(!asked.contains(credential), "{credential} in {asked}");
+    }
+}
+
+/// The `Date` of GitHub's answers in these tests, and the same time in seconds since the epoch.
+const DATE: &str = "Wed, 21 Oct 2026 07:28:00 GMT";
+const DATE_EPOCH: u64 = 1_792_567_680;
+
+/// The check gets `limited`: no request goes to the feed and nothing shows before `wait` and the margin. Then the
+/// check finds 0.1.0.7 and downloads it.
+fn a_check_limited_by(limited: Reply, wait: Duration, cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, bytes) = archive_case(home.path(), "0.1.0.7");
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    feed.serve("/latest", limited);
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(feed.requests().len(), 1);
+    assert_eq!(status(cx), UpdateStatus::None, "nothing shows during the limit");
+    publish(&feed, "v0.1.0.7", &asset, &bytes);
+    advance(cx, (wait + RETRY_MARGIN).saturating_sub(Duration::from_secs(1)));
+    assert!(cx.update(check).is_none(), "a check by hand waits too");
+    assert_eq!(feed.requests().len(), 1, "no request before GitHub's wait");
+    assert_eq!(status(cx), UpdateStatus::None);
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 2);
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+    anonymous(&feed);
+}
+
+#[gpui::test]
+fn a_check_limited_with_retry_after_in_seconds_finds_the_update_after_the_wait(cx: &mut TestAppContext) {
+    let limited = Reply::status("429 Too Many Requests").with_headers("Retry-After: 120\r\n");
+    a_check_limited_by(limited, Duration::from_secs(120), cx);
+}
+
+#[gpui::test]
+fn a_check_limited_with_retry_after_as_a_date_finds_the_update_after_the_wait(cx: &mut TestAppContext) {
+    let limited = Reply::status("429 Too Many Requests").with_headers(&format!(
+        "Date: {DATE}\r\nRetry-After: Wed, 21 Oct 2026 07:33:00 GMT\r\n"
+    ));
+    a_check_limited_by(limited, Duration::from_secs(300), cx);
+}
+
+#[gpui::test]
+fn a_check_with_no_requests_left_finds_the_update_after_the_reset(cx: &mut TestAppContext) {
+    let limited = Reply::status("403 Forbidden").with_headers(&format!(
+        "Date: {DATE}\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n",
+        DATE_EPOCH + 600
+    ));
+    a_check_limited_by(limited, Duration::from_secs(600), cx);
+}
+
+#[gpui::test]
+fn a_check_limited_with_no_wait_finds_the_update_after_the_default_wait(cx: &mut TestAppContext) {
+    a_check_limited_by(Reply::status("429 Too Many Requests"), NO_WAIT_GIVEN, cx);
+}
+
+#[gpui::test]
+fn a_check_limited_with_a_huge_wait_finds_the_update_after_the_capped_wait(cx: &mut TestAppContext) {
+    let limited = Reply::status("429 Too Many Requests").with_headers("Retry-After: 86400\r\n");
+    a_check_limited_by(limited, teams_update::limit::WAIT_MAX, cx);
+}
+
+#[gpui::test]
+fn a_press_whose_sha256sums_is_rate_limited_waits_then_the_update_installs_as_before(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, bytes) = archive_case(home.path(), "0.1.0.7");
+    let root = installation.root().to_path_buf();
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    feed.serve(&format!("/download/v0.1.0.7/{asset}"), Reply::ok(vec![0; 10]));
+    let app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    failed_at_its_checksum(cx);
+    feed.serve(&format!("/download/v0.1.0.7/{asset}"), Reply::ok(bytes.clone()));
+    feed.serve(
+        "/download/v0.1.0.7/SHA256SUMS",
+        Reply::status("429 Too Many Requests").with_headers("Retry-After: 300\r\n"),
+    );
+    assert_eq!(pressed(cx), None);
+    assert_eq!(status(cx), UpdateStatus::None, "nothing shows during the limit");
+    let asked = feed.requests().len();
+    advance(cx, Duration::from_secs(329));
+    assert_eq!(pressed(cx), None);
+    assert!(cx.update(check).is_none());
+    assert_eq!(feed.requests().len(), asked, "no request before GitHub's wait");
+    publish(&feed, "v0.1.0.7", &asset, &bytes);
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 2);
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+    assert_eq!(pressed(cx), None);
+    assert_eq!(fs::read_to_string(root.join(IDENTITY)).unwrap(), "0.1.0.7\n");
+    assert_eq!(app.quits.get(), 1);
+    anonymous(&feed);
+}
+
+#[gpui::test]
+fn a_failure_between_rate_limits_starts_the_delay_again(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.5");
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    let _app = started_with(cx, installation, &feed, Some(Duration::from_secs(1)));
+    advance(cx, Duration::from_secs(1));
+    advance(cx, Duration::from_secs(90));
+    assert_eq!(checks(&feed), 2);
+    feed.serve("/latest", Reply::status("500 Internal Server Error"));
+    advance(cx, Duration::from_secs(180));
+    assert_eq!(checks(&feed), 3, "the delay doubled");
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    advance(cx, EVERY);
+    assert_eq!(checks(&feed), 4, "a failure: the next check after the usual hour");
+    advance(cx, Duration::from_secs(89));
+    assert_eq!(checks(&feed), 4);
+    advance(cx, Duration::from_secs(1));
+    assert_eq!(checks(&feed), 5, "the delay did not double");
+    assert_eq!(status(cx), UpdateStatus::None);
+}
