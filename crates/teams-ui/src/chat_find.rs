@@ -107,9 +107,12 @@ impl ChatFind {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
-        let subscription = cx.subscribe_in(&input, window, |this: &mut Self, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                this.enter(window, cx);
+        let subscription = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
+            match event {
+                InputEvent::PressEnter { .. } => this.enter(cx),
+                // a highlight is of the results of the query searched, not of the new text
+                InputEvent::Change => this.clear_highlight(cx),
+                _ => {}
             }
         });
         trace.record(&TraceLine::new("chat-find", "opened").conversation(&conversation));
@@ -181,16 +184,22 @@ impl ChatFind {
     pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_value(query.to_owned(), window, cx));
+        self.clear_highlight(cx);
     }
 
     /// Enter: the result highlighted opens, else what is typed is searched.
-    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn enter(&mut self, cx: &mut Context<Self>) {
         if let Some(at) = self.highlighted {
             self.open(at, cx);
             return;
         }
-        let _ = window;
         self.search(cx);
+    }
+
+    fn clear_highlight(&mut self, cx: &mut Context<Self>) {
+        if self.highlighted.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Searches the conversation for what is typed; a query too short searches nothing.
@@ -216,7 +225,8 @@ impl ChatFind {
         cx.notify();
     }
 
-    /// Reads the hits older than those shown, when the store may hold more.
+    /// Reads the hits older than those shown, when the store may hold more. The page starts at the oldest hit's
+    /// millisecond, not before it, so that the hits of that same millisecond cut from the last page come too.
     pub fn read_more(&mut self, cx: &mut Context<Self>) {
         let Found::Hits { hits, more: true } = &self.found else {
             return;
@@ -228,7 +238,7 @@ impl ChatFind {
             return;
         };
         self.reading_more = true;
-        self.asking = Some(self.ask(self.query.clone(), Some(oldest), cx));
+        self.asking = Some(self.ask(self.query.clone(), Some(oldest.saturating_add(1)), cx));
     }
 
     /// Asks the store for the hits of `query` (older than `before`, when given) and shows them.
@@ -262,8 +272,10 @@ impl ChatFind {
             Found::Hits { hits, more } if older => {
                 let known: std::collections::HashSet<String> =
                     hits.iter().map(|hit| hit.target.message.clone()).collect();
+                let before = hits.len();
                 hits.extend(page.into_iter().filter(|hit| !known.contains(&hit.target.message)));
-                *more = full;
+                // a full page of only the hits shown (one millisecond holding a page) cannot go further
+                *more = full && hits.len() > before;
             }
             found => *found = Found::Hits { hits: page, more: full },
         }
@@ -271,8 +283,8 @@ impl ChatFind {
         cx.notify();
     }
 
-    /// Up (-1) or Down (1) through the results; Up from the first gives the box its text back. Down at the last reads
-    /// the older hits.
+    /// Up (-1) or Down (1) through the results; Up from the first leaves the results (Enter searches again). Down at
+    /// the last reads the older hits.
     pub fn move_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
         let count = self.hits().len();
         if count == 0 {

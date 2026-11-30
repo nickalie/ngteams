@@ -363,6 +363,27 @@ fn the_older_hits_come_when_the_keyboard_reaches_the_last_one() {
 }
 
 #[test]
+fn the_hits_of_the_millisecond_at_a_page_s_end_all_come_with_the_older_ones() {
+    let rig = seeded();
+    {
+        let mut messages = rig.core.messages.lock().unwrap();
+        let ab = messages.get_mut(AB).unwrap();
+        // the last hit of the first page and the first one after it arrived in the same millisecond
+        let last_of_page = ab[ZEPPELINS - MAX_HITS].arrival_time;
+        ab[ZEPPELINS - MAX_HITS - 1].arrival_time = last_of_page;
+    }
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
+    draw(cx);
+    let mut shown: Vec<String> = hits(&find, cx).into_iter().map(|(id, _, _)| id).collect();
+    assert_eq!(shown.len(), ZEPPELINS, "each hit once");
+    shown.sort();
+    shown.dedup();
+    assert_eq!(shown.len(), ZEPPELINS, "none twice");
+}
+
+#[test]
 fn the_older_hits_come_when_the_list_is_scrolled_to_its_end() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
@@ -407,6 +428,35 @@ fn up_down_and_enter_open_the_result_highlighted() {
     cx.simulate_keystrokes("up up");
     draw(cx);
     assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), None);
+}
+
+#[test]
+fn a_new_query_typed_after_a_highlight_is_searched_on_enter() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(0));
+    cx.update(|window, cx| find.update(cx, |find, cx| find.focus(window, cx)));
+    cx.simulate_input("balloon");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).highlighted()),
+        None,
+        "typing drops the highlight"
+    );
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        hits(&find, cx),
+        [("9001".to_owned(), YOU.to_owned(), "<p>a balloon from me</p>".to_owned())]
+    );
+    let view = chat_view(&shell, cx);
+    assert_eq!(
+        cx.update(|_, cx| view.read(cx).selected().map(str::to_owned)),
+        None,
+        "no hit opened"
+    );
 }
 
 #[test]
@@ -532,4 +582,34 @@ fn in_a_channel_it_finds_the_channel_s_messages_and_a_reply_opens_its_thread() {
         "the reply's thread is open"
     );
     assert!(pane(&shell, cx).is_some(), "the pane stays");
+    cx.update(|window, cx| find.update(cx, |find, cx| find.focus(window, cx)));
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(pane(&shell, cx).is_none());
+    let thread = cx.update(|_, cx| channel.read(cx).thread().map(|(_, view)| view.clone()).unwrap());
+    let compose = cx.update(|_, cx| thread.read(cx).compose().clone());
+    assert!(
+        cx.update(|window, cx| compose.read(cx).focused(window, cx)),
+        "the open thread's box has the keyboard"
+    );
+}
+
+#[test]
+fn escape_in_a_channel_gives_the_keyboard_to_its_posts_box() {
+    let rig = seeded();
+    team(&rig);
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
+    draw(cx);
+    open_find(&shell, cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    let channel = cx
+        .update(|_, cx| shell.read(cx).channel().cloned())
+        .expect("the channel is shown");
+    let compose = cx.update(|_, cx| channel.read(cx).posts().read(cx).compose().clone());
+    assert!(
+        cx.update(|window, cx| compose.read(cx).focused(window, cx)),
+        "the posts' box has the keyboard"
+    );
 }

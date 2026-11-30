@@ -1,5 +1,6 @@
 //! Local search: the messages the account's store holds, found by their text, the newest first, for the title bar's
-//! search ([`crate::global_search`]), whose results show them beside the service's.
+//! search ([`crate::global_search`]), whose results show them beside the service's, and for Find in chat
+//! ([`crate::chat_find`]), whose hits are of one conversation ([`hits_of`]).
 //!
 //! - **Only the store** ([`Core::search`]): the engine's index of each stored message's plain text.
 //! - **The query** is what the user typed, at least [`MIN_QUERY`] characters; the store quotes it, so nothing typed is
@@ -33,7 +34,7 @@ pub struct HitTarget {
     pub message: String,
     /// The message's arrival time (ms): how far back the chat view reads to show it.
     pub arrival_time: i64,
-    /// In a channel, the thread it is in (its post's id), the service's search says: where the channel view opens.
+    /// In a channel, the thread it is in (its post's id): where the channel view opens it.
     pub thread: Option<String>,
 }
 

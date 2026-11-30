@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::chat_find::{ChatFind, ChatFindEvent};
+use crate::compose::Compose;
 
 impl Shell {
     /// Find in chat, while it is open.
@@ -47,17 +48,29 @@ impl Shell {
         cx.notify();
     }
 
-    /// Closes Find in chat; the keyboard goes back to the chat's box, or to the shell.
+    /// Closes Find in chat; the keyboard goes back to the conversation's box (in a channel, the open thread's, else
+    /// the posts'), or to the shell.
     fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find = None;
-        match (&self.main, &self.chat) {
-            (Main::Chat(id), Some(chat)) if chat.read(cx).conversation() == id => {
-                let compose = chat.read(cx).compose().clone();
-                compose.update(cx, |compose, cx| compose.focus(window, cx));
-            }
-            _ => self.focus.focus(window, cx),
+        match self.conversation_compose(cx) {
+            Some(compose) => compose.update(cx, |compose, cx| compose.focus(window, cx)),
+            None => self.focus.focus(window, cx),
         }
         cx.notify();
+    }
+
+    fn conversation_compose(&self, cx: &App) -> Option<Entity<Compose>> {
+        let view = match (&self.main, &self.chat, &self.channel) {
+            (Main::Chat(id), Some(chat), _) if chat.read(cx).conversation() == id => chat.clone(),
+            (Main::Channel(id), _, Some((channel, _))) if channel.read(cx).channel() == id.as_str() => {
+                let channel = channel.read(cx);
+                channel
+                    .thread()
+                    .map_or_else(|| channel.posts().clone(), |(_, thread)| thread.clone())
+            }
+            _ => return None,
+        };
+        Some(view.read(cx).compose().clone())
     }
 
     /// Drops Find in chat once its conversation isn't shown.

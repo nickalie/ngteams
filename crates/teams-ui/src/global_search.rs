@@ -1566,7 +1566,7 @@ pub fn results_page(search: &Entity<GlobalSearch>, palette: Palette, cx: &App) -
     }
     sections.extend(place_sections(this, tab, search, palette, cx));
     if sections.is_empty() {
-        sections.push(empty_results(results.loading(), this.failed(), palette).into_any_element());
+        sections.push(empty_results(results.loading(), this.failed(), &results.query, palette).into_any_element());
     }
     let leave = search.clone();
     div()
@@ -1859,19 +1859,19 @@ fn place_row(
 }
 
 /// The results while the tab has none: searching, failed, or nothing found.
-fn empty_results(loading: bool, failed: bool, palette: Palette) -> gpui::Div {
-    let (glyph, title, hint) = if loading {
-        (Glyph::LOADING, "Searching…", "")
+fn empty_results(loading: bool, failed: bool, query: &str, palette: Palette) -> gpui::Div {
+    let (glyph, title, hint): (_, SharedString, _) = if loading {
+        (Glyph::LOADING, "Searching…".into(), "")
     } else if failed {
         (
             Glyph::CIRCLE_ALERT,
-            "The search didn't answer",
+            "The search didn't answer".into(),
             "Check the connection, then try another tab or search again",
         )
     } else {
         (
             Glyph::SEARCH,
-            "No results found",
+            format!("We couldn't find any results for '{query}'").into(),
             "Check for spelling or try searching for another term",
         )
     };
