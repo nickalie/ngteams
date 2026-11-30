@@ -398,6 +398,8 @@ files and the password in base64).
 The tests run in this order, and each class goes on from the app data of the class before it:
 
 - `FirstRunE2eTest`: on an app with no data, the first-run screen shows. "Confirm" shows the sign-in.
+- `SignInFormE2eTest`: "Show password" goes on and off and keeps the password. "Choose file" keeps a copy of a PEM
+  file, and "Remove file" clears it. A file over 1 MiB is refused. A file that is not a PEM file stops the sign-in with an error.
 - `SignInErrorsE2eTest`: a wrong password, a server that only the test certificate authority trusts (without the CA
   file, the TLS verifier of the platform refuses it), and a server that does not answer. Each shows the error of the
   desktop and stores nothing.
@@ -405,11 +407,15 @@ The tests run in this order, and each class goes on from the app data of the cla
   The test answers the file picker of the system with Espresso-Intents. The rail switches between the accounts.
 - `RelaunchE2eTest`: in a new process, both accounts are still signed in: the facade opens their tokens, which the
   key in the Android Keystore sealed.
+- `LaterSignInE2eTest`: "Cancel" and the back gesture close a later sign-in. The form of the first administrator
+  refuses an empty setup code and a wrong one. "Back" and the back gesture go from the other forms to the sign-in form.
 - `FirstAdminE2eTest`: the address of the second server shows the form of the first administrator. The setup code
   creates the administrator, which signs in.
 - `NewPasswordE2eTest`: a user whose password must change gets the form of a new password, then signs in.
 - `SignOutE2eTest`: "Sign out" keeps the account signed out until it signs in again. "Sign out and remove" takes it
   off the rail and the device.
+- `LostKeyE2eTest`: the test deletes the key in the Android Keystore. In a new process, each account shows signed
+  out, and a sign-in again works with a new key.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

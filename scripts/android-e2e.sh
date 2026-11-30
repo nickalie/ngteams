@@ -68,8 +68,8 @@ TEST_APK="$APKS/androidTest/github/qa/app-github-qa-androidTest.apk"
 APP_ID=com.nickalie.ngteams.qa
 RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 # The order matters: each class goes on from the app data that the class before it left.
-CLASSES=(FirstRunE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest FirstAdminE2eTest NewPasswordE2eTest
-  SignOutE2eTest HarnessReachE2eTest)
+CLASSES=(FirstRunE2eTest SignInFormE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest LaterSignInE2eTest
+  FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest HarnessReachE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
 

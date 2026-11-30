@@ -62,16 +62,25 @@ fun ComposeTestRule.pickCa(
     pemBase64: String,
     name: String,
 ) {
+    pickFile(Base64.decode(pemBase64, Base64.DEFAULT), name)
+    waitForText(name)
+}
+
+/** Picks a file with [bytes] in the CA field, as the file [name], through the answered file picker of the system. */
+fun ComposeTestRule.pickFile(
+    bytes: ByteArray,
+    name: String,
+) {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val file = File(context.cacheDir, name)
-    file.writeBytes(Base64.decode(pemBase64, Base64.DEFAULT))
+    file.writeBytes(bytes)
     Intents.init()
     try {
         val picked = Intent().setData(Uri.fromFile(file))
         intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
             .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, picked))
         onNodeWithTag("sign-in-ca-choose").performScrollTo().performClick()
-        waitForText(name)
+        waitForIdle()
     } finally {
         Intents.release()
     }
