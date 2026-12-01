@@ -1455,7 +1455,7 @@ Fixture: `tests/fixtures/chatsvc/lines.json`.
   line ends and the addresses in a paste, and the send links the address at the end. Such a link follows its text when
   the user edits it, also a link of its own address in a message loaded to be edited. "Remove link" takes it off,
   and that text is not linked again by a space or by the send. A plain address in a message loaded to be edited
-  stays plain when it is saved. A pasted link keeps its address. Its rule takes out the end punctuation and closing brackets also
+  stays plain when it is saved, until the user types in it. A pasted link keeps its address. Its rule takes out the end punctuation and closing brackets also
   after a paste. It also draws a web address in a received message's plain text as a link.
 - With a link in the compose box the client asked the async gateway for its preview, `GET
   /urlp/v1/url/info?url=<url>` (a read: the gateway fetched the URL and answered its title, status and favicon;

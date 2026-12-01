@@ -859,17 +859,48 @@ fn a_pasted_link_keeps_its_address_next_to_other_text() {
     );
 }
 
+fn saved_html(doc: &Doc) -> String {
+    teams_ui::compose::message_of(doc, &[])
+        .unwrap()
+        .unwrap()
+        .html()
+        .to_owned()
+}
+
+#[test]
+fn a_plain_address_that_ends_a_loaded_message_stays_plain_when_it_is_saved() {
+    let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
+    let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let built = saved_html(&doc);
+    assert!(!built.contains("<a href"), "{built}");
+    doc.insert_text(Pos::new(0, 0), "so ", Attrs::default());
+    let built = saved_html(&doc);
+    assert!(
+        !built.contains("<a href"),
+        "text typed before it does not link it: {built}"
+    );
+}
+
+#[test]
+fn a_plain_address_of_a_loaded_message_is_linked_when_the_user_types_in_it() {
+    let (host, cx) = editor_window();
+    let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
+    let loaded = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let editor = editor_of(&host, cx);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.set_doc(loaded, cx)));
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("/guide");
+    let built = saved_html(&doc_of(&host, cx));
+    assert!(built.contains("<a href=\"https://example.test/a/guide\""), "{built}");
+}
+
 #[test]
 fn a_plain_address_of_a_loaded_message_stays_plain_when_it_is_saved() {
     let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
     let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
     let end = Pos::new(0, doc.blocks[0].len());
     doc.insert_text(end, " and https://example.test/b", Attrs::default());
-    let built = teams_ui::compose::message_of(&doc, &[])
-        .unwrap()
-        .unwrap()
-        .html()
-        .to_owned();
+    let built = saved_html(&doc);
     assert!(!built.contains("<a href=\"https://example.test/a\""), "{built}");
     assert!(
         built.contains("<a href=\"https://example.test/b\""),

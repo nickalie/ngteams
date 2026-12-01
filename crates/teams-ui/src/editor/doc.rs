@@ -25,6 +25,9 @@ pub struct Attrs {
     pub auto: bool,
     /// Whether the user took a link off this text ("Remove link"), so that it is never made a link of again by itself.
     pub unlinked: bool,
+    /// Whether this text is a plain web address of a loaded text ([`Block::hold_plain_addresses`]), so that it is not
+    /// made a link of by itself until the user types in it.
+    pub held: bool,
     /// The mention it is, by whom it names (a work account's MRI, or a group chat's id for everyone in it).
     pub mention: Option<String>,
 }
@@ -37,6 +40,7 @@ impl Attrs {
         Self {
             mention: None,
             unlinked: false,
+            held: false,
             ..self.clone()
         }
     }
@@ -321,9 +325,7 @@ impl Block {
             return;
         }
         for found in find_links(&self.text()) {
-            if found.range.start < range.end
-                && range.start < found.range.end
-                && self.all(found.range.clone(), &Attrs::is_free) == Some(true)
+            if found.range.start < range.end && range.start < found.range.end && self.can_autolink(found.range.clone())
             {
                 self.link_automatically(found.range, &found.href);
             }
@@ -361,14 +363,14 @@ impl Block {
             let touches = changed
                 .iter()
                 .any(|range| one.range.start <= range.end && range.start <= one.range.end);
-            if touches && self.all(one.range.clone(), &Attrs::is_free) == Some(true) {
+            if touches && self.can_autolink(one.range.clone()) {
                 self.link_automatically(one.range, &one.href);
             }
         }
     }
 
     /// Marks each link whose text is the web address it links to as automatic, so that it follows its text as one
-    /// typed does ([`Self::refresh_autolinks`]): a link of a message loaded to be edited, or of a paste.
+    /// typed does ([`Self::refresh_autolinks`]): a link of a message loaded to be edited.
     pub fn adopt_autolinks(&mut self) {
         if self.kind == Kind::Code {
             return;
@@ -381,17 +383,23 @@ impl Block {
         }
     }
 
-    /// Marks each web address in its plain text as one whose link was removed, so that it stays plain text as it was
-    /// loaded ([`Attrs::remove_link`]).
+    /// Marks each web address in its plain text as held ([`Attrs::held`]), so that it stays plain text as it was
+    /// loaded until the user types in it.
     pub fn hold_plain_addresses(&mut self) {
         if self.kind == Kind::Code {
             return;
         }
         for one in find_links(&self.text()) {
             if self.all(one.range.clone(), &Attrs::is_free) == Some(true) {
-                self.apply(one.range, &Attrs::remove_link);
+                self.apply(one.range, &|attrs: &mut Attrs| attrs.held = true);
             }
         }
+    }
+
+    /// Whether the web address at `range` may be made a link of by itself: it is free, and not all of it is held.
+    fn can_autolink(&self, range: Range<usize>) -> bool {
+        self.all(range.clone(), &Attrs::is_free) == Some(true)
+            && self.all(range, &|attrs: &Attrs| attrs.held) != Some(true)
     }
 
     /// Each link that is automatic or not as `auto` asks: its text's range and its address.
