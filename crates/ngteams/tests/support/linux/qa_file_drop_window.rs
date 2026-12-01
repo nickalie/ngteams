@@ -1627,6 +1627,7 @@ fn child() -> SandboxResult {
                 let _ = window.update(cx, |_, window, _| {
                     after_frames(window, 3, |_, _| say("ready"));
                 });
+                qa1188_gaps::watch_enter(cx);
                 answer(window, cx);
             }
             Err(failed) => {
@@ -1848,16 +1849,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
             view.pending_items().map(|pending| pending.files.len()).sum(),
         )
     });
-    let channel = shell_ref
-        .channel()
-        .filter(|_| matches!(shell_ref.main(), Main::Channel(_)));
-    let post_send = channel.map(|channel| qa1188_gaps::send_state(channel.read(cx).posts(), cx));
-    let thread_send = channel.and_then(|channel| {
-        channel
-            .read(cx)
-            .thread()
-            .map(|(_, thread)| qa1188_gaps::send_state(thread, cx))
-    });
+    let (post_send, thread_send) = qa1188_gaps::channel_send(shell_ref, cx);
     json!({
         "main": main,
         "post_send": post_send,
@@ -1866,6 +1858,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
         "status": status,
         "pending": pending,
         "pending_files": pending_files,
+        "enter_drawn_ms": qa1188_gaps::enter_drawn_ms(),
         "width": f32::from(window.viewport_size().width),
         "keyboard": window.last_input_was_keyboard(),
         "chat": chat,

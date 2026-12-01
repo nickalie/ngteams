@@ -5,8 +5,8 @@
 //! - **Several files**: the message shows at once with both cards while the files are shared, then sent once.
 //! - **A slow share**: the message stays in the chat, sending, for the whole share; nothing is posted until it ends.
 //! - **A failed share**: the message shows failed and posts nothing; "Send again" shares the file again and posts once.
-//! - **A close while the share waits**, the share ending meanwhile: the app closes once the post went, and after the
-//!   restart the message is there once and is not sent again.
+//! - **A close while the share waits**: the share stops and the app closes at once; after the restart the message
+//!   shows failed and unsent, and goes only after "Send again", once.
 //! - **The app killed while the share waits**: after the restart the message is still there, failed and not sent; it
 //!   goes only after "Send again", once.
 //! - **A reply** in a chat, **a channel's post** and **a channel's reply**: each shows at once, then once.
@@ -16,7 +16,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Entity};
+use gpui::{App, Entity, Window};
 use serde_json::{Value, json};
 use teams_mock::{AB_CHAT, ABC_CHAT, LAB_B, LAB_C, PostTwist};
 use teams_ui::chat_view::{Body, ChatView};
@@ -27,7 +27,7 @@ use super::{SETTLE, User, WAIT, ensure, launch_on, say, text_line};
 
 /// How late the mock answers a post: long enough for the shots of the sending state.
 const SLOW: Duration = Duration::from_secs(8);
-/// The longest wait for the post to show after Enter.
+/// The longest time from Enter to the frame that draws the post, by the app's clock.
 const AT_ONCE: Duration = Duration::from_secs(2);
 /// How long a check holds a file's share: longer than the time the user saw the message gone.
 const SHARE_HELD: Duration = Duration::from_secs(15);
@@ -57,6 +57,96 @@ pub(super) const CHECKS: [super::Check; 10] = [
 
 // --- the child's side ---
 
+/// How long a watch of an Enter looks for its post before it gives up.
+const WATCHED: Duration = Duration::from_secs(30);
+
+/// The last Enter in the app, by the app's clock: the posts on their way the shown views held as it came, whether a
+/// frame held one more, and how long after the Enter the frame after that one began, the post drawn.
+struct Enter {
+    at: Instant,
+    before: usize,
+    held: bool,
+    drawn: Option<Duration>,
+}
+
+static ENTER: std::sync::Mutex<Option<Enter>> = std::sync::Mutex::new(None);
+
+fn last_enter() -> std::sync::MutexGuard<'static, Option<Enter>> {
+    ENTER.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Watches each Enter for the frame that draws its post: the "at once" checks measure in the app's own clock, so a
+/// loaded host's delays in the input and in the parent's polls don't count.
+pub(super) fn watch_enter(cx: &mut App) {
+    cx.intercept_keystrokes(|event, window, cx| {
+        if event.keystroke.key != "enter" {
+            return;
+        }
+        let before = shell_of(window, cx).map_or(0, |shell| on_their_way(&shell, cx));
+        *last_enter() = Some(Enter {
+            at: Instant::now(),
+            before,
+            held: false,
+            drawn: None,
+        });
+        window.on_next_frame(after_enter);
+    })
+    .detach();
+}
+
+/// Each frame after an Enter, before it draws: once a frame held one more post on its way, this one began after it
+/// was drawn.
+fn after_enter(window: &mut Window, cx: &mut App) {
+    let held = {
+        let mut enter = last_enter();
+        let Some(enter) = enter.as_mut().filter(|enter| enter.drawn.is_none()) else {
+            return;
+        };
+        if enter.held {
+            enter.drawn = Some(enter.at.elapsed());
+            return;
+        }
+        if enter.at.elapsed() > WATCHED {
+            return;
+        }
+        enter.before
+    };
+    let more = shell_of(window, cx).is_some_and(|shell| on_their_way(&shell, cx) > held);
+    if let Some(enter) = last_enter().as_mut() {
+        enter.held = more;
+    }
+    window.on_next_frame(after_enter);
+}
+
+/// How long after the last Enter a frame drew its post, in ms; `None` before one did.
+pub(super) fn enter_drawn_ms() -> Option<u128> {
+    last_enter().as_ref()?.drawn.map(|drawn| drawn.as_millis())
+}
+
+fn shell_of(window: &Window, cx: &App) -> Option<Entity<Shell>> {
+    let kit = window.root::<teams_ui::window::KitRoot>()??;
+    let root = kit.read(cx).view().clone().downcast::<teams_ui::view::Root>().ok()?;
+    root.read(cx).shell_in(cx).cloned()
+}
+
+/// The posts on their way in the shown chat, or in the shown channel's posts and reply.
+fn on_their_way(shell: &Entity<Shell>, cx: &App) -> usize {
+    let shell = shell.read(cx);
+    let count = |view: &Entity<ChatView>| view.read(cx).pending_items().count();
+    let chat = shell
+        .chat()
+        .filter(|_| matches!(shell.main(), Main::Chat(_)))
+        .map_or(0, count);
+    let channel = shell
+        .channel()
+        .filter(|_| matches!(shell.main(), Main::Channel(_)))
+        .map_or(0, |channel| {
+            let channel = channel.read(cx);
+            count(channel.posts()) + channel.thread().map_or(0, |(_, thread)| count(thread))
+        });
+    chat + channel
+}
+
 /// The status of the newest own message in `view`, and its posts on their way and their files.
 pub(super) fn send_state(view: &Entity<ChatView>, cx: &App) -> Value {
     let view = view.read(cx);
@@ -68,6 +158,14 @@ pub(super) fn send_state(view: &Entity<ChatView>, cx: &App) -> Value {
         "pending": view.pending_items().count(),
         "pending_files": view.pending_items().map(|pending| pending.files.len()).sum::<usize>(),
     })
+}
+
+/// The send states of the shown channel's posts and of its open reply, as [`send_state`] gives them.
+pub(super) fn channel_send(shell: &Shell, cx: &App) -> (Option<Value>, Option<Value>) {
+    let channel = shell.channel().filter(|_| matches!(shell.main(), Main::Channel(_)));
+    let post = channel.map(|channel| send_state(channel.read(cx).posts(), cx));
+    let thread = channel.and_then(|channel| channel.read(cx).thread().map(|(_, thread)| send_state(thread, cx)));
+    (post, thread)
 }
 
 /// The verbs of these checks: `receipts on|off`, `copies <text>`; `None` for another verb.
@@ -210,15 +308,23 @@ impl User<'_> {
         Ok([pair[0].as_u64().unwrap_or(0), pair[1].as_u64().unwrap_or(0)])
     }
 
-    /// Waits until `view`'s send state (`chat`, `post_send` or `thread_send`) shows a post on its way, within
-    /// [`AT_ONCE`] of `sent_at`: that state.
+    /// Waits until `view`'s send state (`chat`, `post_send` or `thread_send`) shows a post on its way, a frame having
+    /// drawn it within [`AT_ONCE`] of the Enter by the app's clock: that state.
     fn shown_at_once(&mut self, view: &str, sent_at: Instant) -> SandboxResult<Value> {
         let send = self.send_until(view, "the post as sending", AT_ONCE + WAIT, sending)?;
-        say(&format!("  shown {:?} after Enter", sent_at.elapsed()));
-        ensure(sent_at.elapsed() < AT_ONCE, || {
-            format!("the post showed {:?} after Enter: {send}", sent_at.elapsed())
-        })?;
+        say(&format!("  seen {:?} after Enter", sent_at.elapsed()));
+        self.drawn_at_once()?;
         Ok(send)
+    }
+
+    /// How long after the last Enter a frame drew its post, by the app's clock: under [`AT_ONCE`].
+    pub(super) fn drawn_at_once(&mut self) -> SandboxResult {
+        let state = self.until("a frame with the post", |state| state["enter_drawn_ms"].is_u64())?;
+        let drawn = Duration::from_millis(state["enter_drawn_ms"].as_u64().unwrap_or(u64::MAX));
+        say(&format!("  drawn {drawn:?} after Enter, by the app's clock"));
+        ensure(drawn < AT_ONCE, || {
+            format!("a frame drew the post {drawn:?} after Enter: {state}")
+        })
     }
 
     /// Waits until `view`'s send state takes `wanted`, within `wait`.

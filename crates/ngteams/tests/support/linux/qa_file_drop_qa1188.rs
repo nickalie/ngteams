@@ -8,7 +8,7 @@
 //! - **A failed send**: the post is refused; the message stays in the chat, failed, with "Send again". A click on it
 //!   sends the message again, and it is sent.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::Value;
 use teams_mock::{AB_CHAT, LAB_B, PostTwist};
@@ -18,8 +18,6 @@ use super::{User, WAIT, ensure, say};
 
 /// How late the mock answers a post: long enough for the shots of the sending state.
 const SLOW: Duration = Duration::from_secs(12);
-/// The longest wait for the post to show as sending after Enter: a frame or two, with the state's round trip.
-const AT_ONCE: Duration = Duration::from_secs(2);
 /// The longest wait for "Seen": the view reads the horizons again every `SEEN_POLL`.
 const SEEN_WAIT: Duration = Duration::from_secs(40);
 
@@ -41,17 +39,14 @@ fn status_id(state: &Value) -> &str {
 
 impl User<'_> {
     /// Sends what the box holds with Enter after a made-up line, the post answered late: the line, once the view showed
-    /// it as sending within [`AT_ONCE`].
+    /// it as sending, drawn at once ([`User::drawn_at_once`]).
     fn send_slowly(&mut self) -> SandboxResult<String> {
         self.mock.twist_next_post(PostTwist::Slow(SLOW));
         let line = self.type_and_send()?;
-        let sent_at = Instant::now();
-        let state = self.until("the post as sending", |state| {
+        self.until("the post as sending", |state| {
             status(state) == "sending" && status_id(state).starts_with("pending-")
         })?;
-        ensure(sent_at.elapsed() < AT_ONCE, || {
-            format!("the post showed {:?} after Enter: {state}", sent_at.elapsed())
-        })?;
+        self.drawn_at_once()?;
         Ok(line)
     }
 
