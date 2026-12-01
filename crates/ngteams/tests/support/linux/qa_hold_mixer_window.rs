@@ -14,8 +14,8 @@
 //!
 //! - **`caller-hold`**: a calls b, b answers. Before the hold, a's and b's cameras and a's share go by `renegotiate`.
 //!   a clicks Hold, and the call moves onto the mixer. While a holds the call, b's camera and share go to b's mixer
-//!   links. a's camera key does not send a media change. a clicks Resume. Then a's and b's cameras and shares go to
-//!   their own mixer links, and the mixer gets a's camera frames.
+//!   links. Resume reads at rest. a's camera and microphone keys change nothing (Teams greys them out). a clicks
+//!   Resume. Then a's and b's cameras and shares go to their own mixer links, and the mixer gets a's camera frames.
 //! - **`callee-hold`**: the same call, and b (the callee) holds and resumes it. While b holds the call, a's camera goes
 //!   to a's mixer links. After the resume, both cameras and b's share go to their mixer links.
 //! - **`failure-ack`**: a calls b and holds the call. The acknowledgement of a's answer to the mixer is a `Failure`,
@@ -254,8 +254,9 @@ fn parent() -> SandboxResult {
 type Step = fn(&mut User<'_>, &Service<'_>, &mut AppUnderTest, &mut AppUnderTest) -> SandboxResult;
 
 /// a calls b and b answers. Before the hold, both cameras and a's share go by `renegotiate`. a holds the call and it
-/// moves onto the mixer: b's camera and share go to b's mixer links, and a's camera key sends nothing. a resumes: both
-/// cameras and shares go to each end's mixer links, and the mixer gets a's camera.
+/// moves onto the mixer: b's camera and share go to b's mixer links, Resume reads at rest, and a's camera and
+/// microphone keys change nothing. a resumes: both cameras and shares go to each end's mixer links, and the mixer gets
+/// a's camera.
 fn caller_hold(
     user: &mut User<'_>,
     service: &Service<'_>,
@@ -275,6 +276,7 @@ fn caller_hold(
     user.b.shot(&format!("qa1194-caller-held-b-{}.png", theme()))?;
     camera_at_mixer(&mut user.b, b, service, LAB_B, &moved_b, "b during a's hold")?;
     share_at_mixer(&mut user.b, b, service, LAB_B, "b during a's hold")?;
+    resume_readable(&mut user.a)?;
     holder_camera_key(&mut user.a, a, service, LAB_A)?;
 
     hold(&mut user.a, service, LAB_A, false)?;
@@ -597,9 +599,9 @@ fn share_at_mixer(
     Ok(())
 }
 
-/// The holder presses the camera key while it holds the call (Teams greys the camera out). The test records what
-/// the key did (QA 1194 found that it turns the camera on and sends the media change), shows no refusal, and turns
-/// the camera off again so the later checks start from off.
+/// The holder presses the camera and the microphone keys while it holds the call. Teams greys both out, so neither
+/// key changes the call: no media change goes out, the camera stays off, the microphone as it was, and no refusal
+/// shows (QA 1194 found that the camera key turned the camera on and sent the media change).
 fn holder_camera_key(
     side: &mut Side<'_>,
     app: &mut AppUnderTest,
@@ -608,29 +610,13 @@ fn holder_camera_key(
 ) -> SandboxResult {
     let ops = service.ops_by(account).len();
     let refusals = app.trace.refused();
+    let kinds_before = strings(&app.last_in_call().ok_or("no in-call line")?, "kinds");
     side.keys("ctrl+shift+o")?;
+    side.keys("ctrl+shift+m")?;
     thread::sleep(QUIET);
-    let sent = service.ops_by(account).split_off(ops);
     let told = app.trace.refusals().split_off(refusals);
-    let shown = app.last_in_call().ok_or("no in-call line")?;
+    let kinds = strings(&app.last_in_call().ok_or("no in-call line")?, "kinds");
     side.shot(&format!("qa1194-holder-camera-key-{}-{}.png", side.name, theme()))?;
-    let kinds = strings(&shown, "kinds");
-    say(&format!(
-        "{}: the camera key while it holds the call sent {sent:?}; refusals {told:?}; the call shows {kinds:?}",
-        side.name
-    ));
-    if !told.is_empty() {
-        return Err(format!(
-            "{}: the camera key during its hold showed a refusal: {told:?}",
-            side.name
-        )
-        .into());
-    }
-    if kinds.iter().any(|kind| kind == "camera-on") {
-        side.keys("ctrl+shift+o")?;
-        app.in_call(&["connected", "camera-off"])?;
-        thread::sleep(QUIET);
-    }
     let media: Vec<String> = service
         .ops_by(account)
         .split_off(ops)
@@ -638,10 +624,96 @@ fn holder_camera_key(
         .filter(|op| MEDIA_OPS.contains(&op.as_str()))
         .collect();
     say(&format!(
-        "{}: media changes while it held the call: {media:?}",
+        "{}: the camera and microphone keys while it holds the call: media {media:?}; refusals {told:?}; the call \
+         shows {kinds:?}",
         side.name
     ));
+    if !told.is_empty() {
+        return Err(format!("{}: the keys during its hold showed a refusal: {told:?}", side.name).into());
+    }
+    if !media.is_empty() || kinds.iter().any(|kind| kind == "camera-on") || kinds != kinds_before {
+        return Err(format!(
+            "{}: the keys changed the held call: media {media:?}, {kinds_before:?} -> {kinds:?}",
+            side.name
+        )
+        .into());
+    }
     Ok(())
+}
+
+/// Resume at rest (the pointer away), while the account holds the call: its caption reads against its own fill, as
+/// Teams draws its bordered Resume (QA 1194 found near-white text on a white button).
+fn resume_readable(side: &mut Side<'_>) -> SandboxResult {
+    side.park()?;
+    let shot = side.screen()?;
+    let (x, y) = side.hold_button()?.center();
+    let inside = Rect {
+        x: x - 22,
+        y: y - 6,
+        w: 44,
+        h: 12,
+    };
+    let contrast = caption_contrast(&shot, inside);
+    say(&format!(
+        "{}: Resume's caption at rest, contrast {contrast:.2}",
+        side.name
+    ));
+    if contrast < RESUME_CONTRAST {
+        return Err(format!(
+            "{}: Resume's caption at rest is hard to read in {inside:?}: contrast {contrast:.2}",
+            side.name
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// The least contrast Resume's caption keeps against its fill (WCAG's large text and UI parts).
+const RESUME_CONTRAST: f32 = 3.0;
+
+/// The contrast of the strongest pixel in `within` against its commonest colour (the fill under a caption).
+fn caption_contrast(image: &RgbImage, within: Rect) -> f32 {
+    let mut seen: Vec<([u8; 3], usize)> = Vec::new();
+    let mut pixels = Vec::new();
+    for y in within.y..within.bottom() {
+        for x in within.x..within.right() {
+            let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
+                continue;
+            };
+            let Some(&Rgb(pixel)) = image.get_pixel_checked(x, y) else {
+                continue;
+            };
+            pixels.push(pixel);
+            match seen.iter_mut().find(|(colour, _)| *colour == pixel) {
+                Some((_, count)) => *count += 1,
+                None => seen.push((pixel, 1)),
+            }
+        }
+    }
+    let Some((fill, _)) = seen.iter().max_by_key(|(_, count)| *count) else {
+        return 0.0;
+    };
+    let fill = luminance(*fill);
+    pixels
+        .into_iter()
+        .map(|pixel| {
+            let ink = luminance(pixel);
+            (fill.max(ink) + 0.05) / (fill.min(ink) + 0.05)
+        })
+        .fold(1.0, f32::max)
+}
+
+/// WCAG's relative luminance of an sRGB pixel.
+fn luminance(pixel: [u8; 3]) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.039_28 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(pixel[0]) + 0.7152 * channel(pixel[1]) + 0.0722 * channel(pixel[2])
 }
 
 /// The operations of a media change.

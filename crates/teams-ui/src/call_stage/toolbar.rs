@@ -101,11 +101,9 @@ impl CallStage {
             return Some(
                 selected_by(
                     "call-resume",
-                    Button::new("call-resume")
-                        .outline()
+                    resume_button(palette, cx)
                         .icon(Glyph::PLAY.icon())
                         .label("Resume")
-                        .text_color(rgb(palette.on_frame))
                         .tooltip("Resume the call")
                         .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::ToggleHold, cx))),
                 )
@@ -872,6 +870,22 @@ pub(super) fn frame_button(id: &'static str, palette: Palette, cx: &App) -> Butt
             .hover(ink.opacity(0.12).into())
             .active(ink.opacity(0.2).into()),
     )
+}
+
+/// Teams' bordered Resume, on the frame: the frame's ink on a faint fill of it, readable at rest and under the pointer
+/// (the kit's outline paints the theme's pale background under the frame's white ink).
+fn resume_button(palette: Palette, cx: &App) -> Button {
+    let ink = rgb(palette.on_frame);
+    Button::new("call-resume")
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(ink.opacity(0.12).into())
+                .foreground(ink.into())
+                .hover(ink.opacity(0.2).into())
+                .active(ink.opacity(0.28).into()),
+        )
+        .border_1()
+        .border_color(ink.opacity(0.6))
 }
 
 /// A toolbar control's face: its icon over its caption (none in a narrow window), in the control's own text colour.

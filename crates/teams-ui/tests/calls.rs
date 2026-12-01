@@ -4703,6 +4703,61 @@ fn the_share_shortcut_opens_the_same_picker_and_respects_hold() {
     assert!(!drawn(stage, "call-share-content"));
 }
 
+#[test]
+fn the_media_keys_do_nothing_while_the_account_holds_the_call_as_teams_greys_them() {
+    let feed = VideoFeed::new();
+    let rig = video_calling(&feed);
+    let (trace, written) = trace();
+    let (shell, cx) = shell_window(&rig, Some(AB), Arc::clone(&trace));
+    let (windows, _) = call_windows(&rig, &shell, &trace);
+    registered(&rig);
+    cx.simulate_keystrokes("ctrl-shift-c");
+    cx.run_until_parked();
+    status(&rig, 1, CallStatus::Connected);
+    let stage = stage(&rig, &windows);
+    rig.send(Event::CallHeld {
+        call: call(1),
+        held: true,
+    });
+    rig.cx.run_until_parked();
+    let before = actions(&rig).len();
+    for keys in ["ctrl-shift-o", "ctrl-shift-m"] {
+        stage.simulate_keystrokes(keys);
+        cx.simulate_keystrokes(keys);
+    }
+    rig.cx.run_until_parked();
+    assert_eq!(
+        actions(&rig).split_off(before),
+        Vec::new(),
+        "nothing asked during the hold"
+    );
+    assert!(
+        lines(&written, "call", "refused").is_empty(),
+        "no refusal: the keys just do nothing"
+    );
+    assert!(!drawn(cx, "in-call-refused"));
+    rig.send(Event::CallHeld {
+        call: call(1),
+        held: false,
+    });
+    rig.cx.run_until_parked();
+    stage.simulate_keystrokes("ctrl-shift-o");
+    stage.simulate_keystrokes("ctrl-shift-m");
+    assert_eq!(
+        actions(&rig).split_off(before),
+        vec![
+            CallAction::Camera {
+                call: call(1),
+                on: true
+            },
+            CallAction::Mute {
+                call: call(1),
+                muted: true
+            }
+        ]
+    );
+}
+
 /// The sharer's name sits on the shared picture's bottom left, where the 16:9 picture is drawn letterboxed in the
 /// share's room, not on the room's.
 fn share_named_on_its_picture(stage: &mut VisualTestContext) {

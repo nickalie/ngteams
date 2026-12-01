@@ -1961,6 +1961,13 @@ impl Calls {
         })
     }
 
+    /// Whether `ask` turns the camera, the microphone or Share on or off while the account holds the call: Teams
+    /// greys them out until the call resumes, so its keys and menus do nothing either.
+    fn held_media(&self, ask: &Ask) -> bool {
+        matches!(ask, Ask::ToggleMute | Ask::ToggleCamera | Ask::ToggleShare)
+            && self.call.as_ref().is_some_and(|call| call.held.is_some())
+    }
+
     fn action_for(&self, ask: &Ask) -> Result<CallAction, &'static str> {
         if !self.shown {
             return Err("no-calls");
@@ -2448,6 +2455,11 @@ pub fn ask_then(
     then: impl FnOnce(Answered, &mut App) + 'static,
 ) {
     if !calls.read(cx).shows() || !ask.served(core.capabilities()) {
+        cx.defer(move |cx| then(Answered::Refused, cx));
+        return;
+    }
+    if calls.read(cx).held_media(&ask) {
+        log::info!("call: {} not asked: the call is on hold", ask.name());
         cx.defer(move |cx| then(Answered::Refused, cx));
         return;
     }
