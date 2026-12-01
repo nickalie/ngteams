@@ -835,7 +835,7 @@ fn ask_label(ask: &str) -> &'static str {
         "decline" => "decline",
         "hang-up" => "leave the call",
         "camera" => "turn the camera on or off",
-        "share" => "share your screen",
+        "share" => "share or stop sharing your screen",
         "mute" => "mute or unmute",
         "captions" => "turn live captions on or off",
         "record-captions" => "save the live captions",
@@ -1033,6 +1033,9 @@ mod refusal_tests {
             why: "no-media-link",
             text: "no link".to_owned(),
         };
-        assert_eq!(refusal_text(&refused), "Couldn't share your screen: no link");
+        assert_eq!(
+            refusal_text(&refused),
+            "Couldn't share or stop sharing your screen: no link"
+        );
     }
 }

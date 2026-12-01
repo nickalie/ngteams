@@ -1406,7 +1406,8 @@ fn json_answer(state: &State, code: u16, body: &Value) -> ResponseTemplate {
     crate::chatsvc::json(code, &handed_out(state, body.clone()))
 }
 
-/// `value` as the calling service hands it out: its flight proxy links on [`Calling::links_host`], then in the cloud.
+/// `value` as the calling service hands it out: its flight proxy links on [`Calling::links_host`], each link that a test
+/// changed ([`Calling::changed_links`]) left out or moved, then in the cloud.
 pub(crate) fn handed_out(state: &State, value: Value) -> Value {
     let value = match &state.calling.links_host {
         Some(host) => on_links_host(value, &format!("https://{host}/api/v2/ep/")),
@@ -1422,6 +1423,7 @@ pub(crate) fn handed_out(state: &State, value: Value) -> Value {
 
 /// `value` with each link named `name` left out (`to` `None`) or at `to`.
 fn with_link_changed(value: Value, name: &str, to: Option<&str>) -> Value {
+    use base64::Engine as _;
     match value {
         Value::Array(values) => Value::Array(
             values
@@ -1429,17 +1431,29 @@ fn with_link_changed(value: Value, name: &str, to: Option<&str>) -> Value {
                 .map(|value| with_link_changed(value, name, to))
                 .collect(),
         ),
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .filter_map(|(key, value)| {
-                    if key == name && value.is_string() {
-                        return to.map(|to| (key, Value::String(to.to_owned())));
-                    }
-                    Some((key, with_link_changed(value, name, to)))
-                })
-                .collect(),
-        ),
+        Value::Object(mut fields) => {
+            let engine = base64::engine::general_purpose::STANDARD;
+            if let Some(decoded) = fields
+                .get("gp")
+                .and_then(Value::as_str)
+                .and_then(|gp| engine.decode(gp).ok())
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            {
+                let changed = with_link_changed(decoded, name, to).to_string();
+                fields.insert("gp".into(), Value::String(engine.encode(changed)));
+            }
+            Value::Object(
+                fields
+                    .into_iter()
+                    .filter_map(|(key, value)| {
+                        if key == name && value.is_string() {
+                            return to.map(|to| (key, Value::String(to.to_owned())));
+                        }
+                        Some((key, with_link_changed(value, name, to)))
+                    })
+                    .collect(),
+            )
+        }
         other => other,
     }
 }
@@ -1539,4 +1553,34 @@ pub(crate) fn tell_add(state: &mut State, id: &str, invitee: &str, outcome: AddO
         "participantInfos": [{"participant": {"id": invitee}, "transactionEnd": {"code": 580}}]});
     state.call_back(failure.as_deref(), body);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use serde_json::json;
+
+    use super::with_link_changed;
+
+    #[test]
+    fn a_changed_link_is_changed_inside_an_invitations_gp_too() {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let gp = json!({"links": {"mediaRenegotiation": "https://a/r", "other": "https://a/o"}});
+        let value = json!({"gp": engine.encode(gp.to_string()), "links": {"mediaRenegotiation": "https://a/r"}});
+
+        let left_out = with_link_changed(value.clone(), "mediaRenegotiation", None);
+        assert_eq!(left_out["links"], json!({}));
+        let decoded = engine
+            .decode(left_out["gp"].as_str().unwrap_or_default())
+            .unwrap_or_default();
+        let decoded: serde_json::Value = serde_json::from_slice(&decoded).unwrap_or_default();
+        assert_eq!(decoded, json!({"links": {"other": "https://a/o"}}));
+
+        let moved = with_link_changed(value, "mediaRenegotiation", Some("https://b/r"));
+        let decoded = engine
+            .decode(moved["gp"].as_str().unwrap_or_default())
+            .unwrap_or_default();
+        let decoded: serde_json::Value = serde_json::from_slice(&decoded).unwrap_or_default();
+        assert_eq!(decoded["links"]["mediaRenegotiation"], "https://b/r");
+    }
 }
