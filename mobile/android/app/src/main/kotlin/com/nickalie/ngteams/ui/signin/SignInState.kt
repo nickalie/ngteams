@@ -13,20 +13,39 @@ import com.nickalie.ngteams.core.ffi.NewAdminForm
 import com.nickalie.ngteams.core.ffi.OwnServerForm
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 
-internal const val STAGE = "stage"
-internal const val SETUP = "setup"
-internal const val SETUP_CODE = "setup-code"
-internal const val SERVER = "server"
-internal const val USER = "user"
-internal const val CA_NAME = "ca-name"
-internal const val CA_PATH = "ca-path"
-internal const val DISPLAY_NAME = "display-name"
+private const val STAGE = "stage"
+private const val SETUP = "setup"
+private const val SETUP_CODE = "setup-code"
+private const val SERVER = "server"
+private const val USER = "user"
+private const val CA_NAME = "ca-name"
+private const val CA_PATH = "ca-path"
+private const val DISPLAY_NAME = "display-name"
 
 private fun savedCa(saved: Bundle?): CaChoice? {
     val name = saved?.getString(CA_NAME)
     val path = saved?.getString(CA_PATH)
     return if (name != null && path != null) CaChoice(name, path) else null
 }
+
+/**
+ * The fields that are not secret, for a new process. A password, the setup code and the new-password form stay
+ * only in memory: the new-password form needs the old password, so a new process shows the sign-in form.
+ */
+fun SignInState.saved(): Bundle =
+    Bundle().apply {
+        (stage as? Stage.Setup)?.let { setup ->
+            putString(STAGE, SETUP)
+            putBoolean(SETUP_CODE, setup.codeRequired)
+        }
+        putString(SERVER, server)
+        putString(USER, user)
+        caFile?.let { chosen ->
+            putString(CA_NAME, chosen.name)
+            putString(CA_PATH, chosen.path)
+        }
+        putString(DISPLAY_NAME, displayName)
+    }
 
 /** The shortest password that a server takes (teams-app `MIN_PASSWORD`). */
 const val MIN_PASSWORD = 8

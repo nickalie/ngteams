@@ -21,6 +21,7 @@ import com.nickalie.ngteams.ui.signin.KeptSignIn
 import com.nickalie.ngteams.ui.signin.Stage
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
@@ -122,6 +123,40 @@ class KeptSignInTest {
             "changePassword ${alex.id} $SERVER ${alex.upn} $PASSWORD a new password",
             signIns.calls.last(),
         )
+    }
+
+    @Test
+    fun aNewActivityKeepsTheShownAccount() {
+        val tester = restoring(FakeAccountSet(alex, sam))
+        compose.onNodeWithTag("rail-account-1").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("account-name").assertTextContains("Sam Example")
+
+        tester.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("account-name").assertTextContains("Sam Example")
+    }
+
+    @Test
+    fun aSignInThatEndsAfterANewActivityShowsItsAccount() {
+        val set = FakeAccountSet()
+        val signIns = FakeSignIns(OwnSignInEnd.Signed(sam)).apply { held = CompletableDeferred() }
+        val tester = restoring(set, signIns)
+        type("server", SERVER)
+        type("user", sam.upn)
+        type("password", PASSWORD)
+        compose.onNodeWithTag("sign-in-send").performScrollTo().performClick()
+        compose.waitForIdle()
+
+        tester.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        set.accounts += sam
+        signIns.held?.complete(Unit)
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("sign-in").assertDoesNotExist()
+        compose.onNodeWithTag("account-name").assertTextContains("Sam Example")
     }
 
     @Test

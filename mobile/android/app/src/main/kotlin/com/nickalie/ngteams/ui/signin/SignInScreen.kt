@@ -44,13 +44,14 @@ import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.ui.common.Sheet
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * The own-server sign-in of the desktop on its sheet: [state] holds the form, [signIns] sends it, [onSignIn] gets the
  * account that signed in. [keepCa] keeps a certificate authority file that the user picked. [onCancel], if set, closes
  * the screen (the button "Cancel" and the back gesture); the first account has no way back. [held] says that the
- * settings file could not be read.
+ * settings file could not be read. The sends run in [scope].
  */
 @Composable
 fun SignInScreen(
@@ -61,8 +62,8 @@ fun SignInScreen(
     modifier: Modifier = Modifier,
     onCancel: (() -> Unit)? = null,
     held: Boolean = false,
+    scope: CoroutineScope = rememberCoroutineScope(),
 ) {
-    val scope = rememberCoroutineScope()
     val status = remember { BringIntoViewRequester() }
     // the keyboard can cover the end of the form, where a problem shows
     var problems by remember { mutableIntStateOf(0) }

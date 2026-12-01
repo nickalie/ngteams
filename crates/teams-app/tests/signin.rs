@@ -370,9 +370,16 @@ async fn an_own_server_not_trusted_or_not_reached_points_to_its_certificate_auth
         .unwrap_err();
     assert_eq!(
         refused,
-        "The file under Certificate authority file isn't a certificate authority file (PEM). Choose another file, \
-         then sign in again."
+        "The file under Certificate authority file isn't a certificate authority file (PEM). Check the file under \
+         Certificate authority file, then sign in again."
     );
+    let missing = dir.path().join("own-ca.pme");
+    let server = OwnServer::parse(&origin, &missing.display().to_string()).unwrap();
+    let refused = signin::add_own(&files, UPN, &server, &password, &store)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("can't read"), "{refused}");
+    assert!(refused.contains(&missing.display().to_string()), "{refused}");
     assert!(files.accounts().unwrap().is_empty());
 
     // signing in again names `accounts.toml`

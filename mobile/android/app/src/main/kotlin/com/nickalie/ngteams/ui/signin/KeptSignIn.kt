@@ -1,6 +1,9 @@
 package com.nickalie.ngteams.ui.signin
 
 import android.os.Bundle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.nickalie.ngteams.core.ffi.AccountInfo
@@ -12,7 +15,7 @@ private const val AGAIN = "again"
 /**
  * The sign-in form that shows, over a new activity. The form stays in memory with its passwords. A new process gets
  * only the fields of [SignInState.saved]. [asked] (the number of the sign-in) and the account that signs in again
- * tell one sign-in from the next.
+ * tell one sign-in from the next. Its sends run in its scope, so a new activity also gets their result: [signedIn].
  */
 class KeptSignIn(
     handle: SavedStateHandle,
@@ -20,6 +23,10 @@ class KeptSignIn(
     private var kept: SignInState? = null
     private var keptAsked = 0
     private var restored: Bundle? = handle.get<Bundle>(FORM)
+
+    /** The account that signed in, until the accounts take it ([taken]). */
+    var signedIn: AccountInfo? by mutableStateOf(null)
+        private set
 
     init {
         handle.setSavedStateProvider(FORM) { saved() }
@@ -53,23 +60,15 @@ class KeptSignIn(
     fun drop() {
         kept = null
     }
-}
 
-/**
- * The fields that are not secret, for a new process. A password, the setup code and the new-password form stay
- * only in memory: the new-password form needs the old password, so a new process shows the sign-in form.
- */
-fun SignInState.saved(): Bundle =
-    Bundle().apply {
-        (stage as? Stage.Setup)?.let { setup ->
-            putString(STAGE, SETUP)
-            putBoolean(SETUP_CODE, setup.codeRequired)
-        }
-        putString(SERVER, server)
-        putString(USER, user)
-        caFile?.let { chosen ->
-            putString(CA_NAME, chosen.name)
-            putString(CA_PATH, chosen.path)
-        }
-        putString(DISPLAY_NAME, displayName)
+    /** [account] signed in: the form goes, and the accounts get the account. */
+    fun signed(account: AccountInfo) {
+        drop()
+        signedIn = account
     }
+
+    /** The accounts show [signedIn]. */
+    fun taken() {
+        signedIn = null
+    }
+}

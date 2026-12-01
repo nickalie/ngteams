@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nickalie.ngteams.core.ffi.Config
 import com.nickalie.ngteams.core.ffi.FirstRunChoices
@@ -159,6 +160,12 @@ fun Accounts(
     val state = rememberSaveable(set, saver = AccountsState.saver(set)) { AccountsState(set) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(state) { state.load() }
+    LaunchedEffect(state, kept.signedIn) {
+        kept.signedIn?.let { account ->
+            state.signed(account)
+            kept.taken()
+        }
+    }
     val accounts = state.accounts ?: return
     for (account in accounts) {
         key(account.id, state.run(account.id)) {
@@ -173,10 +180,7 @@ fun Accounts(
             state = signIn,
             signIns = signIns,
             keepCa = keepCa,
-            onSignIn = { account ->
-                kept.drop()
-                scope.launch { state.signed(account) }
-            },
+            onSignIn = kept::signed,
             modifier = modifier,
             onCancel =
                 if (accounts.isEmpty()) {
@@ -188,6 +192,8 @@ fun Accounts(
                     }
                 },
             held = held && accounts.isEmpty(),
+            // the sign-in ends also when a new activity replaces this one
+            scope = kept.viewModelScope,
         )
     } else {
         AccountsScreen(
