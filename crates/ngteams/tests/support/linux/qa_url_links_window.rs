@@ -639,17 +639,15 @@ fn received_link(user: &mut User<'_>) -> SandboxResult {
     ensure(links_of(row) == want, || format!("b's message: {row}"))?;
     let id = row["id"].as_str().unwrap_or_default().to_owned();
     user.shots_in_both_themes("received")?;
-    for theme in ["light", "dark"] {
+    let mut at = (0, 0);
+    for theme in ["dark", "light"] {
         user.answer_ok(&format!("theme-{theme}"))?;
         let png = user.settled_shot(&format!("received-find-{theme}"))?;
         let state = user.state()?;
-        let (x, y) = link_on_screen(&png, &state, &id)?;
-        say(&format!("  the link in {theme}: at {x},{y}"));
+        at = link_on_screen(&png, &state, &id)?;
+        say(&format!("  the link in {theme}: at {},{}", at.0, at.1));
     }
-    user.answer_ok("theme-light")?;
-    let png = user.settled_shot("received-find-light")?;
-    let state = user.state()?;
-    let (x, y) = link_on_screen(&png, &state, &id)?;
+    let (x, y) = at;
     let before = user.sandbox.opened()?.len();
     user.input.click(x, y, LEFT)?;
     let opened = wait_until(WAIT, || {
@@ -672,11 +670,22 @@ fn received_link(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
+/// The face of the group that holds message `id`: its own, or the nearest one above it, as a message under the
+/// same header has none.
+fn group_face<'s>(state: &'s Value, id: &str) -> Option<&'s Vec<Value>> {
+    let items = state["items"].as_array()?;
+    let at = items.iter().position(|item| item["id"] == id)?;
+    items[..=at]
+        .iter()
+        .rev()
+        .find_map(|item| state["faces"][item["id"].as_str()?].as_array())
+}
+
 /// Where a's pointer finds the link of message `id`: the middle of the longest run of the brand colour (the link's
-/// underline) right of its face, in the rows under its header.
+/// underline) right of its group's face, in the rows under its header.
 fn link_on_screen(png: &Path, state: &Value, id: &str) -> SandboxResult<(u32, u32)> {
     let shot = image::open(png)?.to_rgb8();
-    let face = state["faces"][id].as_array().ok_or("no face for the message")?;
+    let face = group_face(state, id).ok_or("no face for the message's group")?;
     let number = |at: usize| face.get(at).and_then(Value::as_f64).unwrap_or_default();
     let (left, top) = (number(0) + number(2), number(1));
     let brand = u32::try_from(state["brand"].as_u64().ok_or("no brand colour")?)?;
