@@ -1,0 +1,570 @@
+//! QA of task 1188, round 1: the cases of a sent message's status that the `qa1188_*` checks of [`super::qa1188`] do
+//! not drive, as a user sends each one. A check that holds a file's share starts the app again on the mock's front,
+//! where the share's grant (`/driveItem/invite`) waits.
+//!
+//! - **Several files**: the message shows at once with both cards while the files are shared, then sent once.
+//! - **A slow share**: the message stays in the chat, sending, for the whole share; nothing is posted until it ends.
+//! - **A failed share**: the message shows failed and posts nothing; "Send again" shares the file again and posts once.
+//! - **A close while the share waits**, the share ending meanwhile: the app closes once the post went, and after the
+//!   restart the message is there once and is not sent again.
+//! - **The app killed while the share waits**: after the restart the message is still there, failed and not sent; it
+//!   goes only after "Send again", once.
+//! - **A reply** in a chat, **a channel's post** and **a channel's reply**: each shows at once, then once.
+//! - **A group chat**: seen only after every other person read it ("Seen by everyone").
+//! - **Read receipts off**: the other person reads it, and the message stays sent; on again, it shows seen.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use gpui::{App, Entity};
+use serde_json::{Value, json};
+use teams_mock::{AB_CHAT, ABC_CHAT, LAB_B, LAB_C, PostTwist};
+use teams_ui::chat_view::{Body, ChatView};
+use teams_ui::shell::{Main, Shell};
+use ui_sandbox::SandboxResult;
+
+use super::{SETTLE, User, WAIT, ensure, launch_on, say, text_line};
+
+/// How late the mock answers a post: long enough for the shots of the sending state.
+const SLOW: Duration = Duration::from_secs(8);
+/// The longest wait for the post to show after Enter.
+const AT_ONCE: Duration = Duration::from_secs(2);
+/// How long a check holds a file's share: longer than the time the user saw the message gone.
+const SHARE_HELD: Duration = Duration::from_secs(15);
+/// The longest wait for "Seen": the view reads the horizons again every 10 s.
+const SEEN_WAIT: Duration = Duration::from_secs(40);
+/// How long "Seen" must not come: past two reads of the horizons.
+const NOT_SEEN: Duration = Duration::from_secs(25);
+/// When the held share ends after the close request.
+const SHARE_ENDS_AFTER: Duration = Duration::from_secs(3);
+/// How long a post left by an earlier run must stay unsent.
+const NOT_RESENT: Duration = Duration::from_secs(8);
+/// Where the newest own message's status mark is in the window, when that message is one line.
+const NEWEST_MARK: (u32, u32) = (1244, 697);
+
+pub(super) const CHECKS: [super::Check; 10] = [
+    ("qa1188_several_files", several_files),
+    ("qa1188_slow_share", slow_share),
+    ("qa1188_failed_share", failed_share),
+    ("qa1188_close_during_share", close_during_share),
+    ("qa1188_killed_during_share", killed_during_share),
+    ("qa1188_reply", reply),
+    ("qa1188_channel_post", channel_post),
+    ("qa1188_channel_reply", channel_reply),
+    ("qa1188_group_seen", group_seen),
+    ("qa1188_receipts_off", receipts_off),
+];
+
+// --- the child's side ---
+
+/// The status of the newest own message in `view`, and its posts on their way and their files.
+pub(super) fn send_state(view: &Entity<ChatView>, cx: &App) -> Value {
+    let view = view.read(cx);
+    let status = view
+        .own_status(cx)
+        .map(|(id, status)| json!({"id": id, "status": status.name()}));
+    json!({
+        "status": status,
+        "pending": view.pending_items().count(),
+        "pending_files": view.pending_items().map(|pending| pending.files.len()).sum::<usize>(),
+    })
+}
+
+/// The verbs of these checks: `receipts on|off`, `copies <text>`; `None` for another verb.
+pub(super) fn on_shell(shell: &Entity<Shell>, verb: &str, cx: &mut App) -> Option<String> {
+    if let Some(on) = verb.strip_prefix("receipts ") {
+        let on = on == "on";
+        super::change_settings(shell, cx, |settings| settings.send_read_receipts = on);
+        return Some("ok".to_owned());
+    }
+    let text = verb.strip_prefix("copies ")?;
+    let shell = shell.read(cx);
+    let chat = shell.chat().filter(|_| matches!(shell.main(), Main::Chat(_)));
+    let channel = shell.channel().filter(|_| matches!(shell.main(), Main::Channel(_)));
+    let post = channel.map(|channel| channel.read(cx).posts().clone());
+    let thread = channel.and_then(|channel| channel.read(cx).thread().map(|(_, thread)| thread.clone()));
+    let count = |view: Option<&Entity<ChatView>>| view.map(|view| copies(view.read(cx), text));
+    Some(json!({"chat": count(chat), "post": count(post.as_ref()), "thread": count(thread.as_ref())}).to_string())
+}
+
+/// The messages of `view` the service holds whose text has `text`, and its posts on their way that have it.
+fn copies(view: &ChatView, text: &str) -> [usize; 2] {
+    let has = |rendered: &teams_ui::rich_text::Rendered| {
+        rendered
+            .blocks
+            .iter()
+            .flat_map(teams_ui::rich_text::Block::plain_lines)
+            .any(|line| line.contains(text))
+    };
+    let held = view
+        .message_items()
+        .filter(|item| matches!(&item.body, Body::Text(rendered) if has(&rendered.0)))
+        .count();
+    let pending = view
+        .pending_items()
+        .filter(|pending| pending.body.as_ref().is_some_and(|rendered| has(&rendered.0)))
+        .count();
+    [held, pending]
+}
+
+// --- the user's side ---
+
+/// The status of the newest own message in `send` (a `send_state`): `sending`, `sent`, `seen`, `failed`, or empty.
+fn status(send: &Value) -> &str {
+    send["status"]["status"].as_str().unwrap_or_default()
+}
+
+/// The id the status of `send` is on: a held message's id, or `pending-<row>` for a post on its way.
+fn status_id(send: &Value) -> &str {
+    send["status"]["id"].as_str().unwrap_or_default()
+}
+
+/// The shown chat's part of `state` as a `send_state`.
+fn chat_send(state: &Value) -> Value {
+    json!({
+        "status": state["status"],
+        "pending": state["pending"],
+        "pending_files": state["pending_files"],
+    })
+}
+
+fn sending(send: &Value) -> bool {
+    status(send) == "sending" && status_id(send).starts_with("pending-")
+}
+
+fn row_of(send: &Value) -> String {
+    status_id(send).trim_start_matches("pending-").to_owned()
+}
+
+/// The mock's clock moved to now, so the check's posts are the chat's newest, after the fixtures' messages.
+fn after_the_fixtures(user: &User<'_>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX));
+    user.mock.advance_clock_to(now);
+}
+
+impl User<'_> {
+    /// Starts the app again on the mock's front, once, so a check can hold a request.
+    fn on_front(&mut self) -> SandboxResult {
+        if self.front.is_some() {
+            return Ok(());
+        }
+        self.front = Some(self.mock.start_front()?);
+        self.restart()
+    }
+
+    /// Quits the app and starts it again as a, on the same store and settings.
+    fn restart(&mut self) -> SandboxResult {
+        self.quit()?;
+        self.start_again()
+    }
+
+    /// Starts the app as a, on the same store and settings, after it quit or was killed.
+    fn start_again(&mut self) -> SandboxResult {
+        let origin = self
+            .front
+            .as_ref()
+            .map_or_else(|| self.mock.origin(), |front| front.origin().to_owned());
+        let running = launch_on(
+            self.sandbox,
+            self.mock,
+            &origin,
+            &self.trouter.clone(),
+            &self.dir.clone(),
+            "a",
+        )?;
+        self.running = Some(running);
+        self.park()?;
+        thread::sleep(SETTLE);
+        Ok(())
+    }
+
+    /// Holds every grant of a file's share until the hold is let go.
+    fn hold_share(&self) -> teams_mock::Hold {
+        self.mock.hold(|target| target.contains("/driveItem/invite"))
+    }
+
+    /// Puts made-up files of `names` in the shown chat's box with Attach, once each is uploaded.
+    fn stage_files(&mut self, names: &[&str]) -> SandboxResult {
+        for name in names {
+            let path = self.made_up_of(name, 4096)?;
+            self.attach_by_button("chat", &path)?;
+        }
+        self.until("the files ready", |state| {
+            state["chat"]["files"].as_array().is_some_and(|files| {
+                names.iter().all(|name| {
+                    files
+                        .iter()
+                        .any(|file| file["name"] == *name && file["state"] == "ready")
+                })
+            })
+        })?;
+        Ok(())
+    }
+
+    /// The copies of `text` in the shown views: `[held, pending]` for `view` (`chat`, `post` or `thread`).
+    fn copies_in(&mut self, view: &str, text: &str) -> SandboxResult<[u64; 2]> {
+        let answer: Value = serde_json::from_str(&self.ask(&format!("copies {text}"))?)?;
+        let pair = &answer[view];
+        Ok([pair[0].as_u64().unwrap_or(0), pair[1].as_u64().unwrap_or(0)])
+    }
+
+    /// Waits until `view`'s send state (`chat`, `post_send` or `thread_send`) shows a post on its way, within
+    /// [`AT_ONCE`] of `sent_at`: that state.
+    fn shown_at_once(&mut self, view: &str, sent_at: Instant) -> SandboxResult<Value> {
+        let send = self.send_until(view, "the post as sending", AT_ONCE + WAIT, sending)?;
+        say(&format!("  shown {:?} after Enter", sent_at.elapsed()));
+        ensure(sent_at.elapsed() < AT_ONCE, || {
+            format!("the post showed {:?} after Enter: {send}", sent_at.elapsed())
+        })?;
+        Ok(send)
+    }
+
+    /// Waits until `view`'s send state takes `wanted`, within `wait`.
+    fn send_until(
+        &mut self,
+        view: &str,
+        what: &str,
+        wait: Duration,
+        wanted: impl Fn(&Value) -> bool,
+    ) -> SandboxResult<Value> {
+        let state = self.until_within(what, wait, |state| wanted(&send_of(state, view)))?;
+        Ok(send_of(&state, view))
+    }
+
+    /// Waits until the post of `line` in the shown chat is sent and held once, with `posts` posts of it at the mock.
+    fn sent_once(&mut self, line: &str, posts: usize) -> SandboxResult<String> {
+        let send = self.send_until("chat", "the post as sent", SLOW + WAIT, |send| {
+            matches!(status(send), "sent" | "seen") && send["pending"] == 0
+        })?;
+        self.once(line, posts, "chat")?;
+        Ok(status_id(&send).to_owned())
+    }
+
+    /// `line` is held once in `view` with no copy on its way, and the mock got `posts` posts of it.
+    fn once(&mut self, line: &str, posts: usize, view: &str) -> SandboxResult {
+        let copies = self.copies_in(view, line)?;
+        ensure(copies == [1, 0], || {
+            format!("{view} has {copies:?} copies of {line} (held, on its way), not one")
+        })?;
+        let got = self.posted_with(line).len();
+        ensure(got == posts, || {
+            format!("the mock got {got} posts of {line}, not {posts}")
+        })
+    }
+
+    /// Types a made-up line into the focused box and sends it with Enter, the post answered late when `slow`: the line
+    /// and when.
+    fn send_typed(&mut self, slow: bool) -> SandboxResult<(String, Instant)> {
+        let line = format!("A made-up status {}", self.mark());
+        if slow {
+            self.mock.twist_next_post(PostTwist::Slow(SLOW));
+        }
+        self.type_text(&line)?;
+        self.press("enter")?;
+        Ok((line, Instant::now()))
+    }
+
+    /// Clicks the text line of the box of `view` (`chat`, `post` or `thread`) and sends a made-up line, as
+    /// [`User::send_typed`].
+    fn send_in(&mut self, view: &str, slow: bool) -> SandboxResult<(String, Instant)> {
+        let state = self.state()?;
+        let at = self.on_screen(text_line(&state[view])?);
+        self.click(at)?;
+        self.send_typed(slow)
+    }
+
+    /// Holds the share, sends a file's message in the 1:1 chat and waits until the share's grant is held.
+    fn send_file_held(&mut self, name: &str) -> SandboxResult<(teams_mock::Hold, String, Value)> {
+        self.on_front()?;
+        after_the_fixtures(self);
+        self.fresh_chat(AB_CHAT)?;
+        self.stage_files(&[name])?;
+        let hold = self.hold_share();
+        let (line, sent_at) = self.send_in("chat", true)?;
+        let send = self.shown_at_once("chat", sent_at)?;
+        ensure(hold.wait_entered(WAIT), || "the share's grant never came".to_owned())?;
+        Ok((hold, line, send))
+    }
+
+    /// Hovers the newest own message's status mark, for its tooltip.
+    fn hover_newest_mark(&mut self) -> SandboxResult {
+        let (x, y) = self.on_screen(NEWEST_MARK);
+        self.input.move_to(x, y)?;
+        thread::sleep(SETTLE * 2);
+        Ok(())
+    }
+}
+
+/// The send state of `view` in `state`: `chat` (the shown chat), `post_send` or `thread_send` (a channel's).
+fn send_of(state: &Value, view: &str) -> Value {
+    if view == "chat" {
+        chat_send(state)
+    } else {
+        state[view].clone()
+    }
+}
+
+fn several_files(user: &mut User<'_>) -> SandboxResult {
+    const NAMES: [&str; 2] = ["made-up first.txt", "made-up second.txt"];
+    user.on_front()?;
+    after_the_fixtures(user);
+    user.fresh_chat(AB_CHAT)?;
+    user.stage_files(&NAMES)?;
+    let hold = user.hold_share();
+    let (line, sent_at) = user.send_in("chat", true)?;
+    let send = user.shown_at_once("chat", sent_at)?;
+    ensure(send["pending_files"] == 2, || {
+        format!("not both cards on the post: {send}")
+    })?;
+    ensure(hold.wait_entered(WAIT), || "the share's grant never came".to_owned())?;
+    user.shots_light_and_dark("qa1188-files-sharing")?;
+    ensure(user.posted_with(&line).is_empty(), || {
+        "posted before the share".to_owned()
+    })?;
+    ensure(hold.release(), || "the share went before its release".to_owned())?;
+    let id = user.sent_once(&line, 1)?;
+    let state = user.state()?;
+    let newest = state["cards"]
+        .as_array()
+        .and_then(|cards| cards.last())
+        .cloned()
+        .unwrap_or_default();
+    let names: Vec<&str> = newest["files"]
+        .as_array()
+        .map(|files| files.iter().filter_map(|file| file["name"].as_str()).collect())
+        .unwrap_or_default();
+    ensure(NAMES.iter().all(|name| names.contains(name)), || {
+        format!("the sent message's cards are {names:?}")
+    })?;
+    say(&format!("  {id}: two files, sending, then sent once"));
+    user.shots_light_and_dark("qa1188-files-sent")
+}
+
+fn slow_share(user: &mut User<'_>) -> SandboxResult {
+    let (hold, line, _) = user.send_file_held("made-up slow.txt")?;
+    let held_from = Instant::now();
+    let mut shot = false;
+    while held_from.elapsed() < SHARE_HELD {
+        let send = chat_send(&user.state()?);
+        ensure(sending(&send) && send["pending_files"] == 1, || {
+            format!("{:?} into the share: {send}", held_from.elapsed())
+        })?;
+        let copies = user.copies_in("chat", &line)?;
+        ensure(copies == [0, 1], || {
+            format!("{:?} into the share: copies {copies:?}", held_from.elapsed())
+        })?;
+        if !shot && held_from.elapsed() > SHARE_HELD / 2 {
+            user.shot("qa1188-share-held")?;
+            shot = true;
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    ensure(user.posted_with(&line).is_empty(), || {
+        "posted before the share".to_owned()
+    })?;
+    ensure(hold.release(), || "the share went before its release".to_owned())?;
+    let id = user.sent_once(&line, 1)?;
+    say(&format!(
+        "  {id}: in the chat for the whole share of {SHARE_HELD:?}, then sent once"
+    ));
+    Ok(())
+}
+
+fn failed_share(user: &mut User<'_>) -> SandboxResult {
+    let (hold, line, send) = user.send_file_held("made-up refused.txt")?;
+    let row = row_of(&send);
+    ensure(hold.refuse(403), || "the share went before its refusal".to_owned())?;
+    let send = user.send_until("chat", "the post as failed", WAIT, |send| {
+        status(send) == "failed" && status_id(send) == format!("pending-{row}")
+    })?;
+    ensure(user.posted_with(&line).is_empty(), || {
+        format!("posted after a failed share: {send}")
+    })?;
+    ensure(user.copies_in("chat", &line)? == [0, 1], || {
+        "the failed message left the chat".to_owned()
+    })?;
+    user.shots_light_and_dark("qa1188-share-failed")?;
+    let asked = user.ask(&format!("send-again {row}"))?;
+    ensure(asked == "ok", || format!("send again: {asked}"))?;
+    let id = user.sent_once(&line, 1)?;
+    thread::sleep(SLOW);
+    user.once(&line, 1, "chat")?;
+    say(&format!("  {id}: failed share, then sent once after Send again"));
+    Ok(())
+}
+
+fn close_during_share(user: &mut User<'_>) -> SandboxResult {
+    let (hold, line, _) = user.send_file_held("made-up close.txt")?;
+    user.ask("quit")?;
+    let running = user.running.take().ok_or("the app has quit")?;
+    let asked_at = Instant::now();
+    thread::sleep(SHARE_ENDS_AFTER);
+    ensure(hold.release(), || "the share went before its release".to_owned())?;
+    let (status, stderr) = running.finish(WAIT)?;
+    ensure(status.success(), || format!("the app exited {status}: {stderr}"))?;
+    say(&format!(
+        "  the app closed {:?} after the close request",
+        asked_at.elapsed()
+    ));
+    user.start_again()?;
+    user.fresh_chat(AB_CHAT)?;
+    user.send_until("chat", "the message held after the restart", WAIT, |send| {
+        send["pending"] == 0
+    })?;
+    thread::sleep(NOT_RESENT);
+    user.once(&line, 1, "chat")?;
+    say("  the share ended during the close: posted once, held once after the restart");
+    Ok(())
+}
+
+fn killed_during_share(user: &mut User<'_>) -> SandboxResult {
+    let (hold, line, send) = user.send_file_held("made-up killed.txt")?;
+    let row = row_of(&send);
+    // dropped, the app is killed, as at a crash or a power loss
+    user.running = None;
+    user.start_again()?;
+    user.fresh_chat(AB_CHAT)?;
+    let send = user.send_until("chat", "the post left by the run before", WAIT, |send| {
+        status_id(send) == format!("pending-{row}")
+    })?;
+    say(&format!("  after the restart: {send}"));
+    let copies = user.copies_in("chat", &line)?;
+    ensure(copies == [0, 1], || {
+        format!("after the restart the chat has {copies:?} copies")
+    })?;
+    thread::sleep(NOT_RESENT);
+    let send = chat_send(&user.state()?);
+    ensure(user.posted_with(&line).is_empty(), || {
+        format!("posted by itself after the restart: {send}")
+    })?;
+    ensure(status(&send) == "failed", || {
+        format!("not failed after the restart: {send}")
+    })?;
+    user.shots_light_and_dark("qa1188-restart-left")?;
+    drop(hold);
+    let asked = user.ask(&format!("send-again {row}"))?;
+    ensure(asked == "ok", || format!("send again: {asked}"))?;
+    let id = user.sent_once(&line, 1)?;
+    say(&format!("  {id}: kept over the restart, sent once after Send again"));
+    Ok(())
+}
+
+fn reply(user: &mut User<'_>) -> SandboxResult {
+    after_the_fixtures(user);
+    user.fresh_chat(AB_CHAT)?;
+    let state = user.state()?;
+    let at = user.on_screen(text_line(&state["chat"])?);
+    user.click(at)?;
+    user.press("escape")?;
+    user.press("up")?;
+    user.press("r")?;
+    user.until("the box in reply", |state| state["chat"]["mode"] == "reply")?;
+    let (line, sent_at) = user.send_typed(true)?;
+    user.shown_at_once("chat", sent_at)?;
+    user.shots_light_and_dark("qa1188-reply-sending")?;
+    let id = user.sent_once(&line, 1)?;
+    say(&format!("  {id}: the reply sent once"));
+    Ok(())
+}
+
+fn channel_post(user: &mut User<'_>) -> SandboxResult {
+    after_the_fixtures(user);
+    user.ask("theme-light")?;
+    user.ask("close-thread")?;
+    user.ask("open-channel")?;
+    user.until("the channel", |state| {
+        state["main"].as_str().is_some_and(|main| main.starts_with("channel:")) && state["post"]["bounds"].is_array()
+    })?;
+    user.ask("clear")?;
+    let (line, sent_at) = user.send_in("post", true)?;
+    user.shown_at_once("post_send", sent_at)?;
+    user.shots_light_and_dark("qa1188-channel-post-sending")?;
+    user.send_until("post_send", "the post held", SLOW + WAIT, |send| send["pending"] == 0)?;
+    user.once(&line, 1, "post")?;
+    say("  the channel's post sent once");
+    Ok(())
+}
+
+fn channel_reply(user: &mut User<'_>) -> SandboxResult {
+    user.on_front()?;
+    after_the_fixtures(user);
+    user.ask("theme-light")?;
+    user.ask("open-channel")?;
+    user.ask("open-thread")?;
+    user.until("the thread", |state| state["thread"]["bounds"].is_array())?;
+    user.ask("clear")?;
+    // the mock makes no reply late, so the front holds the reply's post
+    let hold = user
+        .mock
+        .hold(|target| target.contains("messageid") && target.ends_with("/messages"));
+    let (line, sent_at) = user.send_in("thread", false)?;
+    user.shown_at_once("thread_send", sent_at)?;
+    user.shots_light_and_dark("qa1188-channel-reply-sending")?;
+    ensure(hold.release(), || "the reply went before its release".to_owned())?;
+    user.send_until("thread_send", "the reply held", SLOW + WAIT, |send| {
+        send["pending"] == 0
+    })?;
+    user.once(&line, 1, "thread")?;
+    user.ask("close-thread")?;
+    say("  the channel's reply sent once");
+    Ok(())
+}
+
+fn group_seen(user: &mut User<'_>) -> SandboxResult {
+    after_the_fixtures(user);
+    user.fresh_chat(ABC_CHAT)?;
+    let (line, sent_at) = user.send_in("chat", true)?;
+    user.shown_at_once("chat", sent_at)?;
+    let id = user.sent_once(&line, 1)?;
+    ensure(user.mock.read_as(LAB_B, ABC_CHAT, &id), || format!("b can't read {id}"))?;
+    let read_from = Instant::now();
+    while read_from.elapsed() < NOT_SEEN {
+        let send = chat_send(&user.state()?);
+        ensure(status(&send) == "sent", || {
+            format!("b alone read it, and it shows {send}")
+        })?;
+        thread::sleep(Duration::from_secs(1));
+    }
+    ensure(user.mock.read_as(LAB_C, ABC_CHAT, &id), || format!("c can't read {id}"))?;
+    user.send_until("chat", "the message as seen", SEEN_WAIT, |send| {
+        status(send) == "seen" && status_id(send) == id
+    })?;
+    user.shots_light_and_dark("qa1188-group-seen")?;
+    user.hover_newest_mark()?;
+    user.shot("qa1188-group-seen-tip")?;
+    user.park()?;
+    say(&format!("  {id}: sent while b alone read it, seen once c read it too"));
+    Ok(())
+}
+
+fn receipts_off(user: &mut User<'_>) -> SandboxResult {
+    let outcome = sent_with_receipts_off(user);
+    // the next checks need the receipts on, also after a failure here
+    user.ask("receipts on")?;
+    outcome
+}
+
+fn sent_with_receipts_off(user: &mut User<'_>) -> SandboxResult {
+    after_the_fixtures(user);
+    user.ask("receipts off")?;
+    user.fresh_chat(AB_CHAT)?;
+    let (line, sent_at) = user.send_in("chat", true)?;
+    user.shown_at_once("chat", sent_at)?;
+    let id = user.sent_once(&line, 1)?;
+    ensure(user.mock.read_as(LAB_B, AB_CHAT, &id), || format!("b can't read {id}"))?;
+    let read_from = Instant::now();
+    while read_from.elapsed() < NOT_SEEN {
+        let send = chat_send(&user.state()?);
+        ensure(status(&send) == "sent", || format!("receipts off, and it shows {send}"))?;
+        thread::sleep(Duration::from_secs(1));
+    }
+    user.shots_light_and_dark("qa1188-receipts-off")?;
+    user.ask("receipts on")?;
+    user.send_until("chat", "the message as seen with receipts on", SEEN_WAIT, |send| {
+        status(send) == "seen" && status_id(send) == id
+    })?;
+    say(&format!("  {id}: sent with receipts off, seen with them on"));
+    Ok(())
+}

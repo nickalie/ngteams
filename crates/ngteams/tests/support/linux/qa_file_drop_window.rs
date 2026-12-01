@@ -26,6 +26,9 @@
 //!   failed upload in a channel's boxes.
 //! - **QA of task 1188**: the `qa1188_*` checks ([`qa1188`]): a text, a file and a failed post show in the chat at
 //!   once, with their send status (sending, sent, seen, failed).
+//! - **QA of task 1188, round 1**: the `qa1188_*` checks of [`qa1188_gaps`]: several files, a slow and a failed
+//!   share, a reply, a channel's post and reply, a group chat's seen, read receipts off, and a close or a kill while a
+//!   post waits for its share.
 //!
 //! The mock serves no OneDrive upload, so each file staged in a chat shows its upload error; the files' names are what
 //! is checked there. `QA697_ONLY` (a comma list of check names) runs only those. `QA697_EVIDENCE` names a directory that gets
@@ -85,6 +88,9 @@ mod qa792;
 
 #[path = "qa_file_drop_qa1188.rs"]
 mod qa1188;
+
+#[path = "qa_file_drop_qa1188_gaps.rs"]
+mod qa1188_gaps;
 
 const CHILD_ENV: &str = "QA697_CHILD";
 const ONLY_ENV: &str = "QA697_ONLY";
@@ -222,6 +228,7 @@ fn parent() -> SandboxResult {
         .chain(qa706::CHECKS)
         .chain(qa792::CHECKS)
         .chain(qa1188::CHECKS)
+        .chain(qa1188_gaps::CHECKS)
     {
         if wanted(name) {
             user.run_check(name, check, &mut passed, &mut failed);
@@ -268,6 +275,18 @@ fn launch_as(
     dir: &Path,
     who: &str,
 ) -> SandboxResult<Running> {
+    launch_on(sandbox, mock, &mock.origin(), trouter, dir, who)
+}
+
+/// As [`launch_as`], the app's requests sent to `origin` (the mock's, or its front's).
+fn launch_on(
+    sandbox: &Sandbox,
+    mock: &ChatServiceMock,
+    origin: &str,
+    trouter: &str,
+    dir: &Path,
+    who: &str,
+) -> SandboxResult<Running> {
     let token = mock
         .token(if who == "b" { LAB_B } else { LAB_A })
         .ok_or("the mock's token")?;
@@ -277,7 +296,7 @@ fn launch_as(
         &[],
         &[
             (CHILD_ENV, who),
-            (ORIGIN_ENV, &mock.origin()),
+            (ORIGIN_ENV, origin),
             (TROUTER_ENV, trouter),
             (TOKEN_ENV, &token),
             (DIR_ENV, &dir_text),
@@ -431,6 +450,8 @@ struct User<'a> {
     /// The mock Trouter's origin and the app's dir, to start the app again as another account.
     trouter: String,
     dir: PathBuf,
+    /// The mock's front, once a check needs to hold a request: the app then sends to it.
+    front: Option<teams_mock::Front>,
 }
 
 impl<'a> User<'a> {
@@ -454,6 +475,7 @@ impl<'a> User<'a> {
             left: 0,
             trouter: String::new(),
             dir: PathBuf::new(),
+            front: None,
         };
         user.park()?;
         thread::sleep(SETTLE);
@@ -1734,6 +1756,8 @@ fn on_shell_with(shell: &Entity<Shell>, other: &str, window: &mut Window, cx: &m
         };
         view.update(cx, |view, cx| view.send_again(row, cx));
         "ok".to_owned()
+    } else if let Some(answer) = qa1188_gaps::on_shell(shell, other, cx) {
+        answer
     } else if let Some(size) = other.strip_prefix("font ") {
         let Ok(size) = size.parse::<u16>() else {
             return format!("bad size {size}");
@@ -1824,8 +1848,20 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
             view.pending_items().map(|pending| pending.files.len()).sum(),
         )
     });
+    let channel = shell_ref
+        .channel()
+        .filter(|_| matches!(shell_ref.main(), Main::Channel(_)));
+    let post_send = channel.map(|channel| qa1188_gaps::send_state(channel.read(cx).posts(), cx));
+    let thread_send = channel.and_then(|channel| {
+        channel
+            .read(cx)
+            .thread()
+            .map(|(_, thread)| qa1188_gaps::send_state(thread, cx))
+    });
     json!({
         "main": main,
+        "post_send": post_send,
+        "thread_send": thread_send,
         "cards": cards,
         "status": status,
         "pending": pending,
