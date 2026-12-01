@@ -210,6 +210,13 @@ fn opened(world: &World, chat: &str) -> TestResult<std::sync::Arc<ChatView>> {
 fn read_clears_unread(world: &World, view: &ChatView, chat: &str) -> TestResult {
     assert!(within(view.read())??);
     assert!(!within(view.read())??);
+    // the account tells the chat changed once the store shows the new horizon
+    pull_until(
+        &world.session,
+        |change| matches!(change, Change::Conversation { id } if id == chat),
+    )?;
+    let list = within(world.session.chats(clock()))??;
+    assert_eq!(row(&list, chat).map(|row| row.unread), Some(0));
     let list = list_until(&world.session, |list| {
         row(list, chat).is_some_and(|row| row.unread == 0)
     })?;

@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::chat::{ChatView, ClockRecord, Receipts};
+use crate::chat::{ChatView, ClockRecord, Receipts, Teller};
 use crate::chats::{self, ChatList, Rows};
 use crate::error::MobileError;
 use crate::mobile::AccountInfo;
@@ -104,6 +104,9 @@ pub struct AccountSession {
     signed_out: Option<watch::Receiver<Option<SignedOut>>>,
     rows: Arc<Rows>,
     receipts: Receipts,
+    /// The queue of the changes, for a change that the facade tells itself; weak, so the queue ends with the pump.
+    told: mpsc::WeakUnboundedSender<Change>,
+    runtime: Handle,
 }
 
 /// A message's picture, as the engine's download path read it.
@@ -123,6 +126,7 @@ impl AccountSession {
         runtime: &Handle,
     ) -> Self {
         let (queue, changes) = mpsc::unbounded_channel();
+        let queue_handle = queue.downgrade();
         let (stop, stopped) = oneshot::channel();
         let requests = engine.requests();
         let state = signed_out.clone();
@@ -137,6 +141,8 @@ impl AccountSession {
             signed_out: state,
             rows,
             receipts: Arc::new(|| false),
+            told: queue_handle,
+            runtime: runtime.clone(),
         }
     }
 
@@ -214,7 +220,11 @@ impl AccountSession {
         Arc::new(ChatView::open(
             self.requests.clone(),
             id,
-            Arc::clone(&self.receipts),
+            Teller {
+                receipts: Arc::clone(&self.receipts),
+                told: self.told.clone(),
+                runtime: self.runtime.clone(),
+            },
             &self.rows,
         ))
     }

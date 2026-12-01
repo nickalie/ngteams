@@ -14,20 +14,25 @@
 //!   chat renamed) and a call's records are not shown yet; any other type that this build does not show says so.
 //! - **Read receipts** ([`ChatView::read`]): with the "send read receipts" switch on, the app calls it while the chat
 //!   shows at its newest message. The account's read horizon moves to the newest message from someone else after it,
-//!   one at a time. A chat that was marked unread when it opened loses its mark.
+//!   one at a time. A chat that was marked unread when it opened loses its mark. Once the store shows the new horizon,
+//!   the account tells the chat changed, so the list reads its unread count again.
 //! - **Typing** ([`ChatView::typing_line`]): who is typing, by name.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
 use teams_core::engine::{Action, EngineRequests};
 use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
 use teams_store::{Message, PageCursor, counts_unread};
+use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 
 use crate::chats::{ChatKind, Face, Presence, Rows, name_of};
 use crate::error::MobileError;
 use crate::rich::{Block, Mark, Span, blocks};
+use crate::session::Change;
 
 /// How many messages one page holds.
 pub const PAGE: usize = 50;
@@ -36,6 +41,19 @@ pub const SENDERS_WATCHED: usize = 8;
 
 /// Whether read receipts go now: the switch of the settings, read when one is due.
 pub(crate) type Receipts = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// How long a read receipt waits for the store to show the account's new read horizon.
+const HORIZON_WAIT: Duration = Duration::from_secs(10);
+/// How often it looks.
+const HORIZON_LOOK: Duration = Duration::from_millis(100);
+
+/// What a view needs of its session to read: the switch of read receipts, the queue of the changes, and the runtime
+/// of the facade.
+pub(crate) struct Teller {
+    pub(crate) receipts: Receipts,
+    pub(crate) told: mpsc::WeakUnboundedSender<Change>,
+    pub(crate) runtime: Handle,
+}
 
 /// The clock that the app gives: its time now, its zone's offset from UTC now, and its hour cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
@@ -151,17 +169,17 @@ struct Held {
 pub struct ChatView {
     requests: EngineRequests,
     conversation: String,
-    receipts: Receipts,
+    teller: Teller,
     held: Mutex<Held>,
 }
 
 impl ChatView {
-    pub(crate) fn open(requests: EngineRequests, conversation: String, receipts: Receipts, rows: &Rows) -> Self {
+    pub(crate) fn open(requests: EngineRequests, conversation: String, teller: Teller, rows: &Rows) -> Self {
         rows.opened(&conversation);
         Self {
             requests,
             conversation,
-            receipts,
+            teller,
             held: Mutex::new(Held::default()),
         }
     }
@@ -416,7 +434,7 @@ impl ChatView {
                 .await?;
             wrote = true;
         }
-        let Some((message_id, arrival)) = target.filter(|_| (self.receipts)()) else {
+        let Some((message_id, arrival)) = target.filter(|_| (self.teller.receipts)()) else {
             return Ok(wrote);
         };
         self.held().read_upto = Some(arrival);
@@ -426,6 +444,12 @@ impl ChatView {
                 message_id,
             })
             .await?;
+        self.teller.runtime.spawn(tell_when_read(
+            self.requests.clone(),
+            self.conversation.clone(),
+            arrival,
+            self.teller.told.clone(),
+        ));
         Ok(true)
     }
 
@@ -444,6 +468,28 @@ impl ChatView {
             names.push(person.unwrap_or_else(|| unnamed(&mri).to_owned()));
         }
         chat_text::typing_line(&names)
+    }
+}
+
+/// Tells the chat changed once the store shows the account's read horizon at `arrival` or later: the engine's own
+/// change of a horizon can come before the store shows it, and the list reads the chat's unread count again then.
+async fn tell_when_read(
+    requests: EngineRequests,
+    conversation: String,
+    arrival: i64,
+    told: mpsc::WeakUnboundedSender<Change>,
+) {
+    let deadline = tokio::time::Instant::now() + HORIZON_WAIT;
+    loop {
+        let horizon = requests.read_horizon(conversation.clone()).await;
+        let read = matches!(horizon, Ok(Some(ref horizon)) if horizon.last_read_arrival >= arrival);
+        if read || horizon.is_err() || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(HORIZON_LOOK).await;
+    }
+    if let Some(queue) = told.upgrade() {
+        let _ = queue.send(Change::Conversation { id: conversation });
     }
 }
 

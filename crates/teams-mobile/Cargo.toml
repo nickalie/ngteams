@@ -41,8 +41,8 @@ teams-store.workspace = true
 # the theme catalog
 teams-theme.workspace = true
 thiserror.workspace = true
-# the runtime of the facade's own work (two workers) and the queues of the event pull
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+# the runtime of the facade's own work (two workers), the queues of the event pull, and the wait of a read receipt
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 uniffi.workspace = true
 zeroize.workspace = true
 
