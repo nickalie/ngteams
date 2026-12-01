@@ -2733,9 +2733,18 @@ impl ChatView {
         self.centre(cx);
         let pill = self.jump_pill(cx);
         let area = Rc::clone(&self.placed.messages);
-        let area_probe = canvas(move |bounds, _, _| area.set(Some(bounds)), |_, (), _, _| {})
-            .absolute()
-            .size_full();
+        let area_probe = canvas(
+            move |bounds, window, _| {
+                let before = area.replace(Some(bounds));
+                if before.map(|before| pill_fits(before.size.width)) != Some(pill_fits(bounds.size.width)) {
+                    // the pill was drawn for the width before: shown or hidden on the next frame
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
         let messages = reactors::reaction_keys(hover_bar_keys(div(), cx), cx)
             .key_context(CONTEXT)
             .track_focus(&self.focus.handle)
@@ -5212,6 +5221,14 @@ fn menu_height_cap(window: &Window) -> Pixels {
     window.viewport_size().height - (px(MENU_MARGIN) + inset) * 2.0 - px(4.0)
 }
 
+/// The narrowest message list that shows "Jump to newest" whole, px: a channel's posts beside an open thread and
+/// Find in chat can be narrower.
+const JUMP_PILL_ROOM: f32 = 168.0;
+
+fn pill_fits(width: Pixels) -> bool {
+    width >= px(JUMP_PILL_ROOM)
+}
+
 /// An empty element over its parent that keeps where the parent was last drawn in `drawn_at`, for a popup to open by.
 pub(crate) fn measured(drawn_at: &Rc<Cell<Option<Bounds<Pixels>>>>) -> AnyElement {
     let drawn_at = Rc::clone(drawn_at);
@@ -6620,9 +6637,10 @@ fn hover_bar_keys(list: gpui::Div, cx: &mut Context<ChatView>) -> gpui::Div {
 }
 
 impl ChatView {
-    /// "Jump to newest" over the list's foot, while it is scrolled up.
+    /// "Jump to newest" over the list's foot, while it is scrolled up and the list is wide enough to show it whole.
     fn jump_pill(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        (self.scrolled_up() && !self.items.is_empty()).then(|| {
+        let fits = self.placed.messages.get().is_none_or(|area| pill_fits(area.size.width));
+        (fits && self.scrolled_up() && !self.items.is_empty()).then(|| {
             div()
                 .debug_selector(|| "jump-to-newest".to_owned())
                 .absolute()

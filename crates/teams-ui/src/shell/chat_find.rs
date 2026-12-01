@@ -35,7 +35,7 @@ impl Shell {
             let (core, trace) = (Arc::clone(&self.core), Arc::clone(&self.trace));
             let find = cx.new(|cx| ChatFind::new(core, trace, (id, name, channel), window, cx));
             let events = cx.subscribe_in(&find, window, |this: &mut Self, _, event, window, cx| match event {
-                ChatFindEvent::OpenMessage(target) => this.open_message(target.clone(), window, cx),
+                ChatFindEvent::OpenMessage(target) => this.find_open_message(target.clone(), window, cx),
                 ChatFindEvent::Closed => this.close_find(window, cx),
             });
             self.find = Some((find, events));
@@ -46,6 +46,15 @@ impl Shell {
             find.update(cx, |find, cx| find.focus(window, cx));
         }
         cx.notify();
+    }
+
+    /// Goes to a result's message, and gives the keyboard back to the pane's box: the chat or thread that
+    /// [`Shell::open_message`] shows would take it, and the next word and Enter would go out as a message.
+    fn find_open_message(&mut self, target: HitTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_message(target, window, cx);
+        if let Some(find) = self.chat_find() {
+            find.update(cx, |find, cx| find.focus(window, cx));
+        }
     }
 
     /// Closes Find in chat; the keyboard goes back to the conversation's box (in a channel, the open thread's, else

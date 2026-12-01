@@ -715,6 +715,26 @@ fn a_new_message_shows_at_the_bottom_and_the_list_follows_it() {
     assert!(cx.debug_bounds("jump-to-newest").is_none());
 }
 
+#[test]
+fn the_pill_hides_while_the_list_is_too_narrow_to_show_it_whole() {
+    let rig = rig_with(many(100));
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    scroll_up(cx, 1_000.0);
+    assert!(cx.debug_bounds("jump-to-newest").is_some());
+    cx.simulate_resize(size(px(120.0), px(600.0)));
+    draw(cx);
+    draw(cx);
+    assert!(cx.update(|_, cx| view.read(cx).scrolled_up()));
+    assert!(cx.debug_bounds("jump-to-newest").is_none(), "no cut pill");
+    cx.simulate_resize(size(px(800.0), px(600.0)));
+    draw(cx);
+    draw(cx);
+    assert!(
+        cx.debug_bounds("jump-to-newest").is_some(),
+        "wide again, the pill is back"
+    );
+}
+
 /// Scrolls the message list up by `by` px.
 fn scroll_up(cx: &mut VisualTestContext, by: f32) {
     let list = cx.debug_bounds("chat-messages").expect("the message list is drawn");

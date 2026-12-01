@@ -410,6 +410,10 @@ fn a_click_on_a_result_goes_to_the_message_in_the_chat_and_the_pane_stays() {
     opened_at(&shell, cx, &target);
     assert_eq!(pane(&shell, cx), Some(find.clone()), "the pane stays open");
     assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(3));
+    assert!(
+        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
+        "the pane's box keeps the keyboard"
+    );
 }
 
 #[test]
@@ -423,8 +427,11 @@ fn up_down_and_enter_open_the_result_highlighted() {
     cx.simulate_keystrokes("enter");
     draw(cx);
     opened_at(&shell, cx, &(ZEPPELINS - 1).to_string());
+    assert!(
+        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
+        "the pane's box keeps the keyboard, not the chat's box"
+    );
     // Up from the first leaves the results: Enter searches again
-    cx.update(|window, cx| find.update(cx, |find, cx| find.focus(window, cx)));
     cx.simulate_keystrokes("up up");
     draw(cx);
     assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), None);
@@ -456,6 +463,37 @@ fn a_new_query_typed_after_a_highlight_is_searched_on_enter() {
         cx.update(|_, cx| view.read(cx).selected().map(str::to_owned)),
         None,
         "no hit opened"
+    );
+}
+
+#[test]
+fn a_word_typed_after_enter_on_a_hit_searches_again_and_sends_nothing() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    cx.simulate_keystrokes("down enter");
+    draw(cx);
+    opened_at(&shell, cx, &ZEPPELINS.to_string());
+    cx.simulate_input("balloon");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(
+        hits(&find, cx),
+        [("9001".to_owned(), YOU.to_owned(), "<p>a balloon from me</p>".to_owned())]
+    );
+    let view = chat_view(&shell, cx);
+    let compose = cx.update(|_, cx| view.read(cx).compose().clone());
+    assert_eq!(
+        cx.update(|_, cx| compose.read(cx).value(cx)).as_ref(),
+        "",
+        "the chat's box got nothing"
+    );
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).highlighted()),
+        Some(0),
+        "Down moves in the new results"
     );
 }
 
@@ -582,7 +620,10 @@ fn in_a_channel_it_finds_the_channel_s_messages_and_a_reply_opens_its_thread() {
         "the reply's thread is open"
     );
     assert!(pane(&shell, cx).is_some(), "the pane stays");
-    cx.update(|window, cx| find.update(cx, |find, cx| find.focus(window, cx)));
+    assert!(
+        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
+        "the pane's box keeps the keyboard, not the thread's box"
+    );
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(pane(&shell, cx).is_none());
