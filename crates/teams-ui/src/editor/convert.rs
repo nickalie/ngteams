@@ -315,7 +315,11 @@ pub fn from_nodes<S: BuildHasher>(
     loader.walk(nodes, &Context::default())?;
     loader.flush();
     let mut blocks = loader.blocks;
-    blocks.iter_mut().for_each(Block::adopt_autolinks);
+    if load != Load::Paste {
+        blocks.iter_mut().for_each(Block::adopt_autolinks);
+        // a loaded text is kept as it was: the send must not link its plain address
+        blocks.iter_mut().for_each(Block::hold_plain_addresses);
+    }
     // the empty lines a message ends or starts with are none in the box (one block stays)
     while blocks.len() > 1 && blocks.last().is_some_and(Block::is_blank) {
         blocks.pop();

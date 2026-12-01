@@ -840,6 +840,64 @@ fn a_loaded_link_of_its_own_address_follows_the_address_when_it_is_edited() {
 }
 
 #[test]
+fn a_pasted_link_keeps_its_address_next_to_other_text() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("home");
+    let pasted = from_nodes(
+        &parse_html("<a href=\"https://x.test/doc\">https://x.test/doc</a>").nodes,
+        &HashMap::<String, String>::new(),
+        Load::Paste,
+    )
+    .unwrap();
+    let editor = editor_of(&host, cx);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.paste_doc(pasted, cx)));
+    assert_eq!(
+        links_of(&doc_of(&host, cx).blocks[0]),
+        [("https://x.test/doc", Some("https://x.test/doc")), ("abc", None)],
+        "the text after it does not move the pasted link"
+    );
+}
+
+#[test]
+fn a_plain_address_of_a_loaded_message_stays_plain_when_it_is_saved() {
+    let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
+    let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let end = Pos::new(0, doc.blocks[0].len());
+    doc.insert_text(end, " and https://example.test/b", Attrs::default());
+    let built = teams_ui::compose::message_of(&doc, &[])
+        .unwrap()
+        .unwrap()
+        .html()
+        .to_owned();
+    assert!(!built.contains("<a href=\"https://example.test/a\""), "{built}");
+    assert!(
+        built.contains("<a href=\"https://example.test/b\""),
+        "a new address is linked: {built}"
+    );
+}
+
+#[test]
+fn text_typed_right_after_a_removed_link_can_be_linked() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("see https://example.test/a ");
+    cx.simulate_keystrokes("left left");
+    let editor = editor_of(&host, cx);
+    cx.update(|_, cx| editor.update(cx, Editor::remove_link));
+    cx.simulate_keystrokes("end left");
+    cx.simulate_input(" https://example.test/b ");
+    assert_eq!(
+        links_of(&doc_of(&host, cx).blocks[0])
+            .into_iter()
+            .filter_map(|(_, link)| link)
+            .collect::<Vec<_>>(),
+        ["https://example.test/b"],
+        "only the address typed after the removed link is linked: {:?}",
+        doc_of(&host, cx).blocks[0]
+    );
+}
+
+#[test]
 fn a_link_made_of_an_address_follows_the_address_when_it_is_edited() {
     let (host, cx) = editor_window();
     cx.simulate_input("https://exmaple.test/abc ");

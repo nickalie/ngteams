@@ -381,6 +381,19 @@ impl Block {
         }
     }
 
+    /// Marks each web address in its plain text as one whose link was removed, so that it stays plain text as it was
+    /// loaded ([`Attrs::remove_link`]).
+    pub fn hold_plain_addresses(&mut self) {
+        if self.kind == Kind::Code {
+            return;
+        }
+        for one in find_links(&self.text()) {
+            if self.all(one.range.clone(), &Attrs::is_free) == Some(true) {
+                self.apply(one.range, &Attrs::remove_link);
+            }
+        }
+    }
+
     /// Each link that is automatic or not as `auto` asks: its text's range and its address.
     fn links(&self, auto: bool) -> Vec<(Range<usize>, String)> {
         let mut links: Vec<(Range<usize>, String)> = Vec::new();
