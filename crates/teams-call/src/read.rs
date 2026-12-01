@@ -294,30 +294,54 @@ pub(crate) struct Retarget {
     pub(crate) transfer: Option<CallLink>,
 }
 
-/// The links a media answer's acknowledgement `body` hands out, if it is a success that names one ([`Retarget`]).
-pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
-    let body: Value = serde_json::from_slice(body).ok()?;
+/// The `links` of a media answer's acknowledgement `body` when it is a success. Read as the web client reads it
+/// (`JSON.parse`, the last of a duplicate key kept): a retarget names `callLeg` twice (seen 2026-11-03).
+pub(crate) fn acknowledged_links(body: &[u8]) -> Option<Value> {
+    let mut body: Value = serde_json::from_slice(body).ok()?;
     let succeeded = body
         .pointer("/mediaAcknowledgement/resultCategories")?
         .as_array()?
         .iter()
         .any(|category| category.as_str() == Some("Success"));
-    if !succeeded {
-        return None;
-    }
+    succeeded.then(|| body.get_mut("links").map(Value::take)).flatten()
+}
+
+/// The links a media answer's acknowledgement `body` hands out, if it is a success that names one ([`Retarget`]) and
+/// its links all name one call.
+pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
+    let links = serde_json::json!({"links": acknowledged_links(body)?});
     let retarget = Retarget {
-        renegotiation: link(cloud, &body, "/links/mediaRenegotiation"),
-        call_leg: link(cloud, &body, "/links/callLeg"),
-        group_media: GroupMediaLinks::of(cloud, &body),
-        hold: link(cloud, &body, "/links/hold"),
-        transfer: link(cloud, &body, "/links/transfer"),
+        renegotiation: link(cloud, &links, "/links/mediaRenegotiation"),
+        call_leg: link(cloud, &links, "/links/callLeg"),
+        group_media: GroupMediaLinks::of(cloud, &links),
+        hold: link(cloud, &links, "/links/hold"),
+        transfer: link(cloud, &links, "/links/transfer"),
     };
-    let names_one = retarget.renegotiation.is_some()
-        || retarget.call_leg.is_some()
-        || retarget.group_media != GroupMediaLinks::default()
-        || retarget.hold.is_some()
-        || retarget.transfer.is_some();
-    names_one.then_some(retarget)
+    retarget.call().is_some().then_some(retarget)
+}
+
+impl Retarget {
+    /// The call (its controller host and call id) every link names, if they name one.
+    pub(crate) fn call(&self) -> Option<(String, String)> {
+        let links = [
+            &self.renegotiation,
+            &self.call_leg,
+            &self.group_media.descriptions,
+            &self.group_media.channel_parameters,
+            &self.hold,
+            &self.transfer,
+        ];
+        let mut calls = links.into_iter().flatten().map(call_of);
+        let first = calls.next()??;
+        calls.all(|call| call.as_ref() == Some(&first)).then_some(first)
+    }
+}
+
+/// The call a calling service link is on: its controller host and call id (`…/ep/<host>/cc/v1/<kind>/<call>/…`).
+pub(crate) fn call_of(link: &CallLink) -> Option<(String, String)> {
+    let url = url::Url::parse(link.as_str()).ok()?;
+    let (host, call, _, _) = crate::track::controller_path(&url)?;
+    Some((host, call))
 }
 
 /// The acceptance of a call the account placed or joined: its `acknowledgement` link (for an acknowledgement by

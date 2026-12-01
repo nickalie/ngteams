@@ -721,12 +721,14 @@ fn a_held_call_s_mixer_links_bind_from_an_acknowledgement_without_a_call_leg() {
         "36363636/call/mediaAcknowledgement/",
     );
     let link = Url::parse(&mixer("SyntheticCall1")).unwrap();
+    let other = Url::parse(&mixer("SyntheticCall2")).unwrap();
     for (id, body) in [
         (5, acknowledgement("Failure", "SyntheticCall1")),
         (6, acknowledgement("Success", "SyntheticCall2")),
     ] {
         tracker.observe_delivery(&delivery(id, &acknowledged, body));
         assert!(!tracker.call_allowed(&link, None));
+        assert!(!tracker.call_allowed(&other, None));
     }
     assert_eq!(
         tracker.observe_delivery(&delivery(

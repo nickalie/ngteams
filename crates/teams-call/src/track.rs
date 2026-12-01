@@ -146,48 +146,30 @@ impl Call {
     /// without a move (a hold's mixer links). One whose links don't all name one call, or name another call but no
     /// call leg of their own, moves nothing.
     fn follow_retarget(&mut self, body: &[u8]) {
-        // read as the web client reads it (`JSON.parse`, the last of a duplicate key kept), not strictly: the retarget's
-        // `links` names `callLeg` twice, `null` and then the new call leg (seen 2026-11-03). What it binds is still
-        // only the mapped operations' links on the one call they all name, from the call's own callback.
-        let Ok(body) = serde_json::from_slice::<Value>(body) else {
-            log::debug!("call registry: a media acknowledgement that doesn't read moves nothing");
-            return;
-        };
-        let succeeded = body
-            .pointer("/mediaAcknowledgement/resultCategories")
-            .and_then(Value::as_array)
-            .is_some_and(|categories| categories.iter().any(|category| category.as_str() == Some("Success")));
-        let Some((controller, links)) = body
-            .get("links")
+        let Some((controller, links)) = crate::read::acknowledged_links(body)
+            .as_ref()
             .and_then(Value::as_object)
-            .filter(|_| succeeded)
             .and_then(|value| controller_links_in(&self.context.cloud, value))
         else {
-            log::debug!("call registry: a media acknowledgement names no one call (success: {succeeded})");
+            log::debug!("call registry: a media acknowledgement names no one call, or is no success");
             return;
         };
-        let leg = links
-            .iter()
-            .any(|(operation, _)| *operation == CallOperation::KeepAlive);
         if self.controller.as_ref() == Some(&controller) {
             // the mixer's links once a hold moved the 1:1 call onto it, `callLeg` null (seen 2026-12-01)
             log::debug!(
                 "call registry: a media acknowledgement keeps the call at {}",
                 controller.1
             );
-            for link in links {
-                if !self.links.contains(&link) {
-                    self.links.push(link);
-                }
-            }
-            return;
-        }
-        if !leg {
+        } else if links
+            .iter()
+            .any(|(operation, _)| *operation == CallOperation::KeepAlive)
+        {
+            log::debug!("call registry: the call moved to call id {}", controller.1);
+            self.controller = Some(controller);
+        } else {
             log::debug!("call registry: a media acknowledgement names another call but no call leg");
             return;
         }
-        log::debug!("call registry: the call moved to call id {}", controller.1);
-        self.controller = Some(controller);
         for link in links {
             if !self.links.contains(&link) {
                 self.links.push(link);
@@ -884,7 +866,7 @@ pub(crate) fn link_is(operation: CallOperation, url: &Url, last: &str) -> bool {
 
 /// A call controller link's host, call id, kind (`callAcceptance`, `mcProxy`, `active`, …) and last segment:
 /// `/api/v2/ep/<host>/cc/v1/<kind>/<call>/…`, after stripping Own's leading `/flightproxy`.
-fn controller_path(url: &Url) -> Option<(String, String, String, String)> {
+pub(crate) fn controller_path(url: &Url) -> Option<(String, String, String, String)> {
     let segments: Vec<&str> = url
         .path()
         .trim_start_matches("/flightproxy")

@@ -483,6 +483,15 @@ impl Call {
             .map(|callback| (callback.kind, callback.name))
     }
 
+    /// The call its call controller links name (its call leg's, else its renegotiation's): where its operations go.
+    pub(crate) fn own_call(&self) -> Option<(String, String)> {
+        self.keep_alive
+            .as_ref()
+            .and_then(|keep_alive| keep_alive.link.as_ref())
+            .or(self.renegotiation.as_ref())
+            .and_then(crate::read::call_of)
+    }
+
     /// The paths of this call's callbacks `kind`/`name`.
     pub(crate) fn callback_paths(&self, kind: Kind, name: &str) -> Vec<String> {
         self.callbacks

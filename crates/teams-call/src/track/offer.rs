@@ -353,15 +353,8 @@ impl Offer {
     /// hold moved the 1:1 call onto it, `callLeg` null (seen 2026-12-01). Read as the web client reads it: the last of a
     /// duplicate key kept.
     pub(crate) fn bind_acknowledgement(&mut self, body: &[u8]) {
-        let Ok(body) = serde_json::from_slice::<Value>(body) else {
-            return;
-        };
-        let succeeded = body
-            .pointer("/mediaAcknowledgement/resultCategories")
-            .and_then(Value::as_array)
-            .is_some_and(|categories| categories.iter().any(|category| category.as_str() == Some("Success")));
-        if let Some(links) = body.get("links").filter(|_| succeeded) {
-            self.bind_links(links);
+        if let Some(links) = crate::read::acknowledged_links(body) {
+            self.bind_links(&links);
         }
     }
 

@@ -2682,6 +2682,34 @@ fn a_hold_s_mixer_links_from_an_acknowledgement_without_a_call_leg_are_the_call_
     );
 }
 
+/// An acknowledgement without a call leg whose links name another call, or don't all name one, is not the call's.
+#[test]
+fn an_acknowledgement_without_a_call_leg_of_another_call_changes_no_link() {
+    let now = Instant::now();
+    let (mut calls, call) = up_with_a_call_leg(now);
+    let at = callback(&calls, "mediaRenegotiation");
+    calls.on_delivery(&delivery(&at, &negotiation()), Observed::Renegotiation, now);
+    drop(effects(&mut calls));
+    calls.answer_media(call, media()).unwrap();
+    drop(effects(&mut calls));
+    let acknowledged = latest_callback(&calls, "mediaAcknowledgement");
+    let before = format!("{:?}", calls.call.as_ref().unwrap().group_media);
+    let mixer = |call: &str| {
+        format!("{PROXY}/cc-zz-01-prod-aks.cc.skype.com/cc/v1/mcProxy/{call}/1/k27/9/applyChannelParameters?i=1")
+    };
+    for links in [
+        json!({"callLeg": null, "applyChannelParameters": mixer("Call2"), "mediaRenegotiation": retargeted_link("/renegotiate")}),
+        json!({"callLeg": null, "applyChannelParameters": mixer("Call1"), "mediaRenegotiation": retargeted_link("/renegotiate")}),
+    ] {
+        let foreign = json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": links});
+        let own = own_links(&calls);
+        calls.on_delivery(&delivery(&acknowledged, &foreign), Observed::Renegotiation, now);
+        assert!(events(&effects(&mut calls)).is_empty());
+        assert_eq!(own_links(&calls), own);
+        assert_eq!(format!("{:?}", calls.call.as_ref().unwrap().group_media), before);
+    }
+}
+
 #[test]
 fn caption_invite_failure_does_not_end_voice_and_only_own_roster_binds_service() {
     let now = Instant::now();
