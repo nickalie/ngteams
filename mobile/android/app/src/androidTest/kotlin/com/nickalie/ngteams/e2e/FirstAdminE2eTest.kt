@@ -51,7 +51,7 @@ class FirstAdminE2eTest {
 
         compose.waitForTag("accounts")
         compose.waitForText(ADMIN_NAME)
-        compose.onNodeWithTag("account-name").assertIsDisplayed()
+        compose.onNodeWithTag("account-pane").assertIsDisplayed()
         compose.onNodeWithTag("rail-account-2").assertDoesNotExist()
         compose.onNodeWithTag("rail-account-1").assertIsDisplayed()
     }

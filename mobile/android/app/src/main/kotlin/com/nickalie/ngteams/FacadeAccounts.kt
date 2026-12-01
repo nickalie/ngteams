@@ -3,6 +3,7 @@ package com.nickalie.ngteams
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.core.ffi.AccountSessionInterface
 import com.nickalie.ngteams.core.ffi.Change
+import com.nickalie.ngteams.core.ffi.ClockRecord
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.MobileInterface
 import com.nickalie.ngteams.core.ffi.NewAdminForm
@@ -10,10 +11,23 @@ import com.nickalie.ngteams.core.ffi.OwnServerForm
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 import com.nickalie.ngteams.ui.accounts.AccountSet
 import com.nickalie.ngteams.ui.accounts.RunEnd
+import com.nickalie.ngteams.ui.chats.ChatSource
+import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.signin.SignIns
 
 /** The changes that one pull takes at most. */
 private const val PULL: UInt = 64u
+
+/** The chats of a running account of the facade. */
+private class SessionChats(
+    private val session: AccountSessionInterface,
+) : ChatSource {
+    override suspend fun chats(clock: ClockRecord) = session.chats(clock)
+
+    override fun open(id: String) = session.openChat(id)
+
+    override suspend fun picture(src: String) = session.picture(src)
+}
 
 /** The account set and the own-server sign-in of the facade [mobile]. */
 class FacadeAccounts(
@@ -22,7 +36,10 @@ class FacadeAccounts(
     SignIns {
     override suspend fun accounts(): List<AccountInfo> = mobile.accounts()
 
-    override suspend fun run(id: String): RunEnd {
+    override suspend fun run(
+        id: String,
+        live: (LiveAccount) -> Unit,
+    ): RunEnd {
         val session =
             try {
                 mobile.account(id)
@@ -33,11 +50,16 @@ class FacadeAccounts(
                     else -> RunEnd.Failed(error.message.orEmpty())
                 }
             }
-        return pull(session)
+        val running = LiveAccount(SessionChats(session))
+        live(running)
+        return pull(session, running)
     }
 
-    /** Pulls the changes of [session] until it ends: the chats are a later part, so it only watches for the end. */
-    private suspend fun pull(session: AccountSessionInterface): RunEnd {
+    /** Pulls the changes of [session] into [running] until it ends. */
+    private suspend fun pull(
+        session: AccountSessionInterface,
+        running: LiveAccount,
+    ): RunEnd {
         while (true) {
             val changes =
                 try {
@@ -46,6 +68,7 @@ class FacadeAccounts(
                     return RunEnd.Stopped
                 }
             if (Change.SignedOut in changes) return RunEnd.SignedOut
+            running.changed(changes)
         }
     }
 

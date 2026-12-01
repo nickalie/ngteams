@@ -28,7 +28,7 @@ class SignOutE2eTest {
     @Test
     fun aSignOutKeepsTheAccountUntilItSignsInAgainAndARemovalTakesItAway() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         val mobile = facade()
         val alex = runBlocking { mobile.accounts() }.first { it.upn == Harness.user }
 
@@ -49,12 +49,12 @@ class SignOutE2eTest {
 
         // Casey, added last, is the fourth on the rail
         compose.onNodeWithTag("rail-account-3").performClick()
-        compose.waitForText("Casey Example")
+        compose.waitForShown("Casey Example")
         compose.onNodeWithTag("rail-status").performClick()
         compose.waitForTag("account-menu-remove")
         compose.onNodeWithTag("account-menu-remove").performClick()
         compose.waitForNoTag("rail-account-3")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         val left = runBlocking { mobile.accounts() }.map { it.upn }
         assertEquals(3, left.size)
         assertFalse(Harness.changeUser in left)

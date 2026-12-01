@@ -31,6 +31,8 @@ pub const BOT: &str = "Bot";
 pub const ECHO: &str = "Test call";
 /// What a deleted message's preview and body say.
 pub const DELETED: &str = "This message was deleted";
+/// What a message of a type that this build does not show says.
+pub const UNSUPPORTED: &str = "This message can't be shown here";
 /// What a card's preview says: its fallback text is never shown.
 pub const SENT_A_CARD: &str = "Sent a card";
 /// The type of a message that carries an app's card.

@@ -38,7 +38,7 @@ class NewPasswordE2eTest {
         compose.send()
 
         compose.waitForTag("accounts")
-        compose.waitForText("Casey Example")
+        compose.waitForShown("Casey Example")
         compose.onNodeWithTag("rail-account-3").assertDoesNotExist()
     }
 }

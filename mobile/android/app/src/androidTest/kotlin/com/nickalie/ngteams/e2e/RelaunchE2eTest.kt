@@ -3,7 +3,6 @@ package com.nickalie.ngteams.e2e
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
@@ -26,7 +25,7 @@ class RelaunchE2eTest {
     @Test
     fun bothAccountsAreStillSignedInAfterARestart() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         val mobile = facade()
         val accounts = runBlocking { mobile.accounts() }
         assertEquals(listOf(Harness.user, Harness.peer), accounts.map { it.upn })
@@ -35,8 +34,7 @@ class RelaunchE2eTest {
 
         compose.onNodeWithTag("account-signed-out").assertDoesNotExist()
         compose.onNodeWithTag("rail-account-1").performClick()
-        compose.waitForText("Sam Example")
-        compose.onNodeWithText("Sam Example").assertIsDisplayed()
+        compose.waitForShown("Sam Example")
         compose.onNodeWithTag("account-signed-out").assertDoesNotExist()
     }
 }

@@ -39,7 +39,34 @@ object Harness {
     val peer get() = argument("peer")
     val changeUser get() = argument("changeUser")
     val password get() = String(Base64.decode(argument("passwordBase64"), Base64.DEFAULT))
+    val historyTopic get() = String(Base64.decode(argument("historyTopicBase64"), Base64.DEFAULT))
+    private val controlPort get() = argument("controlPort").toInt()
+
+    /**
+     * Makes the peer act in its 1:1 chat with the user, through the control port of the harness: `send <text>`,
+     * `picture <caption>` or `type`. It waits for the harness to answer `ok`.
+     */
+    fun peerDoes(action: String) {
+        val answer =
+            java.util.concurrent.Executors.newSingleThreadExecutor().run {
+                try {
+                    submit<String> {
+                        java.net.Socket("127.0.0.1", controlPort).use { socket ->
+                            socket.soTimeout = CONTROL_MILLIS
+                            socket.getOutputStream().write("$action\n".toByteArray())
+                            socket.getInputStream().bufferedReader().readLine()
+                        }
+                    }.get()
+                } finally {
+                    shutdown()
+                }
+            }
+        check(answer == "ok") { "the harness did not do $action: $answer" }
+    }
 }
+
+/** How long the harness may take to carry out an action of the peer. */
+private const val CONTROL_MILLIS = 60_000
 
 /** The facade of the app process: the activity started it, so this gives the same one. */
 fun facade(): Mobile {
@@ -122,5 +149,5 @@ fun ComposeTestRule.signIn(
     fillSignIn(Harness.ownOrigin, user, Harness.password)
     send()
     waitForTag("accounts")
-    waitForText(name)
+    waitForShown(name)
 }

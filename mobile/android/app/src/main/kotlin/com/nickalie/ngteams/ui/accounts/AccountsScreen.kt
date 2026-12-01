@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -47,6 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
+import com.nickalie.ngteams.ui.chats.ChatListPane
+import com.nickalie.ngteams.ui.chats.Danger
+import com.nickalie.ngteams.ui.chats.LiveAccount
+import com.nickalie.ngteams.ui.chats.countText
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
 private val RailWidth = 64.dp
@@ -64,11 +70,13 @@ class AccountActions(
     val onSignInAgain: (AccountInfo) -> Unit,
     val onSignOut: (String) -> Unit,
     val onRemove: (String) -> Unit,
+    val onOpenChat: (String) -> Unit = {},
 )
 
 /**
  * The accounts of the desktop: the rail of their avatars on the frame (the shown one ringed, a signed-out one faded,
- * "+" under them), and the shown account beside it. A tap on the shown avatar opens its account menu.
+ * another one with its unread total as a badge, "+" under them), and the shown account beside it: its chat list
+ * while it runs ([live]). A tap on the shown avatar opens its account menu.
  */
 @Composable
 fun AccountsScreen(
@@ -79,6 +87,7 @@ fun AccountsScreen(
     actions: AccountActions,
     modifier: Modifier = Modifier,
     problem: Boolean = false,
+    live: (String) -> LiveAccount? = { null },
 ) {
     val palette = LocalTeamsPalette.current
     Row(
@@ -89,8 +98,15 @@ fun AccountsScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .testTag("accounts"),
     ) {
-        Rail(accounts, shown, signedOut, actions)
-        AccountPane(shown, end, problem, onSignInAgain = { actions.onSignInAgain(shown) })
+        Rail(accounts, shown, signedOut, actions, unread = { id -> live(id)?.unreadChats ?: 0L })
+        AccountPane(
+            account = shown,
+            end = end,
+            problem = problem,
+            live = live(shown.id).takeIf { end == null },
+            onSignInAgain = { actions.onSignInAgain(shown) },
+            onOpenChat = actions.onOpenChat,
+        )
     }
 }
 
@@ -100,6 +116,7 @@ private fun Rail(
     shown: AccountInfo,
     signedOut: (String) -> Boolean,
     actions: AccountActions,
+    unread: (String) -> Long,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalTeamsPalette.current
@@ -118,15 +135,19 @@ private fun Rail(
             if (account.id == shown.id) {
                 ShownAvatar(account, signedOut(account.id), actions)
             } else {
-                RailAvatar(
-                    account = account,
-                    ringed = false,
-                    faded = signedOut(account.id),
-                    modifier =
-                        Modifier
-                            .clickable(role = Role.Button, onClick = { actions.onShow(account.id) })
-                            .testTag("rail-account-$index"),
-                )
+                Box {
+                    RailAvatar(
+                        account = account,
+                        ringed = false,
+                        faded = signedOut(account.id),
+                        modifier =
+                            Modifier
+                                .clickable(role = Role.Button, onClick = { actions.onShow(account.id) })
+                                .testTag("rail-account-$index"),
+                    )
+                    val count = unread(account.id)
+                    if (count > 0) RailBadge(count, Modifier.align(Alignment.TopEnd).testTag("rail-unread-$index"))
+                }
             }
         }
         val add = stringResource(R.string.rail_add_account)
@@ -259,28 +280,68 @@ private fun Initials(
     }
 }
 
-/** The shown account: its name and what tells it apart, or that it is signed out, with "Sign in". */
+/** The unread total of an account that does not show, on its avatar's corner, in Teams' red. */
+@Composable
+private fun RailBadge(
+    count: Long,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                .clip(CircleShape)
+                .background(Danger)
+                .padding(horizontal = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = countText(count),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+        )
+    }
+}
+
+/**
+ * The shown account: its chat list while it runs ([live]); else its name and what tells it apart, or that it is
+ * signed out, with "Sign in".
+ */
 @Composable
 private fun AccountPane(
     account: AccountInfo,
     end: RunEnd?,
     problem: Boolean,
+    live: LiveAccount?,
     onSignInAgain: () -> Unit,
+    onOpenChat: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalTeamsPalette.current
+    val pane =
+        modifier
+            .fillMaxSize()
+            .padding(top = 8.dp, end = 8.dp, bottom = 8.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .background(colors.background)
+            .then(if (palette.depth) Modifier else Modifier.border(1.dp, colors.outline, MaterialTheme.shapes.medium))
+    if (live != null) {
+        Column(modifier = pane.testTag("account-pane")) {
+            ChatListPane(live, onOpenChat, Modifier.weight(1f))
+            if (problem) {
+                Text(
+                    text = stringResource(R.string.account_not_done),
+                    color = colors.error,
+                    modifier = Modifier.padding(16.dp).testTag("account-problem"),
+                )
+            }
+        }
+        return
+    }
     Column(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .padding(top = 8.dp, end = 8.dp, bottom = 8.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .background(colors.background)
-                .then(
-                    if (palette.depth) Modifier else Modifier.border(1.dp, colors.outline, MaterialTheme.shapes.medium),
-                ).padding(20.dp)
-                .testTag("account-pane"),
+        modifier = pane.padding(20.dp).testTag("account-pane"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(

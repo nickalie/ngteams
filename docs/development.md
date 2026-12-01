@@ -304,6 +304,18 @@ The address of a new server shows the form of the first administrator, and a pas
 of a new password. The rail of the accounts is the desktop's: "+" adds an account, a tap shows another account, and
 the menu of the shown account has "Sign out" (the account stays, signed out) and "Sign out and remove".
 
+The pane of a running account shows its chats, as the desktop's chat list shows them: "Favorites" (while it has
+any) and "Chats", each row with its avatar (the initials of a face in the desktop's colours, a group chat's two faces,
+a meeting's calendar), the presence badge of a 1:1 chat, the name (bold while unread), the time, the preview line and
+the unread count. The rail shows the unread total of each account that does not show. A row opens its chat over the
+accounts, read only: the header with its avatar, name and presence; the messages with day separators, the "New
+messages" divider and each sender's group; the sanitized rich text of each message; pictures through the engine's
+download path; older messages as the list nears its top; "Jump to newest"; and the typing line. While the chat shows
+at its newest message, the read receipt goes (if its switch of the first run is on). The facade makes the rows, the
+items, the words and the times (`AccountSession::chats`, `AccountSession::open_chat`, `teams_app::chat_text`), and a
+message's rich text comes as flat blocks of styled spans (`teams_mobile::rich`): the app only draws them. A change of the
+account reads the list and the open chat again.
+
 The minimum is Android 10 (API 29), the target SDK is 36 and the compile SDK is 37. Build it with JDK 21, the
 Android SDK (default `~/Android/Sdk`, or `ANDROID_HOME`), its NDK (`ANDROID_NDK_HOME`, default the newest one under
 the SDK), the two Rust targets (`aarch64-linux-android`, `x86_64-linux-android`) and `cargo-ndk`. Use the Gradle
@@ -330,7 +342,8 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
 The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each screen for each of the seven themes
 into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
 forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
-(`accounts*_<theme>.png`, `account-menu_<theme>.png`). `test` and `check` run the unit tests of the debug variants
+(`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`)
+and an open chat (`chat_<theme>.png`). `test` and `check` run the unit tests of the debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
@@ -390,12 +403,16 @@ The script does these steps:
 The harness (`crates/teams-mobile/examples/android_e2e_harness.rs`) is a host tool. It is an example of the crate,
 so it builds with the dev-dependencies of the crate and never goes into the app. It starts an own server
 (`ngteams-server` in-process on SQLite) behind TLS with a certificate of a made-up certificate authority (`rcgen`).
-The server has an administrator, two made-up users, a made-up user whose password must change, and a 1:1 chat with
-two messages. It starts a second own server with no administrator and makes its setup code. The harness also starts
+The server has an administrator, two made-up users, a made-up user whose password must change, a 1:1 chat with
+two messages, and a group chat ("Made-up history") with 230 messages, more than one page of the chat service. It
+starts a second own server with no administrator and makes its setup code. The harness also starts
 the mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins, the CA files,
-the users, the password and the setup code to a ready file, and it stops when the script asks or when the script
-ends. All data is synthetic and stays on loopback. The tests get these values as instrumentation arguments (the PEM
-files and the password in base64).
+the users, the password, the setup code and its control port to a ready file, and it stops when the script asks or
+when the script ends. Through the control port (plain TCP on loopback, mapped into the emulator), a test makes the
+made-up peer act in its 1:1 chat, one line for each action: `send <text>`, `picture <caption>` (a made-up PNG after the
+caption) or `type`. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
+base64).
 
 The tests run in this order, and each class goes on from the app data of the class before it:
 
@@ -423,6 +440,9 @@ The tests run in this order, and each class goes on from the app data of the cla
   off the rail and the device.
 - `LostKeyE2eTest`: the test deletes the key in the Android Keystore. In a new process, each account shows signed
   out, and a sign-in again works with a new key.
+- `ChatsE2eTest`: the chat list shows the 1:1 chat with the peer, unread. A message of the peer comes live into the
+  list and into the open chat, a picture of the peer shows, and the peer's typing shows. The chat opened clears its
+  unread count. The history chat loads its older messages up to "This is the beginning of the chat".
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

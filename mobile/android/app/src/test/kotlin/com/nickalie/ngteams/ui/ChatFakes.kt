@@ -1,0 +1,251 @@
+package com.nickalie.ngteams.ui
+
+import com.nickalie.ngteams.core.ffi.Block
+import com.nickalie.ngteams.core.ffi.Cell
+import com.nickalie.ngteams.core.ffi.ChatHeader
+import com.nickalie.ngteams.core.ffi.ChatItem
+import com.nickalie.ngteams.core.ffi.ChatKind
+import com.nickalie.ngteams.core.ffi.ChatList
+import com.nickalie.ngteams.core.ffi.ChatPage
+import com.nickalie.ngteams.core.ffi.ChatRow
+import com.nickalie.ngteams.core.ffi.ChatViewInterface
+import com.nickalie.ngteams.core.ffi.ClockRecord
+import com.nickalie.ngteams.core.ffi.Face
+import com.nickalie.ngteams.core.ffi.Mark
+import com.nickalie.ngteams.core.ffi.MessageRow
+import com.nickalie.ngteams.core.ffi.MobileException
+import com.nickalie.ngteams.core.ffi.Older
+import com.nickalie.ngteams.core.ffi.Picture
+import com.nickalie.ngteams.core.ffi.Presence
+import com.nickalie.ngteams.core.ffi.Span
+import com.nickalie.ngteams.core.ffi.TextSize
+import com.nickalie.ngteams.ui.chats.ChatSource
+
+/** A made-up PNG of 96 by 64 pixels in one colour (the facade's test peer sends the same one). */
+@Suppress("MagicNumber") // the bytes of a file
+val PNG: ByteArray =
+    intArrayOf(
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00,
+        0x00, 0x60, 0x00, 0x00, 0x00, 0x40, 0x08, 0x02, 0x00, 0x00, 0x00, 0x6a, 0x56, 0xe5, 0x59, 0x00, 0x00, 0x00,
+        0x69, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0xed, 0xd0, 0x31, 0x0d, 0x00, 0x00, 0x08, 0x03, 0xb0, 0xf9, 0xe4,
+        0x40, 0x2e, 0xb6, 0x70, 0xc0, 0xcd, 0xd1, 0xa4, 0x0a, 0x9a, 0xea, 0xe1, 0x10, 0x05, 0x82, 0x04, 0x09, 0x12,
+        0x24, 0x48, 0x90, 0x20, 0x41, 0x08, 0x12, 0x24, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04, 0x21, 0x48, 0x90, 0x20,
+        0x41, 0x82, 0x04, 0x09, 0x12, 0x84, 0x20, 0x41, 0x82, 0x04, 0x09, 0x12, 0x24, 0x48, 0x90, 0x20, 0x04, 0x09,
+        0x12, 0x24, 0x48, 0x90, 0x20, 0x41, 0x82, 0x10, 0x24, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04, 0x09, 0x42, 0x90,
+        0x20, 0x41, 0x82, 0x04, 0x09, 0x12, 0x24, 0x48, 0x10, 0x82, 0x04, 0x09, 0x12, 0xf4, 0xcf, 0x02, 0x92, 0x6b,
+        0x1a, 0x1d, 0xdf, 0x6f, 0x6f, 0x42, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ).map { it.toByte() }.toByteArray()
+
+const val PICTURE_SRC = "https://chat.example.test/ams/v1/objects/0-own-d1-made/views/imgo"
+
+fun face(name: String): Face =
+    Face(
+        initials = name.split(' ').mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString(""),
+        colour = (name.sumOf { it.code } % 6).toUByte(),
+    )
+
+fun chatRow(
+    id: String,
+    name: String,
+    preview: String,
+    time: String,
+    unread: Long = 0,
+    kind: ChatKind = ChatKind.ONE_TO_ONE,
+    presence: Presence = Presence.UNKNOWN,
+    faces: List<Face> = listOf(face(name)),
+) = ChatRow(
+    id = id,
+    kind = kind,
+    name = name,
+    faces = faces,
+    preview = preview,
+    time = time,
+    unread = unread.toULong(),
+    partner = if (kind == ChatKind.ONE_TO_ONE) "8:orgid:$id" else null,
+    presence = presence,
+)
+
+/** A list with favourites and each kind of row. */
+fun sampleList(): ChatList {
+    val favorites =
+        listOf(
+            chatRow("notes", "Alex Example (You)", "Remember the made-up plan", "Mon", kind = ChatKind.NOTES),
+        )
+    val chats =
+        listOf(
+            chatRow("sam", "Sam Example", "Hello from the e2e harness", "14:05", unread = 2, presence = Presence.AVAILABLE),
+            chatRow(
+                "group",
+                "Cleo, Dee, and Sam",
+                "Dee: the made-up report is ready",
+                "13:40",
+                unread = 120,
+                kind = ChatKind.GROUP,
+                faces = listOf(face("Cleo Sea"), face("Dee Example")),
+            ),
+            chatRow("meet", "Weekly made-up sync", "Meeting ended: 32m 10s", "Yesterday", kind = ChatKind.MEETING, faces = emptyList()),
+            chatRow("busy", "Ben Bee", "You: see you then", "Sat", presence = Presence.BUSY),
+            chatRow("away", "Eve Example", "On my way", "Fri", presence = Presence.AWAY),
+            chatRow("dnd", "Finn Example", "Later please", "Thu", presence = Presence.DO_NOT_DISTURB),
+            chatRow("off", "Gail Example", "A very long made-up preview line that runs past the edge of the row", "1 Nov", presence = Presence.OFFLINE),
+        )
+    return ChatList(favorites = favorites, chats = chats, unreadChats = 2u)
+}
+
+fun text(
+    text: String,
+    marks: List<Mark> = emptyList(),
+    link: String? = null,
+    mention: Boolean = false,
+) = Span(
+    text = text,
+    marks = marks,
+    link = link,
+    mention = mention,
+    color = null,
+    highlight = null,
+    size = TextSize.NORMAL,
+)
+
+fun line(
+    vararg spans: Span,
+    quote: Int = 0,
+    list: Int = 0,
+    mark: String? = null,
+    heading: Int = 0,
+) = Block.Text(
+    spans = spans.toList(),
+    heading = heading.toUByte(),
+    indent = 0u,
+    list = list.toUByte(),
+    mark = mark,
+    quote = quote.toUByte(),
+)
+
+fun message(
+    id: String,
+    sender: String,
+    time: String,
+    vararg blocks: Block,
+    own: Boolean = false,
+    header: Boolean = true,
+    edited: Boolean = false,
+) = ChatItem.Message(
+    MessageRow(
+        id = id,
+        own = own,
+        header = header,
+        sender = sender,
+        face = face(sender),
+        time = time,
+        edited = edited,
+        blocks = blocks.toList(),
+    ),
+)
+
+/** A chat with each kind of item and block. */
+@Suppress("LongMethod") // one made-up chat, item after item
+fun samplePage(): ChatPage {
+    val items =
+        listOf(
+            ChatItem.Day("Yesterday"),
+            message(
+                "1",
+                "Sam Example",
+                "Yesterday 16:02",
+                line(text("Hello "), text("Alex", mention = true), text(", the "), text("plan", listOf(Mark.BOLD)), text(" is "), text("here", link = "https://example.test/plan")),
+                line(text("first point"), list = 1, mark = "1."),
+                line(text("second point"), list = 1, mark = "2."),
+            ),
+            message("2", "Sam Example", "Yesterday 16:03", line(text("struck", listOf(Mark.STRIKE)), text(" and "), text("italic", listOf(Mark.ITALIC))), header = false),
+            ChatItem.Event("3", "Meeting ended: 32m 10s", "Yesterday 17:00"),
+            ChatItem.Day("Today"),
+            message(
+                "4",
+                "Alex Example",
+                "09:12",
+                Block.QuoteHeader(name = "Sam Example", time = "11/30/2026 16:02", forwarded = false, quote = 1u),
+                line(text("the plan is here"), quote = 1),
+                line(text("Thanks, I read it.")),
+                own = true,
+                edited = true,
+            ),
+            ChatItem.NewMessages("New messages"),
+            message(
+                "5",
+                "Sam Example",
+                "14:05",
+                line(text("A made-up picture:")),
+                Block.Picture(src = PICTURE_SRC, alt = "image", width = 96u, height = 64u, quote = 0u),
+                Block.Code(text = "let made_up = 1;", quote = 0u),
+                Block.Table(
+                    rows =
+                        listOf(
+                            listOf(Cell(true, listOf(text("Name"))), Cell(true, listOf(text("Count")))),
+                            listOf(Cell(false, listOf(text("made-up"))), Cell(false, listOf(text("2")))),
+                        ),
+                    quote = 0u,
+                ),
+            ),
+            message("6", "Sam Example", "14:06", line(text("This message was deleted", listOf(Mark.ITALIC))), header = false),
+        )
+    return ChatPage(
+        header = ChatHeader("Sam Example", ChatKind.ONE_TO_ONE, listOf(face("Sam Example")), "8:orgid:sam", Presence.AVAILABLE),
+        items = items,
+        beginning = true,
+        newest = "6",
+    )
+}
+
+/** A chat view of a test: it answers [pages] in order (the last one again), and records each call. */
+class FakeChatView(
+    private val chat: String,
+    vararg pages: ChatPage,
+) : ChatViewInterface {
+    val pages = ArrayDeque(pages.toList())
+    val calls = mutableListOf<String>()
+    var older = Older.BEGINNING
+
+    override fun id() = chat
+
+    override suspend fun older(): Older {
+        calls += "older"
+        return older
+    }
+
+    override suspend fun page(clock: ClockRecord): ChatPage {
+        calls += "page"
+        return if (pages.size > 1) pages.removeFirst() else pages.firstOrNull() ?: throw MobileException.Stopped()
+    }
+
+    override suspend fun read(): Boolean {
+        calls += "read"
+        return true
+    }
+
+    override suspend fun sync() {
+        calls += "sync"
+    }
+
+    override suspend fun typingLine(who: List<String>): String? = who.takeIf { it.isNotEmpty() }?.let { "${it.joinToString(" and ")} is typing…" }
+}
+
+/** The chats of a test account: [list], a view per chat, and the made-up picture at [PICTURE_SRC]. */
+class FakeChatSource(
+    var list: ChatList = sampleList(),
+    private val views: Map<String, FakeChatView> = emptyMap(),
+) : ChatSource {
+    val calls = mutableListOf<String>()
+
+    override suspend fun chats(clock: ClockRecord): ChatList {
+        calls += "chats"
+        return list
+    }
+
+    override fun open(id: String): ChatViewInterface {
+        calls += "open $id"
+        return views[id] ?: FakeChatView(id, samplePage())
+    }
+
+    override suspend fun picture(src: String): Picture? = if (src == PICTURE_SRC) Picture(PNG, "image/png") else null
+}

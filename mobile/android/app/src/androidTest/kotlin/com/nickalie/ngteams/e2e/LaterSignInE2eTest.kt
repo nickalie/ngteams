@@ -51,7 +51,7 @@ class LaterSignInE2eTest {
         compose.onNodeWithTag("sign-in-cancel").performScrollTo().performClick()
 
         compose.waitForTag("accounts")
-        compose.onNodeWithText("Alex Example").assertIsDisplayed()
+        compose.waitForShown("Alex Example")
         compose.onNodeWithTag("sign-in").assertDoesNotExist()
     }
 
@@ -113,7 +113,7 @@ class LaterSignInE2eTest {
 
     private fun openSignIn() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         compose.onNodeWithTag("rail-add-account").performClick()
         compose.waitForTag("sign-in-cancel")
     }

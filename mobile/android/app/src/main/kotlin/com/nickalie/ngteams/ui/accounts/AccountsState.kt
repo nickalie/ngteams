@@ -10,6 +10,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.core.ffi.MobileException
+import com.nickalie.ngteams.ui.chats.LiveAccount
 
 /** How the run of an account ended. */
 sealed interface RunEnd {
@@ -29,8 +30,11 @@ sealed interface RunEnd {
 interface AccountSet {
     suspend fun accounts(): List<AccountInfo>
 
-    /** Starts the account [id] and pulls its changes until it ends. */
-    suspend fun run(id: String): RunEnd
+    /** Starts the account [id], gives its screens' state to [live], and pulls its changes until it ends. */
+    suspend fun run(
+        id: String,
+        live: (LiveAccount) -> Unit,
+    ): RunEnd
 
     suspend fun signOut(id: String)
 
@@ -81,6 +85,11 @@ class AccountsState(
 
     private val ends = mutableStateMapOf<String, RunEnd>()
     private val runs = mutableStateMapOf<String, Int>()
+    private val live = mutableStateMapOf<String, LiveAccount>()
+
+    /** The chat that shows over the accounts, if one does. */
+    var openChat: String? by mutableStateOf(null)
+        private set
 
     /** The sign-in shows: there is no account, or one was asked. */
     val signingIn: Boolean get() = accounts?.isEmpty() == true || asking != null
@@ -90,6 +99,9 @@ class AccountsState(
 
     /** How the last run of [id] ended; null while it runs. */
     fun end(id: String): RunEnd? = ends[id]
+
+    /** The chats of [id] while it runs. */
+    fun live(id: String): LiveAccount? = live[id]
 
     /** Reads the accounts again; the shown one stays if it is there, else the first shows. */
     suspend fun load() {
@@ -110,13 +122,29 @@ class AccountsState(
     /** Runs [id] until it ends: the app calls it one time for each run. */
     suspend fun runAccount(id: String) {
         ends.remove(id)
-        val end = set.run(id)
+        val end =
+            try {
+                set.run(id) { running -> live[id] = running }
+            } finally {
+                live.remove(id)
+            }
         // a sign-out stops the run and says itself how it ended
         if (id !in ends) ends[id] = end
     }
 
     fun show(id: String) {
+        if (shown != id) openChat = null
         shown = id
+    }
+
+    /** Opens the chat [id] of the shown account over the accounts. */
+    fun open(id: String) {
+        openChat = id
+    }
+
+    /** Closes the open chat: the list shows again. */
+    fun close() {
+        openChat = null
     }
 
     fun ask(ask: Ask) {
@@ -176,7 +204,7 @@ class AccountsState(
                             Ask.New -> ASK_NEW
                             is Ask.Again -> ASK_AGAIN + asking.account.id
                         }
-                    listOf(state.shown, ask, state.asked)
+                    listOf(state.shown, ask, state.asked, state.openChat)
                 },
                 restore = { saved ->
                     AccountsState(set).apply {
@@ -185,6 +213,7 @@ class AccountsState(
                         if (ask == ASK_NEW) asking = Ask.New
                         againId = ask?.removePrefix(ASK_AGAIN)?.takeIf { ask.startsWith(ASK_AGAIN) }
                         asked = saved[2] as Int
+                        openChat = saved[3] as String?
                     }
                 },
             )

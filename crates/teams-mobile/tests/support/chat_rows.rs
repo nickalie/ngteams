@@ -148,11 +148,14 @@ fn a_message_shows_its_text_or_what_it_is() {
         withheld,
         message("7", BEN, NOW, "RichText/Html", ""),
         message("8", BEN, NOW, "ThreadActivity/AddMember", "<addmember/>"),
+        message("9", BEN, NOW, "RichText/Media_CallLogTranscript", r#"{"CallId":"c-1"}"#),
+        message("10", BEN, NOW, "Poll/Made-up", "<poll/>"),
     ];
     let shown = items(CHAT, &messages, (None, None));
     let shown = rows(&shown);
     let ids: Vec<&str> = shown.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(ids, vec!["1", "2", "3", "4", "6"]);
+    assert_eq!(ids, vec!["1", "2", "3", "4", "6", "10"]);
+    assert_eq!(first_text(shown[5]).0, "This message can't be shown here");
     assert_eq!(first_text(shown[0]), ("This message was deleted", &[Mark::Italic][..]));
     assert!(!shown[0].edited && shown[1].edited);
     assert_eq!(first_text(shown[2]).0, "plain <b>as typed</b>");

@@ -10,8 +10,8 @@
 //!   after the account's read horizon as it was when the chat opened (or after the chat's unread mark); a sender's
 //!   messages within 5 minutes of each other under one name and time. A message shows its sanitized rich text
 //!   ([`crate::rich`]), "Edited" once edited, "This message was deleted" once deleted. A meeting's start or end, a
-//!   recording's state and a transcript show as a line in Teams' words. A type that this build does not show is not
-//!   shown.
+//!   recording's state and a transcript show as a line in Teams' words. A thread's own events (members added, the
+//!   chat renamed) and a call's records are not shown yet; any other type that this build does not show says so.
 //! - **Read receipts** ([`ChatView::read`]): with the "send read receipts" switch on, the app calls it while the chat
 //!   shows at its newest message. The account's read horizon moves to the newest message from someone else after it,
 //!   one at a time. A chat that was marked unread when it opened loses its mark.
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
 use teams_core::engine::{Action, EngineRequests};
-use teams_proto::chat::{RichText, parse_html, with_everyone_shown};
+use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
 use teams_store::{Message, PageCursor, counts_unread};
 
 use crate::chats::{ChatKind, Face, Presence, Rows, name_of};
@@ -569,7 +569,19 @@ fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
     }
     match chat_text::system_preview(&message.message_type, &message.content, context.conversation) {
         Preview::Said(text) => Some(Body::Event(text)),
-        Preview::Skipped => None,
+        // a thread's own event and a call's record: the desktop draws them as lines of their own (a later part here)
+        Preview::Skipped
+            if message.message_type.starts_with("ThreadActivity/")
+                || message.message_type.starts_with("Event/")
+                || is_call_media(&message.message_type) =>
+        {
+            None
+        }
+        Preview::Skipped => Some(Body::Blocks(vec![line(Span {
+            text: chat_text::UNSUPPORTED.to_owned(),
+            marks: vec![Mark::Italic],
+            ..Span::default()
+        })])),
         Preview::Text => {
             let text = with_everyone_shown(parse_html(&message.content), message.properties.as_deref());
             let shown = blocks(&text, context.clock);

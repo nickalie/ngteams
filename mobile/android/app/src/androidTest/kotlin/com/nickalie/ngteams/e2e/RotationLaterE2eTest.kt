@@ -22,7 +22,7 @@ class RotationLaterE2eTest {
     @Test
     fun aRotationKeepsALaterSignInOpen() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         compose.onNodeWithTag("rail-add-account").performClick()
         compose.waitForTag("sign-in-cancel")
         compose.type("server", Harness.ownOrigin)
@@ -40,7 +40,7 @@ class RotationLaterE2eTest {
     @Test
     fun aRotationKeepsTheNewPasswordForm() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         compose.onNodeWithTag("rail-add-account").performClick()
         compose.fillSignIn(Harness.ownOrigin, Harness.changeUser, Harness.password)
         compose.send()

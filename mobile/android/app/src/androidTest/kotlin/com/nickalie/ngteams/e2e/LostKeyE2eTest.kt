@@ -27,7 +27,7 @@ class LostKeyE2eTest {
     @Test
     fun aLostKeySignsEachAccountOutAndANewSignInWorks() {
         compose.waitForTag("accounts")
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         compose.waitForTag("account-signed-out")
         val mobile = facade()
         val accounts = runBlocking { mobile.accounts() }
@@ -45,7 +45,7 @@ class LostKeyE2eTest {
         runBlocking { mobile.account(accounts.first { it.upn == Harness.user }.id) }
 
         compose.onNodeWithTag("rail-account-1").performClick()
-        compose.waitForText("Sam Example")
+        compose.waitForShown("Sam Example")
         compose.waitForTag("account-signed-out")
     }
 

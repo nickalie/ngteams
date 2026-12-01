@@ -3,7 +3,6 @@ package com.nickalie.ngteams.e2e
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
@@ -25,16 +24,16 @@ class TwoAccountsE2eTest {
     @Test
     fun twoAccountsSignInAndTheRailSwitchesBetweenThem() {
         compose.signIn(Harness.user, "Alex Example")
-        compose.onNodeWithTag("account-name").assertIsDisplayed()
-        compose.onNodeWithText("Alex Example").assertIsDisplayed()
+        compose.onNodeWithTag("account-pane").assertIsDisplayed()
+        compose.waitForShown("Alex Example")
 
         compose.onNodeWithTag("rail-add-account").performClick()
         compose.waitForTag("sign-in-cancel")
         compose.signIn(Harness.peer, "Sam Example")
-        compose.onNodeWithTag("account-name").assertIsDisplayed()
+        compose.onNodeWithTag("account-pane").assertIsDisplayed()
 
         compose.onNodeWithTag("rail-account-0").performClick()
-        compose.waitForText("Alex Example")
+        compose.waitForShown("Alex Example")
         compose.onNodeWithTag("rail-account-1").assertIsDisplayed()
 
         val accounts = runBlocking { facade().accounts() }

@@ -63,6 +63,29 @@
   <string name="account_sign_in_again">Sign in</string>
   <string name="account_failed">This account did not start: %1$s</string>
   <string name="account_not_done">That did not go through. Try again.</string>
+  <!-- The chat list of the desktop (crates/teams-ui/src/chat_list.rs, sidebar.rs) -->
+  <string name="chats_title">Chat</string>
+  <string name="chats_favorites">Favorites</string>
+  <string name="chats_chats">Chats</string>
+  <string name="chats_none_title">No chats yet</string>
+  <string name="chats_none">When someone writes to you, the chat shows here.</string>
+  <!-- The presence badge of the desktop (crates/teams-ui/src/presence.rs) -->
+  <string name="presence_available">Available</string>
+  <string name="presence_busy">Busy</string>
+  <string name="presence_do_not_disturb">Do not disturb</string>
+  <string name="presence_away">Away</string>
+  <string name="presence_be_right_back">Be right back</string>
+  <string name="presence_offline">Offline</string>
+  <string name="presence_unknown">Unknown</string>
+  <!-- The chat view of the desktop (crates/teams-ui/src/chat_view.rs) -->
+  <string name="chat_back">Back</string>
+  <string name="chat_loading_older">Loading older messages…</string>
+  <string name="chat_no_older">No older messages came</string>
+  <string name="chat_beginning">This is the beginning of the chat</string>
+  <string name="chat_edited">Edited</string>
+  <string name="chat_jump_to_newest">Jump to newest</string>
+  <string name="chat_forwarded">Forwarded</string>
+  <string name="chat_picture">Picture</string>
   <!-- The self-update of the github build -->
   <string name="update_available_title">Update available</string>
   <string name="update_available">ngteams %1$s is available. Do you want to install it now?</string>

@@ -9,6 +9,7 @@
 #    snapshot and its data wiped, on its own console port.
 # 5. Starts the harness (two own servers behind TLS with a test certificate authority, one of them with no
 #    administrator, and the mock chat service, all with made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
+#    Its control port is mapped too: through it, a test makes the made-up peer send a message or a picture, or type.
 # 6. Installs the qa APKs and runs each test class in an instrumentation run of its own, in a fixed order
 #    (each class goes on from the app data of the class before it).
 # 7. On exit, also on a failure, an interrupt or the timeout, stops the harness, its port maps and the emulator that
@@ -70,7 +71,7 @@ RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 # The order matters: each class goes on from the app data that the class before it left.
 CLASSES=(FirstRunE2eTest SignInFormE2eTest RotationFirstE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest
   LaterSignInE2eTest RotationLaterE2eTest FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest
-  HarnessReachE2eTest)
+  ChatsE2eTest HarnessReachE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
 
@@ -297,7 +298,7 @@ device shell svc power stayon true
 device shell settings put global hide_error_dialogs 1
 device shell wm dismiss-keyguard || true
 
-for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN"; do
+for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN" "control:$(ready control_port)"; do
   port="${origin##*:}"
   device reverse "tcp:$port" "tcp:$port" >/dev/null
 done
@@ -314,6 +315,7 @@ for class in "${CLASSES[@]}"; do
     -e newOrigin "$NEW_ORIGIN" -e newCaPem "$NEW_CA_PEM" -e setupCode "$(ready setup_code)" \
     -e user "$(ready user)" -e peer "$(ready peer)" -e changeUser "$(ready change_user)" \
     -e passwordBase64 "$(ready password | tr -d "\n" | base64 -w0)" \
+    -e historyTopicBase64 "$(ready history_topic | tr -d "\n" | base64 -w0)" -e controlPort "$(ready control_port)" \
     "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
   device pull "/sdcard/Android/data/$APP_ID/files/qa-shots" "$OUT/" >/dev/null 2>&1 || true
   # am instrument exits 0 also when a test fails: its output says how the run ended

@@ -7,6 +7,7 @@ import com.nickalie.ngteams.core.ffi.OwnServerForm
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 import com.nickalie.ngteams.ui.accounts.AccountSet
 import com.nickalie.ngteams.ui.accounts.RunEnd
+import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.signin.SignIns
 import kotlinx.coroutines.CompletableDeferred
 
@@ -94,10 +95,17 @@ class FakeAccountSet(
 
     override suspend fun accounts(): List<AccountInfo> = accounts.toList()
 
-    override suspend fun run(id: String): RunEnd {
+    /** The chats that each run shows, by account. */
+    val live = mutableMapOf<String, LiveAccount>()
+
+    override suspend fun run(
+        id: String,
+        live: (LiveAccount) -> Unit,
+    ): RunEnd {
         calls += "run $id"
         val end = CompletableDeferred<RunEnd>()
         runs[id] = end
+        this.live[id]?.let(live)
         return end.await()
     }
 

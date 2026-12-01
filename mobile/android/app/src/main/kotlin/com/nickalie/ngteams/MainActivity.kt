@@ -31,6 +31,8 @@ import com.nickalie.ngteams.ui.accounts.AccountsScreen
 import com.nickalie.ngteams.ui.accounts.AccountsState
 import com.nickalie.ngteams.ui.accounts.Ask
 import com.nickalie.ngteams.ui.accounts.RunEnd
+import com.nickalie.ngteams.ui.chats.ChatScreen
+import com.nickalie.ngteams.ui.chats.CountUnread
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
 import com.nickalie.ngteams.ui.signin.KeptSignIn
@@ -171,9 +173,16 @@ fun Accounts(
         key(account.id, state.run(account.id)) {
             LaunchedEffect(Unit) { state.runAccount(account.id) }
         }
+        val running = state.live(account.id)
+        // the shown account's list counts its own
+        if (running != null && account.id != state.shown) key(account.id) { CountUnread(running) }
     }
     val shown = accounts.firstOrNull { it.id == state.shown }
-    if (state.signingIn || shown == null) {
+    val open = state.openChat
+    val live = shown?.let { state.live(it.id) }
+    if (!state.signingIn && open != null && live != null) {
+        ChatScreen(live = live, chat = open, onBack = state::close, modifier = modifier)
+    } else if (state.signingIn || shown == null) {
         val again = (state.asking as? Ask.Again)?.account
         val signIn = remember(state.asked, again) { kept.form(state.asked, again) }
         SignInScreen(
@@ -208,9 +217,11 @@ fun Accounts(
                     onSignInAgain = { account -> state.ask(Ask.Again(account)) },
                     onSignOut = { id -> scope.launch { state.signOut(id) } },
                     onRemove = { id -> scope.launch { state.remove(id) } },
+                    onOpenChat = state::open,
                 ),
             modifier = modifier,
             problem = state.problem,
+            live = state::live,
         )
     }
 }
