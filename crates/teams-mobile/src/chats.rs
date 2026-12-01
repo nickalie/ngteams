@@ -581,13 +581,14 @@ fn halves(shown: &[(String, Option<String>)]) -> Vec<Face> {
 /// the desktop draws it.
 fn one_to_one(mri: String, name: Option<String>, people: Vec<String>, nameless: Vec<String>) -> Naming {
     let face = if has_presence(&mri) {
-        Face::named(name.as_deref(), "")
+        Face::named(name.as_deref(), unnamed(&mri))
     } else {
         Face::bot()
     };
+    let shown = name.unwrap_or_else(|| unnamed(&mri).to_owned());
     Naming {
         faces: vec![face],
-        name: name.unwrap_or_else(|| unnamed(&mri).to_owned()),
+        name: shown,
         partner: has_presence(&mri).then_some(mri),
         people,
         nameless,

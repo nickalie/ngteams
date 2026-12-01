@@ -209,7 +209,7 @@ fn opened(world: &World, chat: &str) -> TestResult<std::sync::Arc<ChatView>> {
 
 /// The read receipt moves the horizon, also when the app stops waiting for it (it leaves the chat): the row is read,
 /// and a second read has nothing to do. The engine takes a write at the first poll, so this does not show the spawn
-/// of `ChatView::read`; the unit tests of its claim and of `tell_when_read` cover that part.
+/// of `ChatView::read`.
 fn read_clears_unread(world: &World, view: &ChatView, chat: &str) -> TestResult {
     // polled once, then dropped
     let left = futures_util::FutureExt::now_or_never(view.read());

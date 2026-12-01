@@ -215,10 +215,9 @@ fn a_one_to_one_row_shows_its_peer_s_face_a_blank_one_or_a_bot_s_head() {
     assert_eq!(named.faces, vec![Face::of("Ann Lee")]);
     assert_eq!(named.partner.as_deref(), Some(PEER));
     let nameless = one_to_one(PEER.to_owned(), None, Vec::new(), Vec::new());
-    assert_eq!(nameless.faces.len(), 1);
-    assert_eq!(nameless.faces[0].initials, "");
-    assert!(!nameless.faces[0].bot);
     assert_eq!(nameless.name, super::unnamed(PEER));
+    // the colour of the nameless sender's face in the chat's messages
+    assert_eq!(nameless.faces, vec![Face::named(None, super::unnamed(PEER))]);
     let bot = one_to_one(BOT.to_owned(), None, Vec::new(), Vec::new());
     assert_eq!(bot.faces, vec![Face::bot()]);
     assert!(bot.partner.is_none());

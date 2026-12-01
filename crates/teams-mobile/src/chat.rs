@@ -168,6 +168,7 @@ struct Held {
 }
 
 /// What one read writes, claimed in [`Held`] while its writes go.
+#[derive(Clone)]
 struct Due {
     end_mark: bool,
     /// The newest message from someone else (id, arrival) that a receipt goes for.
@@ -234,7 +235,7 @@ pub struct ChatView {
     requests: EngineRequests,
     conversation: String,
     teller: Teller,
-    held: Mutex<Held>,
+    held: Arc<Mutex<Held>>,
 }
 
 impl ChatView {
@@ -244,12 +245,12 @@ impl ChatView {
             requests,
             conversation,
             teller,
-            held: Mutex::new(Held::default()),
+            held: Arc::default(),
         }
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.held)
     }
 
     /// The store's messages from the newest down to `oldest` (one page when `None`), the newest first, and the cursor
@@ -479,19 +480,20 @@ impl ChatView {
         let Some(due) = self.held().claim(self.requests.me(), &self.conversation, receipts) else {
             return Ok(false);
         };
-        // on the facade's runtime: the writes and the change after them go also when the app stops waiting (it leaves
-        // the chat)
-        let writes = self.teller.runtime.spawn(read_writes(
+        // on the facade's runtime: the writes, their settle and the change after them go also when the app stops
+        // waiting (it leaves the chat)
+        let writes = self.teller.runtime.spawn(read_and_settle(
             self.requests.clone(),
             self.conversation.clone(),
-            due.end_mark,
-            due.receipt.clone(),
+            due.clone(),
+            Arc::clone(&self.held),
             self.teller.told.clone(),
         ));
-        let written = writes.await.unwrap_or(Err((Failed::Mark, MobileError::Stopped)));
-        self.held()
-            .settle(&due, written.as_ref().err().map(|(failed, _)| *failed));
-        written.map_err(|(_, error)| error)?;
+        let Ok(written) = writes.await else {
+            self.held().settle(&due, Some(Failed::Mark));
+            return Err(MobileError::Stopped);
+        };
+        written?;
         Ok(true)
     }
 
@@ -511,6 +513,23 @@ impl ChatView {
         }
         chat_text::typing_line(&names)
     }
+}
+
+fn lock(held: &Mutex<Held>) -> std::sync::MutexGuard<'_, Held> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes what `due` claimed in `held` ([`read_writes`]), then gives back to `held` what did not go.
+async fn read_and_settle(
+    requests: EngineRequests,
+    conversation: String,
+    due: Due,
+    held: Arc<Mutex<Held>>,
+    told: mpsc::WeakUnboundedSender<Change>,
+) -> Result<(), MobileError> {
+    let written = read_writes(requests, conversation, due.end_mark, due.receipt.clone(), told).await;
+    lock(&held).settle(&due, written.as_ref().err().map(|(failed, _)| *failed));
+    written.map_err(|(_, error)| error)
 }
 
 /// The writes of one read in `conversation`: the end of its unread mark when `end_mark`, then the `receipt` (a message's
