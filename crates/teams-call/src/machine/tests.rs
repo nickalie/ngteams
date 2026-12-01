@@ -1899,6 +1899,27 @@ fn a_call_whose_controller_gave_no_usable_renegotiation_link_refuses_a_media_cha
 }
 
 #[test]
+fn a_call_without_media_links_while_the_account_waits_in_the_lobby_refuses_a_media_change_for_now() {
+    let now = Instant::now();
+    let (mut calls, call) = connected_with(now, &acceptance());
+    let roster_path = calls
+        .call
+        .as_ref()
+        .and_then(|call| call.path_of(Kind::Conversation, "rosterUpdate"))
+        .unwrap()
+        .to_owned();
+    let waiting = json!({"participants": {A: in_lobby(1, "Lab A")}});
+    calls.on_delivery(&delivery(&roster_path, &waiting), Observed::Nothing, now);
+    assert!(events(&effects(&mut calls)).contains(&CallEvent::InLobby { call, waiting: true }));
+    assert!(
+        matches!(calls.begin_renegotiation(call), Err(CallError::NotNow)),
+        "the admit may give one"
+    );
+    assert!(matches!(calls.describable(call), Err(CallError::NotNow)));
+    assert!(sent(&effects(&mut calls)).is_empty(), "nothing went");
+}
+
+#[test]
 fn the_far_end_s_renegotiation_while_the_account_s_waits_for_its_answer_is_told_after_that_answer() {
     let now = Instant::now();
     let (mut calls, call) = connected_call(now);

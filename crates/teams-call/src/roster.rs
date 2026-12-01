@@ -119,6 +119,11 @@ impl Roster {
         }
     }
 
+    /// Whether the account itself was last told waiting in the lobby.
+    pub(crate) fn waits_in_lobby(&self) -> bool {
+        self.told_own_wait
+    }
+
     /// The lobby as the entries kept say now (see [`LobbyChange`]); `me` is the account.
     pub(crate) fn lobby(&mut self, me: &Mri) -> LobbyChange {
         let waiting: Vec<Participant> = self

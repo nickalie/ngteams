@@ -948,7 +948,7 @@ impl Calls {
         parameters: Option<ChannelParameters>,
     ) -> Result<(), CallError> {
         let current = describable(&mut self.call, call)?;
-        let link = current.group_media.descriptions.clone().ok_or(CallError::NotNow)?;
+        let link = current.group_media.descriptions.clone().ok_or(CallError::NoMediaLink)?;
         let write = build::describe(current, &link, described, None)?;
         // both built before either goes: a send capability that can't be built leaves the descriptions unsent too
         let parameters = match (parameters, current.group_media.channel_parameters.clone()) {
@@ -972,7 +972,7 @@ impl Calls {
     /// sent.
     pub fn describe_share(&mut self, call: CallId, described: &MediaDescriptions) -> Result<(), CallError> {
         let current = describable(&mut self.call, call)?;
-        let link = current.group_media.descriptions.clone().ok_or(CallError::NotNow)?;
+        let link = current.group_media.descriptions.clone().ok_or(CallError::NoMediaLink)?;
         // the capture's one share was `ss_1` both ways, its attributes' number 1: each share the number it was told by
         let tag = current
             .me
@@ -1079,7 +1079,16 @@ fn describable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, Ca
     if current.group_media.descriptions.is_some() {
         Ok(current)
     } else {
-        Err(CallError::NoMediaLink)
+        Err(missing_link(current))
+    }
+}
+
+/// Why a media change finds no link: a lobby's admit can still hand one out, otherwise no wait helps.
+fn missing_link(call: &Call) -> CallError {
+    if call.roster.waits_in_lobby() {
+        CallError::NotNow
+    } else {
+        CallError::NoMediaLink
     }
 }
 
@@ -1090,8 +1099,7 @@ fn describable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, Ca
 fn renegotiable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, CallError> {
     let current = connected(current, call)?;
     if current.renegotiation.is_none() {
-        // no wait helps: only a later retarget hands one out
-        return Err(CallError::NoMediaLink);
+        return Err(missing_link(current));
     }
     if current.negotiation.is_none() && !current.reoffering && current.retry.is_none() {
         Ok(current)
@@ -1102,17 +1110,14 @@ fn renegotiable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, C
 
 /// Which of the links a media change, a hold or the keep-alive needs the call controller gave the call now up: names
 /// only, so a later refusal can be read from the info log.
-fn log_links(call: &Call) {
+fn log_links(call: &Call, call_leg: bool) {
     let given = [
         ("mediaRenegotiation", call.renegotiation.is_some()),
         ("updateMediaDescriptions", call.group_media.descriptions.is_some()),
         ("applyChannelParameters", call.group_media.channel_parameters.is_some()),
         ("hold", call.hold.is_some()),
         ("transfer", call.transfer.is_some()),
-        (
-            "callLeg",
-            call.keep_alive.as_ref().is_some_and(|keep| keep.link.is_some()),
-        ),
+        ("callLeg", call_leg),
     ];
     let names = |present: bool| {
         given
@@ -2203,6 +2208,7 @@ impl Calls {
     fn connect(&mut self, (keep_alive, link): (Option<u64>, Option<CallLink>), now: Instant) {
         let Some(call) = self.call.as_mut() else { return };
         call.phase = Phase::Connected;
+        let call_leg = link.is_some();
         call.keep_alive = keep_alive.map(|seconds| {
             let mut keep = KeepAlive {
                 interval: Duration::from_secs(seconds),
@@ -2212,7 +2218,7 @@ impl Calls {
             keep.next = now + keep.period();
             keep
         });
-        log_links(call);
+        log_links(call, call_leg);
         self.out.state(call);
         let mut writes = Vec::new();
         let metadata = call.conversation.endpoint_metadata.clone();
