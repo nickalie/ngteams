@@ -3082,11 +3082,9 @@ where
     }
 
     /// Shares the files of the post in row `id` with its chat's people, the engine's requests served meanwhile; a
-    /// shutdown asked for before or during the share stops it ([`EngineError::Stopped`]).
+    /// shutdown asked for before or during a share stops it ([`EngineError::Stopped`]). A post with nothing to share
+    /// isn't stopped: it goes before the engine stops, as any other write kept before the shutdown.
     async fn share_files(&mut self, id: i64) -> Result<(), EngineError> {
-        if self.inbox.stopping() {
-            return Err(EngineError::Stopped);
-        }
         let row = self.store.outbox_entry(id)?.ok_or(StoreError::UnknownOutboxEntry(id))?;
         let Ok(Command::Send { conversation, text }) = serde_json::from_str::<Command>(&row.payload) else {
             return Ok(());
@@ -3094,6 +3092,12 @@ where
         // the message a waiting typing announced goes now: the typing must not follow it
         for (transient, dropped) in self.outbox.drop_waiting(&conversation) {
             self.emit(Event::Transient(transient, dropped));
+        }
+        if !crate::attachments::has_share_work(&conversation, text.files()) {
+            return Ok(());
+        }
+        if self.inbox.stopping() {
+            return Err(EngineError::Stopped);
         }
         let mut sharing = on_heap(|| self.uploads.share(&conversation, text.files()));
         let stopped = tokio::select! {

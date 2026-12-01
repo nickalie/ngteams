@@ -14,6 +14,12 @@ use teams_proto::{Mri, chat_members, one_to_one_pair};
 use crate::engine::Responder;
 use crate::{CallRetries, CallTried, EngineError, Outbox};
 
+/// Whether a post of `files` to `chat` has files to share: the account's own notes have nobody but the account,
+/// who owns the file already; a channel's files are in its team's folder, which the team reaches already.
+pub(crate) fn has_share_work(chat: &str, files: &[UploadedFile]) -> bool {
+    !files.is_empty() && chat != crate::NOTES && !teams_proto::is_team_thread_id(teams_proto::stored_conversation(chat))
+}
+
 pub(crate) struct Uploads<C, T> {
     client: Arc<Client<HttpTransport<C>>>,
     outbox: Arc<Outbox<T>>,
@@ -96,12 +102,7 @@ where
     }
 
     pub(crate) async fn share(&self, chat: &str, files: &[UploadedFile]) -> Result<(), EngineError> {
-        // the account's own notes have nobody but the account, who owns the file already; a channel's files are in
-        // its team's folder, which the team reaches already
-        if files.is_empty()
-            || chat == crate::NOTES
-            || teams_proto::is_team_thread_id(teams_proto::stored_conversation(chat))
-        {
+        if !has_share_work(chat, files) {
             return Ok(());
         }
         let (recipients, people) = recipients(&self.client, chat, self.outbox.me().mri()).await?;

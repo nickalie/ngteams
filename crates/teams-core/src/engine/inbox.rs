@@ -69,7 +69,7 @@ pub(super) struct Inbox<C> {
     read_only: bool,
     /// The calling a call action goes to meanwhile, once it runs.
     calls: OnceLock<CallActions>,
-    /// A shutdown was kept: the engine stops once the read is over, and starts no call meanwhile.
+    /// A shutdown was kept: the engine stops once it reaches it, and starts no call meanwhile.
     stopping: AtomicBool,
     /// A read of the teams changed the favourites: the account's own notes may be due a sync.
     teams_changed: AtomicBool,
@@ -306,7 +306,7 @@ impl<C: Credentials + 'static> Inbox<C> {
         requests.received.recv().await
     }
 
-    /// Whether a shutdown was kept: the engine stops once the request it runs is over.
+    /// Whether a shutdown was kept: the engine stops once it reaches it; the requests kept before it still run.
     pub(super) fn stopping(&self) -> bool {
         self.stopping.load(Ordering::Relaxed)
     }

@@ -1086,6 +1086,42 @@ async fn a_shutdown_stops_a_file_share_and_leaves_the_post_unsent() {
     next.shutdown();
 }
 
+/// A close kept behind a busy engine holds back only a post with files to share: a plain post kept before the
+/// shutdown still goes before the engine stops, as the other writes kept before it do.
+#[tokio::test]
+async fn a_shutdown_still_sends_a_plain_post_kept_before_it() {
+    let lab = Lab::start().await;
+    let mut b = native(&lab, LAB_B, QUIET);
+    b.handle.sync().await.unwrap();
+    b.drain().await;
+    b.reads_held.send_replace(true);
+    let catching_up = b.handle.sync();
+    let sending = b.handle.write(Action::Send {
+        conversation: ABC_CHAT.to_owned(),
+        text: MessageText::plain("sent while closing").unwrap(),
+    });
+    b.event(|event| match event {
+        Event::Queued(row) if row.kind == OutboxKind::Send => Some(()),
+        _ => None,
+    })
+    .await;
+    let Native { handle, reads_held, .. } = b;
+    tokio::task::spawn_blocking(move || {
+        handle.shutdown_within(Duration::from_millis(300), || {
+            reads_held.send_replace(false);
+        });
+    })
+    .await
+    .unwrap();
+    let _ = catching_up.await;
+    let sent = sending.await.unwrap();
+    assert_eq!((sent.state, sent.attempts), (OutboxState::Sent, 1));
+    let posted = lab.mock.received_requests().await.into_iter().any(|request| {
+        request.method.as_str() == "POST" && String::from_utf8_lossy(&request.body).contains("sent while closing")
+    });
+    assert!(posted, "the post went before the engine stopped");
+}
+
 /// The members' read horizons, read now from the service: b's read shows a that its message was seen.
 #[tokio::test]
 async fn the_members_read_horizons_show_who_read_the_account_s_message() {
