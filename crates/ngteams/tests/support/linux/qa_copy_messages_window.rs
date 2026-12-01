@@ -21,11 +21,12 @@ use std::fmt::Write as _;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fs, future, thread};
 
-use chrono::Local;
+use chrono::{DateTime, Local, SecondsFormat};
 use gpui::{App, AsyncApp, Entity, Window, WindowHandle, WindowingModes};
 use ngteams::app::{self, Launch};
 #[path = "../window.rs"]
@@ -164,6 +165,8 @@ fn save(name: &str, text: &str) -> SandboxResult {
 #[derive(Clone, Debug)]
 struct Seeded {
     id: String,
+    /// Its `originalarrivaltime` in ms, the time its header shows.
+    time: i64,
     name: &'static str,
     subject: Option<&'static str>,
     /// A reply's quote: its sender's name and what it quotes.
@@ -174,9 +177,10 @@ struct Seeded {
 }
 
 impl Seeded {
-    fn new(id: String, name: &'static str, text: &'static str) -> Self {
+    fn new(Placed { id, arrival }: Placed, name: &'static str, text: &'static str) -> Self {
         Self {
             id,
+            time: arrival,
             name,
             subject: None,
             quote: None,
@@ -186,15 +190,11 @@ impl Seeded {
         }
     }
 
-    fn time(&self) -> i64 {
-        self.id.parse().unwrap_or_default()
-    }
-
     /// Its `[<time>] <name>` line on clock `cycle`.
     fn header(&self, cycle: HourCycle) -> String {
         format!(
             "[{}] {}",
-            clock::message_time(self.time(), &Local::now(), cycle),
+            clock::message_time(self.time, &Local::now(), cycle),
             self.name
         )
     }
@@ -270,18 +270,47 @@ struct Service {
     replies: Vec<Seeded>,
 }
 
-/// Puts a message of `from`'s in `conversation` with `properties`; its id.
+/// The time between two seeded messages, so that each copy header shows a different time.
+const SPACING_MS: i64 = 7 * 60_000;
+
+/// The count of messages seeded so far.
+static SEEDED: AtomicI64 = AtomicI64::new(0);
+
+/// A message put on the mock: its id and its arrival time in ms.
+struct Placed {
+    id: String,
+    arrival: i64,
+}
+
+fn iso(ms: i64) -> Value {
+    DateTime::from_timestamp_millis(ms).map_or(Value::Null, |time| {
+        time.to_rfc3339_opts(SecondsFormat::Millis, true).into()
+    })
+}
+
+/// Puts a message of `from`'s in `conversation` with `properties`, each one some minutes after the one before.
 fn put(
     mock: &ChatServiceMock,
     conversation: &str,
     (from, name): (&str, &str),
     html: &str,
     properties: Value,
-) -> SandboxResult<String> {
-    mock.add_message_with(conversation, (from, name), "RichText/Html", html, |message| {
-        message["properties"] = properties;
-    })
-    .ok_or_else(|| format!("no conversation {conversation} on the mock").into())
+) -> SandboxResult<Placed> {
+    let mut arrival = 0;
+    let id = mock
+        .add_message_with(conversation, (from, name), "RichText/Html", html, |message| {
+            let id = message["id"]
+                .as_str()
+                .and_then(|id| id.parse::<i64>().ok())
+                .unwrap_or_default();
+            arrival = id + (SEEDED.fetch_add(1, Ordering::Relaxed) + 1) * SPACING_MS;
+            message["originalarrivaltime"] = iso(arrival);
+            // A compose time in another minute: a header that showed it instead fails the check.
+            message["composetime"] = iso(arrival - 3 * 60_000);
+            message["properties"] = properties;
+        })
+        .ok_or_else(|| format!("no conversation {conversation} on the mock"))?;
+    Ok(Placed { id, arrival })
 }
 
 impl Service {
@@ -309,7 +338,7 @@ impl Service {
             mock,
             AB_CHAT,
             (LAB_A, OWN_NAME),
-            &reply_html(&first, "Ask Bee", "Thanks, noted"),
+            &reply_html(&first.id, "Ask Bee", "Thanks, noted"),
             json!({}),
         )?;
         let filed = put(
@@ -319,7 +348,7 @@ impl Service {
             "<p>The made-up plan file</p>",
             json!({"files": file_property()}),
         )?;
-        let at = filed.parse::<i64>().unwrap_or_default();
+        let at = filed.arrival;
         let reacted = put(
             mock,
             AB_CHAT,
@@ -375,7 +404,7 @@ impl Service {
             "<p>The made-up launch is on Friday this week</p>",
             json!({"subject": subject}),
         )?;
-        let thread = format!("{TEAM_CHANNEL};messageid={post}");
+        let thread = format!("{TEAM_CHANNEL};messageid={}", post.id);
         let first_reply = put(
             mock,
             &thread,
@@ -435,6 +464,9 @@ impl AppRun {
         let dir_text = dir.to_string_lossy().into_owned();
         let mut vars: Vec<(&str, &str)> = vec![(CHILD_ENV, "app"), (DIR_ENV, &dir_text)];
         vars.extend(env.iter().map(|(name, value)| (*name, value.as_str())));
+        // The sandbox clears the environment; the expected headers use this process's zone.
+        let zone = std::env::var("TZ").ok();
+        vars.extend(zone.as_deref().map(|zone| ("TZ", zone)));
         let child = sandbox.spawn(&std::env::current_exe()?, &[], &vars)?;
         let running = Running::new(child)?;
         running
