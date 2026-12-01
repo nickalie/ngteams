@@ -69,19 +69,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::{FixedOffset, NaiveDate, TimeZone as _};
-use common::{LAB_A, LAB_B, Rig, Written};
+use common::{LAB_A, LAB_B, Rig, Written, outbox_row};
 use gpui::{
     AppContext as _, Entity, ListOffset, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, point, px, size,
 };
 use teams_core::{Event, MessageChange, NOTES, Source};
 use teams_proto::chat::web_chat_link;
-use teams_store::{Applied, Message, Reaction, ReadHorizon};
+use teams_store::{Applied, Message, OutboxKind, OutboxState, Reaction, ReadHorizon};
 use teams_ui::ViewTrace;
 use teams_ui::chat_view::{
     Body, ChatView, ChatViewEvent, ChatWrites, GROUP_MS, History, Item, MAX_FRUITLESS, MessageAction, MessageItem,
-    NOTES_INTRO_TEXT, NOTES_INTRO_TITLE, PAGE, ReactionCount, RenderedText, UnshownParts, arrange, count_reactions,
-    day_label, reaction_label,
+    NOTES_INTRO_TEXT, NOTES_INTRO_TITLE, PAGE, PendingItem, ReactionCount, RenderedText, UnshownParts, arrange,
+    count_reactions, day_label, place_pending, reaction_label,
 };
 use teams_ui::clock::{self, HourCycle};
 use teams_ui::models::TYPING_TIMEOUT;
@@ -418,9 +418,61 @@ fn shape(items: &[Item]) -> Vec<String> {
             Item::NewMessages => "new".to_owned(),
             Item::Message(message) if message.header => format!("+{}", message.id),
             Item::Message(message) => message.id.clone(),
+            Item::Pending(pending) if pending.header => format!("+pending {}", pending.note.row),
             Item::Pending(pending) => format!("pending {}", pending.note.row),
         })
         .collect()
+}
+
+/// A made-up post on its way, made at `at`.
+fn on_its_way(row: i64, at: i64) -> PendingItem {
+    let mut entry = outbox_row(row, OutboxKind::Send, OutboxState::Pending);
+    entry.created_at = at;
+    PendingItem {
+        note: teams_ui::sending::Note::of(&entry, false, at),
+        created_at: at,
+        header: true,
+        body: None,
+        files: Vec::new(),
+    }
+}
+
+#[test]
+fn a_post_on_its_way_shows_under_its_day_with_its_time_unless_it_continues_the_own_group() {
+    let utc = FixedOffset::east_opt(0).unwrap();
+    let day = 24 * 60 * MINUTE;
+    let placed = |rows: Vec<MessageItem>, pending: Vec<PendingItem>| {
+        let mut items = arrange(AB, rows, History::Complete, None, &utc);
+        place_pending(&mut items, pending, &utc);
+        items
+    };
+
+    // the newest message is of an earlier day: the post's day and time show over it at once
+    let items = placed(
+        vec![row("1", LAB_B, NOON)],
+        vec![on_its_way(9, NOON + day), on_its_way(10, NOON + day + MINUTE)],
+    );
+    assert_eq!(shape(&items), ["top", "day", "+1", "day", "+pending 9", "pending 10"]);
+    assert_eq!(items[3], Item::Day(NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()));
+
+    // after the account's own message of the same day, within 5 minutes: the group goes on
+    let items = placed(vec![row("1", LAB_A, NOON)], vec![on_its_way(9, NOON + MINUTE)]);
+    assert_eq!(shape(&items), ["top", "day", "+1", "pending 9"]);
+    // after someone else's, or past 5 minutes: its time shows
+    let items = placed(vec![row("1", LAB_B, NOON)], vec![on_its_way(9, NOON + MINUTE)]);
+    assert_eq!(shape(&items), ["top", "day", "+1", "+pending 9"]);
+    let items = placed(
+        vec![row("1", LAB_A, NOON)],
+        vec![on_its_way(9, NOON + MINUTE + GROUP_MS)],
+    );
+    assert_eq!(shape(&items), ["top", "day", "+1", "+pending 9"]);
+
+    // a row an earlier day left stays last, under the newest day, with its time
+    let items = placed(vec![row("1", LAB_A, NOON)], vec![on_its_way(9, NOON - day)]);
+    assert_eq!(shape(&items), ["top", "day", "+1", "+pending 9"]);
+    // an empty chat
+    let items = placed(Vec::new(), vec![on_its_way(9, NOON)]);
+    assert_eq!(shape(&items), ["top", "day", "+pending 9"]);
 }
 
 #[test]
@@ -1485,9 +1537,10 @@ fn the_hover_bar_floats_over_its_bubble_s_top_right_and_keeps_itself_over_the_me
         bar.origin.y >= mine.origin.y && bar.bottom() <= text.origin.y,
         "the bar over the header line: {bar:?} in {mine:?}, over {text:?}"
     );
+    // the send status's column stands right of the bubble
     assert!(
-        (mine.right() - bar.right()).abs() <= px(17.0),
-        "the account's own bubble's right edge: {bar:?} in {mine:?}"
+        (text.right() - bar.right()).abs() <= px(17.0),
+        "the account's own bubble's right edge: {bar:?} at {text:?} in {mine:?}"
     );
     // the next of the group has no header: its bar floats over the message above, and keeps itself there
     let next = cx.debug_bounds("message-3").unwrap();

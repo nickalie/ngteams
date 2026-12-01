@@ -816,6 +816,8 @@ pub fn files_of(message: &Message) -> Vec<SharedFile> {
 pub struct PendingItem {
     pub note: Note,
     pub created_at: i64,
+    /// Whether its time shows over it: it starts a day, or it doesn't continue the account's group.
+    pub header: bool,
     /// Its text as the row carries it; `None` when the row can't be read back.
     pub body: Option<RenderedText>,
     pub files: Vec<SharedFile>,
@@ -1037,6 +1039,34 @@ pub fn arrange_marked<Tz: TimeZone>(
         items.push(Item::Message(Box::new(item)));
     }
     items
+}
+
+/// Appends the posts on their way after `items`, as Teams draws one at once: under its day's separator when the
+/// newest message is of an earlier day, with its time over it unless it continues the account's own group.
+pub fn place_pending<Tz: TimeZone>(items: &mut Vec<Item>, pending: Vec<PendingItem>, tz: &Tz) {
+    let mut day = items.iter().rev().find_map(|item| match item {
+        Item::Day(day) => Some(*day),
+        _ => None,
+    });
+    let mut before = match items.last() {
+        Some(Item::Message(message)) if message.own && !message.body.is_system() && message.email.is_none() => {
+            Some(message.arrival_time)
+        }
+        _ => None,
+    };
+    for mut item in pending {
+        let today = day_of(item.created_at, tz);
+        // a row an earlier day left stays after the newer messages, under their day
+        let new_day = today > day;
+        if new_day {
+            day = today;
+            items.extend(today.map(Item::Day));
+        }
+        // the local clock may be a little behind the service's arrival times
+        item.header = new_day || before.is_none_or(|at| (item.created_at - at).abs() > GROUP_MS);
+        before = Some(item.created_at);
+        items.push(Item::Pending(item));
+    }
 }
 
 /// The reactions of a message by key, in the order they were first given; the account's own marked.
@@ -3813,6 +3843,7 @@ impl ChatView {
             .map(|row| PendingItem {
                 note: Note::of(row, self.earlier.contains(&row.id), now_ms),
                 created_at: row.created_at,
+                header: true,
                 body: self.pending_body(row),
                 files: match sending::command_of(row) {
                     Some(Command::Send { text, .. }) => {
@@ -3924,7 +3955,8 @@ impl ChatView {
                 message.header = true;
             }
         }
-        items.extend(self.pending(&known, now_ms).into_iter().map(Item::Pending));
+        let pending = self.pending(&known, now_ms);
+        place_pending(&mut items, pending, &Local);
         let anchor = Anchor::of(&self.list, &self.items);
         splice(&self.list, &self.items, &items);
         if let Some(anchor) = anchor {
@@ -5484,6 +5516,19 @@ fn pending_row(
         None => muted(UNSUPPORTED, palette),
     };
     let status = SendStatus::of_row(pending.note.state);
+    let time = pending.header.then(|| {
+        let time = clock::message_time(pending.created_at, &Local::now(), clock::cycle(cx));
+        let label = time.clone();
+        div()
+            .debug_selector(move || format!("pending-time-{row} {label}"))
+            .h(rems(HEADER_REMS))
+            .pr(px(MARK_COLUMN))
+            .flex()
+            .items_center()
+            .text_sm()
+            .text_color(rgb(palette.muted_foreground))
+            .child(time)
+    });
     let bubble = bubble_surface(
         div().max_w(relative(0.8)).px(px(BUBBLE_INSET)).py_2().rounded_lg(),
         true,
@@ -5517,10 +5562,11 @@ fn pending_row(
         .debug_selector(move || format!("pending-{row}"))
         .w_full()
         .px_4()
-        .pt(px(2.0))
+        .pt(px(if pending.header { 12.0 } else { 2.0 }))
         .flex()
         .flex_col()
         .items_end()
+        .children(time)
         .child(line)
         .children(words)
         .into_any_element()
