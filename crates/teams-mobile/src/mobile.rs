@@ -411,12 +411,20 @@ impl Inner {
             log::info!("an own server's region was not asked again: the saved one is used");
         }
         let started = start_engine(&self.files, &account, self.floor.clone(), store)?;
-        let session = Arc::new(AccountSession::over(
-            AccountInfo::of(&account, true),
-            started.handle,
-            Some(started.session.watch_signed_out()),
-            runtime,
-        ));
+        let inner = Arc::downgrade(self);
+        let session = Arc::new(
+            AccountSession::over(
+                AccountInfo::of(&account, true),
+                started.handle,
+                Some(started.session.watch_signed_out()),
+                runtime,
+            )
+            .with_receipts(Arc::new(move || {
+                inner
+                    .upgrade()
+                    .is_some_and(|inner| inner.first_run.sends_read_receipts())
+            })),
+        );
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         sessions.insert(key.to_ascii_lowercase(), Arc::clone(&session));
         self.delete_when_refused(key, &session, started.session.watch_signed_out(), runtime);

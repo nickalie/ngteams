@@ -79,6 +79,12 @@ impl FirstRun {
         }
     }
 
+    /// Whether read receipts go now: the screen was confirmed, and its switch is on.
+    pub(crate) fn sends_read_receipts(&self) -> bool {
+        let status = self.status();
+        status.confirmed && status.choices.send_read_receipts
+    }
+
     /// Saves `choices` while the screen waits: they stay when the screen shows again before "Confirm".
     pub(crate) fn choose(&self, choices: FirstRunChoices) -> Result<(), MobileError> {
         self.change(|settings| choices.apply(settings))

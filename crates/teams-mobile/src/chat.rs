@@ -1,0 +1,604 @@
+//! One open chat, as the desktop's chat view shows it (`teams_ui::chat_view`), read only: its messages from the
+//! store, the newest at the bottom.
+//!
+//! - **From the store only.** [`ChatView::page`] reads the store's newest page, and later down to the oldest message
+//!   that the view holds. The app asks again each time the account says that the chat changed.
+//! - **Older history** ([`ChatView::older`]): the store's next page, and when the store has no older one, the
+//!   service's next older page, read into the store first. The view is at the chat's beginning only when the store
+//!   says that it holds the whole history.
+//! - **Rows**: a day separator before a new day; a "New messages" divider before the first message from someone else
+//!   after the account's read horizon as it was when the chat opened (or after the chat's unread mark); a sender's
+//!   messages within 5 minutes of each other under one name and time. A message shows its sanitized rich text
+//!   ([`crate::rich`]), "Edited" once edited, "This message was deleted" once deleted. A meeting's start or end, a
+//!   recording's state and a transcript show as a line in Teams' words. A type that this build does not show is not
+//!   shown.
+//! - **Read receipts** ([`ChatView::read`]): with the "send read receipts" switch on, the app calls it while the chat
+//!   shows at its newest message. The account's read horizon moves to the newest message from someone else after it,
+//!   one at a time. A chat that was marked unread when it opened loses its mark.
+//! - **Typing** ([`ChatView::typing_line`]): who is typing, by name.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
+use teams_core::engine::{Action, EngineRequests};
+use teams_proto::chat::{RichText, parse_html, with_everyone_shown};
+use teams_store::{Message, PageCursor, counts_unread};
+
+use crate::chats::{ChatKind, Face, Presence, Rows, name_of};
+use crate::error::MobileError;
+use crate::rich::{Block, Mark, Span, blocks};
+
+/// How many messages one page holds.
+pub const PAGE: usize = 50;
+/// How many of the newest senders the view watches the presence of.
+pub const SENDERS_WATCHED: usize = 8;
+
+/// Whether read receipts go now: the switch of the settings, read when one is due.
+pub(crate) type Receipts = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The clock that the app gives: its time now, its zone's offset from UTC now, and its hour cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ClockRecord {
+    pub now_ms: i64,
+    pub utc_offset_minutes: i32,
+    pub twelve_hour: bool,
+}
+
+impl ClockRecord {
+    pub(crate) fn clock(self) -> Clock {
+        let cycle = if self.twelve_hour {
+            chat_text::HourCycle::Twelve
+        } else {
+            chat_text::HourCycle::TwentyFour
+        };
+        Clock::new(self.now_ms, self.utc_offset_minutes, cycle)
+    }
+}
+
+/// The top of an open chat: its name and faces, and a 1:1 chat's other one's presence.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChatHeader {
+    pub name: String,
+    pub kind: ChatKind,
+    pub faces: Vec<Face>,
+    pub partner: Option<String>,
+    pub presence: Presence,
+}
+
+/// One message of the chat.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MessageRow {
+    pub id: String,
+    /// The account's own: drawn on the right, with no name or face.
+    pub own: bool,
+    /// The first of its sender's group: its name, face and time show.
+    pub header: bool,
+    pub sender: String,
+    pub face: Face,
+    pub time: String,
+    /// "Edited" shows by its time; a deleted message is not edited.
+    pub edited: bool,
+    /// What it shows: its text, or that it was deleted.
+    pub blocks: Vec<Block>,
+}
+
+/// One item of the chat's list.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatItem {
+    /// A day separator.
+    Day {
+        label: String,
+    },
+    /// The divider before the first unread message.
+    NewMessages {
+        label: String,
+    },
+    Message {
+        message: MessageRow,
+    },
+    /// A system message in Teams' words, with its time.
+    Event {
+        id: String,
+        text: String,
+        time: String,
+    },
+}
+
+/// The chat as the view holds it now.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChatPage {
+    pub header: ChatHeader,
+    /// Oldest first.
+    pub items: Vec<ChatItem>,
+    /// The view holds the chat's first message: nothing is older.
+    pub beginning: bool,
+    /// The newest message's id: when it changes, a new message came.
+    pub newest: Option<String>,
+}
+
+/// What [`ChatView::older`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Older {
+    /// Older messages are held now.
+    Loaded,
+    /// Nothing older came this time: a later ask can bring some.
+    Nothing,
+    /// The view holds the chat's first message.
+    Beginning,
+}
+
+/// What the view keeps between its reads.
+#[derive(Default)]
+struct Held {
+    /// The oldest message held (arrival, id); `None`: the newest page.
+    oldest: Option<(i64, String)>,
+    /// Where the store's next older page starts; `None` when the window reaches the oldest stored message.
+    next: Option<PageCursor>,
+    /// The read horizon and the unread mark when the chat opened; `None` until the first read.
+    marked: Option<(Option<i64>, Option<i64>)>,
+    /// The arrival of the newest message that a receipt went for.
+    read_upto: Option<i64>,
+    /// The mark still to end, once the chat shows.
+    mark_to_end: bool,
+    beginning: bool,
+    /// The newest messages of the window, newest first.
+    window: Vec<Message>,
+}
+
+/// One open chat (see the module docs).
+#[derive(uniffi::Object)]
+pub struct ChatView {
+    requests: EngineRequests,
+    conversation: String,
+    receipts: Receipts,
+    held: Mutex<Held>,
+}
+
+impl ChatView {
+    pub(crate) fn open(requests: EngineRequests, conversation: String, receipts: Receipts, rows: &Rows) -> Self {
+        rows.opened(&conversation);
+        Self {
+            requests,
+            conversation,
+            receipts,
+            held: Mutex::new(Held::default()),
+        }
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The store's messages from the newest down to `oldest` (one page when `None`), the newest first, and the cursor
+    /// of the next older page.
+    async fn read_window(
+        &self,
+        oldest: Option<&(i64, String)>,
+    ) -> Result<(Vec<Message>, Option<PageCursor>), MobileError> {
+        let mut read = Vec::new();
+        let mut before = None;
+        loop {
+            let page = self.requests.messages(self.conversation.clone(), before, PAGE).await?;
+            let reached = match (oldest, page.messages.last()) {
+                (Some((at, id)), Some(last)) => (last.arrival_time, last.id.as_str()) <= (*at, id.as_str()),
+                _ => true,
+            };
+            read.extend(page.messages);
+            before = page.next;
+            if reached || before.is_none() {
+                return Ok((read, before));
+            }
+        }
+    }
+
+    /// The horizon and the mark as the chat opened, read once.
+    async fn marked(&self) -> Result<(Option<i64>, Option<i64>), MobileError> {
+        if let Some(marked) = self.held().marked {
+            return Ok(marked);
+        }
+        let horizon = self
+            .requests
+            .read_horizon(self.conversation.clone())
+            .await?
+            .map(|horizon| horizon.last_read_arrival);
+        let mark = self.requests.unread_mark(self.conversation.clone()).await?;
+        let mut held = self.held();
+        let marked = *held.marked.get_or_insert((horizon, mark));
+        if held.read_upto.is_none() {
+            held.read_upto = marked.0;
+            held.mark_to_end = marked.1.is_some();
+        }
+        Ok(marked)
+    }
+
+    async fn header(&self) -> Result<ChatHeader, MobileError> {
+        let conversation = self.requests.conversation(self.conversation.clone()).await?;
+        let Some(conversation) = conversation else {
+            return Ok(ChatHeader {
+                name: "Chat".to_owned(),
+                kind: ChatKind::Other,
+                faces: vec![Face::of("Chat")],
+                partner: None,
+                presence: Presence::Unknown,
+            });
+        };
+        let members = self
+            .requests
+            .members(self.conversation.clone())
+            .await
+            .unwrap_or_default();
+        let window = self.held().window.clone();
+        let naming = name_of(&self.requests, &conversation, &members, &window).await;
+        let presence = match &naming.partner {
+            Some(mri) => Presence::of(&self.requests.presence(mri.clone()).await?),
+            None => Presence::Unknown,
+        };
+        Ok(ChatHeader {
+            name: naming.name,
+            kind: ChatKind::of_conversation(&conversation),
+            faces: naming.faces,
+            partner: naming.partner,
+            presence,
+        })
+    }
+
+    /// The names of `senders`, each asked one time.
+    async fn names(&self, messages: &[Message]) -> HashMap<String, String> {
+        let mut names = HashMap::new();
+        for message in messages {
+            let Some(sender) = message.sender.as_ref() else {
+                continue;
+            };
+            if names.contains_key(sender) {
+                continue;
+            }
+            let name = self
+                .requests
+                .person(sender.clone())
+                .await
+                .ok()
+                .and_then(|person| person.name)
+                .or_else(|| message.sender_name.clone().filter(|name| !name.trim().is_empty()))
+                .unwrap_or_else(|| unnamed(sender).to_owned());
+            names.insert(sender.clone(), name);
+        }
+        names
+    }
+
+    /// Asks the engine about the newest senders, so their presence is watched.
+    async fn watch_senders(&self, messages: &[Message]) {
+        let me = self.requests.me();
+        let mut asked: Vec<&str> = Vec::new();
+        for sender in messages.iter().filter_map(|message| message.sender.as_deref()) {
+            if asked.len() == SENDERS_WATCHED {
+                break;
+            }
+            if sender != me && teams_core::has_presence(sender) && !asked.contains(&sender) {
+                asked.push(sender);
+            }
+        }
+        for sender in asked {
+            let _ = self.requests.presence(sender.to_owned()).await;
+        }
+    }
+}
+
+#[uniffi::export]
+impl ChatView {
+    /// The chat's id.
+    #[must_use]
+    pub fn id(&self) -> String {
+        self.conversation.clone()
+    }
+
+    /// Asks the engine to read the chat's newest messages from the service now, before the background catch-up.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the sync's kind.
+    pub async fn sync(&self) -> Result<(), MobileError> {
+        self.requests.sync_conversation(self.conversation.clone()).await?;
+        Ok(())
+    }
+
+    /// The chat as the view holds it now, its times on `clock` (see the module docs).
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
+    pub async fn page(&self, clock: ClockRecord) -> Result<ChatPage, MobileError> {
+        let clock = clock.clock();
+        let (horizon, mark) = self.marked().await?;
+        let oldest = self.held().oldest.clone();
+        let (messages, next) = self.read_window(oldest.as_ref()).await?;
+        {
+            let mut held = self.held();
+            held.next = next;
+            held.window.clone_from(&messages);
+            if held.oldest.is_none() {
+                held.oldest = messages.last().map(|last| (last.arrival_time, last.id.clone()));
+            }
+        }
+        let history_complete = self.requests.history_complete(self.conversation.clone()).await?;
+        let beginning = {
+            let mut held = self.held();
+            held.beginning |= held.next.is_none() && history_complete == Some(true);
+            held.beginning
+        };
+        let header = self.header().await?;
+        let names = self.names(&messages).await;
+        self.watch_senders(&messages).await;
+        let me = self.requests.me().to_owned();
+        let newest = messages.first().map(|message| message.id.clone());
+        let mut oldest_first = messages;
+        oldest_first.reverse();
+        let items = arrange(
+            &Context {
+                conversation: &self.conversation,
+                me: &me,
+                names: &names,
+                clock: &clock,
+            },
+            &oldest_first,
+            (horizon, mark),
+        );
+        Ok(ChatPage {
+            header,
+            items,
+            beginning,
+            newest,
+        })
+    }
+
+    /// Holds older messages: the store's next page, else the service's next older page (see the module docs).
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
+    pub async fn older(&self) -> Result<Older, MobileError> {
+        let (next, oldest) = {
+            let held = self.held();
+            if held.beginning {
+                return Ok(Older::Beginning);
+            }
+            (held.next.clone(), held.oldest.clone())
+        };
+        let before = if let Some(next) = next {
+            Some(next)
+        } else {
+            self.requests.load_older(self.conversation.clone()).await?;
+            oldest.map(|(arrival_time, id)| PageCursor { arrival_time, id })
+        };
+        let page = self.requests.messages(self.conversation.clone(), before, PAGE).await?;
+        if let Some(last) = page.messages.last() {
+            let mut held = self.held();
+            held.oldest = Some((last.arrival_time, last.id.clone()));
+            held.next = page.next;
+            return Ok(Older::Loaded);
+        }
+        let complete = self.requests.history_complete(self.conversation.clone()).await?;
+        let mut held = self.held();
+        if complete == Some(true) {
+            held.beginning = true;
+            return Ok(Older::Beginning);
+        }
+        Ok(Older::Nothing)
+    }
+
+    /// Moves the account's read horizon to the newest message from someone else, when one is due and read receipts
+    /// go; ends the chat's unread mark when it had one as it opened. Whether a write went.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the write's kind.
+    pub async fn read(&self) -> Result<bool, MobileError> {
+        if self.requests.read_only() {
+            return Ok(false);
+        }
+        let (target, end_mark) = {
+            let held = self.held();
+            let me = self.requests.me();
+            let newest = held.window.iter().find(|message| {
+                message.sender.as_deref().is_some_and(|sender| sender != me)
+                    && counts_unread(&self.conversation, &message.message_type)
+                    && message.delete_time.is_none()
+                    && message.client_message_id.is_some()
+            });
+            let target = newest
+                .filter(|newest| held.read_upto.is_none_or(|upto| newest.arrival_time > upto))
+                .map(|newest| (newest.id.clone(), newest.arrival_time));
+            (target, held.mark_to_end)
+        };
+        let mut wrote = false;
+        if end_mark {
+            self.held().mark_to_end = false;
+            self.requests
+                .write(Action::EndUnreadMark {
+                    conversation: self.conversation.clone(),
+                })
+                .await?;
+            wrote = true;
+        }
+        let Some((message_id, arrival)) = target.filter(|_| (self.receipts)()) else {
+            return Ok(wrote);
+        };
+        self.held().read_upto = Some(arrival);
+        self.requests
+            .write(Action::Read {
+                conversation: self.conversation.clone(),
+                message_id,
+            })
+            .await?;
+        Ok(true)
+    }
+
+    /// The typing line for the people `who` (MRIs) who type now; the account itself left out. `None` when nobody
+    /// else types.
+    pub async fn typing_line(&self, who: Vec<String>) -> Option<String> {
+        let me = self.requests.me().to_owned();
+        let mut names = Vec::new();
+        for mri in who.into_iter().filter(|mri| *mri != me) {
+            let person = self
+                .requests
+                .person(mri.clone())
+                .await
+                .ok()
+                .and_then(|person| person.name);
+            names.push(person.unwrap_or_else(|| unnamed(&mri).to_owned()));
+        }
+        chat_text::typing_line(&names)
+    }
+}
+
+impl ChatKind {
+    pub(crate) fn of_conversation(conversation: &teams_store::Conversation) -> Self {
+        if conversation.id == teams_core::NOTES {
+            Self::Notes
+        } else {
+            Self::of_kind(&conversation.kind)
+        }
+    }
+}
+
+/// What the rows need besides the messages.
+struct Context<'a> {
+    conversation: &'a str,
+    me: &'a str,
+    names: &'a HashMap<String, String>,
+    clock: &'a Clock,
+}
+
+/// The items of `messages` (oldest first): day separators, the "New messages" divider and the messages, each grouped
+/// with the one before when it continues it (see the module docs).
+fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option<i64>, Option<i64>)) -> Vec<ChatItem> {
+    let mut items = Vec::new();
+    let mut day = None;
+    let mut placed = horizon.is_none() && mark.is_none();
+    let mut before: Option<&Message> = None;
+    for message in messages {
+        let Some(body) = body(context, message) else { continue };
+        let today = context.clock.day(message.arrival_time);
+        let new_day = today.is_some() && today != day;
+        if new_day {
+            day = today;
+            items.extend(today.map(|today| ChatItem::Day {
+                label: chat_text::day_label(today, context.clock),
+            }));
+        }
+        let own = message.sender.as_deref() == Some(context.me);
+        let counts = counts_unread(context.conversation, &message.message_type) && message.delete_time.is_none();
+        let unread = match mark {
+            Some(at) => counts && message.arrival_time > at,
+            None => !own && counts && horizon.is_some_and(|at| message.arrival_time > at),
+        };
+        let divider = !placed && unread;
+        if divider {
+            placed = true;
+            items.push(ChatItem::NewMessages {
+                label: chat_text::NEW_MESSAGES.to_owned(),
+            });
+        }
+        let time = chat_text::message_time(message.arrival_time, context.clock);
+        match body {
+            Body::Event(text) => {
+                before = None;
+                items.push(ChatItem::Event {
+                    id: message.id.clone(),
+                    text,
+                    time,
+                });
+            }
+            Body::Blocks(blocks) => {
+                let header = new_day || divider || !before.is_some_and(|before| continues(before, message));
+                before = Some(message);
+                let sender = message
+                    .sender
+                    .as_ref()
+                    .and_then(|sender| context.names.get(sender))
+                    .cloned()
+                    .unwrap_or_else(|| unnamed(message.sender.as_deref().unwrap_or_default()).to_owned());
+                items.push(ChatItem::Message {
+                    message: MessageRow {
+                        id: message.id.clone(),
+                        own,
+                        header,
+                        face: Face::of(&sender),
+                        sender,
+                        time,
+                        edited: message.edit_time.is_some() && message.delete_time.is_none(),
+                        blocks,
+                    },
+                });
+            }
+        }
+    }
+    items
+}
+
+/// Whether `message` continues `before`: the same sender, within [`GROUP_MS`].
+fn continues(before: &Message, message: &Message) -> bool {
+    before.sender.is_some()
+        && before.sender == message.sender
+        && (0..=GROUP_MS).contains(&(message.arrival_time - before.arrival_time))
+}
+
+/// What a message shows.
+enum Body {
+    Blocks(Vec<Block>),
+    Event(String),
+}
+
+/// What `message` shows; `None` for one that this build does not show.
+fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
+    if message.delete_time.is_some() {
+        return Some(Body::Blocks(vec![line(Span {
+            text: DELETED.to_owned(),
+            marks: vec![Mark::Italic],
+            ..Span::default()
+        })]));
+    }
+    if message.message_type.starts_with("Control/") {
+        return None;
+    }
+    if message.message_type == "Text" {
+        return Some(Body::Blocks(blocks(&RichText::plain(&message.content), context.clock)));
+    }
+    if message.message_type == "RichText/Media_Card" {
+        return Some(Body::Blocks(vec![line(Span {
+            text: chat_text::SENT_A_CARD.to_owned(),
+            marks: vec![Mark::Italic],
+            ..Span::default()
+        })]));
+    }
+    match chat_text::system_preview(&message.message_type, &message.content, context.conversation) {
+        Preview::Said(text) => Some(Body::Event(text)),
+        Preview::Skipped => None,
+        Preview::Text => {
+            let text = with_everyone_shown(parse_html(&message.content), message.properties.as_deref());
+            let shown = blocks(&text, context.clock);
+            if !shown.is_empty() {
+                return Some(Body::Blocks(shown));
+            }
+            let own = message.sender.as_deref() == Some(context.me);
+            let notice = chat_text::withheld(message.properties.as_deref())?;
+            Some(Body::Blocks(vec![line(Span {
+                text: chat_text::policy_words(notice, own).to_owned(),
+                marks: vec![Mark::Italic],
+                ..Span::default()
+            })]))
+        }
+    }
+}
+
+/// One line of one span.
+fn line(span: Span) -> Block {
+    Block::Text {
+        spans: vec![span],
+        heading: 0,
+        indent: 0,
+        list: 0,
+        mark: None,
+        quote: 0,
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/support/chat_rows.rs"]
+mod tests;

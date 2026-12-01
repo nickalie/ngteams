@@ -2,6 +2,7 @@
 //! engine. Nothing here draws.
 //!
 //! - [`accounts`]: the accounts file and its paths, which the host gives.
+//! - [`chat_text`]: the words of a chat list row and a chat's messages: the preview line, names and times.
 //! - [`admin`]: what an own server's administrator asks of it (Manage users, Manage apps), and the problems told.
 //! - [`settings`]: the settings file's data, its parse and render, and its private I/O.
 //! - [`forget`]: one account signed out and forgotten: its tokens, its region and its entry.
@@ -17,6 +18,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod ai;
+pub mod chat_text;
 pub mod forget;
 pub mod languages;
 pub mod own_admin;

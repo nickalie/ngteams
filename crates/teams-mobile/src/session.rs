@@ -7,7 +7,7 @@
 //! app's executor, and a cancelled pull loses no change. When the session stops, the pump stops the engine and waits for
 //! its thread; a pull then gets [`MobileError::Stopped`] once the queue is empty.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_auth::session::SignedOut;
 use teams_core::engine::{EngineHandle, EngineRequests, Event};
@@ -15,6 +15,8 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
+use crate::chat::{ChatView, ClockRecord, Receipts};
+use crate::chats::{self, ChatList, Rows};
 use crate::error::MobileError;
 use crate::mobile::AccountInfo;
 
@@ -100,6 +102,16 @@ pub struct AccountSession {
     stop: Mutex<Option<oneshot::Sender<()>>>,
     pump: Mutex<Option<JoinHandle<()>>>,
     signed_out: Option<watch::Receiver<Option<SignedOut>>>,
+    rows: Arc<Rows>,
+    receipts: Receipts,
+}
+
+/// A message's picture, as the engine's download path read it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Picture {
+    pub bytes: Vec<u8>,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub mime: String,
 }
 
 impl AccountSession {
@@ -114,7 +126,8 @@ impl AccountSession {
         let (stop, stopped) = oneshot::channel();
         let requests = engine.requests();
         let state = signed_out.clone();
-        let pump = runtime.spawn(pump(engine, signed_out, queue, stopped));
+        let rows = Arc::new(Rows::default());
+        let pump = runtime.spawn(pump(engine, signed_out, queue, stopped, Arc::clone(&rows)));
         Self {
             info: AccountInfo { running: true, ..info },
             requests,
@@ -122,7 +135,16 @@ impl AccountSession {
             stop: Mutex::new(Some(stop)),
             pump: Mutex::new(Some(pump)),
             signed_out: state,
+            rows,
+            receipts: Arc::new(|| false),
         }
+    }
+
+    /// The session, its read receipts going while `receipts` says so.
+    #[must_use]
+    pub(crate) fn with_receipts(mut self, receipts: Receipts) -> Self {
+        self.receipts = receipts;
+        self
     }
 
     /// Whether its session signed out: its one [`Change::SignedOut`] can already be pulled, so a new run needs this.
@@ -177,6 +199,39 @@ impl AccountSession {
         self.requests.sync().await?;
         Ok(())
     }
+
+    /// The chat list, its times on `clock` ([`crate::chats`]).
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the read's kind.
+    pub async fn chats(&self, clock: ClockRecord) -> Result<ChatList, MobileError> {
+        chats::list(&self.requests, &self.rows, &clock.clock()).await
+    }
+
+    /// Opens the chat `id` ([`crate::chat`]).
+    #[must_use]
+    pub fn open_chat(&self, id: String) -> Arc<ChatView> {
+        Arc::new(ChatView::open(
+            self.requests.clone(),
+            id,
+            Arc::clone(&self.receipts),
+            &self.rows,
+        ))
+    }
+
+    /// The picture of a message's image `src`, read through the engine's download path (kept for the run and cached
+    /// on disk); `None` when the service has none or `src` names no picture that the engine reads.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] (a read that failed on the way:
+    /// the next ask reads again).
+    pub async fn picture(&self, src: String) -> Result<Option<Picture>, MobileError> {
+        let picture = self.requests.message_picture(src).await?;
+        Ok(picture.map(|picture| Picture {
+            bytes: picture.bytes.clone(),
+            mime: format!("image/{}", picture.format.extension().replace("jpg", "jpeg")),
+        }))
+    }
 }
 
 /// Waits for the first change of `changes`, then takes the queued ones up to `max` (at least one), each one once, every
@@ -207,6 +262,7 @@ async fn pump(
     mut signed_out: Option<watch::Receiver<Option<SignedOut>>>,
     queue: mpsc::UnboundedSender<Change>,
     mut stopped: oneshot::Receiver<()>,
+    rows: Arc<Rows>,
 ) {
     loop {
         tokio::select! {
@@ -220,10 +276,11 @@ async fn pump(
             }
             event = engine.next_event() => {
                 let Some(event) = event else { break };
-                if let Some(change) = change_of(&event)
-                    && queue.send(change).is_err()
-                {
-                    break;
+                if let Some(change) = change_of(&event) {
+                    rows.note(&change);
+                    if queue.send(change).is_err() {
+                        break;
+                    }
                 }
             }
         }

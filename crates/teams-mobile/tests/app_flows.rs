@@ -6,6 +6,7 @@
 #[expect(dead_code, reason = "this binary does not ask for a setup code")]
 mod support;
 
+#[expect(dead_code, reason = "this binary sends no rich text, picture or group chat")]
 #[path = "support/peer.rs"]
 mod peer;
 

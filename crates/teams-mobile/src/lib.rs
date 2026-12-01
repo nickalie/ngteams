@@ -7,6 +7,9 @@
 //!   desktop, all accounts side by side on one call floor, and the own-server sign-in steps.
 //! - [`AccountSession`]: one running account. Its events come by pull ([`AccountSession::next_events`]), never by
 //!   callback, as coarse [`Change`]s: the app asks again when one comes.
+//! - [`AccountSession::chats`] and [`AccountSession::open_chat`]: the chat list and one open chat ([`ChatView`]), read
+//!   only, their words and times made here (`teams_app::chat_text`), a message's rich text made flat for drawing
+//!   ([`Block`]); [`AccountSession::picture`]: a message's picture through the engine's download path.
 //! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
 //! - [`themes`]: the theme catalog, from the same constants as the desktop's.
 //! - [`Mobile::first_run`], [`Mobile::choose_first_run`] and [`Mobile::confirm_first_run`]: the first run's screen of
@@ -32,18 +35,24 @@ uniffi::setup_scaffolding!();
 
 #[cfg(target_os = "android")]
 mod android;
+mod chat;
+mod chats;
 mod config;
 mod error;
 mod first_run;
 mod mobile;
 mod own;
+mod rich;
 mod session;
 mod theme;
 
+pub use chat::{ChatHeader, ChatItem, ChatPage, ChatView, ClockRecord, MessageRow, Older};
+pub use chats::{ChatKind, ChatList, ChatRow, Face, Presence};
 pub use config::{Config, Platform, PlatformError};
 pub use error::MobileError;
 pub use first_run::{FirstRunChoices, FirstRunStatus};
 pub use mobile::{AccountInfo, Mobile};
 pub use own::{NewAdminForm, OwnServerForm, OwnSignInEnd};
-pub use session::{AccountSession, Change, ConnectionState};
+pub use rich::{Block, Cell, Mark, Span, TextSize};
+pub use session::{AccountSession, Change, ConnectionState, Picture};
 pub use theme::{ThemeRecord, themes};

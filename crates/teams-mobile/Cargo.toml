@@ -34,6 +34,10 @@ teams-auth.workspace = true
 teams-core.workspace = true
 # the diagnostic log, installed once per process
 teams-log.workspace = true
+# a message's sanitized rich text, read for the chat view
+teams-proto.workspace = true
+# the stored conversations and messages that the chat list and the chat view read
+teams-store.workspace = true
 # the theme catalog
 teams-theme.workspace = true
 thiserror.workspace = true
@@ -67,7 +71,6 @@ tempfile.workspace = true
 # the engines against the mock chat service and its Trouter (`tests/support/session_mock.rs`)
 teams-mock.workspace = true
 teams-proto = { workspace = true, features = ["test-support"] }
-teams-store.workspace = true
 teams-trouter = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 

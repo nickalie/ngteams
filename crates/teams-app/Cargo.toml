@@ -8,6 +8,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# the times of a chat's messages and list rows (`chat_text`), in the zone the host gives
+chrono.workspace = true
 # an own server's account management: its first administrator created, a replaced password
 log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
 # a model choice is kept in the desktop's model catalog too
@@ -30,6 +32,8 @@ teams-theme.workspace = true
 teams-l10n.workspace = true
 # a forgotten account's engine lock, held while its items go
 teams-store.workspace = true
+# a message's properties read for a policy's notice (`chat_text`)
+serde_json.workspace = true
 # the settings file's problems
 thiserror.workspace = true
 # the runtime of a blocking sign-in or admin call, and the watch of an administrator's demotion
@@ -54,8 +58,6 @@ tokio-rustls.workspace = true
 wiremock.workspace = true
 # an own server's certificate authority, for its `ca_file` (`tests/accounts_file.rs`)
 rcgen = { workspace = true, features = ["pem"] }
-# the region file read back
-serde_json.workspace = true
 # a token request's own error, for what the Manage users page says of it (`tests/support/own_admin_tokens.rs`)
 reqwest.workspace = true
 # the offline sign-in bound of a local port

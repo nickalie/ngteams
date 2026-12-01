@@ -8,10 +8,25 @@ use teams_auth::authz::Region;
 use teams_auth::secrets::{MemorySecretStore, Secret};
 use teams_core::engine::{Action, EngineRequests};
 use teams_core::{CallFloor, Transient, account};
-use teams_proto::Mri;
-use teams_proto::chat::MessageText;
+use teams_proto::chat::{MessageText, Node, RichText};
+use teams_proto::{Mri, PastedFormat, PastedPicture, sent_picture};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// A made-up picture: a PNG of 96 by 64 pixels in one colour.
+pub const PNG: [u8; 162] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x60, 0x00, 0x00, 0x00, 0x40, 0x08, 0x02, 0x00, 0x00, 0x00, 0x6a, 0x56, 0xe5, 0x59, 0x00, 0x00, 0x00, 0x69, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0xda, 0xed, 0xd0, 0x31, 0x0d, 0x00, 0x00, 0x08, 0x03, 0xb0, 0xf9, 0xe4, 0x40, 0x2e, 0xb6,
+    0x70, 0xc0, 0xcd, 0xd1, 0xa4, 0x0a, 0x9a, 0xea, 0xe1, 0x10, 0x05, 0x82, 0x04, 0x09, 0x12, 0x24, 0x48, 0x90, 0x20,
+    0x41, 0x08, 0x12, 0x24, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04, 0x21, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04, 0x09, 0x12,
+    0x84, 0x20, 0x41, 0x82, 0x04, 0x09, 0x12, 0x24, 0x48, 0x90, 0x20, 0x04, 0x09, 0x12, 0x24, 0x48, 0x90, 0x20, 0x41,
+    0x82, 0x10, 0x24, 0x48, 0x90, 0x20, 0x41, 0x82, 0x04, 0x09, 0x42, 0x90, 0x20, 0x41, 0x82, 0x04, 0x09, 0x12, 0x24,
+    0x48, 0x10, 0x82, 0x04, 0x09, 0x12, 0xf4, 0xcf, 0x02, 0x92, 0x6b, 0x1a, 0x1d, 0xdf, 0x6f, 0x6f, 0x42, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+/// The size of [`PNG`].
+pub const PNG_SIZE: (u32, u32) = (96, 64);
 
 pub struct Peer {
     requests: EngineRequests,
@@ -58,6 +73,11 @@ impl Peer {
         })
     }
 
+    /// The peer's MRI.
+    pub fn mri(&self) -> String {
+        self.requests.me().to_owned()
+    }
+
     /// A new 1:1 chat with the user of object id `other`; its id.
     pub fn chat_with(&self, other: &str) -> Result<String> {
         let created = futures_executor::block_on(self.requests.write(Action::CreateChat {
@@ -67,10 +87,57 @@ impl Peer {
         Ok(created.message_id.ok_or("the new chat's id")?)
     }
 
+    /// A new group chat with the users of object ids `others`, named `topic` when one is given; its id.
+    pub fn group_with(&self, others: &[&str], topic: Option<&str>) -> Result<String> {
+        let created = futures_executor::block_on(
+            self.requests.write(Action::CreateChat {
+                others: others
+                    .iter()
+                    .map(|other| Mri::new(format!("8:orgid:{other}")))
+                    .collect(),
+                topic: topic.map(str::to_owned),
+            }),
+        )?;
+        Ok(created.message_id.ok_or("the new chat's id")?)
+    }
+
     pub fn send(&self, chat: &str, text: &str) -> Result {
+        self.send_text(chat, MessageText::plain(text)?)
+    }
+
+    /// Sends `nodes` as one message.
+    pub fn send_rich(&self, chat: &str, nodes: Vec<Node>) -> Result {
+        let text = RichText {
+            nodes,
+            truncated: false,
+        };
+        self.send_text(chat, MessageText::new(text, [])?)
+    }
+
+    /// Uploads [`PNG`] to the chat's media and sends it as a message with `caption` before it.
+    pub fn send_picture(&self, chat: &str, caption: &str) -> Result {
+        let picture = PastedPicture {
+            format: PastedFormat::Png,
+            bytes: PNG.to_vec(),
+        };
+        let object = futures_executor::block_on(self.requests.upload_picture(chat.to_owned(), picture))?;
+        let image = sent_picture(&object, PNG_SIZE).ok_or("the uploaded picture's object")?;
+        self.send_rich(
+            chat,
+            vec![Node::Paragraph(vec![
+                Node::Text {
+                    text: caption.to_owned(),
+                    marks: teams_proto::chat::Marks::NONE,
+                },
+                Node::Image(image),
+            ])],
+        )
+    }
+
+    fn send_text(&self, chat: &str, text: MessageText) -> Result {
         let sent = futures_executor::block_on(self.requests.write(Action::Send {
             conversation: chat.to_owned(),
-            text: MessageText::plain(text)?,
+            text,
         }))?;
         sent.message_id.ok_or("the server took no message")?;
         Ok(())
