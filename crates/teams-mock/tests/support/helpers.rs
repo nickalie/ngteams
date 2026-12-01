@@ -392,6 +392,16 @@ async fn a_channel_email_address_reads_not_found_until_made_then_changes_and_goe
         channel_request(&lab, Method::PATCH, path, &Value::Null).await?.status,
         405
     );
-    assert_eq!(lab.mock.channel_writes().len(), 6);
+    let methods: Vec<String> = lab
+        .mock
+        .channel_writes()
+        .into_iter()
+        .map(|write| write.method)
+        .collect();
+    assert_eq!(
+        methods,
+        ["POST", "PUT", "PUT", "DELETE"],
+        "a refused write is not taken"
+    );
     Ok(())
 }

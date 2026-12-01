@@ -276,6 +276,17 @@ pub enum EmailSenders {
 }
 
 impl EmailSenders {
+    /// The sender type `key` names; `domains` counts only for `domains`.
+    #[must_use]
+    pub fn of(key: &str, domains: Vec<String>) -> Self {
+        match key {
+            "anyone" => Self::Anyone,
+            "members" => Self::Members,
+            "domains" => Self::Domains(domains),
+            other => Self::Unknown(other.to_owned()),
+        }
+    }
+
     /// The `allowedSenderType` it is sent as.
     #[must_use]
     pub fn key(&self) -> &str {
@@ -326,12 +337,7 @@ impl ChannelEmail {
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let senders = match kind {
-            "anyone" => EmailSenders::Anyone,
-            "members" => EmailSenders::Members,
-            "domains" => EmailSenders::Domains(domains),
-            other => EmailSenders::Unknown(other.to_owned()),
-        };
+        let senders = EmailSenders::of(kind, domains);
         Some(Self { address, senders })
     }
 }

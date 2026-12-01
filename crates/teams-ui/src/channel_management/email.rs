@@ -70,7 +70,7 @@ pub(super) struct Email {
     /// The chosen sender type's wire key.
     pub senders: String,
     pub advanced: bool,
-    /// The dialog already gave the channel an address: a read without one after that is a failure, not a new create.
+    /// Set once the dialog creates: a later empty read, Try again too, fails; a failed create clears it.
     pub created: bool,
     pub problem: Option<&'static str>,
 }
@@ -120,6 +120,11 @@ impl ChannelManagement {
         self.email.step = Step::Failed(Failure::of(error));
     }
 
+    fn create_failed(&mut self, error: &EngineError) {
+        self.email.created = false;
+        self.email_failed(error);
+    }
+
     fn create_email(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.email.step = Step::Creating;
         self.email.created = true;
@@ -138,7 +143,7 @@ impl ChannelManagement {
                     this.working = None;
                     match result {
                         Ok(_) => this.reload(window, cx),
-                        Err(error) => this.email_failed(&error),
+                        Err(error) => this.create_failed(&error),
                     }
                     cx.notify();
                 })
@@ -148,21 +153,17 @@ impl ChannelManagement {
 
     /// The sender choice Save sends, or why it can't be sent yet.
     pub(super) fn email_senders(&self, cx: &App) -> Result<EmailSenders, Option<&'static str>> {
-        Ok(match self.email.senders.as_str() {
-            "anyone" => EmailSenders::Anyone,
-            "members" => EmailSenders::Members,
-            "domains" => {
-                let domains = self.domain_list(cx);
-                if domains.is_empty() {
-                    return Err(None);
-                }
-                if !domains.iter().all(|domain| valid_domain(domain)) {
-                    return Err(Some(INVALID_DOMAINS));
-                }
-                EmailSenders::Domains(domains)
+        let mut domains = Vec::new();
+        if self.email.senders == "domains" {
+            domains = self.domain_list(cx);
+            if domains.is_empty() {
+                return Err(None);
             }
-            other => EmailSenders::Unknown(other.to_owned()),
-        })
+            if !domains.iter().all(|domain| valid_domain(domain)) {
+                return Err(Some(INVALID_DOMAINS));
+            }
+        }
+        Ok(EmailSenders::of(&self.email.senders, domains))
     }
 
     fn save_email(&mut self, cx: &mut Context<Self>) {
@@ -474,10 +475,7 @@ impl ChannelManagement {
                 Button::new("channel-management-reload")
                     .outline()
                     .label("Try again")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.email.created = false;
-                        this.reload(window, cx);
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
             ))
             .child(selected_by(
                 "channel-management-cancel",

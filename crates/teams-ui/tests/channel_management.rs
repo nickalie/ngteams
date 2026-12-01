@@ -666,6 +666,31 @@ fn a_create_that_still_reads_no_address_fails_once_without_a_second_create() {
     open(&shell, ChannelChoice::Email, cx);
     assert!(bounds(cx, "channel-email-failed").is_some());
     assert_eq!(email_writes(&rig), [ChannelChange::CreateEmail]);
+    click(cx, "channel-management-reload");
+    assert!(bounds(cx, "channel-email-failed").is_some());
+    assert_eq!(email_writes(&rig), [ChannelChange::CreateEmail], "Try again only reads");
+}
+
+#[test]
+fn try_again_after_a_failed_create_creates_again() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"), ChannelData(serde_json::json!({})));
+    let (shell, cx) = shell(&rig);
+    *rig.core.team_written.lock().unwrap() = None;
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed").is_some());
+    *rig.core.team_written.lock().unwrap() = Some(teams_core::TeamWritten::default());
+    click(cx, "channel-management-reload");
+    assert_eq!(
+        email_writes(&rig),
+        [ChannelChange::CreateEmail, ChannelChange::CreateEmail]
+    );
+    click(cx, "channel-management-reload");
+    assert_eq!(email_writes(&rig).len(), 2, "a create that worked is not sent again");
 }
 
 #[test]

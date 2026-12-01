@@ -3,7 +3,7 @@ use diesel_async::{AsyncConnection as _, RunQueryDsl};
 use serde_json::{Map, Value};
 
 use super::schema::{
-    channel_roles, channels, conversation_folders, team_join_requests, team_members, team_tags, teams,
+    channel_emails, channel_roles, channels, conversation_folders, team_join_requests, team_members, team_tags, teams,
 };
 use crate::apps::schema::{app_installs, bots};
 use crate::chatsvc::repo::advance;
@@ -1168,4 +1168,58 @@ pub(crate) async fn message_bodies(
         ))
         .load(conn)
         .await?))
+}
+
+/// A standard channel's email address; `domains` is a JSON array.
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = channel_emails)]
+pub(crate) struct ChannelEmail {
+    pub channel_id: String,
+    pub address: String,
+    pub senders: String,
+    pub domains: String,
+}
+
+pub(crate) async fn channel_email(db: &Db, channel: &str) -> Result<Option<ChannelEmail>, DbError> {
+    with_conn!(db, |conn| Ok(channel_emails::table
+        .find(channel)
+        .select(ChannelEmail::as_select())
+        .first(conn)
+        .await
+        .optional()?))
+}
+
+/// Stores `row` unless the channel already has an address.
+pub(crate) async fn insert_channel_email(db: &Db, row: &ChannelEmail) -> Result<(), DbError> {
+    with_conn!(db, |conn| {
+        diesel::insert_into(channel_emails::table)
+            .values(row)
+            .on_conflict(channel_emails::channel_id)
+            .do_nothing()
+            .execute(conn)
+            .await?;
+        Ok(())
+    })
+}
+
+/// How many addresses changed: 0 when the channel has none.
+pub(crate) async fn set_channel_email_senders(
+    db: &Db,
+    channel: &str,
+    kind: &str,
+    domains: &str,
+) -> Result<usize, DbError> {
+    with_conn!(db, |conn| Ok(diesel::update(channel_emails::table.find(channel))
+        .set((channel_emails::senders.eq(kind), channel_emails::domains.eq(domains)))
+        .execute(conn)
+        .await?))
+}
+
+pub(crate) async fn delete_channel_email(db: &Db, channel: &str) -> Result<(), DbError> {
+    with_conn!(db, |conn| {
+        diesel::delete(channel_emails::table.find(channel))
+            .execute(conn)
+            .await?;
+        Ok(())
+    })
 }

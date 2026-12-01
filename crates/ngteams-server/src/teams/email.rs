@@ -9,15 +9,12 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
 use serde_json::{Value, json};
 
-use super::schema::channel_emails;
+use super::repo::{self, ChannelEmail};
 use super::{Actor, Answer, Error, body, channel_of};
 use crate::app::App;
 use crate::auth::extract::Spaces;
-use crate::db::{Db, DbError, with_conn};
 
 type Me = Actor<Spaces>;
 
@@ -31,32 +28,12 @@ pub(super) fn routes() -> Router<Arc<App>> {
     )
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = channel_emails)]
-struct Row {
-    channel_id: String,
-    address: String,
-    senders: String,
-    domains: String,
-}
-
-impl Row {
-    fn answer(&self) -> Value {
-        let mut senders = json!({"allowedSenderType": self.senders});
-        if self.senders == "domains" {
-            senders["allowedDomains"] = serde_json::from_str(&self.domains).unwrap_or_else(|_| json!([]));
-        }
-        json!({"emailAddressDetails": {"emailId": self.address}, "allowedSenders": senders})
+fn answer(row: &ChannelEmail) -> Value {
+    let mut senders = json!({"allowedSenderType": row.senders});
+    if row.senders == "domains" {
+        senders["allowedDomains"] = serde_json::from_str(&row.domains).unwrap_or_else(|_| json!([]));
     }
-}
-
-async fn stored(db: &Db, channel: &str) -> Result<Option<Row>, DbError> {
-    with_conn!(db, |conn| Ok(channel_emails::table
-        .find(channel)
-        .select(Row::as_select())
-        .first(conn)
-        .await
-        .optional()?))
+    json!({"emailAddressDetails": {"emailId": row.address}, "allowedSenders": senders})
 }
 
 /// A standard channel of an active team the caller is on.
@@ -71,8 +48,8 @@ async fn standard(app: &App, user: &str, channel: &str) -> Answer<super::Seat> {
 
 async fn read(State(app): State<Arc<App>>, actor: Me, Path(channel): Path<String>) -> Answer<Json<Value>> {
     channel_of(&app.db, &actor.id, &channel).await?;
-    let row = stored(&app.db, &channel).await?.ok_or(Error::NOT_FOUND)?;
-    Ok(Json(row.answer()))
+    let row = repo::channel_email(&app.db, &channel).await?.ok_or(Error::NOT_FOUND)?;
+    Ok(Json(answer(&row)))
 }
 
 /// Who may send, as a change names it: `anyone`, `members`, or `domains` with a valid list.
@@ -120,15 +97,15 @@ async fn create(
     standard(&app, &actor.id, &channel).await?;
     let host = app.config.public_origin.host_str().unwrap_or("localhost").to_owned();
     let local: String = uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect();
-    let row = Row {
+    let row = ChannelEmail {
         channel_id: channel.clone(),
         address: format!("{local}.{}@{host}", actor.tenant),
         senders: kind,
         domains: json!(domains).to_string(),
     };
-    insert(&app.db, &row).await?;
-    let row = stored(&app.db, &channel).await?.ok_or(Error::NOT_FOUND)?;
-    Ok(Json(row.answer()))
+    repo::insert_channel_email(&app.db, &row).await?;
+    let row = repo::channel_email(&app.db, &channel).await?.ok_or(Error::NOT_FOUND)?;
+    Ok(Json(answer(&row)))
 }
 
 async fn change(
@@ -140,7 +117,7 @@ async fn change(
     let (kind, domains) = senders(&body(input)?)?;
     standard(&app, &actor.id, &channel).await?.owner()?;
     let domains = json!(domains).to_string();
-    if set(&app.db, &channel, &kind, &domains).await? == 0 {
+    if repo::set_channel_email_senders(&app.db, &channel, &kind, &domains).await? == 0 {
         return Err(Error::NOT_FOUND);
     }
     Ok(StatusCode::OK)
@@ -148,34 +125,6 @@ async fn change(
 
 async fn remove(State(app): State<Arc<App>>, actor: Me, Path(channel): Path<String>) -> Answer<Json<Value>> {
     standard(&app, &actor.id, &channel).await?.owner()?;
-    delete(&app.db, &channel).await?;
+    repo::delete_channel_email(&app.db, &channel).await?;
     Ok(Json(json!(true)))
-}
-
-async fn insert(db: &Db, row: &Row) -> Result<(), DbError> {
-    with_conn!(db, |conn| {
-        diesel::insert_into(channel_emails::table)
-            .values(row)
-            .on_conflict(channel_emails::channel_id)
-            .do_nothing()
-            .execute(conn)
-            .await?;
-        Ok(())
-    })
-}
-
-async fn set(db: &Db, channel: &str, kind: &str, domains: &str) -> Result<usize, DbError> {
-    with_conn!(db, |conn| Ok(diesel::update(channel_emails::table.find(channel))
-        .set((channel_emails::senders.eq(kind), channel_emails::domains.eq(domains)))
-        .execute(conn)
-        .await?))
-}
-
-async fn delete(db: &Db, channel: &str) -> Result<(), DbError> {
-    with_conn!(db, |conn| {
-        diesel::delete(channel_emails::table.find(channel))
-            .execute(conn)
-            .await?;
-        Ok(())
-    })
 }

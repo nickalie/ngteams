@@ -140,24 +140,23 @@ pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemp
 
 /// A channel's email address, as browser Teams saw it answered (capture 2026-12-01): none reads `404` `NotFound`.
 fn email(state: &mut State, method: &str, channel: &str, body: &Value) -> ResponseTemplate {
-    let path = format!("beta/channels/{channel}/email");
-    if method != "GET" {
-        record(state, method, path, body.clone());
-    }
     let emails = &mut state.channels.emails;
-    match method {
+    let (taken, answer) = match method {
         "GET" => match emails.get(channel) {
-            Some(email) => json(200, email),
-            None => json(
-                404,
-                &json!({"errorCode": "NotFound", "message": "An unexpected error(Type = NotFound) occurred."}),
+            Some(email) => (false, json(200, email)),
+            None => (
+                false,
+                json(
+                    404,
+                    &json!({"errorCode": "NotFound", "message": "An unexpected error(Type = NotFound) occurred."}),
+                ),
             ),
         },
         "POST" => {
             let email = emails.entry(channel.to_owned()).or_insert_with(|| {
                 json!({"emailAddressDetails": {"emailId": CHANNEL_EMAIL}, "allowedSenders": {"allowedSenderType": "members"}})
             });
-            json(200, email)
+            (true, json(200, email))
         }
         "PUT" => match emails.get_mut(channel) {
             Some(email) => {
@@ -166,16 +165,20 @@ fn email(state: &mut State, method: &str, channel: &str, body: &Value) -> Respon
                     senders["allowedDomains"] = body["allowedDomains"].clone();
                 }
                 email["allowedSenders"] = senders;
-                status(200)
+                (true, status(200))
             }
-            None => status(404),
+            None => (false, status(404)),
         },
         "DELETE" => {
             emails.remove(channel);
-            json(200, &json!(true))
+            (true, json(200, &json!(true)))
         }
-        _ => status(405),
+        _ => (false, status(405)),
+    };
+    if taken {
+        record(state, method, format!("beta/channels/{channel}/email"), body.clone());
     }
+    answer
 }
 
 fn record(state: &mut State, method: &str, path: String, body: Value) {

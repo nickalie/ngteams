@@ -1,5 +1,6 @@
-//! Channel dialogs. A form sends only on the user's confirm; failed or uncertain writes stay visible and are never
-//! automatically retried. All service operations go through Core, including fresh preference and moderation reads.
+//! Channel dialogs. A form sends only on the user's confirm, except that Get email address gives a channel with no
+//! address one as it opens, as Teams does; failed or uncertain writes stay visible and are never automatically
+//! retried. All service operations go through Core, including fresh preference and moderation reads.
 mod email;
 mod members;
 use crate::bridge::Core;

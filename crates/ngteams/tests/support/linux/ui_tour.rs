@@ -4960,27 +4960,7 @@ fn open_channel_dialog(shell: &Entity<Shell>, window: &mut Window, cx: &mut App)
 
 /// Opens the mock's team's General channel's "Channel notification settings" in place of any team dialog.
 fn open_channel_notifications(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
-    shell.update(cx, Shell::close_team_dialog);
-    let team = shell
-        .read(cx)
-        .teams()
-        .read(cx)
-        .teams()
-        .and_then(|teams| teams.iter().find(|team| team.id == TEAM))
-        .cloned();
-    if let Some(team) = team
-        && let Some(channel) = team.channels.first().cloned()
-    {
-        shell.update(cx, |shell, cx| {
-            shell.channel_chosen(
-                &team,
-                &channel,
-                teams_ui::channel_menu::ChannelChoice::Notifications,
-                window,
-                cx,
-            );
-        });
-    }
+    open_channel_choice(shell, teams_ui::channel_menu::ChannelChoice::Notifications, window, cx);
 }
 
 /// Fills the dialog as a person would: a private channel, laid out as posts.
