@@ -1849,6 +1849,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
             view.pending_items().map(|pending| pending.files.len()).sum(),
         )
     });
+    let rows = shown.map_or(Value::Null, |view| qa1188_gaps::pending_rows(view.read(cx)));
     let (post_send, thread_send) = qa1188_gaps::channel_send(shell_ref, cx);
     json!({
         "main": main,
@@ -1858,6 +1859,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
         "status": status,
         "pending": pending,
         "pending_files": pending_files,
+        "rows": rows,
         "enter_drawn_ms": qa1188_gaps::enter_drawn_ms(),
         "width": f32::from(window.viewport_size().width),
         "keyboard": window.last_input_was_keyboard(),

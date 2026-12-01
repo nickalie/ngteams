@@ -15,6 +15,7 @@
 //! - **A group chat**: seen only after every other person read it ("Seen by everyone").
 //! - **Read receipts off**: the other person reads it, and the message stays sent; on again, it shows seen.
 
+use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -64,32 +65,47 @@ pub(super) const CHECKS: [super::Check; 11] = [
 const WATCHED: Duration = Duration::from_secs(30);
 
 /// The last Enter in the app, by the app's clock: the posts on their way the shown views held as it came, whether a
-/// frame held one more, and how long after the Enter the frame after that one began, the post drawn. Also the time
-/// the threads from the Enter to the frame waited for a CPU, so a loaded host's delay doesn't count.
+/// frame held one more, and how long after the Enter the frame after that one began, the post drawn. Also each
+/// thread's CPU wait at the Enter, so a loaded host's delay doesn't count.
 struct Enter {
     at: Instant,
-    waited: u64,
+    waited: HashMap<String, u64>,
     before: usize,
     held: bool,
     drawn: Option<(Duration, Duration)>,
 }
 
-/// The time the threads on the way from an Enter to its frame (the app's main thread and the engine's `teams-core`
-/// threads) waited for a CPU, summed, in ns: the second field of each one's `schedstat`.
-fn cpu_waited() -> u64 {
+/// The time each thread on the way from an Enter to its frame (the app's main thread and the engine's `teams-core`
+/// threads) waited for a CPU so far, in ns, by tid: the second field of its `schedstat`. Empty without schedstats,
+/// so the check is then not made looser.
+fn cpu_waits() -> HashMap<String, u64> {
     let main = std::process::id().to_string();
     let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
-        return 0;
+        return HashMap::new();
     };
     tasks
         .flatten()
-        .filter(|task| {
-            task.file_name().to_str() == Some(main.as_str())
-                || std::fs::read_to_string(task.path().join("comm")).is_ok_and(|name| name.trim() == "teams-core")
+        .filter_map(|task| {
+            let tid = task.file_name().into_string().ok()?;
+            let on_the_way = tid == main
+                || std::fs::read_to_string(task.path().join("comm")).is_ok_and(|name| name.trim() == "teams-core");
+            let stat = std::fs::read_to_string(task.path().join("schedstat"))
+                .ok()
+                .filter(|_| on_the_way)?;
+            Some((tid, stat.split_whitespace().nth(1)?.parse::<u64>().ok()?))
         })
-        .filter_map(|task| std::fs::read_to_string(task.path().join("schedstat")).ok())
-        .filter_map(|stat| stat.split_whitespace().nth(1)?.parse::<u64>().ok())
-        .sum()
+        .collect()
+}
+
+/// The longest CPU wait of one thread since `then`: the threads' waits can overlap in time, so their sum can be
+/// longer than the delay they made.
+fn cpu_waited_since(then: &HashMap<String, u64>) -> Duration {
+    let longest = cpu_waits()
+        .iter()
+        .map(|(tid, now)| now.saturating_sub(then.get(tid).copied().unwrap_or(0)))
+        .max()
+        .unwrap_or(0);
+    Duration::from_nanos(longest)
 }
 
 static ENTER: std::sync::Mutex<Option<Enter>> = std::sync::Mutex::new(None);
@@ -108,7 +124,7 @@ pub(super) fn watch_enter(cx: &mut App) {
         let before = shell_of(window, cx).map_or(0, |shell| on_their_way(&shell, cx));
         *last_enter() = Some(Enter {
             at: Instant::now(),
-            waited: cpu_waited(),
+            waited: cpu_waits(),
             before,
             held: false,
             drawn: None,
@@ -127,7 +143,7 @@ fn after_enter(window: &mut Window, cx: &mut App) {
             return;
         };
         if enter.held {
-            let waited = Duration::from_nanos(cpu_waited().saturating_sub(enter.waited));
+            let waited = cpu_waited_since(&enter.waited);
             enter.drawn = Some((enter.at.elapsed(), waited));
             return;
         }
@@ -186,7 +202,24 @@ pub(super) fn send_state(view: &Entity<ChatView>, cx: &App) -> Value {
         "status": status,
         "pending": view.pending_items().count(),
         "pending_files": view.pending_items().map(|pending| pending.files.len()).sum::<usize>(),
+        "rows": pending_rows(view),
     })
+}
+
+/// The status of each post on `view`'s way, by `pending-<row>`: `{"status", "state"}`, as the view and its label
+/// name them.
+pub(super) fn pending_rows(view: &ChatView) -> Value {
+    view.pending_items()
+        .map(|pending| {
+            let state = pending.note.state;
+            let status = teams_ui::chat_view::SendStatus::of_row(state).name();
+            (
+                format!("pending-{}", pending.note.row),
+                json!({"status": status, "state": state.name()}),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
 }
 
 /// The send states of the shown channel's posts and of its open reply, as [`send_state`] gives them.
@@ -252,6 +285,7 @@ fn chat_send(state: &Value) -> Value {
         "status": state["status"],
         "pending": state["pending"],
         "pending_files": state["pending_files"],
+        "rows": state["rows"],
     })
 }
 
@@ -346,8 +380,9 @@ impl User<'_> {
         Ok(send)
     }
 
-    /// How long after the last Enter a frame drew its post, by the app's clock, less the time its threads waited for
-    /// a CPU: under [`AT_ONCE`].
+    /// How long after the last Enter a frame drew its post, by the app's clock, less the time one of its threads
+    /// waited for a CPU: under [`AT_ONCE`]. At most half the time is taken off, so a post drawn after two times
+    /// [`AT_ONCE`] always fails, however loaded the host.
     pub(super) fn drawn_at_once(&mut self) -> SandboxResult {
         let state = self.until("a frame with the post", |state| {
             state["enter_drawn_ms"]["drawn"].is_u64()
@@ -357,7 +392,7 @@ impl User<'_> {
         say(&format!(
             "  drawn {drawn:?} after Enter by the app's clock, {waited:?} of it waiting for a CPU"
         ));
-        ensure(drawn.saturating_sub(waited) < AT_ONCE, || {
+        ensure(drawn.saturating_sub(waited.min(drawn / 2)) < AT_ONCE, || {
             format!("a frame drew the post {drawn:?} after Enter, {waited:?} of it waiting for a CPU: {state}")
         })
     }
@@ -606,9 +641,13 @@ fn close_keeps_order(user: &mut User<'_>) -> SandboxResult {
     let send = user.send_until("chat", "both posts left by the closed run", WAIT, |send| {
         send["pending"] == 2 && status_id(send) == format!("pending-{second_row}")
     })?;
-    ensure(status(&send) == "failed", || {
-        format!("not offered again after the restart: {send}")
-    })?;
+    for row in [&first_row, &second_row] {
+        let shown = &send["rows"][format!("pending-{row}")];
+        ensure(
+            shown["status"] == "failed" && shown["state"] == "earlier-session",
+            || format!("row {row} not shown as left by the closed run: {send}"),
+        )?;
+    }
     thread::sleep(NOT_RESENT);
     for line in [&first, &second] {
         ensure(user.posted_with(line).is_empty(), || {
