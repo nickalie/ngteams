@@ -22,6 +22,8 @@
 //!   writes; any other paste, and every paste into a block of code, is plain text, a paragraph per line (in a list
 //!   item an item per line, in a block of code its lines). A picture on the clipboard, or picture files a file manager
 //!   copied, go in the box as pictures of their own, where its owner takes them ([`pictures`]).
+//! - **Web addresses** become links as in Teams' box ([`doc::Block::autolink`]): when a typed space, a new paragraph
+//!   or a paste ends one, in a box that takes rich text, never in a block of code.
 //! - **A field** can hold at most so many characters ([`Editor::max_chars`]), take only plain text
 //!   ([`Editor::plain_text_only`]) or be one line ([`Editor::single_line`]).
 //! - **Typing goes through GPUI's input handler** ([`EntityInputHandler`]), so an input method composes text in place.
@@ -505,11 +507,17 @@ impl Editor {
             return;
         }
         let pending = self.pending.take();
+        // as Teams' box makes a link of a web address when a space ends it
+        let autolink = self.takes == Takes::Rich && text.ends_with(char::is_whitespace);
         self.edit(Step::Typing, cx, move |doc, selection| {
             let (start, end) = selection.range();
             let at = doc.delete(start, end);
             let attrs = pending.unwrap_or_else(|| doc.blocks[at.block].attrs_at(at.offset));
-            Selection::caret(doc.insert_text(at, &text, attrs))
+            let caret = doc.insert_text(at, &text, attrs);
+            if autolink {
+                doc.blocks[caret.block].autolink();
+            }
+            Selection::caret(caret)
         });
     }
 
@@ -655,9 +663,13 @@ impl Editor {
 
     /// Cuts the block at the cursor (the selection deleted first).
     fn split(&mut self, cx: &mut Context<Self>) {
-        self.edit(Step::Other, cx, |doc, selection| {
+        let autolink = self.takes == Takes::Rich;
+        self.edit(Step::Other, cx, move |doc, selection| {
             let (start, end) = selection.range();
             let at = doc.delete(start, end);
+            if autolink {
+                doc.blocks[at.block].autolink();
+            }
             Selection::caret(doc.split(at))
         });
     }
@@ -1040,11 +1052,16 @@ impl Editor {
         let kind = self.block_kind();
         if kind == Kind::Code || !text.contains('\n') {
             let attrs = self.pending.take();
+            let autolink = self.takes == Takes::Rich;
             return self.edit(Step::Other, cx, move |doc, selection| {
                 let (start, end) = selection.range();
                 let at = doc.delete(start, end);
                 let attrs = attrs.unwrap_or_else(|| doc.blocks[at.block].attrs_at(at.offset));
-                Selection::caret(doc.insert_text(at, &text, attrs))
+                let caret = doc.insert_text(at, &text, attrs);
+                if autolink {
+                    doc.blocks[caret.block].autolink();
+                }
+                Selection::caret(caret)
             });
         }
         let (kind, indent) = if kind.is_list() {
@@ -1061,10 +1078,15 @@ impl Editor {
 
     /// Pastes `doc` at the cursor, in place of the selection.
     pub fn paste_doc(&mut self, doc: Doc, cx: &mut Context<Self>) {
+        let autolink = self.takes == Takes::Rich;
         self.edit(Step::Other, cx, move |into, selection| {
             let (start, end) = selection.range();
             let at = into.delete(start, end);
-            Selection::caret(into.insert_fragment(at, doc.blocks))
+            let caret = into.insert_fragment(at, doc.blocks);
+            if autolink {
+                into.blocks[at.block..=caret.block].iter_mut().for_each(Block::autolink);
+            }
+            Selection::caret(caret)
         });
     }
 }

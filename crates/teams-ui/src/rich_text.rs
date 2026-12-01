@@ -11,8 +11,9 @@
 //!   the mention colour, neither on a box (a mention's `itemid` names its entry in `properties.mentions`, whose MRI
 //!   says whom it names; an entry this build can't read names nobody); a mention of everyone in the chat shows
 //!   [`EVERYONE`] and is the account's own in a message someone else sent ([`Mentions::of_message`]); a link is a
-//!   clickable range; an emoticon (`<img itemtype="http://schema.skype.com/Emoji" itemid="<id>">`) keeps the place of
-//!   a few spaces in its paragraph's text ([`InlineEmoticon`]); a picture pasted into the message (an `<img>` naming
+//!   clickable range, as is a web address in plain text outside inline code (`teams_proto::chat::find_links`); an
+//!   emoticon (`<img itemtype="http://schema.skype.com/Emoji" itemid="<id>">`) keeps the place of a few spaces in its
+//!   paragraph's text ([`InlineEmoticon`]); a picture pasted into the message (an `<img>` naming
 //!   a view of an AMS object) or a GIF picked from Teams' GIF picker (one on Giphy's media host), not inside a link
 //!   or a quote other than a forward, is a block of its own ([`Block::Picture`], a GIF playing); any other image is a
 //!   placeholder (`Image`, with its `alt`), followed in a chat's message by a link that opens the message in Teams on
@@ -55,7 +56,7 @@ use serde_json::{Value, json};
 use teams_proto::InlinePicture;
 use teams_proto::chat::{
     Code, Field, FontSize, Image, List, Marks, Mention, MentionKind, Node, Quote, RichText, SpanStyle, Sticker, Table,
-    WEB_CLIENT,
+    WEB_CLIENT, find_links,
 };
 
 pub use crate::code::CodeBlock;
@@ -882,13 +883,7 @@ impl<'a> Builder<'a> {
     fn walk(&mut self, nodes: &[Node]) {
         for node in nodes {
             match node {
-                Node::Text { text, marks } => self.push(
-                    text,
-                    Style {
-                        marks: *marks,
-                        ..Style::default()
-                    },
-                ),
+                Node::Text { text, marks } => self.text(text, *marks),
                 Node::Break => self.push("\n", Style::default()),
                 Node::Paragraph(children) => {
                     self.end_block();
@@ -927,6 +922,26 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+    }
+
+    /// A run of text; outside a link and inline code each web address in it is a link, as Teams draws one.
+    fn text(&mut self, text: &str, marks: Marks) {
+        let style = Style {
+            marks,
+            ..Style::default()
+        };
+        if self.link.is_some() || marks.contains(Marks::CODE) {
+            return self.push(text, style);
+        }
+        let mut at = 0;
+        for found in find_links(text) {
+            self.push(&text[at..found.range.start], style);
+            self.link = Some(found.href);
+            self.push(&text[found.range.clone()], style);
+            self.link = None;
+            at = found.range.end;
+        }
+        self.push(&text[at..], style);
     }
 
     /// A heading or an indented paragraph: a paragraph of its own, marked so.

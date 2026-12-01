@@ -673,3 +673,131 @@ fn a_composition_cut_by_the_limit_keeps_the_caret_in_what_went_in() {
     assert_eq!(text_of(&editor, cx), "abcdxy");
     assert_eq!(selected, (Some(6..6), Some(4..6)), "the caret ends at the cut text");
 }
+
+/// Each run of `block` with the link it is.
+fn links_of(block: &Block) -> Vec<(&str, Option<&str>)> {
+    block
+        .runs
+        .iter()
+        .map(|run| (run.text.as_str(), run.attrs.link.as_deref()))
+        .collect()
+}
+
+#[test]
+fn a_block_links_each_free_web_address_and_leaves_code_links_and_mentions() {
+    let code = Attrs {
+        marks: Marks::CODE,
+        ..Attrs::default()
+    };
+    let linked = Attrs {
+        link: Some("https://example.test/real".to_owned()),
+        ..Attrs::default()
+    };
+    let mut block = Block::new(
+        Kind::Paragraph,
+        0,
+        vec![
+            Run::new("see https://example.test/a. and ", Attrs::default()),
+            Run::new("https://example.test/b", bold()),
+            Run::new(" ", Attrs::default()),
+            Run::new("https://example.test/code", code),
+            Run::new(" ", Attrs::default()),
+            Run::new("https://example.test/shown", linked),
+            Run::new(" www.example.test", Attrs::default()),
+        ],
+    );
+    block.autolink();
+    assert_eq!(
+        links_of(&block),
+        [
+            ("see ", None),
+            ("https://example.test/a", Some("https://example.test/a")),
+            (". and ", None),
+            ("https://example.test/b", Some("https://example.test/b")),
+            (" ", None),
+            ("https://example.test/code", None),
+            (" ", None),
+            ("https://example.test/shown", Some("https://example.test/real")),
+            (" ", None),
+            ("www.example.test", Some("https://www.example.test")),
+        ]
+    );
+    assert!(
+        block.runs[3].attrs.marks.contains(Marks::BOLD),
+        "the link keeps its marks"
+    );
+
+    let mut code_block = Block::new(
+        Kind::Code,
+        0,
+        vec![Run::new("https://example.test/c ", Attrs::default())],
+    );
+    code_block.autolink();
+    assert!(links_of(&code_block).iter().all(|(_, link)| link.is_none()));
+}
+
+#[test]
+fn a_typed_address_is_a_link_when_a_space_ends_it() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("see https://example.test/a");
+    assert!(
+        links_of(&doc_of(&host, cx).blocks[0])
+            .iter()
+            .all(|(_, link)| link.is_none()),
+        "no link while the address is typed"
+    );
+    cx.simulate_input(" ");
+    cx.simulate_input("then");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(&doc.blocks[0]),
+        [
+            ("see ", None),
+            ("https://example.test/a", Some("https://example.test/a")),
+            (" then", None)
+        ]
+    );
+}
+
+#[test]
+fn a_new_line_and_a_paste_link_their_addresses_and_a_block_of_code_does_not() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("www.example.test/one");
+    cx.simulate_keystrokes("shift-enter");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(&doc.blocks[0]),
+        [("www.example.test/one", Some("https://www.example.test/one"))]
+    );
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "pasted http://example.test/two, and javascript:alert(1)".to_owned(),
+    ));
+    cx.simulate_keystrokes("ctrl-v");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(&doc.blocks[1]),
+        [
+            ("pasted ", None),
+            ("http://example.test/two", Some("http://example.test/two")),
+            (", and javascript:alert(1)", None)
+        ]
+    );
+
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "a\nhttps://example.test/three".to_owned(),
+    ));
+    cx.simulate_keystrokes("shift-enter ctrl-v");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(doc.blocks.last().unwrap()),
+        [("https://example.test/three", Some("https://example.test/three"))]
+    );
+
+    cx.simulate_keystrokes("shift-enter ctrl-shift-b");
+    cx.simulate_input("https://example.test/code ");
+    let doc = doc_of(&host, cx);
+    let code = doc.blocks.last().unwrap();
+    assert_eq!(code.kind, Kind::Code);
+    assert!(links_of(code).iter().all(|(_, link)| link.is_none()), "{code:?}");
+}

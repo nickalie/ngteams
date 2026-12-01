@@ -16,6 +16,7 @@
 //! says the message has content it can't show and never guesses at it), and an image's `src`, `itemtype`, `itemid` and size are kept on [`Image`] (a view asks the
 //! engine for a pasted picture's bytes or an emoticon's, never this crate).
 
+mod autolink;
 pub mod card;
 mod code;
 mod compose;
@@ -29,6 +30,7 @@ mod model;
 mod policy;
 mod read;
 
+pub use autolink::{FoundLink, WWW_SCHEME, find_links};
 pub use code::{CODE_BLOCK_ITEMTYPE, Code, CodeRun, Token, language_of};
 pub use compose::{AppCard, ComposeError, MessageText, sticker_message};
 pub use email::{EmailDetails, EmailUser, SHOWN_RECIPIENTS, is_email_link, subject};

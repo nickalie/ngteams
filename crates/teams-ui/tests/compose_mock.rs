@@ -828,15 +828,14 @@ impl Walk {
         let (change, posted) = self.b.message(self.cx);
         assert_eq!(change, MessageChange::New);
         let fixture = lines_fixture();
-        assert_eq!(posted.content, fixture["unlinked_content"].as_str().unwrap());
-        // as a sent it: the capture's link inserted with its text, key for key (plain text, `links` "[]"), the values
+        let linked = fixture["request"]["body"]["content"].as_str().unwrap();
+        assert_eq!(posted.content.replace("</p>\r\n<p>", "</p><p>"), linked);
+        // as a sent it: the typed address an anchor with its `links` entry, key for key as the capture's, the values
         // that differ per post (its times, its id, the account's name) aside
         let posts = self.lab.posted();
         let sent = posts.iter().find(|body| body.contains(LINES_TYPED[0])).unwrap();
         let sent: Value = serde_json::from_str(sent).unwrap();
         let mut expected = fixture["request"]["body"].clone();
-        expected["content"] = fixture["unlinked_content"].clone();
-        expected["properties"]["links"] = Value::from("[]");
         for own in ["composetime", "originalarrivaltime", "clientmessageid", "imdisplayname"] {
             expected[own] = sent[own].clone();
         }

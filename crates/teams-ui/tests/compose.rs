@@ -431,23 +431,106 @@ fn lines_fixture() -> serde_json::Value {
 const LINES_TYPED: &str =
     "a made-up first line\na second line\na link https://example.com/made-up/path on the third line";
 
+/// The anchor Teams' box writes for `href`, its text `text` and its `title` the address as a URL parser writes it.
+fn anchor(href: &str, title: &str, text: &str) -> String {
+    format!("<a href=\"{href}\" rel=\"noreferrer noopener\" title=\"{title}\" target=\"_blank\">{text}</a>")
+}
+
 #[test]
-fn a_typed_url_stays_text_as_the_capture_s_link_inserted_with_its_text() {
-    // the captured form with `links` "[]": the anchor form needs a `HyperLink` entry this box doesn't build
+fn a_typed_url_is_sent_as_the_anchor_teams_box_writes() {
     let fixture = lines_fixture();
-    assert_eq!(
-        html(LINES_TYPED, &[], &[]),
-        fixture["unlinked_content"].as_str().unwrap()
+    let sent = message_text(LINES_TYPED, &[], &[]).unwrap().unwrap();
+    assert_eq!(sent.html(), fixture["request"]["body"]["content"].as_str().unwrap());
+
+    // the forms the team-manage capture of 2026-12-01 typed: a space after each address, Enter after the last
+    let typed = "Typed https://example.com/a. and http://example.org/b (see www.example.net) and \
+                 HTTPS://Example.com/x?q=1&r=(2), javascript:alert(1) end https://example.com/end";
+    let expected = format!(
+        "<p>Typed {}. and {} (see {}) and {}), javascript:alert(1) end {}</p>",
+        anchor(
+            "https://example.com/a",
+            "https://example.com/a",
+            "https://example.com/a"
+        ),
+        anchor("http://example.org/b", "http://example.org/b", "http://example.org/b"),
+        anchor("https://www.example.net", "https://www.example.net/", "www.example.net"),
+        anchor(
+            "HTTPS://Example.com/x?q=1&amp;r=(2",
+            "https://example.com/x?q=1&amp;r=(2",
+            "HTTPS://Example.com/x?q=1&amp;r=(2"
+        ),
+        anchor(
+            "https://example.com/end",
+            "https://example.com/end",
+            "https://example.com/end"
+        ),
     );
+    assert_eq!(html(typed, &[], &[]), expected);
+}
+
+#[test]
+fn no_link_is_made_of_another_scheme_or_of_a_part_of_a_word() {
     for typed in [
-        "see https://example.test/a?b=1. ok",
-        "(http://example.test) mailto:lab@example.test",
-        "https:// and javascript:alert(1)",
+        "javascript:alert(1) data:text/html,x file:///etc/passwd",
+        "https:// and www. alone",
+        "mailto:lab@example.test xhttps://example.test a.www.example.test",
     ] {
         let built = html(typed, &[], &[]);
         assert!(!built.contains("<a"), "no anchor: {built}");
-        assert_eq!(built, format!("<p>{typed}</p>"));
     }
+}
+
+#[test]
+fn each_address_on_each_line_is_a_link_of_its_own() {
+    let built = html(
+        "one https://example.test/1 two https://example.test/2\nwww.example.test",
+        &[],
+        &[],
+    );
+    assert_eq!(built.matches("<a href").count(), 3, "{built}");
+    assert!(built.ends_with(&format!(
+        "<p>{}</p>",
+        anchor(
+            "https://www.example.test",
+            "https://www.example.test/",
+            "www.example.test"
+        )
+    )));
+}
+
+#[test]
+fn a_reply_links_the_address_in_its_own_text_and_leaves_its_quote_as_it_was() {
+    let reply = Node::Quote(teams_proto::chat::Quote {
+        message_id: Some("1700000000000".to_owned()),
+        sender: Some(LAB_B.to_owned()),
+        sender_name: Some("Lab B".to_owned()),
+        time: Some("1700000000000".to_owned()),
+        body: vec![Node::Text {
+            text: "see https://example.test/quoted".to_owned(),
+            marks: teams_proto::chat::Marks::NONE,
+        }],
+        forward: false,
+    });
+    let built = message_text("answer www.example.test/a", &[], &[reply])
+        .unwrap()
+        .unwrap();
+    assert!(
+        built.html().ends_with(&format!(
+            "<p>answer {}</p>",
+            anchor(
+                "https://www.example.test/a",
+                "https://www.example.test/a",
+                "www.example.test/a"
+            )
+        )),
+        "{}",
+        built.html()
+    );
+    assert!(
+        !built.html().contains("href=\"https://example.test/quoted"),
+        "{}",
+        built.html()
+    );
 }
 
 #[test]
@@ -1110,7 +1193,18 @@ fn enter_sends_and_shift_enter_breaks_the_line() {
         panic!("a post: {sent:?}")
     };
     assert_eq!(conversation, AB);
-    assert_eq!(text.html(), "<p>one</p><p>two https://example.test/a.</p>");
+    // the address Enter ends is a link, as Teams' box sends it; the sentence's dot stays out of it
+    assert_eq!(
+        text.html(),
+        format!(
+            "<p>one</p><p>two {}.</p>",
+            anchor(
+                "https://example.test/a",
+                "https://example.test/a",
+                "https://example.test/a"
+            )
+        )
+    );
     assert_eq!(typed(&view, cx), "", "the box is emptied once the write is asked for");
     assert_eq!(trace_changes(&written, "compose"), ["opened", "sent"]);
     assert!(!written.text().contains("example.test"), "no text reaches the trace");

@@ -1507,3 +1507,88 @@ fn an_emoticon_inside_right_to_left_text_stands_on_its_place() {
         "{drawn:?} on {place:?} of {line:?}"
     );
 }
+
+/// The hrefs of `block`'s links and the text each one covers.
+fn linked(block: &TextBlock) -> Vec<(&str, &str)> {
+    block
+        .links
+        .iter()
+        .map(|link| (&block.text[link.range.clone()], link.href.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_web_address_in_plain_text_is_a_link_as_teams_draws_it() {
+    let rendered = laid_out(
+        "<p>see https://example.test/a. and http://example.test/b, (www.example.test) and \
+         https://example.test/c?d=(1)! javascript:alert(1) data:text/html,x</p>",
+    );
+    let block = text_block(&rendered, 0);
+    assert_eq!(
+        linked(block),
+        [
+            ("https://example.test/a", "https://example.test/a"),
+            ("http://example.test/b", "http://example.test/b"),
+            ("www.example.test", "https://www.example.test"),
+            ("https://example.test/c?d=(1", "https://example.test/c?d=(1"),
+        ]
+    );
+    assert!(block.styled().contains(&(
+        "www.example.test",
+        Style {
+            link: true,
+            ..Style::default()
+        }
+    )));
+}
+
+#[test]
+fn an_address_in_a_link_in_inline_code_or_in_a_word_is_no_link_of_its_own() {
+    let rendered = laid_out(
+        "<p><a href=\"https://example.test/real\">https://example.test/shown</a> \
+         <code>https://example.test/code</code> xhttps://example.test/word a.www.example.test</p>",
+    );
+    assert_eq!(
+        linked(text_block(&rendered, 0)),
+        [("https://example.test/shown", "https://example.test/real")]
+    );
+}
+
+#[test]
+fn an_address_in_a_reply_and_in_each_line_is_a_link() {
+    let rendered = laid_out(
+        "<blockquote itemscope itemtype=\"http://schema.skype.com/Reply\" itemid=\"1\">\
+         <strong itemprop=\"mri\" itemid=\"8:orgid:00000000-0000-4000-8000-00000000000b\">Lab B</strong>\
+         <span itemprop=\"time\" itemid=\"1\"></span><p itemprop=\"preview\">see https://example.test/quoted</p>\
+         </blockquote><p>answer https://example.test/1</p><p>and www.example.test/2</p>",
+    );
+    let texts: Vec<&TextBlock> = rendered
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text(text) => Some(text),
+            _ => None,
+        })
+        .collect();
+    let hrefs: Vec<(&str, &str)> = texts.iter().flat_map(|block| linked(block)).collect();
+    assert_eq!(
+        hrefs,
+        [
+            ("https://example.test/1", "https://example.test/1"),
+            ("www.example.test/2", "https://www.example.test/2")
+        ]
+    );
+}
+
+#[test]
+fn a_received_plain_address_opens_through_open_url() {
+    let rendered = Arc::new(laid_out("<p>https://example.test/plain</p>"));
+    let app: &'static mut TestAppContext = Box::leak(Box::new(TestAppContext::single()));
+    let (_, cx) = app.add_window_view(|_, _| Holder { rendered });
+    cx.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    let link = cx.debug_bounds("rich-link").expect("the address is drawn as a link");
+    cx.simulate_click(link.origin + point(px(3.0), px(4.0)), Modifiers::none());
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.test/plain"));
+}

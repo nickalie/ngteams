@@ -4,8 +4,9 @@
 //! - **Text**: the box is our own rich-text editor ([`Editor`], WYSIWYG), and what it holds is sent as Teams' editor
 //!   sends a message (`docs/protocol/chat.md`, "Formatted text": `RichText/Html`, its paragraphs, marks, colours,
 //!   lists, quotes, headings, links and blocks of code as the web client writes them; `crate::editor::convert`).
-//!   Blank lines at either end aren't sent. A URL typed stays text, as the capture's link inserted with its text went
-//!   out (`lines.json`'s `unlinked_content`); a link is one the format bar's "Insert link" made. A mention is an atom of
+//!   Blank lines at either end aren't sent. A web address typed or pasted is a link, as Teams' box makes one
+//!   (`lines.json`; the editor links it when a space, a new line or a paste ends it, and the send links the rest:
+//!   [`message_of_with`]); the format bar's "Insert link" makes one too. A mention is an atom of
 //!   the editor naming its MRI, completed after `@` from the chat's members ([`Core::members`], their names from
 //!   [`Core::person`]; in a standard channel its team's people, [`Core::team_roster`]) and only from them: a mention
 //!   is never read from typed text, only by the MRI the picker put in it; the picker shows each member's presence dot (M2 Task 17: the engine is asked about the people offered each
@@ -220,8 +221,8 @@ pub fn message_of(doc: &Doc, quotes: &[Node]) -> Result<Option<MessageText>, Com
 }
 
 /// [`message_of`], each picture in `doc` as `pictures` gives it by its id (the editor's, once sent:
-/// [`Editor::picture_node`]). A sticker alone is sent as Teams' web client sends one, between two blank paragraphs
-/// ([`teams_proto::chat::sticker_message`]).
+/// [`Editor::picture_node`]), and each web address in its text a link ([`Doc::autolink`]). A sticker alone is sent as
+/// Teams' web client sends one, between two blank paragraphs ([`teams_proto::chat::sticker_message`]).
 ///
 /// # Errors
 /// As [`message_of`].
@@ -231,7 +232,10 @@ pub fn message_of_with(
     pictures: &dyn Fn(u64) -> Option<Node>,
     bots: &BTreeMap<Mri, String>,
 ) -> Result<Option<MessageText>, ComposeError> {
-    let (mut nodes, mentioned) = convert::to_nodes_with(doc, pictures);
+    let mut doc = doc.clone();
+    // as Teams sends a web address the box had not made a link yet: the last one typed before Enter sends
+    doc.autolink();
+    let (mut nodes, mentioned) = convert::to_nodes_with(&doc, pictures);
     if nodes.is_empty() {
         return Ok(None);
     }

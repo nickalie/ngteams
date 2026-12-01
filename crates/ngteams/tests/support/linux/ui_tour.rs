@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11] = [
+const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -506,6 +506,17 @@ const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11] = [
         with_compose(shell, cx, |compose, cx| compose.send(window, cx));
     }),
     ("chat-picture-sent", |shell, _, cx| fixed_theme(shell, None, cx)),
+    // b's message from another client, its web addresses plain text: drawn as links, as Teams draws them
+    ("chat-links-received", |_, _, _| live_step(live_b_links)),
+    // a's message with web addresses typed: sent as the links Teams' box makes, drawn as links for a too
+    ("chat-links-sent", |shell, window, cx| {
+        type_in_compose(shell, TOUR_LINKS, window, cx);
+        with_compose(shell, cx, |compose, cx| compose.send(window, cx));
+    }),
+    ("chat-links-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    ("chat-links-light", |shell, _, cx| fixed_theme(shell, None, cx)),
     // German picked, the made-up tool ([`STAGED_CHAT_CLAUDE`]) not answering yet: the header's button spins and each
     // message waits in place, faded, "Translating…" beside its time
     ("chat-translating", |shell, _, cx| {
@@ -5660,6 +5671,18 @@ fn live_note(line: &str) {
     {
         let _ = writeln!(file, "{line}");
     }
+}
+
+/// What a types in the `chat-links-sent` step: web addresses of each form, the last one before Send.
+const TOUR_LINKS: &str = "Notes at https://example.com/notes. Also www.example.org/plan (see http://example.net/a) and \
+                          https://example.com/end";
+
+/// b's message from another client in the a–b chat: web addresses in plain text, and one that is no link.
+fn live_b_links(live: &Live) -> SandboxResult {
+    let html = "<p>The made-up build is at https://example.com/build/42, the notes at www.example.org/notes.</p>\
+                <p>Not a link: javascript:alert(1)</p>";
+    live.mock.post_as(LAB_B, AB_CHAT, html).ok_or("b's post refused")?;
+    Ok(())
 }
 
 /// A `ThreadUpdate` naming `thread` alone, as Microsoft's carry it.

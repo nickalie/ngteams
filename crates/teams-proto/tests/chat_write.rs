@@ -599,7 +599,8 @@ fn recorded(request: &Value) -> TestResult<Sent> {
     })
 }
 
-/// A message body with its JSON-string properties (`mentions`, `qtdMsgs`) read, so their entries compare key for key.
+/// A message body with its JSON-string properties (`mentions`, `links`, `qtdMsgs`) read, so their entries compare key
+/// for key.
 fn read_listed(mut sent: Sent) -> TestResult<Sent> {
     if let Some(properties) = sent
         .body
@@ -607,7 +608,7 @@ fn read_listed(mut sent: Sent) -> TestResult<Sent> {
         .and_then(|body| body.get_mut("properties"))
         .and_then(Value::as_object_mut)
     {
-        for key in ["mentions", "qtdMsgs"] {
+        for key in ["mentions", "links", "qtdMsgs"] {
             if let Some(value) = properties.get_mut(key) {
                 *value = serde_json::from_str(value.as_str().ok_or("not a string")?)?;
             }
@@ -625,6 +626,40 @@ async fn a_message_with_a_mention_is_sent_as_the_mention_fixture() -> TestResult
     let sent = read_listed(sent(ChatWrite::Send(request)).await?)?;
 
     assert_eq!(sent, read_listed(recorded(&fixture("mention.json")?["request"])?)?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_with_links_is_sent_as_the_lines_fixture_with_the_first_link_s_entry() -> TestResult {
+    let fixture = fixture("lines.json")?;
+    let content = fixture["request"]["body"]["content"].as_str().ok_or("no content")?;
+    let request = SendMessage::new(AB_CHAT, lab_a(), MessageText::new(parse_html(content), [])?)
+        .composed_at(NEW_YEAR_MS + 60_000)
+        .with_client_message_id("7777777777777777777");
+
+    let posted = read_listed(sent(ChatWrite::Send(request)).await?)?;
+    assert_eq!(posted, read_listed(recorded(&fixture["request"])?)?);
+
+    // two links (the team-manage capture of 2026-12-01): only the first has an entry; a quote's and a mail link none
+    let two = parse_html(
+        "<blockquote><p><a href=\"https://example.test/quoted\">q</a></p></blockquote>\
+         <p><a href=\"mailto:lab@example.test\">m</a> <a href=\"https://www.example.test\">w</a> \
+         <a href=\"https://example.test/2\">2</a></p>",
+    );
+    let request = SendMessage::new(AB_CHAT, lab_a(), MessageText::new(two, [])?);
+    let body = sent(ChatWrite::Send(request)).await?.body.ok_or("no body")?;
+    let html = body["content"].as_str().ok_or("no content")?;
+    assert!(
+        html.contains(
+            "href=\"https://www.example.test\" rel=\"noreferrer noopener\" title=\"https://www.example.test/\""
+        )
+    );
+    let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
+    assert_eq!(
+        links,
+        json!([{"@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": "https://www.example.test",
+                "previewenabled": true, "preview": {"previewurl": ""}}])
+    );
     Ok(())
 }
 

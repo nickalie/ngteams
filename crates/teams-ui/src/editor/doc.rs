@@ -12,7 +12,7 @@
 
 use std::ops::Range;
 
-use teams_proto::chat::{Marks, SpanStyle};
+use teams_proto::chat::{Marks, SpanStyle, find_links};
 
 /// What a run of text carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -292,6 +292,21 @@ impl Block {
         self.normalize();
     }
 
+    /// Makes a link of each web address in its text that is not in a link, a mention or inline code, as Teams' box
+    /// does (`teams_proto::chat::find_links`). A block of code and an atom get none.
+    pub fn autolink(&mut self) {
+        if self.kind == Kind::Code || self.kind.is_atom() {
+            return;
+        }
+        let free =
+            |attrs: &Attrs| attrs.link.is_none() && attrs.mention.is_none() && !attrs.marks.contains(Marks::CODE);
+        for found in find_links(&self.text()) {
+            if self.all(found.range.clone(), &free) == Some(true) {
+                self.apply(found.range, &|attrs: &mut Attrs| attrs.link = Some(found.href.clone()));
+            }
+        }
+    }
+
     /// Whether every run in `range` (one at least) has what `test` asks.
     #[must_use]
     pub fn all(&self, range: Range<usize>, test: &impl Fn(&Attrs) -> bool) -> Option<bool> {
@@ -375,6 +390,11 @@ impl Doc {
         } else {
             Self { blocks }
         }
+    }
+
+    /// Makes a link of each web address in its blocks' text ([`Block::autolink`]).
+    pub fn autolink(&mut self) {
+        self.blocks.iter_mut().for_each(Block::autolink);
     }
 
     /// Plain text, a line per block.

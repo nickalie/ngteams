@@ -1003,7 +1003,8 @@ stored them, read for their markup only (tags, attributes and style properties c
   out at one size; a colour that wouldn't read on the theme moved toward the text colour, a highlight at a quarter
   strength on a dark theme, three quarters of the way to the surface). The compose box is its own rich-text editor
   (`teams-ui/src/editor`), which writes exactly the shapes above: `strong` for bold, a link as the web client's anchor
-  (`rel="noreferrer noopener" title="<url>" target="_blank"`, `properties.links` left `"[]"`), a space after a space or
+  (`rel="noreferrer noopener" title="<url>" target="_blank"`, `properties.links` the entry of the first link,
+  [Lines and links](#lines-and-links-chat-shapes)), a space after a space or
   at a line's edge as `&nbsp;`. Its keys are the web client's, but Ctrl+K stays the app's chat switcher (the format bar
   inserts a link) and Ctrl+Shift+C inserts inline code in the box, as in Teams. Writing tables isn't supported yet: the
   "More" menu shows the entry disabled.
@@ -1442,6 +1443,17 @@ Fixture: `tests/fixtures/chatsvc/lines.json`.
   target="_blank"><url></a>`, and `properties.links` (a JSON string) held `[{"@type":
   "http://schema.skype.com/HyperLink", "itemid": "0", "url": "<url>", "previewenabled": true, "preview":
   {"previewurl": ""}}]`. Inserted with its text in one go, the link stayed plain text and `links` stayed `"[]"`.
+- Seen live (2026-12-01, `team-manage` steps, lab a in its 1:1 chat with b): the box makes a link of each web address
+  when a space follows it, and of the last one when Enter sends. A pasted text gets its links at once. The forms:
+  `https://`, `http://` (the address as written, any case, in `href`), and `www.` (`href` `https://www.…`). The
+  `title` is the address as a URL parser writes it (`https://www.example.net/`, the scheme and host lowercase). The
+  `.` that ends a sentence, a `,` and a `)` after the address stay out of the link: of `HTTPS://Example.com/x?q=1&r=(2),`
+  the box linked `HTTPS://Example.com/x?q=1&r=(2`. A pasted `www.example.org/p2.` kept its dot. `javascript:alert(1)`
+  stayed text. With several links, `properties.links` held one entry, for the first link only. The web client drew
+  each link in the brand colour, underlined. A link preview card did not show for these made-up sites.
+- The native client does the same (`teams_proto::chat::find_links`): the box links an address when a space, a new
+  line or a paste ends it, and the send links the rest. Its rule takes out the end punctuation and closing brackets
+  also after a paste. It also draws a web address in a received message's plain text as a link.
 - With a link in the compose box the client asked the async gateway for its preview, `GET
   /urlp/v1/url/info?url=<url>` (a read: the gateway fetched the URL and answered its title, status and favicon;
   [endpoints.md](endpoints.md)). The native client doesn't ask for previews.

@@ -372,6 +372,25 @@ impl MessageText {
         Value::Array(self.mentions.clone()).to_string()
     }
 
+    /// `properties.links` as sent: a JSON string of a list with the entry of the text's first web link, outside a
+    /// quote, as the web client sends it before it read the link's preview (`docs/protocol/chat.md`, "Lines and
+    /// links"); `[]` for a text with none.
+    pub(crate) fn links_property(&self) -> String {
+        let entries: Vec<Value> = first_web_link(&self.text.nodes)
+            .map(|url| {
+                json!({
+                    "@type": crate::chat::HYPERLINK_TYPE,
+                    "itemid": "0",
+                    "url": url,
+                    "previewenabled": true,
+                    "preview": {"previewurl": ""},
+                })
+            })
+            .into_iter()
+            .collect();
+        Value::Array(entries).to_string()
+    }
+
     /// `properties.qtdMsgs` as sent (a JSON string of the quoted messages), when the text quotes one.
     pub(crate) fn quoted_property(&self) -> Option<String> {
         (!self.quoted.is_empty()).then(|| Value::Array(self.quoted.clone()).to_string())
@@ -643,12 +662,13 @@ impl<'a> Render<'a> {
                     return Err(ComposeError::LinkScheme);
                 }
                 // as the web client writes a link (`docs/protocol/chat.md`, "Lines and links")
+                let title = escape(&link_title(href));
                 let href = escape(href);
                 self.push(&[
                     "<a href=\"",
                     &href,
                     "\" rel=\"noreferrer noopener\" title=\"",
-                    &href,
+                    &title,
                     "\" target=\"_blank\">",
                 ]);
                 self.nodes(children, depth + 1)?;
@@ -1044,6 +1064,29 @@ pub fn sticker_message(sticker: Sticker) -> RichText {
         nodes: vec![blank(), Node::Sticker(sticker), blank()],
         truncated: false,
     }
+}
+
+/// The `href` of the first `http` or `https` link in `nodes`, a quote's left out.
+fn first_web_link(nodes: &[Node]) -> Option<&str> {
+    nodes.iter().find_map(|node| match node {
+        Node::Link { href, .. } if Url::parse(href).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) => {
+            Some(href.as_str())
+        }
+        Node::Link { children, .. }
+        | Node::Paragraph(children)
+        | Node::Span { children, .. }
+        | Node::Heading { children, .. }
+        | Node::Indented { children, .. } => first_web_link(children),
+        Node::List(list) => list.items.iter().find_map(|item| first_web_link(item)),
+        Node::Table(table) => table.rows.iter().flatten().find_map(|cell| first_web_link(&cell.nodes)),
+        _ => None,
+    })
+}
+
+/// The `title` the web client gives a link: its address as a URL parser writes it (`https://www.example.net/` of
+/// `https://www.example.net`), else the address.
+fn link_title(href: &str) -> String {
+    Url::parse(href).map_or_else(|_| href.to_owned(), String::from)
 }
 
 /// An `http`, `https` or `mailto` URL.

@@ -883,7 +883,7 @@ fn message_body(fields: &MessageFields<'_>) -> Value {
 }
 
 /// A message's `properties` as the web client sends them: the empty lists and fields it always sends, the text's
-/// `mentions`, and its `qtdMsgs` when it quotes a message.
+/// `mentions` and `links`, and its `qtdMsgs` when it quotes a message.
 fn properties(text: &MessageText) -> Map<String, Value> {
     let mut properties = Map::new();
     for (key, value) in [
@@ -891,7 +891,7 @@ fn properties(text: &MessageText) -> Map<String, Value> {
         ("subject", json!("")),
         ("title", json!("")),
         ("cards", json!(text.cards_property())),
-        ("links", json!("[]")),
+        ("links", json!(text.links_property())),
         ("mentions", json!(text.mentions_property())),
         ("onbehalfof", Value::Null),
         ("files", json!(text.files_property())),
