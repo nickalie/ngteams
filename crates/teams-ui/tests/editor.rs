@@ -31,6 +31,14 @@ fn html_of(doc: &Doc) -> String {
     .to_owned()
 }
 
+fn saved_html(doc: &Doc) -> String {
+    teams_ui::compose::message_of(doc, &[])
+        .unwrap()
+        .unwrap()
+        .html()
+        .to_owned()
+}
+
 fn bold() -> Attrs {
     Attrs {
         marks: Marks::BOLD,
@@ -796,14 +804,7 @@ fn remove_link_holds_for_the_last_address_when_the_message_is_sent() {
     cx.simulate_keystrokes("left left");
     let editor = editor_of(&host, cx);
     cx.update(|_, cx| editor.update(cx, Editor::remove_link));
-    let sent = |doc: &Doc| {
-        teams_ui::compose::message_of(doc, &[])
-            .unwrap()
-            .unwrap()
-            .html()
-            .to_owned()
-    };
-    let built = sent(&doc_of(&host, cx));
+    let built = saved_html(&doc_of(&host, cx));
     assert!(!built.contains("<a href"), "the send does not link it again: {built}");
 
     cx.simulate_keystrokes("end");
@@ -814,7 +815,7 @@ fn remove_link_holds_for_the_last_address_when_the_message_is_sent() {
         "a space after it does not link it again: {:?}",
         doc.blocks[0]
     );
-    let built = sent(&doc);
+    let built = saved_html(&doc);
     assert!(!built.contains("<a href"), "{built}");
 }
 
@@ -859,14 +860,6 @@ fn a_pasted_link_keeps_its_address_next_to_other_text() {
     );
 }
 
-fn saved_html(doc: &Doc) -> String {
-    teams_ui::compose::message_of(doc, &[])
-        .unwrap()
-        .unwrap()
-        .html()
-        .to_owned()
-}
-
 #[test]
 fn a_plain_address_that_ends_a_loaded_message_stays_plain_when_it_is_saved() {
     let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
@@ -892,6 +885,31 @@ fn a_plain_address_of_a_loaded_message_is_linked_when_the_user_types_in_it() {
     cx.simulate_input("/guide");
     let built = saved_html(&doc_of(&host, cx));
     assert!(built.contains("<a href=\"https://example.test/a/guide\""), "{built}");
+}
+
+#[test]
+fn a_plain_address_of_a_loaded_message_is_linked_when_the_user_deletes_in_it() {
+    let nodes = parse_html("<p>see https://example.test/guidee</p>").nodes;
+    let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let end = "see https://example.test/guidee".len();
+    doc.delete(Pos::new(0, end - 1), Pos::new(0, end));
+    let built = saved_html(&doc);
+    assert!(built.contains("<a href=\"https://example.test/guide\""), "{built}");
+
+    let nodes = parse_html("<p>see https://example.test/ab</p><p>c</p>").nodes;
+    let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    doc.delete(Pos::new(0, 0), Pos::new(0, 4));
+    let built = saved_html(&doc);
+    assert!(
+        !built.contains("<a href"),
+        "a deletion next to an address does not link it: {built}"
+    );
+    doc.delete(Pos::new(0, doc.blocks[0].len() - 1), Pos::new(1, 1));
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://example.test/a\""),
+        "a deletion across lines in an address links it: {built}"
+    );
 }
 
 #[test]

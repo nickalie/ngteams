@@ -259,10 +259,14 @@ impl Block {
         if start >= end {
             return;
         }
+        let edits_held = self.touches_held_address(start..end);
         let first = self.split_at(start);
         let last = self.split_at(end);
         self.runs.drain(first..last);
         self.normalize();
+        if edits_held {
+            self.release_held_at(start);
+        }
     }
 
     /// Puts `runs` at `offset`; the offset after them.
@@ -392,6 +396,23 @@ impl Block {
         for one in find_links(&self.text()) {
             if self.all(one.range.clone(), &Attrs::is_free) == Some(true) {
                 self.apply(one.range, &|attrs: &mut Attrs| attrs.held = true);
+            }
+        }
+    }
+
+    /// Whether a held web address ([`Attrs::held`]) overlaps `range`.
+    fn touches_held_address(&self, range: Range<usize>) -> bool {
+        self.runs.iter().any(|run| run.attrs.held)
+            && find_links(&self.text())
+                .iter()
+                .any(|one| one.range.start < range.end && range.start < one.range.end)
+    }
+
+    /// Frees the web address at `offset` from its hold: the user changed it, as typing in it does.
+    fn release_held_at(&mut self, offset: usize) {
+        for one in find_links(&self.text()) {
+            if one.range.start <= offset && offset <= one.range.end {
+                self.apply(one.range, &|attrs: &mut Attrs| attrs.held = false);
             }
         }
     }
@@ -600,16 +621,21 @@ impl Doc {
             return Pos::new(start.block, from);
         }
         let tail_block = &mut self.blocks[end.block];
+        let mut edits_held = tail_block.touches_held_address(0..end.offset);
         let tail = tail_block.split_off(end.offset);
         let tail_kind = (tail_block.kind, tail_block.indent);
         let head = &mut self.blocks[start.block];
         let from = head.snap(start.offset, false);
+        edits_held |= head.touches_held_address(from..head.len());
         head.split_off(from);
         if head.kind.is_atom() {
             // a rule has no text to join: what follows takes its place
             (head.kind, head.indent) = tail_kind;
         }
         head.insert_runs(from, tail);
+        if edits_held {
+            head.release_held_at(from);
+        }
         self.blocks.drain(start.block + 1..=end.block);
         Pos::new(start.block, from)
     }
