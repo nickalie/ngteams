@@ -107,7 +107,7 @@ context = { "crates/teams-media/src/video/effects.rs" = "7c4753841bcb551ab421064
 
 
 [unmapped_sources."crates/teams-proto/src/chat/mod.rs"]
-sha256 = "67dd6a25fe6b1973aec4cbe16d67ee554e6587710ac850ad43894d9fa9752c15"
+sha256 = "b0cdf9ac196dc124a244daa120036d184c9650a558c216102edfcbf1dd9a1681"
 reason = "module declarations, re-exports and documentation only; no executable items"
 
 
@@ -128,7 +128,7 @@ sha256 = "eac1126557b554aae9c187daa89a44640a3a08fae132c60468def9156fd01f70"
 reason = "module declarations and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-core/src/lib.rs"]
-sha256 = "0f7139e9fde996fa5771555828e546ab5bf8dd4d9eeb3f220cd351ba6b9779ad"
+sha256 = "5f088b246fefdc7b1803cff0b96e1e04fb7e98ce8c38ab3c989bc4cec395308f"
 reason = "module declarations, re-exports and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-media/src/lib.rs"]
@@ -187,7 +187,7 @@ context = { "crates/teams-proto/src/channel_file.rs" = "8f86804e641734aa5d865d31
 [unmapped_sources."crates/teams-core/src/attachments_tests.rs"]
 sha256 = "7f813081d4486350b9859328be65185287e95ce2ebc8aedea937a504c2ebf237"
 reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-cov default tests.rs/_tests.rs filename filter; executable parent remains measured"
-context = { "crates/teams-core/src/attachments.rs" = "908640dc09a4c335eb43b7f9b6dd215fbd1e3ad3d8042491eba266da329c4622" }
+context = { "crates/teams-core/src/attachments.rs" = "84d3772e5e78e5de8866a0d9738032fbaddf1956afc11279c3c92dac44228270" }
 
 [unmapped_sources."crates/teams-platform/src/lib.rs"]
 sha256 = "a53359e35454105aa58f0a4136d153fc9c2486d22d964d6f508e0f67bd69cbe8"
