@@ -281,6 +281,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
         json!({
             "id": channel.channel(),
             "thread": channel.thread().map(|(id, _)| id.to_owned()),
+            "thread_held": channel.thread().map_or(0, |(_, thread)| thread.read(cx).message_items().count()),
             "posts": channel.posts().read(cx).message_items().map(|item| item.id.clone()).collect::<Vec<_>>(),
         })
     });

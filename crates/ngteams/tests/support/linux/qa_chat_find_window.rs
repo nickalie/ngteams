@@ -1,4 +1,4 @@
-//! QA of task 1174 (round 1), in the UI sandbox: "When I press Ctrl-F while in chat I expect chat search to open like
+//! QA of task 1174 (rounds 1 and 2), in the UI sandbox: "When I press Ctrl-F while in chat I expect chat search to open like
 //! in ms teams". The real app runs mock account a as a child in the sandbox ([`child`]). The user presses the keys on
 //! the sandbox's keyboard and turns the sandbox's mouse wheel. The parent reads from the child what changed.
 //!
@@ -6,10 +6,11 @@
 //! - In a 1:1 chat, while the compose box has the keyboard, Ctrl+F opens "Find in chat" with the keyboard in its box.
 //!   A word and Enter show the hits with the sender ("You" for a's own messages) and the marked word. The wheel over
 //!   the list brings the older hits. Down and Enter go to a message, the pane stays open, and its box keeps the
-//!   keyboard. A word with no hit then shows no hits. Ctrl+F from the compose box gives the box of the pane the keyboard again. Escape closes the pane and
+//!   keyboard. A word with no hit then shows no hits, and the chat holds no new message. Ctrl+F from the compose box gives the box of the pane the keyboard again. Escape closes the pane and
 //!   gives the keyboard to the compose box.
 //! - Another chat shown closes the pane. Ctrl+F in a group chat finds its message. Another page closes the pane.
-//! - In a channel, Ctrl+F opens "Find in channel". A reply found opens its thread; the pane's box keeps the keyboard.
+//! - In a channel, Ctrl+F opens "Find in channel". A reply found opens its thread; the pane's box keeps the keyboard,
+//!   and a next word searches again and sends nothing to the thread.
 //! - The pane in Teams Light and Dark.
 //!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1174-*.png`; `QA_CF_EVIDENCE` names a
@@ -452,10 +453,18 @@ fn keyboard(user: &mut User<'_>) -> SandboxResult {
     note("the pane's box keeps the keyboard after Enter on a hit");
     user.shot("5-went-to-hit")?;
     // the next word searches again; nothing goes to the chat
+    let held = state["held"].clone();
     let state = user.search("qwertyzzx", <[Value]>::is_empty)?;
     ensure(hits(&state).is_empty(), || {
         format!("a word with no hit found {}", state["find"])
     })?;
+    // a send would show the message at once; give it the time
+    thread::sleep(SETTLE);
+    let state = user.state()?;
+    ensure(state["held"] == held && state["find"]["focused"] == true, || {
+        format!("a word typed after Enter on a hit went to the chat: held {held} before, now {state}")
+    })?;
+    note("a word typed after Enter on a hit searches again; the chat holds no new message");
     user.shot("6-no-hits-light")?;
     // Ctrl+F again from the compose box
     user.ask("focus-compose")?;
@@ -541,6 +550,15 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
         || format!("after Enter on a reply the pane's box lost the keyboard: {state}"),
     )?;
     note("the pane's box keeps the keyboard after Enter on a reply");
+    let thread_held = state["channel"]["thread_held"].clone();
+    user.search("qwertyzzx", <[Value]>::is_empty)?;
+    thread::sleep(SETTLE);
+    let state = user.state()?;
+    ensure(
+        state["channel"]["thread_held"] == thread_held && state["channel"]["thread"] == CHANNEL_POST,
+        || format!("a word typed after Enter on a reply went to the thread: held {thread_held} before, now {state}"),
+    )?;
+    note("a word typed after Enter on a reply searches again; the thread holds no new message");
     user.ctrl_f(TEAM_CHANNEL, "Find in channel")?;
     user.keys(&["escape"])?;
     let state = user.until("Escape closed the pane", |state| state["find"].is_null())?;
