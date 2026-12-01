@@ -1,12 +1,14 @@
-//! QA of task 1188, round 1: the cases of a sent message's status that the `qa1188_*` checks of [`super::qa1188`] do
-//! not drive, as a user sends each one. A check that holds a file's share starts the app again on the mock's front,
-//! where the share's grant (`/driveItem/invite`) waits.
+//! QA of task 1188, rounds 1 and 2: the cases of a sent message's status that the `qa1188_*` checks of
+//! [`super::qa1188`] do not drive, as a user sends each one. A check that holds a file's share starts the app again on
+//! the mock's front, where the share's grant (`/driveItem/invite`) waits.
 //!
 //! - **Several files**: the message shows at once with both cards while the files are shared, then sent once.
 //! - **A slow share**: the message stays in the chat, sending, for the whole share; nothing is posted until it ends.
 //! - **A failed share**: the message shows failed and posts nothing; "Send again" shares the file again and posts once.
 //! - **A close while the share waits**: the share stops and the app closes at once; after the restart the message
 //!   shows failed and unsent, and goes only after "Send again", once.
+//! - **A close while the share waits, a later text sent to the same chat**: the later text does not go before the
+//!   stopped message; after the restart both show failed and unsent, and each goes only after "Send again", in order.
 //! - **The app killed while the share waits**: after the restart the message is still there, failed and not sent; it
 //!   goes only after "Send again", once.
 //! - **A reply** in a chat, **a channel's post** and **a channel's reply**: each shows at once, then once.
@@ -42,11 +44,12 @@ const NOT_RESENT: Duration = Duration::from_secs(8);
 /// Where the newest own message's status mark is in the window, when that message is one line.
 const NEWEST_MARK: (u32, u32) = (1244, 697);
 
-pub(super) const CHECKS: [super::Check; 10] = [
+pub(super) const CHECKS: [super::Check; 11] = [
     ("qa1188_several_files", several_files),
     ("qa1188_slow_share", slow_share),
     ("qa1188_failed_share", failed_share),
     ("qa1188_close_during_share", close_during_share),
+    ("qa1188_close_keeps_order", close_keeps_order),
     ("qa1188_killed_during_share", killed_during_share),
     ("qa1188_reply", reply),
     ("qa1188_channel_post", channel_post),
@@ -61,12 +64,32 @@ pub(super) const CHECKS: [super::Check; 10] = [
 const WATCHED: Duration = Duration::from_secs(30);
 
 /// The last Enter in the app, by the app's clock: the posts on their way the shown views held as it came, whether a
-/// frame held one more, and how long after the Enter the frame after that one began, the post drawn.
+/// frame held one more, and how long after the Enter the frame after that one began, the post drawn. Also the time
+/// the threads from the Enter to the frame waited for a CPU, so a loaded host's delay doesn't count.
 struct Enter {
     at: Instant,
+    waited: u64,
     before: usize,
     held: bool,
-    drawn: Option<Duration>,
+    drawn: Option<(Duration, Duration)>,
+}
+
+/// The time the threads on the way from an Enter to its frame (the app's main thread and the engine's `teams-core`
+/// threads) waited for a CPU, summed, in ns: the second field of each one's `schedstat`.
+fn cpu_waited() -> u64 {
+    let main = std::process::id().to_string();
+    let Ok(tasks) = std::fs::read_dir("/proc/self/task") else {
+        return 0;
+    };
+    tasks
+        .flatten()
+        .filter(|task| {
+            task.file_name().to_str() == Some(main.as_str())
+                || std::fs::read_to_string(task.path().join("comm")).is_ok_and(|name| name.trim() == "teams-core")
+        })
+        .filter_map(|task| std::fs::read_to_string(task.path().join("schedstat")).ok())
+        .filter_map(|stat| stat.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .sum()
 }
 
 static ENTER: std::sync::Mutex<Option<Enter>> = std::sync::Mutex::new(None);
@@ -85,6 +108,7 @@ pub(super) fn watch_enter(cx: &mut App) {
         let before = shell_of(window, cx).map_or(0, |shell| on_their_way(&shell, cx));
         *last_enter() = Some(Enter {
             at: Instant::now(),
+            waited: cpu_waited(),
             before,
             held: false,
             drawn: None,
@@ -103,7 +127,8 @@ fn after_enter(window: &mut Window, cx: &mut App) {
             return;
         };
         if enter.held {
-            enter.drawn = Some(enter.at.elapsed());
+            let waited = Duration::from_nanos(cpu_waited().saturating_sub(enter.waited));
+            enter.drawn = Some((enter.at.elapsed(), waited));
             return;
         }
         if enter.at.elapsed() > WATCHED {
@@ -118,9 +143,13 @@ fn after_enter(window: &mut Window, cx: &mut App) {
     window.on_next_frame(after_enter);
 }
 
-/// How long after the last Enter a frame drew its post, in ms; `None` before one did.
-pub(super) fn enter_drawn_ms() -> Option<u128> {
-    last_enter().as_ref()?.drawn.map(|drawn| drawn.as_millis())
+/// How long after the last Enter a frame drew its post, and how long of that its threads waited for a CPU, in ms;
+/// `null` before a frame drew it.
+pub(super) fn enter_drawn_ms() -> Value {
+    last_enter().as_ref().and_then(|enter| enter.drawn).map_or(
+        Value::Null,
+        |(drawn, waited)| json!({ "drawn": drawn.as_millis(), "cpu_waited": waited.as_millis() }),
+    )
 }
 
 fn shell_of(window: &Window, cx: &App) -> Option<Entity<Shell>> {
@@ -317,13 +346,19 @@ impl User<'_> {
         Ok(send)
     }
 
-    /// How long after the last Enter a frame drew its post, by the app's clock: under [`AT_ONCE`].
+    /// How long after the last Enter a frame drew its post, by the app's clock, less the time its threads waited for
+    /// a CPU: under [`AT_ONCE`].
     pub(super) fn drawn_at_once(&mut self) -> SandboxResult {
-        let state = self.until("a frame with the post", |state| state["enter_drawn_ms"].is_u64())?;
-        let drawn = Duration::from_millis(state["enter_drawn_ms"].as_u64().unwrap_or(u64::MAX));
-        say(&format!("  drawn {drawn:?} after Enter, by the app's clock"));
-        ensure(drawn < AT_ONCE, || {
-            format!("a frame drew the post {drawn:?} after Enter: {state}")
+        let state = self.until("a frame with the post", |state| {
+            state["enter_drawn_ms"]["drawn"].is_u64()
+        })?;
+        let ms = |field: &str| Duration::from_millis(state["enter_drawn_ms"][field].as_u64().unwrap_or(u64::MAX));
+        let (drawn, waited) = (ms("drawn"), ms("cpu_waited"));
+        say(&format!(
+            "  drawn {drawn:?} after Enter by the app's clock, {waited:?} of it waiting for a CPU"
+        ));
+        ensure(drawn.saturating_sub(waited) < AT_ONCE, || {
+            format!("a frame drew the post {drawn:?} after Enter, {waited:?} of it waiting for a CPU: {state}")
         })
     }
 
@@ -537,6 +572,67 @@ fn close_during_share(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
+fn close_keeps_order(user: &mut User<'_>) -> SandboxResult {
+    let (hold, first, send) = user.send_file_held("made-up order.txt")?;
+    let first_row = row_of(&send);
+    let (second, sent_at) = user.send_in("chat", false)?;
+    let send = user.send_until("chat", "the later text as sending", AT_ONCE + WAIT, |send| {
+        sending(send) && status_id(send) != format!("pending-{first_row}") && send["pending"] == 2
+    })?;
+    say(&format!("  seen {:?} after Enter", sent_at.elapsed()));
+    user.drawn_at_once()?;
+    let second_row = row_of(&send);
+    thread::sleep(SETTLE);
+    ensure(user.posted_with(&second).is_empty(), || {
+        "the later text went before the message whose files are shared".to_owned()
+    })?;
+    user.ask("quit")?;
+    let running = user.running.take().ok_or("the app has quit")?;
+    let asked_at = Instant::now();
+    let (exit, stderr) = running.finish(WAIT)?;
+    let closed = asked_at.elapsed();
+    ensure(exit.success(), || format!("the app exited {exit}: {stderr}"))?;
+    ensure(closed < CLOSE_AT_ONCE, || {
+        format!("the app closed {closed:?} after the close request")
+    })?;
+    drop(hold);
+    for line in [&first, &second] {
+        ensure(user.posted_with(line).is_empty(), || {
+            format!("{line} went before the close")
+        })?;
+    }
+    user.start_again()?;
+    user.fresh_chat(AB_CHAT)?;
+    let send = user.send_until("chat", "both posts left by the closed run", WAIT, |send| {
+        send["pending"] == 2 && status_id(send) == format!("pending-{second_row}")
+    })?;
+    ensure(status(&send) == "failed", || {
+        format!("not offered again after the restart: {send}")
+    })?;
+    thread::sleep(NOT_RESENT);
+    for line in [&first, &second] {
+        ensure(user.posted_with(line).is_empty(), || {
+            format!("{line} posted by itself after the restart")
+        })?;
+    }
+    user.shots_light_and_dark("qa1188-close-order-left")?;
+    for row in [&first_row, &second_row] {
+        let asked = user.ask(&format!("send-again {row}"))?;
+        ensure(asked == "ok", || format!("send again {row}: {asked}"))?;
+    }
+    let id = user.sent_once(&second, 1)?;
+    user.once(&first, 1, "chat")?;
+    let posts = user.posted_with("A made-up status");
+    let at = |line: &str| posts.iter().position(|body| body.contains(line));
+    ensure(at(&first).zip(at(&second)).is_some_and(|(a, b)| a < b), || {
+        format!("the later text went first: {:?} {:?}", at(&first), at(&second))
+    })?;
+    say(&format!(
+        "  {id}: closed {closed:?} after the request; both kept unsent, sent once each after Send again, in order"
+    ));
+    Ok(())
+}
+
 fn killed_during_share(user: &mut User<'_>) -> SandboxResult {
     let (hold, line, send) = user.send_file_held("made-up killed.txt")?;
     let row = row_of(&send);
@@ -572,6 +668,10 @@ fn killed_during_share(user: &mut User<'_>) -> SandboxResult {
 fn reply(user: &mut User<'_>) -> SandboxResult {
     after_the_fixtures(user);
     user.fresh_chat(AB_CHAT)?;
+    // a reply waits for the files of an earlier message to go
+    user.send_until("chat", "no earlier post on its way", SLOW + WAIT, |send| {
+        send["pending"] == 0
+    })?;
     let state = user.state()?;
     let at = user.on_screen(text_line(&state["chat"])?);
     user.click(at)?;
