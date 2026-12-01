@@ -446,6 +446,12 @@ name = "qa_rtl_text_window"
 harness = false
 
 [[test]]
+# QA of task 1192: a copy of several messages keeps each sender and time, in a chat, a channel and a thread,
+# in the app's window over the mock
+name = "qa_copy_messages_window"
+harness = false
+
+[[test]]
 # QA of task 903: the app starts on GPUI 0.3.14 and its Ctrl shortcuts (`secondary!`) fire from the keyboard, in the
 # app's window over the mock
 name = "qa_secondary_keys_window"
