@@ -14,8 +14,8 @@
 # 7. On exit, also on a failure, an interrupt or the timeout, stops the harness, its port maps and the emulator that
 #    it started. It never touches another AVD or emulator.
 #
-# The logs and the instrumentation output go to target/android-e2e/ (a screenshot and logcat too after a failure or
-# the timeout, if the emulator runs).
+# The logs, the instrumentation output and the shots of the tests (qa-shots/) go to target/android-e2e/ (a screenshot
+# and logcat too after a failure or the timeout, if the emulator runs).
 #
 # Usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]
 #   --no-build  use the APKs and the harness of the last build
@@ -68,8 +68,9 @@ TEST_APK="$APKS/androidTest/github/qa/app-github-qa-androidTest.apk"
 APP_ID=com.nickalie.ngteams.qa
 RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 # The order matters: each class goes on from the app data that the class before it left.
-CLASSES=(FirstRunE2eTest SignInFormE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest LaterSignInE2eTest
-  FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest HarnessReachE2eTest)
+CLASSES=(FirstRunE2eTest SignInFormE2eTest RotationFirstE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest
+  LaterSignInE2eTest RotationLaterE2eTest FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest
+  HarnessReachE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
 
@@ -96,6 +97,7 @@ LOCK=/tmp/ngteams-android-e2e.lock
 exec 9<"$LOCK"
 flock -n 9 || fail "another run holds $LOCK: one e2e run on the host at a time"
 rm -f "$OUT"/*.txt "$OUT"/failure.png "$OUT"/emulator.log "$OUT"/harness.log
+rm -rf "${OUT:?}"/qa-shots
 
 HARNESS_PID=""
 EMULATOR_PID=""
@@ -291,6 +293,8 @@ for scale in window_animation_scale transition_animation_scale animator_duration
   device shell settings put global "$scale" 0
 done
 device shell svc power stayon true
+# a system ANR dialog of a loaded host takes the focus, and so the back key of the tests
+device shell settings put global hide_error_dialogs 1
 device shell wm dismiss-keyguard || true
 
 for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN"; do
@@ -311,6 +315,7 @@ for class in "${CLASSES[@]}"; do
     -e user "$(ready user)" -e peer "$(ready peer)" -e changeUser "$(ready change_user)" \
     -e passwordBase64 "$(ready password | tr -d "\n" | base64 -w0)" \
     "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
+  device pull "/sdcard/Android/data/$APP_ID/files/qa-shots" "$OUT/" >/dev/null 2>&1 || true
   # am instrument exits 0 also when a test fails: its output says how the run ended
   if grep -q "^INSTRUMENTATION_CODE: -1" "$OUT/$class.txt" && grep -q "^OK (" "$OUT/$class.txt" &&
     ! grep -q "FAILURES!!!\|INSTRUMENTATION_FAILED\|Process crashed" "$OUT/$class.txt"; then

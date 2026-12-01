@@ -1,5 +1,6 @@
 package com.nickalie.ngteams.ui.signin
 
+import android.os.Bundle
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -11,6 +12,21 @@ import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.NewAdminForm
 import com.nickalie.ngteams.core.ffi.OwnServerForm
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
+
+internal const val STAGE = "stage"
+internal const val SETUP = "setup"
+internal const val SETUP_CODE = "setup-code"
+internal const val SERVER = "server"
+internal const val USER = "user"
+internal const val CA_NAME = "ca-name"
+internal const val CA_PATH = "ca-path"
+internal const val DISPLAY_NAME = "display-name"
+
+private fun savedCa(saved: Bundle?): CaChoice? {
+    val name = saved?.getString(CA_NAME)
+    val path = saved?.getString(CA_PATH)
+    return if (name != null && path != null) CaChoice(name, path) else null
+}
 
 /** The shortest password that a server takes (teams-app `MIN_PASSWORD`). */
 const val MIN_PASSWORD = 8
@@ -75,20 +91,24 @@ private data class Refused(
 /**
  * The own-server sign-in of the desktop (`teams_ui::account_prompt`): the sign-in form, the form of the first
  * administrator and the form of a new password, with the same checks and texts. [again] is the account that signs in
- * again; its server and user name are fixed and the certificate authority field does not show.
+ * again; its server and user name are fixed and the certificate authority field does not show. [saved] gives the fields
+ * of [SignInState.saved] back, in a new process.
  */
 @Stable
 class SignInState(
     val again: AccountInfo? = null,
+    saved: Bundle? = null,
 ) {
-    var stage: Stage by mutableStateOf(Stage.SignIn)
+    var stage: Stage by mutableStateOf(
+        if (saved?.getString(STAGE) == SETUP) Stage.Setup(saved.getBoolean(SETUP_CODE)) else Stage.SignIn,
+    )
         private set
-    var server by mutableStateOf(again?.server.orEmpty())
-    var user by mutableStateOf(again?.upn.orEmpty())
+    var server by mutableStateOf(again?.server ?: saved?.getString(SERVER).orEmpty())
+    var user by mutableStateOf(again?.upn ?: saved?.getString(USER).orEmpty())
     var password by mutableStateOf("")
-    var caFile: CaChoice? by mutableStateOf(null)
+    var caFile: CaChoice? by mutableStateOf(savedCa(saved))
     var code by mutableStateOf("")
-    var displayName by mutableStateOf("")
+    var displayName by mutableStateOf(saved?.getString(DISPLAY_NAME).orEmpty())
     var newPassword by mutableStateOf("")
     var confirm by mutableStateOf("")
 

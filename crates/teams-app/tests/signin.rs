@@ -362,6 +362,17 @@ async fn an_own_server_not_trusted_or_not_reached_points_to_its_certificate_auth
         .await
         .unwrap_err();
     assert!(refused.contains("can't be reached. Check the address"), "{refused}");
+    let not_pem = dir.path().join("notes.txt");
+    std::fs::write(&not_pem, "made-up notes, not a certificate").unwrap();
+    let server = OwnServer::parse(&origin, &not_pem.display().to_string()).unwrap();
+    let refused = signin::add_own(&files, UPN, &server, &password, &store)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "The file under Certificate authority file isn't a certificate authority file (PEM). Choose another file, \
+         then sign in again."
+    );
     assert!(files.accounts().unwrap().is_empty());
 
     // signing in again names `accounts.toml`

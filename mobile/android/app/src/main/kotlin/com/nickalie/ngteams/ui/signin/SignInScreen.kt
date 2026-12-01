@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -27,7 +29,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -57,22 +63,21 @@ fun SignInScreen(
     held: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
+    val status = remember { BringIntoViewRequester() }
+    // the keyboard can cover the end of the form, where a problem shows
+    var problems by remember { mutableIntStateOf(0) }
+    LaunchedEffect(problems) { if (problems > 0) status.bringIntoView() }
     val submit: () -> Unit = {
-        scope.launch { state.submit(signIns)?.let(onSignIn) }
-    }
-    val pick =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                scope.launch {
-                    try {
-                        state.caFile = keepCa(uri)
-                        state.edited()
-                    } catch (error: CaFileException) {
-                        state.say(error.said)
-                    }
-                }
+        scope.launch {
+            val stage = state.stage
+            val account = state.submit(signIns)
+            when {
+                account != null -> onSignIn(account)
+                state.stage == stage && state.problem != null -> problems += 1
             }
         }
+    }
+    val pick = rememberCaPick(state, keepCa, onProblem = { problems += 1 })
     val scroll = rememberScrollState()
     // a new form starts at its title, as the desktop's card shows it whole
     LaunchedEffect(state.stage) { scroll.scrollTo(0) }
@@ -97,7 +102,7 @@ fun SignInScreen(
                     OwnForm(
                         state,
                         onServerLeft = { scope.launch { state.serverEntered(signIns) } },
-                        onPickCa = { pick.launch(arrayOf("*/*")) },
+                        onPickCa = pick,
                         onDone = submit,
                     )
                 }
@@ -110,10 +115,35 @@ fun SignInScreen(
                     NewPasswordForm(state, onDone = submit)
                 }
             }
-            Status(state)
+            Status(state, Modifier.bringIntoViewRequester(status))
             Buttons(state, onSend = submit, onCancel = onCancel)
         }
     }
+}
+
+/** "Choose file": the file picker of the system, then [keepCa] keeps the file; [onProblem] when it refuses it. */
+@Composable
+private fun rememberCaPick(
+    state: SignInState,
+    keepCa: suspend (Uri) -> CaChoice,
+    onProblem: () -> Unit,
+): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    try {
+                        state.caFile = keepCa(uri)
+                        state.edited()
+                    } catch (error: CaFileException) {
+                        state.say(error.said)
+                        onProblem()
+                    }
+                }
+            }
+        }
+    return { launcher.launch(arrayOf("*/*")) }
 }
 
 /** The logo over the title on the sign-in form, as the desktop and Teams show it; the title alone on the others. */

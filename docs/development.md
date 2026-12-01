@@ -399,7 +399,10 @@ The tests run in this order, and each class goes on from the app data of the cla
 
 - `FirstRunE2eTest`: on an app with no data, the first-run screen shows. "Confirm" shows the sign-in.
 - `SignInFormE2eTest`: "Show password" goes on and off and keeps the password. "Choose file" keeps a copy of a PEM
-  file, and "Remove file" clears it. A file over 1 MiB is refused. A file that is not a PEM file stops the sign-in with an error.
+  file, and "Remove file" clears it. A short file name shows in full, a long one shortened. A file over 1 MiB is
+  refused. A file that is not a PEM file stops the sign-in with an error that names the CA field, above the keyboard.
+- `RotationFirstE2eTest`: a new activity (as after a rotation) keeps the typed values and the CA file of the first
+  sign-in.
 - `SignInErrorsE2eTest`: a wrong password, a server that only the test certificate authority trusts (without the CA
   file, the TLS verifier of the platform refuses it), and a server that does not answer. Each shows the error of the
   desktop and stores nothing.
@@ -409,6 +412,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   key in the Android Keystore sealed.
 - `LaterSignInE2eTest`: "Cancel" and the back gesture close a later sign-in. The form of the first administrator
   refuses an empty setup code and a wrong one. "Back" and the back gesture go from the other forms to the sign-in form.
+- `RotationLaterE2eTest`: a new activity keeps a later sign-in open with its values, and keeps the form of a new
+  password.
 - `FirstAdminE2eTest`: the address of the second server shows the form of the first administrator. The setup code
   creates the administrator, which signs in.
 - `NewPasswordE2eTest`: a user whose password must change gets the form of a new password, then signs in.
@@ -422,7 +427,8 @@ The tests run in this order, and each class goes on from the app data of the cla
 
 The logs go to `target/android-e2e/`: the build logs, `harness.log`, `emulator.log` and the output of each test
 class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the script also keeps
-`logcat.txt` and a screenshot (`failure.png`). A failure before the boot (for example in the build) has neither.
+`logcat.txt` and a screenshot (`failure.png`). A failure before the boot (for example in the build) has neither. The
+shots that the tests take (`shot()`) go to `qa-shots/`.
 
 The `android-app` job of the [Android check](ci.md#android-check) runs the same script on the KVM of the GitHub runner.
 

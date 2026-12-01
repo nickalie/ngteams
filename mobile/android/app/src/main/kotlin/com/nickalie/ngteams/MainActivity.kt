@@ -13,8 +13,11 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nickalie.ngteams.core.ffi.Config
 import com.nickalie.ngteams.core.ffi.FirstRunChoices
 import com.nickalie.ngteams.core.ffi.FirstRunStatus
@@ -29,8 +32,8 @@ import com.nickalie.ngteams.ui.accounts.Ask
 import com.nickalie.ngteams.ui.accounts.RunEnd
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
+import com.nickalie.ngteams.ui.signin.KeptSignIn
 import com.nickalie.ngteams.ui.signin.SignInScreen
-import com.nickalie.ngteams.ui.signin.SignInState
 import com.nickalie.ngteams.ui.signin.SignIns
 import com.nickalie.ngteams.ui.start.StartScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
@@ -141,7 +144,8 @@ fun Start(
 /**
  * The accounts of [set]: the sign-in while there is none or one is asked for, else the rail and the shown account.
  * Each account runs while it shows in the list. [held] says on the first sign-in that the settings file could not be
- * read.
+ * read. A new activity (a rotation, for example) shows the same account or the same sign-in form, with its values:
+ * [kept] keeps the form.
  */
 @Composable
 fun Accounts(
@@ -150,8 +154,9 @@ fun Accounts(
     keepCa: suspend (Uri) -> CaChoice,
     modifier: Modifier = Modifier,
     held: Boolean = false,
+    kept: KeptSignIn = viewModel { KeptSignIn(createSavedStateHandle()) },
 ) {
-    val state = remember(set) { AccountsState(set) }
+    val state = rememberSaveable(set, saver = AccountsState.saver(set)) { AccountsState(set) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(state) { state.load() }
     val accounts = state.accounts ?: return
@@ -162,15 +167,26 @@ fun Accounts(
     }
     val shown = accounts.firstOrNull { it.id == state.shown }
     if (state.signingIn || shown == null) {
-        val ask = state.asking
-        val signIn = remember(ask) { SignInState(again = (ask as? Ask.Again)?.account) }
+        val again = (state.asking as? Ask.Again)?.account
+        val signIn = remember(state.asked, again) { kept.form(state.asked, again) }
         SignInScreen(
             state = signIn,
             signIns = signIns,
             keepCa = keepCa,
-            onSignIn = { account -> scope.launch { state.signed(account) } },
+            onSignIn = { account ->
+                kept.drop()
+                scope.launch { state.signed(account) }
+            },
             modifier = modifier,
-            onCancel = if (accounts.isEmpty()) null else state::cancel,
+            onCancel =
+                if (accounts.isEmpty()) {
+                    null
+                } else {
+                    {
+                        kept.drop()
+                        state.cancel()
+                    }
+                },
             held = held && accounts.isEmpty(),
         )
     } else {

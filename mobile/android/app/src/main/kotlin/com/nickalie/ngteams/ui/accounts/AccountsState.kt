@@ -2,8 +2,11 @@ package com.nickalie.ngteams.ui.accounts
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.core.ffi.MobileException
@@ -45,9 +48,13 @@ sealed interface Ask {
     ) : Ask
 }
 
+private const val ASK_NEW = "new"
+private const val ASK_AGAIN = "again:"
+
 /**
  * The accounts as the app shows them (the desktop's `teams_ui::accounts`): the list of the facade, the one shown,
- * which are signed out, and the sign-in that is open. Each sign-in of an account gives it a new run.
+ * which are signed out, and the sign-in that is open. Each sign-in of an account gives it a new run. A new activity
+ * gets the shown account and the open sign-in through [saver].
  */
 @Stable
 class AccountsState(
@@ -64,6 +71,13 @@ class AccountsState(
     /** A line that says that the last sign-out or removal did not go through. */
     var problem by mutableStateOf(false)
         private set
+
+    /** The number of the sign-in that shows: each new sign-in form gets a new number, so it starts empty. */
+    var asked by mutableIntStateOf(0)
+        private set
+
+    /** The account of a restored [Ask.Again], until the list of the facade gives it. */
+    private var againId: String? = null
 
     private val ends = mutableStateMapOf<String, RunEnd>()
     private val runs = mutableStateMapOf<String, Int>()
@@ -86,6 +100,10 @@ class AccountsState(
                 emptyList()
             }
         accounts = loaded
+        againId?.let { id ->
+            againId = null
+            asking = loaded.firstOrNull { it.id == id }?.let(Ask::Again)
+        }
         if (loaded.none { it.id == shown }) shown = loaded.firstOrNull()?.id
     }
 
@@ -103,16 +121,19 @@ class AccountsState(
 
     fun ask(ask: Ask) {
         asking = ask
+        asked += 1
         problem = false
     }
 
     fun cancel() {
         asking = null
+        asked += 1
     }
 
     /** [account] signed in: it shows, and a new run of it starts. */
     suspend fun signed(account: AccountInfo) {
         asking = null
+        asked += 1
         ends.remove(account.id)
         runs[account.id] = run(account.id) + 1
         load()
@@ -142,5 +163,30 @@ class AccountsState(
                 true
             }
         load()
+    }
+
+    companion object {
+        /** Keeps the shown account, the sign-in asked for and its number; the list and the runs come again. */
+        fun saver(set: AccountSet): Saver<AccountsState, Any> =
+            listSaver(
+                save = { state ->
+                    val ask =
+                        when (val asking = state.asking) {
+                            null -> null
+                            Ask.New -> ASK_NEW
+                            is Ask.Again -> ASK_AGAIN + asking.account.id
+                        }
+                    listOf(state.shown, ask, state.asked)
+                },
+                restore = { saved ->
+                    AccountsState(set).apply {
+                        shown = saved[0] as String?
+                        val ask = saved[1] as String?
+                        if (ask == ASK_NEW) asking = Ask.New
+                        againId = ask?.removePrefix(ASK_AGAIN)?.takeIf { ask.startsWith(ASK_AGAIN) }
+                        asked = saved[2] as Int
+                    }
+                },
+            )
     }
 }

@@ -104,7 +104,10 @@ internal fun OwnForm(
     }
 }
 
-/** The certificate authority file: the name of the file picked, "Choose file" and, with a file, "Remove file". */
+/**
+ * The certificate authority file: the name of the file picked on its own line, so that the full name shows when it
+ * fits, then "Choose file" and, with a file, "Remove file".
+ */
 @Composable
 private fun CaField(
     chosen: CaChoice?,
@@ -113,35 +116,29 @@ private fun CaField(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalTeamsPalette.current
     Column(modifier = modifier.testTag("sign-in-ca-file"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = stringResource(R.string.sign_in_ca_file),
             style = MaterialTheme.typography.bodySmall,
-            color = LocalTeamsPalette.current.mutedForeground,
+            color = palette.mutedForeground,
+        )
+        Text(
+            text = chosen?.name ?: stringResource(R.string.sign_in_ca_none),
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (chosen == null) palette.mutedForeground else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+            modifier = Modifier.fillMaxWidth().testTag("sign-in-ca-name"),
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = chosen?.name ?: stringResource(R.string.sign_in_ca_none),
-                style = MaterialTheme.typography.bodyLarge,
-                color =
-                    if (chosen ==
-                        null
-                    ) {
-                        LocalTeamsPalette.current.mutedForeground
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier.weight(1f).testTag("sign-in-ca-name"),
-            )
+            OutlinedButton(onClick = onPick, enabled = enabled, modifier = Modifier.testTag("sign-in-ca-choose")) {
+                Text(stringResource(R.string.sign_in_ca_choose))
+            }
             if (chosen != null) {
                 TextButton(onClick = onClear, enabled = enabled, modifier = Modifier.testTag("sign-in-ca-clear")) {
                     Text(stringResource(R.string.sign_in_ca_clear))
                 }
-            }
-            OutlinedButton(onClick = onPick, enabled = enabled, modifier = Modifier.testTag("sign-in-ca-choose")) {
-                Text(stringResource(R.string.sign_in_ca_choose))
             }
         }
     }

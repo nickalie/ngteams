@@ -382,9 +382,15 @@ pub async fn add_own<S: SecretStore>(
 }
 
 /// [`own_failure`] said on the sign-in form, which has the address and the certificate authority's field: a server
-/// not reached or not trusted points there, not at `accounts.toml`.
+/// not reached or not trusted, or a file that holds no certificate authority, points there, not at `accounts.toml`.
 fn form_failure(files: &AccountFiles, account: &PersonalAccount, server: &OwnServer, error: &SignInError) -> String {
     let origin = &server.origin;
+    // the form's user picks the file and cannot see the path of its copy or accounts.toml
+    if matches!(error, SignInError::Personal(_)) && server.ca_file.is_some() && server.cloud().is_err() {
+        return "The file under Certificate authority file isn't a certificate authority file (PEM). Choose another \
+                file, then sign in again."
+            .to_owned();
+    }
     let Some(transport) = transport(error) else {
         return own_failure(files, account, error);
     };
