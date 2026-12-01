@@ -320,7 +320,7 @@ fn group_without_link(user: &mut User<'_>, a: &mut AppUnderTest, b: &mut AppUnde
 }
 
 /// a presses the camera key, then Share: each is refused with [`NO_LINK`], the camera shows off, no media change
-/// goes to the service, the screen is not read, and the call stays up.
+/// goes to the service, the portal's screen picker does not open, and the call stays up.
 fn refusals(user: &mut User<'_>, a: &mut AppUnderTest, step: &str) -> SandboxResult {
     let writes = user.media_writes();
     let mark = a.trace.mark();
@@ -336,6 +336,7 @@ fn refusals(user: &mut User<'_>, a: &mut AppUnderTest, step: &str) -> SandboxRes
     if !strings(&shown, "kinds").iter().any(|kind| kind == "camera-off") {
         return Err(format!("the camera shows on after its refusal: {shown}").into());
     }
+    let asked = user.portal().len();
     user.a_keys("ctrl+shift+e")?;
     thread::sleep(SETTLE);
     user.shot_a(&format!("qa1177-{step}-share-menu-{}.png", theme()))?;
@@ -349,17 +350,9 @@ fn refusals(user: &mut User<'_>, a: &mut AppUnderTest, step: &str) -> SandboxRes
         return Err(format!("a media change went to the service: {:?}", user.media_paths()).into());
     }
     let portal = user.portal();
-    let opened = portal
-        .iter()
-        .filter(|(method, _)| *method == "ScreenCast.Start")
-        .count();
-    let closed = portal
-        .iter()
-        .filter(|(method, _)| *method == "ScreenCast.Close")
-        .count();
     say(&format!("{step}: the screen-cast portal: {portal:?}"));
-    if opened > closed {
-        return Err(format!("a screen-cast session stays open after the refusal: {portal:?}").into());
+    if portal.len() != asked {
+        return Err(format!("the screen picker opened before the refusal: {portal:?}").into());
     }
     if a.trace.since(mark, |line| {
         line["view"] == "in-call"

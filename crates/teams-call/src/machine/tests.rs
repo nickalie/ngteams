@@ -1893,9 +1893,15 @@ fn a_call_whose_controller_gave_no_usable_renegotiation_link_refuses_a_media_cha
             "no wait helps"
         );
         assert!(!calls.renegotiating(call), "nothing is open");
+        assert!(calls.media_fixed(call, false) && calls.media_fixed(call, true));
+        assert!(!calls.media_fixed(CallId(99), false), "another call");
         assert!(matches!(calls.renegotiate(call, &media()), Err(CallError::NoMediaLink)));
         assert!(sent(&effects(&mut calls)).is_empty(), "nothing went");
     }
+    let (linked, call) = connected_call(now);
+    assert!(!linked.media_fixed(call, false), "its link changes it");
+    let (ringing, call) = ringing_call(now);
+    assert!(!ringing.media_fixed(call, false), "not up yet");
 }
 
 #[test]
@@ -1916,6 +1922,7 @@ fn a_call_without_media_links_while_the_account_waits_in_the_lobby_refuses_a_med
         "the admit may give one"
     );
     assert!(matches!(calls.describable(call), Err(CallError::NotNow)));
+    assert!(!calls.media_fixed(call, false), "the admit may give one");
     assert!(sent(&effects(&mut calls)).is_empty(), "nothing went");
 }
 

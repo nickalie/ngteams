@@ -835,6 +835,29 @@ fn ask_label(ask: &str) -> &'static str {
         "decline" => "decline",
         "hang-up" => "leave the call",
         "camera" => "turn the camera on or off",
+        "share" => "share your screen",
+        "mute" => "mute or unmute",
+        "captions" => "turn live captions on or off",
+        "record-captions" => "save the live captions",
+        "caption-language" => "change the spoken language",
+        "join-meeting" => "join the meeting",
+        "meet-now" => "start the meeting",
+        "admit" => "admit them",
+        "deny" => "deny them entry",
+        "hand" => "raise or lower your hand",
+        "react" => "send the reaction",
+        "end-meeting" => "end the meeting",
+        "hold" => "hold or resume the call",
+        "timer" => "change the timer",
+        "lock-meeting" => "lock or unlock the meeting",
+        "mute-all" => "mute everyone",
+        "meeting-option" => "change the meeting option",
+        "add" => "add them to the call",
+        "transfer" => "transfer the call",
+        "record" => "start the recording",
+        "stop-recording" => "stop the recording",
+        "transcribe" => "start the transcription",
+        "stop-transcription" => "stop the transcription",
         _ => "do that",
     }
 }
@@ -961,5 +984,55 @@ impl Render for CallBar {
             .children(banner)
             .children(bar)
             .min_h(px(0.0))
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_names_each_call_action_that_the_user_takes() {
+        let asks = [
+            "call",
+            "test-call",
+            "join",
+            "answer",
+            "decline",
+            "hang-up",
+            "camera",
+            "share",
+            "mute",
+            "captions",
+            "record-captions",
+            "caption-language",
+            "join-meeting",
+            "meet-now",
+            "admit",
+            "deny",
+            "hand",
+            "react",
+            "end-meeting",
+            "hold",
+            "timer",
+            "lock-meeting",
+            "mute-all",
+            "meeting-option",
+            "add",
+            "transfer",
+            "record",
+            "stop-recording",
+            "transcribe",
+            "stop-transcription",
+        ];
+        for ask in asks {
+            assert_ne!(ask_label(ask), "do that", "{ask}");
+        }
+        let refused = Refused {
+            ask: "share",
+            why: "no-media-link",
+            text: "no link".to_owned(),
+        };
+        assert_eq!(refusal_text(&refused), "Couldn't share your screen: no link");
     }
 }

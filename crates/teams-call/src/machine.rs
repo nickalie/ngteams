@@ -923,6 +923,23 @@ impl Calls {
         })
     }
 
+    /// Whether `call`, up, can never change its media: the call controller gave it no link for that (`group`: no
+    /// `updateMediaDescriptions`, otherwise no `mediaRenegotiation`), and no lobby admit can still give one.
+    #[must_use]
+    pub fn media_fixed(&self, call: CallId, group: bool) -> bool {
+        self.call.as_ref().is_some_and(|current| {
+            let link = if group {
+                current.group_media.descriptions.is_some()
+            } else {
+                current.renegotiation.is_some()
+            };
+            current.id == call
+                && current.phase == Phase::Connected
+                && !link
+                && matches!(missing_link(current), CallError::NoMediaLink)
+        })
+    }
+
     /// The account's renegotiation of `call` it began ([`Self::begin_renegotiation`]) won't go (its offer couldn't be
     /// made): another may begin, and the far end's that came meanwhile is told.
     pub fn give_up_renegotiation(&mut self, call: CallId) {

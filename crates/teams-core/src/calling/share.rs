@@ -30,7 +30,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use teams_call::{CallId, Screen};
+use teams_call::{CallError, CallId, Screen};
 use teams_media::devices::VideoSource;
 use teams_media::sdp::{NgcSdp, SharingLine};
 use teams_media::session::MediaSession;
@@ -113,6 +113,10 @@ where
             self.tell_sharing(call);
             let _ = reply.send(Ok(call));
             return;
+        }
+        if on && self.calls.media_fixed(call, live.is_group()) {
+            // no pick can help: refused before the portal asks the user
+            return refuse(reply, CallError::NoMediaLink.into());
         }
         if on {
             // the portal asks the user and waits for their answer: the call's negotiations go on meanwhile
