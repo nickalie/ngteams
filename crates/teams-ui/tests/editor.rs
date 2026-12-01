@@ -706,7 +706,8 @@ fn a_block_links_each_free_web_address_and_leaves_code_links_and_mentions() {
             Run::new(" www.example.test", Attrs::default()),
         ],
     );
-    block.autolink();
+    let len = block.len();
+    block.autolink_in(0..len);
     assert_eq!(
         links_of(&block),
         [
@@ -732,7 +733,7 @@ fn a_block_links_each_free_web_address_and_leaves_code_links_and_mentions() {
         0,
         vec![Run::new("https://example.test/c ", Attrs::default())],
     );
-    code_block.autolink();
+    code_block.autolink_in(0..code_block.len());
     assert!(links_of(&code_block).iter().all(|(_, link)| link.is_none()));
 }
 
@@ -757,6 +758,96 @@ fn a_typed_address_is_a_link_when_a_space_ends_it() {
             (" then", None)
         ]
     );
+}
+
+#[test]
+fn a_space_links_only_the_address_it_ends_and_remove_link_holds() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("https://example.test/unfin");
+    cx.simulate_keystrokes("home");
+    cx.simulate_input("Hi ");
+    assert!(
+        links_of(&doc_of(&host, cx).blocks[0])
+            .iter()
+            .all(|(_, link)| link.is_none()),
+        "a space before an address that is not complete makes no link"
+    );
+
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("ished then");
+    cx.simulate_keystrokes("left left left left left left");
+    let editor = editor_of(&host, cx);
+    cx.update(|_, cx| editor.update(cx, Editor::remove_link));
+    cx.simulate_keystrokes("end");
+    cx.simulate_input(" more ");
+    assert!(
+        links_of(&doc_of(&host, cx).blocks[0])
+            .iter()
+            .all(|(_, link)| link.is_none()),
+        "a space elsewhere does not link the address again: {:?}",
+        doc_of(&host, cx).blocks[0]
+    );
+}
+
+#[test]
+fn a_link_made_of_an_address_follows_the_address_when_it_is_edited() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("https://exmaple.test/abc ");
+    cx.simulate_keystrokes("home right right right right right right right right right right right right");
+    cx.simulate_keystrokes("backspace backspace");
+    cx.simulate_input("am");
+    assert_eq!(
+        links_of(&doc_of(&host, cx).blocks[0]),
+        [
+            ("https://example.test/abc", Some("https://example.test/abc")),
+            (" ", None)
+        ],
+        "a typo mended in the address mends the link"
+    );
+
+    cx.simulate_keystrokes("end left backspace");
+    cx.simulate_input("d/more");
+    assert_eq!(
+        links_of(&doc_of(&host, cx).blocks[0]),
+        [
+            ("https://example.test/abd/more", Some("https://example.test/abd/more")),
+            (" ", None)
+        ],
+        "text typed at the link's end goes into it"
+    );
+
+    cx.simulate_keystrokes("home right right right right right right right right");
+    cx.simulate_keystrokes("shift-end backspace");
+    assert!(
+        links_of(&doc_of(&host, cx).blocks[0])
+            .iter()
+            .all(|(_, link)| link.is_none()),
+        "no link is left when the text is no address"
+    );
+}
+
+#[test]
+fn a_new_line_inside_an_address_links_only_the_part_before_it() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("https://example.test/path");
+    cx.simulate_keystrokes("left left shift-enter");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(&doc.blocks[0]),
+        [("https://example.test/pa", Some("https://example.test/pa"))]
+    );
+    assert_eq!(links_of(&doc.blocks[1]), [("th", None)]);
+
+    cx.simulate_keystrokes("end shift-enter");
+    cx.simulate_input("https://example.test/linked ");
+    cx.simulate_keystrokes("left left left left shift-enter");
+    let doc = doc_of(&host, cx);
+    assert_eq!(
+        links_of(&doc.blocks[2]),
+        [("https://example.test/lin", Some("https://example.test/lin"))],
+        "a link cut in two follows each half's text"
+    );
+    assert_eq!(links_of(&doc.blocks[3]), [("ked ", None)]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! The web addresses found in plain text (`teams_proto::chat::find_links`), as Teams' box makes links of them (the
 //! team-manage capture of 2026-12-01, `docs/protocol/chat.md`, "Lines and links").
 
-use teams_proto::chat::{FoundLink, WWW_SCHEME, find_links};
+use teams_proto::chat::{FoundLink, find_links};
 
 fn found(text: &str) -> Vec<(&str, String)> {
     find_links(text)
@@ -32,7 +32,6 @@ fn each_form_teams_links_is_found_as_written() {
         owned(found("HTTPS://Example.test/x?q=1&r=2")),
         one("HTTPS://Example.test/x?q=1&r=2", "HTTPS://Example.test/x?q=1&r=2")
     );
-    assert_eq!(WWW_SCHEME, "https://");
     assert_eq!(
         owned(found("WWW.example.test/p")),
         one("WWW.example.test/p", "https://WWW.example.test/p")
@@ -111,4 +110,18 @@ fn a_bad_start_is_passed_and_the_next_address_still_found() {
 fn a_too_long_address_is_no_link() {
     let long = format!("https://example.test/{}", "a".repeat(5000));
     assert!(find_links(&long).is_empty());
+}
+
+#[test]
+fn many_address_starts_in_one_word_cost_linear_time() {
+    // a scan to the word's end for each start would take hours here
+    let starts = "|www.".repeat(200_000);
+    assert!(find_links(&starts).is_empty());
+
+    let tail = format!("{}|https://example.test/end", "|http://".repeat(200_000));
+    assert_eq!(
+        owned(found(&tail)),
+        one("https://example.test/end", "https://example.test/end"),
+        "an address at a long word's end is still found"
+    );
 }

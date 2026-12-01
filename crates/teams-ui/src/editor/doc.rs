@@ -21,6 +21,8 @@ pub struct Attrs {
     pub span: SpanStyle,
     /// The link it is, by its address.
     pub link: Option<String>,
+    /// Whether the link is one made of a web address in the text ([`Block::autolink_in`]), so that it follows the text.
+    pub auto: bool,
     /// The mention it is, by whom it names (a work account's MRI, or a group chat's id for everyone in it).
     pub mention: Option<String>,
 }
@@ -33,6 +35,16 @@ impl Attrs {
             mention: None,
             ..self.clone()
         }
+    }
+
+    /// Takes the link off.
+    pub fn unlink(&mut self) {
+        self.link = None;
+        self.auto = false;
+    }
+
+    fn is_free(&self) -> bool {
+        self.link.is_none() && self.mention.is_none() && !self.marks.contains(Marks::CODE)
     }
 }
 
@@ -267,12 +279,12 @@ impl Block {
             if range.start < offset && offset <= range.end {
                 let mut attrs = run.attrs.continued();
                 if offset == range.end {
-                    attrs.link = None;
+                    attrs.unlink();
                 }
                 found = Some(attrs);
             } else if found.is_none() && offset == 0 && range.start == 0 {
                 let mut attrs = run.attrs.continued();
-                attrs.link = None;
+                attrs.unlink();
                 found = Some(attrs);
             }
         }
@@ -292,19 +304,79 @@ impl Block {
         self.normalize();
     }
 
-    /// Makes a link of each web address in its text that is not in a link, a mention or inline code, as Teams' box
-    /// does (`teams_proto::chat::find_links`). A block of code and an atom get none.
-    pub fn autolink(&mut self) {
+    /// Makes a link of each web address in its text that overlaps `range` and is not in a link, a mention or inline
+    /// code, as Teams' box does (`teams_proto::chat::find_links`). A block of code and an atom get none.
+    pub fn autolink_in(&mut self, range: Range<usize>) {
         if self.kind == Kind::Code || self.kind.is_atom() {
             return;
         }
-        let free =
-            |attrs: &Attrs| attrs.link.is_none() && attrs.mention.is_none() && !attrs.marks.contains(Marks::CODE);
         for found in find_links(&self.text()) {
-            if self.all(found.range.clone(), &free) == Some(true) {
-                self.apply(found.range, &|attrs: &mut Attrs| attrs.link = Some(found.href.clone()));
+            if found.range.start < range.end
+                && range.start < found.range.end
+                && self.all(found.range.clone(), &Attrs::is_free) == Some(true)
+            {
+                self.link_automatically(found.range, &found.href);
             }
         }
+    }
+
+    /// Links the web address whose word ends at `offset`, whitespace before `offset` passed: the one that a space or
+    /// a new line typed at `offset` ends.
+    pub fn autolink_word_before(&mut self, offset: usize) {
+        let text = self.text();
+        let before = text[..offset.min(text.len())].trim_end();
+        let start = before
+            .char_indices()
+            .rev()
+            .find(|&(_, character)| character.is_whitespace())
+            .map_or(0, |(at, character)| at + character.len_utf8());
+        self.autolink_in(start..before.len());
+    }
+
+    /// Makes each automatic link follow its text: one whose text is no longer the address it links to is taken off,
+    /// and the address now at its place linked.
+    pub fn refresh_autolinks(&mut self) {
+        if self.kind == Kind::Code || !self.runs.iter().any(|run| run.attrs.auto) {
+            return;
+        }
+        let found = find_links(&self.text());
+        let mut changed = Vec::new();
+        for (range, href) in self.autolinks() {
+            if !found.iter().any(|one| one.range == range && one.href == href) {
+                self.apply(range.clone(), &Attrs::unlink);
+                changed.push(range);
+            }
+        }
+        for one in found {
+            let touches = changed
+                .iter()
+                .any(|range| one.range.start <= range.end && range.start <= one.range.end);
+            if touches && self.all(one.range.clone(), &Attrs::is_free) == Some(true) {
+                self.link_automatically(one.range, &one.href);
+            }
+        }
+    }
+
+    /// Each automatic link: its text's range and its address.
+    fn autolinks(&self) -> Vec<(Range<usize>, String)> {
+        let mut links: Vec<(Range<usize>, String)> = Vec::new();
+        for (range, run) in self.ranges() {
+            let Some(href) = run.attrs.link.as_ref().filter(|_| run.attrs.auto) else {
+                continue;
+            };
+            match links.last_mut() {
+                Some((last, last_href)) if last.end == range.start && last_href == href => last.end = range.end,
+                _ => links.push((range, href.clone())),
+            }
+        }
+        links
+    }
+
+    fn link_automatically(&mut self, range: Range<usize>, href: &str) {
+        self.apply(range, &|attrs: &mut Attrs| {
+            attrs.link = Some(href.to_owned());
+            attrs.auto = true;
+        });
     }
 
     /// Whether every run in `range` (one at least) has what `test` asks.
@@ -392,9 +464,33 @@ impl Doc {
         }
     }
 
-    /// Makes a link of each web address in its blocks' text ([`Block::autolink`]).
-    pub fn autolink(&mut self) {
-        self.blocks.iter_mut().for_each(Block::autolink);
+    /// Links the web address at the end of its last text, as Teams' box links the address that Enter ends when it
+    /// sends ([`Block::autolink_word_before`]).
+    pub fn autolink_end(&mut self) {
+        if let Some(block) = self
+            .blocks
+            .iter_mut()
+            .rev()
+            .find(|block| !block.text().trim().is_empty())
+        {
+            block.autolink_word_before(block.len());
+        }
+    }
+
+    /// Links the web addresses that overlap the text between `start` and `end` ([`Block::autolink_in`]): those a
+    /// paste brought.
+    pub fn autolink_between(&mut self, start: Pos, end: Pos) {
+        for index in self.blocks_of(start, end) {
+            let block = &mut self.blocks[index];
+            let from = if index == start.block { start.offset } else { 0 };
+            let to = if index == end.block { end.offset } else { block.len() };
+            block.autolink_in(from..to);
+        }
+    }
+
+    /// Makes each automatic link in its blocks follow its text ([`Block::refresh_autolinks`]).
+    pub fn refresh_autolinks(&mut self) {
+        self.blocks.iter_mut().for_each(Block::refresh_autolinks);
     }
 
     /// Plain text, a line per block.

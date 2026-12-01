@@ -30,7 +30,7 @@ mod model;
 mod policy;
 mod read;
 
-pub use autolink::{FoundLink, WWW_SCHEME, find_links};
+pub use autolink::{FoundLink, find_links};
 pub use code::{CODE_BLOCK_ITEMTYPE, Code, CodeRun, Token, language_of};
 pub use compose::{AppCard, ComposeError, MessageText, sticker_message};
 pub use email::{EmailDetails, EmailUser, SHOWN_RECIPIENTS, is_email_link, subject};

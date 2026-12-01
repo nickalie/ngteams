@@ -339,7 +339,10 @@ fn typed_doc(text: &str, mentions: &[DraftMention]) -> Doc {
             at = mention.range.end;
         }
         runs.push(Run::new(&text[at..end], Attrs::default()));
-        blocks.push(Block::new(Kind::Paragraph, 0, runs));
+        let mut block = Block::new(Kind::Paragraph, 0, runs);
+        // as the box links each address that a typed space or a new line ends
+        block.autolink_in(0..block.len());
+        blocks.push(block);
         start = end + 1;
     }
     Doc::new(blocks)
@@ -478,6 +481,34 @@ fn no_link_is_made_of_another_scheme_or_of_a_part_of_a_word() {
         let built = html(typed, &[], &[]);
         assert!(!built.contains("<a"), "no anchor: {built}");
     }
+}
+
+#[test]
+fn the_send_links_only_the_address_at_the_end_of_the_text() {
+    let doc = Doc::new(vec![
+        Block::new(
+            Kind::Paragraph,
+            0,
+            vec![Run::new("unlinked https://example.test/kept here", Attrs::default())],
+        ),
+        Block::new(
+            Kind::Paragraph,
+            0,
+            vec![Run::new("last https://example.test/end", Attrs::default())],
+        ),
+        Block::new(Kind::Paragraph, 0, vec![Run::new(" ", Attrs::default())]),
+    ]);
+    let built = message_of(&doc, &[]).unwrap().unwrap();
+    assert_eq!(built.html().matches("<a href").count(), 1, "{}", built.html());
+    assert!(
+        built.html().contains(&anchor(
+            "https://example.test/end",
+            "https://example.test/end",
+            "https://example.test/end"
+        )),
+        "{}",
+        built.html()
+    );
 }
 
 #[test]

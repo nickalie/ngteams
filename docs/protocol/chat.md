@@ -1451,9 +1451,10 @@ Fixture: `tests/fixtures/chatsvc/lines.json`.
   the box linked `HTTPS://Example.com/x?q=1&r=(2`. A pasted `www.example.org/p2.` kept its dot. `javascript:alert(1)`
   stayed text. With several links, `properties.links` held one entry, for the first link only. The web client drew
   each link in the brand colour, underlined. A link preview card did not show for these made-up sites.
-- The native client does the same (`teams_proto::chat::find_links`): the box links an address when a space, a new
-  line or a paste ends it, and the send links the rest. Its rule takes out the end punctuation and closing brackets
-  also after a paste. It also draws a web address in a received message's plain text as a link.
+- The native client does the same (`teams_proto::chat::find_links`): the box links the address that a space or a new
+  line ends and the addresses in a paste, and the send links the address at the end. Such a link follows its text when
+  the user edits it, and "Remove link" takes it off. Its rule takes out the end punctuation and closing brackets also
+  after a paste. It also draws a web address in a received message's plain text as a link.
 - With a link in the compose box the client asked the async gateway for its preview, `GET
   /urlp/v1/url/info?url=<url>` (a read: the gateway fetched the URL and answered its title, status and favicon;
   [endpoints.md](endpoints.md)). The native client doesn't ask for previews.

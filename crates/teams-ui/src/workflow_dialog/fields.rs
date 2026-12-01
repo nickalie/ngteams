@@ -1163,7 +1163,8 @@ pub(super) fn looks_like_html(text: &str) -> bool {
     })
 }
 
-/// What a message box sends: its plain text, as Teams sends an unformatted message, or the HTML of a formatted one.
+/// What a message box sends: its plain text, as Teams sends an unformatted message, or the HTML of a formatted one (a
+/// web address makes it formatted, as a link: [`crate::compose::message_of_with`]).
 pub(super) fn message_value(editor: &Editor) -> Value {
     let plain = editor.text();
     if plain.trim().is_empty() {

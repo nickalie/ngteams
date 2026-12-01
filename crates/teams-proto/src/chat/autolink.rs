@@ -6,7 +6,7 @@
 //!   character that is not a letter, a digit or one of `.`, `/`, `@`, `-`, `_`.
 //! - **What ends it**: whitespace, a control character, `<`, `>` or `"`. Then the punctuation at its end (`.`, `,`,
 //!   `:`, `;`, `!`, `?`, `'`) and closing brackets are not part of it: Teams' box linked `x?r=(2` of `x?r=(2),`.
-//! - **What it links to**: the address as written, `www.` given the scheme [`WWW_SCHEME`] as Teams' box gives it;
+//! - **What it links to**: the address as written, `www.` given the scheme `https://` as Teams' box gives it;
 //!   only one that parses as an `http` or `https` URL with a host. Thus no other scheme (`javascript:`, `data:`,
 //!   `file:`) is ever a link.
 
@@ -15,7 +15,7 @@ use std::ops::Range;
 use url::Url;
 
 /// The scheme a `www.` address links to.
-pub const WWW_SCHEME: &str = "https://";
+const WWW_SCHEME: &str = "https://";
 
 /// The longest address made a link, in bytes.
 const MAX_ADDRESS: usize = 4096;
@@ -40,8 +40,13 @@ pub fn find_links(text: &str) -> Vec<FoundLink> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
     let mut at = 0;
+    // every start in one word ends where it does, so the word is scanned once: the cost stays linear
+    let mut word = 0..0;
     while let Some(start) = next_start(text, &lower, at) {
-        let end = start + address_len(&text[start..]);
+        if start >= word.end {
+            word = start..start + word_len(&text[start..]);
+        }
+        let end = address_end(text, start, word.end);
         match href_of(&text[start..end]) {
             Some(href) => {
                 found.push(FoundLink {
@@ -70,16 +75,20 @@ fn starts_after(character: char) -> bool {
     !(character.is_alphanumeric() || matches!(character, '.' | '/' | '@' | '-' | '_'))
 }
 
-/// The length in bytes of the address at the start of `text`.
-fn address_len(text: &str) -> usize {
-    let mut address = text
-        .char_indices()
+/// The length in bytes of the word at the start of `text`: up to what ends an address.
+fn word_len(text: &str) -> usize {
+    text.char_indices()
         .find(|&(_, character)| ends_address(character))
-        .map_or(text, |(end, _)| &text[..end]);
+        .map_or(text.len(), |(end, _)| end)
+}
+
+/// Where the address at `start` ends, its word ending at `word_end`: the punctuation at the word's end left out.
+fn address_end(text: &str, start: usize, word_end: usize) -> usize {
+    let mut address = &text[start..word_end];
     while let Some(last) = address.chars().next_back().filter(|last| TRAILING.contains(last)) {
         address = &address[..address.len() - last.len_utf8()];
     }
-    address.len()
+    start + address.len()
 }
 
 fn ends_address(character: char) -> bool {

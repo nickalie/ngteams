@@ -22,8 +22,10 @@
 //!   writes; any other paste, and every paste into a block of code, is plain text, a paragraph per line (in a list
 //!   item an item per line, in a block of code its lines). A picture on the clipboard, or picture files a file manager
 //!   copied, go in the box as pictures of their own, where its owner takes them ([`pictures`]).
-//! - **Web addresses** become links as in Teams' box ([`doc::Block::autolink`]): when a typed space, a new paragraph
-//!   or a paste ends one, in a box that takes rich text, never in a block of code.
+//! - **Web addresses** become links as in Teams' box ([`doc::Block::autolink_in`]): the one that a typed space or a new
+//!   paragraph ends, and those a paste brings, in a box that takes rich text, never in a block of code. Such a link
+//!   follows its text when the text is changed ([`doc::Block::refresh_autolinks`]); "Remove link" takes it off for
+//!   good.
 //! - **A field** can hold at most so many characters ([`Editor::max_chars`]), take only plain text
 //!   ([`Editor::plain_text_only`]) or be one line ([`Editor::single_line`]).
 //! - **Typing goes through GPUI's input handler** ([`EntityInputHandler`]), so an input method composes text in place.
@@ -409,6 +411,7 @@ impl Editor {
             let mention = Attrs {
                 mention: Some(mri),
                 link: None,
+                auto: false,
                 ..attrs.clone()
             };
             let end = host.insert_runs(start, vec![Run::new(name, mention), Run::new(" ", attrs)]);
@@ -448,6 +451,9 @@ impl Editor {
         let redo = std::mem::take(&mut self.redo);
         self.last_step = Some((step, now));
         let selection = change(&mut self.doc, self.selection);
+        if self.takes == Takes::Rich {
+            self.doc.refresh_autolinks();
+        }
         if let Some((max, doc, before)) = limit
             && chars(&self.doc) > max.max(chars(&doc))
         {
@@ -515,7 +521,7 @@ impl Editor {
             let attrs = pending.unwrap_or_else(|| doc.blocks[at.block].attrs_at(at.offset));
             let caret = doc.insert_text(at, &text, attrs);
             if autolink {
-                doc.blocks[caret.block].autolink();
+                doc.blocks[caret.block].autolink_word_before(caret.offset);
             }
             Selection::caret(caret)
         });
@@ -667,10 +673,12 @@ impl Editor {
         self.edit(Step::Other, cx, move |doc, selection| {
             let (start, end) = selection.range();
             let at = doc.delete(start, end);
+            let caret = doc.split(at);
             if autolink {
-                doc.blocks[at.block].autolink();
+                let before = &mut doc.blocks[caret.block - 1];
+                before.autolink_word_before(before.len());
             }
-            Selection::caret(doc.split(at))
+            Selection::caret(caret)
         });
     }
 
@@ -928,6 +936,7 @@ impl Editor {
             let at = doc.delete(start, end);
             let attrs = Attrs {
                 link: Some(href),
+                auto: false,
                 mention: None,
                 ..doc.blocks[at.block].attrs_at(at.offset)
             };
@@ -942,7 +951,7 @@ impl Editor {
             return;
         };
         self.edit(Step::Other, cx, move |doc, selection| {
-            doc.blocks[selection.head.block].apply(range, &|attrs: &mut Attrs| attrs.link = None);
+            doc.blocks[selection.head.block].apply(range, &Attrs::unlink);
             selection
         });
     }
@@ -1059,7 +1068,7 @@ impl Editor {
                 let attrs = attrs.unwrap_or_else(|| doc.blocks[at.block].attrs_at(at.offset));
                 let caret = doc.insert_text(at, &text, attrs);
                 if autolink {
-                    doc.blocks[caret.block].autolink();
+                    doc.blocks[caret.block].autolink_in(at.offset..caret.offset);
                 }
                 Selection::caret(caret)
             });
@@ -1084,7 +1093,7 @@ impl Editor {
             let at = into.delete(start, end);
             let caret = into.insert_fragment(at, doc.blocks);
             if autolink {
-                into.blocks[at.block..=caret.block].iter_mut().for_each(Block::autolink);
+                into.autolink_between(at, caret);
             }
             Selection::caret(caret)
         });
