@@ -350,3 +350,48 @@ async fn channel_controls_record_successful_writes_and_report_duplicate_names_an
     assert_eq!(writes[3].method, "PUT");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_channel_email_address_reads_not_found_until_made_then_changes_and_goes() -> TestResult {
+    let lab = Lab::start().await?;
+    let path = "/api/mt/part/amer-03/beta/channels/19:synthetic-channel@thread.tacv2/email";
+    let none = channel_request(&lab, Method::GET, path, &Value::Null).await?;
+    assert_eq!(
+        (none.status, none.json()?["errorCode"].clone()),
+        (404, json!("NotFound"))
+    );
+    let members = json!({"allowedDomains": null, "allowedSenderType": "members"});
+    assert_eq!(channel_request(&lab, Method::PUT, path, &members).await?.status, 404);
+    let made = channel_request(&lab, Method::POST, path, &members).await?;
+    assert_eq!(
+        made.json()?["emailAddressDetails"]["emailId"],
+        teams_mock::CHANNEL_EMAIL
+    );
+    let domains = json!({"allowedDomains": ["example.com"], "allowedSenderType": "domains"});
+    assert_eq!(channel_request(&lab, Method::PUT, path, &domains).await?.status, 200);
+    let read = channel_request(&lab, Method::GET, path, &Value::Null).await?.json()?;
+    assert_eq!(
+        read["allowedSenders"],
+        json!({"allowedSenderType": "domains", "allowedDomains": ["example.com"]})
+    );
+    let anyone = json!({"allowedDomains": null, "allowedSenderType": "anyone"});
+    channel_request(&lab, Method::PUT, path, &anyone).await?;
+    let read = channel_request(&lab, Method::GET, path, &Value::Null).await?.json()?;
+    assert_eq!(read["allowedSenders"], json!({"allowedSenderType": "anyone"}));
+    assert_eq!(
+        channel_request(&lab, Method::DELETE, path, &Value::Null)
+            .await?
+            .json()?,
+        json!(true)
+    );
+    assert_eq!(
+        channel_request(&lab, Method::GET, path, &Value::Null).await?.status,
+        404
+    );
+    assert_eq!(
+        channel_request(&lab, Method::PATCH, path, &Value::Null).await?.status,
+        405
+    );
+    assert_eq!(lab.mock.channel_writes().len(), 6);
+    Ok(())
+}

@@ -178,9 +178,9 @@ read from the current reference client; shared changes are checked against a fre
 one-attempt engine write path. Account-owned preferences and folders reach nobody else. Fresh CSA target/type/role
 checks and authenticated actor binding remain; lab reach is the agent's check before each live run.
 
-Own server (`crates/ngteams-server`, [server.md](../server.md#teams-and-channels)): serves every row of this table
-but a channel's email (`beta/channels/<channel>/email`, unanswered: the server takes no mail). The account-own rows
-need Graph's `GET me`, which it serves for the transport's actor check.
+Own server (`crates/ngteams-server`, [server.md](../server.md#teams-and-channels)): serves every row of this table.
+A channel's email address is kept and answered, but the server takes no mail. The account-own rows need Graph's
+`GET me`, which it serves for the transport's actor check.
 
 | Method | Service and path | Purpose | Native request | Evidence |
 |---|---|---|---|---|
@@ -190,8 +190,10 @@ need Graph's `GET me`, which it serves for the transport's actor check.
 | `PUT` | chat service `v1/threads/<channel>/properties?name=channelSettings` | Channel moderation; JSON encoded as the thread property's string value | `ChannelWrite::Settings` | Reference bundle; unknown fields preserved in synthetic tests |
 | `POST`, `PATCH`, `DELETE` | provisioning `teams/<group>/channels/<channel group>/users[/<user group>]?forceSync` | Add members, change owner/member role, remove members | `ChannelWrite` membership actions | Reference bundle; rejects malformed/non-work identities before constructing the wire request |
 | `PUT` | provisioning `channels/<channel>/members` | Grant/remove moderator roles using object IDs | `ChannelWrite::Moderator` | Reference bundle |
-| `GET` | middle tier `beta/channels/<channel>/email` | Email address and allowed senders | `ChannelRead::Email` | Reference bundle |
-| `POST`, `PUT`, `DELETE` | middle tier `beta/channels/<channel>/email` | Create an address, change allowed senders/domains, remove address | `ChannelWrite` email actions | Reference bundle; default creation uses members-only senders |
+| `GET` | middle tier `beta/channels/<channel>/email` | Email address and allowed senders: `200` `{"emailAddressDetails":{"emailId"},"allowedSenders":{"allowedSenderType","allowedDomains"}}` (`allowedDomains` only with `domains`); a channel with no address answers `404` `{"errorCode":"NotFound"}` | `ChannelRead::Email` (`ChannelEmail`) | [channels.md](channels.md#a-channels-email-address) · seen 2026-12-01 (`team-manage`, a team whose only member is lab a); own server: served |
+| `POST` | middle tier `beta/channels/<channel>/email` | Gives the channel an address as the dialog opens: `{"allowedDomains":null,"allowedSenderType":"members"}`; `200` with the read's shape | `ChannelChange::CreateEmail` | seen 2026-12-01; own server: served |
+| `PUT` | middle tier `beta/channels/<channel>/email` | Allowed senders: `{"allowedDomains":[…] or null,"allowedSenderType":"anyone"\|"members"\|"domains"}`; `200`, no body | `ChannelChange::UpdateEmail` | seen 2026-12-01 (`anyone`, `domains`); own server: served |
+| `DELETE` | middle tier `beta/channels/<channel>/email` | Removes the address after the confirmation; `200` `true` | `ChannelChange::RemoveEmail` | seen 2026-12-01; own server: served |
 | `GET` | chat service `v1/users/ME/conversations/<channel>?view` | Account's channel preferences | `ChannelRead::Preferences` | Native read verified with an exact channel-id response |
 | `PUT` | chat service `v1/users/ME/conversations/<channel>/properties?name=channelNotificationSettings`, `followAllRc` | Account's channel notification settings (`allNewPosts`, `dskNotif`, `includeReplies` as JSON text) and "Follow all new threads" (the time it was turned on in epoch ms, empty when off); each sent only when it changed, follow first; `200` | `OwnTeamView::ChannelProperty` | [channels.md](channels.md) · seen 2026-11-06 (`team-manage` steps, a lab-only team: browser Teams' every choice, 200 each); synthetic tests keep unknown preference keys |
 | `GET`, `POST` | CSA `api/v1/teams/users/me/conversationFolders?supportsAdditionalSystemGeneratedFolders&supportsSliceItems` | Read sections; create a section; move a channel with `AddItem` and `RemoveItem` | `ChannelRead::Sections`, `ChannelSectionWrite` | Reference bundle; fresh whole hierarchy/version required |

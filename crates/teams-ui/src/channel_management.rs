@@ -1,9 +1,10 @@
 //! Channel dialogs. A form sends only on the user's confirm; failed or uncertain writes stay visible and are never
 //! automatically retried. All service operations go through Core, including fresh preference and moderation reads.
+mod email;
 mod members;
 use crate::bridge::Core;
 use crate::channel_menu::{self, ChannelChoice};
-use crate::icons::{Glyph, icon_button, selected_by};
+use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
 use crate::team_dialogs::{self, TeamDialogEvent};
 use crate::theme::{self, Palette};
 use gpui::prelude::FluentBuilder as _;
@@ -226,10 +227,7 @@ pub struct ChannelManagement {
     notices_read: ChannelNotifications,
     moderation: Value,
     team_settings: Value,
-    email_domains: Vec<String>,
-    email: Option<String>,
-    email_allowed: String,
-    email_settings: bool,
+    email: email::Email,
     site_read_only: bool,
     confirmed: bool,
     members: members::Members,
@@ -261,7 +259,7 @@ impl ChannelManagement {
                 .auto_grow(3, 5)
                 .soft_wrap(true)
         });
-        let domains = cx.new(|cx| InputState::new(window, cx).placeholder("example.com, another.example"));
+        let domains = cx.new(|cx| InputState::new(window, cx).placeholder(email::DOMAINS_PLACEHOLDER));
         let member_search = cx.new(|cx| InputState::new(window, cx).placeholder("Type a name or email"));
         let inputs = [
             cx.subscribe(&member_search, |this, _, _: &InputEvent, cx| {
@@ -295,10 +293,7 @@ impl ChannelManagement {
             notices_read: ChannelNotifications::default(),
             moderation: json!({}),
             team_settings: json!({}),
-            email_domains: Vec::new(),
-            email: None,
-            email_allowed: "members".to_owned(),
-            email_settings: false,
+            email: email::Email::default(),
             site_read_only: false,
             confirmed: false,
             members: members::Members::new(member_search),
@@ -345,6 +340,7 @@ impl ChannelManagement {
         };
         self.loading = true;
         self.error = None;
+        self.email.step = email::Step::Reading;
         let reply = self.core.channel_data(query);
         let window = window.window_handle();
         self.read = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -358,69 +354,30 @@ impl ChannelManagement {
     fn loaded(&mut self, result: Result<ChannelData, EngineError>, window: &mut Window, cx: &mut Context<Self>) {
         self.loading = false;
         match result {
-            Ok(data) => {
-                match self.mode {
-                    Mode::Notifications => {
-                        self.notices = ChannelNotifications::read(&data.0);
-                        self.notices_read = self.notices.clone();
-                    }
-                    Mode::Manage => {
-                        let raw = data.0.pointer("/properties/channelSettings");
-                        self.team_settings = data
-                            .0
-                            .pointer("/properties/spaceAdminSettings")
-                            .and_then(Value::as_str)
-                            .and_then(|text| serde_json::from_str(text).ok())
-                            .filter(Value::is_object)
-                            .unwrap_or_else(|| json!({}));
-                        self.moderation = raw
+            Ok(data) => match self.mode {
+                Mode::Notifications => {
+                    self.notices = ChannelNotifications::read(&data.0);
+                    self.notices_read = self.notices.clone();
+                }
+                Mode::Manage => {
+                    let raw = data.0.pointer("/properties/channelSettings");
+                    self.team_settings = data
+                        .0
+                        .pointer("/properties/spaceAdminSettings")
+                        .and_then(Value::as_str)
+                        .and_then(|text| serde_json::from_str(text).ok())
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}));
+                    self.moderation = raw
                         .and_then(Value::as_str)
                         .and_then(|text| serde_json::from_str(text).ok())
                         .or_else(|| raw.filter(|value| value.is_object()).cloned())
                         .unwrap_or_else(|| json!({"postPermissions":0,"allowReplies":0,"allowPinPosts":0,"allowBotsPost":1,"allowConnectorsPost":1}));
-                    }
-                    Mode::Email => {
-                        if data.0.get("errorCode").and_then(Value::as_str) == Some("NotFound") {
-                            self.create_email(window, cx);
-                            cx.notify();
-                            return;
-                        }
-                        if data.0.get("errorCode").is_some() {
-                            self.error=Some("Channel email is unavailable. Ask your Teams administrator to check email integration.".into());
-                        }
-                        self.email = data
-                            .0
-                            .pointer("/emailAddressDetails/emailId")
-                            .or_else(|| data.0.get("emailAddress"))
-                            .or_else(|| data.0.get("email"))
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            .map(str::to_owned);
-                        self.email_domains = data
-                            .0
-                            .pointer("/allowedSenders/allowedDomains")
-                            .or_else(|| data.0.get("allowedDomains"))
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(str::to_owned)
-                            .collect();
-                        self.domains.update(cx, |state, cx| {
-                            state.set_value(self.email_domains.join(", "), window, cx);
-                        });
-                        if let Some(allowed) = data
-                            .0
-                            .pointer("/allowedSenders/allowedSenderType")
-                            .or_else(|| data.0.get("allowedSenderType"))
-                            .and_then(Value::as_str)
-                        {
-                            allowed.clone_into(&mut self.email_allowed);
-                        }
-                    }
-                    _ => {}
                 }
-            }
+                Mode::Email => self.email_loaded(&data, window, cx),
+                _ => {}
+            },
+            Err(error) if self.mode == Mode::Email => self.email_failed(&error),
             Err(_) => self.error = Some("Couldn't load the channel settings. Try again.".into()),
         }
         cx.notify();
@@ -457,11 +414,6 @@ impl ChannelManagement {
                 let name = self.name.read(cx).value();
                 (name.trim().is_empty() || name.chars().count() > 80)
                     .then(|| "Enter a section name of up to 80 characters".to_owned())
-            }
-            Mode::Email if self.email_allowed == "domains" => {
-                let domains = self.domain_list(cx);
-                (domains.is_empty() || domains.iter().any(|domain| !valid_domain(domain)))
-                    .then(|| "Enter valid domain names separated by commas".to_owned())
             }
             _ => None,
         }
@@ -596,14 +548,6 @@ impl ChannelManagement {
                     "Channel deleted",
                 )
             }
-            Mode::Email if self.email_settings => (
-                ChannelChange::UpdateEmail {
-                    allowed_sender_type: self.email_allowed.clone(),
-                    allowed_domains: self.domain_list(cx),
-                },
-                None,
-                "Email settings saved",
-            ),
             _ => return,
         };
         self.write(action, change, words, cx);
@@ -672,7 +616,7 @@ impl ChannelManagement {
             }
             Mode::Notifications => self.notification_form(palette, cx),
             Mode::Manage => self.manage_form(palette, cx),
-            Mode::Email => self.email_form(palette, cx),
+            Mode::Email => div(),
             Mode::Archive => div().flex().flex_col().gap_4().child("Archiving freezes channel activity. People can still read and search its conversations and files. You can restore it later.")
                 .child(self.switch(("channel-archive-site-read-only", "Make the SharePoint site read-only for channel members"), self.site_read_only, |this, value| this.site_read_only = value, palette, cx)),
             Mode::Restore => div().child("Restore this channel so members can post and collaborate again?"),
@@ -956,113 +900,6 @@ impl ChannelManagement {
             cx,
         ))
     }
-    fn email_form(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let mut form = div().flex().flex_col().gap_3();
-        if let Some(email) = &self.email {
-            let copied = email.clone();
-            form = form.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().text_sm().child(email.clone()))
-                    .child(selected_by(
-                        "channel-email-copy",
-                        icon_button("channel-email-copy", Glyph::COPY, "Copy email address").on_click(
-                            move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone())),
-                        ),
-                    )),
-            );
-            if channel_menu::can_manage(&self.team, &self.channel) && !self.core.read_only() {
-                form = form
-                    .child(selected_by(
-                        "channel-email-settings",
-                        Button::new("channel-email-settings")
-                            .label("Advanced settings")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.email_settings = !this.email_settings;
-                                cx.notify();
-                            })),
-                    ))
-                    .child(selected_by(
-                        "channel-email-remove",
-                        Button::new("channel-email-remove")
-                            .label("Remove email address")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.write(ChannelChange::RemoveEmail, None, "Email address removed", cx);
-                            })),
-                    ));
-            }
-        } else {
-            form = form
-                .child(div().text_sm().child("This channel doesn't have an email address yet."))
-                .child(selected_by(
-                    "channel-email-create",
-                    Button::new("channel-email-create")
-                        .label("Get email address")
-                        .primary()
-                        .on_click(cx.listener(|this, _, window, cx| this.create_email(window, cx))),
-                ));
-        }
-        if self.email_settings {
-            for (key, label) in [
-                ("anyone", "Anyone can send emails to this address"),
-                ("members", "Only members of this team"),
-                ("domains", "Only email sent from these domains"),
-            ] {
-                form = form.child(selected_by(
-                    format!("channel-email-allowed-{key}"),
-                    Button::new(SharedString::from(format!("channel-email-allowed-{key}")))
-                        .label(label)
-                        .selected(self.email_allowed == key)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            key.clone_into(&mut this.email_allowed);
-                            cx.notify();
-                        })),
-                ));
-            }
-            if self.email_allowed == "domains" {
-                form = form.child(selected_by("channel-email-domains", Input::new(&self.domains)));
-            }
-        }
-        form.child(
-            div()
-                .text_sm()
-                .text_color(rgb(palette.muted_foreground))
-                .child("Email sent to this address appears in the channel."),
-        )
-    }
-    fn create_email(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.core.read_only() || self.working.is_some() || self.error.is_some() {
-            return;
-        }
-        let reply = self.core.team_write(
-            TeamWrite::Channel(ChannelWrite {
-                target: self.target(),
-                action: ChannelChange::CreateEmail,
-            }),
-            None,
-        );
-        let window = window.window_handle();
-        self.working = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let result = reply.await;
-            let _ = window.update(cx, |_, window, cx| {
-                this.update(cx, |this, cx| this.email_created(result.is_ok(), window, cx))
-            });
-        }));
-        cx.notify();
-    }
-    fn email_created(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.working = None;
-        if confirmed {
-            self.reload(window, cx);
-        } else {
-            self.error =
-                Some("Couldn't create an email address. Your administrator may have disabled channel email.".into());
-        }
-        cx.notify();
-    }
     /// The line under the title: the channel's name, or for its notifications Teams' "<team> › <channel>".
     fn subtitle(&self, palette: Palette) -> gpui::Div {
         let line = div()
@@ -1087,7 +924,6 @@ impl ChannelManagement {
         .child(div().flex_none().child(self.channel.name.clone()))
     }
     fn footer(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let writes = self.mode != Mode::Email || self.email_settings;
         let manage_write = self.mode != Mode::Manage
             || channel_menu::can_manage(&self.team, &self.channel)
                 && self.channel.kind == ChannelKind::Standard
@@ -1108,10 +944,10 @@ impl ChannelManagement {
             .child(selected_by(
                 "channel-management-cancel",
                 Button::new("channel-management-cancel")
-                    .label(if writes { "Cancel" } else { "Close" })
+                    .label("Cancel")
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ));
-        if self.core.read_only() || !writes || !manage_write {
+        if self.core.read_only() || !manage_write {
             return footer;
         }
         footer.child(selected_by(
@@ -1138,20 +974,31 @@ impl ChannelManagement {
 impl Render for ChannelManagement {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
-        let content = if self.loading {
-            team_dialogs::waiting("channel-management-loading", "Loading channel settings…", palette)
-        } else {
-            self.form(palette, cx)
-        };
-        team_dialogs::surface("channel-management-dialog", palette, window)
+        let dialog = team_dialogs::surface("channel-management-dialog", palette, window)
             .track_focus(&self.focus)
             .key_context("TeamDialog")
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    this.close(cx);
+                    if this.mode == Mode::Email {
+                        this.email_escape(cx);
+                    } else {
+                        this.close(cx);
+                    }
                 }
-            }))
+            }));
+        if self.mode == Mode::Email {
+            return dialog
+                .w(px(560.0))
+                .children(self.email_parts(palette, cx))
+                .focus_trap("channel-management-trap", &self.focus);
+        }
+        let content = if self.loading {
+            team_dialogs::waiting("channel-management-loading", "Loading channel settings…", palette)
+        } else {
+            self.form(palette, cx)
+        };
+        dialog
             .child(
                 div()
                     .flex()
@@ -1185,9 +1032,7 @@ impl Render for ChannelManagement {
                     .map(|words| team_dialogs::problem("channel-management-error", words.clone())),
             )
             .when(
-                self.error.is_some()
-                    && !self.loading
-                    && matches!(self.mode, Mode::Manage | Mode::Notifications | Mode::Email),
+                self.error.is_some() && !self.loading && matches!(self.mode, Mode::Manage | Mode::Notifications),
                 |dialog| {
                     dialog.child(selected_by(
                         "channel-management-reload",

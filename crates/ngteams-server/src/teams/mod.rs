@@ -8,6 +8,7 @@
 //! already be allowed to see; the request body never grants a role.
 
 mod csa;
+mod email;
 mod folders;
 mod mt;
 mod people;
@@ -51,7 +52,7 @@ pub(crate) fn router(config: &Config) -> Router<Arc<App>> {
         .nest(&crate::services::csa_prefix(config), csa::routes())
         .nest(
             &crate::services::middle_tier_prefix(config),
-            mt::routes().merge(crate::calendar::routes()),
+            mt::routes().merge(email::routes()).merge(crate::calendar::routes()),
         )
         .nest(&crate::services::provisioning_prefix(config), prov::routes())
         .nest(&crate::services::user_profile_prefix(config), people::routes())

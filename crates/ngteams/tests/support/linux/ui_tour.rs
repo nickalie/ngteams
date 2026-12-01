@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
+const STEPS: [Step; 5 + 384 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -927,6 +927,24 @@ const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     }),
     // the channel's "Channel notification settings", as Teams': the level's dropdown, replies, following
     ("channel-notifications", open_channel_notifications),
+    // "Get email address": the mock's channel has no address, so the dialog gives it one at once, as Teams does
+    ("channel-email", |shell, window, cx| {
+        open_channel_choice(shell, teams_ui::channel_menu::ChannelChoice::Email, window, cx);
+    }),
+    // its advanced settings: the domains radio with a list Teams refuses
+    ("channel-email-settings", |shell, window, cx| {
+        with_channel_management(shell, cx, |dialog, cx| {
+            dialog.show_email_settings("domains", "bad domain", window, cx);
+        });
+    }),
+    // "Remove email address" asks first
+    ("channel-email-remove", |shell, _, cx| {
+        with_channel_management(
+            shell,
+            cx,
+            teams_ui::channel_management::ChannelManagement::ask_remove_email,
+        );
+    }),
     ("channel-workflows", |shell, window, cx| {
         shell.update(cx, Shell::close_team_dialog);
         let team = shell
@@ -1449,6 +1467,21 @@ const STEPS: [Step; 5 + 378 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
         with_channel_dialog(shell, cx, teams_ui::channel_dialog::ChannelDialog::close_now);
     }),
     ("channel-notifications-dark", open_channel_notifications),
+    ("channel-email-dark", |shell, window, cx| {
+        open_channel_choice(shell, teams_ui::channel_menu::ChannelChoice::Email, window, cx);
+    }),
+    ("channel-email-settings-dark", |shell, window, cx| {
+        with_channel_management(shell, cx, |dialog, cx| {
+            dialog.show_email_settings("domains", "bad domain", window, cx);
+        });
+    }),
+    ("channel-email-remove-dark", |shell, _, cx| {
+        with_channel_management(
+            shell,
+            cx,
+            teams_ui::channel_management::ChannelManagement::ask_remove_email,
+        );
+    }),
     ("teams-page-dark", |shell, window, cx| {
         shell.update(cx, Shell::close_team_dialog);
         shell.update(cx, |shell, cx| shell.open_teams_page(window, cx));
@@ -4961,6 +4994,48 @@ fn fill_channel_dialog(
     dialog.pick_layout(teams_proto::ChannelLayout::Posts, cx);
     dialog.set_name("Release planning", window, cx);
     dialog.set_description("Dates and owners for the next release", window, cx);
+}
+
+/// Opens `choice` of the mock team's first channel.
+fn open_channel_choice(
+    shell: &Entity<Shell>,
+    choice: teams_ui::channel_menu::ChannelChoice,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    shell.update(cx, Shell::close_team_dialog);
+    let team = shell
+        .read(cx)
+        .teams()
+        .read(cx)
+        .teams()
+        .and_then(|teams| teams.iter().find(|team| team.id == TEAM))
+        .cloned();
+    if let Some(team) = team
+        && let Some(channel) = team.channels.first().cloned()
+    {
+        shell.update(cx, |shell, cx| {
+            shell.channel_chosen(&team, &channel, choice, window, cx);
+        });
+    }
+}
+
+fn with_channel_management(
+    shell: &Entity<Shell>,
+    cx: &mut App,
+    act: impl FnOnce(
+        &mut teams_ui::channel_management::ChannelManagement,
+        &mut gpui::Context<teams_ui::channel_management::ChannelManagement>,
+    ),
+) {
+    let dialog = shell
+        .read(cx)
+        .team_dialog()
+        .cloned()
+        .and_then(|view| view.downcast::<teams_ui::channel_management::ChannelManagement>().ok());
+    if let Some(dialog) = dialog {
+        dialog.update(cx, act);
+    }
 }
 
 /// `act` on the "Create a channel" dialog, while it is open.

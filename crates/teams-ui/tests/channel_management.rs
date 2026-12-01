@@ -5,7 +5,7 @@ mod common;
 use common::{LAB_A, LAB_B, Rig};
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use std::sync::Arc;
-use teams_proto::{ChannelChange, ChannelData, ChannelSectionAction, OwnTeamView, TeamWrite};
+use teams_proto::{ChannelChange, ChannelData, ChannelSectionAction, EmailSenders, OwnTeamView, TeamWrite};
 use teams_store::{ChannelKind, Team, TeamChannel};
 use teams_ui::{
     ViewTrace,
@@ -349,82 +349,6 @@ fn editing_a_private_channel_keeps_its_provisioning_identity_and_validates_user_
 }
 
 #[test]
-fn email_domains_are_validated_then_saved_without_sending_mail_and_address_can_be_copied() {
-    let rig = Rig::start();
-    let (shell, cx) = shell(&rig);
-    open(&shell, ChannelChoice::Email, cx);
-    click(cx, "channel-email-copy");
-    assert_eq!(
-        rig.cx.read(|cx| cx.read_from_clipboard().unwrap().text().unwrap()),
-        "synthetic-channel@example.invalid"
-    );
-    click(cx, "channel-email-settings");
-    click(cx, "channel-email-allowed-anyone");
-    click(cx, "channel-email-allowed-members");
-    click(cx, "channel-email-allowed-domains");
-    type_in(cx, "channel-email-domains", "https://invalid.example");
-    click(cx, "channel-management-save");
-    assert!(rig.core.team_writes.lock().unwrap().is_empty());
-    assert!(bounds(cx, "channel-management-validation").is_some());
-    type_in(cx, "channel-email-domains", "EXAMPLE.TEST; another.example");
-    click(cx, "channel-management-save");
-    let writes = rig.core.team_writes.lock().unwrap();
-    assert!(
-        matches!(&writes[0].0, TeamWrite::Channel(write) if matches!(&write.action, ChannelChange::UpdateEmail { allowed_sender_type, allowed_domains } if allowed_sender_type == "domains" && allowed_domains == &["example.test", "another.example"]))
-    );
-}
-
-#[test]
-fn email_create_refresh_remove_and_service_refusal_are_explicit_user_actions() {
-    let rig = Rig::start();
-    rig.core
-        .channel_data
-        .lock()
-        .unwrap()
-        .insert(format!("email:{CHANNEL}"), ChannelData(serde_json::json!({})));
-    let (shell, cx) = shell(&rig);
-    open(&shell, ChannelChoice::Email, cx);
-    assert!(bounds(cx, "channel-email-create").is_some());
-    rig.core
-        .channel_data
-        .lock()
-        .unwrap()
-        .remove(&format!("email:{CHANNEL}"));
-    click(cx, "channel-email-create");
-    assert!(
-        bounds(cx, "channel-email-copy").is_some(),
-        "creation refreshes the returned address"
-    );
-    click(cx, "channel-email-remove");
-    assert_eq!(rig.core.team_writes.lock().unwrap().len(), 2);
-    assert!(
-        matches!(&rig.core.team_writes.lock().unwrap()[1].0, TeamWrite::Channel(write) if write.action == ChannelChange::RemoveEmail)
-    );
-    *rig.core.team_written.lock().unwrap() = None;
-    rig.core.channel_data.lock().unwrap().insert(
-        format!("email:{CHANNEL}"),
-        ChannelData(serde_json::json!({"errorCode":"NotFound"})),
-    );
-    open(&shell, ChannelChoice::Email, cx);
-    assert!(bounds(cx, "channel-management-error").is_some());
-    let writes = rig.core.team_writes.lock().unwrap().len();
-    cx.run_until_parked();
-    assert_eq!(
-        rig.core.team_writes.lock().unwrap().len(),
-        writes,
-        "failed creation is not automatically retried"
-    );
-    rig.core
-        .channel_data
-        .lock()
-        .unwrap()
-        .remove(&format!("email:{CHANNEL}"));
-    click(cx, "channel-management-reload");
-    assert!(bounds(cx, "channel-email-copy").is_some());
-    assert_eq!(rig.core.team_writes.lock().unwrap().len(), writes);
-}
-
-#[test]
 fn private_members_search_add_roles_and_confirmed_removal_use_the_channel_group() {
     let rig = Rig::start();
     *rig.core.team_roster.lock().unwrap() = vec![member(LAB_A, true), member(LAB_B, false)];
@@ -608,13 +532,80 @@ fn standard_channel_moderators_are_read_from_the_selected_channel_and_refresh_af
     );
 }
 
+fn dialog_open(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    cx.run_until_parked();
+    cx.update(|_, cx| shell.read(cx).team_dialog().is_some())
+}
+
+fn email_writes(rig: &Rig) -> Vec<ChannelChange> {
+    rig.core
+        .team_writes
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(write, _)| match write {
+            TeamWrite::Channel(write) => Some(write.action.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn existing_email_domains_are_shown_and_can_be_saved_without_retyping() {
+fn copy_gives_the_address_as_teams_shows_it_and_closes() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-address").is_some());
+    assert!(
+        bounds(cx, "channel-management-save").is_none(),
+        "Save only with the advanced settings open"
+    );
+    click(cx, "channel-email-copy");
+    assert_eq!(
+        rig.cx.read(|cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "Synthetic channel - Synthetic team <synthetic-channel@example.invalid>"
+    );
+    assert!(!dialog_open(&shell, cx));
+    assert!(email_writes(&rig).is_empty());
+}
+
+#[test]
+fn allowed_senders_need_valid_domains_and_save_closes_the_dialog() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    click(cx, "channel-email-settings");
+    assert!(bounds(cx, "channel-email-copy").is_none(), "Save takes Copy's place");
+    click(cx, "channel-email-allowed-anyone");
+    click(cx, "channel-email-allowed-domains");
+    assert!(
+        bounds(cx, "channel-management-validation").is_none(),
+        "an empty box says nothing yet"
+    );
+    type_in(cx, "channel-email-domains", "bad domain");
+    assert!(bounds(cx, "channel-management-validation").is_some());
+    click(cx, "channel-management-save");
+    assert!(email_writes(&rig).is_empty());
+    type_in(cx, "channel-email-domains", "EXAMPLE.TEST, another.example");
+    assert!(bounds(cx, "channel-management-validation").is_none());
+    click(cx, "channel-management-save");
+    assert_eq!(
+        email_writes(&rig),
+        [ChannelChange::UpdateEmail(EmailSenders::Domains(vec![
+            "example.test".into(),
+            "another.example".into()
+        ]))]
+    );
+    assert!(!dialog_open(&shell, cx));
+}
+
+#[test]
+fn saved_domains_are_shown_and_saved_again_without_retyping() {
     let rig = Rig::start();
     rig.core.channel_data.lock().unwrap().insert(
         format!("email:{CHANNEL}"),
         ChannelData(serde_json::json!({
-            "emailAddress":"synthetic@example.invalid",
+            "emailAddressDetails":{"emailId":"synthetic@example.invalid"},
             "allowedSenders":{"allowedSenderType":"domains", "allowedDomains":["example.test", "other.example"]}
         })),
     );
@@ -622,8 +613,109 @@ fn existing_email_domains_are_shown_and_can_be_saved_without_retyping() {
     open(&shell, ChannelChoice::Email, cx);
     click(cx, "channel-email-settings");
     click(cx, "channel-management-save");
-    assert!(
-        matches!(&rig.core.team_writes.lock().unwrap()[0].0, TeamWrite::Channel(write)
-        if matches!(&write.action, ChannelChange::UpdateEmail { allowed_domains, .. } if allowed_domains == &["example.test", "other.example"]))
+    assert_eq!(
+        email_writes(&rig),
+        [ChannelChange::UpdateEmail(EmailSenders::Domains(vec![
+            "example.test".into(),
+            "other.example".into()
+        ]))]
     );
+}
+
+/// The installed app showed "Couldn't load the channel settings" for a channel with no address; browser Teams gives
+/// it one as the dialog opens (capture 2026-12-01).
+#[test]
+fn a_channel_without_an_address_gets_one_at_once_and_shows_no_error() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"), ChannelData(serde_json::json!({})));
+    *rig.core.hold_team_writes.lock().unwrap() = true;
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert_eq!(email_writes(&rig), [ChannelChange::CreateEmail]);
+    assert!(bounds(cx, "channel-email-loading").is_some());
+    rig.core
+        .channel_data
+        .lock()
+        .unwrap()
+        .remove(&format!("email:{CHANNEL}"));
+    rig.core
+        .held_team_writes
+        .lock()
+        .unwrap()
+        .remove(0)
+        .send(Ok(teams_core::TeamWritten::default()));
+    assert!(bounds(cx, "channel-email-address").is_some());
+    assert!(bounds(cx, "channel-email-failed").is_none());
+    assert!(bounds(cx, "channel-management-error").is_none());
+    assert_eq!(email_writes(&rig).len(), 1);
+}
+
+#[test]
+fn a_create_that_still_reads_no_address_fails_once_without_a_second_create() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"), ChannelData(serde_json::json!({})));
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed").is_some());
+    assert_eq!(email_writes(&rig), [ChannelChange::CreateEmail]);
+}
+
+#[test]
+fn remove_asks_first_and_back_keeps_the_address() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    click(cx, "channel-email-remove");
+    assert!(bounds(cx, "channel-email-confirm").is_some());
+    assert!(email_writes(&rig).is_empty(), "the question sends nothing");
+    click(cx, "channel-email-remove-back");
+    assert!(bounds(cx, "channel-email-address").is_some());
+    click(cx, "channel-email-remove");
+    cx.simulate_keystrokes("escape");
+    assert!(bounds(cx, "channel-email-address").is_some(), "Escape is Back");
+    assert!(email_writes(&rig).is_empty());
+    click(cx, "channel-email-remove");
+    click(cx, "channel-email-remove-confirm");
+    assert_eq!(email_writes(&rig), [ChannelChange::RemoveEmail]);
+    assert!(!dialog_open(&shell, cx));
+}
+
+#[test]
+fn a_failed_read_shows_the_teams_error_and_try_again_reads_again() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data_errors
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"));
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed").is_some());
+    assert!(email_writes(&rig).is_empty(), "a failed read never creates");
+    rig.core.channel_data_errors.lock().unwrap().clear();
+    click(cx, "channel-management-reload");
+    assert!(bounds(cx, "channel-email-address").is_some());
+    assert!(email_writes(&rig).is_empty());
+}
+
+#[test]
+fn a_failed_remove_keeps_the_dialog_with_a_problem() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    *rig.core.team_written.lock().unwrap() = None;
+    open(&shell, ChannelChoice::Email, cx);
+    click(cx, "channel-email-remove");
+    click(cx, "channel-email-remove-confirm");
+    assert!(dialog_open(&shell, cx));
+    assert!(bounds(cx, "channel-email-address").is_some());
+    assert!(bounds(cx, "channel-management-error").is_some());
+    assert_eq!(email_writes(&rig), [ChannelChange::RemoveEmail]);
 }

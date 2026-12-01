@@ -140,7 +140,7 @@ pub use apps::{AppPlace, PRE_CONSENTED};
 pub use bots::{BotInvokeRecord, BotReply, bot_answer, extension_apps, extension_apps_answer};
 pub use calling::{ANSWERED_ELSEWHERE, AddOutcome, CallPhase, Leg, MockCall, TIMED_OUT};
 pub use channel_files::{ChannelFile, SITE as CHANNEL_FILES_SITE};
-pub use channels::{ChannelWrite, NOT_ADDED};
+pub use channels::{CHANNEL_EMAIL, ChannelWrite, NOT_ADDED};
 pub use drive::{DRIVE_HOST, DriveFile, DriveTwist};
 pub use fixtures::FixtureError;
 pub use front::Front;

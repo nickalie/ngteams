@@ -38,10 +38,7 @@ pub enum ChannelChange {
     },
     Delete,
     CreateEmail,
-    UpdateEmail {
-        allowed_sender_type: String,
-        allowed_domains: Vec<String>,
-    },
+    UpdateEmail(EmailSenders),
     RemoveEmail,
     AddMember {
         mri: String,
@@ -67,15 +64,16 @@ impl ChannelWrite {
                 Method::Post,
                 Some(json!({"allowedDomains":null,"allowedSenderType":"members"})),
             ),
-            ChannelChange::UpdateEmail {
-                allowed_sender_type,
-                allowed_domains,
-            } => (
-                Method::Put,
-                Some(
-                    json!({"allowedSenderType":allowed_sender_type,"allowedDomains":if allowed_domains.is_empty(){Value::Null}else{json!(allowed_domains)}}),
-                ),
-            ),
+            ChannelChange::UpdateEmail(senders) => {
+                let domains = match senders {
+                    EmailSenders::Domains(domains) => json!(domains),
+                    _ => Value::Null,
+                };
+                (
+                    Method::Put,
+                    Some(json!({"allowedDomains": domains, "allowedSenderType": senders.key()})),
+                )
+            }
             ChannelChange::RemoveEmail => (Method::Delete, None),
             _ => return None,
         };
@@ -205,7 +203,7 @@ impl Prepared for ChannelWrite {
                 }
                 (Method::Delete, None)
             }
-            ChannelChange::CreateEmail | ChannelChange::UpdateEmail { .. } | ChannelChange::RemoveEmail => {
+            ChannelChange::CreateEmail | ChannelChange::UpdateEmail(_) | ChannelChange::RemoveEmail => {
                 return self.email_wire();
             }
         };
@@ -250,7 +248,91 @@ impl ChannelRead {
         if matches!(self, Self::Preferences { .. }) && !valid_preferences(&data.0) {
             return None;
         }
+        if matches!(self, Self::Email { .. }) && ChannelEmail::read(&data.0).is_none() {
+            return None;
+        }
         Some(data)
+    }
+
+    /// The answer a read that wasn't a success still gives: a channel with no email address answers `404` with
+    /// `{"errorCode":"NotFound"}`, read as an empty object ([`ChannelEmail::read`] finds no address in it).
+    #[must_use]
+    pub fn absent_answer(&self, status: u16, body: &[u8]) -> Option<ChannelData> {
+        let not_found = status == 404
+            && serde_json::from_slice::<Value>(body)
+                .is_ok_and(|value| value.get("errorCode").and_then(Value::as_str) == Some("NotFound"));
+        (matches!(self, Self::Email { .. }) && not_found).then(|| ChannelData(json!({})))
+    }
+}
+
+/// Who may send email to a channel's address (`allowedSenders.allowedSenderType`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EmailSenders {
+    Anyone,
+    Members,
+    Domains(Vec<String>),
+    /// A sender type no capture showed, kept as it was given.
+    Unknown(String),
+}
+
+impl EmailSenders {
+    /// The `allowedSenderType` it is sent as.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Anyone => "anyone",
+            Self::Members => "members",
+            Self::Domains(_) => "domains",
+            Self::Unknown(key) => key,
+        }
+    }
+}
+
+/// A channel's email address and who may send to it, as `beta/channels/<channel>/email` and its creation answer:
+/// `{"emailAddressDetails":{"emailId"},"allowedSenders":{"allowedSenderType","allowedDomains"}}`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ChannelEmail {
+    pub address: String,
+    pub senders: EmailSenders,
+}
+
+impl std::fmt::Debug for ChannelEmail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChannelEmail")
+            .field("senders", &self.senders)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ChannelEmail {
+    /// The address and its senders; `None` for an answer without an address.
+    #[must_use]
+    pub fn read(value: &Value) -> Option<Self> {
+        let address = value
+            .pointer("/emailAddressDetails/emailId")
+            .and_then(Value::as_str)
+            .filter(|address| !address.is_empty())?
+            .to_owned();
+        let senders = value.get("allowedSenders");
+        let kind = senders
+            .and_then(|senders| senders.get("allowedSenderType"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let domains = senders
+            .and_then(|senders| senders.get("allowedDomains"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let senders = match kind {
+            "anyone" => EmailSenders::Anyone,
+            "members" => EmailSenders::Members,
+            "domains" => EmailSenders::Domains(domains),
+            other => EmailSenders::Unknown(other.to_owned()),
+        };
+        Some(Self { address, senders })
     }
 }
 
@@ -493,5 +575,95 @@ mod response_tests {
                 .read_answer(br#"{"isPartialResponse":true}"#)
                 .is_none()
         );
+    }
+
+    // Synthetic answers in the shapes of a 2026-12-01 capture of browser Teams; the address is made up.
+    #[test]
+    fn a_channel_without_an_email_address_is_an_answer_not_a_failure() {
+        let read = ChannelRead::Email {
+            channel: "19:channel@thread.tacv2".to_owned(),
+        };
+        let missing = br#"{"errorCode":"NotFound","message":"An unexpected error(Type = NotFound) occurred."}"#;
+        let none = read.absent_answer(404, missing).expect("no address yet");
+        assert_eq!(ChannelEmail::read(&none.0), None);
+        assert!(read.absent_answer(403, missing).is_none());
+        assert!(read.absent_answer(404, br#"{"errorCode":"Forbidden"}"#).is_none());
+        assert!(
+            ChannelRead::Thread {
+                channel: "19:channel@thread.tacv2".to_owned()
+            }
+            .absent_answer(404, missing)
+            .is_none()
+        );
+        assert!(read.read_answer(br#"{"allowedSenders":{}}"#).is_none());
+    }
+
+    #[test]
+    fn an_email_answer_gives_the_address_and_every_captured_sender_type() {
+        let read = ChannelRead::Email {
+            channel: "19:channel@thread.tacv2".to_owned(),
+        };
+        let answer = |senders: Value| {
+            let body =
+                json!({"emailAddressDetails":{"emailId":"synthetic.example@example.invalid"},"allowedSenders":senders});
+            let data = read.read_answer(body.to_string().as_bytes()).expect("an address");
+            ChannelEmail::read(&data.0).expect("an address")
+        };
+        let email = answer(json!({"allowedSenderType":"members"}));
+        assert_eq!(email.address, "synthetic.example@example.invalid");
+        assert_eq!(email.senders, EmailSenders::Members);
+        assert!(!format!("{email:?}").contains("example.invalid"));
+        assert_eq!(
+            answer(json!({"allowedSenderType":"anyone"})).senders,
+            EmailSenders::Anyone
+        );
+        assert_eq!(
+            answer(json!({"allowedSenderType":"domains","allowedDomains":["example.com","example.org"]})).senders,
+            EmailSenders::Domains(vec!["example.com".to_owned(), "example.org".to_owned()])
+        );
+        let future = answer(json!({"allowedSenderType":"future"})).senders;
+        assert_eq!(future, EmailSenders::Unknown("future".to_owned()));
+        assert_eq!(future.key(), "future");
+    }
+
+    #[test]
+    fn email_writes_have_the_captured_bodies() {
+        let wire = |action: ChannelChange| {
+            ChannelWrite {
+                target: ChannelTarget {
+                    team: "19:team@thread.tacv2".to_owned(),
+                    team_group: "group".to_owned(),
+                    channel: "19:channel@thread.tacv2".to_owned(),
+                    channel_group: None,
+                    mailbox: None,
+                },
+                action,
+            }
+            .wire()
+            .expect("wire")
+        };
+        let create = wire(ChannelChange::CreateEmail);
+        assert_eq!((create.service, create.method), (Service::MiddleTier, Method::Post));
+        assert_eq!(
+            create.endpoint.segments(),
+            ["beta", "channels", "19:channel@thread.tacv2", "email"]
+        );
+        assert_eq!(
+            create.body,
+            Some(json!({"allowedDomains":null,"allowedSenderType":"members"}))
+        );
+        let domains = EmailSenders::Domains(vec!["example.com".to_owned(), "example.org".to_owned()]);
+        let update = wire(ChannelChange::UpdateEmail(domains));
+        assert_eq!(update.method, Method::Put);
+        assert_eq!(
+            update.body,
+            Some(json!({"allowedDomains":["example.com","example.org"],"allowedSenderType":"domains"}))
+        );
+        assert_eq!(
+            wire(ChannelChange::UpdateEmail(EmailSenders::Anyone)).body,
+            Some(json!({"allowedDomains":null,"allowedSenderType":"anyone"}))
+        );
+        let remove = wire(ChannelChange::RemoveEmail);
+        assert_eq!((remove.method, remove.body), (Method::Delete, None));
     }
 }

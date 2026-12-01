@@ -47,7 +47,12 @@ pub(crate) struct MadeChannel {
 pub(crate) struct Channels {
     pub(crate) made: Vec<MadeChannel>,
     pub(crate) writes: Vec<ChannelWrite>,
+    /// Each channel's email address as the middle tier answers it, by thread.
+    pub(crate) emails: std::collections::HashMap<String, Value>,
 }
+
+/// The made-up address a channel gets.
+pub const CHANNEL_EMAIL: &str = "0a1b2c3d.lab.example.com@teams.example.invalid";
 
 /// The answer to `request` when it is one of these; `None` for any other path.
 pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemplate> {
@@ -59,12 +64,16 @@ pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemp
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let method = request.method.as_str();
     let rest = match segments.as_slice() {
-        ["api", "mt", "part", _, rest @ ..] if matches!(rest, ["beta", "teams", ..]) => rest,
+        ["api", "mt", "part", _, rest @ ..]
+            if matches!(rest, ["beta", "teams", ..] | ["beta", "channels", _, "email"]) =>
+        {
+            rest
+        }
         ["fabric", _, "templates", "api", rest @ ..] | ["api", "userprofilesvc", _, "api", "v1.0", rest @ ..] => rest,
         _ => return None,
     };
     if let (["api", "mt", ..], [_, _, _, last]) = (segments.as_slice(), rest)
-        && !matches!(*last, "channels" | "setDefaultChannel")
+        && !matches!(*last, "channels" | "setDefaultChannel" | "email")
     {
         return None;
     }
@@ -88,6 +97,7 @@ pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemp
             record(state, method, format!("beta/teams/{channel}/setDefaultChannel"), body);
             status(200)
         }
+        (_, Some("api"), ["beta", "channels", channel, "email"]) => email(state, method, channel, &body),
         ("POST", Some("fabric"), ["teams", group, "channels"]) => {
             private(state, format!("teams/{group}/channels"), body)
         }
@@ -126,6 +136,46 @@ pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemp
         }
         _ => status(404),
     })
+}
+
+/// A channel's email address, as browser Teams saw it answered (capture 2026-12-01): none reads `404` `NotFound`.
+fn email(state: &mut State, method: &str, channel: &str, body: &Value) -> ResponseTemplate {
+    let path = format!("beta/channels/{channel}/email");
+    if method != "GET" {
+        record(state, method, path, body.clone());
+    }
+    let emails = &mut state.channels.emails;
+    match method {
+        "GET" => match emails.get(channel) {
+            Some(email) => json(200, email),
+            None => json(
+                404,
+                &json!({"errorCode": "NotFound", "message": "An unexpected error(Type = NotFound) occurred."}),
+            ),
+        },
+        "POST" => {
+            let email = emails.entry(channel.to_owned()).or_insert_with(|| {
+                json!({"emailAddressDetails": {"emailId": CHANNEL_EMAIL}, "allowedSenders": {"allowedSenderType": "members"}})
+            });
+            json(200, email)
+        }
+        "PUT" => match emails.get_mut(channel) {
+            Some(email) => {
+                let mut senders = json!({"allowedSenderType": body["allowedSenderType"]});
+                if body["allowedDomains"].is_array() {
+                    senders["allowedDomains"] = body["allowedDomains"].clone();
+                }
+                email["allowedSenders"] = senders;
+                status(200)
+            }
+            None => status(404),
+        },
+        "DELETE" => {
+            emails.remove(channel);
+            json(200, &json!(true))
+        }
+        _ => status(405),
+    }
 }
 
 fn record(state: &mut State, method: &str, path: String, body: Value) {

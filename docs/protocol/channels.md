@@ -388,9 +388,35 @@ dialog keeps keys of `channelNotificationSettings` it doesn't know. The notifier
 account only for "Show in Activity and banner", and such a reply only when replies are included or new threads are
 followed. A failed read leaves the dialog unable to save, so a default never overwrites unread settings.
 
-Channel email uses `beta/channels/<channel>/email`: a read returns `emailAddressDetails.emailId` and
-`allowedSenders` (`allowedSenderType`, `allowedDomains`). `NotFound` starts members-only address creation; other
-errors do not. Owners can change allowed senders/domains or remove the address; copy uses the desktop clipboard.
+### A channel's email address
+
+Seen 2026-12-01 in browser Teams (`team-manage`, a lab-only team). All requests go to the middle tier at
+`beta/channels/<channel>/email`, with the channel's thread id in the path as it is (`19:…@thread.tacv2`).
+
+- **Open.** "Get email address" in the channel menu reads the address. A channel with no address answers `404` with
+  `{"errorCode":"NotFound"}`. Teams then gives the channel an address at once with a `POST` of
+  `{"allowedDomains":null,"allowedSenderType":"members"}`. The `200` answer has the read's shape. Thus the dialog
+  never shows a separate "create" step.
+- **The dialog.** The title is "Get email address". A box shows `<channel> - <team> <<address>>`, selected. Under it
+  are "Remove email address" (a trash icon) and the "Advanced settings" expander. The buttons are Close and Copy.
+  Copy puts the box's text on the clipboard and closes the dialog.
+- **Advanced settings.** Three radios: "Anyone can send emails to this address", "Only members of this team" and
+  "Only email sent from these domains:". The domain box (placeholder "e.g. microsoft.com, gmail.com") is disabled
+  unless the third radio is chosen. A wrong list shows "Please enter a valid domain(s)." and disables Save. With the
+  expander open, Save takes the place of Copy. Save sends a `PUT` of `allowedSenderType` and `allowedDomains` (the
+  list, or `null`), answered `200` with no body, and closes the dialog. A later read gives the saved list.
+- **Remove.** "Remove email address" first asks "Are you sure you want to remove this channel's email address?"
+  with Back and Remove. Back returns to the dialog and keeps the address. Remove sends a `DELETE` (`200` `true`) and
+  closes the dialog. The next open gives the channel a new address.
+- **Failures.** Teams' texts for a failed read are "We couldn’t get the email address of this channel." and "Make
+  sure you're connected to the internet and try getting the email address for the channel again."; for a refusal,
+  "Sorry, you do not have access." and "Please contact your admin or IT for access to the channel email."
+
+The native dialog does the same. Any other failure than `404` `NotFound` is a failure, never a reason to create.
+A create whose next read still has no address is a failure too, so the dialog never creates twice. Only a team's
+owners see Remove and Advanced settings. The read-only mode shows the address and Copy only.
+
+### Sections and the rest
 
 Sections are the account's CSA `conversationFolders`, with `folderHierarchyVersion`, `conversationFolderOrder`
 and each folder's `conversationFolderItems`. Every operation reads a whole hierarchy first, rejects partial data

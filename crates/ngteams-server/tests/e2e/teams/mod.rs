@@ -4,6 +4,7 @@
 pub(crate) mod activity;
 mod channels;
 mod create;
+mod email;
 pub(crate) mod golden;
 mod join;
 mod manage;

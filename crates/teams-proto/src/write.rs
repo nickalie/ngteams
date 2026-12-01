@@ -10,7 +10,9 @@ mod calendar;
 mod call;
 mod channel;
 mod channel_admin;
-pub use channel_admin::{ChannelChange, ChannelData, ChannelRead, ChannelTarget, ChannelWrite};
+pub use channel_admin::{
+    ChannelChange, ChannelData, ChannelEmail, ChannelRead, ChannelTarget, ChannelWrite, EmailSenders,
+};
 mod chat;
 mod meeting_options;
 mod picture;

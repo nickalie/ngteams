@@ -24,7 +24,7 @@ mod channel_read;
 mod channel_sections;
 pub use channel_own::ChannelOwn;
 pub use channel_sections::{ChannelSection, ChannelSectionAction, ChannelSectionWrite, ChannelSections};
-pub use write::{ChannelChange, ChannelData, ChannelRead, ChannelTarget, ChannelWrite};
+pub use write::{ChannelChange, ChannelData, ChannelEmail, ChannelRead, ChannelTarget, ChannelWrite, EmailSenders};
 pub use write::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
 mod activity_settings;
 mod app_picture;

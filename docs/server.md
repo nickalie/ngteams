@@ -497,7 +497,12 @@ Limits: 200 standard and 30 private channels a team (`MaxChannelLimitExceeded`,
 `MaxPrivateChannelLimitExceeded`), 200 tags a team, 200 sections an account and 1000 channels a section; a team's
 code is 16 characters.
 
-Not served yet: a channel's email address, team apps and templates, the default team picture, channel moderation
+A standard channel's email address (`beta/channels/<channel>/email`, [channels.md](protocol/channels.md#a-channels-email-address))
+is kept in `channel_emails`. A channel without one reads `404` `NotFound`. Any member of the active team gives it one
+(`<8 hex>.<tenant>@<public host>`). The team's owners change who may send to it (`anyone`, `members`, or at most 100
+valid domains) or remove it. The server takes no mail, so the address is only shown and copied.
+
+Not served yet: mail to a channel's address, team apps and templates, the default team picture, channel moderation
 enforced on posts (the settings are kept and read back), and system
 messages (`ThreadActivity/…`) for a team's changes.
 

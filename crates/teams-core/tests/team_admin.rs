@@ -1346,6 +1346,43 @@ async fn channel_dialog_reads_reject_wrong_deleted_and_malformed_target_evidence
         );
     }
 }
+/// Browser Teams reads a channel with no email address as `404` `{"errorCode":"NotFound"}` (capture 2026-12-01) and
+/// creates one; it is an answer, not a failure. Synthetic values.
+#[tokio::test]
+async fn a_channel_email_read_takes_not_found_as_no_address_and_keeps_other_failures() {
+    use teams_proto::{ChannelEmail, ChannelRead};
+    let not_found = json!({"errorCode":"NotFound","message":"An unexpected error(Type = NotFound) occurred."});
+    let address = json!({"emailAddressDetails":{"emailId":"synthetic@example.invalid"},"allowedSenders":{"allowedSenderType":"members"}});
+    for (status, body, expected) in [
+        (404, not_found.clone(), Ok(None)),
+        (200, address, Ok(Some("synthetic@example.invalid"))),
+        (403, json!({"errorCode":"Forbidden"}), Err(Some("Forbidden"))),
+        (404, json!({"errorCode":"ChannelNotFound"}), Err(None)),
+    ] {
+        let mut rig = setup().await;
+        rig.settled().await;
+        rig.mock
+            .answer_next("GET", &format!("channels/{MANAGED}/email"), status, &body)
+            .await;
+        let result = rig
+            .handle
+            .requests()
+            .channel_data(ChannelRead::Email {
+                channel: MANAGED.into(),
+            })
+            .await;
+        let got = match &result {
+            Ok(data) => Ok(ChannelEmail::read(&data.0).map(|email| email.address)),
+            Err(EngineError::TeamNotChanged { code }) => Err(code.clone()),
+            Err(other) => panic!("{other:?}"),
+        };
+        let expected = expected
+            .map(|address| address.map(str::to_owned))
+            .map_err(|code| code.map(str::to_owned));
+        assert_eq!(got, expected, "{status} {body}");
+    }
+}
+
 #[tokio::test]
 async fn channel_section_remove_reconciles_absent_items_and_sends_one_versioned_present_change() {
     for present in [false, true] {
@@ -1444,10 +1481,7 @@ async fn standard_channel_settings_email_and_archive_use_fresh_operational_conte
         ),
         (ChannelChange::CreateEmail, "POST", "/email"),
         (
-            ChannelChange::UpdateEmail {
-                allowed_sender_type: "members".into(),
-                allowed_domains: vec!["example.test".into()],
-            },
+            ChannelChange::UpdateEmail(teams_proto::EmailSenders::Domains(vec!["example.test".into()])),
             "PUT",
             "/email",
         ),

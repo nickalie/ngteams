@@ -426,6 +426,13 @@ where
                 Ok(answer) => query
                     .read_answer(answer.body())
                     .ok_or(EngineError::TeamNotChanged { code: None }),
+                Err(HttpError::Status(answer)) => {
+                    query
+                        .absent_answer(answer.status(), answer.body())
+                        .ok_or_else(|| EngineError::TeamNotChanged {
+                            code: (answer.status() == 403).then(|| "Forbidden".to_owned()),
+                        })
+                }
                 Err(_) => Err(EngineError::TeamNotChanged { code: None }),
             };
             let _ = reply.send(answer);

@@ -149,7 +149,19 @@ impl World {
 }
 
 /// What someone on neither team tries: each answers 404 `NotFound`.
-pub(crate) const OUTSIDE: [(&str, &str, &str); 25] = [
+pub(crate) const OUTSIDE: [(&str, &str, &str); 29] = [
+    ("GET", "{MT}/channels/{channel}/email", ""),
+    (
+        "POST",
+        "{MT}/channels/{channel}/email",
+        r#"{"allowedDomains":null,"allowedSenderType":"members"}"#,
+    ),
+    (
+        "PUT",
+        "{MT}/channels/{channel}/email",
+        r#"{"allowedDomains":null,"allowedSenderType":"anyone"}"#,
+    ),
+    ("DELETE", "{MT}/channels/{channel}/email", ""),
     (
         "PATCH",
         "{MT}/teams/{team}",

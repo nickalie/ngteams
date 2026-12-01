@@ -80,7 +80,7 @@ fn validate(teams: &[teams_proto::Team], write: &ChannelWrite) -> Result<Decisio
         }
         ChannelChange::Delete => !team.archived && !channel.general && (manager || channel.can_delete),
         ChannelChange::CreateEmail => active && channel.kind == ChannelType::Standard && !team.about.guest,
-        ChannelChange::UpdateEmail { .. } | ChannelChange::RemoveEmail => {
+        ChannelChange::UpdateEmail(_) | ChannelChange::RemoveEmail => {
             active && manager && channel.kind == ChannelType::Standard
         }
         ChannelChange::Moderator { .. } => {

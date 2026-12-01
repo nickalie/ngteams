@@ -81,6 +81,15 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    channel_emails (channel_id) {
+        channel_id -> Text,
+        address -> Text,
+        senders -> Text,
+        domains -> Text,
+    }
+}
+
 diesel::joinable!(team_members -> teams (team_id));
 diesel::joinable!(channels -> teams (team_id));
 diesel::allow_tables_to_appear_in_same_query!(teams, team_members, channels, channel_roles, team_join_requests);
