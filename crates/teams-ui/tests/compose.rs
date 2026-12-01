@@ -2087,17 +2087,28 @@ fn a_group_chat_of_the_receipt_limit_shows_seen_and_one_more_never_does() {
 }
 
 #[test]
-fn a_chat_without_other_people_stops_its_horizon_poll() {
+fn a_chat_without_other_people_stops_its_horizon_poll_until_its_members_are_stored() {
     let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
     group_of(&rig, 0);
     let (view, cx, _) = chat_window(&rig, Settings::default());
     let mine = post_held(&rig, &view, cx);
-    assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Sent)));
+    assert_eq!(own_status(&view, cx), Some((mine.id.clone(), SendStatus::Sent)));
     let reads = horizon_reads(&rig);
-    assert!(reads > 0, "read once, for its members");
+    assert!(reads > 0, "read once, before its members were known");
     cx.executor().advance_clock(SEEN_POLL * 3);
     draw(cx);
     assert_eq!(reads, horizon_reads(&rig));
+
+    // the members are stored late: the next poll reads them, and then the horizons at once
+    rig.core
+        .members
+        .lock()
+        .unwrap()
+        .insert(AB.to_owned(), vec![Member::new(LAB_A, None), Member::new(LAB_B, None)]);
+    read_up_to(&rig, LAB_B, mine.arrival_time);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Seen)));
 }
 
 #[test]

@@ -11,8 +11,10 @@
 //! - **May have arrived** (the same red alert circle): the post's outcome is unknown; its row's line warns before
 //!   "Send again".
 //!
-//! The horizons are read when the newest own message changes, and then every [`SEEN_POLL`] while it is not seen, the
-//! chat is shown and can show it seen: no push of another member's read receipt was ever seen (`docs/protocol/trouter.md`).
+//! The members and their horizons are read when the newest own message changes, and then every [`SEEN_POLL`] while it
+//! is not seen and the chat is shown: no push of another member's read receipt was ever seen
+//! (`docs/protocol/trouter.md`). The members are read from the store and can change (or be stored late), so they are
+//! read on each poll; the service's horizons are read only while the members last read can show a message seen.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -155,12 +157,11 @@ impl ChatView {
         }));
     }
 
-    /// Whether the horizons are worth a read now: the chat is shown and can show a message seen, read receipts are on,
-    /// and its newest own message is not seen yet.
+    /// Whether the members and their horizons are worth a read now: the chat is shown, read receipts are on, and its
+    /// newest own message is not seen yet.
     fn seen_wanted(&self, cx: &App) -> bool {
         self.seen_by.poll.is_some()
             && self.shown == Visibility::Shown
-            && self.seen_by.receipts_possible()
             && self.settings.read(cx).sends_read_receipts()
             && self
                 .seen_by
@@ -169,18 +170,31 @@ impl ChatView {
                 .is_some_and(|(_, arrival)| !self.seen_by.seen(*arrival))
     }
 
-    /// Reads the chat's members and their read horizons, when wanted and no read is under way.
+    /// Reads the chat's members, and their read horizons while the members known can show a message seen, when wanted
+    /// and no read is under way; members that now can show it get their horizons read at once.
     pub(super) fn ask_seen(&mut self, cx: &mut Context<Self>) {
         if self.seen_by.reading || !self.seen_wanted(cx) {
             return;
         }
         self.seen_by.reading = true;
         let members = self.core.members(self.conversation.clone());
-        let horizons = self.core.member_horizons(self.conversation.clone());
+        let horizons = self
+            .seen_by
+            .receipts_possible()
+            .then(|| self.core.member_horizons(self.conversation.clone()));
         cx.spawn(async move |this, cx| {
             let members = members.await.ok();
-            let horizons = horizons.await.ok().flatten();
-            let _ = this.update(cx, |this, cx| this.seen_read(members, horizons, cx));
+            let skipped = horizons.is_none();
+            let horizons = match horizons {
+                Some(horizons) => horizons.await.ok().flatten(),
+                None => None,
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.seen_read(members, horizons, cx);
+                if skipped && this.seen_by.receipts_possible() {
+                    this.ask_seen(cx);
+                }
+            });
         })
         .detach();
     }
