@@ -2712,6 +2712,41 @@ fn an_acknowledgement_without_a_call_leg_of_another_call_changes_no_link() {
     }
 }
 
+/// A link the tracker doesn't bind (not a call controller's, or not of its operation's kind) is not the call's: a
+/// `callLeg` of that shape moves nothing, and a `hold` of that shape beside the call's own mixer link is dropped.
+#[test]
+fn an_acknowledgement_s_links_the_tracker_does_not_bind_are_not_the_call_s() {
+    let now = Instant::now();
+    let (mut calls, call) = up_with_a_call_leg(now);
+    let at = callback(&calls, "mediaRenegotiation");
+    calls.on_delivery(&delivery(&at, &negotiation()), Observed::Renegotiation, now);
+    drop(effects(&mut calls));
+    calls.answer_media(call, media()).unwrap();
+    drop(effects(&mut calls));
+    let acknowledged = latest_callback(&calls, "mediaAcknowledgement");
+    let mixer =
+        format!("{PROXY}/cc-zz-01-prod-aks.cc.skype.com/cc/v1/mcProxy/Call1/1/k27/9/applyChannelParameters?i=1");
+    let hold = |calls: &Calls| format!("{:?}", calls.call.as_ref().unwrap().hold);
+    for links in [
+        json!({"callLeg": conv(""), "mediaRenegotiation": retargeted_link("/renegotiate")}),
+        json!({"callLeg": null, "hold": conv("/hold"), "applyChannelParameters": mixer}),
+        json!({"callLeg": null, "hold": cc("mcProxy", "hold"), "applyChannelParameters": mixer}),
+    ] {
+        let acknowledgement =
+            json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": links});
+        let (own, own_hold) = (own_links(&calls), hold(&calls));
+        calls.on_delivery(&delivery(&acknowledged, &acknowledgement), Observed::Renegotiation, now);
+        assert!(events(&effects(&mut calls)).is_empty());
+        assert_eq!(own_links(&calls), own);
+        assert_eq!(hold(&calls), own_hold);
+    }
+    let channel_parameters = calls.call.as_ref().unwrap().group_media.channel_parameters.as_ref();
+    assert_eq!(
+        channel_parameters.map(teams_proto::CallLink::as_str),
+        Some(mixer.as_str())
+    );
+}
+
 /// The tracker follows no move of a call the account answered: an acknowledgement whose links name another call, its
 /// call leg too, changes none of the call's links.
 #[test]

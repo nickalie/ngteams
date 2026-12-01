@@ -6,7 +6,7 @@
 
 use base64::Engine as _;
 use serde_json::Value;
-use teams_proto::{CallLink, MediaContent};
+use teams_proto::{CallLink, CallOperation, MediaContent};
 use teams_proto::{INVITATION_EVENTS, Mri};
 
 /// An incoming call's invitation (`{"evt": 107 | 109, "gp": <base64 JSON>}` at the calling endpoint's root), read.
@@ -309,18 +309,27 @@ pub(crate) fn acknowledged_links(body: &[u8]) -> Option<Value> {
 }
 
 /// The links a media answer's acknowledgement `body` hands out, if it is a success that names one ([`Retarget`]) and
-/// every link in it that names a call names the same one ([`crate::track::links_call`], as the tracker decides it).
+/// every link in it that names a call names the same one: only the links the tracker binds from it
+/// ([`crate::track::controller_links_in`]), so the call never takes a link the transport refuses.
 pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
     let links = acknowledged_links(body)?;
-    let call = crate::track::links_call(cloud, links.as_object()?)?;
+    let (call, bound) = crate::track::controller_links_in(cloud, links.as_object()?)?;
     let links = serde_json::json!({ "links": links });
+    let bound_at = |operation: CallOperation, pointer: &str| {
+        link(cloud, &links, pointer).filter(|link| {
+            url::Url::parse(link.as_str()).is_ok_and(|url| bound.contains(&(operation, url.as_str().to_owned())))
+        })
+    };
     Some(Retarget {
         call,
-        renegotiation: link(cloud, &links, "/links/mediaRenegotiation"),
-        call_leg: link(cloud, &links, "/links/callLeg"),
-        group_media: GroupMediaLinks::of(cloud, &links),
-        hold: link(cloud, &links, "/links/hold"),
-        transfer: link(cloud, &links, "/links/transfer"),
+        renegotiation: bound_at(CallOperation::Renegotiate, "/links/mediaRenegotiation"),
+        call_leg: bound_at(CallOperation::KeepAlive, "/links/callLeg"),
+        group_media: GroupMediaLinks {
+            descriptions: bound_at(CallOperation::UpdateMediaDescriptions, "/links/updateMediaDescriptions"),
+            channel_parameters: bound_at(CallOperation::ApplyChannelParameters, "/links/applyChannelParameters"),
+        },
+        hold: bound_at(CallOperation::Hold, "/links/hold"),
+        transfer: bound_at(CallOperation::Transfer, "/links/transfer"),
     })
 }
 

@@ -794,7 +794,7 @@ fn acceptance_links_in(cloud: &Cloud, body: &[u8]) -> Option<(Controller, Vec<Li
 
 /// The call controller (host, call id) every link in `links` that names a call names; `None` unless they name one, and
 /// at least one does.
-pub(crate) fn links_call(cloud: &Cloud, links: &Map<String, Value>) -> Option<Controller> {
+fn links_call(cloud: &Cloud, links: &Map<String, Value>) -> Option<Controller> {
     let mut controller: Option<Controller> = None;
     for link in links.values() {
         let Some(url) = proxy_link_in(cloud, link) else {
@@ -814,7 +814,7 @@ pub(crate) fn links_call(cloud: &Cloud, links: &Map<String, Value>) -> Option<Co
 /// The call controller (host, call id) and the links of a mapped operation `links` names (an acceptance's
 /// `callAcceptance.links`, a retarget's `links`); `None` unless every link that names a call names the same one, and at
 /// least one does.
-fn controller_links_in(cloud: &Cloud, links: &Map<String, Value>) -> Option<(Controller, Vec<Link>)> {
+pub(crate) fn controller_links_in(cloud: &Cloud, links: &Map<String, Value>) -> Option<(Controller, Vec<Link>)> {
     const NAMES: [(CallOperation, &str, &str); 7] = [
         (CallOperation::Acknowledge, "acknowledgement", "callAcceptance"),
         (CallOperation::KeepAlive, "callLeg", "active"),
