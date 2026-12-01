@@ -314,22 +314,22 @@ pub(crate) fn acknowledged_links(body: &[u8]) -> Option<Value> {
 pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
     let links = acknowledged_links(body)?;
     let (call, bound) = crate::track::controller_links_in(cloud, links.as_object()?)?;
-    let links = serde_json::json!({ "links": links });
-    let bound_at = |operation: CallOperation, pointer: &str| {
-        link(cloud, &links, pointer).filter(|link| {
-            url::Url::parse(link.as_str()).is_ok_and(|url| bound.contains(&(operation, url.as_str().to_owned())))
-        })
+    let bound_at = |operation: CallOperation| {
+        bound
+            .iter()
+            .find(|(bound, _)| *bound == operation)
+            .and_then(|(_, url)| CallLink::parse_in(cloud, url))
     };
     Some(Retarget {
         call,
-        renegotiation: bound_at(CallOperation::Renegotiate, "/links/mediaRenegotiation"),
-        call_leg: bound_at(CallOperation::KeepAlive, "/links/callLeg"),
+        renegotiation: bound_at(CallOperation::Renegotiate),
+        call_leg: bound_at(CallOperation::KeepAlive),
         group_media: GroupMediaLinks {
-            descriptions: bound_at(CallOperation::UpdateMediaDescriptions, "/links/updateMediaDescriptions"),
-            channel_parameters: bound_at(CallOperation::ApplyChannelParameters, "/links/applyChannelParameters"),
+            descriptions: bound_at(CallOperation::UpdateMediaDescriptions),
+            channel_parameters: bound_at(CallOperation::ApplyChannelParameters),
         },
-        hold: bound_at(CallOperation::Hold, "/links/hold"),
-        transfer: bound_at(CallOperation::Transfer, "/links/transfer"),
+        hold: bound_at(CallOperation::Hold),
+        transfer: bound_at(CallOperation::Transfer),
     })
 }
 
