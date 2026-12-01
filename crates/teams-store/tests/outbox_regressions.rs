@@ -602,12 +602,12 @@ fn a_replaced_row_is_failed_without_an_attempt_and_only_while_it_is_this_runs_pe
     let mut observer = Store::open(&path).expect("second run");
 
     let error = observer
-        .outbox_replaced(pending.id, "synthetic newer row")
+        .outbox_fail_unsent(pending.id, "synthetic newer row")
         .expect_err("not this run's command");
     assert!(matches!(error, StoreError::OutboxNotSendable { id, state: OutboxState::Pending } if id == pending.id));
 
     let replaced = owner
-        .outbox_replaced(pending.id, "synthetic newer row")
+        .outbox_fail_unsent(pending.id, "synthetic newer row")
         .expect("replaced");
     assert_eq!(replaced.state, OutboxState::Failed);
     assert_eq!(replaced.attempts, 0);
@@ -615,7 +615,7 @@ fn a_replaced_row_is_failed_without_an_attempt_and_only_while_it_is_this_runs_pe
     assert_eq!(replaced.last_error.as_deref(), Some("synthetic newer row"));
 
     let error = owner
-        .outbox_replaced(pending.id, "again")
+        .outbox_fail_unsent(pending.id, "again")
         .expect_err("no longer pending");
     assert!(matches!(
         error,

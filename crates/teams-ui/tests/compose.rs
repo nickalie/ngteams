@@ -38,8 +38,8 @@ use teams_store::{Applied, Member, Message, OutboxEntry, OutboxState, Reaction, 
 use teams_ui::ViewTrace;
 use teams_ui::bridge::Core;
 use teams_ui::chat_view::{
-    ChatView, DEFAULT_QUICK_REACTIONS, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE, SEEN_POLL, SendStatus,
-    quick_reactions,
+    ChatView, DEFAULT_QUICK_REACTIONS, MAX_RECEIPT_PEOPLE, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE, SEEN_POLL,
+    SendStatus, quick_reactions,
 };
 use teams_ui::compose::{
     Candidate, Compose, EVERYONE_MAX_MEMBERS, Mode, PREVIEW_MAX, Quoted, READ_ONLY_APP, TYPING_EVERY, TypingThrottle,
@@ -2032,6 +2032,88 @@ fn a_group_chat_s_message_is_seen_once_everyone_read_it() {
     cx.executor().advance_clock(SEEN_POLL);
     draw(cx);
     assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Seen)));
+}
+
+/// How often the view read the members' horizons.
+fn horizon_reads(rig: &Rig) -> usize {
+    rig.core
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|asked| **asked == "member_horizons")
+        .count()
+}
+
+/// Makes the a–b chat a group of the account and `others` more people, and gives their MRIs.
+fn group_of(rig: &Rig, others: usize) -> Vec<String> {
+    let people: Vec<String> = (0..others).map(|other| format!("8:orgid:synthetic-{other}")).collect();
+    let mut members = vec![Member::new(LAB_A, None)];
+    members.extend(people.iter().map(|mri| Member::new(mri, None)));
+    rig.core.members.lock().unwrap().insert(AB.to_owned(), members);
+    people
+}
+
+#[test]
+fn a_group_chat_of_the_receipt_limit_shows_seen_and_one_more_never_does() {
+    for (others, seen) in [
+        (MAX_RECEIPT_PEOPLE - 1, SendStatus::Seen),
+        (MAX_RECEIPT_PEOPLE, SendStatus::Sent),
+    ] {
+        let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+        let people = group_of(&rig, others);
+        let (view, cx, _) = chat_window(&rig, Settings::default());
+        let mine = post_held(&rig, &view, cx);
+        for person in &people {
+            read_up_to(&rig, person, mine.arrival_time);
+        }
+        cx.executor().advance_clock(SEEN_POLL);
+        draw(cx);
+        assert_eq!(
+            own_status(&view, cx),
+            Some((mine.id, seen)),
+            "{} people in the chat",
+            others + 1
+        );
+        let reads = horizon_reads(&rig);
+        cx.executor().advance_clock(SEEN_POLL * 3);
+        draw(cx);
+        assert_eq!(
+            reads,
+            horizon_reads(&rig),
+            "no poll once it can't change: {others} others"
+        );
+    }
+}
+
+#[test]
+fn a_chat_without_other_people_stops_its_horizon_poll() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    group_of(&rig, 0);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mine = post_held(&rig, &view, cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Sent)));
+    let reads = horizon_reads(&rig);
+    assert!(reads > 0, "read once, for its members");
+    cx.executor().advance_clock(SEEN_POLL * 3);
+    draw(cx);
+    assert_eq!(reads, horizon_reads(&rig));
+}
+
+#[test]
+fn a_post_that_may_have_arrived_shows_so_not_failed() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mut maybe = row(9, &post("maybe"), OutboxState::Failed);
+    maybe.unreadable_seen_at = Some(NOON);
+    rig.send(Event::Queued(maybe));
+    draw(cx);
+    assert_eq!(
+        own_status(&view, cx),
+        Some(("pending-9".to_owned(), SendStatus::MayHaveArrived))
+    );
+    assert_eq!(SendStatus::MayHaveArrived.tip(false), "May have arrived");
+    assert!(cx.debug_bounds("send-status-pending-9").is_some());
 }
 
 #[test]

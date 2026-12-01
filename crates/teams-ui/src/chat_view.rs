@@ -4518,7 +4518,7 @@ impl ChatView {
                 .child(mark)
         });
         let status = item.own.then(|| {
-            let status = self.held_status(&item.id, cx);
+            let status = self.send_status(&item.id, cx);
             seen::mark_column(&item.id, status, self.group_receipts(), palette)
         });
         column

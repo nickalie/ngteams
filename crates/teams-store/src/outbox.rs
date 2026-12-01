@@ -503,7 +503,7 @@ impl Store {
     ///
     /// [`StoreError::UnknownOutboxEntry`] for no such row, [`StoreError::OutboxNotSendable`] for a row that isn't
     /// pending or belongs to another run, [`StoreError::Sqlite`] when the write fails.
-    pub fn outbox_replaced(&mut self, id: i64, error: &str) -> Result<OutboxEntry, StoreError> {
+    pub fn outbox_fail_unsent(&mut self, id: i64, error: &str) -> Result<OutboxEntry, StoreError> {
         let tx = self.conn.transaction()?;
         let row = entry(&tx, id)?;
         if row.state != OutboxState::Pending || row.run_id != self.run_id {

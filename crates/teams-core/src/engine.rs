@@ -2437,6 +2437,7 @@ where
             outbox.is_read_only(),
             teams,
             channels.app_reads(),
+            Arc::clone(&parts.client),
             outbox.holds().clone(),
         ));
         let catch_up = CatchUp::new(parts.client, Arc::clone(&outbox), me).with_meanwhile(inbox.clone());
@@ -3058,14 +3059,15 @@ where
     /// files shared with the chat's people, then sent. A share that fails fails the row unsent, told as
     /// [`Event::Outbox`]: the chat shows it failed, with "send again".
     async fn post_row(&mut self, id: i64) -> Result<OutboxEntry, EngineError> {
-        let shared = self.share_files(id).await;
-        self.outbox.holds().release(id);
-        if let Err(error) = shared {
+        if let Err(error) = self.share_files(id).await {
             log::info!("outbox row {id}: its files couldn't be shared, so it isn't sent");
-            let failed = self.store.outbox_replaced(id, &error.to_string())?;
+            // a row whose failure isn't stored stays held: released, the next tick would send it unshared
+            let failed = self.store.outbox_fail_unsent(id, &error.to_string())?;
+            self.outbox.holds().release(id);
             self.emit(Event::Outbox(failed.clone()));
             return Ok(failed);
         }
+        self.outbox.holds().release(id);
         self.send_row(id).await
     }
 

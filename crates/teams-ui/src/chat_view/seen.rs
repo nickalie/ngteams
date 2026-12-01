@@ -8,9 +8,11 @@
 //!   beside it. Teams shows one eye, not the readers' faces. In a group chat of more than [`MAX_RECEIPT_PEOPLE`]
 //!   people, and with the "send read receipts" setting off, no message is shown seen.
 //! - **Failed** (a red alert circle): the post was not sent; its row's line under it says so and offers "Send again".
+//! - **May have arrived** (the same red alert circle): the post's outcome is unknown; its row's line warns before
+//!   "Send again".
 //!
-//! The horizons are read when the newest own message changes, and then every [`SEEN_POLL`] while it is not seen and
-//! the chat is shown: no push of another member's read receipt was ever seen (`docs/protocol/trouter.md`).
+//! The horizons are read when the newest own message changes, and then every [`SEEN_POLL`] while it is not seen, the
+//! chat is shown and can show it seen: no push of another member's read receipt was ever seen (`docs/protocol/trouter.md`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -29,7 +31,7 @@ use crate::theme::{self, Palette};
 /// How often the members' read horizons are read again while the newest own message is not seen.
 pub const SEEN_POLL: Duration = Duration::from_secs(10);
 
-/// The largest group chat whose read receipts Teams shows.
+/// The most people (the account too) in a group chat whose read receipts Teams shows.
 pub const MAX_RECEIPT_PEOPLE: usize = 20;
 
 /// The side of the status icon.
@@ -42,6 +44,7 @@ pub enum SendStatus {
     Sent,
     Seen,
     Failed,
+    MayHaveArrived,
 }
 
 impl SendStatus {
@@ -51,7 +54,8 @@ impl SendStatus {
         match state {
             RowState::Sending | RowState::Waiting => Self::Sending,
             RowState::Sent => Self::Sent,
-            RowState::Denied | RowState::Failed | RowState::MayHaveArrived | RowState::EarlierSession => Self::Failed,
+            RowState::Denied | RowState::Failed | RowState::EarlierSession => Self::Failed,
+            RowState::MayHaveArrived => Self::MayHaveArrived,
         }
     }
 
@@ -63,6 +67,7 @@ impl SendStatus {
             Self::Sent => "sent",
             Self::Seen => "seen",
             Self::Failed => "failed",
+            Self::MayHaveArrived => "may-have-arrived",
         }
     }
 
@@ -75,6 +80,7 @@ impl SendStatus {
             Self::Seen if group => "Seen by everyone",
             Self::Seen => "Seen",
             Self::Failed => "Failed to send",
+            Self::MayHaveArrived => "May have arrived",
         }
     }
 
@@ -83,7 +89,7 @@ impl SendStatus {
             Self::Sending => Glyph::CIRCLE,
             Self::Sent => Glyph::CIRCLE_CHECK,
             Self::Seen => Glyph::EYE,
-            Self::Failed => Glyph::CIRCLE_ALERT,
+            Self::Failed | Self::MayHaveArrived => Glyph::CIRCLE_ALERT,
         }
     }
 }
@@ -113,16 +119,18 @@ impl SeenBy {
 
     /// Up to where every other person in the chat read: the oldest of their horizons; none while one has none.
     fn read_by_all(&self) -> Option<i64> {
-        let others = self.others.as_ref()?;
-        if others.is_empty() || others.len() > MAX_RECEIPT_PEOPLE {
-            return None;
-        }
+        let others = self.others.as_ref().filter(|others| receipts_shown(others))?;
         others
             .iter()
             .map(|other| self.horizons.get(other).copied())
             .collect::<Option<Vec<i64>>>()?
             .into_iter()
             .min()
+    }
+
+    /// Whether the chat can show a message seen: true until its members are read.
+    fn receipts_possible(&self) -> bool {
+        self.others.as_deref().is_none_or(receipts_shown)
     }
 
     /// Whether the chat has more than one other person.
@@ -147,11 +155,12 @@ impl ChatView {
         }));
     }
 
-    /// Whether the horizons are worth a read now: the chat is shown, read receipts are on, and its newest own message
-    /// is not seen yet.
+    /// Whether the horizons are worth a read now: the chat is shown and can show a message seen, read receipts are on,
+    /// and its newest own message is not seen yet.
     fn seen_wanted(&self, cx: &App) -> bool {
         self.seen_by.poll.is_some()
             && self.shown == Visibility::Shown
+            && self.seen_by.receipts_possible()
             && self.settings.read(cx).sends_read_receipts()
             && self
                 .seen_by
@@ -235,7 +244,8 @@ impl ChatView {
 
     /// The status a held own message shows, in a chat: the eye on the newest one everyone read, the check on the
     /// newest one when nobody read that far.
-    pub(super) fn held_status(&self, id: &str, cx: &App) -> Option<SendStatus> {
+    #[must_use]
+    pub fn send_status(&self, id: &str, cx: &App) -> Option<SendStatus> {
         if self.place != Place::Chat {
             return None;
         }
@@ -257,19 +267,18 @@ impl ChatView {
             ));
         }
         let (id, _) = self.seen_by.newest_own.as_ref()?;
-        Some((id.clone(), self.held_status(id, cx)?))
-    }
-
-    /// The status the held message `id` shows beside its bubble, if any.
-    #[must_use]
-    pub fn send_status(&self, id: &str, cx: &App) -> Option<SendStatus> {
-        self.held_status(id, cx)
+        Some((id.clone(), self.send_status(id, cx)?))
     }
 
     /// Whether the chat has more than one other person.
     pub(super) fn group_receipts(&self) -> bool {
         self.seen_by.group()
     }
+}
+
+/// Whether a chat whose people other than the account are `others` shows read receipts.
+fn receipts_shown(others: &[String]) -> bool {
+    !others.is_empty() && others.len() < MAX_RECEIPT_PEOPLE
 }
 
 /// Whether `message` can carry a send status: the account's own, neither a system line nor deleted.
@@ -283,7 +292,7 @@ pub(super) fn mark_column(key: &str, status: Option<SendStatus>, group: bool, pa
     let Some(status) = status else {
         return column.into_any_element();
     };
-    let colour = if status == SendStatus::Failed {
+    let colour = if matches!(status, SendStatus::Failed | SendStatus::MayHaveArrived) {
         theme::DANGER
     } else {
         palette.brand

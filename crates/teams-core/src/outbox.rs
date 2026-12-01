@@ -596,7 +596,7 @@ pub fn replace_older_marks(store: &mut Store, newer: &OutboxEntry) -> Result<Vec
         .collect();
     let mut replaced = Vec::with_capacity(older.len());
     for id in older {
-        replaced.push(store.outbox_replaced(id, REPLACED)?);
+        replaced.push(store.outbox_fail_unsent(id, REPLACED)?);
     }
     Ok(replaced)
 }

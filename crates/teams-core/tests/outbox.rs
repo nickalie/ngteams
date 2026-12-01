@@ -800,6 +800,36 @@ async fn a_permitted_send_posts_the_rows_client_message_id_and_takes_the_message
 }
 
 #[tokio::test]
+async fn a_held_row_is_not_sent_until_it_is_released() {
+    let setup = setup().await;
+    setup.created().await;
+    let mut store = setup.open_store();
+    let row = enqueue(&mut store, &hello()).unwrap();
+    setup.outbox.holds().hold(row.id);
+
+    assert!(
+        setup
+            .outbox
+            .send_due(&mut store, &setup.sync)
+            .await
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    let held = send(&setup, &mut store, &row).await;
+    assert_eq!((held.state, held.attempts), (OutboxState::Pending, 0));
+    assert!(setup.posted().await.is_empty(), "a held row isn't posted");
+
+    setup.outbox.holds().release(row.id);
+    let sent = setup.outbox.send_due(&mut store, &setup.sync).await.unwrap().rows;
+    assert_eq!(
+        sent.iter().map(|row| (row.id, row.state)).collect::<Vec<_>>(),
+        [(row.id, OutboxState::Sent)]
+    );
+    assert_eq!(setup.posted().await, [row.client_message_id]);
+}
+
+#[tokio::test]
 async fn without_a_location_the_message_id_is_the_arrival_time() {
     let setup = setup().await;
     Mock::given(method("POST"))

@@ -8,7 +8,8 @@
 //! - **Answered meanwhile**: every store query and cached person, team and chat listing. Person lookups wait for
 //!   the main loop. The teams scheduler lives here so its one read can start, settle and publish during catch-up.
 //!   The apps asks ([`AppReads`]) read the service only, never the store, so they go at once: a view's app lookup
-//!   (a chat list row asks whether a 1:1 chat is a bot's) never waits for the catch-up.
+//!   (a chat list row asks whether a 1:1 chat is a bot's) never waits for the catch-up. A chat's members' read
+//!   horizons ([`Inbox::member_horizons`]) go at once the same way.
 //! - **Priority reads**: opened conversations and older history use one foreground lane beside the pending
 //!   background read. Requests remain FIFO within that lane, except one for a conversation being read waits until
 //!   its cursor is stored. Duplicate message syncs share the successful result; canceled queued reads are skipped.
@@ -35,9 +36,9 @@ use std::collections::{HashMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, MutexGuard, OnceLock, PoisonError};
 
-use teams_proto::Credentials;
+use teams_proto::{Client, Credentials, HttpTransport};
 use teams_store::{Applied, OutboxEntry, ReadHorizon, Store, StoreError};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -60,6 +61,8 @@ pub(super) struct Inbox<C> {
     teams: std::sync::Mutex<Teams<C>>,
     /// The apps asks, answered at once (see the module docs).
     apps: AppReads<C>,
+    /// The client of the chat reads answered at once: the members' read horizons.
+    client: Arc<Client<HttpTransport<C>>>,
     /// The posts made here are held until the loop shares their files ([`Holds`]).
     holds: Holds,
     events: mpsc::UnboundedSender<Event>,
@@ -91,7 +94,12 @@ impl<C: Credentials + 'static> Inbox<C> {
         chat: String,
         reply: Responder<Option<Vec<teams_proto::chat::MemberHorizon>>>,
     ) {
-        self.apps.member_horizons(chat, reply);
+        crate::team_admin::spawn_read(Arc::clone(&self.client), reply, async move |client| {
+            teams_proto::chat::ChatReads::new(client)
+                .member_horizons(&chat)
+                .await
+                .ok()
+        });
     }
 
     #[expect(
@@ -106,6 +114,7 @@ impl<C: Credentials + 'static> Inbox<C> {
         read_only: bool,
         teams: Teams<C>,
         apps: AppReads<C>,
+        client: Arc<Client<HttpTransport<C>>>,
         holds: Holds,
     ) -> Self {
         Self {
@@ -116,6 +125,7 @@ impl<C: Credentials + 'static> Inbox<C> {
             read_only,
             teams: std::sync::Mutex::new(teams),
             apps,
+            client,
             holds,
             calls: OnceLock::new(),
             stopping: AtomicBool::new(false),
@@ -381,7 +391,7 @@ impl<C: Credentials + 'static> Inbox<C> {
                 None
             }
             Request::MemberHorizons(chat, reply) => {
-                self.apps.member_horizons(chat, reply);
+                self.member_horizons(chat, reply);
                 None
             }
             Request::Shutdown => {

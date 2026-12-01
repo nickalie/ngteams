@@ -1002,6 +1002,17 @@ async fn attachment_sharing_keeps_store_queries_and_seen_receipts_responsive() {
         "the mock has no file-profile service: the share fails, and nothing is sent"
     );
     assert!(row.last_error.is_some(), "{row:?}");
+    // send again shares the files again first: its share fails the same way, and the post still isn't sent
+    let resent = b.handle.resend(row.id).await.unwrap();
+    assert_eq!(
+        (resent.id, resent.state, resent.attempts),
+        (row.id, OutboxState::Failed, 0)
+    );
+    assert!(resent.last_error.is_some(), "{resent:?}");
+    let posted = lab.mock.received_requests().await.into_iter().any(|request| {
+        request.method.as_str() == "POST" && String::from_utf8_lossy(&request.body).contains("attached")
+    });
+    assert!(!posted, "a post whose files aren't shared never goes");
     receipt.await.unwrap();
     b.shutdown();
     assert_eq!(count.expect("file sharing must serve local requests").unwrap(), 0);
