@@ -53,7 +53,10 @@ class ChatsE2eTest {
         Harness.peerDoes("type")
         compose.waitForText("Sam Example is typing…")
         compose.shot("chat-open")
-        // the receipt goes once the chat has shown its newest message for a second, as on the desktop
+        // the receipt goes once the chat has shown its newest message for a second, as on the desktop; the test's main
+        // clock drives the app's delays, so the pause moves it
+        compose.mainClock.advanceTimeBy(READ_PAUSE_MS)
+        compose.waitForIdle()
         SystemClock.sleep(READ_PAUSE_MS)
 
         compose.onNodeWithTag("chat-back").performClick()
