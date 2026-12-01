@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use diesel_async::{AsyncConnection as _, RunQueryDsl};
 
-use super::schema::{calendar_attendees, calendar_events, meetings};
+use super::schema::{calendar_attendees, calendar_events, calendar_reminders, meetings};
 use crate::db::schema::users;
 use crate::db::users::User;
 use crate::db::{Db, DbError, with_conn};
@@ -152,6 +152,49 @@ pub(super) async fn users_by_id(db: &Db, ids: &[String]) -> Result<Vec<User>, Db
     with_conn!(db, |conn| Ok(users::table
         .filter(users::id.eq_any(ids))
         .select(User::as_select())
+        .load(conn)
+        .await?))
+}
+
+/// `user`'s own reminder of the event `event` (an occurrence's id, or a series'), `minutes` before its start or off
+/// (`None`): it overrides what the event's fields say for `user` alone. `series` is the series it belongs to.
+pub(super) async fn set_reminder(
+    db: &Db,
+    event: &str,
+    user: &str,
+    series: Option<&str>,
+    minutes: Option<i64>,
+) -> Result<(), DbError> {
+    with_conn!(db, |conn| {
+        diesel::insert_into(calendar_reminders::table)
+            .values((
+                calendar_reminders::event_id.eq(event),
+                calendar_reminders::user_id.eq(user),
+                calendar_reminders::series_id.eq(series),
+                calendar_reminders::minutes.eq(minutes),
+            ))
+            .on_conflict((calendar_reminders::event_id, calendar_reminders::user_id))
+            .do_update()
+            .set(calendar_reminders::minutes.eq(minutes))
+            .execute(conn)
+            .await?;
+    });
+    Ok(())
+}
+
+/// The own reminders kept of `events` (by their ids or their series'): `(event, user, minutes)`.
+pub(super) async fn reminders(db: &Db, events: &[String]) -> Result<Vec<(String, String, Option<i64>)>, DbError> {
+    with_conn!(db, |conn| Ok(calendar_reminders::table
+        .filter(
+            calendar_reminders::event_id
+                .eq_any(events)
+                .or(calendar_reminders::series_id.eq_any(events))
+        )
+        .select((
+            calendar_reminders::event_id,
+            calendar_reminders::user_id,
+            calendar_reminders::minutes
+        ))
         .load(conn)
         .await?))
 }

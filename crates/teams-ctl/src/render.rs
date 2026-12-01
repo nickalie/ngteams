@@ -760,6 +760,10 @@ fn event_written(written: &EventWritten) -> String {
         EventAction::Created => "created",
         EventAction::Cancelled => "cancelled",
         EventAction::Deleted => "deleted",
+        EventAction::ReminderOn => "reminder on",
+        EventAction::ReminderOff => "reminder off",
+        EventAction::MeetingStartedOn => "meeting started notification on",
+        EventAction::MeetingStartedOff => "meeting started notification off",
     };
     let mut text = match &written.id {
         Some(id) => format!("{action} {}\n", shown(id, false)),

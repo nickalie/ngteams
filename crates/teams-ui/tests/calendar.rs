@@ -1504,3 +1504,117 @@ fn a_person_s_calendar_shows_alone_or_goes_and_the_account_s_list_is_kept_in_the
     let stored = cx.update(|_, cx| settings.read(cx).settings().people_calendars.clone());
     assert_eq!(stored, [other, kept(&me, "riley@example.com", "Riley")]);
 }
+
+/// A Teams meeting of someone else's whose chat is [`ALERTS_CHAT`], its reminder 15 minutes before.
+fn alerted_meeting(id: &str, hour: u8) -> teams_core::CalendarEvent {
+    let mut meeting = invitation(id, hour);
+    meeting.online = true;
+    meeting.cancelled = false;
+    meeting.all_day = false;
+    meeting.meeting_chat = Some(ALERTS_CHAT.to_owned());
+    meeting.reminder = teams_core::EventReminder::Before(15);
+    meeting
+}
+
+const ALERTS_CHAT: &str = "19:meeting_MadeUpAlerts@thread.v2";
+
+#[test]
+fn a_meeting_s_card_turns_its_reminder_and_its_meeting_started_notification_off_each_with_one_write() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("calendar-card-alerts").is_some());
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    assert!(
+        cx.debug_bounds("calendar-card-reminder-scope").is_none(),
+        "a single meeting asks no scope"
+    );
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::Reminder { id, minutes: None }] if id == "alerted"
+    ));
+    let reminder = cx.update(|_, cx| view.read(cx).card().map(|shown| shown.event.reminder));
+    assert_eq!(reminder, Some(teams_core::EventReminder::Off));
+
+    answered(&rig);
+    click(cx, "calendar-card-start-alerts");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [_, EventWrite::StartAlerts { chat, on: false }] if chat == ALERTS_CHAT
+    ));
+    // each switch wrote once; on again, the reminder is Teams' default
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [_, _, EventWrite::Reminder { id, minutes: Some(15) }] if id == "alerted"
+    ));
+}
+
+#[test]
+fn an_occurrence_s_reminder_asks_this_event_or_all_events_in_the_series() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    let mut occurrence = alerted_meeting("occurrence", 10);
+    occurrence.kind = teams_core::EventKind::Occurrence;
+    occurrence.series_master_id = Some("master".to_owned());
+    let shown = Shown::of(std::rc::Rc::new(occurrence)).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    click(cx, "calendar-card-reminder");
+    assert!(
+        rig.core.calendar.lock().unwrap().writes.is_empty(),
+        "nothing before the scope"
+    );
+    assert!(cx.debug_bounds("calendar-card-reminder-scope").is_some());
+    answered(&rig);
+    click(cx, "calendar-card-reminder-series");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::Reminder { id, minutes: None }] if id == "master"
+    ));
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    click(cx, "calendar-card-reminder-event");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.last(),
+        Some(EventWrite::Reminder { id, minutes: Some(15) }) if id == "occurrence"
+    ));
+    // Cancel leaves it as it is
+    click(cx, "calendar-card-reminder");
+    click(cx, "calendar-card-reminder-scope-cancel");
+    assert_eq!(rig.core.calendar.lock().unwrap().writes.len(), 2);
+}
+
+#[test]
+fn a_reminder_that_was_not_changed_says_so_and_stays_on() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    click(cx, "calendar-card-reminder");
+    let reminder = cx.update(|_, cx| view.read(cx).card().map(|shown| shown.event.reminder));
+    assert_eq!(reminder, Some(teams_core::EventReminder::Before(15)));
+    let said = cx.update(|_, cx| view.read(cx).notice());
+    assert_eq!(said, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED));
+}
+
+#[test]
+fn a_muted_meeting_chat_shows_its_meeting_started_switch_off() {
+    let rig = Rig::start();
+    rig.core.channel_data.lock().unwrap().insert(
+        format!("preferences:{ALERTS_CHAT}"),
+        teams_proto::ChannelData(serde_json::json!({"id": ALERTS_CHAT, "properties": {"alerts": "false"}})),
+    );
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    answered(&rig);
+    click(cx, "calendar-card-start-alerts");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::StartAlerts { chat, on: true }] if chat == ALERTS_CHAT
+    ));
+}

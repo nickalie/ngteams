@@ -449,3 +449,58 @@ pub(super) async fn respond(
     repo::set_response(&app.db, &rows, &me.id, response, crate::chatsvc::now()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// `https://outlook.office.com/`: Outlook's own service, which takes an account's own reminder of an event.
+pub(crate) struct Outlook;
+
+impl crate::auth::extract::Audience for Outlook {
+    const AUDIENCE: &'static str = "https://outlook.office.com/";
+}
+
+/// `PATCH api/v2.0/me/events/<id>` on Outlook's service with `{"IsReminderOn", "ReminderMinutesBeforeStart"?}`: the
+/// caller's own reminder of an event on its calendar (an occurrence's id, or a series'), set or turned off for the
+/// caller alone, nobody told. An event that isn't on the caller's calendar is a 404; a change of any other field, or
+/// minutes past four weeks, a 400. The answer is the event's id and reminder, as Outlook's names them.
+pub(super) async fn outlook(
+    State(app): State<Arc<App>>,
+    me: crate::teams::Actor<Outlook>,
+    Path(id): Path<String>,
+    input: Result<Json<Value>, JsonRejection>,
+) -> Answer<Json<Value>> {
+    let input = body(input)?;
+    let minutes = reminder_asked(&input)?;
+    let found = Found::of(&app.db, &me.id, &id).await?;
+    let series = found
+        .occurrence
+        .map(|_| found.event.id.clone())
+        .or_else(|| found.event.series_id.clone());
+    repo::set_reminder(&app.db, &id, &me.id, series.as_deref(), minutes).await?;
+    Ok(Json(serde_json::json!({
+        "Id": id, "IsReminderOn": minutes.is_some(), "ReminderMinutesBeforeStart": minutes.unwrap_or(0),
+    })))
+}
+
+/// The reminder a change `sent` sets: `None` off, `Some(minutes)` on (Outlook's default, 15 minutes, when it names
+/// none). A change of anything else, or one that doesn't read, is refused.
+fn reminder_asked(sent: &Value) -> Answer<Option<i64>> {
+    let refused = || Error::BAD_REQUEST;
+    let sent = sent.as_object().ok_or_else(refused)?;
+    if sent
+        .keys()
+        .any(|key| key != "IsReminderOn" && key != "ReminderMinutesBeforeStart")
+    {
+        return Err(refused());
+    }
+    if !sent.get("IsReminderOn").and_then(Value::as_bool).ok_or_else(refused)? {
+        return Ok(None);
+    }
+    let minutes = match sent.get("ReminderMinutesBeforeStart") {
+        None => 15,
+        Some(minutes) => minutes.as_i64().ok_or_else(refused)?,
+    };
+    if (0..=4 * 7 * 24 * 60).contains(&minutes) {
+        Ok(Some(minutes))
+    } else {
+        Err(refused())
+    }
+}

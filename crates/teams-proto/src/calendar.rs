@@ -197,9 +197,16 @@ pub enum Reminder {
 
 impl Reminder {
     /// The reminder `entry` names: `Unknown` without a boolean `isReminderSet`, or when it is set without minutes that
-    /// read.
+    /// read. An event read whole leaves out each flag that is `false` (live 2026-12-01: a reminder turned off came back
+    /// with `reminderMinutesBeforeStart` alone), so minutes without the flag are a reminder turned off; the calendar
+    /// view's answer carries neither.
     fn of(entry: &Value) -> Self {
         match entry.get("isReminderSet").and_then(Value::as_bool) {
+            None if entry.get("isReminderSet").is_none()
+                && entry.get("reminderMinutesBeforeStart").is_some_and(Value::is_u64) =>
+            {
+                Self::Off
+            }
             Some(false) => Self::Off,
             Some(true) => entry
                 .get("reminderMinutesBeforeStart")

@@ -104,7 +104,66 @@ more than 10 minutes after the start doesn't. Join (the calendar's Join), Snooze
 the window card's 1, 5, 10 or 15 minutes, or until it starts) and Dismiss; a meeting that moves is reminded anew, its
 old notice closed, and one cancelled, declined or deleted closes its notice. The calendar is read from the service
 every 5 minutes (and the store every 15 s), so the reminders don't need the calendar view. Settings → Notifications →
-Meetings → "Meeting reminders" turns them off; notifications off and Do not disturb show none.
+Meetings → "Meeting reminders" turns them off; notifications off and Do not disturb show none. One meeting's reminder
+is turned off on its card (below, "Turning a meeting's alerts off").
+
+## Turning a meeting's alerts off
+
+Captured on 2026-12-01 in browser Teams with lab account a (`team-manage` steps: a single Teams meeting and a weekly
+series that a made, each with only lab account b invited; method, URL, header names, the request's keys and values
+and statuses only). Teams gives a meeting two alerts of the account's own, and turns each one off in its own place:
+
+- **The reminder** is in the event's full view of the calendar Teams embeds (Outlook's): the alarm clock button of its
+  ribbon opens "Don't remind me", "At time of event", "5 minutes before", "15 minutes before", "30 minutes before",
+  "1 hour before", "2 hours before", "12 hours before", "1 day before", "1 week before" and "Add email reminder".
+  The event's peek and its right-click menu have no reminder. An occurrence's "Open" asks first: "This event",
+  "This and all following events" or "All events in the series". A choice saves at once, with no Save.
+- **The meeting started notification** follows the meeting's chat: the chat's "..." menu (its header's or the chat
+  list's) has Mute, then Unmute. A muted chat shows a crossed-out bell in place of its picture, in the list and in
+  its header. The web client's code names a muted conversation (`ConversationMuted`) among the reasons it shows no
+  meeting started notification ([calling.md](calling.md#when-a-meeting-starts)). A series has one chat, so one
+  switch covers all of it. The capture found no other per-meeting switch for this notification.
+
+The calendar Teams embeds saves the reminder on Outlook's own service, not on the middle tier, with its token for
+`https://outlook.office.com/` (asked for as another app of Microsoft's than Teams):
+
+- `POST https://outlook.office.com/owa/service.svc?action=UpdateCalendarEvent&app=Calendar`, no body: the request is
+  JSON, `encodeURIComponent`-encoded, in the `x-owa-urlpostdata` header, beside `action` and `x-owa-actionsource`
+  (both `UpdateCalendarEvent`), `x-req-source: Calendar`, `x-owa-hosted-ux: true`, `x-owa-host-app: teams_desktop`
+  and a `prefer` that asks for immutable ids. The JSON: `{"__type": "UpdateCalendarEventJsonRequest:#Exchange",
+  "Header": {"RequestServerVersion": "V2018_01_08", "TimeZoneContext": {…}}, "Body": {"EventId": {"Id": <id>},
+  "ItemChange": {"Updates": [<SetItemField of ReminderIsSet>, <SetItemField of ReminderMinutesBeforeStart>],
+  "ItemId": {"Id": <id>}}, "EventScope": 0, "ShouldSendUpdateToAttendees": false, "TargetAudience": 0,
+  "ClientSupportsIrm": true}}`. "Don't remind me" sets `ReminderIsSet` `false` and `ReminderMinutesBeforeStart`
+  `null`. The service answered `200`.
+- The id is one event's for a single meeting, the occurrence's for "This event", the series master's for "All events
+  in the series"; `EventScope` was `0` in each of the three. Outlook names events by immutable ids (`AAkAL…`); the
+  middle tier's `objectId` is the item's regular id (`AAMkAD…`, URL-safe base64).
+- The attendees are not told, so an invitee turns off its own copy's reminder the same way.
+
+The native client's token for `https://outlook.office.com/` is the desktop Teams client's. Outlook's `service.svc`
+answered each of its requests (`UpdateCalendarEvent`, and a `GetCalendarEvent` read too, with and without the
+immutable-id `prefer` and the hosted headers) with `500` and `x-owa-error: ExAssertException`, live on 2026-12-01
+(lab b). On the same service with the same token, Outlook's REST API saves the same change: `PATCH
+https://outlook.office.com/api/v2.0/me/events/<middle tier id>` with `{"IsReminderOn": false}` (or `true` with
+`"ReminderMinutesBeforeStart": 15`) answered `200` with the event. Teams' own traffic uses the same REST API
+(`api/v2.0/me/messages`, above). Afterwards the middle tier's event read whole left `isReminderSet` out (it leaves out
+each `false` flag) and kept `reminderMinutesBeforeStart`: the native reader takes minutes without the flag as a
+reminder turned off.
+
+The chat's mute goes to the chat service, as a channel's does ([channels.md](channels.md)): `PUT
+v1/users/ME/conversations/<meeting chat>/properties?name=alerts` with `{"alerts": "false"}` (Mute) or `{"alerts":
+"true"}` (Unmute); `200` each. The account's own read of the conversation (`v1/users/ME/conversations/<chat>?view=
+msnp24Equivalent`) gives it back in `properties.alerts`.
+
+The native client (`teams_ui::calendar_view::alerts`) puts both on the event's card as two switches, **Reminder**
+and **Meeting started**, each with a bell that is crossed out while it is off. An occurrence's Reminder asks "This
+event" or "All events in the series". Reminder sends `SetEventReminder`, the REST `PATCH` above (on again: 15
+minutes before, the default). Meeting started sends `SetChatAlerts` for the meeting's chat. Both are typed writes
+through the outbox's calendar kind (`EventWrite::Reminder`, `EventWrite::StartAlerts`). The reminder then reads back as off, so no reminder shows;
+the meeting started banner looks at the chat's `properties.alerts` and shows none for a muted chat
+([calling.md](calling.md#when-a-meeting-starts)). `ngteamsctl calendar reminder <id> on|off|toggle [--series]` and
+`calendar meeting-started <id> on|off|toggle` set the same switches.
 
 ## Writing an event
 

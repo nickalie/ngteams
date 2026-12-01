@@ -35,6 +35,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    calendar_reminders (event_id, user_id) {
+        event_id -> Text,
+        user_id -> Text,
+        series_id -> Nullable<Text>,
+        minutes -> Nullable<BigInt>,
+    }
+}
+
+diesel::table! {
     meetings (chat_id) {
         chat_id -> Text,
         organizer_id -> Text,

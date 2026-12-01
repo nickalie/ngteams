@@ -36,8 +36,8 @@ use teams_proto::{
     CreateChannelEvent, CreateEvent, CreateOnlineMeeting, Credentials, CsaTeams, DeleteEvent, EventAttendee,
     EventDraft, EventRead, EventTime, FreeBusyAsk, FullEvent, HttpError, HttpTransport, MeetNow, MeetNowMeeting,
     MeetingChannel, MeetingDetails, MeetingThread, MeetingTimes, Organizer, PersonSchedule, Request, RespondEvent,
-    RsvpAnswer, ScheduledMeeting, Schedules, SetMeetingTitle, ShortProfileLookup, TimeZoneSettings, Transport,
-    UpdateChannelEvent, UpdateEvent, ZonedTime,
+    RsvpAnswer, ScheduledMeeting, Schedules, SetChatAlerts, SetEventReminder, SetMeetingTitle, ShortProfileLookup,
+    TimeZoneSettings, Transport, UpdateChannelEvent, UpdateEvent, ZonedTime,
 };
 use teams_store::{Store, StoreError, StoredEvent};
 use tokio::task::JoinSet;
@@ -96,6 +96,12 @@ pub enum EventWrite {
         post: String,
         message: Option<String>,
     },
+    /// The account's own reminder of the event `id` (an occurrence, or a series' master for the whole series) set
+    /// `minutes` before its start, or turned off (`None`), on Outlook's service: nobody else is told.
+    Reminder { id: String, minutes: Option<u32> },
+    /// The "meeting started" notification of the meeting whose chat is `chat` on or off: the chat unmuted or muted, as
+    /// Teams holds the notification back for a muted chat. A series has one chat, so this applies to all of it.
+    StartAlerts { chat: String, on: bool },
 }
 
 impl EventWrite {
@@ -108,6 +114,8 @@ impl EventWrite {
             Self::Cancel { .. } | Self::CancelInChannel { .. } => "cancellation",
             Self::Delete { .. } => "delete",
             Self::Respond { .. } => "answer",
+            Self::Reminder { .. } => "reminder",
+            Self::StartAlerts { .. } => "meeting started notification",
         }
     }
 }
@@ -188,10 +196,12 @@ impl EventWrite {
     #[must_use]
     pub fn touched(&self) -> Touched {
         match self {
-            Self::Create(_) | Self::CreateInChannel { .. } => Touched::default(),
-            Self::Update { id, .. } | Self::Cancel { id, .. } | Self::Delete { id } | Self::Respond { id, .. } => {
-                Touched::ids([id.clone()])
-            }
+            Self::Create(_) | Self::CreateInChannel { .. } | Self::StartAlerts { .. } => Touched::default(),
+            Self::Update { id, .. }
+            | Self::Cancel { id, .. }
+            | Self::Delete { id }
+            | Self::Respond { id, .. }
+            | Self::Reminder { id, .. } => Touched::ids([id.clone()]),
             Self::UpdateInChannel { event, .. } => {
                 Touched::ical_uids(event.get("iCalUID").and_then(Value::as_str).map(str::to_owned))
             }
@@ -671,6 +681,9 @@ where
                     Some(respond) => send(&outbox, &respond, kind).await,
                     None => Err(not_saved(kind, "no event")),
                 },
+                alert @ (EventWrite::Reminder { .. } | EventWrite::StartAlerts { .. }) => {
+                    alert_sent(&outbox, alert, kind).await
+                }
             };
             Box::new(WriteOver::of(
                 client.transport().cloud(),
@@ -1021,6 +1034,24 @@ async fn online_meeting<C: Credentials + 'static>(client: &Client<HttpTransport<
 }
 
 /// Sends `write` until it is answered or no further attempt may follow ([`CallRetries`]); the answer's body on a 2xx.
+/// A meeting's alert switched (`EventWrite::Reminder`, `EventWrite::StartAlerts`) sent as [`send`] sends a write.
+async fn alert_sent<T>(outbox: &Outbox<T>, write: EventWrite, kind: &'static str) -> Result<Vec<u8>, EngineError>
+where
+    T: Transport<Error = HttpError>,
+{
+    match write {
+        EventWrite::Reminder { id, minutes } => match SetEventReminder::new(id, minutes) {
+            Some(reminder) => send(outbox, &reminder, kind).await,
+            None => Err(not_saved(kind, "no event")),
+        },
+        EventWrite::StartAlerts { chat, on } => match SetChatAlerts::new(chat, on) {
+            Some(alerts) => send(outbox, &alerts, kind).await,
+            None => Err(not_saved(kind, "the meeting has no chat")),
+        },
+        _ => Err(not_saved(kind, "not a meeting's alert")),
+    }
+}
+
 async fn send<T, R>(outbox: &Outbox<T>, write: &R, kind: &'static str) -> Result<Vec<u8>, EngineError>
 where
     T: Transport<Error = HttpError>,

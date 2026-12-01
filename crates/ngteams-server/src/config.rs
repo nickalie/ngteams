@@ -28,7 +28,7 @@ const NOT_KEYS: [&str; 8] = [
 
 /// Audiences the client asks tokens for (`teams-proto`'s and `teams-auth`'s resources): a token request for any other
 /// resource is refused.
-pub const DEFAULT_AUDIENCES: [&str; 8] = [
+pub const DEFAULT_AUDIENCES: [&str; 9] = [
     "https://api.spaces.skype.com",
     "https://ic3.teams.office.com",
     "https://chatsvcagg.teams.microsoft.com",
@@ -37,6 +37,7 @@ pub const DEFAULT_AUDIENCES: [&str; 8] = [
     "https://graph.microsoft.com",
     "https://loki.delve.office.com",
     "https://outlook.office.com/search",
+    "https://outlook.office.com/",
 ];
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

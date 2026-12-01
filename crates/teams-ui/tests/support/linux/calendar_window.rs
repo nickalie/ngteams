@@ -1,4 +1,5 @@
-//! Synthetic calendar screenshots at 1024px and 1280px, in light and dark themes. No tenant is reached.
+//! Synthetic calendar screenshots at 1024px and 1280px, in light and dark themes, and a meeting's card with its
+//! Reminder and Meeting started switches on and off. No tenant is reached.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -70,7 +71,12 @@ fn parent() -> SandboxResult {
             return Ok(());
         };
         for (theme, name) in [(LIGHT_KEY, "light"), (DARK_KEY, "dark")] {
-            for mode in ["week", "day"] {
+            let cards: &[&str] = if width == 1280 {
+                &["alerts-on", "alerts-off"]
+            } else {
+                &[]
+            };
+            for mode in ["week", "day"].iter().chain(cards) {
                 let child_mode = format!("{theme}:{mode}");
                 let file = format!("calendar-{width}-{mode}-{name}.png");
                 shot(&sandbox, &child_mode, &file, width).map_err(|error| format!("{error}{}", sandbox.logs()))?;
@@ -121,7 +127,7 @@ fn child(mode: &str) -> SandboxResult {
     ui_sandbox::window_allowed()?;
     let (theme, mode) = mode.split_once(':').ok_or("bad calendar child mode")?;
     let theme = if theme == DARK_KEY { DARK_KEY } else { LIGHT_KEY };
-    let day = mode == "day";
+    let day = mode.to_owned();
     gpui_platform::linux(gpui::WindowingModes::WAYLAND)
         .with_assets(teams_ui::AppAssets)
         .run(move |cx: &mut App| {
@@ -131,7 +137,7 @@ fn child(mode: &str) -> SandboxResult {
                 }
             })
             .detach();
-            if let Err(error) = open(theme, day, cx) {
+            if let Err(error) = open(theme, &day, cx) {
                 eprintln!("calendar open: {error}");
                 cx.quit();
             }
@@ -139,9 +145,45 @@ fn child(mode: &str) -> SandboxResult {
     Ok(())
 }
 
-fn open(theme: &'static str, day: bool, cx: &mut App) -> gpui::Result<()> {
+/// The made-up Teams meeting whose card the alerts shots open, its reminder on or `off`.
+fn alerted(off: bool) -> Option<teams_ui::calendar::Shown> {
+    let body = serde_json::json!({
+        "objectId": "AAMkMadeUpAlerts",
+        "subject": "Synthetic planning",
+        "startTime": "2026-11-10T10:00:00",
+        "endTime": "2026-11-10T10:30:00",
+        "isOnlineMeeting": true,
+        "skypeTeamsData": serde_json::json!({"cid": ALERTS_CHAT}).to_string(),
+        "isOrganizer": false,
+        "myResponseType": "Accepted",
+        "organizerName": "Synthetic organizer",
+        "showAs": "Busy",
+        "isReminderSet": !off,
+        "reminderMinutesBeforeStart": 15,
+    });
+    let full = teams_proto::EventRead::new("AAMkMadeUpAlerts")?
+        .read_answer(&serde_json::to_vec(&body).ok()?)
+        .ok()?;
+    teams_ui::calendar::Shown::of(std::rc::Rc::new(full.event))
+}
+
+const ALERTS_CHAT: &str = "19:meeting_MadeUpAlerts@thread.v2";
+
+fn open(theme: &'static str, mode: &str, cx: &mut App) -> gpui::Result<()> {
+    let core = common::FakeCore::default();
+    let card = mode.strip_prefix("alerts-").map(|state| state == "off");
+    if card == Some(true) {
+        core.channel_data
+            .lock()
+            .map_err(|_| io::Error::other("poisoned"))?
+            .insert(
+                format!("preferences:{ALERTS_CHAT}"),
+                teams_proto::ChannelData(serde_json::json!({"id": ALERTS_CHAT, "properties": {"alerts": "false"}})),
+            );
+    }
+    let day = mode == "day";
     let parts = ShellParts {
-        core: Arc::new(common::FakeCore::default()),
+        core: Arc::new(core),
         models: Models::new(cx),
         settings: cx.new(|_| {
             SettingsModel::in_memory(Settings {
@@ -170,6 +212,9 @@ fn open(theme: &'static str, day: bool, cx: &mut App) -> gpui::Result<()> {
                 calendar.go_to(date, cx);
             }
             calendar.set_mode(if day { Mode::Day } else { Mode::WorkWeek }, cx);
+            if let Some(shown) = card.and_then(alerted) {
+                calendar.open_card(shown, cx);
+            }
         });
         after_frames(window, 30, |_, _| say("ready"));
     })?;

@@ -25,6 +25,8 @@ pub(super) struct Book<'a> {
     pub teams: HashMap<String, Team>,
     pub users: HashMap<String, User>,
     pub meetings: HashMap<String, Meeting>,
+    /// Each account's own reminder of an event, an occurrence or a series, by `(event, account)`: minutes, or off.
+    pub reminders: HashMap<(String, String), Option<i64>>,
 }
 
 /// One event for one reader: the row, the occurrence of it when the row is a series read by its occurrences, and
@@ -150,6 +152,11 @@ impl Shown<'_> {
             // an invitee's copy carries the invitee's own reminder, Outlook's default, not the organizer's
             fields.insert("isReminderSet".into(), json!(true));
             fields.insert("reminderMinutesBeforeStart".into(), json!(INVITEE_REMINDER_MINUTES));
+        }
+        let own = |event: &str| self.book.reminders.get(&(event.to_owned(), self.reader.to_owned()));
+        if let Some(minutes) = own(&id).or_else(|| series.as_deref().and_then(own)) {
+            fields.insert("isReminderSet".into(), json!(minutes.is_some()));
+            fields.insert("reminderMinutesBeforeStart".into(), json!(minutes.unwrap_or(0)));
         }
         if let Some(series) = series {
             fields.insert("seriesMasterId".into(), json!(series));

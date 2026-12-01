@@ -27,7 +27,8 @@
 //!
 //! A group chat's plain group call and a 1:1 call ring instead ([`crate::call_alert`]). None shows while the "Meeting
 //! started notification" switch is off ([`Settings::meeting_started`]), notifications are off, the account's status
-//! is Do not disturb, a call's Mute notifications holds them back, the channel is muted, or the account is in that
+//! is Do not disturb, a call's Mute notifications holds them back, the channel or the chat is muted (a meeting's
+//! Meeting started switch on its calendar card mutes its chat), or the account is in that
 //! call already; nor where its Join can't go (a build that shows no calls, the read-only mode). Each call shows one
 //! once, and none for a call whose end came first (a catch-up brings a page's messages in no set order).
 //!
@@ -869,6 +870,10 @@ async fn banner(
     }
     let (summary, body, join) = match place {
         StartedIn::GroupChat { huddle: false } => return None,
+        StartedIn::GroupChat { huddle: true } if chat_muted(core, conversation).await => {
+            log::debug!("meeting banner: none for {conversation}: the chat is muted");
+            return None;
+        }
         StartedIn::GroupChat { huddle: true } => (
             chat_name(core, conversation).await,
             format!("{name} started a meeting"),
@@ -903,8 +908,7 @@ async fn scheduled_banner(
     pushed: Option<&MeetingStartPush>,
 ) -> Option<(String, String, MeetingJoin)> {
     let conversation = &pending.conversation;
-    if channel && channel_muted(core, conversation).await {
-        log::debug!("meeting banner: none for {conversation}: the channel is muted");
+    if place_muted(core, conversation, channel).await {
         return None;
     }
     let found = if let Some(start) = pushed {
@@ -1000,6 +1004,29 @@ async fn channel_muted(core: &dyn Core, channel: &str) -> bool {
     read.map_or(true, |data| {
         crate::channel_management::ChannelNotifications::read(&data.0).muted
     })
+}
+
+/// Whether the account muted the channel (`channel`) or the meeting chat `conversation`, logged when it did.
+async fn place_muted(core: &dyn Core, conversation: &str, channel: bool) -> bool {
+    let (muted, place) = if channel {
+        (channel_muted(core, conversation).await, "channel")
+    } else {
+        (chat_muted(core, conversation).await, "meeting chat")
+    };
+    if muted {
+        log::debug!("meeting banner: none for {conversation}: the {place} is muted");
+    }
+    muted
+}
+
+/// Whether the account muted the chat `chat` (its Mute, or a meeting's Meeting started switch off): Teams shows no
+/// meeting started notification for a muted conversation. One whose properties can't be read counts as not muted.
+async fn chat_muted(core: &dyn Core, chat: &str) -> bool {
+    core.channel_data(teams_proto::ChannelRead::Preferences {
+        channel: chat.to_owned(),
+    })
+    .await
+    .is_ok_and(|data| teams_proto::muted_in(&data.0))
 }
 
 /// The chat's name as the list shows it, else [`NO_TITLE`].

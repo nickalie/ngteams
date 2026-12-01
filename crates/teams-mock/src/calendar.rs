@@ -118,12 +118,15 @@ pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<Resp
         .path_segments()?
         .map(|segment| percent_decode_str(segment).decode_utf8().ok().map(String::from))
         .collect::<Option<_>>()?;
+    let outlook = matches!(segments.as_slice(), [api, version, me, events, _]
+        if api == "api" && version == "v2.0" && me == "me" && events == "events");
     let rest = match segments.as_slice() {
         [api, mt, part, partition, rest @ ..]
             if api == "api" && mt == "mt" && part == "part" && partition == PARTITION =>
         {
             rest
         }
+        _ if outlook => &[],
         _ => return None,
     };
     let token = request
@@ -135,6 +138,10 @@ pub(crate) fn calendar_view(state: &mut State, request: &Request) -> Option<Resp
         .map(|(_, token)| token);
     if token.and_then(|token| state.account_by_token(token)).is_none() {
         return Some(status(401));
+    }
+    if outlook {
+        let id = segments.last().cloned().unwrap_or_default();
+        return Some(reminder(request, &id, &mut state.calendar_writes));
     }
     if let Some(answer) = writes(request, rest, &mut state.calendar_writes) {
         return Some(answer);
@@ -316,6 +323,28 @@ fn writes(request: &Request, rest: &[String], kept: &mut Kept) -> Option<Respons
     })
 }
 
+/// Outlook's `PATCH api/v2.0/me/events/<id>` with `{"IsReminderOn", "ReminderMinutesBeforeStart"?}`
+/// (`docs/protocol/calendar.md`, "Turning a meeting's alerts off"): the account's own reminder of the event kept for
+/// later reads, answered `200` with the event's id and reminder; an event of no made-up week or creation is a 404, as
+/// Outlook's for an id it doesn't hold.
+fn reminder(request: &Request, id: &str, kept: &mut Kept) -> ResponseTemplate {
+    let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+    let (Some(on), true) = (body["IsReminderOn"].as_bool(), request.method.as_str() == "PATCH") else {
+        return status(400);
+    };
+    let known = kept.created.contains_key(id) || id.starts_with("AAMkMadeUp");
+    if !known {
+        return answer(404, &json!({"error": {"code": "ErrorItemNotFound"}}));
+    }
+    let minutes = body["ReminderMinutesBeforeStart"].as_u64().unwrap_or(15);
+    kept.change(id, "isReminderSet", json!(on));
+    kept.change(id, "reminderMinutesBeforeStart", json!(minutes));
+    answer(
+        200,
+        &json!({"Id": id, "IsReminderOn": on, "ReminderMinutesBeforeStart": minutes}),
+    )
+}
+
 /// One event of the made-up weeks around now read whole, after the writes: its text, its reminder and each
 /// attendee's answer.
 fn week_event(kept: &Kept, id: &str) -> ResponseTemplate {
@@ -323,17 +352,19 @@ fn week_event(kept: &Kept, id: &str) -> ResponseTemplate {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(0));
     let start = now.div_euclid(DAY_MS) * DAY_MS - 35 * DAY_MS;
-    match events(start, start + 70 * DAY_MS)
+    let found = events(start, start + 70 * DAY_MS)
         .into_iter()
         .find(|event| event["objectId"] == *id)
-        .and_then(|event| kept.applied(event))
-    {
-        Some(mut event) => {
-            event["bodyContentType"] = json!("html");
-            event["bodyContent"] = json!("<div>Made-up notes</div>");
+        .map(|mut event| {
             // at fixed UTC times of the real week, a reminder's card would cover a window test run then
             event["isReminderSet"] = json!(false);
             event["reminderMinutesBeforeStart"] = json!(15);
+            event
+        });
+    match found.and_then(|event| kept.applied(event)) {
+        Some(mut event) => {
+            event["bodyContentType"] = json!("html");
+            event["bodyContent"] = json!("<div>Made-up notes</div>");
             // read whole, an event names each attendee's answer, as the service gives its organizer
             event["attendees"] = json!([
                 {"name": "Avery Example", "address": "avery@example.com", "status": {"response": "Accepted"}},

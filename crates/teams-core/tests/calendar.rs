@@ -914,3 +914,84 @@ async fn the_single_event_is_forgotten_once_changed_or_deleted_and_a_new_one_kep
     assert_eq!(week_now(rig, START).await, ["MadeUpEvent"]);
     assert!(week_now(rig, START + WEEK).await.is_empty());
 }
+
+const OUTLOOK: &str = "/api/v2.0/me/events/MadeUpEvent";
+
+#[tokio::test]
+async fn each_alert_switch_is_one_write_that_tells_nobody_and_a_refusal_is_not_sent_again() {
+    let rig = running_engine(true).await;
+    answer(
+        &rig.server,
+        "PATCH",
+        OUTLOOK,
+        200,
+        json!({"Id": "MadeUpEvent", "IsReminderOn": false}),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .and(wiremock::matchers::path_regex("/properties$"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&rig.server)
+        .await;
+    rig.handle
+        .write_event(EventWrite::Reminder {
+            id: "MadeUpEvent".to_owned(),
+            minutes: None,
+        })
+        .await
+        .unwrap();
+    let sent = requests(&rig.server, "PATCH", OUTLOOK).await;
+    assert_eq!(sent.len(), 1, "one attempt");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&sent[0].body).unwrap(),
+        json!({"IsReminderOn": false})
+    );
+
+    rig.handle
+        .write_event(EventWrite::StartAlerts {
+            chat: "19:meeting_MadeUp@thread.v2".to_owned(),
+            on: false,
+        })
+        .await
+        .unwrap();
+    let muted: Vec<Request> = rig
+        .server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.method.as_str() == "PUT" && request.url.path().ends_with("/properties"))
+        .collect();
+    assert_eq!(muted.len(), 1);
+    assert_eq!(muted[0].url.query(), Some("name=alerts"));
+    assert!(
+        muted[0]
+            .url
+            .path()
+            .starts_with("/api/chatsvc/amer/v1/users/ME/conversations/19")
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&muted[0].body).unwrap(),
+        json!({"alerts": "false"})
+    );
+
+    next_answer(
+        &rig.server,
+        "PATCH",
+        OUTLOOK,
+        404,
+        json!({"error": {"code": "ErrorItemNotFound"}}),
+    )
+    .await;
+    assert!(matches!(
+        rig.handle
+            .write_event(EventWrite::Reminder {
+                id: "MadeUpEvent".to_owned(),
+                minutes: Some(15),
+            })
+            .await,
+        Err(EngineError::EventNotSaved { kind: "reminder", .. })
+    ));
+    assert_eq!(requests(&rig.server, "PATCH", OUTLOOK).await.len(), 2, "not sent again");
+    rig.handle.shutdown();
+}

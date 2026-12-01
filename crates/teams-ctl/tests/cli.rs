@@ -1347,6 +1347,7 @@ fn calendar_write_cases() -> Vec<Case> {
         .into_iter()
         .chain(calendar_create_cases())
         .chain(calendar_cancel_cases())
+        .chain(calendar_alert_cases())
         .collect()
 }
 
@@ -1518,6 +1519,36 @@ fn calendar_cancel_cases() -> Vec<Case> {
             },
             response: written(EventAction::Deleted, "AAMk-quiet"),
             shows: &["deleted AAMk-quiet"],
+        },
+    ]
+}
+
+/// `calendar reminder` and `calendar meeting-started`.
+fn calendar_alert_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["calendar", "reminder", "AAMk-weekly", "off", "--series"],
+            account: None,
+            request: Request::SetEventAlert {
+                event: s("AAMk-weekly"),
+                alert: teams_ctl::protocol::EventAlert::Reminder,
+                op: teams_ctl::protocol::Toggle::Off,
+                series: true,
+            },
+            response: written(EventAction::ReminderOff, "AAMk-weekly"),
+            shows: &["reminder off AAMk-weekly"],
+        },
+        Case {
+            args: &["calendar", "meeting-started", "AAMk-sync", "toggle"],
+            account: None,
+            request: Request::SetEventAlert {
+                event: s("AAMk-sync"),
+                alert: teams_ctl::protocol::EventAlert::MeetingStarted,
+                op: teams_ctl::protocol::Toggle::Toggle,
+                series: false,
+            },
+            response: written(EventAction::MeetingStartedOn, "AAMk-sync"),
+            shows: &["meeting started notification on AAMk-sync"],
         },
     ]
 }

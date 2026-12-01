@@ -68,6 +68,14 @@ const BODY_LIMIT: usize = 1024 * 1024;
 /// The widest window one calendar read takes (the client asks for 62 days at most).
 const WIDEST_WINDOW_MS: i64 = 100 * 24 * 3_600_000;
 
+/// Outlook's REST service under `/outlook/api`: `PATCH v2.0/me/events/<id>`, an account's own reminder of an event
+/// (`docs/protocol/calendar.md`, "Turning a meeting's alerts off").
+pub(crate) fn outlook_router() -> Router<Arc<App>> {
+    Router::new()
+        .route("/outlook/api/v2.0/me/events/{id}", axum::routing::patch(write::outlook))
+        .layer(DefaultBodyLimit::max(BODY_LIMIT))
+}
+
 /// The calendar's routes, under the middle tier's base.
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -173,6 +181,17 @@ async fn book<'a>(app: &'a App, events: &[&Event]) -> Result<Book<'a>, DbError> 
             teams.insert(id.clone(), team);
         }
     }
+    let mut ids: Vec<String> = events
+        .iter()
+        .flat_map(|event| std::iter::once(event.id.clone()).chain(event.series_id.clone()))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let reminders = repo::reminders(&app.db, &ids)
+        .await?
+        .into_iter()
+        .map(|(event, user, minutes)| ((event, user), minutes))
+        .collect();
     Ok(Book {
         app,
         teams,
@@ -181,6 +200,7 @@ async fn book<'a>(app: &'a App, events: &[&Event]) -> Result<Book<'a>, DbError> 
             .into_iter()
             .map(|meeting| (meeting.chat_id.clone(), meeting))
             .collect(),
+        reminders,
     })
 }
 

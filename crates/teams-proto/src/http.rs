@@ -44,6 +44,13 @@ pub const IC3_AUDIENCE: &str = "https://ic3.teams.office.com";
 /// The Entra audience of the token the middle tier takes.
 pub const MIDDLE_TIER_AUDIENCE: &str = SPACES_RESOURCE;
 
+/// The Entra audience of the token Outlook's own service takes ([`Service::Outlook`]): the Outlook resource with its
+/// slash, as Teams asks for it (`docs/protocol/auth.md`, "Scope rule").
+pub const OUTLOOK_AUDIENCE: &str = "https://outlook.office.com/";
+
+/// Outlook's host ([`Service::Outlook`]).
+pub const OUTLOOK_HOST: &str = "outlook.office.com";
+
 /// The Entra audience of the token Microsoft Graph takes.
 pub const GRAPH_AUDIENCE: &str = "https://graph.microsoft.com";
 
@@ -451,6 +458,9 @@ impl<C: Credentials> HttpTransport<C> {
         if !request.write && request.service != Service::Calling {
             if request.service == Service::Substrate {
                 return Err(HttpError::Refused(Refusal::Substrate));
+            }
+            if request.service == Service::Outlook {
+                return Err(HttpError::Refused(Refusal::NotAllowed));
             }
             let outgoing = Outgoing {
                 method: request.method.to_reqwest(),
@@ -1061,6 +1071,7 @@ impl<C: Credentials> HttpTransport<C> {
                 .and_then(OnceLock::get)
                 .cloned()
                 .ok_or(refused(Refusal::NoLoki)),
+            Service::Outlook => fixed(format!("https://{OUTLOOK_HOST}/api"), "/outlook/api"),
         }
     }
 
@@ -1080,7 +1091,7 @@ impl<C: Credentials> HttpTransport<C> {
         // Cloud operations must use the typed route's independent lab/read-only checks and one-attempt policy.
         if matches!(
             service,
-            Service::Workflows | Service::WorkflowConnections | Service::WorkflowRuntime
+            Service::Workflows | Service::WorkflowConnections | Service::WorkflowRuntime | Service::Outlook
         ) {
             return Err(HttpError::Refused(Refusal::NotAllowed));
         }
@@ -1596,6 +1607,9 @@ impl<C: Credentials> Transport for HttpTransport<C> {
             if service == Service::Substrate {
                 return Err(HttpError::Refused(Refusal::Substrate));
             }
+            if service == Service::Outlook {
+                return Err(HttpError::Refused(Refusal::NotAllowed));
+            }
             let url = self.url_for(service, &endpoint)?;
             let outgoing = Outgoing {
                 method: reqwest::Method::GET,
@@ -1744,6 +1758,7 @@ fn audience(service: Service) -> Option<&'static str> {
         Service::WorkflowConnections => Some(crate::workflow::CONNECTION_AUDIENCE),
         Service::WorkflowRuntime => Some(crate::workflow::RUNTIME_AUDIENCE),
         Service::Loki | Service::LokiGlobal => Some(LOKI_AUDIENCE),
+        Service::Outlook => Some(OUTLOOK_AUDIENCE),
         Service::Trouter
         | Service::Calling
         | Service::Emoticons
@@ -1786,7 +1801,8 @@ fn plain_headers(service: Service, body: bool) -> Vec<(String, String)> {
         | Service::StaticAppPictures
         | Service::Substrate
         | Service::Loki
-        | Service::LokiGlobal => "application/json",
+        | Service::LokiGlobal
+        | Service::Outlook => "application/json",
     };
     // a picture's view and a thumbnail answer an image, as a browser's `<img>` asks for one
     let accept = match service {
@@ -1814,7 +1830,8 @@ fn plain_headers(service: Service, body: bool) -> Vec<(String, String)> {
         | Service::Emoticons
         | Service::Substrate
         | Service::Loki
-        | Service::LokiGlobal => "application/json",
+        | Service::LokiGlobal
+        | Service::Outlook => "application/json",
     };
     let mut headers = vec![(ACCEPT.as_str().to_owned(), accept.to_owned())];
     if body {
@@ -1885,7 +1902,8 @@ fn service_headers(service: Service) -> &'static [(&'static str, &'static str)] 
         | Service::StickerPreviews
         | Service::AppPictures
         | Service::StaticAppPictures
-        | Service::Substrate => &[],
+        | Service::Substrate
+        | Service::Outlook => &[],
     }
 }
 
@@ -1968,7 +1986,8 @@ fn on_base(service: Service, base: &Url, url: &Url, endpoint: &Endpoint) -> bool
         | Service::StaticAppPictures
         | Service::Substrate
         | Service::Loki
-        | Service::LokiGlobal => true,
+        | Service::LokiGlobal
+        | Service::Outlook => true,
     };
     plain
         && url.host_str() == base.host_str()

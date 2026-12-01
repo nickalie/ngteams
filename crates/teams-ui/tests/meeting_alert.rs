@@ -847,3 +847,39 @@ fn a_pushed_meet_now_of_a_group_chat_waits_for_the_chat_s_start_whose_join_can_g
     assert_eq!(a.server.shown().len(), 1);
     assert!(a.joinable(TRIO));
 }
+
+/// Marks `chat` muted (`properties.alerts` `"false"`), as the calendar card's Meeting started switch or the chat's Mute
+/// leaves it.
+fn mute(a: &Alerting, chat: &str) {
+    a.rig.core.channel_data.lock().unwrap().insert(
+        format!("preferences:{chat}"),
+        teams_proto::ChannelData(serde_json::json!({"id": chat, "properties": {"alerts": "false"}})),
+    );
+}
+
+#[test]
+fn a_muted_meeting_chat_shows_no_meeting_started_banner_from_the_chat_or_the_push() {
+    let a = Alerting::start(Settings::default());
+    a.calendar(running_meeting(Some(MEETING), None));
+    mute(&a, MEETING);
+    a.arrive(call_event(MEETING, "1", LAB_B, start()), Source::Delivery);
+    a.push(pushed(teams_core::MeetingStartKind::Meeting, MEETING, "call-2", LAB_B));
+    assert_eq!(a.server.shown(), []);
+    assert!(a.cards().is_empty());
+
+    // unmuted again, the next start shows
+    a.rig.core.channel_data.lock().unwrap().insert(
+        format!("preferences:{MEETING}"),
+        teams_proto::ChannelData(serde_json::json!({"id": MEETING, "properties": {"alerts": "true"}})),
+    );
+    a.arrive(call_event(MEETING, "3", LAB_B, start_of("call-3")), Source::Delivery);
+    assert_eq!(a.server.shown().len(), 1);
+}
+
+#[test]
+fn a_muted_group_chat_shows_no_banner_for_its_meet_now() {
+    let a = Alerting::start(Settings::default());
+    mute(&a, TRIO);
+    a.arrive(call_event(TRIO, "1", LAB_B, huddle(LAB_B)), Source::Delivery);
+    assert_eq!(a.server.shown(), []);
+}

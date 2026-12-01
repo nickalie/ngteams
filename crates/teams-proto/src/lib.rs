@@ -103,8 +103,8 @@ pub use giphy::{GiphyPicture, InlinePicture};
 pub use http::{
     AMS_HOST_SUFFIX, BuildError, CONNECT_TIMEOUT, CSA_AUDIENCE, Credentials, DEFAULT_RETRY_WAIT, EMOTICONS_HOST,
     Failure, FileBody, GIPHY_HOST, GRAPH_AUDIENCE, GRAPH_HOST, HttpError, HttpTransport, IC3_AUDIENCE, MAX_BODY,
-    MAX_PICTURE_BODY, MAX_RETRY_WAIT, MAX_SEGMENT_BODY, MIDDLE_TIER_AUDIENCE, PRESENCE_AUDIENCE, PROVISIONING_AUDIENCE,
-    RELAY_HOST, REQUEST_TIMEOUT, Refusal, STREAM_TIMEOUT, TROUTER_HOST,
+    MAX_PICTURE_BODY, MAX_RETRY_WAIT, MAX_SEGMENT_BODY, MIDDLE_TIER_AUDIENCE, OUTLOOK_AUDIENCE, OUTLOOK_HOST,
+    PRESENCE_AUDIENCE, PROVISIONING_AUDIENCE, RELAY_HOST, REQUEST_TIMEOUT, Refusal, STREAM_TIMEOUT, TROUTER_HOST,
 };
 pub use loki::{
     ClockTime, FreeBusyStatus, LOKI_AUDIENCE, LokiAnswerError, LokiConfiguration, LokiOrganization, LokiOutOfOffice,
@@ -186,6 +186,7 @@ pub use write::{
     EventDraft, EventShowAs, MeetNow, MeetNowMeeting, MeetingChannel, Organizer, RespondEvent, RsvpAnswer,
     UpdateChannelEvent, UpdateEvent, ZonedTime,
 };
+pub use write::{DEFAULT_REMINDER_MINUTES, SetChatAlerts, SetEventReminder, muted_in};
 pub use write::{
     DEFAULT_TIMER_MS, MeetingJoinInfo, MeetingTimer, MuteParticipants, TimerState, TimerUpdate, UpdateMeetingSettings,
     UpdateMeetingStates, meeting_locked,

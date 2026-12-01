@@ -277,3 +277,68 @@ async fn a_series_is_read_by_its_occurrences_and_changed_whole_or_one_at_a_time(
         server.stop().await;
     }
 }
+
+async fn set_reminder(seat: &Seat, id: &str, minutes: Option<u32>) -> Result<(), teams_core::EngineError> {
+    seat.engine
+        .write_event(EventWrite::Reminder { id: id.into(), minutes })
+        .await
+        .map(|_| ())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_account_turns_its_own_reminder_off_for_an_event_a_series_or_one_occurrence() {
+    for backend in backends() {
+        let server = server(backend).await;
+        let ada = Seat::new(&server, "ada@own.test", "Ada").await;
+        let bert = Seat::new(&server, "bert@own.test", "Bert").await;
+        let mut planning = draft("Planning", MONDAY + DAY + 9 * HOUR, 30);
+        planning.attendees = vec![super::meetings::invited("bert@own.test", "Bert", None, true)];
+        let created = super::meetings::create(&ada, planning).await;
+
+        set_reminder(&bert, &created.id, None).await.unwrap();
+        assert_eq!(week(&bert).await[0].reminder, teams_proto::EventReminder::Off);
+        assert_eq!(
+            week(&ada).await[0].reminder,
+            teams_proto::EventReminder::Before(15),
+            "the organizer's own stays"
+        );
+        set_reminder(&bert, &created.id, Some(15)).await.unwrap();
+        assert_eq!(week(&bert).await[0].reminder, teams_proto::EventReminder::Before(15));
+        let unknown = set_reminder(&bert, "0123456789abcdef", None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(unknown.contains("404"), "{unknown}");
+
+        let series = super::meetings::create(&ada, standup()).await;
+        set_reminder(&ada, &series.id, None).await.unwrap();
+        let occurrences: Vec<CalendarEvent> = week(&ada)
+            .await
+            .into_iter()
+            .filter(|event| event.series_master_id.as_deref() == Some(series.id.as_str()))
+            .collect();
+        assert!(occurrences.len() >= 2, "{occurrences:?}");
+        assert!(
+            occurrences
+                .iter()
+                .all(|event| event.reminder == teams_proto::EventReminder::Off)
+        );
+        set_reminder(&ada, &occurrences[0].id, Some(30)).await.unwrap();
+        let after: Vec<teams_proto::EventReminder> = week(&ada)
+            .await
+            .into_iter()
+            .filter(|event| event.series_master_id.as_deref() == Some(series.id.as_str()))
+            .map(|event| event.reminder)
+            .collect();
+        assert_eq!(
+            after[0],
+            teams_proto::EventReminder::Before(30),
+            "the occurrence's own wins"
+        );
+        assert!(
+            after[1..]
+                .iter()
+                .all(|reminder| *reminder == teams_proto::EventReminder::Off)
+        );
+    }
+}

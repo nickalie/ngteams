@@ -77,9 +77,10 @@ fn request_index(request: &Request) -> usize {
         Request::Recap { .. } => 54,
         Request::Transcript { .. } => 55,
         Request::Shared { .. } => 56,
+        Request::SetEventAlert { .. } => 57,
     }
 }
-const REQUESTS: usize = 57;
+const REQUESTS: usize = 58;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -165,6 +166,8 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":77,"cmd":"create_event","subject":"","start":"2026-11-02T10:00","repeat":"yearly"}"#,
     r#"{"id":78,"cmd":"cancel_event","event":"AAMk-synthetic","note":"Moved","series":true}"#,
     r#"{"id":79,"cmd":"cancel_event","event":"AAMk-synthetic"}"#,
+    r#"{"id":980,"cmd":"set_event_alert","event":"AAMk-synthetic","alert":"reminder","op":"off","series":true}"#,
+    r#"{"id":981,"cmd":"set_event_alert","event":"AAMk-synthetic","alert":"meeting_started","op":"toggle"}"#,
     r#"{"id":80,"cmd":"new_chat","people":["8:orgid:b","8:orgid:c"],"topic":"Lab plans","wait":true}"#,
     r#"{"id":81,"cmd":"rename_chat","chat":"19:x@thread.v2","name":"Lab plans","wait":true}"#,
     r#"{"id":82,"cmd":"rename_chat","chat":"Lab plans","name":""}"#,

@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::endpoint::{Endpoint, Method, Service};
 
 mod activity;
+mod alerts;
 mod availability;
 mod calendar;
 mod call;
@@ -20,6 +21,7 @@ pub use picture::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
 mod team;
 
 pub use activity::{ACTIVITY_FEED, MarkFeedRead, SetActivityRead, SetUserGraphSettings};
+pub use alerts::{DEFAULT_REMINDER_MINUTES, SetChatAlerts, SetEventReminder, muted_in};
 pub use availability::{ForceAvailability, ManualAvailability, SetEndpointAvailability};
 pub use calendar::{
     CancelChannelEvent, CancelEvent, CreateChannelEvent, CreateEvent, CreateOnlineMeeting, DeleteEvent, EventAttendee,

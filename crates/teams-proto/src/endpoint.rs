@@ -135,6 +135,10 @@ pub enum Service {
     /// card ([`crate::loki::LokiPerson`] and the other reads of [`crate::loki`]). Reads only; a read before the region
     /// was set is refused.
     Loki,
+    /// Outlook's REST service, `https://outlook.office.com/api/`, with the account's token for
+    /// `https://outlook.office.com/` ([`crate::OUTLOOK_AUDIENCE`]): the account's own reminder of an event
+    /// ([`crate::SetEventReminder`]). Typed writes only; a read or a plain request naming it is refused.
+    Outlook,
 }
 
 /// A request's path under its service's base, as path segments (each sent as one encoded segment, so a `/` inside one

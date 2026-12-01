@@ -45,6 +45,7 @@ impl CalendarView {
         let actions = self.card_actions(&shown, palette, cx);
         let rsvp = self.rsvp_view(&event, palette, cx);
         let manage = self.manage_actions(&event, palette, cx);
+        let alerts = self.alerts_view(&event, palette, cx);
         let card = div()
             .debug_selector(|| "calendar-card".to_owned())
             .id("calendar-card")
@@ -89,6 +90,7 @@ impl CalendarView {
                     .overflow_hidden()
                     .child(preview)
             }))
+            .children(alerts)
             .children(actions)
             .children(manage);
         if let Some(at) = self.card_at {

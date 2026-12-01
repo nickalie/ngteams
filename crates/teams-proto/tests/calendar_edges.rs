@@ -524,9 +524,10 @@ fn an_event_s_reminder_reads_as_set_off_or_unknown() {
         with(json!({"isReminderSet": false, "reminderMinutesBeforeStart": 15})),
         EventReminder::Off
     );
+    // read whole, the middle tier leaves a `false` flag out
+    assert_eq!(with(json!({"reminderMinutesBeforeStart": 15})), EventReminder::Off);
     for unknown in [
         json!({}),
-        json!({"reminderMinutesBeforeStart": 15}),
         json!({"isReminderSet": true}),
         json!({"isReminderSet": true, "reminderMinutesBeforeStart": -5}),
         json!({"isReminderSet": "yes", "reminderMinutesBeforeStart": 15}),

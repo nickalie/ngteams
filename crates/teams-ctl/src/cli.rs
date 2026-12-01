@@ -22,8 +22,9 @@
 //!   `hangup`, `mute` and `camera` answer with the call's row as the app shows it once the engine took the ask, the
 //!   app answering within [`CALL_ANSWER`]. They default to the account ringing or in the call.
 //! - **Calendar**: `calendar` lists the account's events of today, or of the days `--from` and `--to` name;
-//!   `calendar show <id>` one event read whole, as the event card shows it. `calendar respond`, `create` and `cancel`
-//!   write the calendar as the event card and the New event form do, the app answering within [`EVENT_WRITE_ANSWER`];
+//!   `calendar show <id>` one event read whole, as the event card shows it. `calendar respond`, `create`, `cancel`,
+//!   `reminder` and `meeting-started` write the calendar as the event card and the New event form do, the app
+//!   answering within [`EVENT_WRITE_ANSWER`];
 //!   one still unanswered then may still go out ([`UNANSWERED_EVENT_WRITE`]). `join meeting <id>` opens a meeting's
 //!   pre-join as the calendar's Join does, and with `--now` joins it as the pre-join's Join now does, answering with
 //!   the call's row as `join` does.
@@ -73,7 +74,7 @@ use regex::Regex;
 use crate::client::{Client, ClientError, Events, Refused, Timeouts};
 use crate::path::{Env, Mode};
 use crate::protocol::{
-    CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER,
+    CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, EventAlert,
     EventFilter, EventLine, HISTORY_LOAD, Mention, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER,
     PRESENCE_WAIT, RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER,
     SHARED_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE,
@@ -461,7 +462,7 @@ pub enum JoinCommand {
     },
 }
 
-/// `calendar show`, `recap`, `transcript`, `respond`, `create` and `cancel`.
+/// `calendar show`, `recap`, `transcript`, `respond`, `create`, `cancel`, `reminder` and `meeting-started`.
 #[derive(Debug, Subcommand)]
 pub enum CalendarCommand {
     /// One event, by its id as `calendar` lists it, read whole as the event card shows it: the organizer and your
@@ -495,6 +496,23 @@ pub enum CalendarCommand {
     },
     /// Create an event as the New event form saves it: its invitation goes to each attendee. Prints the new event.
     Create(CreateArgs),
+    /// Turn a meeting's reminder on (15 minutes before), off or to the other state, as its card's Reminder switch does.
+    /// Only your own calendar changes: nobody is told.
+    Reminder {
+        /// The event's id, as `calendar` lists it.
+        event: String,
+        op: ToggleArg,
+        /// Change all events in the series, not only this occurrence.
+        #[arg(long)]
+        series: bool,
+    },
+    /// Turn a meeting's "meeting started" notification on, off or to the other state, as its card's Meeting started
+    /// switch does: off mutes the meeting's chat, as Teams does. A series has one chat, so this changes all of it.
+    MeetingStarted {
+        /// The event's id, as `calendar` lists it.
+        event: String,
+        op: ToggleArg,
+    },
     /// Cancel a meeting that you organize, as its card's Cancel meeting does: each attendee is told. An own event with
     /// no attendees or one cancelled already, and a meeting that its organizer cancelled, is deleted, as its card's
     /// Delete or Remove from calendar does. Another organizer's or a channel's meeting that still stands is refused.
@@ -1391,6 +1409,18 @@ fn calendar_request(command: &CalendarCommand) -> Request {
             note: note.clone(),
             series: *series,
         },
+        CalendarCommand::Reminder { event, op, series } => Request::SetEventAlert {
+            event: event.clone(),
+            alert: EventAlert::Reminder,
+            op: toggle(*op),
+            series: *series,
+        },
+        CalendarCommand::MeetingStarted { event, op } => Request::SetEventAlert {
+            event: event.clone(),
+            alert: EventAlert::MeetingStarted,
+            op: toggle(*op),
+            series: false,
+        },
     }
 }
 
@@ -1412,7 +1442,11 @@ fn writes_calendar(command: &Command) -> bool {
         command,
         Command::Calendar {
             command: Some(
-                CalendarCommand::Respond { .. } | CalendarCommand::Create(_) | CalendarCommand::Cancel { .. }
+                CalendarCommand::Respond { .. }
+                    | CalendarCommand::Create(_)
+                    | CalendarCommand::Cancel { .. }
+                    | CalendarCommand::Reminder { .. }
+                    | CalendarCommand::MeetingStarted { .. }
             ),
             ..
         }

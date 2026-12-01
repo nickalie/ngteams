@@ -697,7 +697,9 @@ meeting on the user's calendar by its chat (`skypeTeamsData`'s `cid`) and, for a
 `rid`), and shows it only from 15 minutes before its start to 5 minutes after its end (remote configuration
 `meetingStartedNotificationV2Settings.minutesBefore`/`minutesAfter`, those defaults). For the push, a meeting the
 calendar holds outside that window, or not at all, shows none, but one whose calendar can't be read shows; the chat
-service's start always needs the calendar's match. A muted chat is checked only for a Meet now. The banner: the
+service's start always needs the calendar's match. A muted chat is checked only for a Meet now, as read on
+2026-11-19; the bundle of 2026-12-01 names a muted conversation (`ConversationMuted`) among the reasons it shows
+none, and no capture shows a scheduled meeting's start in a muted chat. The banner: the
 subject (else the calendar's, else "(No title)"), "{{meetingCaller}} started the meeting" (the lobby's: "{{meetingCaller}}
 is waiting in the lobby. Join the meeting to let them in."; a Meet now's: "{{audioDropInCaller}} started a meeting"),
 Join and Message (a channel's: Join only), shown 20 s, with a ring of its own.
@@ -716,7 +718,10 @@ rung, so no invitation named the conversation, and the join is the one a callee 
 events hold a start no newer end ends, read from the store (at start, and after each start or end), since a catch-up
 brings a page's messages in no set order. The banner closes at its own call's end (one naming its start's `<callId>`,
 or one naming no call), not at another call's in the same chat, and none shows for a start whose end the store holds
-already (`teams_proto::start_ended`). Each decision is logged at debug level by the chat's id ("meeting banner: …").
+already (`teams_proto::start_ended`). None shows for a chat the account muted (`properties.alerts` `"false"` in its own
+read of the conversation): a Meet now's chat, or a meeting's chat that its calendar card's Meeting started switch
+muted ([calendar.md](calendar.md#turning-a-meetings-alerts-off)). Each decision is logged at debug level by the
+chat's id ("meeting banner: …").
 No lab capture holds the push yet (Linux lab runs wait for the server's keyring): its keys are the bundle's.
 
 ## The lobby

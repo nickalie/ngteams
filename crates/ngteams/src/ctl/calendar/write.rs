@@ -18,6 +18,12 @@
 //!   as its card offers only Decline there; `respond … decline` is named only where the card offers it. A channel's
 //!   meeting that still stands is refused too, as its card cancels it through its channel.
 //!
+//! - `calendar reminder` and `calendar meeting-started`: the event read whole, then its card's Reminder or Meeting
+//!   started switch set, only where the card offers them (a Teams meeting that stands, not all day). The reminder goes
+//!   on 15 minutes before or off, for the occurrence or, with `series`, its series' master; the meeting started
+//!   notification mutes or unmutes the meeting's chat. `toggle` reads the state first: the event's reminder, the
+//!   chat's properties.
+//!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
 
@@ -25,8 +31,8 @@ use teams_core::{
     CalendarEvent, EngineError, EventDraft, EventKind, EventResponse, EventShowAs, EventWrite, RsvpAnswer,
 };
 use teams_ctl::protocol::{
-    CtlError, ErrorCode, EventAction, EventWritten, NewEvent, RepeatChoice, Request, Response, RsvpChoice,
-    UNANSWERED_EVENT_WRITE, event_times,
+    CtlError, ErrorCode, EventAction, EventAlert, EventWritten, NewEvent, RepeatChoice, Request, Response, RsvpChoice,
+    Toggle, UNANSWERED_EVENT_WRITE, event_times,
 };
 use teams_ui::Core;
 use teams_ui::calendar::event_title;
@@ -42,7 +48,10 @@ use crate::ctl::address::engine_error;
 pub fn serves(request: &Request) -> bool {
     matches!(
         request,
-        Request::RespondEvent { .. } | Request::CreateEvent(_) | Request::CancelEvent { .. }
+        Request::RespondEvent { .. }
+            | Request::CreateEvent(_)
+            | Request::CancelEvent { .. }
+            | Request::SetEventAlert { .. }
     )
 }
 
@@ -91,9 +100,29 @@ pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Resul
             cancel(&removed, core.me(), note.as_deref())?
         }
         Request::CreateEvent(new) => (EventWrite::Create(draft(new)?), EventAction::Created),
+        Request::SetEventAlert {
+            event,
+            alert,
+            op,
+            series,
+        } => {
+            let full = core
+                .calendar_event(event.clone())
+                .await
+                .map_err(|error| unread(event, &error))?;
+            let asked = Alert {
+                alert: *alert,
+                op: *op,
+                series: *series,
+            };
+            alert_write(core, &full.event, asked).await?
+        }
         _ => return Err(CtlError::new(ErrorCode::BadRequest, "not a calendar write")),
     };
-    let target = target(&write);
+    let target = target(&write).or_else(|| match request {
+        Request::SetEventAlert { event, .. } => Some(event.clone()),
+        _ => None,
+    });
     let written = core.write_event(write).await.map_err(|error| not_written(&error))?;
     let created = written.created.map(|event| Box::new(row(&event, joinable)));
     Ok(Response::EventWritten(EventWritten {
@@ -135,6 +164,76 @@ pub fn respond(event: &CalendarEvent, me: &str, asked: &Rsvp<'_>) -> Result<(Eve
         comment: asked.send.then(|| note(asked.note)).flatten(),
     };
     Ok((write, action))
+}
+
+/// What `calendar reminder` and `calendar meeting-started` ask: the alert, its state, and for the whole series or not.
+#[derive(Clone, Copy, Debug)]
+pub struct Alert {
+    pub alert: EventAlert,
+    pub op: Toggle,
+    pub series: bool,
+}
+
+/// The switch `asked` of `event`'s card set (see the module docs).
+///
+/// # Errors
+/// [`ErrorCode::NotOffered`] where the card offers no such switch, or `series` for an event of no series.
+pub async fn alert_write(
+    core: &dyn Core,
+    event: &CalendarEvent,
+    asked: Alert,
+) -> Result<(EventWrite, EventAction), CtlError> {
+    let title = event_title(event);
+    if !event.online || event.cancelled || event.all_day {
+        return Err(CtlError::new(
+            ErrorCode::NotOffered,
+            format!("{title} is no Teams meeting that stands: its card has no alerts"),
+        ));
+    }
+    match asked.alert {
+        EventAlert::Reminder => {
+            let id = scope(event, asked.series)?;
+            let on = switched(asked.op, event.reminder != teams_core::EventReminder::Off);
+            let minutes = on.then_some(teams_proto::DEFAULT_REMINDER_MINUTES);
+            let action = if on {
+                EventAction::ReminderOn
+            } else {
+                EventAction::ReminderOff
+            };
+            Ok((EventWrite::Reminder { id, minutes }, action))
+        }
+        EventAlert::MeetingStarted => {
+            let Some(chat) = event.meeting_chat.clone() else {
+                return Err(CtlError::new(
+                    ErrorCode::NotOffered,
+                    format!("{title} has no meeting chat to mute"),
+                ));
+            };
+            let on = match asked.op {
+                Toggle::On => true,
+                Toggle::Off => false,
+                Toggle::Toggle => core
+                    .channel_data(teams_proto::ChannelRead::Preferences { channel: chat.clone() })
+                    .await
+                    .is_ok_and(|data| teams_proto::muted_in(&data.0)),
+            };
+            let action = if on {
+                EventAction::MeetingStartedOn
+            } else {
+                EventAction::MeetingStartedOff
+            };
+            Ok((EventWrite::StartAlerts { chat, on }, action))
+        }
+    }
+}
+
+/// The state `op` asks of a switch that is `on` now.
+fn switched(op: Toggle, on: bool) -> bool {
+    match op {
+        Toggle::On => true,
+        Toggle::Off => false,
+        Toggle::Toggle => !on,
+    }
 }
 
 /// The master of `event`'s series, read whole (a master is its own).

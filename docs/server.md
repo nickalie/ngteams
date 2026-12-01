@@ -521,6 +521,13 @@ account's token for `https://api.spaces.skype.com`; the shapes are those of `doc
   own reminder, Outlook's default of 15 minutes (`isReminderSet`, `reminderMinutesBeforeStart`), not the organizer's.
   A calendar request's body is at most
   1 MiB (an event's text can be long); a larger one is refused (400 `BadRequest`).
+- **An account's own reminder** is Outlook's REST API's: `PATCH outlook/api/v2.0/me/events/<id>` with
+  `{"IsReminderOn", "ReminderMinutesBeforeStart"?}` and the account's token for `https://outlook.office.com/`. It
+  keeps the reminder of the event, the occurrence or the series the id names for that account alone, nobody told
+  (`calendar_reminders`), and every read of the account's copy then gives it; an occurrence's own reminder wins over
+  its series'. An event that isn't on the account's calendar is a 404, a change of any other field a 400. A
+  meeting's "meeting started" switch mutes its chat (`properties?name=alerts`, as [Teams and
+  channels](#teams-and-channels) keep a channel's).
 - **A series** (`eventRecurrencePattern`, `eventRecurrenceRange`) is one row, read as its occurrences: the rule
   runs on the clock of the series' own zone (the `rrule` crate), so an occurrence keeps its time of day across a
   daylight-time change. An occurrence's id is the series' id, a dot and the occurrence's own start. One occurrence
@@ -1137,6 +1144,7 @@ hands out its GTM where it has one.
 | Files | (the origin) | `/sp/` | yes |
 | Loki | (the origin) | `/loki/` | yes |
 | Search | (the origin) | `/search/` | the title bar's suggestions and results ([Search](#search)) |
+| Outlook | (the origin) | `/outlook/api/` | `v2.0/me/events/<id>`: an account's own reminder ([The calendar and meetings](#the-calendar-and-meetings)) |
 | Flight proxy | (the origin) | `/flightproxy/api/v2/` | 1:1 calls |
 | TURN credentials | (the origin) | `/trap/tokens` | yes |
 | Power Automate (Flow API), webhooks | `workflowsService` announces it; requests go to the client's fixed base | `/workflows/` | the webhook workflows' subset, while `workflows.enabled` |

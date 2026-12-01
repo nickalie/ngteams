@@ -69,6 +69,7 @@ use crate::icons::{Glyph, selected_by};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
+mod alerts;
 mod card;
 mod filter;
 mod grid;
@@ -79,6 +80,7 @@ pub mod people;
 mod reveal;
 mod rsvp;
 
+pub use alerts::{REMINDER_NOT_CHANGED, START_ALERTS_NOT_CHANGED};
 pub use filter::{Hidden, Shows};
 pub use join_id::ID_INVALID;
 pub use meet_now::{MEET_NOW_FAILED, mail_link};
@@ -225,6 +227,8 @@ pub struct CalendarView {
     removal_note: Option<Entity<gpui_component::input::InputState>>,
     /// The card's answer to its invitation, while its note is written or it is being sent.
     rsvp: Option<rsvp::RsvpDraft>,
+    /// The card's Reminder and Meeting started switches of its meeting.
+    alerts: Option<alerts::CardAlerts>,
     /// What a control that can't act yet says, until closed.
     notice: Option<&'static str>,
     /// Join with an ID's panel, while it is open.
@@ -287,6 +291,7 @@ impl CalendarView {
             removal_series: false,
             removal_note: None,
             rsvp: None,
+            alerts: None,
             notice: None,
             join_id: None,
             meet_now: None,
@@ -401,6 +406,12 @@ impl CalendarView {
         matches!(self.loaded.get(&self.span()), Some(Loaded::Stored(_)))
     }
 
+    /// What a control that can't act said, while it shows.
+    #[must_use]
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice
+    }
+
     /// The event whose card is open.
     #[must_use]
     pub fn card(&self) -> Option<&Shown> {
@@ -462,12 +473,18 @@ impl CalendarView {
         // shows them (and what tells the organizer's meeting from an appointment)
         let id = shown.event.id.clone();
         let full = (!shown.event.cancelled && !self.core.read_only()).then(|| self.core.calendar_event(id.clone()));
+        let event = Rc::clone(&shown.event);
         self.card = Some(shown);
         self.rsvp = None;
+        self.ready_alerts(&event, cx);
         if let Some(full) = full {
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let Ok(full) = full.await else { return };
-                let _ = this.update(cx, |view, cx| view.card_read(&id, full.event.attendees, cx));
+                let _ = this.update(cx, |view, cx| {
+                    view.alerts_read(&id, full.event.reminder);
+                    view.card_read(&id, full.event.attendees, cx);
+                    cx.notify();
+                });
             })
             .detach();
         }
@@ -496,6 +513,7 @@ impl CalendarView {
         self.removal_series = false;
         self.removal_note = None;
         self.rsvp = None;
+        self.alerts = None;
         cx.notify();
     }
 

@@ -658,6 +658,8 @@ ngteamsctl calendar create --start YYYY-MM-DDTHH:MM [--end YYYY-MM-DDTHH:MM | --
     [--repeat weekdays|daily|weekly|monthly|yearly [--until YYYY-MM-DD]]
 ngteamsctl calendar create --all-day --start YYYY-MM-DD [--end YYYY-MM-DD] …   # the last day included
 ngteamsctl calendar cancel <event-id> [--note <text>] [--series]
+ngteamsctl calendar reminder <event-id> on|off|toggle [--series]
+ngteamsctl calendar meeting-started <event-id> on|off|toggle
 
 ngteamsctl calls
 ngteamsctl call <chat>
@@ -826,7 +828,7 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `teams_unread`. The read-only app reads recaps too.
 - **Calendar writes** go through the outbox as the calendar's own writes do: one attempt, and nothing is sent again
   after an unknown outcome. Each answers `event_written` with `action` (`accepted`, `tentative`, `declined`,
-  `created`, `cancelled` or `deleted`) and the event's `id`. `calendar respond` answers an invitation as the event
+  `created`, `cancelled`, `deleted`, or a switch's, below) and the event's `id`. `calendar respond` answers an invitation as the event
   card's buttons do: `--series` answers the whole series, `--no-send` does not tell the organizer, as "Email
   organizer" unticked. It answers only someone else's invitation that asks for an answer and is not cancelled.
   `calendar create` saves the fields of the New event form, with the form's defaults for the rest (busy, a reminder
@@ -839,6 +841,11 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   a channel's meeting that still stand give `not_offered`. An outcome
   that is not known gives `outcome_unknown`: the write may have been saved, so look at `calendar` or `calendar show`
   before you write it again. The app answers within 3 minutes.
+  `calendar reminder` and `calendar meeting-started` set the Reminder and Meeting started switches of a Teams
+  meeting's card (`action` `reminder_on`, `reminder_off`, `meeting_started_on` or `meeting_started_off`). The
+  reminder goes on 15 minutes before or off, for the occurrence or, with `--series`, the whole series; nobody else
+  is told. Meeting started off mutes the meeting's chat, as Teams does, so a series changes as a whole. Another event
+  gives `not_offered`.
 - **Calls** are asked as the call buttons ask them (the one-call rule, the call window and devices apply) and answer
   with the call's row once the engine took it. `mute` and `camera` with `on`/`off` change only what differs.
   `join meeting` opens the pre-join as the calendar's Join does; `--now` joins at once (microphone on, camera off).

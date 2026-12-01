@@ -404,6 +404,15 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         series: bool,
     },
+    /// Turn event `event`'s reminder or its meeting started notification on, off or to the other state, as its card's
+    /// Reminder and Meeting started switches do: the reminder of its whole series with `series`.
+    SetEventAlert {
+        event: String,
+        alert: EventAlert,
+        op: Toggle,
+        #[serde(default, skip_serializing_if = "is_false")]
+        series: bool,
+    },
     /// Open a Teams link (a meeting's join link) as the app would.
     OpenLink { url: String },
     /// Save attachments of a message in the folder `dir` (an absolute path), each file by the name it has in the
@@ -490,6 +499,16 @@ pub const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// How a local time of an event is spelled on the wire and the command line.
 pub const TIME_FORMAT: &str = "%Y-%m-%dT%H:%M";
+
+/// A meeting's alert the event card switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventAlert {
+    /// The account's reminder of the event.
+    Reminder,
+    /// The meeting started notification: the meeting's chat muted while it is off.
+    MeetingStarted,
+}
 
 /// An answer to an invitation, as the event card's buttons give it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1356,6 +1375,14 @@ pub enum EventAction {
     Cancelled,
     /// The event was deleted, as its card's Delete or Remove from calendar does.
     Deleted,
+    /// The event's reminder was turned on, 15 minutes before its start.
+    ReminderOn,
+    /// The event's reminder was turned off.
+    ReminderOff,
+    /// The meeting started notification was turned on: the meeting's chat unmuted.
+    MeetingStartedOn,
+    /// The meeting started notification was turned off: the meeting's chat muted.
+    MeetingStartedOff,
 }
 
 /// Someone an event invites.
