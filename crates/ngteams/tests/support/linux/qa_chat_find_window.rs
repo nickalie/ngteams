@@ -476,10 +476,7 @@ fn keyboard(user: &mut User<'_>) -> SandboxResult {
 fn other_chat_and_page(user: &mut User<'_>) -> SandboxResult {
     user.ctrl_f(AB_CHAT, "Find in chat")?;
     user.open_chat(ABC_CHAT)?;
-    let state = user.state()?;
-    ensure(state["find"].is_null(), || {
-        format!("another chat kept the pane: {}", state["find"])
-    })?;
+    user.until("another chat closed the pane", |state| state["find"].is_null())?;
     user.ctrl_f(ABC_CHAT, "Find in chat")?;
     let state = user.search("giraffe", |found| !found.is_empty())?;
     let found = hits(&state);

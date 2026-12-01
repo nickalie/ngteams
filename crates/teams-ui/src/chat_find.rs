@@ -4,7 +4,8 @@
 //!
 //! - **The pane** ([`ChatFind`]) is beside the conversation: its title ("Find in chat", or "Find in channel" in a
 //!   channel) and Close over a search box with its Go arrow, then the results. The box has the keyboard when the pane
-//!   opens, and again when Ctrl+F is pressed while it is open.
+//!   opens, and again when Ctrl+F is pressed while it is open or a result has opened its message (so the next word
+//!   searches, not sends).
 //! - **A search** starts on Enter or Go, as Teams' does: the store's messages of this conversation that hold every term
 //!   ([`Core::search`] with `within` the conversation), the newest first, each with its sender, time and the text
 //!   around the match, the matched terms marked. When the page is full, the older hits come as the list reaches its

@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use common::{LAB_A, LAB_B, Rig, Written};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use teams_core::Action;
 use teams_store::{ChannelKind, Conversation, ConversationKind, Member, Message, Team, TeamChannel};
 use teams_ui::ViewTrace;
 use teams_ui::chat_find::{ChatFind, Found, PLACEHOLDER};
@@ -487,6 +488,15 @@ fn a_word_typed_after_enter_on_a_hit_searches_again_and_sends_nothing() {
         cx.update(|_, cx| compose.read(cx).value(cx)).as_ref(),
         "",
         "the chat's box got nothing"
+    );
+    assert!(
+        !rig.core
+            .actions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|action| matches!(action, Action::Send { .. })),
+        "nothing was sent"
     );
     cx.simulate_keystrokes("down");
     draw(cx);
