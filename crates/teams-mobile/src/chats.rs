@@ -29,8 +29,8 @@ use teams_store::{Conversation, ConversationKind, Member, Message};
 use crate::error::MobileError;
 use crate::session::Change;
 
-/// The most chats the list holds.
-pub const LIST_LIMIT: usize = 500;
+/// The most conversations the list reads, as the desktop's list reads them all (`teams_ui::chat_list::ALL_CHATS`).
+pub const ALL_CHATS: usize = 10_000;
 /// How many of a chat's newest messages are looked through for its preview line.
 pub const PREVIEW_PAGE: usize = 20;
 /// How many of the top 1:1 chats' other ones the list watches: the chat view watches its senders too.
@@ -87,12 +87,14 @@ impl Presence {
     }
 }
 
-/// A face that an avatar shows: the initials of a name, in one of six colours ([`initials_colour`]).
+/// A face that an avatar shows: the initials of a name, in one of six colours ([`initials_colour`]); a blank face
+/// without them (no name, or one that Teams draws no initials for); a bot's head for a 1:1 chat with a bot or a service.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Face {
     pub initials: String,
     /// 0 to 5: the same name, the same colour.
     pub colour: u8,
+    pub bot: bool,
 }
 
 impl Face {
@@ -100,6 +102,28 @@ impl Face {
         Self {
             initials: initials(name),
             colour: initials_colour(name),
+            bot: false,
+        }
+    }
+
+    /// The face of someone (or a chat) called `name` when it is a name, else a blank one: never the initials of a
+    /// fallback word such as "Unknown user".
+    pub(crate) fn named(name: &str, named: bool) -> Self {
+        if named {
+            Self::of(name)
+        } else {
+            Self {
+                initials: String::new(),
+                ..Self::of(name)
+            }
+        }
+    }
+
+    pub(crate) fn bot() -> Self {
+        Self {
+            initials: String::new(),
+            colour: 0,
+            bot: true,
         }
     }
 }
@@ -117,7 +141,7 @@ pub struct ChatRow {
     /// The time of the last activity, as a list row shows it.
     pub time: String,
     pub unread: u64,
-    /// A 1:1 chat's other one, whose presence the row shows; never a bot.
+    /// A 1:1 chat's other one (the account itself for its notes), whose presence the row shows; never a bot.
     pub partner: Option<String>,
     pub presence: Presence,
 }
@@ -238,22 +262,26 @@ impl Rows {
         }
     }
 
-    /// The kept row of `conversation` when it was built from `from` and is not stale.
-    fn kept(&self, conversation: &Conversation, from: &Source) -> Option<Built> {
+    /// The kept row of `conversation` when it was built from `from` and neither `marks` nor a later mark make it stale.
+    fn kept(&self, conversation: &Conversation, from: &Source, marks: &Marks) -> Option<Built> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let built = state.built.get(&conversation.id)?;
-        let outdated = state.all_stale
+        let outdated = marks.all_stale
+            || marks.stale.contains(&conversation.id)
+            || state.all_stale
             || state.stale.contains(&conversation.id)
             || built.from != *from
             || built.people.iter().any(|mri| state.renamed.contains(mri));
         (!outdated).then(|| built.clone())
     }
 
-    /// Starts a load: what is stale now is built again by it.
-    fn start(&self) {
+    /// Starts a load: takes what is stale now, which the load builds again.
+    fn start(&self) -> Marks {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        state.all_stale = false;
-        state.stale.clear();
+        Marks {
+            all_stale: std::mem::take(&mut state.all_stale),
+            stale: std::mem::take(&mut state.stale),
+        }
     }
 
     /// Keeps the rows of a load. Someone renamed stays marked while a row still has no name for them: the event of a
@@ -271,6 +299,13 @@ impl Rows {
     }
 }
 
+/// What was stale when a load started.
+#[derive(Default)]
+struct Marks {
+    all_stale: bool,
+    stale: HashSet<String>,
+}
+
 /// Whether the chat list shows a conversation: not a channel, not one of the account's own streams.
 fn listed(conversation: &Conversation) -> bool {
     !conversation.id.starts_with("48:") && conversation.kind != ConversationKind::Channel
@@ -278,14 +313,14 @@ fn listed(conversation: &Conversation) -> bool {
 
 /// The list of the account that `requests` reaches (see the module docs).
 pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) -> Result<ChatList, MobileError> {
-    let conversations = requests.conversations(LIST_LIMIT).await?;
+    let conversations = requests.conversations(ALL_CHATS).await?;
     // without it (a read that failed), every chat is listed under the chats
     let listing = requests.chat_listing().await.unwrap_or_default();
-    rows.start();
+    let marks = rows.start();
     let mut built = Vec::new();
     for conversation in conversations.iter().filter(|conversation| listed(conversation)) {
         let from = Source::read(requests, conversation).await;
-        let row = match rows.kept(conversation, &from) {
+        let row = match rows.kept(conversation, &from, &marks) {
             Some(row) => row,
             None => build(requests, conversation, from).await,
         };
@@ -412,7 +447,7 @@ async fn notes_row(requests: &EngineRequests) -> Built {
     Built {
         id: NOTES.to_owned(),
         kind: ChatKind::Notes,
-        faces: vec![Face::of(name.as_deref().unwrap_or("You"))],
+        faces: vec![Face::named(name.as_deref().unwrap_or("You"), name.is_some())],
         name: shown,
         preview: chat_text::preview(&page, &me),
         last_activity: None,
@@ -465,7 +500,7 @@ pub(crate) async fn name_of(
     if others.is_empty() {
         let name = topic.unwrap_or("Chat").to_owned();
         return Naming {
-            faces: vec![Face::of(&name)],
+            faces: vec![Face::named(&name, topic.is_some())],
             name,
             partner: None,
             people: Vec::new(),
@@ -485,30 +520,26 @@ pub(crate) async fn name_of(
         .collect();
     if kind == ChatKind::OneToOne && others.len() == 1 {
         let (mri, name) = shown.swap_remove(0);
-        let name = name.unwrap_or_else(|| unnamed(&mri).to_owned());
-        return Naming {
-            faces: vec![Face::of(&name)],
-            name,
-            partner: has_presence(&mri).then_some(mri),
-            people,
-            nameless,
-        };
+        return one_to_one(mri, name, people, nameless);
     }
     let faces = if kind == ChatKind::Group && others.len() > 1 {
         shown
             .iter()
             .take(2)
-            .map(|(mri, name)| Face::of(name.as_deref().unwrap_or_else(|| unnamed(mri))))
+            .map(|(mri, name)| Face::named(name.as_deref().unwrap_or_else(|| unnamed(mri)), name.is_some()))
             .collect()
     } else {
         Vec::new()
     };
-    let name = match topic {
-        Some(topic) => topic.to_owned(),
-        None => members_named(&shown, others.len().saturating_sub(NAMED_MEMBERS)),
+    let (name, named) = match topic {
+        Some(topic) => (topic.to_owned(), true),
+        None => (
+            members_named(&shown, others.len().saturating_sub(NAMED_MEMBERS)),
+            shown.iter().all(|(_, name)| name.is_some()),
+        ),
     };
     let faces = if faces.is_empty() && kind != ChatKind::Meeting {
-        vec![Face::of(&name)]
+        vec![Face::named(&name, named)]
     } else {
         faces
     };
@@ -516,6 +547,23 @@ pub(crate) async fn name_of(
         name,
         faces,
         partner: None,
+        people,
+        nameless,
+    }
+}
+
+/// A 1:1 chat with `mri`, called `name` when it has one. A bot or a service has no presence and shows a bot's head, as
+/// the desktop draws it.
+fn one_to_one(mri: String, name: Option<String>, people: Vec<String>, nameless: Vec<String>) -> Naming {
+    let face = if has_presence(&mri) {
+        Face::named(name.as_deref().unwrap_or_default(), name.is_some())
+    } else {
+        Face::bot()
+    };
+    Naming {
+        faces: vec![face],
+        name: name.unwrap_or_else(|| unnamed(&mri).to_owned()),
+        partner: has_presence(&mri).then_some(mri),
         people,
         nameless,
     }

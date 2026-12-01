@@ -6,8 +6,14 @@ use std::collections::HashMap;
 use teams_app::chat_text::Clock;
 use teams_store::Message;
 
-use super::{ChatItem, ClockRecord, Context, MessageRow, arrange};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+
+use super::{ChatItem, ClockRecord, Context, MessageRow, arrange, tell_when_read};
 use crate::rich::{Block, Mark};
+use crate::session::Change;
 
 const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
 const BEN: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
@@ -21,6 +27,7 @@ const DAY: i64 = 24 * 60 * MINUTE;
 fn clock() -> Clock {
     ClockRecord {
         now_ms: NOW,
+        zone: "UTC".to_owned(),
         utc_offset_minutes: 0,
         twelve_hour: false,
     }
@@ -104,6 +111,7 @@ fn days_divide_and_one_sender_s_close_messages_group() {
     assert_eq!(rows(&shown)[0].face.initials, "BB");
     // a sender without a name is never shown by MRI
     assert_eq!(own.sender, "Unknown user");
+    assert_eq!(own.face.initials, "");
     assert_eq!(rows(&shown)[4].time, "15:30");
     assert!(!shown.iter().any(|item| matches!(item, ChatItem::NewMessages { .. })));
 }
@@ -184,4 +192,61 @@ fn a_meeting_s_event_is_a_line_that_ends_a_group() {
     assert!(rows(&shown)[1].header);
     // a 1:1 or group call's event is not shown
     assert!(items(CHAT, &messages[3..], (None, None)).is_empty());
+}
+
+/// Runs [`tell_when_read`] with a horizon that each look moves on by one from `start`, waiting `wait`; how many looks
+/// went and what was told.
+fn told_after(start: i64, error: bool, wait: Duration) -> (usize, Vec<Change>) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let looks = AtomicUsize::new(0);
+    let (queue, mut told) = mpsc::unbounded_channel();
+    let look = || {
+        let at = looks.fetch_add(1, Ordering::SeqCst);
+        async move {
+            if error {
+                Err(())
+            } else {
+                Ok(Some(start + i64::try_from(at).unwrap()))
+            }
+        }
+    };
+    runtime.block_on(tell_when_read(look, wait, CHAT.to_owned(), 10, queue.downgrade()));
+    drop(queue);
+    let mut changes = Vec::new();
+    while let Ok(change) = told.try_recv() {
+        changes.push(change);
+    }
+    (looks.load(Ordering::SeqCst), changes)
+}
+
+#[test]
+fn a_read_receipt_tells_the_chat_changed_once_the_store_shows_its_horizon() {
+    let chat = vec![Change::Conversation { id: CHAT.to_owned() }];
+    // the horizon reaches 10 at the third look
+    assert_eq!(told_after(8, false, Duration::from_secs(10)), (3, chat.clone()));
+    // a horizon that never comes: told after the wait
+    assert_eq!(told_after(-100, false, Duration::ZERO), (1, chat.clone()));
+    // a look that fails: told at once
+    assert_eq!(told_after(0, true, Duration::from_secs(10)), (1, chat));
+}
+
+#[test]
+fn a_read_receipt_tells_nothing_once_the_queue_is_gone() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    let (queue, _told) = mpsc::unbounded_channel::<Change>();
+    let weak = queue.downgrade();
+    drop(queue);
+    runtime.block_on(tell_when_read(
+        || async { Ok(Some(10)) },
+        Duration::ZERO,
+        CHAT.to_owned(),
+        10,
+        weak,
+    ));
 }

@@ -10,6 +10,8 @@ license.workspace = true
 [dependencies]
 # the times of a chat's messages and list rows (`chat_text`), in the zone the host gives
 chrono.workspace = true
+# a time's own offset in the host's named zone (`chat_text`): a daylight-saving change is not an hour off
+chrono-tz.workspace = true
 # an own server's account management: its first administrator created, a replaced password
 log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
 # a model choice is kept in the desktop's model catalog too

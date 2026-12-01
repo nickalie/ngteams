@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -80,8 +81,9 @@ private fun faceColours(
 }
 
 /**
- * The avatar of a chat or a person, [size] across: one face's initials, a group chat's two faces half each, or a
- * meeting chat's calendar; with the [presence] badge on its corner when it is known.
+ * The avatar of a chat or a person, [size] across: one face's initials (a blank face without them), a bot's head, a
+ * group chat's two faces half each, or a meeting chat's calendar; with the [presence] badge on its corner when it is
+ * known.
  */
 @Composable
 fun Avatar(
@@ -94,42 +96,76 @@ fun Avatar(
     Box(modifier = modifier.size(size)) {
         val dark = LocalTeamsPalette.current.dark
         val shape = Modifier.size(size).clip(CircleShape)
+        val colours = MaterialTheme.colorScheme
         when {
             kind == ChatKind.MEETING || faces.isEmpty() -> {
-                Box(
-                    modifier = shape.background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Glyphs.Calendar,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(size / 2),
-                    )
-                }
+                GlyphFace(Glyphs.Calendar, colours.primaryContainer to colours.primary, size, shape)
+            }
+
+            // the desktop's bot face: its head on the hover grey
+            faces.size == 1 && faces[0].bot -> {
+                GlyphFace(
+                    Glyphs.Bot,
+                    colours.surfaceVariant to colours.onSurfaceVariant,
+                    size,
+                    shape.testTag("avatar-bot"),
+                )
             }
 
             faces.size >= 2 -> {
                 Row(modifier = shape) {
                     Half(faces[0], dark, size)
-                    Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.background))
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(colours.background))
                     Half(faces[1], dark, size)
                 }
             }
 
             else -> {
-                val (tint, ink) = faceColours(faces[0], dark)
-                Box(modifier = shape.background(tint), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = faces[0].initials,
-                        color = ink,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = (size.value * INITIALS_SCALE).sp,
-                    )
-                }
+                OneFace(faces[0], dark, size, shape)
             }
         }
         PresenceBadge(presence, size * BADGE_SCALE, Modifier.align(Alignment.BottomEnd))
+    }
+}
+
+/** A glyph in the middle of an avatar: its [colours] are the fill and the glyph's tint. */
+@Composable
+private fun GlyphFace(
+    glyph: ImageVector,
+    colours: Pair<Color, Color>,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.background(colours.first), contentAlignment = Alignment.Center) {
+        Icon(imageVector = glyph, contentDescription = null, tint = colours.second, modifier = Modifier.size(size / 2))
+    }
+}
+
+/** One face: its initials on its colour, else a blank face. */
+@Composable
+private fun OneFace(
+    face: Face,
+    dark: Boolean,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val (tint, ink) = faceColours(face, dark)
+    Box(modifier = modifier.background(tint), contentAlignment = Alignment.Center) {
+        if (face.initials.isEmpty()) {
+            Icon(
+                imageVector = Glyphs.UserRound,
+                contentDescription = null,
+                tint = ink,
+                modifier = Modifier.size(size / 2).testTag("avatar-blank"),
+            )
+        } else {
+            Text(
+                text = face.initials,
+                color = ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (size.value * INITIALS_SCALE).sp,
+            )
+        }
     }
 }
 

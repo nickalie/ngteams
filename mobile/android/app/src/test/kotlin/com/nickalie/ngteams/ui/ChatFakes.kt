@@ -200,6 +200,7 @@ fun face(name: String): Face =
                 .take(2)
                 .joinToString(""),
         colour = (name.sumOf { it.code } % 6).toUByte(),
+        bot = false,
     )
 
 @Suppress("LongParameterList") // a made-up row: each field a test sets has its own default
@@ -412,11 +413,14 @@ class FakeChatView(
     val calls = mutableListOf<String>()
     var older = Older.BEGINNING
 
+    /** What the next calls of [older] answer, before [older]. */
+    val olders = ArrayDeque<Older>()
+
     override fun id() = chat
 
     override suspend fun older(): Older {
         calls += "older"
-        return older
+        return olders.removeFirstOrNull() ?: older
     }
 
     override suspend fun page(clock: ClockRecord): ChatPage {

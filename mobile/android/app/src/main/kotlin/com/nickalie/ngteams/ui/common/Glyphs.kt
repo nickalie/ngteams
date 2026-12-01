@@ -23,7 +23,18 @@ object Glyphs {
             "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
             "M3 9h18",
         )
+    val Bot =
+        lucide(
+            "bot",
+            "M12 8V4H8",
+            "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z",
+            "M2 14h2",
+            "M20 14h2",
+            "M15 13v2",
+            "M9 13v2",
+        )
     val Check = lucide("check", "M20 6 9 17l-5-5")
+    val UserRound = lucide("user-round", "M7 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0", "M20 21a8 8 0 0 0-16 0")
     val Clock = lucide("clock", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 6v6l4 2")
     val Minus = lucide("minus", "M5 12h14")
     val X = lucide("x", "M18 6 6 18", "m6 6 12 12")

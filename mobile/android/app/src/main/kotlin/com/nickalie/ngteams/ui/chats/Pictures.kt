@@ -1,5 +1,7 @@
 package com.nickalie.ngteams.ui.chats
 
+import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -11,6 +13,9 @@ import kotlinx.coroutines.withContext
 
 /** How many bytes of decoded pictures the app keeps. */
 private const val KEPT_BYTES = 32 * 1024 * 1024
+
+/** The most pixels of one decoded picture: far below what a canvas draws, and a few fit [KEPT_BYTES]. */
+private const val MOST_PIXELS = 4_000_000L
 
 /** What a picture's load gave. */
 sealed interface Loaded {
@@ -27,7 +32,8 @@ sealed interface Loaded {
 
 /**
  * The pictures of messages: read through the engine's download path ([ChatSource.picture], which keeps them for the
- * run and on disk), decoded off the main thread, and kept decoded while they fit [KEPT_BYTES].
+ * run and on disk), decoded off the main thread at about the size they are drawn at (a photo's original is far
+ * bigger), and kept decoded while they fit [KEPT_BYTES].
  */
 class Pictures(
     private val source: ChatSource,
@@ -64,7 +70,7 @@ class Pictures(
         val bitmap =
             picture?.let {
                 withContext(Dispatchers.Default) {
-                    BitmapFactory.decodeByteArray(it.bytes, 0, it.bytes.size)?.asImageBitmap()
+                    decodeSmall(it.bytes, widest())?.asImageBitmap()
                 }
             }
         if (bitmap == null) {
@@ -73,5 +79,33 @@ class Pictures(
         }
         kept.put(src, bitmap)
         return Loaded.Shown(bitmap)
+    }
+}
+
+/** The widest a message's picture is drawn, in pixels. */
+private fun widest(): Int = (PictureMax.value * Resources.getSystem().displayMetrics.density).toInt().coerceAtLeast(1)
+
+/**
+ * [bytes] decoded at a power of two below their size, as small as keeps them at least [widest] pixels wide and at
+ * most [MOST_PIXELS]; `null` when they are not a picture or do not fit in memory.
+ */
+internal fun decodeSmall(
+    bytes: ByteArray,
+    widest: Int,
+): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= widest ||
+        bounds.outWidth.toLong() / sample * (bounds.outHeight / sample) > MOST_PIXELS
+    ) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return try {
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    } catch (_: OutOfMemoryError) {
+        null
     }
 }

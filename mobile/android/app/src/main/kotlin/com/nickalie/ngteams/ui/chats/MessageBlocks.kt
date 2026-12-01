@@ -59,7 +59,7 @@ import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
 private val QuoteStep = 12.dp
 private val IndentStep = 16.dp
-private val PictureMax = 280.dp
+internal val PictureMax = 280.dp
 
 /** A picture without a given size is drawn at this width to height. */
 private const val PICTURE_RATIO = 4f / 3f

@@ -55,22 +55,25 @@ pub(crate) struct Teller {
     pub(crate) runtime: Handle,
 }
 
-/// The clock that the app gives: its time now, its zone's offset from UTC now, and its hour cycle.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+/// The clock that the app gives: its time now, its zone, and its hour cycle.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ClockRecord {
     pub now_ms: i64,
+    /// The IANA id of the zone ("Europe/Berlin"): each time takes its own offset in it.
+    pub zone: String,
+    /// The zone's offset from UTC now, for every time when this build does not know `zone`.
     pub utc_offset_minutes: i32,
     pub twelve_hour: bool,
 }
 
 impl ClockRecord {
-    pub(crate) fn clock(self) -> Clock {
+    pub(crate) fn clock(&self) -> Clock {
         let cycle = if self.twelve_hour {
             chat_text::HourCycle::Twelve
         } else {
             chat_text::HourCycle::TwentyFour
         };
-        Clock::new(self.now_ms, self.utc_offset_minutes, cycle)
+        Clock::in_zone(self.now_ms, &self.zone, self.utc_offset_minutes, cycle)
     }
 }
 
@@ -236,7 +239,7 @@ impl ChatView {
             return Ok(ChatHeader {
                 name: "Chat".to_owned(),
                 kind: ChatKind::Other,
-                faces: vec![Face::of("Chat")],
+                faces: vec![Face::named("Chat", false)],
                 partner: None,
                 presence: Presence::Unknown,
             });
@@ -261,14 +264,16 @@ impl ChatView {
         })
     }
 
-    /// The names of `senders`, each asked one time.
+    /// The names of the senders of `messages`, each asked one time: the profile's, else the name the message gave; a
+    /// sender with neither is left out.
     async fn names(&self, messages: &[Message]) -> HashMap<String, String> {
         let mut names = HashMap::new();
+        let mut asked = std::collections::HashSet::new();
         for message in messages {
             let Some(sender) = message.sender.as_ref() else {
                 continue;
             };
-            if names.contains_key(sender) {
+            if !asked.insert(sender.clone()) {
                 continue;
             }
             let name = self
@@ -277,9 +282,8 @@ impl ChatView {
                 .await
                 .ok()
                 .and_then(|person| person.name)
-                .or_else(|| message.sender_name.clone().filter(|name| !name.trim().is_empty()))
-                .unwrap_or_else(|| unnamed(sender).to_owned());
-            names.insert(sender.clone(), name);
+                .or_else(|| message.sender_name.clone().filter(|name| !name.trim().is_empty()));
+            names.extend(name.map(|name| (sender.clone(), name)));
         }
         names
     }
@@ -427,17 +431,23 @@ impl ChatView {
         let mut wrote = false;
         if end_mark {
             self.held().mark_to_end = false;
-            self.requests
+            let ended = self
+                .requests
                 .write(Action::EndUnreadMark {
                     conversation: self.conversation.clone(),
                 })
-                .await?;
+                .await;
+            // a failed write is due again at the next call
+            if ended.is_err() {
+                self.held().mark_to_end = true;
+            }
+            ended?;
             wrote = true;
         }
         let Some((message_id, arrival)) = target.filter(|_| (self.teller.receipts)()) else {
             return Ok(wrote);
         };
-        self.held().read_upto = Some(arrival);
+        let before = self.held().read_upto.replace(arrival);
         // on the facade's runtime: the receipt and the change after it go also when the app stops waiting (it leaves
         // the chat)
         let receipt = self.teller.runtime.spawn(read_and_tell(
@@ -447,7 +457,15 @@ impl ChatView {
             arrival,
             self.teller.told.clone(),
         ));
-        receipt.await.unwrap_or(Err(MobileError::Stopped))?;
+        let sent = receipt.await.unwrap_or(Err(MobileError::Stopped));
+        if sent.is_err() {
+            let mut held = self.held();
+            // the receipt is due again at the next call, unless a later one went meanwhile
+            if held.read_upto == Some(arrival) {
+                held.read_upto = before;
+            }
+        }
+        sent?;
         Ok(true)
     }
 
@@ -484,22 +502,37 @@ async fn read_and_tell(
             message_id,
         })
         .await?;
-    tell_when_read(requests, conversation, arrival, told).await;
+    let look = || {
+        let (requests, conversation) = (requests.clone(), conversation.clone());
+        async move {
+            requests
+                .read_horizon(conversation)
+                .await
+                .map(|horizon| horizon.map(|horizon| horizon.last_read_arrival))
+                .map_err(drop)
+        }
+    };
+    tell_when_read(look, HORIZON_WAIT, conversation.clone(), arrival, told).await;
     Ok(())
 }
 
-/// Tells the chat changed once the store shows the account's read horizon at `arrival` or later: the engine's own
-/// change of a horizon can come before the store shows it, and the list reads the chat's unread count again then.
-async fn tell_when_read(
-    requests: EngineRequests,
+/// Tells the chat changed once `look` shows the account's read horizon at `arrival` or later, or after `wait`: the
+/// engine's own change of a horizon can come before the store shows it, and the list reads the chat's unread count
+/// again then.
+async fn tell_when_read<Look, Read>(
+    mut look: Look,
+    wait: Duration,
     conversation: String,
     arrival: i64,
     told: mpsc::WeakUnboundedSender<Change>,
-) {
-    let deadline = tokio::time::Instant::now() + HORIZON_WAIT;
+) where
+    Look: FnMut() -> Read,
+    Read: Future<Output = Result<Option<i64>, ()>>,
+{
+    let deadline = tokio::time::Instant::now() + wait;
     loop {
-        let horizon = requests.read_horizon(conversation.clone()).await;
-        let read = matches!(horizon, Ok(Some(ref horizon)) if horizon.last_read_arrival >= arrival);
+        let horizon = look().await;
+        let read = matches!(horizon, Ok(Some(at)) if at >= arrival);
         if read || horizon.is_err() || tokio::time::Instant::now() >= deadline {
             break;
         }
@@ -571,10 +604,8 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
             Body::Blocks(blocks) => {
                 let header = new_day || divider || !before.is_some_and(|before| continues(before, message));
                 before = Some(message);
-                let sender = message
-                    .sender
-                    .as_ref()
-                    .and_then(|sender| context.names.get(sender))
+                let name = message.sender.as_ref().and_then(|sender| context.names.get(sender));
+                let sender = name
                     .cloned()
                     .unwrap_or_else(|| unnamed(message.sender.as_deref().unwrap_or_default()).to_owned());
                 items.push(ChatItem::Message {
@@ -582,7 +613,7 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
                         id: message.id.clone(),
                         own,
                         header,
-                        face: Face::of(&sender),
+                        face: Face::named(&sender, name.is_some()),
                         sender,
                         time,
                         edited: message.edit_time.is_some() && message.delete_time.is_none(),

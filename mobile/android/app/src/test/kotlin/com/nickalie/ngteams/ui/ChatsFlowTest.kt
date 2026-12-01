@@ -105,7 +105,7 @@ class ChatsFlowTest {
                 items =
                     listOf<ChatItem>(message("0", "Sam Example", "Mon 10:00", line(text("oldest")))) + first.items,
             )
-        val view = FakeChatView("sam", first, older).apply { this.older = Older.LOADED }
+        val view = FakeChatView("sam", first, older).apply { olders += Older.LOADED }
         val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
         var back = false
         compose.mainClock.autoAdvance = true
@@ -120,6 +120,24 @@ class ChatsFlowTest {
         compose.onNodeWithText("oldest").assertIsDisplayed()
         compose.onNodeWithTag("chat-back").performClick()
         assertTrue(back)
+    }
+
+    @Test
+    fun anOlderPageThatShowsNothingNewLoadsTheNextOne() {
+        // the older pages hold only messages that do not show: the page stays as it was
+        val view =
+            FakeChatView("sam", samplePage().copy(beginning = false)).apply {
+                olders += listOf(Older.LOADED, Older.LOADED)
+            }
+        val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
+        compose.mainClock.autoAdvance = true
+        compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, "sam", onBack = {}) } }
+        compose.waitUntil(timeoutMillis = 5_000) { "read" in view.calls }
+        compose.onNodeWithTag("chat-messages").performScrollToIndex(0)
+        compose.waitUntil(timeoutMillis = 5_000) { view.calls.count { it == "older" } >= 3 }
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasTestTag("chat-top-beginning")).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     @Test

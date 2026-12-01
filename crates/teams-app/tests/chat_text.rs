@@ -204,15 +204,23 @@ fn lengths_and_names_read_as_teams_says_them() {
 }
 
 #[test]
-fn names_join_and_faces_take_their_initials() {
+fn names_join_as_teams_joins_them() {
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
     assert_eq!(joined(&[], 0), "");
     assert_eq!(joined(&names(&["A"]), 0), "A");
     assert_eq!(joined(&names(&["A", "B"]), 0), "A and B");
     assert_eq!(joined(&names(&["A", "B", "C"]), 0), "A, B, and C");
     assert_eq!(joined(&names(&["A", "B", "C", "D"]), 2), "A, B, C, D, +2");
+}
+
+#[test]
+fn faces_take_the_desktop_s_initials() {
     assert_eq!(initials("Ben Bee"), "BB");
-    assert_eq!(initials("alex.example@example.test"), "AE");
+    assert_eq!(initials("alex.example@example.test"), "A");
+    assert_eq!(initials("John Paul Smith"), "JS");
+    assert_eq!(initials("Ann (Contoso) Lee"), "AL");
+    assert_eq!(initials("李 明"), "");
+    assert_eq!(initials("+1 425 555 0100"), "");
     assert_eq!(initials("Cleo"), "C");
     assert_eq!(initials("  "), "");
     assert_eq!(initials_colour("Ben Bee"), initials_colour("Ben Bee"));
@@ -292,6 +300,24 @@ fn a_clock_out_of_range_says_nothing_and_an_offset_out_of_range_is_utc() {
     let utc = Clock::new(now, i32::MAX, HourCycle::TwentyFour);
     assert_eq!(message_time(now, &utc), "14:30");
     assert_eq!(Clock::new(now, 25 * 60, HourCycle::TwentyFour).zone, utc.zone);
+}
+
+#[test]
+fn a_named_zone_shows_each_time_at_its_own_offset() {
+    // 2026-10-20 12:00Z, at UTC+2 in Berlin's summer time; now is 2026-12-01, at UTC+1
+    let summer = 1_792_497_600_000;
+    let berlin = Clock::in_zone(1_796_135_400_000, "Europe/Berlin", 60, HourCycle::TwentyFour);
+    assert_eq!(message_time(summer, &berlin), "20 October 14:00");
+    assert_eq!(message_time(1_796_135_400_000, &berlin), "15:30");
+    // 2026-10-19 22:30Z is 00:30 on the 20th in Berlin's summer
+    assert_eq!(
+        berlin.day(summer - 13 * HOUR - 30 * 60_000),
+        NaiveDate::from_ymd_opt(2026, 10, 20)
+    );
+    // a zone this build does not know: the offset
+    let unknown = Clock::in_zone(1_796_135_400_000, "Mars/Olympus", 60, HourCycle::TwentyFour);
+    assert_eq!(unknown, clock(HourCycle::TwentyFour));
+    assert_eq!(message_time(summer, &unknown), "20 October 13:00");
 }
 
 #[test]

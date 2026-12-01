@@ -31,6 +31,7 @@ fn clock() -> ClockRecord {
         now_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| i64::try_from(since.as_millis()).unwrap_or(i64::MAX)),
+        zone: "UTC".to_owned(),
         utc_offset_minutes: 0,
         twelve_hour: false,
     }
@@ -206,17 +207,13 @@ fn opened(world: &World, chat: &str) -> TestResult<std::sync::Arc<ChatView>> {
     Ok(view)
 }
 
-/// The read receipt moves the horizon: the row is read, and a second read has nothing to do.
+/// The read receipt moves the horizon, also when the app stops waiting for it (it leaves the chat): the row is read,
+/// and a second read has nothing to do.
 fn read_clears_unread(world: &World, view: &ChatView, chat: &str) -> TestResult {
-    assert!(within(view.read())??);
+    // polled once, then dropped: the write goes on the facade's runtime
+    let left = futures_util::FutureExt::now_or_never(view.read());
+    assert!(left.is_none(), "the read was left before its write ended");
     assert!(!within(view.read())??);
-    // the account tells the chat changed once the store shows the new horizon
-    pull_until(
-        &world.session,
-        |change| matches!(change, Change::Conversation { id } if id == chat),
-    )?;
-    let list = within(world.session.chats(clock()))??;
-    assert_eq!(row(&list, chat).map(|row| row.unread), Some(0));
     let list = list_until(&world.session, |list| {
         row(list, chat).is_some_and(|row| row.unread == 0)
     })?;
@@ -409,12 +406,17 @@ fn group_chats_take_their_topic_or_their_people_and_typing_names_them() -> TestR
         within(view.typing_line(vec![peer.clone()]))?.as_deref(),
         Some("Peer Example is typing…")
     );
-    let me = world.session.info().id;
+    // the account itself is left out
+    let me = format!("8:orgid:{}", world.one);
+    assert_eq!(
+        within(view.typing_line(vec![me.clone(), peer.clone()]))?.as_deref(),
+        Some("Peer Example is typing…")
+    );
+    assert_eq!(within(view.typing_line(vec![me]))?, None);
     assert_eq!(
         within(view.typing_line(vec![peer, "8:orgid:made-up-unknown".to_owned()]))?.as_deref(),
         Some("Peer Example and Unknown user are typing…")
     );
     assert_eq!(within(view.typing_line(Vec::new()))?, None);
-    assert!(!me.is_empty());
     Ok(())
 }

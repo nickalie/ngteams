@@ -9,15 +9,22 @@
 //! - **Names**: someone without a name is never shown by MRI ([`unnamed`]); a group chat without a topic is named by
 //!   its other members' first names as Teams joins them ([`joined`]).
 //! - **Times** on the clock the host gives ([`HourCycle`]): a message's header ([`message_time`]), a list row's
-//!   ([`list_time`]) and a day separator ([`day_label`]), in Teams' words.
+//!   ([`list_time`]) and a day separator ([`day_label`]), in Teams' words. Each time takes its zone's offset at that
+//!   time, as the desktop's local clock does: a time before a daylight-saving change is not an hour off.
+//! - **Initials** ([`initials`], [`first_initial`], [`team_initials`]): one rule for every avatar, the desktop's too.
 
-use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, Offset as _, Utc};
+use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, Offset as _, TimeZone as _, Utc};
+use chrono_tz::Tz;
 use teams_proto::TEAMS_ECHO_BOT_MRI;
 use teams_proto::chat::{
     ChatEvent, MessageType, PolicyNotice, PolicyViolation, RecordingContents, RecordingStatus, RichText, chat_event,
     is_call_media, parse_html, with_everyone_shown,
 };
 use teams_store::Message;
+
+mod initials;
+
+pub use initials::{first_initial, initials, team_initials};
 
 /// The longest preview line, in characters.
 pub const PREVIEW_CHARS: usize = 120;
@@ -245,16 +252,6 @@ pub fn joined(names: &[String], more: usize) -> String {
     }
 }
 
-/// Up to two initials of a name, as an avatar shows them: of its first two words, or of its one word.
-#[must_use]
-pub fn initials(name: &str) -> String {
-    name.split(|c: char| c.is_whitespace() || matches!(c, '.' | '_' | '-' | '@'))
-        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
-        .take(2)
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
 /// Which of the six colours of a face's initials `name` takes: the same name, the same colour.
 #[must_use]
 pub fn initials_colour(name: &str) -> u8 {
@@ -299,23 +296,57 @@ impl HourCycle {
     }
 }
 
+/// The zone a time is shown in: a named zone, its offset at each time its own; else one offset for every time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Named(Tz),
+    Fixed(FixedOffset),
+}
+
+impl Zone {
+    fn offset_at(self, at: &DateTime<Utc>) -> FixedOffset {
+        match self {
+            Self::Named(zone) => zone.offset_from_utc_datetime(&at.naive_utc()).fix(),
+            Self::Fixed(offset) => offset,
+        }
+    }
+}
+
 /// The time zone and clock that the host gives, and its time now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock {
     pub now_ms: i64,
-    pub zone: FixedOffset,
+    pub zone: Zone,
     pub cycle: HourCycle,
 }
 
 impl Clock {
-    /// A clock `offset_minutes` east of UTC (out of range: UTC).
+    /// A clock `offset_minutes` east of UTC at every time (out of range: UTC).
     #[must_use]
     pub fn new(now_ms: i64, offset_minutes: i32, cycle: HourCycle) -> Self {
-        let zone = offset_minutes
+        let offset = offset_minutes
             .checked_mul(60)
             .and_then(FixedOffset::east_opt)
             .unwrap_or_else(utc);
-        Self { now_ms, zone, cycle }
+        Self {
+            now_ms,
+            zone: Zone::Fixed(offset),
+            cycle,
+        }
+    }
+
+    /// A clock in the IANA zone `zone` ("Europe/Berlin"); a zone this build does not know: `offset_minutes` east of
+    /// UTC at every time, as [`Clock::new`].
+    #[must_use]
+    pub fn in_zone(now_ms: i64, zone: &str, offset_minutes: i32, cycle: HourCycle) -> Self {
+        match zone.parse::<Tz>() {
+            Ok(zone) => Self {
+                now_ms,
+                zone: Zone::Named(zone),
+                cycle,
+            },
+            Err(_) => Self::new(now_ms, offset_minutes, cycle),
+        }
     }
 
     fn now(&self) -> Option<DateTime<FixedOffset>> {
@@ -323,7 +354,7 @@ impl Clock {
     }
 
     fn at(&self, ms: i64) -> Option<DateTime<FixedOffset>> {
-        DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&self.zone))
+        DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(&self.zone.offset_at(&at)))
     }
 
     /// The local day of `ms`.

@@ -112,13 +112,14 @@ class LiveAccount(
     }
 }
 
-/** The clock of the device now: its zone's offset from UTC and its 12- or 24-hour setting. */
+/** The clock of the device now: its zone (and its offset from UTC now) and its 12- or 24-hour setting. */
 fun deviceClock(
     context: Context,
     now: Long = System.currentTimeMillis(),
 ): ClockRecord =
     ClockRecord(
         nowMs = now,
+        zone = TimeZone.getDefault().id,
         utcOffsetMinutes = TimeZone.getDefault().getOffset(now) / 60_000,
         twelveHour = !DateFormat.is24HourFormat(context),
     )

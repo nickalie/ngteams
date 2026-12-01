@@ -2,9 +2,9 @@
 //! the cache's marks, presence and kinds. Made-up chats only.
 
 use teams_core::{Availability, ChatListing, NOTES};
-use teams_store::ConversationKind;
+use teams_store::{Conversation, ConversationKind};
 
-use super::{Built, ChatKind, Presence, Rows, Source, arrange};
+use super::{Built, ChatKind, Face, Presence, Rows, Source, arrange};
 use crate::session::{Change, ConnectionState};
 
 fn built(id: &str, preview: &str, unread: u64) -> Built {
@@ -107,4 +107,62 @@ fn each_availability_has_its_badge_and_each_conversation_its_kind() {
     assert_eq!(ChatKind::of_kind(&ConversationKind::OneToOne), ChatKind::OneToOne);
     assert_eq!(ChatKind::of_kind(&ConversationKind::Meeting), ChatKind::Meeting);
     assert_eq!(ChatKind::of_kind(&ConversationKind::Channel), ChatKind::Other);
+}
+
+fn conversation(id: &str) -> Conversation {
+    Conversation {
+        id: id.to_owned(),
+        kind: ConversationKind::Group,
+        topic: None,
+        version: 0,
+        last_activity: None,
+    }
+}
+
+#[test]
+fn a_mark_noted_before_a_load_builds_its_row_again() {
+    let rows = Rows::default();
+    let kept = Built {
+        people: Vec::new(),
+        nameless: Vec::new(),
+        ..built("a", "hi", 0)
+    };
+    rows.keep(&[
+        kept.clone(),
+        Built {
+            id: "b".to_owned(),
+            ..kept
+        },
+    ]);
+    let from = Source::default();
+    let marks = rows.start();
+    assert!(rows.kept(&conversation("a"), &from, &marks).is_some());
+    rows.note(&Change::Conversation { id: "a".to_owned() });
+    let marks = rows.start();
+    assert!(rows.kept(&conversation("a"), &from, &marks).is_none());
+    assert!(rows.kept(&conversation("b"), &from, &marks).is_some());
+    // the next load keeps it again: the mark went with the load that took it
+    let marks = rows.start();
+    assert!(rows.kept(&conversation("a"), &from, &marks).is_some());
+    rows.note(&Change::Conversations);
+    let marks = rows.start();
+    assert!(rows.kept(&conversation("b"), &from, &marks).is_none());
+    // a mark noted during a load counts too
+    let marks = rows.start();
+    rows.note(&Change::Messages {
+        conversation: "b".to_owned(),
+    });
+    assert!(rows.kept(&conversation("b"), &from, &marks).is_none());
+}
+
+#[test]
+fn a_fallback_name_gives_a_blank_face_and_a_bot_its_head() {
+    assert_eq!(Face::named("Ann Lee", true).initials, "AL");
+    let blank = Face::named("Unknown user", false);
+    assert_eq!(blank.initials, "");
+    assert_eq!(blank.colour, Face::of("Unknown user").colour);
+    assert!(!blank.bot);
+    let bot = Face::bot();
+    assert!(bot.bot);
+    assert_eq!(bot.initials, "");
 }

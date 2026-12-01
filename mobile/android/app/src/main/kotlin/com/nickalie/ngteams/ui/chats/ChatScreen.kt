@@ -148,7 +148,7 @@ fun ChatScreen(
 
 /**
  * Loads older messages while the list is near its top, until the chat's beginning: again after each load that brought
- * some (the page grows), and again when the list comes back near its top.
+ * some (also when none of them shows, as a thread's events), and again when the list comes back near its top.
  */
 @Composable
 private fun OlderHistory(
@@ -162,7 +162,8 @@ private fun OlderHistory(
     val beginning = page?.beginning == true
     val told by rememberUpdatedState(onHistory)
     val reread by rememberUpdatedState(onHold)
-    LaunchedEffect(view, nearTop, beginning, page?.items?.size) {
+    var loads by remember(view) { mutableIntStateOf(0) }
+    LaunchedEffect(view, nearTop, beginning, page != null, loads) {
         if (beginning) {
             told(History.Beginning)
             return@LaunchedEffect
@@ -183,6 +184,7 @@ private fun OlderHistory(
             },
         )
         reread()
+        if (older == Older.LOADED) loads++
     }
 }
 
