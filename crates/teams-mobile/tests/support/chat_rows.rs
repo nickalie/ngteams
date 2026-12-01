@@ -7,11 +7,13 @@ use teams_app::chat_text::Clock;
 use teams_store::Message;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, tell_when_read};
+use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_after, tell_when_read};
+use crate::MobileError;
 use crate::rich::{Block, Mark};
 use crate::session::Change;
 
@@ -303,4 +305,31 @@ fn a_failed_receipt_leaves_a_later_one_that_went() {
     assert!(due.end_mark && due.receipt.is_none());
     held.settle(&due, Some(Failed::Mark));
     assert_eq!(held.read_upto, Some(0));
+}
+
+#[test]
+fn a_failed_write_is_due_again_also_when_the_read_was_left() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .build()
+        .unwrap();
+    let held = Arc::new(Mutex::new(opened_marked(10)));
+    let due = lock(&held).claim(ME, CHAT, true).unwrap();
+    let (fail, failed) = tokio::sync::oneshot::channel::<()>();
+    let writes = async move {
+        let _ = failed.await;
+        Err((Failed::Mark, MobileError::Stopped))
+    };
+    // the caller stops waiting while the writes go
+    drop(runtime.spawn(settle_after(writes, due, Arc::clone(&held))));
+    fail.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !lock(&held).mark_to_end && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut held = lock(&held);
+    assert_eq!(held.read_upto, Some(0));
+    let again = held.claim(ME, CHAT, true).unwrap();
+    assert!(again.end_mark);
+    assert_eq!(again.receipt, Some(("2".to_owned(), 10)));
 }

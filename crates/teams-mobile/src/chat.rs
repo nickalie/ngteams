@@ -482,12 +482,16 @@ impl ChatView {
         };
         // on the facade's runtime: the writes, their settle and the change after them go also when the app stops
         // waiting (it leaves the chat)
-        let writes = self.teller.runtime.spawn(read_and_settle(
-            self.requests.clone(),
-            self.conversation.clone(),
+        let writes = self.teller.runtime.spawn(settle_after(
+            read_writes(
+                self.requests.clone(),
+                self.conversation.clone(),
+                due.end_mark,
+                due.receipt.clone(),
+                self.teller.told.clone(),
+            ),
             due.clone(),
             Arc::clone(&self.held),
-            self.teller.told.clone(),
         ));
         let Ok(written) = writes.await else {
             self.held().settle(&due, Some(Failed::Mark));
@@ -519,15 +523,13 @@ fn lock(held: &Mutex<Held>) -> std::sync::MutexGuard<'_, Held> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Writes what `due` claimed in `held` ([`read_writes`]), then gives back to `held` what did not go.
-async fn read_and_settle(
-    requests: EngineRequests,
-    conversation: String,
+/// Waits for the `writes` of what `due` claimed in `held` ([`read_writes`]), then gives back to `held` what did not go.
+async fn settle_after(
+    writes: impl Future<Output = Result<(), (Failed, MobileError)>>,
     due: Due,
     held: Arc<Mutex<Held>>,
-    told: mpsc::WeakUnboundedSender<Change>,
 ) -> Result<(), MobileError> {
-    let written = read_writes(requests, conversation, due.end_mark, due.receipt.clone(), told).await;
+    let written = writes.await;
     lock(&held).settle(&due, written.as_ref().err().map(|(failed, _)| *failed));
     written.map_err(|(_, error)| error)
 }
