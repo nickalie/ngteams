@@ -69,7 +69,7 @@ class SignInFormE2eTest {
         compose.onNodeWithTag("sign-in-ca-clear").assertDoesNotExist()
 
         compose.pickCa(Harness.caPem, "picked-ca.pem")
-        shot("ca-picked")
+        compose.shot("ca-picked")
         assertFalse("a short name shows in full", compose.caNameShortened())
         compose.onNodeWithTag("sign-in-ca-clear").assertIsDisplayed()
         val copies = File(targetFiles(), "config/certificates").listFiles().orEmpty()
@@ -85,7 +85,7 @@ class SignInFormE2eTest {
     fun aLongCaFileNameIsShortenedInTheMiddle() {
         compose.waitForTag("sign-in-server")
         compose.pickCa(Harness.caPem, "a-certificate-authority-of-a-server-with-a-very-long-file-name.pem")
-        shot("ca-long-name")
+        compose.shot("ca-long-name")
         assertTrue("a name that does not fit is shortened", compose.caNameShortened())
     }
 
@@ -114,7 +114,7 @@ class SignInFormE2eTest {
         compose.onNodeWithText("accounts.toml", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("accounts").assertDoesNotExist()
         compose.waitUntil(WAIT_MS) { statusAboveKeyboard() }
-        shot("ca-not-pem")
+        compose.shot("ca-not-pem")
     }
 
     /** The status line of the form ends above the keyboard and the navigation bar. */
