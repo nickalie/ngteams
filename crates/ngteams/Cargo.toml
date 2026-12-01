@@ -419,6 +419,11 @@ name = "qa_account_picture_window"
 harness = false
 
 [[test]]
+# QA of task 1174: Ctrl+F in an open chat or channel opens Find in chat, in the app's window over the mock
+name = "qa_chat_find_window"
+harness = false
+
+[[test]]
 # QA of task 661: a group chat named, renamed and unnamed from its header, in the app's window over the mock and the own server
 name = "qa_rename_group_chat_window"
 harness = false
