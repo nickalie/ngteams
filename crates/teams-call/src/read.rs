@@ -287,6 +287,8 @@ pub(crate) fn accept_answer_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Accep
 /// (seen 2026-12-01). An acknowledgement that hands out no link (`"links": {"callLeg": null}`, every later one) is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Retarget {
+    /// The call (its controller host and call id) every link of the acknowledgement names.
+    pub(crate) call: (String, String),
     pub(crate) renegotiation: Option<CallLink>,
     pub(crate) call_leg: Option<CallLink>,
     pub(crate) group_media: GroupMediaLinks,
@@ -307,34 +309,19 @@ pub(crate) fn acknowledged_links(body: &[u8]) -> Option<Value> {
 }
 
 /// The links a media answer's acknowledgement `body` hands out, if it is a success that names one ([`Retarget`]) and
-/// its links all name one call.
+/// every link in it that names a call names the same one ([`crate::track::links_call`], as the tracker decides it).
 pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
-    let links = serde_json::json!({"links": acknowledged_links(body)?});
-    let retarget = Retarget {
+    let links = acknowledged_links(body)?;
+    let call = crate::track::links_call(cloud, links.as_object()?)?;
+    let links = serde_json::json!({ "links": links });
+    Some(Retarget {
+        call,
         renegotiation: link(cloud, &links, "/links/mediaRenegotiation"),
         call_leg: link(cloud, &links, "/links/callLeg"),
         group_media: GroupMediaLinks::of(cloud, &links),
         hold: link(cloud, &links, "/links/hold"),
         transfer: link(cloud, &links, "/links/transfer"),
-    };
-    retarget.call().is_some().then_some(retarget)
-}
-
-impl Retarget {
-    /// The call (its controller host and call id) every link names, if they name one.
-    pub(crate) fn call(&self) -> Option<(String, String)> {
-        let links = [
-            &self.renegotiation,
-            &self.call_leg,
-            &self.group_media.descriptions,
-            &self.group_media.channel_parameters,
-            &self.hold,
-            &self.transfer,
-        ];
-        let mut calls = links.into_iter().flatten().map(call_of);
-        let first = calls.next()??;
-        calls.all(|call| call.as_ref() == Some(&first)).then_some(first)
-    }
+    })
 }
 
 /// The call a calling service link is on: its controller host and call id (`…/ep/<host>/cc/v1/<kind>/<call>/…`).

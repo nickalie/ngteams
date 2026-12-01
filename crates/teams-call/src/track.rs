@@ -792,6 +792,25 @@ fn acceptance_links_in(cloud: &Cloud, body: &[u8]) -> Option<(Controller, Vec<Li
     controller_links_in(cloud, body.pointer("/callAcceptance/links")?.as_object()?)
 }
 
+/// The call controller (host, call id) every link in `links` that names a call names; `None` unless they name one, and
+/// at least one does.
+pub(crate) fn links_call(cloud: &Cloud, links: &Map<String, Value>) -> Option<Controller> {
+    let mut controller: Option<Controller> = None;
+    for link in links.values() {
+        let Some(url) = proxy_link_in(cloud, link) else {
+            continue;
+        };
+        let Some((host, call, _, _)) = controller_path(&url) else {
+            continue;
+        };
+        match &controller {
+            Some(bound) if *bound != (host.clone(), call.clone()) => return None,
+            _ => controller = Some((host, call)),
+        }
+    }
+    controller
+}
+
 /// The call controller (host, call id) and the links of a mapped operation `links` names (an acceptance's
 /// `callAcceptance.links`, a retarget's `links`); `None` unless every link that names a call names the same one, and at
 /// least one does.
@@ -813,20 +832,7 @@ fn controller_links_in(cloud: &Cloud, links: &Map<String, Value>) -> Option<(Con
             "active",
         ),
     ];
-    let mut controller: Option<Controller> = None;
-    for link in links.values() {
-        let Some(url) = proxy_link_in(cloud, link) else {
-            continue;
-        };
-        let Some((host, call, _, _)) = controller_path(&url) else {
-            continue;
-        };
-        match &controller {
-            Some(bound) if *bound != (host.clone(), call.clone()) => return None,
-            _ => controller = Some((host, call)),
-        }
-    }
-    let controller = controller?;
+    let controller = links_call(cloud, links)?;
     let bound = NAMES
         .iter()
         .filter_map(|(operation, name, kind)| {

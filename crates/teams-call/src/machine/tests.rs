@@ -2699,7 +2699,9 @@ fn an_acknowledgement_without_a_call_leg_of_another_call_changes_no_link() {
     };
     for links in [
         json!({"callLeg": null, "applyChannelParameters": mixer("Call2"), "mediaRenegotiation": retargeted_link("/renegotiate")}),
-        json!({"callLeg": null, "applyChannelParameters": mixer("Call1"), "mediaRenegotiation": retargeted_link("/renegotiate")}),
+        json!({"callLeg": null, "mediaRenegotiation": cc("active", "renegotiate"), "applyChannelParameters": mixer("Call2")}),
+        // a link the machine doesn't read, on another call: the tracker binds none of them
+        json!({"callLeg": null, "applyChannelParameters": mixer("Call1"), "controlVideoStreaming": retargeted_link("/controlVideoStreaming")}),
     ] {
         let foreign = json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": links});
         let own = own_links(&calls);
@@ -2708,6 +2710,39 @@ fn an_acknowledgement_without_a_call_leg_of_another_call_changes_no_link() {
         assert_eq!(own_links(&calls), own);
         assert_eq!(format!("{:?}", calls.call.as_ref().unwrap().group_media), before);
     }
+}
+
+/// The tracker follows no move of a call the account answered: an acknowledgement whose links name another call, its
+/// call leg too, changes none of the call's links.
+#[test]
+fn an_answered_call_s_acknowledgement_of_another_call_changes_no_link() {
+    let now = Instant::now();
+    let (mut calls, call) = offered_call(now);
+    calls.answer(call, media()).unwrap();
+    let [(state, "update_endpoint_state")] = sent(&effects(&mut calls))[..] else {
+        panic!()
+    };
+    calls.on_outcome(state, &ok(&json!({})), now);
+    let [(accept, "accept")] = sent(&effects(&mut calls))[..] else {
+        panic!()
+    };
+    let accepted = json!({"callAcceptanceAcknowledgement": {"callKeepAliveInterval": 60, "links": {
+        "callLeg": call_leg(), "mediaRenegotiation": cc("active", "renegotiate")}}});
+    calls.on_outcome(accept, &ok(&accepted), now);
+    drop(effects(&mut calls));
+    let at = callback(&calls, "mediaRenegotiation");
+    calls.on_delivery(&delivery(&at, &negotiation()), Observed::Renegotiation, now);
+    drop(effects(&mut calls));
+    calls.answer_media(call, media()).unwrap();
+    drop(effects(&mut calls));
+    let acknowledged = latest_callback(&calls, "mediaAcknowledgement");
+    let before = own_links(&calls);
+    assert_eq!(before, (Some(cc("active", "renegotiate")), Some(call_leg())));
+    let retarget = json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": {
+        "callLeg": retargeted_link(""), "mediaRenegotiation": retargeted_link("/renegotiate")}});
+    calls.on_delivery(&delivery(&acknowledged, &retarget), Observed::Renegotiation, now);
+    assert!(events(&effects(&mut calls)).is_empty());
+    assert_eq!(own_links(&calls), before);
 }
 
 #[test]

@@ -1914,7 +1914,8 @@ impl Calls {
     /// and the call's own links (its renegotiation's, its keep-alive's call leg, a group call's media links) follow
     /// it; a 1:1 call a hold moved onto the mixer gains the mixer's media links. The renegotiations after it name the
     /// new call's answer links, which the tracker bound from the same delivery. Links of another call that name no call
-    /// leg, anything else, or one the tracker didn't read, change nothing.
+    /// leg (or any other call, on a call the account answered), anything else, or one the tracker didn't read, change
+    /// nothing.
     fn retargeted(&mut self, delivery: &Delivery, observed: Observed) {
         if observed != Observed::Renegotiation {
             return;
@@ -1923,8 +1924,10 @@ impl Calls {
         let Some(retarget) = read::retarget_in(&self.cloud, &delivery.body) else {
             return;
         };
-        if retarget.call_leg.is_none() && retarget.call() != call.own_call() {
-            log::debug!("calls: an acknowledgement's links name another call but no call leg");
+        // the tracker follows a move only on a call the account placed or joined; an answered one keeps its call
+        let moves = retarget.call_leg.is_some() && !matches!(call.side, Side::Invited(_));
+        if !moves && call.own_call().as_ref() != Some(&retarget.call) {
+            log::debug!("calls: an acknowledgement's links name another call the call doesn't move to");
             return;
         }
         if retarget.renegotiation.is_some() {
