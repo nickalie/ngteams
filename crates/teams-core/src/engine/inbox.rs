@@ -17,7 +17,7 @@
 //! - **Messages translated one at a time** ([`Request::KeepTranslatedMessage`]): kept in the store at once (only the
 //!   store changes), so a later query of them reads the write.
 //! - **Message posts**: queued at once and held ([`Holds`]), so the chat shows each as sending; the loop shares their
-//!   files and sends them when it takes the request.
+//!   files and sends them when it takes the request. A shutdown kept while a share waits stops the share.
 //! - **Read receipts**: queued locally at once, advancing the shared read horizon for the messages seen; the
 //!   transport waits its turn with the other writes. Queries and read receipts also run while an outbox attempt waits.
 //! - **Call actions**: handed to the calling at once ([`Inbox::hand_calls_to`]), as the loop hands them: the calling
@@ -304,6 +304,28 @@ impl<C: Credentials + 'static> Inbox<C> {
             return Some(kept);
         }
         requests.received.recv().await
+    }
+
+    /// Whether a shutdown was kept: the engine stops once the request it runs is over.
+    pub(super) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
+    }
+
+    /// [`Meanwhile::serve`] until a shutdown is kept (true), or until every request handle is gone or the loop takes
+    /// a request (false). A file share's wait ends with it: a close doesn't wait for the share.
+    pub(super) async fn serve_until_stopping(&self, store: &mut Store) -> bool {
+        let Ok(mut requests) = self.requests.try_lock() else {
+            return false;
+        };
+        while !self.stopping() {
+            let Some(request) = requests.received.recv().await else {
+                return false;
+            };
+            if let Some(kept) = self.meanwhile(store, request) {
+                requests.kept.push_back(kept);
+            }
+        }
+        true
     }
 
     /// A write asked for meanwhile: a read receipt or a message post gets its row at once, and the request to send it

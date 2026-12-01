@@ -3057,9 +3057,19 @@ where
 
     /// A message post's row, held since it was made ([`crate::Holds`]): a waiting typing of its chat dropped, its
     /// files shared with the chat's people, then sent. A share that fails fails the row unsent, told as
-    /// [`Event::Outbox`]: the chat shows it failed, with "send again".
+    /// [`Event::Outbox`]: the chat shows it failed, with "send again". A shutdown stops the share and leaves the row
+    /// held and unsent, as a kill does: the next run offers "send again".
     async fn post_row(&mut self, id: i64) -> Result<OutboxEntry, EngineError> {
-        if let Err(error) = self.share_files(id).await {
+        let shared = self.share_files(id).await;
+        if matches!(shared, Err(EngineError::Stopped)) {
+            // held and unsent, as a kill leaves it: only "send again" in a later run sends it
+            log::info!("outbox row {id}: the engine stops, so its files aren't shared and it isn't sent");
+            return self
+                .store
+                .outbox_entry(id)?
+                .ok_or_else(|| StoreError::UnknownOutboxEntry(id).into());
+        }
+        if let Err(error) = shared {
             log::info!("outbox row {id}: its files couldn't be shared, so it isn't sent");
             // a row whose failure isn't stored stays held: released, the next tick would send it unshared
             let failed = self.store.outbox_fail_unsent(id, &error.to_string())?;
@@ -3071,8 +3081,12 @@ where
         self.send_row(id).await
     }
 
-    /// Shares the files of the post in row `id` with its chat's people, the engine's requests served meanwhile.
+    /// Shares the files of the post in row `id` with its chat's people, the engine's requests served meanwhile; a
+    /// shutdown asked for before or during the share stops it ([`EngineError::Stopped`]).
     async fn share_files(&mut self, id: i64) -> Result<(), EngineError> {
+        if self.inbox.stopping() {
+            return Err(EngineError::Stopped);
+        }
         let row = self.store.outbox_entry(id)?.ok_or(StoreError::UnknownOutboxEntry(id))?;
         let Ok(Command::Send { conversation, text }) = serde_json::from_str::<Command>(&row.payload) else {
             return Ok(());
@@ -3082,11 +3096,15 @@ where
             self.emit(Event::Transient(transient, dropped));
         }
         let mut sharing = on_heap(|| self.uploads.share(&conversation, text.files()));
-        tokio::select! {
+        let stopped = tokio::select! {
             biased;
-            result = &mut sharing => result,
-            () = self.inbox.serve(&mut self.store) => sharing.await,
+            result = &mut sharing => return result,
+            stopped = self.inbox.serve_until_stopping(&mut self.store) => stopped,
+        };
+        if stopped {
+            return Err(EngineError::Stopped);
         }
+        sharing.await
     }
 
     /// The explicit resend of a row ([`EngineRequests::resend`]): adopted into this run by the store, then sent as a

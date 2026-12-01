@@ -1018,6 +1018,74 @@ async fn attachment_sharing_keeps_store_queries_and_seen_receipts_responsive() {
     assert_eq!(count.expect("file sharing must serve local requests").unwrap(), 0);
 }
 
+/// A close while a post's files are shared doesn't wait for the share (QA 1188 Q2): the share stops, and the post
+/// stays unsent, as a kill leaves it. The next run sends it only by "send again".
+#[tokio::test]
+async fn a_shutdown_stops_a_file_share_and_leaves_the_post_unsent() {
+    let lab = Lab::start().await;
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mut b = try_native_in(&lab, LAB_B, QUIET, Arc::clone(&dir)).unwrap();
+    b.handle.sync().await.unwrap();
+    b.drain().await;
+    let site = teams_proto::DriveSite::from_web_url("https://madeup-my.sharepoint.com/personal/lab_b/").unwrap();
+    let file = teams_proto::UploadedFile::from_upload(
+        &site,
+        &json!({
+            "id":"SyntheticFile","name":"demo.txt","size":3,
+            "webUrl":"https://madeup-my.sharepoint.com/personal/lab_b/Documents/demo.txt",
+            "parentReference":{"driveId":"synthetic-drive"},
+            "sharepointIds":{"listItemUniqueId":"00000000-0000-4000-8000-000000000001"}
+        })
+        .to_string()
+        .into_bytes(),
+    )
+    .unwrap();
+    b.reads_held.send_replace(true);
+    let sending = b.handle.write(Action::Send {
+        conversation: ABC_CHAT.to_owned(),
+        text: MessageText::plain("closed while shared")
+            .unwrap()
+            .with_files(vec![file]),
+    });
+    let queued = b
+        .event(|event| match event {
+            Event::Queued(row) if row.kind == OutboxKind::Send => Some(row.clone()),
+            _ => None,
+        })
+        .await;
+    let Native { handle, reads_held, .. } = b;
+    let overdue = Arc::new(AtomicBool::new(false));
+    let marked = Arc::clone(&overdue);
+    tokio::task::spawn_blocking(move || {
+        handle.shutdown_within(Duration::from_secs(5), || {
+            marked.store(true, Ordering::SeqCst);
+            reads_held.send_replace(false);
+        });
+    })
+    .await
+    .unwrap();
+    assert!(!overdue.load(Ordering::SeqCst), "the close waited for the share");
+    let left = sending.await.unwrap();
+    assert_eq!(
+        (left.id, left.state, left.attempts),
+        (queued.id, OutboxState::Pending, 0)
+    );
+
+    let next = try_native_in(&lab, LAB_B, QUIET, dir).unwrap();
+    // a run's ticks never send an earlier run's row
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let stored = next.handle.outbox_entry(queued.id).await.unwrap().unwrap();
+    assert_eq!((stored.state, stored.attempts), (OutboxState::Pending, 0));
+    // send again shares the files again first: the mock has no file-profile service, so it fails unsent
+    let resent = next.handle.resend(queued.id).await.unwrap();
+    assert_eq!((resent.state, resent.attempts), (OutboxState::Failed, 0));
+    let posted = lab.mock.received_requests().await.into_iter().any(|request| {
+        request.method.as_str() == "POST" && String::from_utf8_lossy(&request.body).contains("closed while shared")
+    });
+    assert!(!posted, "the post never went");
+    next.shutdown();
+}
+
 /// The members' read horizons, read now from the service: b's read shows a that its message was seen.
 #[tokio::test]
 async fn the_members_read_horizons_show_who_read_the_account_s_message() {

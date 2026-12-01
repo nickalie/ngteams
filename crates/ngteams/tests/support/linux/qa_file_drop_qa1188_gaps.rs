@@ -35,8 +35,8 @@ const SHARE_HELD: Duration = Duration::from_secs(15);
 const SEEN_WAIT: Duration = Duration::from_secs(40);
 /// How long "Seen" must not come: past two reads of the horizons.
 const NOT_SEEN: Duration = Duration::from_secs(25);
-/// When the held share ends after the close request.
-const SHARE_ENDS_AFTER: Duration = Duration::from_secs(3);
+/// How soon the app must close after the close request while a share is held.
+const CLOSE_AT_ONCE: Duration = Duration::from_secs(5);
 /// How long a post left by an earlier run must stay unsent.
 const NOT_RESENT: Duration = Duration::from_secs(8);
 /// Where the newest own message's status mark is in the window, when that message is one line.
@@ -396,26 +396,38 @@ fn failed_share(user: &mut User<'_>) -> SandboxResult {
 }
 
 fn close_during_share(user: &mut User<'_>) -> SandboxResult {
-    let (hold, line, _) = user.send_file_held("made-up close.txt")?;
+    let (hold, line, send) = user.send_file_held("made-up close.txt")?;
+    let row = row_of(&send);
     user.ask("quit")?;
     let running = user.running.take().ok_or("the app has quit")?;
     let asked_at = Instant::now();
-    thread::sleep(SHARE_ENDS_AFTER);
-    ensure(hold.release(), || "the share went before its release".to_owned())?;
-    let (status, stderr) = running.finish(WAIT)?;
-    ensure(status.success(), || format!("the app exited {status}: {stderr}"))?;
-    say(&format!(
-        "  the app closed {:?} after the close request",
-        asked_at.elapsed()
-    ));
+    let (exit, stderr) = running.finish(WAIT)?;
+    let closed = asked_at.elapsed();
+    ensure(exit.success(), || format!("the app exited {exit}: {stderr}"))?;
+    ensure(closed < CLOSE_AT_ONCE, || {
+        format!("the app closed {closed:?} after the close request: it waited for the share")
+    })?;
+    say(&format!("  the app closed {closed:?} after the close request"));
+    drop(hold);
     user.start_again()?;
     user.fresh_chat(AB_CHAT)?;
-    user.send_until("chat", "the message held after the restart", WAIT, |send| {
-        send["pending"] == 0
+    let send = user.send_until("chat", "the post left by the closed run", WAIT, |send| {
+        status_id(send) == format!("pending-{row}")
+    })?;
+    ensure(status(&send) == "failed", || {
+        format!("not offered again after the restart: {send}")
     })?;
     thread::sleep(NOT_RESENT);
-    user.once(&line, 1, "chat")?;
-    say("  the share ended during the close: posted once, held once after the restart");
+    ensure(user.posted_with(&line).is_empty(), || {
+        "posted by itself after the restart".to_owned()
+    })?;
+    user.shots_light_and_dark("qa1188-close-left")?;
+    let asked = user.ask(&format!("send-again {row}"))?;
+    ensure(asked == "ok", || format!("send again: {asked}"))?;
+    let id = user.sent_once(&line, 1)?;
+    say(&format!(
+        "  {id}: the share stopped at the close, sent once after Send again"
+    ));
     Ok(())
 }
 
