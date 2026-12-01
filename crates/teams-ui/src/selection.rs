@@ -177,23 +177,6 @@ impl TextSelection {
         (from < to).then_some(from..to)
     }
 
-    /// The selected text as plain text, from `messages` (every message the view holds, each with its laid-out text,
-    /// in any order): each unit's selected part a line, a blank line between messages. `None` when nothing is
-    /// selected.
-    pub fn text<'r>(&self, messages: impl IntoIterator<Item = (MessageKey, &'r Rendered)>) -> Option<String> {
-        let (start, end) = self.range()?;
-        let mut messages: Vec<(MessageKey, &Rendered)> = messages
-            .into_iter()
-            .filter(|(key, _)| *key >= start.message && *key <= end.message)
-            .collect();
-        messages.sort_by(|a, b| a.0.cmp(&b.0));
-        let parts: Vec<String> = messages
-            .into_iter()
-            .filter_map(|(key, rendered)| self.message_text(&(start.clone(), end.clone()), &key, rendered))
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("\n\n"))
-    }
-
     /// The copy of the selection ([`crate::message_copy`]) from `messages` (every message the view holds, each with
     /// what a whole copy of it says, in any order): the selected text alone when it is inside one message, else
     /// each message from the first to the last whole. `None` when nothing is selected.
@@ -212,14 +195,18 @@ impl TextSelection {
             return message_copy::whole(&whole);
         }
         let rendered = messages.into_iter().find_map(|(_, message)| message.rendered)?;
-        let ends = (start.clone(), end.clone());
-        let plain = self.message_text(&ends, &start.message, rendered)?;
+        let units = self.selected_units(&(start.clone(), end.clone()), &start.message, rendered);
+        if units.is_empty() {
+            return None;
+        }
+        let mut lines = Vec::with_capacity(units.len());
         let mut html = String::new();
-        for (unit, range) in self.selected_units(&ends, &start.message, rendered) {
+        for (unit, range) in units {
+            lines.push(unit.copied(range.clone()));
             message_copy::paragraph(&mut html, &unit.copied_html(range));
         }
         Some(message_copy::Copied {
-            plain,
+            plain: lines.join("\n"),
             html: message_copy::wrapped(&html),
         })
     }
@@ -244,16 +231,6 @@ impl TextSelection {
                 Some((unit, range))
             })
             .collect()
-    }
-
-    /// The selected part of one message, between `ends` (the selection's, in reading order): each unit's a line.
-    fn message_text(&self, ends: &(Spot, Spot), key: &MessageKey, rendered: &Rendered) -> Option<String> {
-        let lines: Vec<String> = self
-            .selected_units(ends, key, rendered)
-            .into_iter()
-            .map(|(unit, range)| unit.copied(range))
-            .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// A press at `spot` in a unit whose drawn text is `text`: a single click starts a selection there (or, with

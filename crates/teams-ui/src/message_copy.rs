@@ -40,17 +40,6 @@ impl Copied {
             HashMap::from([(HTML_MIME, self.html.clone())]),
         )
     }
-
-    /// The HTML form of a clipboard item ([`Self::clipboard_item`]'s), when it has one.
-    #[must_use]
-    pub fn html_of(item: &ClipboardItem) -> Option<String> {
-        item.entries().iter().find_map(|entry| match entry {
-            gpui::ClipboardEntry::String(text) => text
-                .metadata_json::<HashMap<String, String>>()
-                .and_then(|mut metadata| metadata.remove(HTML_MIME)),
-            _ => None,
-        })
-    }
 }
 
 /// One message as a copy over several messages gives it whole.
@@ -191,6 +180,7 @@ fn allowed_link(link: &str) -> bool {
 /// marks as `b`, `i`, `u`, `s` and `code`, and its links as `a`.
 #[must_use]
 pub fn paragraph_html(block: &TextBlock, range: Range<usize>) -> String {
+    let range = outside_emoticons(block, range);
     let mut cuts = vec![range.start, range.end];
     for (piece, _) in &block.pieces {
         cuts.extend([piece.start, piece.end]);
@@ -240,6 +230,20 @@ pub fn paragraph_html(block: &TextBlock, range: Range<usize>) -> String {
         html.push_str("</a>");
     }
     html
+}
+
+/// `range` widened to the edges of an emoticon an end of it falls inside, as [`TextBlock::plain_range`] copies it.
+fn outside_emoticons(block: &TextBlock, range: Range<usize>) -> Range<usize> {
+    let mut wide = range;
+    for emoticon in &block.emoticons {
+        if emoticon.range.start < wide.start && wide.start < emoticon.range.end {
+            wide.start = emoticon.range.start;
+        }
+        if emoticon.range.start < wide.end && wide.end < emoticon.range.end {
+            wide.end = emoticon.range.end;
+        }
+    }
+    wide
 }
 
 /// `text` in the tags of `marks`.

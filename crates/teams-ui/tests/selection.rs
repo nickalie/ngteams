@@ -1,7 +1,7 @@
 //! A message's text selected with the mouse and copied, as Teams allows: a drag across its runs and paragraphs (bold, a
 //! link and inline code among them) and on into the next message, a double-click on a word, a triple-click on a
-//! paragraph, a click on a link still opening it, and the selection copied as plain text; a right-click on a link
-//! offering "Copy link" (its href, not the text shown) and "Open link". Drawn on GPUI's test context; every id and link
+//! paragraph, a click on a link still opening it, and the selection copied as Teams copies it (each message whole after
+//! its header when it reaches over several); a right-click on a link offering "Copy link" (its href, not the text shown) and "Open link". Drawn on GPUI's test context; every id and link
 //! is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
@@ -14,8 +14,9 @@ use gpui::{
     Point, Render, SharedString, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 use teams_proto::chat::parse_html;
+use teams_ui::message_copy::{self, Copied, WholeMessage};
 use teams_ui::rich_text::{self, Mentions, Rendered};
-use teams_ui::selection::{MessageKey, Scope, TextSelection, close_link_menu, link_menu, open_link_menu};
+use teams_ui::selection::{MessageKey, Scope, Spot, TextSelection, close_link_menu, link_menu, open_link_menu};
 use teams_ui::theme::LIGHT_PALETTE;
 
 fn laid_out(content: &str) -> Arc<Rendered> {
@@ -109,8 +110,24 @@ fn paragraphs(cx: &mut VisualTestContext) -> Vec<Point<Pixels>> {
     ]
 }
 
+/// A made-up message header: the message's id as its time, by "Lab A".
+fn header_of(key: &MessageKey) -> String {
+    message_copy::header(&key.id, "Lab A")
+}
+
+fn copy_of(selection: &TextSelection, messages: &[(MessageKey, Arc<Rendered>)]) -> Option<Copied> {
+    selection.copied(messages.iter().map(|(key, rendered)| {
+        let message = WholeMessage {
+            header: header_of(key),
+            rendered: Some(&**rendered),
+            ..WholeMessage::default()
+        };
+        (key.clone(), message)
+    }))
+}
+
 fn copied(selection: &TextSelection, messages: &[(MessageKey, Arc<Rendered>)]) -> Option<String> {
-    selection.text(messages.iter().map(|(key, rendered)| (key.clone(), &**rendered)))
+    copy_of(selection, messages).map(|copy| copy.plain)
 }
 
 fn redraw(cx: &mut VisualTestContext) {
@@ -144,7 +161,7 @@ fn a_drag_selects_across_runs_paragraphs_and_messages() {
     redraw(cx);
     assert_eq!(
         copied(&selection, &messages).as_deref(),
-        Some("plain bold link x = 1\nsecond line\n\nnext message")
+        Some("[1] Lab A\nplain bold link x = 1\nsecond line\n\n[2] Lab A\nnext message")
     );
     // a click elsewhere lets it go
     cx.simulate_click(next, Modifiers::none());
@@ -376,4 +393,41 @@ fn a_menu_opened_for_a_link_is_drawn_by_the_text_holding_it() {
     cx.update(|window, cx| open_link_menu("https://example.test/elsewhere", window, cx));
     redraw(cx);
     assert!(cx.debug_bounds("link-menu").is_none());
+}
+
+#[test]
+fn a_selection_that_ends_inside_an_emoticon_copies_the_emoticon_whole_in_both_forms() {
+    let smile = "<span title=\"smile\" type=\"(smile)\" class=\"animated-emoticon-20-smile\" itemscope=\"\"><img \
+                 itemscope=\"\" itemtype=\"http://schema.skype.com/Emoji\" itemid=\"smile\" \
+                 src=\"https://statics.teams.cdn.office.net/evergreen-assets/personal-expressions/v2/assets/emoticons/\
+                 smile/default/20_f.png\" alt=\"\u{1f642}\" style=\"width:20px; height:20px\"></span>";
+    let messages = vec![(
+        MessageKey::new((1, 0), "1"),
+        laid_out(&format!("<p>see {smile} now</p>")),
+    )];
+    let place = "see ".len();
+    // between the two characters of the emoticon's place
+    let inside = place + rich_text::EMOTICON_PLACE.chars().next().unwrap().len_utf8();
+    let spot = |offset| Spot {
+        message: messages[0].0.clone(),
+        path: vec![0],
+        offset,
+    };
+    let selection = TextSelection::default();
+    selection.select(spot(0), spot(inside));
+    assert_eq!(
+        copy_of(&selection, &messages),
+        Some(Copied {
+            plain: "see \u{1f642}".to_owned(),
+            html: "<span data-teams=\"true\"><p>see \u{1f642}</p></span>".to_owned(),
+        })
+    );
+    selection.select(spot(inside), spot(inside + " now".len() + 3));
+    assert_eq!(
+        copy_of(&selection, &messages),
+        Some(Copied {
+            plain: "\u{1f642} now".to_owned(),
+            html: "<span data-teams=\"true\"><p>\u{1f642} now</p></span>".to_owned(),
+        })
+    );
 }

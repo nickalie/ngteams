@@ -10,7 +10,7 @@ use serde_json::Value;
 use teams_ui::ViewTrace;
 use teams_ui::chat_view::ChatView;
 use teams_ui::clock::{self, HourCycle};
-use teams_ui::message_copy::Copied;
+use teams_ui::message_copy::HTML_MIME;
 use teams_ui::selection::{MessageKey, Spot};
 
 use super::common::{LAB_A, LAB_B};
@@ -36,7 +36,13 @@ fn header(cx: &mut VisualTestContext, at: i64, name: &str) -> String {
 fn copy(view: &gpui::Entity<ChatView>, cx: &mut VisualTestContext) -> (String, String) {
     assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.copy_selection(cx))));
     let item = cx.read_from_clipboard().unwrap();
-    (item.text().unwrap(), Copied::html_of(&item).unwrap())
+    let html = item.entries().iter().find_map(|entry| match entry {
+        gpui::ClipboardEntry::String(text) => text
+            .metadata_json::<std::collections::HashMap<String, String>>()
+            .and_then(|mut metadata| metadata.remove(HTML_MIME)),
+        _ => None,
+    });
+    (item.text().unwrap(), html.unwrap())
 }
 
 /// b's message, a's reply that quotes it, and b's message with reactions.

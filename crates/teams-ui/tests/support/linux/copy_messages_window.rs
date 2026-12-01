@@ -281,22 +281,25 @@ fn open(cx: &mut App) -> gpui::Result<()> {
     window.update(cx, |_, window, _| {
         after_frames(window, 30, move |window, cx| {
             shell.update(cx, |shell, cx| shell.open_chat(AB.to_owned(), window, cx));
-            after_frames(window, 30, move |window, cx| {
-                if select(&shell, window, cx) {
-                    window.refresh();
-                    let expected = expected(cx);
-                    after_frames(window, 10, move |_, _| {
-                        say(&format!("expect {}", serde_json::json!(expected)))
-                    });
-                } else {
-                    eprintln!("copy messages: no drag selected from the first message into the last");
-                    cx.quit();
-                }
-            });
+            after_frames(window, 30, move |window, cx| select_and_expect(&shell, window, cx));
         });
     })?;
     std::mem::forget((bridge, events));
     Ok(())
+}
+
+/// Drags from the first message into the last, then says what the copy must hold; quits when nothing is selected.
+fn select_and_expect(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+    if !select(shell, window, cx) {
+        eprintln!("copy messages: no drag selected from the first message into the last");
+        cx.quit();
+        return;
+    }
+    window.refresh();
+    let expected = expected(cx);
+    after_frames(window, 10, move |_, _| {
+        say(&format!("expect {}", serde_json::json!(expected)));
+    });
 }
 
 /// What the copy must hold, on the clock the view shows its times on.

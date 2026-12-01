@@ -18,9 +18,6 @@ use super::{Editor, Step};
 /// The key the editor's rich text has in a clipboard item's metadata.
 const RICH_KEY: &str = "ngteams-rich-text";
 
-/// The key another program's HTML has in a clipboard item's metadata, when the platform reads it.
-const HTML_KEY: &str = "text/html";
-
 /// The clipboard metadata of a copy: the rich text and the MRI each mention names, by `itemid`.
 pub(super) fn clipboard_metadata(nodes: &[Node], mentioned: &[(String, Mri)]) -> String {
     let rich = RichText {
@@ -57,7 +54,7 @@ pub(super) fn doc_of_metadata(metadata: &str) -> Option<Doc> {
             .unwrap_or_default();
         return convert::from_nodes(&text.nodes, &mentioned, convert::Load::Paste).ok();
     }
-    let html = value.get(HTML_KEY)?.as_str()?;
+    let html = value.get(crate::message_copy::HTML_MIME)?.as_str()?;
     convert::from_nodes(&parse_html(html).nodes, &HashMap::new(), convert::Load::Paste).ok()
 }
 
