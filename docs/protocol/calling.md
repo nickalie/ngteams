@@ -866,13 +866,36 @@ Hold in a 1:1 call's toolbar (beside its Transfer, Consult and Dial pad), not in
 - **Resume** posts to that `resume` link `{"resume": {"links": {"resumeCompletion"}}, "debugContent": {"causeId"}}`,
   answered `202` (no body); the music-on-hold participant leaves the roster, `resumeCompletion` tells it done, and the
   web client renegotiates its lines `sendrecv` again (the call stays on the mixer).
+- **The mixer's links** (captured again 2026-12-01, `ab-call --call steps`, a's Hold and Resume, both pages driven
+  after it): each end's answer to the mixer's first offer is acknowledged at its `mediaAcknowledgement` callback with
+  `{"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"], …}, "links": {"callLeg": null,
+  "controlVideoStreaming": "…/cc/v1/mcProxy/<call>/…/controlVideoStreaming", "applyChannelParameters":
+  "…/cc/v1/mcProxy/<call>/…/applyChannelParameters", "updateMediaDescriptions": "…/cc/v1/active/<call>/…/
+  updateMediaDescriptions"}}`. These are on the same call id and the same call controller as before. The
+  `updateMediaDescriptions` link is the one the end already had (the caller's acceptance, the callee's `accept`
+  answer); the `mcProxy` links are new, and no other message hands them out. A meeting's retarget has a call leg
+  in the same place ([The lobby](#the-lobby)); this acknowledgement has none. The acknowledgement of
+  the mixer's second offer names only `"callLeg": null`.
+- **The camera and the share after the hold**: the call stays on the mixer, so each end changes its media as in a
+  group call, not with `renegotiate`. The camera on posts `applyChannelParameters` to the new `mcProxy` link (the main
+  video line's `maxVideoSendCapabilities`), then `updateMediaDescriptions` with the main video line `sendrecv`
+  (`"label": "main-video"`) and the others `recvonly`; off, only `updateMediaDescriptions` with that line `recvonly`.
+  Share posts `updateParticipantProperties` (`screenSharerAttributes`) and `updateMediaDescriptions` with the sharing
+  line `sendonly`; Stop sharing describes it `recvonly` again. Both the caller and the callee did so, each to its
+  own links. Before the hold, the same call changed its camera and share with `renegotiate` ([Video](#video)).
 
 The native client posts the same hold and resume (`CallAction::Hold`, its own `holdCompletion` and
 `resumeCompletion` callbacks; the call tracker binds the answer's `resume` link, so only that link takes the resume),
 answers the mixer's offers as a group call's, and leaves the music-on-hold app out of the roster. It renegotiates
 nothing itself: while held its microphone sends silence, and the user's own mute comes back on resume. (An offer of
 its own on the mixer's lines after the resume was turned away by libwebrtc as an incompatible send direction, native
-a ↔ b 2026-11-06; with its lines left as the mixer set them, the call's audio went on after the resume.)
+a ↔ b 2026-11-06; with its lines left as the mixer set them, the call's audio went on after the resume.) After the hold, the native client
+takes the mixer's links from the acknowledgement above (the call registry binds them because they name the call's
+own controller, and `Calls::retargeted` keeps the call leg it had). Its camera and Share then go as in a group call:
+`updateMediaDescriptions`, and for the camera `applyChannelParameters` to the new `mcProxy` link. Native a ↔ b
+2026-12-01: after a's hold and resume, and after b's, each camera showed at the other end, and each share
+showed at the other end. Without the `mcProxy` link the camera also showed; the mixer then used its own send
+limits.
 
 **The held party** is told by nothing addressed to it: its roster gains the music-on-hold app (one `sendrecv` audio
 stream) and lists every stream of the holder's endpoint `inactive`, and the holder's renegotiation names no

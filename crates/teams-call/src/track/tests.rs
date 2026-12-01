@@ -665,6 +665,80 @@ fn a_retarget_moves_media_binding_only_after_a_success_with_one_call_leg() {
     assert_eq!(tracker.observe_delivery(&media_delivery("one")), Observed::Nothing);
 }
 
+/// A hold moves a 1:1 call onto the mixer on the same call: the first acknowledgement of a media answer then names the
+/// mixer's links with `"callLeg": null` (seen 2026-12-01). They bind for the caller's call and the callee's answered
+/// invitation, so the camera's `applyChannelParameters` may go; a failure, or links of another call, bind nothing.
+#[test]
+fn a_held_call_s_mixer_links_bind_from_an_acknowledgement_without_a_call_leg() {
+    use teams_proto::CallState as _;
+    let mixer =
+        |call: &str| format!("{PROXY}/{CC_HOST}/cc/v1/mcProxy/{call}/27/k27/9/applyChannelParameters?i=10-0-0-1");
+    let acknowledgement = |category: &str, call: &str| {
+        json!({"mediaAcknowledgement": {"code": 0, "resultCategories": [category]}, "links": {
+            "callLeg": null,
+            "applyChannelParameters": mixer(call),
+            "updateMediaDescriptions": format!("{PROXY}/{CC_HOST}/cc/v1/active/{call}/27/a4/3/updateMediaDescriptions?i=1"),
+        }})
+        .to_string()
+        .into_bytes()
+    };
+
+    let tracker = registered();
+    tracker.observe_delivery(&delivery(1, ACCEPTANCE_PATH, acceptance("one")));
+    let acknowledged = format!(
+        "{}/09090909/call/mediaAcknowledgement/",
+        Url::parse(CALLBACKS).unwrap().path()
+    );
+    let link = Url::parse(&mixer("one")).unwrap();
+    for (id, body) in [
+        (2, acknowledgement("Failure", "one")),
+        (3, acknowledgement("Success", "two")),
+    ] {
+        tracker.observe_delivery(&delivery(id, &acknowledged, body));
+        assert!(!tracker.call_allowed(&link, None));
+        assert!(!tracker.call_allowed(&Url::parse(&mixer("two")).unwrap(), None));
+    }
+    assert_eq!(
+        tracker.observe_delivery(&delivery(4, &acknowledged, acknowledgement("Success", "one"))),
+        Observed::Renegotiation
+    );
+    assert!(tracker.call_allowed(&link, None), "the caller's mixer link");
+    assert_eq!(
+        tracker.observe_delivery(&media_delivery("one")),
+        Observed::Renegotiation,
+        "the call stays where it was"
+    );
+
+    let tracker = Tracker::new(Mri::new(LAB_B));
+    let (_, _, fixture) = bound_offer(&tracker);
+    let pending = tracker.before(&fixture_write(&fixture, 4));
+    tracker.answered(pending, &Response::new(200, fixture["accept_answer"].to_string()));
+    let renegotiation = fixture["cases"][4]["body"]["callAcceptance"]["links"]["mediaRenegotiation"]
+        .as_str()
+        .unwrap();
+    let acknowledged = Url::parse(renegotiation).unwrap().path().replace(
+        "20202020/call/mediaRenegotiation/",
+        "36363636/call/mediaAcknowledgement/",
+    );
+    let link = Url::parse(&mixer("SyntheticCall1")).unwrap();
+    for (id, body) in [
+        (5, acknowledgement("Failure", "SyntheticCall1")),
+        (6, acknowledgement("Success", "SyntheticCall2")),
+    ] {
+        tracker.observe_delivery(&delivery(id, &acknowledged, body));
+        assert!(!tracker.call_allowed(&link, None));
+    }
+    assert_eq!(
+        tracker.observe_delivery(&delivery(
+            7,
+            &acknowledged,
+            acknowledgement("Success", "SyntheticCall1")
+        )),
+        Observed::Renegotiation
+    );
+    assert!(tracker.call_allowed(&link, None), "the callee's mixer link");
+}
+
 fn follow_ups() -> Value {
     serde_json::from_str(&fill(CHAT_FOLLOW_UPS)).unwrap()
 }

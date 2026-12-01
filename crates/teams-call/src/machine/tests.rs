@@ -2644,6 +2644,44 @@ fn a_retarget_acknowledged_moves_the_call_s_own_links_to_the_new_call() {
     assert_eq!(calls.current().map(|(id, _)| id), Some(call));
 }
 
+/// A hold moves the 1:1 call onto the mixer on the same call: the first acknowledgement of the account's answer to the
+/// mixer's offer names the mixer's media links with `"callLeg": null` (seen 2026-12-01). The call takes them, so its
+/// camera's send capabilities go to the mixer, and keeps its own call leg and renegotiation link.
+#[test]
+fn a_hold_s_mixer_links_from_an_acknowledgement_without_a_call_leg_are_the_call_s() {
+    let now = Instant::now();
+    let (mut calls, call) = up_with_a_call_leg(now);
+    let at = callback(&calls, "mediaRenegotiation");
+    calls.on_delivery(&delivery(&at, &negotiation()), Observed::Renegotiation, now);
+    drop(effects(&mut calls));
+    calls.answer_media(call, media()).unwrap();
+    drop(effects(&mut calls));
+    let acknowledged = latest_callback(&calls, "mediaAcknowledgement");
+    let before = own_links(&calls);
+    let mixer =
+        format!("{PROXY}/cc-zz-01-prod-aks.cc.skype.com/cc/v1/mcProxy/Call1/1/k27/9/applyChannelParameters?i=1");
+    let descriptions =
+        format!("{PROXY}/cc-zz-01-prod-aks.cc.skype.com/cc/v1/active/Call1/1/a3/1/updateMediaDescriptions?i=1");
+    let held = json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": {
+        "callLeg": null, "applyChannelParameters": mixer, "updateMediaDescriptions": descriptions,
+    }});
+    calls.on_delivery(&delivery(&acknowledged, &held), Observed::Renegotiation, now);
+    assert!(events(&effects(&mut calls)).is_empty(), "the call goes on as it was");
+    assert_eq!(own_links(&calls), before);
+    let media_links = &calls.call.as_ref().unwrap().group_media;
+    assert_eq!(
+        media_links
+            .channel_parameters
+            .as_ref()
+            .map(teams_proto::CallLink::as_str),
+        Some(mixer.as_str())
+    );
+    assert_eq!(
+        media_links.descriptions.as_ref().map(teams_proto::CallLink::as_str),
+        Some(descriptions.as_str())
+    );
+}
+
 #[test]
 fn caption_invite_failure_does_not_end_voice_and_only_own_roster_binds_service() {
     let now = Instant::now();

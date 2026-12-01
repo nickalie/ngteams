@@ -142,8 +142,9 @@ impl Call {
     /// `{"mediaAcknowledgement": {…, "resultCategories": ["Success"]}, "links": {"callLeg", "mediaRenegotiation", …}}`,
     /// seen 2026-11-03 when a meeting's lobby let the account in): the controller the acknowledgement's links all name,
     /// and the links of the mapped operations on it, as an acceptance binds them. The same call, its participants
-    /// unchanged: only where the call controller takes its operations moved. One whose links don't all name one call, or
-    /// name no call leg of their own, moves nothing.
+    /// unchanged: only where the call controller takes its operations moved. Links on the call's own controller bind
+    /// without a move (a hold's mixer links). One whose links don't all name one call, or name another call but no
+    /// call leg of their own, moves nothing.
     fn follow_retarget(&mut self, body: &[u8]) {
         // read as the web client reads it (`JSON.parse`, the last of a duplicate key kept), not strictly: the retarget's
         // `links` names `callLeg` twice, `null` and then the new call leg (seen 2026-11-03). What it binds is still
@@ -168,11 +169,21 @@ impl Call {
         let leg = links
             .iter()
             .any(|(operation, _)| *operation == CallOperation::KeepAlive);
-        if !leg || self.controller.as_ref() == Some(&controller) {
+        if self.controller.as_ref() == Some(&controller) {
+            // the mixer's links once a hold moved the 1:1 call onto it, `callLeg` null (seen 2026-12-01)
             log::debug!(
-                "call registry: a media acknowledgement keeps the call at {} (a call leg named: {leg})",
+                "call registry: a media acknowledgement keeps the call at {}",
                 controller.1
             );
+            for link in links {
+                if !self.links.contains(&link) {
+                    self.links.push(link);
+                }
+            }
+            return;
+        }
+        if !leg {
+            log::debug!("call registry: a media acknowledgement names another call but no call leg");
             return;
         }
         log::debug!("call registry: the call moved to call id {}", controller.1);
@@ -569,8 +580,11 @@ impl Tracker {
             .iter_mut()
             .find(|offer| offer.negotiates_at(&delivery.path))
         {
-            let bound = is_acknowledged_at(&delivery.path) || offer.bind_media(&delivery.path, &delivery.body);
-            Some(bound)
+            let acknowledged = is_acknowledged_at(&delivery.path);
+            if acknowledged {
+                offer.bind_acknowledgement(&delivery.body);
+            }
+            Some(acknowledged || offer.bind_media(&delivery.path, &delivery.body))
         } else {
             inner
                 .calls

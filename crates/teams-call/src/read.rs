@@ -282,19 +282,19 @@ pub(crate) fn accept_answer_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Accep
 /// answer hands them out: `{"mediaAcknowledgement": {"code": 0, "subCode": 10109, "phrase": "Participant retarget was
 /// successful.", "resultCategories": ["Success"]}, "links": {"callLeg", "mediaRenegotiation", …}}` (seen 2026-11-03,
 /// `meeting-steps`: b's page let into a's meeting from its lobby, the mixer's first offer answered, the call moved to
-/// another call id). An acknowledgement that hands out no call leg (`"links": {"callLeg": null}`, every later one) is
-/// none.
+/// another call id). A hold moves a 1:1 call onto the mixer the same way, but on the same call: its first
+/// acknowledgement hands out the mixer's `applyChannelParameters` and `updateMediaDescriptions` with `"callLeg": null`
+/// (seen 2026-12-01). An acknowledgement that hands out no link (`"links": {"callLeg": null}`, every later one) is none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Retarget {
     pub(crate) renegotiation: Option<CallLink>,
-    pub(crate) call_leg: CallLink,
+    pub(crate) call_leg: Option<CallLink>,
     pub(crate) group_media: GroupMediaLinks,
     pub(crate) hold: Option<CallLink>,
     pub(crate) transfer: Option<CallLink>,
 }
 
-/// The retarget a media answer's acknowledgement `body` tells, if it is one ([`Retarget`]): a success naming the new
-/// call leg.
+/// The links a media answer's acknowledgement `body` hands out, if it is a success that names one ([`Retarget`]).
 pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Retarget> {
     let body: Value = serde_json::from_slice(body).ok()?;
     let succeeded = body
@@ -305,13 +305,19 @@ pub(crate) fn retarget_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Ret
     if !succeeded {
         return None;
     }
-    Some(Retarget {
+    let retarget = Retarget {
         renegotiation: link(cloud, &body, "/links/mediaRenegotiation"),
-        call_leg: link(cloud, &body, "/links/callLeg")?,
+        call_leg: link(cloud, &body, "/links/callLeg"),
         group_media: GroupMediaLinks::of(cloud, &body),
         hold: link(cloud, &body, "/links/hold"),
         transfer: link(cloud, &body, "/links/transfer"),
-    })
+    };
+    let names_one = retarget.renegotiation.is_some()
+        || retarget.call_leg.is_some()
+        || retarget.group_media != GroupMediaLinks::default()
+        || retarget.hold.is_some()
+        || retarget.transfer.is_some();
+    names_one.then_some(retarget)
 }
 
 /// The acceptance of a call the account placed or joined: its `acknowledgement` link (for an acknowledgement by

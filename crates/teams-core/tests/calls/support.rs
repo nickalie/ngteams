@@ -236,6 +236,23 @@ impl Lab {
             .filter(|frame| frame.starts_with("3:::"))
             .count()
     }
+
+    /// Waits for `mri`'s receipt of the delivery `id`: the account read that delivery before it sent the receipt.
+    pub async fn wait_receipt(&self, mri: &str, id: i64) {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        while !self
+            .trouter
+            .sockets()
+            .iter()
+            .filter(|socket| socket.account.as_deref() == Some(mri))
+            .flat_map(|socket| socket.frames.clone())
+            .filter_map(|frame| serde_json::from_str::<serde_json::Value>(frame.strip_prefix("3:::")?).ok())
+            .any(|frame| frame["id"] == id && frame["status"] == 200)
+        {
+            assert!(tokio::time::Instant::now() < deadline, "no receipt of delivery {id}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 }
 
 /// Short waits, so the tests run in seconds.

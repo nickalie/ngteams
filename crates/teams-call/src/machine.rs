@@ -1909,11 +1909,12 @@ impl Calls {
         }
     }
 
-    /// The acknowledgement of the account's media answer, read only for a retarget ([`read::retarget`]): a meeting's
-    /// call moved to another call id once the account was let in from its lobby, and the call's own links (its
-    /// renegotiation's, its keep-alive's call leg, a group call's media links) follow it. The renegotiations after it
-    /// name the new call's answer links, which the tracker bound from the same delivery. Anything else, or one the
-    /// tracker didn't read, changes nothing.
+    /// The acknowledgement of the account's media answer, read only for the links it hands out
+    /// ([`read::retarget_in`]): a meeting's call moved to another call id once the account was let in from its lobby,
+    /// and the call's own links (its renegotiation's, its keep-alive's call leg, a group call's media links) follow
+    /// it; a 1:1 call a hold moved onto the mixer gains the mixer's media links. The renegotiations after it name the
+    /// new call's answer links, which the tracker bound from the same delivery. Anything else, or one the tracker
+    /// didn't read, changes nothing.
     fn retargeted(&mut self, delivery: &Delivery, observed: Observed) {
         if observed != Observed::Renegotiation {
             return;
@@ -1931,8 +1932,10 @@ impl Calls {
         if retarget.transfer.is_some() {
             call.transfer = retarget.transfer;
         }
-        if let Some(keep_alive) = call.keep_alive.as_mut() {
-            keep_alive.link = Some(retarget.call_leg);
+        if let Some(keep_alive) = call.keep_alive.as_mut()
+            && retarget.call_leg.is_some()
+        {
+            keep_alive.link = retarget.call_leg;
         }
         if retarget.group_media.descriptions.is_some() {
             call.group_media.descriptions = retarget.group_media.descriptions;

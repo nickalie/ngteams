@@ -343,6 +343,29 @@ impl Offer {
     /// `…/cc/v1/active/<call>/<n>/<leg>/<n>`) and its `applyChannelParameters`
     /// (`…/cc/v1/mcProxy/<call>/…/applyChannelParameters`, a group call's). Whether anything bound.
     pub(crate) fn bind_acceptance(&mut self, answer: &[u8]) -> bool {
+        strict_json(answer)
+            .and_then(|answer| answer.pointer("/callAcceptanceAcknowledgement/links").cloned())
+            .is_some_and(|links| self.bind_links(&links))
+    }
+
+    /// Binds the links of the answered call a successful acknowledgement of a media answer hands out (`links`, as
+    /// [`Self::bind_acceptance`] reads them): the mixer's `applyChannelParameters` and `updateMediaDescriptions` once a
+    /// hold moved the 1:1 call onto it, `callLeg` null (seen 2026-12-01). Read as the web client reads it: the last of a
+    /// duplicate key kept.
+    pub(crate) fn bind_acknowledgement(&mut self, body: &[u8]) {
+        let Ok(body) = serde_json::from_slice::<Value>(body) else {
+            return;
+        };
+        let succeeded = body
+            .pointer("/mediaAcknowledgement/resultCategories")
+            .and_then(Value::as_array)
+            .is_some_and(|categories| categories.iter().any(|category| category.as_str() == Some("Success")));
+        if let Some(links) = body.get("links").filter(|_| succeeded) {
+            self.bind_links(links);
+        }
+    }
+
+    fn bind_links(&mut self, links: &Value) -> bool {
         const NAMES: [(CallOperation, &str, &str); 6] = [
             (CallOperation::Renegotiate, "mediaRenegotiation", "active"),
             (CallOperation::KeepAlive, "callLeg", "active"),
@@ -359,14 +382,10 @@ impl Offer {
                 "mcProxy",
             ),
         ];
-        let Some(answer) = strict_json(answer) else {
-            return false;
-        };
         let mut bound = false;
         for (operation, name, kind) in NAMES {
-            let Some(url) = answer
-                .pointer("/callAcceptanceAcknowledgement/links")
-                .and_then(|links| links.get(name))
+            let Some(url) = links
+                .get(name)
                 .and_then(|value| proxy_link_in(&self.context.cloud, value))
             else {
                 continue;

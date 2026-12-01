@@ -176,6 +176,57 @@ async fn a_one_to_one_call_goes_on_hold_and_comes_off_it_its_lines_as_they_were(
     assert!(at("renegotiate").is_none(), "{sent:?}");
 }
 
+/// A hold moves a 1:1 call onto the mixer (seen 2026-12-01): a new session of the mixer's, then an acknowledgement of
+/// b's answer that names the mixer's `applyChannelParameters` link, `"callLeg": null`. Once resumed, b's camera goes as
+/// a group call's: its lines described again, and its send capabilities to that new link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_one_to_one_call_moved_onto_the_mixer_by_a_hold_turns_its_camera_on_at_the_mixer_s_links() {
+    let lab = Lab::start().await;
+    let mut b = lab.account(LAB_B, B_TONE).await;
+    let _ring = lab.mock.ring(LAB_C, LAB_B);
+    let ringing = b.incoming().await;
+    let call = answer(&mut b, ringing.call).await;
+    let call_id = lab.last_call();
+    let hold = |held: bool| CallAction::Hold { call, held };
+    b.handle.requests().call(hold(true)).await.unwrap();
+    assert!(held(&mut b, call).await, "on hold once its hold was taken");
+
+    let mixer = teams_mock::mixer::MixerPeer::start_at(lab.relay, 80_000, PEER_TONE).unwrap();
+    let offer = mixer.offer().unwrap();
+    let cc = "/api/v2/ep/cc-zz-01-prod-aks.cc.skype.com/cc/v1";
+    let answer_path = format!("{cc}/negotiations/{call_id}/27/t/9/answer");
+    lab.mock
+        .answer_next("POST", &answer_path, 200, &serde_json::json!({}))
+        .await;
+    let renegotiation = crate::support::actual_callback(&lab, "/callAcceptance/links/mediaRenegotiation").await;
+    let negotiation = serde_json::json!({"mediaNegotiation": {
+        "mediaContent": {"blob": offer.as_str(), "contentType": offer.content_type(), "newOffer": true, "fromMixer": true},
+        "links": {"mediaAnswer": format!("https://api.flightproxy.teams.microsoft.com{answer_path}?i=10-0-0-1")}
+    }});
+    let _ = lab.trouter.deliver_call(LAB_B, &renegotiation, &negotiation);
+    lab.wait_attempts(&answer_path, 1).await;
+    let acknowledged = crate::support::actual_callback(&lab, "/mediaAnswer/links/mediaAcknowledgement").await;
+    let channel_path = format!("{cc}/mcProxy/{call_id}/27/k27/9/applyChannelParameters");
+    let links = serde_json::json!({"mediaAcknowledgement": {"code": 0, "resultCategories": ["Success"]}, "links": {
+        "callLeg": null,
+        "applyChannelParameters": format!("https://api.flightproxy.teams.microsoft.com{channel_path}?i=10-0-0-1"),
+    }});
+    let delivery = lab.trouter.deliver_call(LAB_B, &acknowledged, &links);
+    lab.wait_receipt(LAB_B, delivery).await;
+    b.handle.requests().call(hold(false)).await.unwrap();
+    assert!(!held(&mut b, call).await, "off hold once its resume was taken");
+
+    b.handle
+        .requests()
+        .call(CallAction::Camera { call, on: true })
+        .await
+        .unwrap();
+    lab.wait_attempts(&channel_path, 1).await;
+    let sent = lab.sent_by(LAB_B);
+    assert!(sent.contains(&"updateMediaDescriptions".to_owned()), "{sent:?}");
+    assert!(!sent.contains(&"renegotiate".to_owned()), "{sent:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn someone_added_to_a_one_to_one_call_makes_it_a_group_call_in_a_new_chat_of_the_three() {
     let lab = crate::support::Lab::start().await;
