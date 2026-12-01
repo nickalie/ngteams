@@ -106,16 +106,15 @@ impl Face {
         }
     }
 
-    /// The face of someone (or a chat) called `name` when it is a name, else a blank one: never the initials of a
-    /// fallback word such as "Unknown user".
-    pub(crate) fn named(name: &str, named: bool) -> Self {
-        if named {
-            Self::of(name)
-        } else {
-            Self {
+    /// The face of someone (or a chat) called `name`, else a blank one in the colour of the `fallback` word that
+    /// shows instead: never the initials of a fallback word such as "Unknown user".
+    pub(crate) fn named(name: Option<&str>, fallback: &str) -> Self {
+        match name {
+            Some(name) => Self::of(name),
+            None => Self {
                 initials: String::new(),
-                ..Self::of(name)
-            }
+                ..Self::of(fallback)
+            },
         }
     }
 
@@ -263,7 +262,7 @@ impl Rows {
     }
 
     /// The kept row of `conversation` when it was built from `from` and neither `marks` nor a later mark make it stale.
-    fn kept(&self, conversation: &Conversation, from: &Source, marks: &Marks) -> Option<Built> {
+    fn kept(&self, conversation: &Conversation, from: &Source, marks: &Marks<'_>) -> Option<Built> {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let built = state.built.get(&conversation.id)?;
         let outdated = marks.all_stale
@@ -275,18 +274,22 @@ impl Rows {
         (!outdated).then(|| built.clone())
     }
 
-    /// Starts a load: takes what is stale now, which the load builds again.
-    fn start(&self) -> Marks {
+    /// Starts a load: takes what is stale now, which the load builds again. A load that stops before
+    /// [`Rows::keep`] gives the marks back.
+    fn start(&self) -> Marks<'_> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         Marks {
+            rows: self,
             all_stale: std::mem::take(&mut state.all_stale),
             stale: std::mem::take(&mut state.stale),
+            kept: false,
         }
     }
 
-    /// Keeps the rows of a load. Someone renamed stays marked while a row still has no name for them: the event of a
-    /// name can come before the store gives it.
-    fn keep(&self, rows: &[Built]) {
+    /// Keeps the rows of the load that took `marks`. Someone renamed stays marked while a row still has no name for
+    /// them: the event of a name can come before the store gives it.
+    fn keep(&self, rows: &[Built], mut marks: Marks<'_>) {
+        marks.kept = true;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.built = rows.iter().map(|row| (row.id.clone(), row.clone())).collect();
         state
@@ -299,11 +302,24 @@ impl Rows {
     }
 }
 
-/// What was stale when a load started.
-#[derive(Default)]
-struct Marks {
+/// What was stale when a load started, given back to its rows when the load stops before it keeps its rows (the app
+/// cancels a load when a newer change comes).
+struct Marks<'a> {
+    rows: &'a Rows,
     all_stale: bool,
     stale: HashSet<String>,
+    kept: bool,
+}
+
+impl Drop for Marks<'_> {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        let mut state = self.rows.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.all_stale |= self.all_stale;
+        state.stale.extend(std::mem::take(&mut self.stale));
+    }
 }
 
 /// Whether the chat list shows a conversation: not a channel, not one of the account's own streams.
@@ -326,7 +342,7 @@ pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) 
         };
         built.push(row);
     }
-    rows.keep(&built);
+    rows.keep(&built, marks);
     let notes = if listing.favorites.iter().flatten().any(|id| id == NOTES) {
         Some(notes_row(requests).await)
     } else {
@@ -447,7 +463,7 @@ async fn notes_row(requests: &EngineRequests) -> Built {
     Built {
         id: NOTES.to_owned(),
         kind: ChatKind::Notes,
-        faces: vec![Face::named(name.as_deref().unwrap_or("You"), name.is_some())],
+        faces: vec![Face::named(name.as_deref(), "You")],
         name: shown,
         preview: chat_text::preview(&page, &me),
         last_activity: None,
@@ -498,14 +514,7 @@ pub(crate) async fn name_of(
     }
     let others = others(conversation, members, me, page);
     if others.is_empty() {
-        let name = topic.unwrap_or("Chat").to_owned();
-        return Naming {
-            faces: vec![Face::named(&name, topic.is_some())],
-            name,
-            partner: None,
-            people: Vec::new(),
-            nameless: Vec::new(),
-        };
+        return alone(topic);
     }
     let mut shown: Vec<(String, Option<String>)> = Vec::new();
     for mri in others.iter().take(NAMED_MEMBERS) {
@@ -523,11 +532,7 @@ pub(crate) async fn name_of(
         return one_to_one(mri, name, people, nameless);
     }
     let faces = if kind == ChatKind::Group && others.len() > 1 {
-        shown
-            .iter()
-            .take(2)
-            .map(|(mri, name)| Face::named(name.as_deref().unwrap_or_else(|| unnamed(mri)), name.is_some()))
-            .collect()
+        halves(&shown)
     } else {
         Vec::new()
     };
@@ -539,7 +544,7 @@ pub(crate) async fn name_of(
         ),
     };
     let faces = if faces.is_empty() && kind != ChatKind::Meeting {
-        vec![Face::named(&name, named)]
+        vec![Face::named(named.then_some(name.as_str()), &name)]
     } else {
         faces
     };
@@ -552,11 +557,31 @@ pub(crate) async fn name_of(
     }
 }
 
+/// A chat with nobody else in it: called by its topic, else "Chat" with a blank face.
+fn alone(topic: Option<&str>) -> Naming {
+    Naming {
+        name: topic.unwrap_or("Chat").to_owned(),
+        faces: vec![Face::named(topic, "Chat")],
+        partner: None,
+        people: Vec::new(),
+        nameless: Vec::new(),
+    }
+}
+
+/// A group chat's two faces: those of the first two members `shown`, blank for one without a name.
+fn halves(shown: &[(String, Option<String>)]) -> Vec<Face> {
+    shown
+        .iter()
+        .take(2)
+        .map(|(mri, name)| Face::named(name.as_deref(), unnamed(mri)))
+        .collect()
+}
+
 /// A 1:1 chat with `mri`, called `name` when it has one. A bot or a service has no presence and shows a bot's head, as
 /// the desktop draws it.
 fn one_to_one(mri: String, name: Option<String>, people: Vec<String>, nameless: Vec<String>) -> Naming {
     let face = if has_presence(&mri) {
-        Face::named(name.as_deref().unwrap_or_default(), name.is_some())
+        Face::named(name.as_deref(), "")
     } else {
         Face::bot()
     };

@@ -4,7 +4,7 @@
 use teams_core::{Availability, ChatListing, NOTES};
 use teams_store::{Conversation, ConversationKind};
 
-use super::{Built, ChatKind, Face, Presence, Rows, Source, arrange};
+use super::{Built, ChatKind, Face, Presence, Rows, Source, alone, arrange, halves, one_to_one};
 use crate::session::{Change, ConnectionState};
 
 fn built(id: &str, preview: &str, unread: u64) -> Built {
@@ -72,15 +72,14 @@ fn the_cache_keeps_a_rename_until_the_row_has_the_name() {
     rows.note(&Change::Connection {
         state: ConnectionState::Connected,
     });
-    rows.start();
     let nameless = built("a", "hi", 0);
-    rows.keep(std::slice::from_ref(&nameless));
+    rows.keep(std::slice::from_ref(&nameless), rows.start());
     assert!(rows.state.lock().unwrap().renamed.contains("8:orgid:b"));
     let named = Built {
         nameless: Vec::new(),
         ..nameless
     };
-    rows.keep(&[named]);
+    rows.keep(&[named], rows.start());
     assert!(rows.state.lock().unwrap().renamed.is_empty());
     rows.opened("x");
     rows.opened("x");
@@ -119,34 +118,49 @@ fn conversation(id: &str) -> Conversation {
     }
 }
 
-#[test]
-fn a_mark_noted_before_a_load_builds_its_row_again() {
-    let rows = Rows::default();
+fn kept_rows(rows: &Rows) {
     let kept = Built {
         people: Vec::new(),
         nameless: Vec::new(),
         ..built("a", "hi", 0)
     };
-    rows.keep(&[
-        kept.clone(),
-        Built {
-            id: "b".to_owned(),
-            ..kept
-        },
-    ]);
+    rows.keep(
+        &[
+            kept.clone(),
+            Built {
+                id: "b".to_owned(),
+                ..kept
+            },
+        ],
+        rows.start(),
+    );
+}
+
+#[test]
+fn a_mark_noted_before_a_load_builds_its_row_again() {
+    let rows = Rows::default();
+    kept_rows(&rows);
     let from = Source::default();
     let marks = rows.start();
     assert!(rows.kept(&conversation("a"), &from, &marks).is_some());
+    rows.keep(&[], marks);
+    kept_rows(&rows);
     rows.note(&Change::Conversation { id: "a".to_owned() });
     let marks = rows.start();
     assert!(rows.kept(&conversation("a"), &from, &marks).is_none());
     assert!(rows.kept(&conversation("b"), &from, &marks).is_some());
-    // the next load keeps it again: the mark went with the load that took it
+    rows.keep(&[], marks);
+    kept_rows(&rows);
+    // the next load keeps it again: the mark went with the load that kept its rows
     let marks = rows.start();
     assert!(rows.kept(&conversation("a"), &from, &marks).is_some());
+    rows.keep(&[], marks);
+    kept_rows(&rows);
     rows.note(&Change::Conversations);
     let marks = rows.start();
     assert!(rows.kept(&conversation("b"), &from, &marks).is_none());
+    rows.keep(&[], marks);
+    kept_rows(&rows);
     // a mark noted during a load counts too
     let marks = rows.start();
     rows.note(&Change::Messages {
@@ -156,13 +170,73 @@ fn a_mark_noted_before_a_load_builds_its_row_again() {
 }
 
 #[test]
+fn a_load_that_stops_before_it_keeps_its_rows_gives_its_marks_back() {
+    let rows = Rows::default();
+    kept_rows(&rows);
+    let from = Source::default();
+    rows.note(&Change::Conversation { id: "a".to_owned() });
+    rows.note(&Change::Conversations);
+    // the app cancels the load: its marks go back
+    drop(rows.start());
+    let marks = rows.start();
+    assert!(marks.all_stale);
+    assert!(marks.stale.contains("a"));
+    drop(marks);
+    rows.note(&Change::Messages {
+        conversation: "b".to_owned(),
+    });
+    let marks = rows.start();
+    assert!(marks.all_stale);
+    assert!(marks.stale.contains("a") && marks.stale.contains("b"));
+    rows.keep(&[], marks);
+    let marks = rows.start();
+    assert!(!marks.all_stale && marks.stale.is_empty());
+    assert!(rows.kept(&conversation("a"), &from, &marks).is_none());
+}
+
+#[test]
 fn a_fallback_name_gives_a_blank_face_and_a_bot_its_head() {
-    assert_eq!(Face::named("Ann Lee", true).initials, "AL");
-    let blank = Face::named("Unknown user", false);
+    assert_eq!(Face::named(Some("Ann Lee"), "Unknown user").initials, "AL");
+    let blank = Face::named(None, "Unknown user");
     assert_eq!(blank.initials, "");
     assert_eq!(blank.colour, Face::of("Unknown user").colour);
     assert!(!blank.bot);
     let bot = Face::bot();
     assert!(bot.bot);
     assert_eq!(bot.initials, "");
+}
+
+const PEER: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
+const BOT: &str = "28:00000000-0000-4000-8000-00000000000c";
+
+#[test]
+fn a_one_to_one_row_shows_its_peer_s_face_a_blank_one_or_a_bot_s_head() {
+    let named = one_to_one(PEER.to_owned(), Some("Ann Lee".to_owned()), Vec::new(), Vec::new());
+    assert_eq!(named.faces, vec![Face::of("Ann Lee")]);
+    assert_eq!(named.partner.as_deref(), Some(PEER));
+    let nameless = one_to_one(PEER.to_owned(), None, Vec::new(), Vec::new());
+    assert_eq!(nameless.faces.len(), 1);
+    assert_eq!(nameless.faces[0].initials, "");
+    assert!(!nameless.faces[0].bot);
+    assert_eq!(nameless.name, super::unnamed(PEER));
+    let bot = one_to_one(BOT.to_owned(), None, Vec::new(), Vec::new());
+    assert_eq!(bot.faces, vec![Face::bot()]);
+    assert!(bot.partner.is_none());
+}
+
+#[test]
+fn a_chat_without_others_or_with_a_nameless_member_shows_blank_faces() {
+    let lone = alone(None);
+    assert_eq!(lone.name, "Chat");
+    assert_eq!(lone.faces, vec![Face::named(None, "Chat")]);
+    assert_eq!(alone(Some("Plans")).faces, vec![Face::of("Plans")]);
+    let faces = halves(&[
+        (PEER.to_owned(), Some("Ann Lee".to_owned())),
+        (BOT.to_owned(), None),
+        ("8:orgid:c".to_owned(), Some("Cy Dee".to_owned())),
+    ]);
+    assert_eq!(faces.len(), 2);
+    assert_eq!(faces[0].initials, "AL");
+    assert_eq!(faces[1].initials, "");
+    assert!(!faces[1].bot);
 }

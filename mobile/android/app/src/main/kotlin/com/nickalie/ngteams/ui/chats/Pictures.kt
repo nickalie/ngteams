@@ -15,7 +15,7 @@ import kotlinx.coroutines.withContext
 private const val KEPT_BYTES = 32 * 1024 * 1024
 
 /** The most pixels of one decoded picture: far below what a canvas draws, and a few fit [KEPT_BYTES]. */
-private const val MOST_PIXELS = 4_000_000L
+internal const val MOST_PIXELS = 4_000_000L
 
 /** What a picture's load gave. */
 sealed interface Loaded {
@@ -86,8 +86,24 @@ class Pictures(
 private fun widest(): Int = (PictureMax.value * Resources.getSystem().displayMetrics.density).toInt().coerceAtLeast(1)
 
 /**
- * [bytes] decoded at a power of two below their size, as small as keeps them at least [widest] pixels wide and at
- * most [MOST_PIXELS]; `null` when they are not a picture or do not fit in memory.
+ * The power of two that a [width] by [height] picture is decoded below its size: as large as keeps it at least
+ * [widest] pixels wide, and larger while it has more than [MOST_PIXELS].
+ */
+internal fun sampleSize(
+    width: Int,
+    height: Int,
+    widest: Int,
+): Int {
+    var sample = 1
+    while (width / (sample * 2) >= widest || width.toLong() / sample * (height / sample) > MOST_PIXELS) {
+        sample *= 2
+    }
+    return sample
+}
+
+/**
+ * [bytes] decoded at a power of two below their size ([sampleSize]); `null` when they are not a picture or do not fit
+ * in memory.
  */
 internal fun decodeSmall(
     bytes: ByteArray,
@@ -96,13 +112,7 @@ internal fun decodeSmall(
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= widest ||
-        bounds.outWidth.toLong() / sample * (bounds.outHeight / sample) > MOST_PIXELS
-    ) {
-        sample *= 2
-    }
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, widest) }
     return try {
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     } catch (_: OutOfMemoryError) {

@@ -167,6 +167,67 @@ struct Held {
     window: Vec<Message>,
 }
 
+/// What one read writes, claimed in [`Held`] while its writes go.
+struct Due {
+    end_mark: bool,
+    /// The newest message from someone else (id, arrival) that a receipt goes for.
+    receipt: Option<(String, i64)>,
+    /// What `read_upto` was before the receipt was claimed.
+    before: Option<i64>,
+}
+
+/// The write of a read that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failed {
+    /// The end of the unread mark: the receipt did not go either.
+    Mark,
+    Receipt,
+}
+
+impl Held {
+    /// Claims what a read writes now: the end of the mark when it is still to end, and a receipt (when `receipts` go)
+    /// for the newest message from someone else after `read_upto`. `None` when nothing is due.
+    fn claim(&mut self, me: &str, conversation: &str, receipts: bool) -> Option<Due> {
+        let receipt = self
+            .window
+            .iter()
+            .find(|message| {
+                message.sender.as_deref().is_some_and(|sender| sender != me)
+                    && counts_unread(conversation, &message.message_type)
+                    && message.delete_time.is_none()
+                    && message.client_message_id.is_some()
+            })
+            .filter(|newest| receipts && self.read_upto.is_none_or(|upto| newest.arrival_time > upto))
+            .map(|newest| (newest.id.clone(), newest.arrival_time));
+        if !self.mark_to_end && receipt.is_none() {
+            return None;
+        }
+        let before = self.read_upto;
+        if let Some((_, arrival)) = &receipt {
+            self.read_upto = Some(*arrival);
+        }
+        Some(Due {
+            end_mark: std::mem::take(&mut self.mark_to_end),
+            receipt,
+            before,
+        })
+    }
+
+    /// Gives back what `failed` of `due` did not write, so the next read writes it again; a later receipt that went
+    /// meanwhile stays.
+    fn settle(&mut self, due: &Due, failed: Option<Failed>) {
+        let Some(failed) = failed else { return };
+        if failed == Failed::Mark && due.end_mark {
+            self.mark_to_end = true;
+        }
+        if let Some((_, arrival)) = &due.receipt
+            && self.read_upto == Some(*arrival)
+        {
+            self.read_upto = due.before;
+        }
+    }
+}
+
 /// One open chat (see the module docs).
 #[derive(uniffi::Object)]
 pub struct ChatView {
@@ -239,7 +300,7 @@ impl ChatView {
             return Ok(ChatHeader {
                 name: "Chat".to_owned(),
                 kind: ChatKind::Other,
-                faces: vec![Face::named("Chat", false)],
+                faces: vec![Face::named(None, "Chat")],
                 partner: None,
                 presence: Presence::Unknown,
             });
@@ -414,58 +475,23 @@ impl ChatView {
         if self.requests.read_only() {
             return Ok(false);
         }
-        let (target, end_mark) = {
-            let held = self.held();
-            let me = self.requests.me();
-            let newest = held.window.iter().find(|message| {
-                message.sender.as_deref().is_some_and(|sender| sender != me)
-                    && counts_unread(&self.conversation, &message.message_type)
-                    && message.delete_time.is_none()
-                    && message.client_message_id.is_some()
-            });
-            let target = newest
-                .filter(|newest| held.read_upto.is_none_or(|upto| newest.arrival_time > upto))
-                .map(|newest| (newest.id.clone(), newest.arrival_time));
-            (target, held.mark_to_end)
+        let receipts = (self.teller.receipts)();
+        let Some(due) = self.held().claim(self.requests.me(), &self.conversation, receipts) else {
+            return Ok(false);
         };
-        let mut wrote = false;
-        if end_mark {
-            self.held().mark_to_end = false;
-            let ended = self
-                .requests
-                .write(Action::EndUnreadMark {
-                    conversation: self.conversation.clone(),
-                })
-                .await;
-            // a failed write is due again at the next call
-            if ended.is_err() {
-                self.held().mark_to_end = true;
-            }
-            ended?;
-            wrote = true;
-        }
-        let Some((message_id, arrival)) = target.filter(|_| (self.teller.receipts)()) else {
-            return Ok(wrote);
-        };
-        let before = self.held().read_upto.replace(arrival);
-        // on the facade's runtime: the receipt and the change after it go also when the app stops waiting (it leaves
+        // on the facade's runtime: the writes and the change after them go also when the app stops waiting (it leaves
         // the chat)
-        let receipt = self.teller.runtime.spawn(read_and_tell(
+        let writes = self.teller.runtime.spawn(read_writes(
             self.requests.clone(),
             self.conversation.clone(),
-            message_id,
-            arrival,
+            due.end_mark,
+            due.receipt.clone(),
             self.teller.told.clone(),
         ));
-        let sent = receipt.await.unwrap_or(Err(MobileError::Stopped));
-        if sent.is_err() {
-            let mut held = self.held();
-            // the receipt is due again at the next call, unless a later one went meanwhile
-            if held.read_upto == Some(arrival) {
-                held.read_upto = before;
-            }
-        }
-        sent?;
+        let written = writes.await.unwrap_or(Err((Failed::Mark, MobileError::Stopped)));
+        self.held()
+            .settle(&due, written.as_ref().err().map(|(failed, _)| *failed));
+        written.map_err(|(_, error)| error)?;
         Ok(true)
     }
 
@@ -485,6 +511,31 @@ impl ChatView {
         }
         chat_text::typing_line(&names)
     }
+}
+
+/// The writes of one read in `conversation`: the end of its unread mark when `end_mark`, then the `receipt` (a message's
+/// id and arrival). The receipt does not go when the end of the mark failed.
+async fn read_writes(
+    requests: EngineRequests,
+    conversation: String,
+    end_mark: bool,
+    receipt: Option<(String, i64)>,
+    told: mpsc::WeakUnboundedSender<Change>,
+) -> Result<(), (Failed, MobileError)> {
+    if end_mark {
+        requests
+            .write(Action::EndUnreadMark {
+                conversation: conversation.clone(),
+            })
+            .await
+            .map_err(|error| (Failed::Mark, error.into()))?;
+    }
+    if let Some((message_id, arrival)) = receipt {
+        read_and_tell(requests, conversation, message_id, arrival, told)
+            .await
+            .map_err(|error| (Failed::Receipt, error))?;
+    }
+    Ok(())
 }
 
 /// Moves the account's read horizon in `conversation` to `message_id` (which arrived at `arrival`), then tells the chat
@@ -613,7 +664,7 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
                         id: message.id.clone(),
                         own,
                         header,
-                        face: Face::named(&sender, name.is_some()),
+                        face: Face::named(name.map(String::as_str), &sender),
                         sender,
                         time,
                         edited: message.edit_time.is_some() && message.delete_time.is_none(),

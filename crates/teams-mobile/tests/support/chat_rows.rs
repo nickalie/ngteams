@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-use super::{ChatItem, ClockRecord, Context, MessageRow, arrange, tell_when_read};
+use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, tell_when_read};
 use crate::rich::{Block, Mark};
 use crate::session::Change;
 
@@ -249,4 +249,58 @@ fn a_read_receipt_tells_nothing_once_the_queue_is_gone() {
         10,
         weak,
     ));
+}
+
+/// A view's state as a chat with an unread mark opened, its newest message from Ben at `at`.
+fn opened_marked(at: i64) -> Held {
+    Held {
+        mark_to_end: true,
+        read_upto: Some(0),
+        window: vec![text("2", BEN, at), text("1", ME, at - 1)],
+        ..Held::default()
+    }
+}
+
+#[test]
+fn a_failed_end_of_the_mark_or_receipt_is_due_again_at_the_next_read() {
+    let mut held = opened_marked(10);
+    let due = held.claim(ME, CHAT, true).unwrap();
+    assert!(due.end_mark);
+    assert_eq!(due.receipt, Some(("2".to_owned(), 10)));
+    // nothing more is due while the writes go
+    assert!(held.claim(ME, CHAT, true).is_none());
+    // the mark failed: the receipt did not go either
+    held.settle(&due, Some(Failed::Mark));
+    assert!(held.mark_to_end);
+    assert_eq!(held.read_upto, Some(0));
+    let due = held.claim(ME, CHAT, true).unwrap();
+    assert!(due.end_mark);
+    // the mark ended, the receipt failed: only the receipt is due again
+    held.settle(&due, Some(Failed::Receipt));
+    assert!(!held.mark_to_end);
+    let due = held.claim(ME, CHAT, true).unwrap();
+    assert!(!due.end_mark);
+    assert_eq!(due.receipt, Some(("2".to_owned(), 10)));
+    held.settle(&due, None);
+    assert!(held.claim(ME, CHAT, true).is_none());
+    assert_eq!(held.read_upto, Some(10));
+}
+
+#[test]
+fn a_failed_receipt_leaves_a_later_one_that_went() {
+    let mut held = opened_marked(10);
+    held.mark_to_end = false;
+    let first = held.claim(ME, CHAT, true).unwrap();
+    held.window.insert(0, text("3", BEN, 20));
+    let later = held.claim(ME, CHAT, true).unwrap();
+    assert_eq!(later.receipt, Some(("3".to_owned(), 20)));
+    held.settle(&later, None);
+    held.settle(&first, Some(Failed::Receipt));
+    assert_eq!(held.read_upto, Some(20));
+    // with read receipts off, only the mark is due
+    let mut held = opened_marked(30);
+    let due = held.claim(ME, CHAT, false).unwrap();
+    assert!(due.end_mark && due.receipt.is_none());
+    held.settle(&due, Some(Failed::Mark));
+    assert_eq!(held.read_upto, Some(0));
 }

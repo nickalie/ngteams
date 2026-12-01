@@ -169,7 +169,7 @@ private fun OneFace(
     }
 }
 
-/** Half of a group chat's avatar: the initial of one face. */
+/** Half of a group chat's avatar: the initial of one face, else a blank face. */
 @Composable
 private fun Half(
     face: Face,
@@ -182,12 +182,21 @@ private fun Half(
         modifier = modifier.width((size - 1.dp) / 2).fillMaxHeight().background(tint),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = face.initials.take(1),
-            color = ink,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = (size.value * HALF_SCALE).sp,
-        )
+        if (face.initials.isEmpty()) {
+            Icon(
+                imageVector = Glyphs.UserRound,
+                contentDescription = null,
+                tint = ink,
+                modifier = Modifier.size(size * HALF_SCALE).testTag("avatar-half-blank"),
+            )
+        } else {
+            Text(
+                text = face.initials.take(1),
+                color = ink,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = (size.value * HALF_SCALE).sp,
+            )
+        }
     }
 }
 
