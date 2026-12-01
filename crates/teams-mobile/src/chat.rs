@@ -438,18 +438,16 @@ impl ChatView {
             return Ok(wrote);
         };
         self.held().read_upto = Some(arrival);
-        self.requests
-            .write(Action::Read {
-                conversation: self.conversation.clone(),
-                message_id,
-            })
-            .await?;
-        self.teller.runtime.spawn(tell_when_read(
+        // on the facade's runtime: the receipt and the change after it go also when the app stops waiting (it leaves
+        // the chat)
+        let receipt = self.teller.runtime.spawn(read_and_tell(
             self.requests.clone(),
             self.conversation.clone(),
+            message_id,
             arrival,
             self.teller.told.clone(),
         ));
+        receipt.await.unwrap_or(Err(MobileError::Stopped))?;
         Ok(true)
     }
 
@@ -469,6 +467,25 @@ impl ChatView {
         }
         chat_text::typing_line(&names)
     }
+}
+
+/// Moves the account's read horizon in `conversation` to `message_id` (which arrived at `arrival`), then tells the chat
+/// changed once the store shows it ([`tell_when_read`]).
+async fn read_and_tell(
+    requests: EngineRequests,
+    conversation: String,
+    message_id: String,
+    arrival: i64,
+    told: mpsc::WeakUnboundedSender<Change>,
+) -> Result<(), MobileError> {
+    requests
+        .write(Action::Read {
+            conversation: conversation.clone(),
+            message_id,
+        })
+        .await?;
+    tell_when_read(requests, conversation, arrival, told).await;
+    Ok(())
 }
 
 /// Tells the chat changed once the store shows the account's read horizon at `arrival` or later: the engine's own

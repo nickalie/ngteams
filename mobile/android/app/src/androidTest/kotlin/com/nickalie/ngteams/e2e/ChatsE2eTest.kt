@@ -53,6 +53,8 @@ class ChatsE2eTest {
         Harness.peerDoes("type")
         compose.waitForText("Sam Example is typing…")
         compose.shot("chat-open")
+        // the receipt goes once the chat has shown its newest message for a second, as on the desktop
+        SystemClock.sleep(READ_PAUSE_MS)
 
         compose.onNodeWithTag("chat-back").performClick()
         compose.waitForTag("chat-list")
@@ -102,6 +104,9 @@ class ChatsE2eTest {
         }
     }
 }
+
+/** How long the user looks at the open chat before "Back". */
+private const val READ_PAUSE_MS = 3_000L
 
 /** How long the scroll to the top waits for an older page. */
 private const val SCROLL_PAUSE_MS = 500L
