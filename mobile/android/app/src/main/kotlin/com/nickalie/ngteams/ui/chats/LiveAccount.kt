@@ -53,18 +53,24 @@ class LiveAccount(
         var chats = false
         for (change in changes) {
             when (change) {
-                is Change.Typing -> typed(change)
+                is Change.Typing -> {
+                    typed(change)
+                }
+
                 is Change.Messages -> {
                     // a message from someone ends their typing; the change does not say whose it is
                     typing.remove(change.conversation)
                     chats = true
                 }
+
                 is Change.Conversations,
                 is Change.Conversation,
                 is Change.Teams,
                 is Change.Person,
                 is Change.Presence,
-                -> chats = true
+                -> {
+                    chats = true
+                }
 
                 is Change.Connection, is Change.SignedOut -> {}
             }
@@ -75,7 +81,11 @@ class LiveAccount(
     /** The people who type in [conversation] now. */
     fun typing(conversation: String): List<String> {
         val at = now()
-        return typing[conversation].orEmpty().filterValues { it > at }.keys.sorted()
+        return typing[conversation]
+            .orEmpty()
+            .filterValues { it > at }
+            .keys
+            .sorted()
     }
 
     /** Whether anyone types anywhere: the screens look again when a signal ends. */
@@ -86,7 +96,11 @@ class LiveAccount(
         val at = now()
         for ((conversation, who) in typing.toMap()) {
             val left = who.filterValues { it > at }
-            if (left.isEmpty()) typing.remove(conversation) else if (left != who) typing[conversation] = left
+            if (left.isEmpty()) {
+                typing.remove(conversation)
+            } else if (left != who) {
+                typing[conversation] = left
+            }
         }
     }
 

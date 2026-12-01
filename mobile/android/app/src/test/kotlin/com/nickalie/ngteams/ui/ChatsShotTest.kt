@@ -77,7 +77,12 @@ class ChatsShotTest(
         val live = LiveAccount(FakeChatSource())
         compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, "sam", onBack = {}) } }
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("rich-picture")).fetchSemanticsNodes().isNotEmpty()
+            compose
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasTestTag("rich-picture"),
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
         }
         compose.onNodeWithTag("chat-title").assertIsDisplayed()
         compose.onNodeWithTag("chat").captureRoboImage("src/test/screenshots/chat_$key.png")

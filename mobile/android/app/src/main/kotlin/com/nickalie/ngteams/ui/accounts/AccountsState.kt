@@ -53,6 +53,9 @@ sealed interface Ask {
 }
 
 private const val ASK_NEW = "new"
+
+/** Where the saver keeps the open chat. */
+private const val OPEN_CHAT = 3
 private const val ASK_AGAIN = "again:"
 
 /**
@@ -85,11 +88,13 @@ class AccountsState(
 
     private val ends = mutableStateMapOf<String, RunEnd>()
     private val runs = mutableStateMapOf<String, Int>()
-    private val live = mutableStateMapOf<String, LiveAccount>()
+    private val running = mutableStateMapOf<String, LiveAccount>()
 
-    /** The chat that shows over the accounts, if one does. */
+    /** The chats of each account while it runs. */
+    val live: Map<String, LiveAccount> get() = running
+
+    /** The chat of the shown account that shows over the accounts, if one does: a row opens it, "Back" closes it. */
     var openChat: String? by mutableStateOf(null)
-        private set
 
     /** The sign-in shows: there is no account, or one was asked. */
     val signingIn: Boolean get() = accounts?.isEmpty() == true || asking != null
@@ -99,9 +104,6 @@ class AccountsState(
 
     /** How the last run of [id] ended; null while it runs. */
     fun end(id: String): RunEnd? = ends[id]
-
-    /** The chats of [id] while it runs. */
-    fun live(id: String): LiveAccount? = live[id]
 
     /** Reads the accounts again; the shown one stays if it is there, else the first shows. */
     suspend fun load() {
@@ -124,9 +126,9 @@ class AccountsState(
         ends.remove(id)
         val end =
             try {
-                set.run(id) { running -> live[id] = running }
+                set.run(id) { started -> running[id] = started }
             } finally {
-                live.remove(id)
+                running.remove(id)
             }
         // a sign-out stops the run and says itself how it ended
         if (id !in ends) ends[id] = end
@@ -135,16 +137,6 @@ class AccountsState(
     fun show(id: String) {
         if (shown != id) openChat = null
         shown = id
-    }
-
-    /** Opens the chat [id] of the shown account over the accounts. */
-    fun open(id: String) {
-        openChat = id
-    }
-
-    /** Closes the open chat: the list shows again. */
-    fun close() {
-        openChat = null
     }
 
     fun ask(ask: Ask) {
@@ -213,7 +205,7 @@ class AccountsState(
                         if (ask == ASK_NEW) asking = Ask.New
                         againId = ask?.removePrefix(ASK_AGAIN)?.takeIf { ask.startsWith(ASK_AGAIN) }
                         asked = saved[2] as Int
-                        openChat = saved[3] as String?
+                        openChat = saved[OPEN_CHAT] as String?
                     }
                 },
             )

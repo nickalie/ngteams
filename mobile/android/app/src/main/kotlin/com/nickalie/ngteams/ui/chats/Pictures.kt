@@ -5,6 +5,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.nickalie.ngteams.core.ffi.MobileException
+import com.nickalie.ngteams.core.ffi.Picture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,14 +45,22 @@ class Pictures(
     fun kept(src: String): ImageBitmap? = kept.get(src)
 
     suspend fun load(src: String): Loaded {
-        kept.get(src)?.let { return Loaded.Shown(it) }
-        if (src in missing) return Loaded.Missing
-        val picture =
-            try {
-                source.picture(src)
-            } catch (_: MobileException) {
-                return Loaded.Failed
-            }
+        val known = kept.get(src)?.let(Loaded::Shown) ?: Loaded.Missing.takeIf { src in missing }
+        return known ?: read(src)
+    }
+
+    /** Reads [src]: a read that fails on the way is not kept, so a later look reads it again. */
+    private suspend fun read(src: String): Loaded =
+        try {
+            decode(src, source.picture(src))
+        } catch (_: MobileException) {
+            Loaded.Failed
+        }
+
+    private suspend fun decode(
+        src: String,
+        picture: Picture?,
+    ): Loaded {
         val bitmap =
             picture?.let {
                 withContext(Dispatchers.Default) {

@@ -60,6 +60,14 @@ private val Red = Color(0xFFC4314B)
 private val Amber = Color(0xFFFFAA44)
 private val Grey = Color(0xFF8A8886)
 
+/** The initials against the avatar's size: one face's, and the one initial of a group chat's half. */
+private const val INITIALS_SCALE = 0.36f
+private const val HALF_SCALE = 0.3f
+
+/** The badge against the avatar's size, and its mark against the badge's. */
+private const val BADGE_SCALE = 0.4f
+private const val MARK_SCALE = 0.55f
+
 /** Teams' red of an unread badge and of a destructive action (`teams_theme::DANGER`). */
 val Danger = Color(0xFFC4314B)
 
@@ -116,12 +124,12 @@ fun Avatar(
                         text = faces[0].initials,
                         color = ink,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = (size.value * 0.36f).sp,
+                        fontSize = (size.value * INITIALS_SCALE).sp,
                     )
                 }
             }
         }
-        PresenceBadge(presence, size * 0.4f, Modifier.align(Alignment.BottomEnd))
+        PresenceBadge(presence, size * BADGE_SCALE, Modifier.align(Alignment.BottomEnd))
     }
 }
 
@@ -142,7 +150,7 @@ private fun Half(
             text = face.initials.take(1),
             color = ink,
             fontWeight = FontWeight.SemiBold,
-            fontSize = (size.value * 0.3f).sp,
+            fontSize = (size.value * HALF_SCALE).sp,
         )
     }
 }
@@ -158,22 +166,8 @@ fun PresenceBadge(
     size: Dp,
     modifier: Modifier = Modifier,
 ) {
-    val fill =
-        when (presence) {
-            Presence.AVAILABLE -> Green
-            Presence.BUSY, Presence.DO_NOT_DISTURB -> Red
-            Presence.AWAY, Presence.BE_RIGHT_BACK -> Amber
-            Presence.OFFLINE -> Grey
-            Presence.UNKNOWN -> return
-        }
-    val mark =
-        when (presence) {
-            Presence.AVAILABLE -> Glyphs.Check
-            Presence.AWAY, Presence.BE_RIGHT_BACK -> Glyphs.Clock
-            Presence.DO_NOT_DISTURB -> Glyphs.Minus
-            Presence.OFFLINE -> Glyphs.X
-            else -> null
-        }
+    val fill = presenceFill(presence) ?: return
+    val mark = presenceMark(presence)
     val background = MaterialTheme.colorScheme.background
     val label = stringResource(presenceLabel(presence))
     val offline = presence == Presence.OFFLINE
@@ -196,11 +190,29 @@ fun PresenceBadge(
                 imageVector = it,
                 contentDescription = null,
                 tint = if (offline) fill else background,
-                modifier = Modifier.size(size * 0.55f),
+                modifier = Modifier.size(size * MARK_SCALE),
             )
         }
     }
 }
+
+private fun presenceFill(presence: Presence): Color? =
+    when (presence) {
+        Presence.AVAILABLE -> Green
+        Presence.BUSY, Presence.DO_NOT_DISTURB -> Red
+        Presence.AWAY, Presence.BE_RIGHT_BACK -> Amber
+        Presence.OFFLINE -> Grey
+        Presence.UNKNOWN -> null
+    }
+
+private fun presenceMark(presence: Presence) =
+    when (presence) {
+        Presence.AVAILABLE -> Glyphs.Check
+        Presence.AWAY, Presence.BE_RIGHT_BACK -> Glyphs.Clock
+        Presence.DO_NOT_DISTURB -> Glyphs.Minus
+        Presence.OFFLINE -> Glyphs.X
+        Presence.BUSY, Presence.UNKNOWN -> null
+    }
 
 /** The words of a presence, as the desktop's badge names it. */
 fun presenceLabel(presence: Presence): Int =

@@ -48,7 +48,7 @@ import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
 private val RowAvatar = 44.dp
-private val HeaderHeight = 48.dp
+private val ListHeaderHeight = 48.dp
 
 /**
  * The chat list of [live], as the desktop's list shows it: "Favorites" (while it has any) and "Chats", each row with
@@ -76,7 +76,7 @@ fun ChatListPane(
     }
     Column(modifier = modifier.fillMaxSize().testTag("chat-list")) {
         Box(
-            modifier = Modifier.fillMaxWidth().height(HeaderHeight).padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().height(ListHeaderHeight).padding(horizontal = 16.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Text(
@@ -90,14 +90,19 @@ fun ChatListPane(
         val shown = list
         when {
             shown == null -> {}
-            shown.favorites.isEmpty() && shown.chats.isEmpty() -> NoChats()
-            else ->
+
+            shown.favorites.isEmpty() && shown.chats.isEmpty() -> {
+                NoChats()
+            }
+
+            else -> {
                 LazyColumn(modifier = Modifier.fillMaxSize().testTag("chat-rows")) {
                     if (shown.favorites.isNotEmpty()) {
                         section(R.string.chats_favorites, shown.favorites, "favorite-row", onOpen)
                     }
                     section(R.string.chats_chats, shown.chats, "chat-row", onOpen)
                 }
+            }
         }
     }
 }
@@ -108,7 +113,11 @@ fun CountUnread(live: LiveAccount) {
     val context = LocalContext.current
     LaunchedEffect(live, live.revision) {
         try {
-            live.unreadChats = live.source.chats(deviceClock(context)).unreadChats.toLong()
+            live.unreadChats =
+                live.source
+                    .chats(deviceClock(context))
+                    .unreadChats
+                    .toLong()
         } catch (_: MobileException) {
             // the engine stopped: the count stays until the run ends
         }
@@ -174,7 +183,10 @@ fun ChatRowItem(
                 Text(text = row.time, style = MaterialTheme.typography.labelSmall, color = muted)
             }
             if (row.preview.isNotEmpty() || unread) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Text(
                         text = row.preview,
                         style = MaterialTheme.typography.bodyMedium,

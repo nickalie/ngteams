@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.core.ffi.Config
 import com.nickalie.ngteams.core.ffi.FirstRunChoices
 import com.nickalie.ngteams.core.ffi.FirstRunStatus
@@ -169,19 +170,12 @@ fun Accounts(
         }
     }
     val accounts = state.accounts ?: return
-    for (account in accounts) {
-        key(account.id, state.run(account.id)) {
-            LaunchedEffect(Unit) { state.runAccount(account.id) }
-        }
-        val running = state.live(account.id)
-        // the shown account's list counts its own
-        if (running != null && account.id != state.shown) key(account.id) { CountUnread(running) }
-    }
+    Runs(state, accounts)
     val shown = accounts.firstOrNull { it.id == state.shown }
     val open = state.openChat
-    val live = shown?.let { state.live(it.id) }
+    val live = shown?.let { state.live[it.id] }
     if (!state.signingIn && open != null && live != null) {
-        ChatScreen(live = live, chat = open, onBack = state::close, modifier = modifier)
+        ChatScreen(live = live, chat = open, onBack = { state.openChat = null }, modifier = modifier)
     } else if (state.signingIn || shown == null) {
         val again = (state.asking as? Ask.Again)?.account
         val signIn = remember(state.asked, again) { kept.form(state.asked, again) }
@@ -217,12 +211,30 @@ fun Accounts(
                     onSignInAgain = { account -> state.ask(Ask.Again(account)) },
                     onSignOut = { id -> scope.launch { state.signOut(id) } },
                     onRemove = { id -> scope.launch { state.remove(id) } },
-                    onOpenChat = state::open,
+                    onOpenChat = { id -> state.openChat = id },
                 ),
             modifier = modifier,
             problem = state.problem,
-            live = state::live,
+            live = { id -> state.live[id] },
         )
+    }
+}
+
+/**
+ * Runs each account of [accounts] while it is in the list, a new run after each sign-in, and counts the unread chats of
+ * each running account that does not show (the shown account's list counts its own).
+ */
+@Composable
+private fun Runs(
+    state: AccountsState,
+    accounts: List<AccountInfo>,
+) {
+    for (account in accounts) {
+        key(account.id, state.run(account.id)) {
+            LaunchedEffect(Unit) { state.runAccount(account.id) }
+        }
+        val running = state.live[account.id]
+        if (running != null && account.id != state.shown) key(account.id) { CountUnread(running) }
     }
 }
 

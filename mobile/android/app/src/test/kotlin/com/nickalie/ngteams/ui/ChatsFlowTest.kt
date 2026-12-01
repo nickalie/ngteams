@@ -100,7 +100,11 @@ class ChatsFlowTest {
     @Test
     fun theChatReadsAtItsNewestAndLoadsOlderMessagesAtItsTop() {
         val first = samplePage().copy(beginning = false)
-        val older = first.copy(items = listOf<ChatItem>(message("0", "Sam Example", "Mon 10:00", line(text("oldest")))) + first.items)
+        val older =
+            first.copy(
+                items =
+                    listOf<ChatItem>(message("0", "Sam Example", "Mon 10:00", line(text("oldest")))) + first.items,
+            )
         val view = FakeChatView("sam", first, older).apply { this.older = Older.LOADED }
         val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
         var back = false
@@ -125,11 +129,21 @@ class ChatsFlowTest {
         compose.waitForIdle()
         compose.runOnIdle { live.changed(listOf(Change.Typing("sam", "8:orgid:sam", true))) }
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("8:orgid:sam is typing…")).fetchSemanticsNodes().isNotEmpty()
+            compose
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasText("8:orgid:sam is typing…"),
+                ).fetchSemanticsNodes()
+                .isNotEmpty()
         }
         compose.runOnIdle { live.changed(listOf(Change.Typing("sam", "8:orgid:sam", false))) }
         compose.waitUntil(timeoutMillis = 5_000) {
-            compose.onAllNodes(androidx.compose.ui.test.hasText("8:orgid:sam is typing…")).fetchSemanticsNodes().isEmpty()
+            compose
+                .onAllNodes(
+                    androidx.compose.ui.test
+                        .hasText("8:orgid:sam is typing…"),
+                ).fetchSemanticsNodes()
+                .isEmpty()
         }
     }
 
@@ -139,7 +153,9 @@ class ChatsFlowTest {
         val live = LiveAccount(FakeChatSource()) { now }
         live.changed(listOf(Change.Connection(ConnectionState.CONNECTED)))
         assertEquals(0, live.revision)
-        live.changed(listOf(Change.Typing("c", "a", true), Change.Typing("c", "b", true), Change.Typing("c", null, true)))
+        live.changed(
+            listOf(Change.Typing("c", "a", true), Change.Typing("c", "b", true), Change.Typing("c", null, true)),
+        )
         assertEquals(listOf("a", "b"), live.typing("c"))
         assertEquals(0, live.revision)
         live.changed(listOf(Change.Typing("c", "b", false)))
@@ -149,7 +165,9 @@ class ChatsFlowTest {
         assertTrue(live.anyTyping())
         live.expire()
         assertFalse(live.anyTyping())
-        live.changed(listOf(Change.Typing("d", "a", true), Change.Messages("d"), Change.Person("p"), Change.Presence("p")))
+        live.changed(
+            listOf(Change.Typing("d", "a", true), Change.Messages("d"), Change.Person("p"), Change.Presence("p")),
+        )
         assertEquals(emptyList<String>(), live.typing("d"))
         assertEquals(1, live.revision)
         live.changed(listOf(Change.Typing("e", "a", true)))

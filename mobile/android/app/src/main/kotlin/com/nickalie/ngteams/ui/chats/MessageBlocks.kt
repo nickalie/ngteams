@@ -61,6 +61,20 @@ private val QuoteStep = 12.dp
 private val IndentStep = 16.dp
 private val PictureMax = 280.dp
 
+/** A picture without a given size is drawn at this width to height. */
+private const val PICTURE_RATIO = 4f / 3f
+
+/** The editor's Small and Large sizes against the body text. */
+private val SmallText = 0.8.em
+private val LargeText = 1.4.em
+
+/** The heading levels drawn large; the ones up to [MEDIUM_HEADING] medium; the rest small. */
+private const val LARGE_HEADING = 2
+private const val MEDIUM_HEADING = 4
+
+/** The alpha of a colour of `0xRRGGBB`. */
+private const val OPAQUE = 0xFF000000
+
 /** The colours that a message's text takes from the theme. */
 private class Ink(
     val text: Color,
@@ -107,9 +121,15 @@ private fun Block(
     pictures: Pictures,
 ) {
     when (block) {
-        is Block.Text -> TextLine(block, ink)
-        is Block.Picture -> Picture(block, pictures)
-        is Block.Code ->
+        is Block.Text -> {
+            TextLine(block, ink)
+        }
+
+        is Block.Picture -> {
+            Picture(block, pictures)
+        }
+
+        is Block.Code -> {
             Text(
                 text = block.text,
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
@@ -122,10 +142,19 @@ private fun Block(
                         .padding(8.dp)
                         .testTag("rich-code"),
             )
+        }
 
-        is Block.Rule -> HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        is Block.Table -> Table(block.rows, ink)
-        is Block.QuoteHeader -> QuoteHeader(block, ink)
+        is Block.Rule -> {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        }
+
+        is Block.Table -> {
+            Table(block.rows, ink)
+        }
+
+        is Block.QuoteHeader -> {
+            QuoteHeader(block, ink)
+        }
     }
 }
 
@@ -134,11 +163,12 @@ private fun TextLine(
     block: Block.Text,
     ink: Ink,
 ) {
+    val level = block.heading.toInt()
     val base =
-        when (block.heading.toInt()) {
-            0 -> MaterialTheme.typography.bodyMedium
-            1, 2 -> MaterialTheme.typography.titleLarge
-            3, 4 -> MaterialTheme.typography.titleMedium
+        when {
+            level == 0 -> MaterialTheme.typography.bodyMedium
+            level <= LARGE_HEADING -> MaterialTheme.typography.titleLarge
+            level <= MEDIUM_HEADING -> MaterialTheme.typography.titleMedium
             else -> MaterialTheme.typography.titleSmall
         }
     val style = if (block.heading > 0u) base.copy(fontWeight = FontWeight.SemiBold) else base
@@ -178,21 +208,27 @@ private fun spanStyle(
             TextDecoration.Underline.takeIf { Mark.UNDERLINE in span.marks || span.link != null },
             TextDecoration.LineThrough.takeIf { Mark.STRIKE in span.marks },
         )
+    val mentioned = if (span.mention) ink.mention else Color.Unspecified
+    val rgb = { value: UInt -> Color(OPAQUE or value.toLong()) }
     return SpanStyle(
-        color = span.color?.let { Color(0xFF000000 or it.toLong()) } ?: if (span.mention) ink.mention else Color.Unspecified,
-        background = span.highlight?.let { Color(0xFF000000 or it.toLong()) } ?: Color.Unspecified,
-        fontWeight = if (Mark.BOLD in span.marks || span.mention) FontWeight.SemiBold else null,
-        fontStyle = if (Mark.ITALIC in span.marks) FontStyle.Italic else null,
-        fontFamily = if (Mark.CODE in span.marks) FontFamily.Monospace else null,
-        textDecoration = if (decorations.isEmpty()) null else TextDecoration.combine(decorations),
-        fontSize =
-            when (span.size) {
-                TextSize.SMALL -> 0.8.em
-                TextSize.LARGE -> 1.4.em
-                TextSize.NORMAL -> TextUnit.Unspecified
-            },
+        color = span.color?.let(rgb) ?: mentioned,
+        background = span.highlight?.let(rgb) ?: Color.Unspecified,
+        fontWeight = FontWeight.SemiBold.takeIf { Mark.BOLD in span.marks || span.mention },
+        fontStyle = FontStyle.Italic.takeIf { Mark.ITALIC in span.marks },
+        fontFamily = FontFamily.Monospace.takeIf { Mark.CODE in span.marks },
+        textDecoration = decorations.takeIf { it.isNotEmpty() }?.let(TextDecoration::combine),
+        fontSize = span.size.unit,
     )
 }
+
+/** The size of a span's text against the body text. */
+private val TextSize.unit: TextUnit
+    get() =
+        when (this) {
+            TextSize.SMALL -> SmallText
+            TextSize.LARGE -> LargeText
+            TextSize.NORMAL -> TextUnit.Unspecified
+        }
 
 /** A message's picture: its given size (at most [PictureMax] wide), read through [pictures]. */
 @Composable
@@ -203,20 +239,34 @@ private fun Picture(
     var loaded: Loaded? by remember(block.src) { mutableStateOf(pictures.kept(block.src)?.let(Loaded::Shown)) }
     LaunchedEffect(block.src) { if (loaded == null) loaded = pictures.load(block.src) }
     val ratio =
-        if (block.width > 0u && block.height > 0u) block.width.toFloat() / block.height.toFloat() else 4f / 3f
-    val width = if (block.width > 0u) block.width.toInt().dp.coerceAtMost(PictureMax) else PictureMax
+        if (block.width > 0u && block.height > 0u) block.width.toFloat() / block.height.toFloat() else PICTURE_RATIO
+    val width =
+        if (block.width > 0u) {
+            block.width
+                .toInt()
+                .dp
+                .coerceAtMost(PictureMax)
+        } else {
+            PictureMax
+        }
     val shape = MaterialTheme.shapes.medium
-    val frame = Modifier.widthIn(max = width).fillMaxWidth().aspectRatio(ratio).clip(shape)
+    val frame =
+        Modifier
+            .widthIn(max = width)
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(shape)
     when (val shown = loaded) {
-        is Loaded.Shown ->
+        is Loaded.Shown -> {
             Image(
                 bitmap = shown.bitmap,
                 contentDescription = block.alt,
                 contentScale = ContentScale.Fit,
                 modifier = frame.testTag("rich-picture"),
             )
+        }
 
-        else ->
+        else -> {
             Box(
                 modifier =
                     frame
@@ -231,6 +281,7 @@ private fun Picture(
                     modifier = Modifier.size(32.dp),
                 )
             }
+        }
     }
 }
 
@@ -280,7 +331,12 @@ private fun QuoteHeader(
             )
         }
         block.name?.let {
-            Text(text = it, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = ink.text)
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = ink.text,
+            )
         }
         block.time?.let { Text(text = it, style = MaterialTheme.typography.labelMedium, color = ink.muted) }
     }
