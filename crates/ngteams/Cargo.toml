@@ -157,6 +157,11 @@ name = "qa_meeting_notice_window"
 harness = false
 
 [[test]]
+# QA of task 1177: the camera and Share in a call with no link to change its media, in the app's window over the mock
+name = "qa_camera_no_link_window"
+harness = false
+
+[[test]]
 # QA of task 577: a still screen shared, shared again and set up again in a 1:1 call on the mock, in the UI sandbox
 name = "qa_share_still_window"
 harness = false

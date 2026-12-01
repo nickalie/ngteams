@@ -1043,6 +1043,23 @@ impl ChatServiceMock {
         self.lock().calling.links_host = host.map(str::to_owned);
     }
 
+    /// Every link named `name` (`mediaRenegotiation`, `updateMediaDescriptions`, …) that the calling service hands out
+    /// from now on (answers and deliveries) is left out when `to` is `None`, or else is at `to`: a call controller that
+    /// gives no such link, or a link that the client must refuse.
+    pub fn change_call_link(&self, name: &str, to: Option<&str>) {
+        let mut world = self.lock();
+        world.calling.changed_links.retain(|(changed, _)| changed != name);
+        world
+            .calling
+            .changed_links
+            .push((name.to_owned(), to.map(str::to_owned)));
+    }
+
+    /// The calling service hands out every link as usual again (see [`Self::change_call_link`]).
+    pub fn restore_call_links(&self) {
+        self.lock().calling.changed_links.clear();
+    }
+
     /// The next call operation whose path ends with `segment` (`progress`, `accept`, …) is answered `code` with no
     /// body, as a service that refuses it; the world changes as it does for the usual answer.
     pub fn refuse_next_call_op(&self, segment: &str, code: u16) {

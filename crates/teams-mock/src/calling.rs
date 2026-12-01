@@ -197,6 +197,9 @@ pub(crate) struct Calling {
     /// The host every flight proxy link the calling service hands out is on, in place of the main host
     /// ([`crate::ChatServiceMock::hand_out_call_links_on`]); the call start stays on the main host.
     pub(crate) links_host: Option<String>,
+    /// Each link, by its name, that the calling service leaves out (`None`) or hands out at another URL from now on
+    /// ([`crate::ChatServiceMock::change_call_link`]).
+    pub(crate) changed_links: Vec<(String, Option<String>)>,
     /// An `add` of a person rings nobody and fails nobody: a test tells its outcome
     /// ([`crate::ChatServiceMock::hold_adds`]).
     pub(crate) hold_adds: bool,
@@ -1409,7 +1412,36 @@ pub(crate) fn handed_out(state: &State, value: Value) -> Value {
         Some(host) => on_links_host(value, &format!("https://{host}/api/v2/ep/")),
         None => value,
     };
+    let value = state
+        .calling
+        .changed_links
+        .iter()
+        .fold(value, |value, (name, to)| with_link_changed(value, name, to.as_deref()));
     in_cloud(&state.cloud, value)
+}
+
+/// `value` with each link named `name` left out (`to` `None`) or at `to`.
+fn with_link_changed(value: Value, name: &str, to: Option<&str>) -> Value {
+    match value {
+        Value::Array(values) => Value::Array(
+            values
+                .into_iter()
+                .map(|value| with_link_changed(value, name, to))
+                .collect(),
+        ),
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter_map(|(key, value)| {
+                    if key == name && value.is_string() {
+                        return to.map(|to| (key, Value::String(to.to_owned())));
+                    }
+                    Some((key, with_link_changed(value, name, to)))
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 fn on_links_host(value: Value, links: &str) -> Value {
