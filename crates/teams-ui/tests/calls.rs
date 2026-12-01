@@ -4736,11 +4736,16 @@ fn the_media_keys_do_nothing_while_the_account_holds_the_call_as_teams_greys_the
         "no refusal: the keys just do nothing"
     );
     assert!(!drawn(cx, "in-call-refused"));
+    assert!(
+        drawn(cx, "call-held-controls"),
+        "the strip's microphone and camera greyed"
+    );
     rig.send(Event::CallHeld {
         call: call(1),
         held: false,
     });
     rig.cx.run_until_parked();
+    assert!(!drawn(cx, "call-held-controls"));
     stage.simulate_keystrokes("ctrl-shift-o");
     stage.simulate_keystrokes("ctrl-shift-m");
     assert_eq!(

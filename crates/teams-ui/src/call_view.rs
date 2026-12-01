@@ -686,7 +686,8 @@ impl CallBar {
     }
 
     /// The strip's controls: "Return to call", the microphone, the camera (a build that shows video) and Leave, in
-    /// Teams' red.
+    /// Teams' red. The microphone and the camera are greyed and inert while the account holds the call, as the call
+    /// window's are.
     fn controls(&self, active: &ActiveCall, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let (mic, mute) = if active.muted {
             (Glyph::MIC_OFF, "Unmute")
@@ -723,15 +724,22 @@ impl CallBar {
             .items_center()
             .gap_1()
             .child(back)
-            .child(control(
-                "call-mute",
-                Control::Icon(mic),
-                (mute, &ToggleMuteCall),
-                Look::Toggle(active.muted),
-                cx,
-                |this, cx| this.ask(Ask::ToggleMute, cx),
+            .child(crate::call_stage::on_hold(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(control(
+                        "call-mute",
+                        Control::Icon(mic),
+                        (mute, &ToggleMuteCall),
+                        Look::Toggle(active.muted),
+                        cx,
+                        |this, cx| this.ask(Ask::ToggleMute, cx),
+                    ))
+                    .children(camera),
+                active.held.is_some(),
             ))
-            .children(camera)
             .child(div().w(px(1.0)).h(px(24.0)).mx_1().bg(rgb(palette.border)))
             .child(control(
                 "call-hang-up",

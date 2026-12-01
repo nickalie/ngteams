@@ -49,6 +49,7 @@ use teams_proto::{Author, Client, ClientInfo, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_trouter::{CallStack, Options, Trouter, TrouterCredentials};
 use teams_ui::bus::BusError;
+use teams_ui::calls::{self, Ask};
 use teams_ui::{Calls, Desktop, SettingsFile, VideoFeed, ViewTrace};
 use tokio::sync::broadcast;
 
@@ -264,6 +265,16 @@ impl Lab {
             Err(ClientError::Server(error)) => error,
             other => panic!("{asked}: {other:?}"),
         }
+    }
+
+    /// a's call held (`held`) or resumed as Hold and Resume ask it, once the calls show it.
+    fn hold(&self, held: bool) {
+        let calls = self.calls();
+        self.cx.update(|cx| {
+            let core = app::bridges(cx)[0].read(cx).core();
+            calls::ask(&calls, &core, &Arc::new(ViewTrace::off()), Ask::ToggleHold, cx);
+        });
+        self.settle(|calls| calls.call().is_some_and(|call| call.held.is_some() == held));
     }
 
     fn listed(&self) -> Vec<CallRow> {
@@ -509,12 +520,26 @@ fn an_invitation_is_answered_muted_and_its_camera_turned_on_and_off_then_hung_up
 
     switches_ask_only_when_they_differ(&lab);
     overlapping_switches_end_as_the_later_one_says(&lab);
+    switches_are_not_offered_while_the_call_is_held(&lab);
 
     let left = lab.row(Request::HangUp);
     assert_eq!((left.id.as_str(), left.state.as_str()), (answered.id.as_str(), "ended"));
     assert!(lab.listed().is_empty());
     assert_eq!(lab.sent().last().map(String::as_str), Some("leave"));
     let _ = lab.mock.close_peer(&id, LAB_A);
+}
+
+/// While a holds the call, `mute` and `camera` are not offered, as Teams greys both, and nothing is asked.
+fn switches_are_not_offered_while_the_call_is_held(lab: &Lab) {
+    lab.hold(true);
+    let before = lab.sent().len();
+    for request in [mute(Toggle::Toggle), camera(Toggle::On), camera(Toggle::Off)] {
+        let refused = lab.refused(request);
+        assert_eq!(refused.code, ErrorCode::NotOffered, "{refused:?}");
+        assert!(refused.message.contains("on hold"), "{refused:?}");
+    }
+    assert_eq!(lab.sent().split_off(before), Vec::<String>::new());
+    lab.hold(false);
 }
 
 /// `answer` on a meeting's Request to join goes through the meeting's pre-join, as Accept then Join now: it answers

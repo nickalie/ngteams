@@ -1432,7 +1432,7 @@ pub enum ErrorCode {
     UnknownEvent,
     /// The app offers no such write for the event: a cancel of another organizer's or a channel's meeting that still
     /// stands (with a whole series, its master), an answer to an own, cancelled or unasked one, or a whole series
-    /// for an event of none.
+    /// for an event of none; or a call's microphone or camera while the account holds the call.
     NotOffered,
     /// The write went out, but its outcome isn't known: it may have been saved ([`UNANSWERED_EVENT_WRITE`]).
     OutcomeUnknown,

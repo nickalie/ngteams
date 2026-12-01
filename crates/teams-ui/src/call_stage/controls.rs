@@ -356,7 +356,7 @@ impl CallStage {
     }
 
     /// "You've been muted" among the notices over the stage while it shows: the organizer muted the account; Unmute unmutes it (where
-    /// the organizer lets attendees), the close button takes the card away.
+    /// the organizer lets attendees, and not while the account holds the call), the close button takes the card away.
     pub(super) fn muted_toast(
         &self,
         active: &ActiveCall,
@@ -364,7 +364,7 @@ impl CallStage {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.controls.toast?;
-        let unmute = (!active.meeting.unmute_blocked() && !self.core.read_only()).then(|| {
+        let unmute = (!active.meeting.unmute_blocked() && !self.core.read_only() && active.held.is_none()).then(|| {
             selected_by(
                 "call-muted-unmute",
                 Button::new("call-muted-unmute")

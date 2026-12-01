@@ -66,6 +66,7 @@ mod faces;
 mod gallery;
 mod health;
 pub use health::HEALTH_REFRESH;
+pub(crate) use toolbar::on_hold;
 mod invite;
 mod live_reactions;
 mod meeting;

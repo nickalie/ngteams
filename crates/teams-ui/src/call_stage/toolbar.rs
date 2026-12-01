@@ -686,7 +686,7 @@ fn with_dot(tool: AnyElement, unread: bool, palette: Palette) -> AnyElement {
 }
 
 /// `controls` greyed out and not taking the pointer while the call is on hold (`held`), as Teams shows them.
-fn on_hold(controls: gpui::Div, held: bool) -> AnyElement {
+pub(crate) fn on_hold(controls: gpui::Div, held: bool) -> AnyElement {
     if !held {
         return controls.into_any_element();
     }
@@ -878,14 +878,14 @@ fn resume_button(palette: Palette, cx: &App) -> Button {
     let ink = rgb(palette.on_frame);
     Button::new("call-resume")
         .custom(
+            // the kit draws the border in `color` in every state, and the resting fill as a fifth of it
             ButtonCustomVariant::new(cx)
-                .color(ink.opacity(0.12).into())
+                .color(ink.opacity(0.6).into())
                 .foreground(ink.into())
                 .hover(ink.opacity(0.2).into())
                 .active(ink.opacity(0.28).into()),
         )
         .border_1()
-        .border_color(ink.opacity(0.6))
 }
 
 /// A toolbar control's face: its icon over its caption (none in a narrow window), in the control's own text colour.

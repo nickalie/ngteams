@@ -17,7 +17,8 @@
 //!
 //! **The answer**: [`ErrorCode::NoCalling`] in an app that shows no calls (its devices couldn't be opened). An ask the
 //! calls' model refused, or the engine did, is its error: [`ErrorCode::Busy`], [`ErrorCode::NoCall`],
-//! [`ErrorCode::NotRinging`], [`ErrorCode::NoVideo`], or [`ErrorCode::Engine`] with what the call view would say. An
+//! [`ErrorCode::NotRinging`], [`ErrorCode::NoVideo`], or [`ErrorCode::Engine`] with what the call view would say. A
+//! `mute` or `camera` while the account holds the call is [`ErrorCode::NotOffered`], as the greyed buttons are. An
 //! unmute a newer mute or unmute overtook while the microphone reopened ([`Answered::Superseded`]) is
 //! [`ErrorCode::Engine`] saying so: the newer one decides, and the call view tells nothing of it.
 //! Otherwise, once the engine took it and the app shows the call as it moved on (a start's or an answer's call told,
@@ -265,11 +266,14 @@ enum Switch {
     Camera,
 }
 
-/// The call's row when `op` asks for what the switch is already (nothing to ask); `None` when it is to be toggled. With
-/// no call up, it is asked anyway, and refused as the button would be.
+/// The call's row when `op` asks for what the switch is already (nothing to ask), [`on_hold`] while the account holds
+/// the call; `None` when it is to be toggled. With no call up, it is asked anyway, and refused as the button would be.
 fn switched(target: &Target, op: Toggle, switch: Switch, cx: &App) -> Option<Result<Response, CtlError>> {
     let calls = target.calls.read(cx);
     let call = calls.call()?;
+    if call.held.is_some() {
+        return Some(Err(on_hold()));
+    }
     let on = match switch {
         Switch::Microphone => call.muted,
         Switch::Camera => call.camera,
@@ -339,6 +343,15 @@ fn superseded() -> CtlError {
         ErrorCode::Engine,
         "a newer mute or unmute took this unmute's place while the microphone reopened: `ngteamsctl calls` shows the \
          microphone as that one left it",
+    )
+}
+
+/// The error of a mute or a camera change while the account holds the call: Teams greys both until the call resumes,
+/// so the ask does nothing and keeps no refusal.
+fn on_hold() -> CtlError {
+    CtlError::new(
+        ErrorCode::NotOffered,
+        "the call is on hold: resume it to change the microphone or the camera",
     )
 }
 

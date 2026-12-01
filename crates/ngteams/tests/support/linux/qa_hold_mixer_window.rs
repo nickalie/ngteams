@@ -25,7 +25,7 @@
 //! - **`meeting`**: the mock's c asks a into a meeting (its Request to join). a joins from the pre-join, and a's camera
 //!   and share turn on and off, each described.
 //!
-//! No step shows a refusal. Screenshots go to `target/ui-shots/qa1194-*.png` and, with `QA_HOLDMIX_EVIDENCE` set, to
+//! No step shows a refusal but `failure-ack`'s expected `no-media-link` ones. Screenshots go to `target/ui-shots/qa1194-*.png` and, with `QA_HOLDMIX_EVIDENCE` set, to
 //! that directory with the apps' info logs. `QA_HOLDMIX_STEPS` runs only the named steps (comma-separated). Every
 //! name, id and text is made up.
 //!
@@ -312,7 +312,8 @@ fn callee_hold(
 }
 
 /// a calls b and holds the call. The acknowledgement of a's answer to the mixer is a `Failure`, and one on another call
-/// comes too: after the resume, a's camera sends nothing to the links they name.
+/// comes too: after the resume, a's camera sends nothing, and each of its asks is refused with `no-media-link` (the
+/// only refusals this step expects).
 fn failure_ack(
     user: &mut User<'_>,
     service: &Service<'_>,
@@ -346,6 +347,13 @@ fn failure_ack(
             "a's camera reached a link that a Failure or a foreign acknowledgement named: {reached:?}"
         )
         .into());
+    }
+    if !sent.is_empty() {
+        return Err(format!("a's camera sent a media change with no usable link: {sent:?}").into());
+    }
+    let no_link = |line: &Value| line["kinds"] == json!(["camera", "no-media-link"]);
+    if told.is_empty() || !told.iter().all(no_link) {
+        return Err(format!("a's camera was not refused with no-media-link alone: {told:?}").into());
     }
     leave(user, a, b, (refused.0 + told.len(), refused.1))
 }
@@ -641,11 +649,10 @@ fn holder_camera_key(
     Ok(())
 }
 
-/// Resume at rest (the pointer away), while the account holds the call: its caption reads against its own fill, as
-/// Teams draws its bordered Resume (QA 1194 found near-white text on a white button).
+/// Resume at rest (the pointer away) and under the pointer, while the account holds the call: its caption reads
+/// against its own fill in both, as Teams draws its bordered Resume (QA 1194 found near-white text on a white button).
 fn resume_readable(side: &mut Side<'_>) -> SandboxResult {
     side.park()?;
-    let shot = side.screen()?;
     let (x, y) = side.hold_button()?.center();
     let inside = Rect {
         x: x - 22,
@@ -653,19 +660,46 @@ fn resume_readable(side: &mut Side<'_>) -> SandboxResult {
         w: 44,
         h: 12,
     };
-    let contrast = caption_contrast(&shot, inside);
-    say(&format!(
-        "{}: Resume's caption at rest, contrast {contrast:.2}",
-        side.name
-    ));
-    if contrast < RESUME_CONTRAST {
-        return Err(format!(
-            "{}: Resume's caption at rest is hard to read in {inside:?}: contrast {contrast:.2}",
+    let at_rest = side.screen()?;
+    // between Resume's icon and its caption, below the band measured
+    side.input.move_to(u32_of(x - 30), u32_of(y + 8))?;
+    thread::sleep(SETTLE);
+    let hovered = side.screen();
+    side.park()?;
+    let hovered = hovered?;
+    if region(&at_rest, inside) == region(&hovered, inside) {
+        return Err(format!("{}: the pointer did not light Resume up", side.name).into());
+    }
+    for (state, shot) in [("at rest", at_rest), ("under the pointer", hovered)] {
+        let contrast = caption_contrast(&shot, inside);
+        say(&format!(
+            "{}: Resume's caption {state}, contrast {contrast:.2}",
             side.name
-        )
-        .into());
+        ));
+        if contrast < RESUME_CONTRAST {
+            return Err(format!(
+                "{}: Resume's caption {state} is hard to read in {inside:?}: contrast {contrast:.2}",
+                side.name
+            )
+            .into());
+        }
     }
     Ok(())
+}
+
+/// The pixels of `image` in `within`, row by row.
+fn region(image: &RgbImage, within: Rect) -> Vec<[u8; 3]> {
+    let mut pixels = Vec::new();
+    for y in within.y..within.bottom() {
+        for x in within.x..within.right() {
+            if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
+                && let Some(&Rgb(pixel)) = image.get_pixel_checked(x, y)
+            {
+                pixels.push(pixel);
+            }
+        }
+    }
+    pixels
 }
 
 /// The least contrast Resume's caption keeps against its fill (WCAG's large text and UI parts).
