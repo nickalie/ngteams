@@ -821,6 +821,10 @@ enum Request {
     Write(Box<Action>, Responder<OutboxEntry>),
     /// A read receipt already queued while the engine waited on the service.
     SendQueued(i64, Responder<OutboxEntry>),
+    /// A message post whose row was made, and held, while the engine waited on the service.
+    PostQueued(i64, Responder<OutboxEntry>),
+    /// The members' read horizons of a chat, read now from the service.
+    MemberHorizons(String, Responder<Option<Vec<teams_proto::chat::MemberHorizon>>>),
     Resend(i64, Responder<OutboxEntry>),
     Transient(Transient, Responder<TransientSent>),
     OwnAvailability(OwnStatus, Responder<TransientSent>),
@@ -2067,6 +2071,17 @@ impl EngineRequests {
         self.query(Query::Activity)
     }
 
+    /// The read horizons of `conversation`'s members that others may see, read now from the service (`GET
+    /// v1/threads/<chat>/consumptionhorizons`): what shows the account's own messages as seen. `None` when the read
+    /// fails. Nothing of it is stored.
+    pub fn member_horizons(
+        &self,
+        conversation: impl Into<String>,
+    ) -> Reply<Option<Vec<teams_proto::chat::MemberHorizon>>> {
+        let conversation = conversation.into();
+        self.ask(|reply| Request::MemberHorizons(conversation, reply))
+    }
+
     /// The account's own stored read horizon in a conversation.
     pub fn read_horizon(&self, conversation: impl Into<String>) -> Reply<Option<ReadHorizon>> {
         let conversation = conversation.into();
@@ -2422,6 +2437,7 @@ where
             outbox.is_read_only(),
             teams,
             channels.app_reads(),
+            outbox.holds().clone(),
         ));
         let catch_up = CatchUp::new(parts.client, Arc::clone(&outbox), me).with_meanwhile(inbox.clone());
         Self {
@@ -2641,6 +2657,9 @@ where
             Request::SendQueued(id, reply) => {
                 let _ = reply.send(on_heap(|| self.send_row(id)).await);
             }
+            Request::PostQueued(id, reply) => {
+                let _ = reply.send(on_heap(|| self.post_row(id)).await);
+            }
             Request::Sync(reply) => {
                 log::info!("action: a catch-up asked for");
                 self.gaps.missed();
@@ -2775,6 +2794,7 @@ where
             Request::TeamPeople { team, keyword, reply } => self.channels.people(team, keyword, reply),
             Request::Team(ask) => self.channels.team_ask(*ask),
             Request::TeamApps(ask) => self.channels.team_apps_ask(*ask),
+            Request::MemberHorizons(chat, reply) => self.inbox.member_horizons(chat, reply),
             Request::Workflow { request, reply } => self.channels.workflow(*request, reply),
             Request::SearchService { query, scope, reply } => self.service_search.search(query, scope, reply),
             request @ (Request::PeopleCalendars { .. }
@@ -3022,30 +3042,63 @@ where
         }
         .for_cloud(self.outbox.cloud())
         .map_err(|error| EngineError::Attachment { why: error.to_string() })?;
-        if let Command::Send { conversation, text } = &command {
-            let mut sharing = on_heap(|| self.uploads.share(conversation, text.files()));
-            tokio::select! {
-                biased;
-                result = &mut sharing => result?,
-                () = self.inbox.serve(&mut self.store) => sharing.await?,
-            }
-        }
-        if let Command::Send { conversation, .. } = &command {
-            // the message a waiting typing announced goes now: the typing must not follow it
-            for (transient, dropped) in self.outbox.drop_waiting(conversation) {
-                self.emit(Event::Transient(transient, dropped));
-            }
-        }
+        let post = matches!(command, Command::Send { .. });
         let row = enqueue(&mut self.store, &command)?;
+        if post {
+            self.outbox.holds().hold(row.id);
+        }
         self.emit(Event::Queued(row.clone()));
+        if post {
+            return on_heap(|| self.post_row(row.id)).await;
+        }
         on_heap(|| self.send_row(row.id)).await
     }
 
+    /// A message post's row, held since it was made ([`crate::Holds`]): a waiting typing of its chat dropped, its
+    /// files shared with the chat's people, then sent. A share that fails fails the row unsent, told as
+    /// [`Event::Outbox`]: the chat shows it failed, with "send again".
+    async fn post_row(&mut self, id: i64) -> Result<OutboxEntry, EngineError> {
+        let shared = self.share_files(id).await;
+        self.outbox.holds().release(id);
+        if let Err(error) = shared {
+            log::info!("outbox row {id}: its files couldn't be shared, so it isn't sent");
+            let failed = self.store.outbox_replaced(id, &error.to_string())?;
+            self.emit(Event::Outbox(failed.clone()));
+            return Ok(failed);
+        }
+        self.send_row(id).await
+    }
+
+    /// Shares the files of the post in row `id` with its chat's people, the engine's requests served meanwhile.
+    async fn share_files(&mut self, id: i64) -> Result<(), EngineError> {
+        let row = self.store.outbox_entry(id)?.ok_or(StoreError::UnknownOutboxEntry(id))?;
+        let Ok(Command::Send { conversation, text }) = serde_json::from_str::<Command>(&row.payload) else {
+            return Ok(());
+        };
+        // the message a waiting typing announced goes now: the typing must not follow it
+        for (transient, dropped) in self.outbox.drop_waiting(&conversation) {
+            self.emit(Event::Transient(transient, dropped));
+        }
+        let mut sharing = on_heap(|| self.uploads.share(&conversation, text.files()));
+        tokio::select! {
+            biased;
+            result = &mut sharing => result,
+            () = self.inbox.serve(&mut self.store) => sharing.await,
+        }
+    }
+
     /// The explicit resend of a row ([`EngineRequests::resend`]): adopted into this run by the store, then sent as a
-    /// new write is.
+    /// new write is (a post's files shared again first).
     async fn resend(&mut self, id: i64) -> Result<OutboxEntry, EngineError> {
         let row = self.store.resend(id)?;
+        let post = row.kind == OutboxKind::Send;
+        if post {
+            self.outbox.holds().hold(row.id);
+        }
         self.emit(Event::Queued(row.clone()));
+        if post {
+            return on_heap(|| self.post_row(row.id)).await;
+        }
         self.send_row(row.id).await
     }
 
@@ -3108,14 +3161,7 @@ where
     /// The outbox command for `action`, checked against the store.
     fn command(&self, action: Action) -> Result<Command, EngineError> {
         Ok(match action {
-            Action::Send { conversation, text } => {
-                // a reply in a channel's thread goes to the post's chain: only under a stored post that stands
-                if let Some((channel, post)) = teams_proto::reply_chain(&conversation) {
-                    self.standing(channel, post)?;
-                }
-                files_in_place(&conversation, &text)?;
-                Command::Send { conversation, text }
-            }
+            Action::Send { conversation, text } => post_command(&self.store, conversation, text)?,
             Action::Edit {
                 conversation,
                 message_id,
@@ -3444,22 +3490,9 @@ where
         })
     }
 
-    fn stored(&self, conversation: &str, id: &str) -> Result<Message, EngineError> {
-        self.store
-            .message(conversation, id)?
-            .ok_or_else(|| EngineError::UnknownMessage {
-                conversation: conversation.to_owned(),
-                message: id.to_owned(),
-            })
-    }
-
     /// A stored message that isn't deleted.
     fn standing(&self, conversation: &str, id: &str) -> Result<Message, EngineError> {
-        let message = self.stored(conversation, id)?;
-        if message.delete_time.is_some() {
-            return Err(EngineError::Deleted { message: id.to_owned() });
-        }
-        Ok(message)
+        standing_in(&self.store, conversation, id)
     }
 
     /// One of the account's own messages that isn't deleted.
@@ -4179,6 +4212,35 @@ async fn next_push(push: Option<&mut TrouterHandle>) -> Option<PushEvent> {
         Some(push) => push.next().await,
         None => pending().await,
     }
+}
+
+/// A stored message.
+fn stored_in(store: &Store, conversation: &str, id: &str) -> Result<Message, EngineError> {
+    store
+        .message(conversation, id)?
+        .ok_or_else(|| EngineError::UnknownMessage {
+            conversation: conversation.to_owned(),
+            message: id.to_owned(),
+        })
+}
+
+/// A stored message that isn't deleted.
+fn standing_in(store: &Store, conversation: &str, id: &str) -> Result<Message, EngineError> {
+    let message = stored_in(store, conversation, id)?;
+    if message.delete_time.is_some() {
+        return Err(EngineError::Deleted { message: id.to_owned() });
+    }
+    Ok(message)
+}
+
+/// The outbox command of a message post, checked against the store.
+pub(super) fn post_command(store: &Store, conversation: String, text: MessageText) -> Result<Command, EngineError> {
+    // a reply in a channel's thread goes to the post's chain: only under a stored post that stands
+    if let Some((channel, post)) = teams_proto::reply_chain(&conversation) {
+        standing_in(store, channel, post)?;
+    }
+    files_in_place(&conversation, &text)?;
+    Ok(Command::Send { conversation, text })
 }
 
 /// Checks that a send's files belong where it goes: a channel's are in its own folder, which its team reaches, so they

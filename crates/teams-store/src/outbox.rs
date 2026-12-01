@@ -496,7 +496,8 @@ impl Store {
     }
 
     /// Fails one of this run's pending rows without an attempt, for `error`: a newer row of the caller's makes it out
-    /// of date (a newer unread mark of the same chat), so it is never sent.
+    /// of date (a newer unread mark of the same chat), or the files of a message post couldn't be shared, so it is never
+    /// sent.
     ///
     /// # Errors
     ///

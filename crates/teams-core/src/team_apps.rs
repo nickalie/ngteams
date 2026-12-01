@@ -164,6 +164,20 @@ impl<C: Credentials + 'static> AppReads<C> {
         }
     }
 
+    /// The members' read horizons of `chat`, read now beside the engine's loop: `None` when the read fails.
+    pub(crate) fn member_horizons(
+        &self,
+        chat: String,
+        reply: Responder<Option<Vec<teams_proto::chat::MemberHorizon>>>,
+    ) {
+        self.spawn_read(reply, async move |client| {
+            teams_proto::chat::ChatReads::new(client)
+                .member_horizons(&chat)
+                .await
+                .ok()
+        });
+    }
+
     /// Answers `ask`.
     pub(crate) fn answer(&self, ask: TeamAppsAsk) {
         match ask {

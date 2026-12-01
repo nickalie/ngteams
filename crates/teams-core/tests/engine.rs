@@ -943,13 +943,16 @@ async fn a_read_receipt_moves_b_s_horizon_as_the_service_sees_it() {
 }
 
 /// The server response is deliberately held. The badge's queries must see local progress before it arrives,
-/// while a later incoming message remains unread and stale deliveries cannot undo what was actually seen.
+/// while a later incoming message remains unread and stale deliveries cannot undo what was actually seen. The post's
+/// row is made, and told queued, while its files' share still waits (task 1188: the message left the chat until the
+/// share ended); the share that fails fails the row, nothing sent.
 #[tokio::test]
 async fn attachment_sharing_keeps_store_queries_and_seen_receipts_responsive() {
     let lab = Lab::start().await;
-    let b = native(&lab, LAB_B, QUIET);
+    let mut b = native(&lab, LAB_B, QUIET);
     let id = lab.mock.post_as(LAB_A, ABC_CHAT, "<p>seen while sharing</p>").unwrap();
     b.handle.sync().await.unwrap();
+    b.drain().await;
     let site = teams_proto::DriveSite::from_web_url("https://madeup-my.sharepoint.com/personal/lab_b/").unwrap();
     let file = teams_proto::UploadedFile::from_upload(
         &site,
@@ -968,16 +971,59 @@ async fn attachment_sharing_keeps_store_queries_and_seen_receipts_responsive() {
         conversation: ABC_CHAT.to_owned(),
         text: MessageText::plain("attached").unwrap().with_files(vec![file]),
     });
+    let queued = b
+        .event(|event| match event {
+            Event::Queued(row) if row.kind == OutboxKind::Send => Some(row.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!((queued.state, queued.attempts), (OutboxState::Pending, 0));
     let receipt = b.handle.write(Action::Read {
         conversation: ABC_CHAT.to_owned(),
         message_id: id,
     });
     let count = tokio::time::timeout(Duration::from_secs(2), b.handle.unread_count(ABC_CHAT)).await;
+    // a text sent while the share waits gets its row at once too, and goes once the share is over
+    let text = b.handle.write(send(AB_CHAT, "sent while a file is shared"));
+    let meanwhile = b
+        .event(|event| match event {
+            Event::Queued(row) if row.kind == OutboxKind::Send && row.id != queued.id => Some(row.clone()),
+            _ => None,
+        })
+        .await;
     b.reads_held.send_replace(false);
-    assert!(sending.await.is_err(), "the mock has no file-profile service");
+    let row = sending.await.unwrap();
+    assert_eq!(row.id, queued.id);
+    let text = text.await.unwrap();
+    assert_eq!((text.id, text.state), (meanwhile.id, OutboxState::Sent));
+    assert_eq!(
+        (row.state, row.attempts),
+        (OutboxState::Failed, 0),
+        "the mock has no file-profile service: the share fails, and nothing is sent"
+    );
+    assert!(row.last_error.is_some(), "{row:?}");
     receipt.await.unwrap();
     b.shutdown();
     assert_eq!(count.expect("file sharing must serve local requests").unwrap(), 0);
+}
+
+/// The members' read horizons, read now from the service: b's read shows a that its message was seen.
+#[tokio::test]
+async fn the_members_read_horizons_show_who_read_the_account_s_message() {
+    let lab = Lab::start().await;
+    let a = native(&lab, LAB_A, QUIET);
+    a.handle.sync().await.unwrap();
+    let row = a.send(AB_CHAT, "read by b").await;
+    let id = row.message_id.clone().unwrap();
+    let before = a.handle.member_horizons(AB_CHAT).await.unwrap().unwrap();
+    assert!(before.iter().all(|horizon| horizon.mri != LAB_B), "{before:?}");
+    assert!(lab.mock.read_as(LAB_B, AB_CHAT, &id));
+    let after = a.handle.member_horizons(AB_CHAT).await.unwrap().unwrap();
+    let read = after.iter().find(|horizon| horizon.mri == LAB_B).unwrap();
+    assert_eq!(read.horizon.last_read_arrival, Some(id.parse().unwrap()));
+    let unknown = a.handle.member_horizons("19:not-a-chat@thread.v2").await.unwrap();
+    assert!(unknown.is_none(), "a read the service refuses is none");
+    a.shutdown();
 }
 
 /// New message for some people opens the stored group chat of exactly them (the account among them); a 1:1 chat is

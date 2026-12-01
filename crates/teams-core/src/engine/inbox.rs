@@ -15,6 +15,8 @@
 //!   Teams reads use the same lane, so requesting many chats and lists cannot create a burst of parallel reads.
 //! - **Messages translated one at a time** ([`Request::KeepTranslatedMessage`]): kept in the store at once (only the
 //!   store changes), so a later query of them reads the write.
+//! - **Message posts**: queued at once and held ([`Holds`]), so the chat shows each as sending; the loop shares their
+//!   files and sends them when it takes the request.
 //! - **Read receipts**: queued locally at once, advancing the shared read horizon for the messages seen; the
 //!   transport waits its turn with the other writes. Queries and read receipts also run while an outbox attempt waits.
 //! - **Call actions**: handed to the calling at once ([`Inbox::hand_calls_to`]), as the loop hands them: the calling
@@ -41,7 +43,7 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::{Action, EngineError, Event, MessageChange, Query, Request, Responder, Source};
 use crate::calling::CallActions;
-use crate::outbox::{Command, enqueue};
+use crate::outbox::{Command, Holds, enqueue};
 use crate::sync::{Changes, Meanwhile, PriorityRead};
 use crate::team_apps::AppReads;
 use crate::teams::{Teams, TeamsRead, TeamsReadError};
@@ -58,6 +60,8 @@ pub(super) struct Inbox<C> {
     teams: std::sync::Mutex<Teams<C>>,
     /// The apps asks, answered at once (see the module docs).
     apps: AppReads<C>,
+    /// The posts made here are held until the loop shares their files ([`Holds`]).
+    holds: Holds,
     events: mpsc::UnboundedSender<Event>,
     read_only: bool,
     /// The calling a call action goes to meanwhile, once it runs.
@@ -81,6 +85,15 @@ impl<C: Credentials + 'static> Inbox<C> {
         &self.cloud
     }
 
+    /// The members' read horizons of `chat`, read at once ([`super::EngineRequests::member_horizons`]).
+    pub(super) fn member_horizons(
+        &self,
+        chat: String,
+        reply: Responder<Option<Vec<teams_proto::chat::MemberHorizon>>>,
+    ) {
+        self.apps.member_horizons(chat, reply);
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "the inbox's parts, each handed in once at the engine's start"
@@ -93,6 +106,7 @@ impl<C: Credentials + 'static> Inbox<C> {
         read_only: bool,
         teams: Teams<C>,
         apps: AppReads<C>,
+        holds: Holds,
     ) -> Self {
         Self {
             cloud: teams.cloud().clone(),
@@ -102,6 +116,7 @@ impl<C: Credentials + 'static> Inbox<C> {
             read_only,
             teams: std::sync::Mutex::new(teams),
             apps,
+            holds,
             calls: OnceLock::new(),
             stopping: AtomicBool::new(false),
             teams_changed: AtomicBool::new(false),
@@ -281,22 +296,30 @@ impl<C: Credentials + 'static> Inbox<C> {
         requests.received.recv().await
     }
 
+    /// A write asked for meanwhile: a read receipt or a message post gets its row at once, and the request to send it
+    /// is kept; any other write is kept as it is.
+    fn write_meanwhile(&self, store: &mut Store, action: Action, reply: Responder<OutboxEntry>) -> Option<Request> {
+        let (queued, send): (_, fn(i64, Responder<OutboxEntry>) -> Request) = match action {
+            Action::Read {
+                conversation,
+                message_id,
+            } => (self.queue_read(store, conversation, message_id), Request::SendQueued),
+            Action::Send { conversation, text } => (self.queue_post(store, conversation, text), Request::PostQueued),
+            other => return Some(Request::Write(Box::new(other), reply)),
+        };
+        match queued {
+            Ok(row) => Some(send(row.id, reply)),
+            Err(error) => {
+                let _ = reply.send(Err(error));
+                None
+            }
+        }
+    }
+
     /// Answers a request from the store alone when it can be (see the module docs); the request to keep, if any.
     fn meanwhile(&self, store: &mut Store, request: Request) -> Option<Request> {
         match request {
-            Request::Write(action, reply) => match *action {
-                Action::Read {
-                    conversation,
-                    message_id,
-                } => match self.queue_read(store, conversation, message_id) {
-                    Ok(row) => Some(Request::SendQueued(row.id, reply)),
-                    Err(error) => {
-                        let _ = reply.send(Err(error));
-                        None
-                    }
-                },
-                other => Some(Request::Write(Box::new(other), reply)),
-            },
+            Request::Write(action, reply) => self.write_meanwhile(store, *action, reply),
             Request::Query(query) => {
                 self.answer(store, query);
                 None
@@ -357,6 +380,10 @@ impl<C: Credentials + 'static> Inbox<C> {
                 self.apps.answer(*ask);
                 None
             }
+            Request::MemberHorizons(chat, reply) => {
+                self.apps.member_horizons(chat, reply);
+                None
+            }
             Request::Shutdown => {
                 self.stopping.store(true, Ordering::Relaxed);
                 Some(Request::Shutdown)
@@ -405,6 +432,28 @@ impl<C: Credentials + 'static> Inbox<C> {
                 }
             }
         }
+        Ok(row)
+    }
+
+    /// A message post asked for while the engine waits on the service: its row made and held at once, so the chat
+    /// shows it as sending; the loop shares its files and sends it when it takes the request.
+    fn queue_post(
+        &self,
+        store: &mut Store,
+        conversation: String,
+        text: teams_proto::chat::MessageText,
+    ) -> Result<OutboxEntry, EngineError> {
+        let command = super::post_command(store, conversation, text)?
+            .for_cloud(&self.cloud)
+            .map_err(|error| EngineError::Attachment { why: error.to_string() })?;
+        let row = enqueue(store, &command)?;
+        self.holds.hold(row.id);
+        log::info!(
+            "action: a post queued while the engine waits: row {} {:?}",
+            row.id,
+            row.state
+        );
+        let _ = self.events.send(Event::Queued(row.clone()));
         Ok(row)
     }
 

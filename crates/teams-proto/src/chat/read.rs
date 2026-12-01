@@ -14,7 +14,9 @@ use std::iter;
 use crate::{Cloud, chat_service_path_in};
 use url::Url;
 
-use crate::chat::model::{self, AppConsumptionHorizon, ConversationList, Malformed, MemberList, MessagePage, Thread};
+use crate::chat::model::{
+    self, AppConsumptionHorizon, ConversationList, Malformed, MemberHorizon, MemberList, MessagePage, Thread,
+};
 use crate::client::{Client, Response};
 use crate::endpoint::{Endpoint, Service};
 use crate::http::{Credentials, HttpError, HttpTransport};
@@ -273,6 +275,16 @@ impl<'c, C: Credentials> ChatReads<'c, C> {
         Ok(model::object(self.get(endpoint).await?.body(), "a member list")?)
     }
 
+    /// The members' read horizons that others may see: `GET v1/threads/<id>/consumptionhorizons`
+    /// ([`MemberHorizon::read_answer`]).
+    ///
+    /// # Errors
+    /// See [`ChatReadError`].
+    pub async fn member_horizons(&self, id: &str) -> Result<Vec<MemberHorizon>, ChatReadError> {
+        let endpoint = Endpoint::new(["v1", "threads", id, "consumptionhorizons"]);
+        Ok(MemberHorizon::read_answer(self.get(endpoint).await?.body())?)
+    }
+
     /// `link` as an endpoint, if it is on the transport's chat base and its path after `v1` is one `expected` takes.
     fn link(&self, link: &str, expected: impl Fn(&[String]) -> bool) -> Option<Endpoint> {
         link_endpoint_in(
@@ -391,6 +403,33 @@ mod tests {
             !ChatReadError::RegionMoved { status: 404 }.is_thread_gone(),
             "a region hop isn't"
         );
+    }
+
+    #[test]
+    fn members_horizons_keep_each_entry_with_a_member_and_a_last_read_message() {
+        let body = json!({
+            "id": "19:synthetic@thread.v2",
+            "version": "1",
+            "consumptionhorizons": [
+                {"id": "8:orgid:00000000-0000-4000-8000-00000000000b", "consumptionhorizon": "1700000000100;1700000000200;42"},
+                {"id": "8:orgid:00000000-0000-4000-8000-00000000000c", "consumptionhorizon": "not a horizon"},
+                {"id": "", "consumptionhorizon": "1;2;3"},
+                {"consumptionhorizon": "1;2;3"},
+                {"id": "8:orgid:00000000-0000-4000-8000-00000000000d"},
+            ],
+        });
+        let read = MemberHorizon::read_answer(body.to_string().as_bytes()).unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].mri, "8:orgid:00000000-0000-4000-8000-00000000000b");
+        assert_eq!(read[0].horizon.last_read_arrival, Some(1_700_000_000_100));
+        let empty = json!({"id": "19:synthetic@thread.v2", "version": "1", "consumptionhorizons": []});
+        assert!(
+            MemberHorizon::read_answer(empty.to_string().as_bytes())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(MemberHorizon::read_answer(b"{}").is_err());
+        assert!(MemberHorizon::read_answer(b"[]").is_err());
     }
 
     #[test]

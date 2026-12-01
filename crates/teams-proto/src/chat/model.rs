@@ -322,6 +322,42 @@ impl ConsumptionHorizon {
     }
 }
 
+/// One member's read horizon in `GET v1/threads/<chat>/consumptionhorizons`: the member's MRI (`id`) and its
+/// `consumptionhorizon`, in the form of the account's own. The answer seen live held no entry (`docs/protocol/chat.md`,
+/// "Read horizons"). Thus the form of an entry is not verified: an entry without these two texts is skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberHorizon {
+    pub mri: String,
+    pub horizon: ConsumptionHorizon,
+}
+
+impl MemberHorizon {
+    /// The entries of a `consumptionhorizons` answer that have a member and a horizon with a last read message.
+    ///
+    /// # Errors
+    ///
+    /// [`Malformed`] when the answer is not an object with a `consumptionhorizons` array.
+    pub fn read_answer(body: &[u8]) -> Result<Vec<Self>, Malformed> {
+        const WHAT: &str = "the members' read horizons";
+        let top = object_body(body, WHAT)?;
+        let entries = top
+            .get("consumptionhorizons")
+            .and_then(Value::as_array)
+            .ok_or(Malformed(WHAT))?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| {
+                let mri = entry.get("id")?.as_str()?;
+                let horizon = ConsumptionHorizon::parse(entry.get("consumptionhorizon")?.as_str()?);
+                (!mri.is_empty() && horizon.last_read_arrival.is_some()).then(|| Self {
+                    mri: mri.to_owned(),
+                    horizon,
+                })
+            })
+            .collect())
+    }
+}
+
 /// Where the account last marked everything read in Teams (milliseconds): the account's own property
 /// `appConsumptionHorizon`, `{"chat": <ms>, "channel": <ms>, "engage_community": <ms>}`, read as the web client reads
 /// it: as an object or as that object's JSON text, with `chat` or `channel` there and every value a number (`docs/

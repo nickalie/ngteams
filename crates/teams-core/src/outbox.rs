@@ -22,6 +22,9 @@
 //!   ([`UnreadableSeen`]) as one that couldn't sync does, until it is given up at [`MAX_FAILED_CHECKS`]: it isn't sent
 //!   again on its own, only by an explicit resend ([`OutboxEntry::may_have_arrived`] says so to its owner first). Our
 //!   message coming back readable after all still settles it.
+//! - **A message post shows before its files are shared** ([`Holds`]): its row is made at once, so the chat shows it
+//!   as sending, and is held from every send until the engine shared its files with the chat's people; a share that
+//!   fails fails the row unsent.
 //! - **Writes on one thing go out in the order they were asked for** ([`Lane`]): a row waits, sending nothing, while
 //!   an older pending row of this run acts on the same message (an edit, a delete, a reaction or taking it back),
 //!   for a read receipt, on the same conversation's read horizon, or, for a group chat's rename, on the same chat's
@@ -466,6 +469,31 @@ pub enum OutboxError {
 #[error("a read met an entry it couldn't read carrying its clientmessageid, so it may have arrived")]
 pub struct UnreadableSeen;
 
+/// The message posts that nothing sends yet: a post's row is made, and shows, as soon as it is asked for; its
+/// files are shared with the chat's people after that, and only then does the engine send it. A held row is never
+/// sent ([`Outbox::send`], [`Outbox::send_due`]) until it is released. Kept in memory only: a row that a run ended
+/// with is never sent again without an explicit resend, which shares its files again.
+#[derive(Clone, Debug, Default)]
+pub struct Holds(Arc<Mutex<std::collections::HashSet<i64>>>);
+
+impl Holds {
+    /// Holds the row `id` from sending.
+    pub fn hold(&self, id: i64) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
+    }
+
+    /// Lets the row `id` be sent again.
+    pub fn release(&self, id: i64) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+    }
+
+    /// Whether the row `id` is held.
+    #[must_use]
+    pub fn holds(&self, id: i64) -> bool {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(&id)
+    }
+}
+
 /// What one [`Outbox::send_due`] did.
 #[derive(Debug, Default)]
 pub struct SentDue {
@@ -626,6 +654,8 @@ pub struct Outbox<T> {
     /// in memory only.
     waiting: Mutex<Vec<transient::Waiting>>,
     activity_undo: Mutex<BTreeMap<i64, (String, teams_proto::AppNotificationPreference)>>,
+    /// The message posts the engine holds until their files are shared ([`Holds`]).
+    holds: Holds,
 }
 
 impl<T: Transport<Error = HttpError>> Outbox<T> {
@@ -641,6 +671,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
             refreshed: Mutex::new(BTreeMap::new()),
             waiting: Mutex::new(Vec::new()),
             activity_undo: Mutex::new(BTreeMap::new()),
+            holds: Holds::default(),
         }
     }
 
@@ -649,6 +680,12 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// The message posts held from sending ([`Holds`]), shared with whoever makes post rows.
+    #[must_use]
+    pub fn holds(&self) -> &Holds {
+        &self.holds
     }
 
     /// The account the outbox writes as.
@@ -727,7 +764,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
         let due = store.outbox_due((self.clock)())?;
         done.rows.reserve(due.len());
         for row in due {
-            if waits_behind(store, &row)? {
+            if self.holds.holds(row.id) || waits_behind(store, &row)? {
                 continue;
             }
             match self.send(store, sync, row.id).await {
@@ -763,7 +800,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
             if row.state == OutboxState::Pending && row.run_id != store.run_id() {
                 return Err(OutboxError::OtherRun { id, run_id: row.run_id });
             }
-            if !self.is_due(&row) || waits_behind(store, &row)? {
+            if !self.is_due(&row) || self.holds.holds(row.id) || waits_behind(store, &row)? {
                 return Ok(row);
             }
             if row.attempts > 0
