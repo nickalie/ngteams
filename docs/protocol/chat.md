@@ -1571,7 +1571,9 @@ The native client: [`teams_core::activity`](../../crates/teams-core/src/activity
 - `GET v1/threads/<chat>/consumptionhorizons` answers `{id, version, consumptionhorizons: []}`: for the lab chat the
   list was empty both times it was read (the members' horizons that others may see, when read receipts are on).
   The native client reads it to show the account's own message as "Seen" (`teams_ui::chat_view::SendStatus`): when
-  the newest own message changes, and then every 10 s while that message is not seen and the chat is shown. An entry
+  the newest own message changes, and then every 10 s while that message is not seen, the chat is shown, read
+  receipts are on and the members last read are unknown or give 1 to 19 other people. A members read that makes the
+  chat eligible starts a read of the horizons at once. An entry
   is taken as `{"id": <member MRI>, "consumptionhorizon": "<arrival id>;<ms>;<clientmessageid>"}`, the form of the
   account's own horizon. No answer with an entry was captured, so that form is not verified, and an entry of another
   form is skipped. No push of another member's horizon was seen ([trouter.md](trouter.md)).
