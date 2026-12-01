@@ -790,6 +790,56 @@ fn a_space_links_only_the_address_it_ends_and_remove_link_holds() {
 }
 
 #[test]
+fn remove_link_holds_for_the_last_address_when_the_message_is_sent() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("see https://example.test/a ");
+    cx.simulate_keystrokes("left left");
+    let editor = editor_of(&host, cx);
+    cx.update(|_, cx| editor.update(cx, Editor::remove_link));
+    let sent = |doc: &Doc| {
+        teams_ui::compose::message_of(doc, &[])
+            .unwrap()
+            .unwrap()
+            .html()
+            .to_owned()
+    };
+    let built = sent(&doc_of(&host, cx));
+    assert!(!built.contains("<a href"), "the send does not link it again: {built}");
+
+    cx.simulate_keystrokes("end");
+    cx.simulate_input(" ");
+    let doc = doc_of(&host, cx);
+    assert!(
+        links_of(&doc.blocks[0]).iter().all(|(_, link)| link.is_none()),
+        "a space after it does not link it again: {:?}",
+        doc.blocks[0]
+    );
+    let built = sent(&doc);
+    assert!(!built.contains("<a href"), "{built}");
+}
+
+#[test]
+fn a_loaded_link_of_its_own_address_follows_the_address_when_it_is_edited() {
+    let nodes = parse_html(
+        "<p><a href=\"https://exmaple.test/a\">https://exmaple.test/a</a> and <a href=\"https://example.test/b\">named</a></p>",
+    )
+    .nodes;
+    let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let at = doc.delete(Pos::new(0, 10), Pos::new(0, 12));
+    doc.insert_text(at, "am", Attrs::default());
+    doc.refresh_autolinks();
+    assert_eq!(
+        links_of(&doc.blocks[0]),
+        [
+            ("https://example.test/a", Some("https://example.test/a")),
+            (" and ", None),
+            ("named", Some("https://example.test/b"))
+        ],
+        "a link whose text is its address follows it; a named link stays"
+    );
+}
+
+#[test]
 fn a_link_made_of_an_address_follows_the_address_when_it_is_edited() {
     let (host, cx) = editor_window();
     cx.simulate_input("https://exmaple.test/abc ");

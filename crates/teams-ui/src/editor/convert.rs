@@ -315,6 +315,7 @@ pub fn from_nodes<S: BuildHasher>(
     loader.walk(nodes, &Context::default())?;
     loader.flush();
     let mut blocks = loader.blocks;
+    blocks.iter_mut().for_each(Block::adopt_autolinks);
     // the empty lines a message ends or starts with are none in the box (one block stays)
     while blocks.len() > 1 && blocks.last().is_some_and(Block::is_blank) {
         blocks.pop();

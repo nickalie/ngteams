@@ -512,6 +512,25 @@ fn the_send_links_only_the_address_at_the_end_of_the_text() {
 }
 
 #[test]
+fn the_send_does_not_link_an_address_whose_link_was_removed() {
+    let removed = Attrs {
+        unlinked: true,
+        ..Attrs::default()
+    };
+    let doc = Doc::new(vec![Block::new(
+        Kind::Paragraph,
+        0,
+        vec![
+            Run::new("see ", Attrs::default()),
+            Run::new("https://example.test/end", removed),
+            Run::new(" ", Attrs::default()),
+        ],
+    )]);
+    let built = message_of(&doc, &[]).unwrap().unwrap();
+    assert!(!built.html().contains("<a href"), "{}", built.html());
+}
+
+#[test]
 fn each_address_on_each_line_is_a_link_of_its_own() {
     let built = html(
         "one https://example.test/1 two https://example.test/2\nwww.example.test",

@@ -951,7 +951,7 @@ impl Editor {
             return;
         };
         self.edit(Step::Other, cx, move |doc, selection| {
-            doc.blocks[selection.head.block].apply(range, &Attrs::unlink);
+            doc.blocks[selection.head.block].apply(range, &Attrs::remove_link);
             selection
         });
     }

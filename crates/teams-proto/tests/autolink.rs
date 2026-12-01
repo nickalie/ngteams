@@ -124,4 +124,10 @@ fn many_address_starts_in_one_word_cost_linear_time() {
         one("https://example.test/end", "https://example.test/end"),
         "an address at a long word's end is still found"
     );
+
+    let trailing = format!("{}{}", "|www.".repeat(200_000), ")".repeat(1_000_000));
+    assert!(
+        find_links(&trailing).is_empty(),
+        "the punctuation at a word's end is trimmed once, not once for each start"
+    );
 }

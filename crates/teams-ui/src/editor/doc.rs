@@ -23,16 +23,20 @@ pub struct Attrs {
     pub link: Option<String>,
     /// Whether the link is one made of a web address in the text ([`Block::autolink_in`]), so that it follows the text.
     pub auto: bool,
+    /// Whether the user took a link off this text ("Remove link"), so that it is never made a link of again by itself.
+    pub unlinked: bool,
     /// The mention it is, by whom it names (a work account's MRI, or a group chat's id for everyone in it).
     pub mention: Option<String>,
 }
 
 impl Attrs {
-    /// The attributes text typed after a run with these goes on with: the same, but never a mention.
+    /// The attributes text typed after a run with these goes on with: the same, but never a mention, and free to be
+    /// made a link of.
     #[must_use]
     pub fn continued(&self) -> Self {
         Self {
             mention: None,
+            unlinked: false,
             ..self.clone()
         }
     }
@@ -43,8 +47,14 @@ impl Attrs {
         self.auto = false;
     }
 
+    /// Takes the link off as "Remove link" does: for good, so that no web address in the text is linked again.
+    pub fn remove_link(&mut self) {
+        self.unlink();
+        self.unlinked = true;
+    }
+
     fn is_free(&self) -> bool {
-        self.link.is_none() && self.mention.is_none() && !self.marks.contains(Marks::CODE)
+        self.link.is_none() && !self.unlinked && self.mention.is_none() && !self.marks.contains(Marks::CODE)
     }
 }
 
@@ -341,7 +351,7 @@ impl Block {
         }
         let found = find_links(&self.text());
         let mut changed = Vec::new();
-        for (range, href) in self.autolinks() {
+        for (range, href) in self.links(true) {
             if !found.iter().any(|one| one.range == range && one.href == href) {
                 self.apply(range.clone(), &Attrs::unlink);
                 changed.push(range);
@@ -357,11 +367,25 @@ impl Block {
         }
     }
 
-    /// Each automatic link: its text's range and its address.
-    fn autolinks(&self) -> Vec<(Range<usize>, String)> {
+    /// Marks each link whose text is the web address it links to as automatic, so that it follows its text as one
+    /// typed does ([`Self::refresh_autolinks`]): a link of a message loaded to be edited, or of a paste.
+    pub fn adopt_autolinks(&mut self) {
+        if self.kind == Kind::Code {
+            return;
+        }
+        let found = find_links(&self.text());
+        for (range, href) in self.links(false) {
+            if found.iter().any(|one| one.range == range && one.href == href) {
+                self.link_automatically(range, &href);
+            }
+        }
+    }
+
+    /// Each link that is automatic or not as `auto` asks: its text's range and its address.
+    fn links(&self, auto: bool) -> Vec<(Range<usize>, String)> {
         let mut links: Vec<(Range<usize>, String)> = Vec::new();
         for (range, run) in self.ranges() {
-            let Some(href) = run.attrs.link.as_ref().filter(|_| run.attrs.auto) else {
+            let Some(href) = run.attrs.link.as_ref().filter(|_| run.attrs.auto == auto) else {
                 continue;
             };
             match links.last_mut() {

@@ -40,13 +40,15 @@ pub fn find_links(text: &str) -> Vec<FoundLink> {
     let lower = text.to_ascii_lowercase();
     let mut found = Vec::new();
     let mut at = 0;
-    // every start in one word ends where it does, so the word is scanned once: the cost stays linear
+    // every start in one word ends where it does, so the word is scanned and trimmed once: the cost stays linear
     let mut word = 0..0;
+    let mut word_address_end = 0;
     while let Some(start) = next_start(text, &lower, at) {
         if start >= word.end {
             word = start..start + word_len(&text[start..]);
+            word_address_end = address_end(text, start, word.end);
         }
-        let end = address_end(text, start, word.end);
+        let end = word_address_end.max(start);
         match href_of(&text[start..end]) {
             Some(href) => {
                 found.push(FoundLink {
