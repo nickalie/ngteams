@@ -327,6 +327,10 @@ pub enum CallError {
     /// The call can't take that action where it is.
     #[error("the call can't do that now")]
     NotNow,
+    /// The call is up, but its call controller gave no link for that media change (`mediaRenegotiation`, or a group
+    /// call's `updateMediaDescriptions`): it can't happen in this call.
+    #[error("this call's service gave no link to change its media")]
+    NoMediaLink,
     /// No running call is known in that chat.
     #[error("no running call is known in that chat")]
     NotJoinable,
@@ -877,7 +881,7 @@ impl Calls {
         } else {
             renegotiable(&mut self.call, call)?
         };
-        let link = current.renegotiation.clone().ok_or(CallError::NotNow)?;
+        let link = current.renegotiation.clone().ok_or(CallError::NoMediaLink)?;
         let (write, reoffer) = build::renegotiate(current, &link, offer)?;
         self.out.send(current, Step::Renegotiate, write);
         current.reoffering = false;
@@ -1075,7 +1079,7 @@ fn describable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, Ca
     if current.group_media.descriptions.is_some() {
         Ok(current)
     } else {
-        Err(CallError::NotNow)
+        Err(CallError::NoMediaLink)
     }
 }
 
@@ -1085,15 +1089,45 @@ fn describable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, Ca
 /// when it goes again, and a new offer would replace it.
 fn renegotiable(current: &mut Option<Call>, call: CallId) -> Result<&mut Call, CallError> {
     let current = connected(current, call)?;
-    if current.renegotiation.is_some()
-        && current.negotiation.is_none()
-        && !current.reoffering
-        && current.retry.is_none()
-    {
+    if current.renegotiation.is_none() {
+        // no wait helps: only a later retarget hands one out
+        return Err(CallError::NoMediaLink);
+    }
+    if current.negotiation.is_none() && !current.reoffering && current.retry.is_none() {
         Ok(current)
     } else {
         Err(CallError::NotNow)
     }
+}
+
+/// Which of the links a media change, a hold or the keep-alive needs the call controller gave the call now up: names
+/// only, so a later refusal can be read from the info log.
+fn log_links(call: &Call) {
+    let given = [
+        ("mediaRenegotiation", call.renegotiation.is_some()),
+        ("updateMediaDescriptions", call.group_media.descriptions.is_some()),
+        ("applyChannelParameters", call.group_media.channel_parameters.is_some()),
+        ("hold", call.hold.is_some()),
+        ("transfer", call.transfer.is_some()),
+        (
+            "callLeg",
+            call.keep_alive.as_ref().is_some_and(|keep| keep.link.is_some()),
+        ),
+    ];
+    let names = |present: bool| {
+        given
+            .iter()
+            .filter(|(_, given)| *given == present)
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    log::info!(
+        "call {}: up; links given: [{}], not given: [{}]",
+        call.id.get(),
+        names(true),
+        names(false)
+    );
 }
 
 /// The offered invitation `call`, if it is `current`.
@@ -2178,6 +2212,7 @@ impl Calls {
             keep.next = now + keep.period();
             keep
         });
+        log_links(call);
         self.out.state(call);
         let mut writes = Vec::new();
         let metadata = call.conversation.endpoint_metadata.clone();

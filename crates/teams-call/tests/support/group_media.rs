@@ -142,12 +142,15 @@ fn send_capabilities_that_can_t_be_built_leave_the_descriptions_unsent_too() {
 fn nothing_is_described_for_another_call_or_one_whose_controller_named_no_link() {
     let now = Instant::now();
     let (mut bare, id) = up(now);
-    assert!(matches!(bare.describable(id), Err(CallError::NotNow)), "no link");
+    assert!(matches!(bare.describable(id), Err(CallError::NoMediaLink)), "no link");
     assert!(matches!(
         bare.describe_media(id, &camera_on(), None),
-        Err(CallError::NotNow)
+        Err(CallError::NoMediaLink)
     ));
-    assert!(matches!(bare.describe_share(id, &camera_on()), Err(CallError::NotNow)));
+    assert!(matches!(
+        bare.describe_share(id, &camera_on()),
+        Err(CallError::NoMediaLink)
+    ));
     let (mut calls, call) = up_with(now, &with_media_links(None));
     assert!(matches!(calls.describable(CallId(99)), Err(CallError::NoSuchCall)));
     assert!(matches!(

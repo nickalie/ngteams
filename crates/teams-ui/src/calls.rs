@@ -2309,6 +2309,7 @@ pub fn refusal_kind(error: &EngineError) -> &'static str {
         EngineError::Call(CallActionError::Late) => "late",
         EngineError::Call(CallActionError::Superseded) => "superseded",
         EngineError::Call(CallActionError::Call(teams_core::CallError::NotJoinable)) => "not-joinable",
+        EngineError::Call(CallActionError::Call(teams_core::CallError::NoMediaLink)) => "no-media-link",
         EngineError::Call(CallActionError::Call(_)) => "refused",
         EngineError::Stopped => "stopped",
         _ => "failed",
@@ -2323,6 +2324,9 @@ fn refusal_text(error: &EngineError) -> String {
             "the call there has ended".to_owned()
         }
         EngineError::Call(CallActionError::NoVideo) => "this call carries no video".to_owned(),
+        EngineError::Call(CallActionError::Call(teams_core::CallError::NoMediaLink)) => {
+            "Teams gave this call no way to change video or screen sharing. Call again to use them".to_owned()
+        }
         EngineError::Call(CallActionError::NoCalling) => "calls aren't available".to_owned(),
         other => other.to_string(),
     }
@@ -2796,6 +2800,13 @@ mod tests {
         assert_eq!(duration_text(0), "0:00");
         assert_eq!(duration_text(75), "1:15");
         assert_eq!(duration_text(3_725), "1:02:05");
+    }
+
+    #[test]
+    fn a_call_without_a_media_link_says_that_calling_again_helps() {
+        let error = EngineError::Call(CallActionError::Call(teams_core::CallError::NoMediaLink));
+        assert_eq!(refusal_kind(&error), "no-media-link");
+        assert!(refusal_text(&error).contains("Call again"), "{}", refusal_text(&error));
     }
 
     fn said(id: &str, speaker: &str, text: &str, final_result: bool, audio: u64) -> teams_core::Caption {

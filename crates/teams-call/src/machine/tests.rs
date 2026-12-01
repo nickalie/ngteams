@@ -1871,6 +1871,33 @@ fn a_renegotiation_begins_before_its_offer_and_takes_no_other_meanwhile() {
     assert_eq!(names(&effects(&mut calls)), ["media_answer"]);
 }
 
+/// A call made up by `accepted`, its acceptance.
+fn connected_with(now: Instant, accepted: &Value) -> (Calls, CallId) {
+    let (mut calls, call) = ringing_call(now);
+    let path = acceptance_path(&calls);
+    calls.on_delivery(&delivery(&path, accepted), Observed::Acceptance, now);
+    let _ = effects(&mut calls);
+    (calls, call)
+}
+
+#[test]
+fn a_call_whose_controller_gave_no_usable_renegotiation_link_refuses_a_media_change_for_that_reason() {
+    let now = Instant::now();
+    let mut refused = acceptance();
+    // synthetic: a link that isn't on the calling service is kept as none
+    refused["callAcceptance"]["links"]["mediaRenegotiation"] = json!("https://synthetic.invalid/cc/v1/renegotiate");
+    for accepted in [acceptance(), refused] {
+        let (mut calls, call) = connected_with(now, &accepted);
+        assert!(
+            matches!(calls.begin_renegotiation(call), Err(CallError::NoMediaLink)),
+            "no wait helps"
+        );
+        assert!(!calls.renegotiating(call), "nothing is open");
+        assert!(matches!(calls.renegotiate(call, &media()), Err(CallError::NoMediaLink)));
+        assert!(sent(&effects(&mut calls)).is_empty(), "nothing went");
+    }
+}
+
 #[test]
 fn the_far_end_s_renegotiation_while_the_account_s_waits_for_its_answer_is_told_after_that_answer() {
     let now = Instant::now();

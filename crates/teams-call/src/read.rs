@@ -74,7 +74,13 @@ pub(crate) fn meeting_info(info: &Value) -> Option<teams_proto::MeetingInfo> {
 
 /// The link at `pointer`, if it reads as a [`CallLink`].
 fn link(cloud: &teams_proto::Cloud, at: &Value, pointer: &str) -> Option<CallLink> {
-    CallLink::parse_in(cloud, at.pointer(pointer)?.as_str()?)
+    let given = at.pointer(pointer)?.as_str()?;
+    let parsed = CallLink::parse_in(cloud, given);
+    if parsed.is_none() {
+        // the link's name only: its URL names the call's leg
+        log::warn!("a call link at {pointer} was refused: it isn't a calling service link");
+    }
+    parsed
 }
 
 /// An offer or an answer: its blob and content type, its media leg when given.
