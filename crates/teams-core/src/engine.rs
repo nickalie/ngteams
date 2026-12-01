@@ -2390,6 +2390,8 @@ struct Core<C, T> {
     calling: Option<Calling<C, T>>,
     /// The account's calling, running.
     calls: Option<CallingTask>,
+    /// The chats whose post a shutdown stopped: a later post there stops too, so it can't overtake the stopped one.
+    stopped_posts: std::collections::HashSet<String>,
 }
 
 impl<C, T> Core<C, T>
@@ -2470,6 +2472,7 @@ where
             backfill: Some(Backfill::new(parts.options.index_batch)),
             calling,
             calls: None,
+            stopped_posts: std::collections::HashSet::new(),
         }
     }
 
@@ -3083,7 +3086,8 @@ where
 
     /// Shares the files of the post in row `id` with its chat's people, the engine's requests served meanwhile; a
     /// shutdown asked for before or during a share stops it ([`EngineError::Stopped`]). A post with nothing to share
-    /// isn't stopped: it goes before the engine stops, as any other write kept before the shutdown.
+    /// isn't stopped: it goes before the engine stops, as any other write kept before the shutdown, unless a post of
+    /// its chat was stopped before it.
     async fn share_files(&mut self, id: i64) -> Result<(), EngineError> {
         let row = self.store.outbox_entry(id)?.ok_or(StoreError::UnknownOutboxEntry(id))?;
         let Ok(Command::Send { conversation, text }) = serde_json::from_str::<Command>(&row.payload) else {
@@ -3093,10 +3097,14 @@ where
         for (transient, dropped) in self.outbox.drop_waiting(&conversation) {
             self.emit(Event::Transient(transient, dropped));
         }
+        if self.stopped_posts.contains(&conversation) {
+            return Err(EngineError::Stopped);
+        }
         if !crate::attachments::has_share_work(&conversation, text.files()) {
             return Ok(());
         }
         if self.inbox.stopping() {
+            self.stopped_posts.insert(conversation);
             return Err(EngineError::Stopped);
         }
         let mut sharing = on_heap(|| self.uploads.share(&conversation, text.files()));
@@ -3106,6 +3114,8 @@ where
             stopped = self.inbox.serve_until_stopping(&mut self.store) => stopped,
         };
         if stopped {
+            drop(sharing);
+            self.stopped_posts.insert(conversation);
             return Err(EngineError::Stopped);
         }
         sharing.await

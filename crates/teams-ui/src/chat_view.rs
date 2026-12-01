@@ -6046,8 +6046,8 @@ fn card_of(item: &MessageItem) -> Option<profile_card::CardOf> {
 }
 
 /// A message's header, Teams' way: the sender's name (none on the account's own) and its time (on `cycle`'s clock),
-/// both muted, over the bubble's left edge, then "Edited" once edited. The time's test selector is
-/// `message-time-<id> <time>`.
+/// both muted, over the bubble's left edge (the account's own: over its right edge, left of the send status), then
+/// "Edited" once edited. The time's test selector is `message-time-<id> <time>`.
 fn header_line(
     item: &MessageItem,
     (palette, cycle): (Palette, HourCycle),

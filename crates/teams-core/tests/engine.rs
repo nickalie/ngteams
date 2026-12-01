@@ -1086,6 +1086,90 @@ async fn a_shutdown_stops_a_file_share_and_leaves_the_post_unsent() {
     next.shutdown();
 }
 
+/// A plain post made after a file post of its chat doesn't overtake it when a close stops the share: it stays unsent
+/// too, in its order. A plain post to another chat still goes before the engine stops.
+#[tokio::test]
+async fn a_shutdown_keeps_a_later_post_behind_its_chat_s_stopped_file_post() {
+    let lab = Lab::start().await;
+    let mut b = native(&lab, LAB_B, QUIET);
+    b.handle.sync().await.unwrap();
+    b.drain().await;
+    let site = teams_proto::DriveSite::from_web_url("https://madeup-my.sharepoint.com/personal/lab_b/").unwrap();
+    let file = teams_proto::UploadedFile::from_upload(
+        &site,
+        &json!({
+            "id":"SyntheticFile","name":"demo.txt","size":3,
+            "webUrl":"https://madeup-my.sharepoint.com/personal/lab_b/Documents/demo.txt",
+            "parentReference":{"driveId":"synthetic-drive"},
+            "sharepointIds":{"listItemUniqueId":"00000000-0000-4000-8000-000000000001"}
+        })
+        .to_string()
+        .into_bytes(),
+    )
+    .unwrap();
+    b.reads_held.send_replace(true);
+    let with_file = b.handle.write(Action::Send {
+        conversation: ABC_CHAT.to_owned(),
+        text: MessageText::plain("first, with a file").unwrap().with_files(vec![file]),
+    });
+    let queued = |text: &'static str| {
+        move |event: &Event| match event {
+            Event::Queued(row) if row.kind == OutboxKind::Send && row.payload.contains(text) => Some(row.clone()),
+            _ => None,
+        }
+    };
+    let first = b.event(queued("first, with a file")).await;
+    let after = b.handle.write(Action::Send {
+        conversation: ABC_CHAT.to_owned(),
+        text: MessageText::plain("second, plain").unwrap(),
+    });
+    let elsewhere = b.handle.write(Action::Send {
+        conversation: AB_CHAT.to_owned(),
+        text: MessageText::plain("plain, another chat").unwrap(),
+    });
+    let second = b.event(queued("second, plain")).await;
+    b.event(queued("plain, another chat")).await;
+    let Native { handle, reads_held, .. } = b;
+    tokio::task::spawn_blocking(move || {
+        handle.shutdown_within(Duration::from_secs(5), || {
+            reads_held.send_replace(false);
+        });
+    })
+    .await
+    .unwrap();
+    let left = with_file.await.unwrap();
+    let behind = after.await.unwrap();
+    let other = elsewhere.await.unwrap();
+    assert_eq!(
+        [
+            (left.id, left.state, left.attempts),
+            (behind.id, behind.state, behind.attempts)
+        ],
+        [
+            (first.id, OutboxState::Pending, 0),
+            (second.id, OutboxState::Pending, 0)
+        ]
+    );
+    assert_eq!((other.state, other.attempts), (OutboxState::Sent, 1));
+    let posted = |text: &'static str| {
+        let lab = &lab;
+        async move {
+            lab.mock.received_requests().await.into_iter().any(|request| {
+                request.method.as_str() == "POST" && String::from_utf8_lossy(&request.body).contains(text)
+            })
+        }
+    };
+    assert!(!posted("first, with a file").await, "the stopped post never went");
+    assert!(
+        !posted("second, plain").await,
+        "the later post of its chat didn't overtake it"
+    );
+    assert!(
+        posted("plain, another chat").await,
+        "a post of another chat went before the engine stopped"
+    );
+}
+
 /// A close kept behind a busy engine holds back only a post with files to share: a plain post kept before the
 /// shutdown still goes before the engine stops, as the other writes kept before it do.
 #[tokio::test]
