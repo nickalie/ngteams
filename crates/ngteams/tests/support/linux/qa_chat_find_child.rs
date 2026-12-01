@@ -27,6 +27,7 @@ use teams_mock::{CHAT_BASE, LAB_A};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
 use teams_store::Store;
 use teams_trouter::{Options, Trouter, TrouterCredentials};
+use teams_ui::ChatView;
 use teams_ui::chat_find::Found;
 use teams_ui::compose::Compose;
 use teams_ui::desktop::Desktop;
@@ -241,6 +242,10 @@ fn hex(colour: u32) -> String {
     format!("{colour:06x}")
 }
 
+fn held(view: &ChatView) -> usize {
+    view.message_items().count() + view.pending_items().count()
+}
+
 fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
     let compose_focused = compose_of(shell, cx).is_some_and(|compose| compose.read(cx).focused(window, cx));
     let shell = shell.read(cx);
@@ -281,7 +286,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
         json!({
             "id": channel.channel(),
             "thread": channel.thread().map(|(id, _)| id.to_owned()),
-            "thread_held": channel.thread().map_or(0, |(_, thread)| thread.read(cx).message_items().count()),
+            "thread_held": channel.thread().map_or(0, |(_, thread)| held(thread.read(cx))),
             "posts": channel.posts().read(cx).message_items().map(|item| item.id.clone()).collect::<Vec<_>>(),
         })
     });
@@ -290,7 +295,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
         "main": format!("{:?}", shell.main()),
         "chat": chat.map(|chat| chat.conversation().to_owned()),
         "selected": chat.and_then(|chat| chat.selected().map(str::to_owned)),
-        "held": chat.map_or(0, |chat| chat.message_items().count()),
+        "held": chat.map_or(0, held),
         "channel": channel,
         "compose_focused": compose_focused,
         "find": find,

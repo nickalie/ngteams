@@ -458,7 +458,7 @@ fn keyboard(user: &mut User<'_>) -> SandboxResult {
     ensure(hits(&state).is_empty(), || {
         format!("a word with no hit found {}", state["find"])
     })?;
-    // a send would show the message at once; give it the time
+    // a send shows its pending row at once; held counts pending rows too
     thread::sleep(SETTLE);
     let state = user.state()?;
     ensure(state["held"] == held && state["find"]["focused"] == true, || {
