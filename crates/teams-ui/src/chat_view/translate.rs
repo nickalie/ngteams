@@ -65,7 +65,7 @@ impl ChatView {
     }
 
     /// The "Translation" list beside the menu, while it is open: what the message offers, with its key (when the bar
-    /// does not show Translate), then "Settings".
+    /// does not show Translate, or a right click opened the menu), then "Settings".
     pub(super) fn translation_menu(
         &self,
         message: &str,
@@ -105,8 +105,8 @@ impl ChatView {
                 });
             },
         );
-        // with Translate on the bar, the list holds only what the bar does not
-        let on_bar = self.bar_shows(BarItem::Translate, cx);
+        // with Translate on the bar, the list holds only what the bar does not; a right click's menu hides the bar
+        let on_bar = self.options_pointer.is_none() && self.bar_shows(BarItem::Translate, cx);
         Some(
             menu::panel("message-translation-menu", palette)
                 .track_focus(&self.menu_keys.side)

@@ -1,8 +1,9 @@
 //! A right click on a message opens Teams' context menu at the pointer, on GPUI's test context over the fake engine:
 //! the quick reactions in a row, then the message's actions in Teams' order (Edit and Delete only on the account's
 //! own), each doing what its row of "More options" does; Escape, a click outside or a row closes it, and the keys move
-//! through it. It stays in the window. A right click on a link or on selected text opens their menus instead. The
-//! messages and ids are made up.
+//! through it, and Escape gives them back. It stays in the window, and its open list does not move it. A right click
+//! on a link or on selected text opens their menus instead; on a system line, nothing. The messages and ids are made
+//! up.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,7 +13,7 @@ use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, Point, VisualTestCont
 use teams_core::Action;
 use teams_ui::ViewTrace;
 use teams_ui::chat_view::{ChatView, ChatViewEvent, MessageAction};
-use teams_ui::settings::Settings;
+use teams_ui::settings::{BarItem, Settings};
 
 use super::common::{LAB_A, LAB_B, Rig};
 use super::{AB, MINUTE, NOON, draw, message, parts, rig_with};
@@ -35,7 +36,11 @@ fn three() -> Rig {
 }
 
 fn window(rig: &Rig) -> (Entity<ChatView>, &'static mut VisualTestContext) {
-    let parts = parts::parts(rig, Settings::default(), Arc::new(ViewTrace::off()));
+    window_with(rig, Settings::default())
+}
+
+fn window_with(rig: &Rig, settings: Settings) -> (Entity<ChatView>, &'static mut VisualTestContext) {
+    let parts = parts::parts(rig, settings, Arc::new(ViewTrace::off()));
     let app: &'static mut gpui::TestAppContext = Box::leak(Box::new(rig.cx.clone()));
     let (view, cx) = app.add_window_view(|window, cx| ChatView::new(parts, AB.to_owned(), window, cx));
     cx.simulate_resize(size(px(800.0), px(600.0)));
@@ -77,6 +82,32 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_keystrokes(key);
     cx.simulate_event(gpui::KeyUpEvent { keystroke });
     draw(cx);
+}
+
+/// A double click on a word of the bubble of message `id`, which selects it; where it was.
+fn select_word(view: &Entity<ChatView>, cx: &mut VisualTestContext, id: &str) -> Point<Pixels> {
+    let text = bounds(cx, &format!("bubble-{id}")).unwrap_or_else(|| panic!("bubble {id} is shown"));
+    let word = point(text.left() + px(20.0), text.center().y);
+    cx.simulate_mouse_down(word, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: word,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    assert!(
+        !cx.update(|_, cx| view.read(cx).text_selection().is_empty()),
+        "a word is selected"
+    );
+    word
+}
+
+fn compose_focused(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| view.read(cx).compose().read(cx).focused(window, cx))
 }
 
 fn open(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Option<String> {
@@ -239,24 +270,79 @@ fn a_right_click_on_a_link_or_on_selected_text_opens_their_menu_and_not_the_mess
     cx.simulate_click(point(px(400.0), px(20.0)), Modifiers::none());
     draw(cx);
     // a word of message 1 selected, then a right click on it: "Copy"
-    let text = bounds(cx, "bubble-1").unwrap();
-    let word = point(text.left() + px(20.0), text.center().y);
-    cx.simulate_mouse_down(word, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-    cx.simulate_event(gpui::MouseDownEvent {
-        button: MouseButton::Left,
-        position: word,
-        modifiers: Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-    draw(cx);
-    assert!(
-        !cx.update(|_, cx| view.read(cx).text_selection().is_empty()),
-        "a word is selected"
-    );
+    let word = select_word(&view, cx, "1");
     right_click(cx, word);
     assert!(shown(cx, "selection-menu"), "the selection's menu opens");
     assert_eq!(open(&view, cx), None, "the message's menu does not open");
+}
+
+#[test]
+fn a_right_click_on_another_message_than_the_selected_text_opens_that_messages_menu() {
+    let rig = three();
+    let (view, cx) = window(&rig);
+    select_word(&view, cx, "1");
+    right_click_bubble(cx, "2");
+    assert_eq!(open(&view, cx).as_deref(), Some("2"));
+    assert!(!shown(cx, "selection-menu"), "the selection's menu does not open");
+}
+
+#[test]
+fn escape_gives_the_focus_back_to_the_compose_box_and_a_click_outside_to_what_it_hit() {
+    let rig = three();
+    let (view, cx) = window(&rig);
+    cx.update(|window, cx| {
+        let compose = view.read(cx).compose().clone();
+        compose.update(cx, |compose, cx| compose.focus(window, cx));
+    });
+    draw(cx);
+    assert!(compose_focused(&view, cx));
+    right_click_bubble(cx, "1");
+    assert!(!compose_focused(&view, cx), "the keys are in the menu");
+    press(cx, "escape");
+    assert_eq!(open(&view, cx), None);
+    assert!(compose_focused(&view, cx), "Escape gives the focus back");
+    right_click_bubble(cx, "1");
+    cx.simulate_click(point(px(400.0), px(20.0)), Modifiers::none());
+    draw(cx);
+    assert_eq!(open(&view, cx), None);
+    // the click's own target takes the focus, as in Teams: here the message list, not the closed menu
+    assert!(
+        cx.update(|window, cx| view.read(cx).focus_handle().is_focused(window)),
+        "the list the click hit has the focus"
+    );
+}
+
+#[test]
+fn a_right_click_on_a_system_line_opens_nothing() {
+    let mut event = message("100", AB, "", NOON - MINUTE);
+    event.message_type = "ThreadActivity/AddMember".to_owned();
+    event.sender_name = None;
+    event.content = format!(
+        "<addmember><eventtime>1</eventtime><initiator>{LAB_A}</initiator><target>{LAB_B}</target></addmember>"
+    );
+    let rig = rig_with(vec![event, message("1", LAB_B, "<p>theirs, made up</p>", NOON)]);
+    let (view, cx) = window(&rig);
+    let line = bounds(cx, "message-100").expect("the system line is drawn");
+    right_click(cx, line.center());
+    assert_eq!(open(&view, cx), None);
+    assert!(!shown(cx, "message-menu"));
+}
+
+#[test]
+fn the_translation_list_translates_with_translate_on_the_bar_and_does_not_move_the_menu() {
+    let rig = three();
+    let mut settings = Settings::default();
+    settings.show_bar_item(LAB_A, BarItem::Translate, true);
+    let (_, cx) = window_with(&rig, settings);
+    right_click_bubble(cx, "1");
+    let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    click(cx, "action-translation");
+    let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    let translate = bounds(cx, "action-translate").expect("the list offers Translate: the bar is hidden");
+    assert!(list.contains(&translate.center()));
+    assert_eq!(bounds(cx, "message-menu"), Some(menu), "the menu keeps its place");
+    assert!(
+        list.left() >= menu.right(),
+        "the list is on the menu's right: {list:?} {menu:?}"
+    );
 }

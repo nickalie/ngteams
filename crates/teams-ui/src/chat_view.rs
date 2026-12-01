@@ -2589,12 +2589,9 @@ impl ChatView {
         .detach();
     }
 
-    /// Opens "more reactions" on the message the quick reactions are open on, its search field focused; a pick sets
-    /// or takes back the account's own as a quick reaction does, and Escape or a click outside closes it.
-    pub fn open_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(message) = self.reacting.clone() else { return };
-        let mine: HashSet<String> = self
-            .message_items()
+    /// The keys of the account's own reactions on `message`.
+    fn own_reaction_keys(&self, message: &str) -> HashSet<String> {
+        self.message_items()
             .find(|item| item.id == message)
             .map(|item| {
                 item.reactions
@@ -2603,7 +2600,14 @@ impl ChatView {
                     .map(|reaction| reaction.key.clone())
                     .collect()
             })
-            .unwrap_or_default();
+            .unwrap_or_default()
+    }
+
+    /// Opens "more reactions" on the message the quick reactions are open on, its search field focused; a pick sets
+    /// or takes back the account's own as a quick reaction does, and Escape or a click outside closes it.
+    pub fn open_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(message) = self.reacting.clone() else { return };
+        let mine = self.own_reaction_keys(&message);
         let core = Arc::clone(&self.core);
         let picker = cx.new(|cx| ReactionPicker::new(mine, core, window, cx));
         let events = cx.subscribe_in(&picker, window, move |this, picker, event, window, cx| {
@@ -4974,7 +4978,7 @@ impl ChatView {
     /// "More options" on the hover bar: opens or closes the menu of the message's other actions, under it.
     fn options_button(&self, item: &MessageItem, cx: &mut Context<Self>) -> gpui::Div {
         let message = item.id.clone();
-        let open = self.options.as_deref() == Some(item.id.as_str()) && self.options_pointer.is_none();
+        let open = self.options.as_deref() == Some(item.id.as_str());
         let button = icon_button(
             ElementId::Name(format!("message-more-{message}").into()),
             Glyph::MORE,
@@ -5049,17 +5053,22 @@ impl ChatView {
         };
         let menu = self.menu_panel(entries, width, at, window, cx);
         self.settle_menu_keys(true, window, cx);
-        let holder = Self::menu_keys_on(div().pt_1().flex().items_end().gap_1(), cx);
         let placed = match pointer {
-            // at the pointer the menu keeps its place, and its lists open on its right
             Some(pointer) => {
-                Self::context_place(pointer).child(holder.child(menu).children(translation_menu).children(more))
+                let side = translation_menu.or(more.map(IntoElement::into_any_element));
+                self.context_placed(pointer, menu, side, cx)
             }
             None => anchored()
                 .anchor(gpui::Anchor::TopRight)
                 .position(at.bottom_right())
                 .snap_to_window_with_margin(px(MENU_MARGIN))
-                .child(holder.children(more).children(translation_menu).child(menu)),
+                .child(
+                    Self::menu_keys_on(div().pt_1().flex().items_end().gap_1(), cx)
+                        .children(more)
+                        .children(translation_menu)
+                        .child(menu),
+                )
+                .into_any_element(),
         };
         Some(deferred(placed).with_priority(1).into_any_element())
     }

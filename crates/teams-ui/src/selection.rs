@@ -16,7 +16,8 @@
 //!   HTML (`crate::message_copy`). A selection inside one message copies the selected text, a unit a line; one over
 //!   several messages copies each whole after its sender and time, as Teams does. So a selection reaching a message
 //!   scrolled out of the list still copies whole.
-//! - **The right-click menu** ([`menu`]): over a selection, "Copy" with its key, as Teams' own menu over selected text.
+//! - **The right-click menu** ([`menu`]): a right-click on selected text opens "Copy" with its key, as Teams' own menu over
+//!   selected text; a right-click elsewhere goes on to the message under it.
 //! - **A link's right-click menu** ([`open_link_menu`]): a right-click on a link opens, at the pointer, "Open link"
 //!   (as a click opens it, only an `http`, `https` or `mailto` one) and "Copy link" (its `href` on the clipboard, not
 //!   the text shown), in Teams' order, whether or not the text is selectable (a card's text too). One is open at a
@@ -126,6 +127,12 @@ impl TextSelection {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.range().is_none()
+    }
+
+    /// Whether `spot` is in the selected range (its ends too).
+    #[must_use]
+    pub fn contains(&self, spot: &Spot) -> bool {
+        self.range().is_some_and(|(start, end)| (&start..=&end).contains(&spot))
     }
 
     /// Selects from `anchor` to `head`.
@@ -591,7 +598,12 @@ impl SelectableText {
                     }
                 }
                 MouseButton::Right => {
-                    if let Some(place) = place.as_ref().filter(|place| !place.selection.is_empty()) {
+                    let on_selection = |place: &&Place| {
+                        place
+                            .selection
+                            .contains(&place.spot(closest_index(&layout, event.position)))
+                    };
+                    if let Some(place) = place.as_ref().filter(on_selection) {
                         place.selection.open_menu(event.position);
                         cx.stop_propagation();
                         window.refresh();

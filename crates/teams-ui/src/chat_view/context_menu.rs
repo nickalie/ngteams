@@ -1,8 +1,8 @@
 //! A right click on a message opens its menu at the pointer, as Teams' context menu does: the quick reactions in a
 //! row, the last of them "More reactions", then every action that the message offers in Teams' order, also the ones
 //! that the hover bar shows. Reply (a post's "Reply in thread"), Edit, Copy text and Delete come first. After a
-//! hairline come Mark as unread and Translation, then the rows of the apps and workflows. "Customize" stays in the
-//! hover bar's "More options" only, as in Teams.
+//! hairline come Mark as unread and Translation, then the rows of the apps and workflows. Neither Teams menu has
+//! "Customize": it is this app's own row (the hover bar's items), so it stays in the bar's "More options" only.
 //!
 //! It is the menu of "More options" ([`ChatView::options_overlay`]): the same rows, keys, lists and actions. Only its
 //! place and its first rows are different. It opens at the pointer and moves to the other side of the pointer when
@@ -11,8 +11,8 @@
 //! instead (`crate::selection`, `crate::files`).
 
 use gpui::{
-    AnyElement, Bounds, Context, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
-    Point, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+    AnyElement, Bounds, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
 };
 use gpui_component::tooltip::Tooltip;
 
@@ -44,11 +44,31 @@ impl ChatView {
         self.keys_into_menu(window, cx);
     }
 
-    /// Where the open menu is drawn when a right click opened it: its top left corner at the pointer.
-    pub(super) fn context_place(at: Point<Pixels>) -> gpui::Anchored {
-        gpui::anchored()
+    /// The menu that a right click opened, its top left corner at the pointer, and its open list (`side`) on its
+    /// right, or on its left when the right has no space. Each has its own anchor, so the list does not move the menu.
+    pub(super) fn context_placed(
+        &self,
+        at: Point<Pixels>,
+        menu: impl IntoElement,
+        side: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let menu = gpui::anchored()
             .attach(Bounds::new(at, gpui::size(px(0.0), px(0.0))), gpui::Anchor::BottomRight)
             .snap_to_window_with_margin(px(super::MENU_MARGIN))
+            .child(div().pt_1().child(menu));
+        let side = side.zip(self.menu_at.get()).map(|(list, menu_at)| {
+            gpui::anchored()
+                .attach(menu_at, gpui::Anchor::TopRight)
+                .anchor(gpui::Anchor::TopLeft)
+                .offset(gpui::point(px(4.0), px(0.0)))
+                .snap_to_window_with_margin(px(super::MENU_MARGIN))
+                .child(list)
+        });
+        Self::menu_keys_on(div(), cx)
+            .child(menu)
+            .children(side)
+            .into_any_element()
     }
 
     /// The first rows of the menu that a right click opened: the quick reactions, then the message's actions in
@@ -92,17 +112,7 @@ impl ChatView {
     /// The menu's row of reactions: each quick reaction sets the account's own, or takes it back when it is set (then
     /// marked), and "More reactions" opens every reaction; each closes the menu.
     fn reaction_row(&self, message: &str, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mine: Vec<String> = self
-            .message_items()
-            .find(|item| item.id == message)
-            .map(|item| {
-                item.reactions
-                    .iter()
-                    .filter(|reaction| reaction.mine)
-                    .map(|reaction| reaction.key.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mine = self.own_reaction_keys(message);
         let quick = self.quick.iter().map(|key| {
             let (message, toggled) = (message.to_owned(), key.clone());
             let face = reactions::emoji(key, px(QUICK_EMOJI)).into_any_element();
