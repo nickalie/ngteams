@@ -738,6 +738,26 @@ fn the_pill_hides_while_the_list_is_too_narrow_to_show_it_whole() {
     );
 }
 
+#[test]
+fn a_frame_whose_messages_area_the_shell_took_asks_for_no_next_frame() {
+    let rig = rig_with(many(100));
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    scroll_up(cx, 1_000.0);
+    let area = cx.update(|_, cx| view.read(cx).messages_area());
+    let mut asked = Vec::new();
+    for _ in 0..4 {
+        // the shell's meeting cards take the area on each frame
+        area.take();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        asked.push(cx.update(gpui::Window::simulate_next_frame));
+        cx.run_until_parked();
+    }
+    assert_eq!(asked[1..], [0, 0, 0], "no frame after frame: {asked:?}");
+    assert!(cx.debug_bounds("jump-to-newest").is_some(), "the pill stays");
+}
+
 /// Scrolls the message list up by `by` px.
 fn scroll_up(cx: &mut VisualTestContext, by: f32) {
     let list = cx.debug_bounds("chat-messages").expect("the message list is drawn");

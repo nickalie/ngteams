@@ -247,6 +247,8 @@ struct Placed {
     /// The messages, between the header and the compose box: the window's meeting cards go there
     /// ([`ChatView::messages_area`]).
     messages: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The messages' width, for "Jump to newest" alone: the shell takes [`Self::messages`] each frame.
+    messages_width: Rc<Cell<Option<Pixels>>>,
 }
 /// Between the avatar's column and the bubble, px.
 const AVATAR_GAP: f32 = 12.0;
@@ -2716,11 +2718,12 @@ impl ChatView {
         .pb_3();
         self.centre(cx);
         let pill = self.jump_pill(cx);
-        let area = Rc::clone(&self.placed.messages);
+        let (area, width) = (Rc::clone(&self.placed.messages), Rc::clone(&self.placed.messages_width));
         let area_probe = canvas(
             move |bounds, window, _| {
-                let before = area.replace(Some(bounds));
-                if before.map(|before| pill_fits(before.size.width)) != Some(pill_fits(bounds.size.width)) {
+                area.set(Some(bounds));
+                let before = width.replace(Some(bounds.size.width));
+                if before.map(pill_fits) != Some(pill_fits(bounds.size.width)) {
                     // the pill was drawn for the width before: shown or hidden on the next frame
                     window.on_next_frame(|window, _| window.refresh());
                 }
@@ -6623,7 +6626,7 @@ fn hover_bar_keys(list: gpui::Div, cx: &mut Context<ChatView>) -> gpui::Div {
 impl ChatView {
     /// "Jump to newest" over the list's foot, while it is scrolled up and the list is wide enough to show it whole.
     fn jump_pill(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let fits = self.placed.messages.get().is_none_or(|area| pill_fits(area.size.width));
+        let fits = self.placed.messages_width.get().is_none_or(pill_fits);
         (fits && self.scrolled_up() && !self.items.is_empty()).then(|| {
             div()
                 .debug_selector(|| "jump-to-newest".to_owned())
