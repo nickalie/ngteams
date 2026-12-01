@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_after, tell_when_read};
+use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_on, tell_when_read};
 use crate::MobileError;
 use crate::rich::{Block, Mark};
 use crate::session::Change;
@@ -320,8 +320,8 @@ fn a_failed_write_is_due_again_also_when_the_read_was_left() {
         let _ = failed.await;
         Err((Failed::Mark, MobileError::Stopped))
     };
-    // the caller stops waiting while the writes go
-    drop(runtime.spawn(settle_after(writes, due, Arc::clone(&held))));
+    // `ChatView::read` spawns its writes through `settle_on`; the caller stops waiting while they go
+    drop(settle_on(runtime.handle(), writes, due, Arc::clone(&held)));
     fail.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !lock(&held).mark_to_end && Instant::now() < deadline {

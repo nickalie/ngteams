@@ -480,9 +480,8 @@ impl ChatView {
         let Some(due) = self.held().claim(self.requests.me(), &self.conversation, receipts) else {
             return Ok(false);
         };
-        // on the facade's runtime: the writes, their settle and the change after them go also when the app stops
-        // waiting (it leaves the chat)
-        let writes = self.teller.runtime.spawn(settle_after(
+        let writes = settle_on(
+            &self.teller.runtime,
             read_writes(
                 self.requests.clone(),
                 self.conversation.clone(),
@@ -492,7 +491,7 @@ impl ChatView {
             ),
             due.clone(),
             Arc::clone(&self.held),
-        ));
+        );
         let Ok(written) = writes.await else {
             self.held().settle(&due, Some(Failed::Mark));
             return Err(MobileError::Stopped);
@@ -521,6 +520,17 @@ impl ChatView {
 
 fn lock(held: &Mutex<Held>) -> std::sync::MutexGuard<'_, Held> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Spawns [`settle_after`] on the facade's `runtime`: the writes, their settle and the change after them go also when
+/// the app stops waiting (it leaves the chat) and drops the handle.
+fn settle_on(
+    runtime: &Handle,
+    writes: impl Future<Output = Result<(), (Failed, MobileError)>> + Send + 'static,
+    due: Due,
+    held: Arc<Mutex<Held>>,
+) -> tokio::task::JoinHandle<Result<(), MobileError>> {
+    runtime.spawn(settle_after(writes, due, held))
 }
 
 /// Waits for the `writes` of what `due` claimed in `held` ([`read_writes`]), then gives back to `held` what did not go.
