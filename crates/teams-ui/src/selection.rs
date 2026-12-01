@@ -17,10 +17,11 @@
 //!   several messages copies each whole after its sender and time, as Teams does. So a selection reaching a message
 //!   scrolled out of the list still copies whole.
 //! - **The right-click menu** ([`menu`]): over a selection, "Copy" with its key, as Teams' own menu over selected text.
-//! - **A link's right-click menu** ([`open_link_menu`]): a right-click on a link opens, at the pointer, "Copy link"
-//!   (its `href` on the clipboard, not the text shown) and "Open link" (as a click opens it, only an `http`, `https` or
-//!   `mailto` one), whether or not the text is selectable (a card's text too). One is open at a time, app-wide; the
-//!   unit it was opened on draws it, over everything, and a press outside it or a choice closes it.
+//! - **A link's right-click menu** ([`open_link_menu`]): a right-click on a link opens, at the pointer, "Open link"
+//!   (as a click opens it, only an `http`, `https` or `mailto` one) and "Copy link" (its `href` on the clipboard, not
+//!   the text shown), in Teams' order, whether or not the text is selectable (a card's text too). One is open at a
+//!   time, app-wide; the unit it was opened on draws it, over everything, and a press outside it or a choice closes it.
+//! - Either right-click is the text's own: the message's menu under it does not open (`crate::chat_view`).
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -574,6 +575,7 @@ impl SelectableText {
                     },
                     cx,
                 );
+                cx.stop_propagation();
                 window.refresh();
                 return;
             }
@@ -591,6 +593,7 @@ impl SelectableText {
                 MouseButton::Right => {
                     if let Some(place) = place.as_ref().filter(|place| !place.selection.is_empty()) {
                         place.selection.open_menu(event.position);
+                        cx.stop_propagation();
                         window.refresh();
                     }
                 }
@@ -882,8 +885,8 @@ pub fn close_link_menu(cx: &mut App) {
     }
 }
 
-/// A link's right-click menu: "Copy link" puts `href` on the clipboard, "Open link" opens it (only an `http`, `https`
-/// or `mailto` one, as a click does); either closes the menu, as a press outside it does.
+/// A link's right-click menu, in Teams' order: "Open link" opens `href` (only an `http`, `https` or `mailto` one, as a
+/// click does), "Copy link" puts it on the clipboard; either closes the menu, as a press outside it does.
 fn link_menu_element(href: String, palette: Palette) -> AnyElement {
     let copied = href.clone();
     let copy = menu_entry("link-menu-copy", Glyph::LINK, COPY_LINK, palette).on_click(move |_, window, cx| {
@@ -903,8 +906,8 @@ fn link_menu_element(href: String, palette: Palette) -> AnyElement {
             close_link_menu(cx);
             window.refresh();
         })
-        .child(copy)
         .children(open)
+        .child(copy)
         .into_any_element()
 }
 

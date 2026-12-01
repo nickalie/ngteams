@@ -20,7 +20,8 @@
 //!   card is drawn when there is none.
 //! - **A click** on the name or the picture opens the file the way the web client does, at its sharing link in the
 //!   browser (GPUI's `open_url`); "More options" offers what Teams on the web offers: "Open in browser" (not on a
-//!   video's card), "Download", "Share" and "Copy link". Download reads the file through its account's engine by
+//!   video's card), "Download", "Share" and "Copy link". A right click on a card or a preview opens the same menu at
+//!   the pointer, as Teams' does. Download reads the file through its account's engine by
 //!   its sharing link, else its own (a file sent with none), and saves it where the user chooses, as an own server's
 //!   file (below). Only a card drawn with no engine gives the browser the sharing link with `download=1`.
 //!   Share (the video card's button, and the item) opens Teams' "Share this file" dialog through the view that drew
@@ -47,13 +48,13 @@ use std::sync::{Arc, OnceLock};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Entity, FocusHandle, Global, Image, ImageFormat,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, Global, Image, ImageFormat,
     InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
-use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
 use teams_proto::chat::{FileKind, SharedFile};
 
@@ -315,30 +316,34 @@ impl RenderOnce for FileCard {
         };
         let ring = outline_ring(&focus, format!("file-card-ring-{}", self.id), self.palette, window, cx);
         let id = self.id.clone();
-        self.keyed(
-            div().id(SharedString::from(format!("file-card-box-{id}"))),
-            &focus,
-            player,
-        )
-        .debug_selector(move || format!("file-card-{id}"))
-        .relative()
-        .w(px(self.width))
-        .max_w_full()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .rounded_lg()
-        .overflow_hidden()
-        .border_1()
-        .border_color(rgb(self.palette.border))
-        .bg(rgb(header_colour(self.palette)))
-        .child(self.header(kind))
-        .child(picture)
-        .children(self.status(cx))
-        .children(ring)
-        .into_any_element()
+        let card = self
+            .keyed(
+                div().id(SharedString::from(format!("file-card-box-{id}"))),
+                &focus,
+                player,
+            )
+            .debug_selector(move || format!("file-card-{id}"))
+            .relative()
+            .w(px(self.width))
+            .max_w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .rounded_lg()
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(self.palette.border))
+            .bg(rgb(header_colour(self.palette)))
+            .child(self.header(kind))
+            .child(picture)
+            .children(self.status(cx))
+            .children(ring);
+        self.with_menu(card, kind)
     }
 }
+
+/// What builds a file's menu: its rows of "More options".
+type MenuRows = dyn Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu;
 
 /// Whether `file` is drawn as its picture alone ([`FileCard::preview`]) when the picture can be had: an image with a
 /// preview on AMS.
@@ -464,8 +469,8 @@ impl FileCard {
             .border_color(rgb(self.palette.border))
             .child(picture)
             .children(more)
-            .children(ring)
-            .into_any_element();
+            .children(ring);
+        let preview = self.with_menu(preview, FileKind::Image);
         Some(match status {
             Some(status) => div()
                 .flex()
@@ -549,14 +554,22 @@ impl FileCard {
     /// browser" (not on a video's card), "Download", "Share" ("Share this file", [`ShareFile`]; not without a view to
     /// open it) and "Copy link". Download goes through the engine, as an own server's Open does (see the module docs).
     fn more(&self, kind: FileKind) -> Option<AnyElement> {
+        let rows = self.menu_rows(kind)?;
+        let button = header_button(format!("file-more-{}", self.id), Glyph::MORE, "More options")
+            .dropdown_menu(move |menu, window, cx| rows(menu, window, cx));
+        Some(selected_by(format!("file-more-{}", self.id), button).into_any_element())
+    }
+
+    /// The rows of "More options" (see [`Self::more`]), which a right click on the card opens too, as in Teams.
+    fn menu_rows(&self, kind: FileKind) -> Option<Rc<MenuRows>> {
         let link = self.file.open_link()?.to_owned();
         let opens = kind != FileKind::Video;
         let own = self.own();
         let download = self.download();
         let id = self.id.clone();
         let (share, file) = (self.share.clone(), self.file.clone());
-        let button =
-            header_button(format!("file-more-{id}"), Glyph::MORE, "More options").dropdown_menu(move |menu, _, _| {
+        Some(Rc::new(
+            move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
                 let menu = match &own {
                     _ if !opens => menu,
                     Some(own) => {
@@ -596,8 +609,18 @@ impl FileCard {
                     menu_item(&id, "copy", Glyph::LINK, COPY_LINK)
                         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
                 )
-            });
-        Some(selected_by(format!("file-more-{}", self.id), button).into_any_element())
+            },
+        ))
+    }
+
+    /// `card` with its menu on a right click (the rows of "More options"), when it has one.
+    fn with_menu(&self, card: gpui::Stateful<gpui::Div>, kind: FileKind) -> AnyElement {
+        match self.menu_rows(kind) {
+            Some(rows) => card
+                .context_menu(move |menu, window, cx| rows(menu, window, cx))
+                .into_any_element(),
+            None => card.into_any_element(),
+        }
     }
 
     /// The file as its own server's, read through `source`'s engine: when it has an engine and its links aren't on

@@ -53,7 +53,8 @@
 //!   the bubble's top right ([`ChatView::hover_bar`]): the quick reactions (the account's most used,
 //!   [`Core::frequent_reactions`], then Teams' own: [`quick_reactions`]), react, edit, reply, and "More options" (copy
 //!   text, delete). The user chooses which buttons show on the bar and which are rows of "More options"
-//!   ([`bar_customize`]). Each is told as
+//!   ([`bar_customize`]). A right click on a message opens the same menu at the pointer, with the quick reactions and
+//!   every action in Teams' order ([`context_menu`]). Each is told as
 //!   [`ChatViewEvent::Action`] and carried out (M2 Task 13): a reply and an edit go to the [`Compose`] box under the
 //!   messages; react's key numbers the bar's quick reactions (keys 1–4) and "more reactions" (key 5, or react's
 //!   button: [`ReactionPicker`], every reaction Teams offers, over the view), and a quick reaction or a reaction chip
@@ -165,6 +166,7 @@ mod bar_customize;
 mod bot_chat;
 mod bots;
 pub mod channel;
+mod context_menu;
 mod copy;
 mod email;
 mod events;
@@ -1275,6 +1277,11 @@ pub struct ChatView {
     options: Option<String>,
     /// Where the open more-options menu's button was last drawn, in the window: the menu opens under it.
     options_at: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the pointer was when a right click opened the menu: it is drawn there, as Teams' context menu
+    /// ([`context_menu`]).
+    options_pointer: Option<gpui::Point<Pixels>>,
+    /// Where the open menu's panel was last drawn, in the window.
+    menu_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The list the open more-options menu shows beside it ("More actions" or "Translation"), and its message.
     side_list: Option<(SideList, String)>,
     /// The more-options menu's keyboard, and where its list was last drawn ([`menu_keys`]).
@@ -1522,6 +1529,8 @@ impl ChatView {
             text_selection: TextSelection::default(),
             options: None,
             options_at: Rc::default(),
+            options_pointer: None,
+            menu_at: Rc::default(),
             bar_customize: None,
             escape_in_a_popup: Cell::new(false),
             escape_in_the_list: Cell::new(false),
@@ -2492,6 +2501,7 @@ impl ChatView {
         } else {
             Some(message.to_owned())
         };
+        self.options_pointer = None;
         self.side_list = None;
         self.menu_keys.scroll.set_offset(gpui::Point::default());
         if self.options.is_some() && !self.core.read_only() && self.core.capabilities().workflows {
@@ -4572,6 +4582,7 @@ impl ChatView {
                     head,
                     foot,
                     share: self.file_sharer(cx),
+                    menu: Self::context_opener(item, cx),
                 },
                 highlighted,
                 palette,
@@ -4850,7 +4861,8 @@ impl ChatView {
     /// account's most used first, each setting or taking back the account's own), "React" (every reaction), then
     /// edit on the account's own, reply (Teams' quote), and "More options" holding the rest. The user chooses which
     /// of them show, and may show more of the rest ([`bar_customize`]); a button that does not apply to the message
-    /// does not show. A right click on the bar opens that choice. None on a message that offers no action.
+    /// does not show. A right click on the bar opens that choice. None on a message that offers no action, and while
+    /// a right click's menu is open on it.
     fn hover_bar(
         &self,
         item: &MessageItem,
@@ -4867,7 +4879,9 @@ impl ChatView {
             || self.options.as_deref() == Some(id)
             || self.bar_customize.as_ref().is_some_and(|open| open.message == id);
         let actions = item.actions();
-        if !shown || actions.is_empty() {
+        // Teams hides the bar while a right click's menu is open on the message
+        let in_context_menu = self.options.as_deref() == Some(id) && self.options_pointer.is_some();
+        if !shown || actions.is_empty() || in_context_menu {
             return None;
         }
         let quick = self.quick_shown(item, reacting, palette, cx);
@@ -4960,7 +4974,7 @@ impl ChatView {
     /// "More options" on the hover bar: opens or closes the menu of the message's other actions, under it.
     fn options_button(&self, item: &MessageItem, cx: &mut Context<Self>) -> gpui::Div {
         let message = item.id.clone();
-        let open = self.options.as_deref() == Some(item.id.as_str());
+        let open = self.options.as_deref() == Some(item.id.as_str()) && self.options_pointer.is_none();
         let button = icon_button(
             ElementId::Name(format!("message-more-{message}").into()),
             Glyph::MORE,
@@ -4978,16 +4992,25 @@ impl ChatView {
     }
 
     /// The more-options menu, over the view under its button as it was last drawn: the message's actions the hover
-    /// bar doesn't show, each with its key; a click outside closes it.
+    /// bar doesn't show, each with its key; a click outside closes it. A right click opened it at the pointer, with
+    /// the rows of Teams' context menu ([`context_menu`]).
     fn options_overlay(&mut self, palette: Palette, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Some(message) = self.options.clone() else {
             self.options_at.set(None);
+            self.menu_at.set(None);
             self.settle_menu_keys(false, window, cx);
             return None;
         };
-        let at = self.options_at.get()?;
+        let pointer = self.options_pointer;
+        let at = match pointer {
+            Some(_) => Bounds::default(),
+            None => self.options_at.get()?,
+        };
         let actions = self.message_items().find(|item| item.id == message)?.actions();
-        let mut entries = self.hidden_entries(&message, &actions, palette, window, cx);
+        let mut entries = match pointer {
+            Some(_) => self.context_entries(&message, &actions, palette, window, cx),
+            None => self.hidden_entries(&message, &actions, palette, window, cx),
+        };
         let translation_menu = self.translation_menu(&message, palette, window, cx);
         entries.extend(self.refresh_entry(&message, palette, cx));
         let (offers_workflows, workflows) = self.menu_workflows(&message, cx);
@@ -5007,14 +5030,52 @@ impl ChatView {
             entries.push(crate::workflow_run::menu::separator(palette));
             entries.push(self.more_actions_entry(&message, palette, cx));
         }
-        if let Some(customize) = self.customize_entry(&message, palette, cx) {
+        // Teams' context menu has no "Customize"
+        if let Some(customize) = pointer
+            .is_none()
+            .then(|| self.customize_entry(&message, palette, cx))
+            .flatten()
+        {
             if !entries.is_empty() {
                 entries.push(crate::workflow_run::menu::separator(palette));
             }
             entries.push(customize);
         }
+        // Teams' menu widens for the workflows' names
+        let width = if workflows.is_empty() {
+            MENU_WIDTH
+        } else {
+            WORKFLOW_MENU_WIDTH
+        };
+        let menu = self.menu_panel(entries, width, at, window, cx);
+        self.settle_menu_keys(true, window, cx);
+        let holder = Self::menu_keys_on(div().pt_1().flex().items_end().gap_1(), cx);
+        let placed = match pointer {
+            // at the pointer the menu keeps its place, and its lists open on its right
+            Some(pointer) => {
+                Self::context_place(pointer).child(holder.child(menu).children(translation_menu).children(more))
+            }
+            None => anchored()
+                .anchor(gpui::Anchor::TopRight)
+                .position(at.bottom_right())
+                .snap_to_window_with_margin(px(MENU_MARGIN))
+                .child(holder.children(more).children(translation_menu).child(menu)),
+        };
+        Some(deferred(placed).with_priority(1).into_any_element())
+    }
+
+    /// The menu's panel of `entries`, `width` px wide; a click outside it, but not on its button at `button`, closes it.
+    fn menu_panel(
+        &mut self,
+        entries: Vec<AnyElement>,
+        width: f32,
+        button: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = theme::current(cx);
         let entries = self.menu_keys.slotted(entries, cx);
-        let menu = div()
+        div()
             .id("message-menu")
             .debug_selector(|| "message-menu".to_owned())
             .track_focus(&self.menu_keys.menu)
@@ -5023,12 +5084,7 @@ impl ChatView {
             .track_scroll(&self.menu_keys.scroll)
             // a click in the menu leaves the focus where it is (the compose box, as in Teams)
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            // Teams' menu widens for the workflows' names
-            .w(px(if workflows.is_empty() {
-                MENU_WIDTH
-            } else {
-                WORKFLOW_MENU_WIDTH
-            }))
+            .w(px(width))
             .p_1()
             .flex()
             .flex_col()
@@ -5040,26 +5096,10 @@ impl ChatView {
             .shadow_lg()
             .occlude()
             .on_mouse_down_out(cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                this.click_out_of_menu(at, event, cx);
+                this.click_out_of_menu(button, event, cx);
             }))
-            .children(entries);
-        self.settle_menu_keys(true, window, cx);
-        Some(
-            deferred(
-                anchored()
-                    .anchor(gpui::Anchor::TopRight)
-                    .position(at.bottom_right())
-                    .snap_to_window_with_margin(px(MENU_MARGIN))
-                    .child(
-                        Self::menu_keys_on(div().pt_1().flex().items_end().gap_1(), cx)
-                            .children(more)
-                            .children(translation_menu)
-                            .child(menu),
-                    ),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+            .children(entries)
+            .child(measured(&self.menu_at))
     }
 }
 
@@ -6337,7 +6377,12 @@ struct InChat<'a> {
     foot: Option<AnyElement>,
     /// What its file cards' Share calls ([`ChatView::file_sharer`]).
     share: Option<files::ShareFile>,
+    /// What a right click on it calls: its menu opens at the pointer ([`context_menu`]).
+    menu: Option<OnRightClick>,
 }
+
+/// What a right click on a message's bubble calls.
+type OnRightClick = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 
 impl InChat<'_> {
     /// Where message `id` opens in Teams on the web: a chat's link, or in a channel the message's own (in its thread,
@@ -6491,7 +6536,7 @@ fn bubble(
     let bubble = if item.own { bubble.max_w(relative(0.8)) } else { bubble };
     // an email post is a card as wide as the list, its rows across it
     let bubble = if item.email.is_some() { bubble.flex_1() } else { bubble };
-    bubble
+    let bubble = bubble
         .children(chat.head.take())
         .children(notice)
         .children(subject)
@@ -6514,8 +6559,11 @@ fn bubble(
         .children(chat.foot.take())
         .children(chat.ring.take())
         // last, so it is drawn over the bubble
-        .children(bar)
-        .into_any_element()
+        .children(bar);
+    match chat.menu.take() {
+        Some(menu) => bubble.on_mouse_down(MouseButton::Right, menu).into_any_element(),
+        None => bubble.into_any_element(),
+    }
 }
 
 /// `note` (the line under a message's text for a part no capture showed, [`UNSHOWN_CONTENT`], or a type's

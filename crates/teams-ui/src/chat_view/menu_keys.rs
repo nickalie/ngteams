@@ -42,6 +42,8 @@ pub(super) fn bind(cx: &mut App) {
 enum Due {
     Menu,
     Side,
+    /// The menu's panel, with no row under the keys yet: a right click opened it.
+    Panel,
 }
 
 /// The menu's focus handles and where the focus goes back to.
@@ -167,6 +169,19 @@ impl ChatView {
         cx.notify();
     }
 
+    /// A right click opened the menu: the keys go into its panel once it is drawn, and back to where they are now
+    /// when it closes.
+    pub(super) fn keys_into_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // the keys in a menu open before go back to where they came from first
+        if self.menu_keys.has_focus(window, cx) {
+            self.menu_keys.back.give_back(window, cx);
+        }
+        self.menu_keys.back.keep_in(&self.focus.handle, window, cx);
+        self.menu_keys.keyed = true;
+        self.menu_keys.due = Some(Due::Panel);
+        cx.notify();
+    }
+
     /// A key in the menu or in the list beside it.
     fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keys = &self.menu_keys;
@@ -280,6 +295,12 @@ impl ChatView {
         }
         let root = match keys.due {
             Some(Due::Menu) => keys.menu.clone(),
+            Some(Due::Panel) => {
+                keys.due = None;
+                let panel = keys.menu.clone();
+                window.defer(cx, move |window, cx| panel.focus(window, cx));
+                return;
+            }
             Some(Due::Side) if self.side_list.is_some() => {
                 // the keys start on the first row: a list the wheel scrolled goes back to its top
                 keys.side_scroll.set_offset(gpui::Point::default());

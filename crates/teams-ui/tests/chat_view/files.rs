@@ -1354,3 +1354,23 @@ fn tab_in_a_cards_player_goes_through_each_of_its_controls() {
     press(cx, "escape");
     assert!(ringed(cx, 0), "Escape from a control gives the keys back to the card");
 }
+
+#[test]
+fn a_right_click_on_a_file_card_opens_its_more_options_and_not_the_messages_menu() {
+    let rig = rig();
+    let shares = share_urls();
+    let (written_trace, _) = trace();
+    let (view, cx) = chat_window(&rig, written_trace);
+    let card = bounds(cx, &format!("file-card-{ID}-1")).expect("the document's card");
+    cx.simulate_mouse_down(card.center(), gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(card.center(), gpui::MouseButton::Right, Modifiers::none());
+    draw(cx);
+    assert!(
+        bounds(cx, &format!("file-menu-open-{ID}-1")).is_some(),
+        "Open in browser"
+    );
+    assert!(bounds(cx, &format!("file-menu-download-{ID}-1")).is_some(), "Download");
+    assert_eq!(cx.update(|_, cx| view.read(cx).options().map(str::to_owned)), None);
+    click(cx, &format!("file-menu-copy-{ID}-1"));
+    assert_eq!(copied(cx).as_deref(), Some(shares[1].as_str()));
+}

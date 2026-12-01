@@ -1395,6 +1395,26 @@ Fixture: `tests/fixtures/chatsvc/reactions.json`.
   `annotationsSummary.emotions` counts only the keys that still have a user (`{}` once none has). Each change raised the
   message's `version`.
 
+### A message's right-click menu (team-manage, 2026-12-01)
+
+Lab a and b, in the a–b chat, the a–b–c group chat, and a channel and a thread of a team with a alone. A right click
+on a message's bubble opens a menu at the pointer. The menu goes to the other side of the pointer when it has no
+space. No request goes out until a row is picked.
+
+- **The rows**: the four quick reactions and the "more reactions" smiley in one row, a hairline, then the rows of the
+  bar's "More options" in the same order. The bar's menu leaves out what the bar shows (Edit); the right-click menu
+  has all of them. Neither menu has "Customize".
+- **A chat message of the account's own**: "Reply with quote" (Q), "Edit" (E), "Forward" (F, with a list), "Copy
+  link", "Save this message" (S), "Delete" (Del), "Pin for everyone" (P), a hairline, "Mark as unread" (U), "Share
+  to Outlook", "Translation" (a list), a hairline, "More actions". In a group chat, "Read by 0 of 2" comes after Pin.
+- **Someone else's**: the same without Edit and Delete, and with "Report this message" after Translation.
+- **A channel post of the account's own**: "Reply in thread" (T) in place of the quote, "Unfollow thread" (marked
+  "New") after Forward, and "Translate" (no list) in place of "Translation". **A reply in a thread**: as a chat
+  message, with "Translate" and no Pin.
+- **A link**: only "Open Link" and "Copy Link". **Selected text**: only "Copy". **A file card**: the file's menu, as
+  its "More options": "Open in Browser", "Download", "Share", "Copy link", "Favorite". **A system line** (a call's
+  end): no menu.
+
 ### Reaction pictures
 
 Not a capture: the web bundle's config and Teams' public CDN, read with no token.

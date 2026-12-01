@@ -1,0 +1,204 @@
+//! A right click on a message opens its menu at the pointer, as Teams' context menu does: the quick reactions in a
+//! row, the last of them "More reactions", then every action that the message offers in Teams' order, also the ones
+//! that the hover bar shows. Reply (a post's "Reply in thread"), Edit, Copy text and Delete come first. After a
+//! hairline come Mark as unread and Translation, then the rows of the apps and workflows. "Customize" stays in the
+//! hover bar's "More options" only, as in Teams.
+//!
+//! It is the menu of "More options" ([`ChatView::options_overlay`]): the same rows, keys, lists and actions. Only its
+//! place and its first rows are different. It opens at the pointer and moves to the other side of the pointer when
+//! it has no space, then stays in the window. The keys go into it, so Up and Down move through its rows. A system
+//! message opens nothing. A right click on a link, on selected text or on a file card opens the menu of that thing
+//! instead (`crate::selection`, `crate::files`).
+
+use gpui::{
+    AnyElement, Bounds, Context, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _, Pixels,
+    Point, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb,
+};
+use gpui_component::tooltip::Tooltip;
+
+use super::{BarItem, ChatView, MessageAction, QUICK_EMOJI, menu_entry};
+use crate::reactions;
+use crate::theme::Palette;
+
+/// The side of a reaction's button in the menu's row, px.
+const REACTION_BUTTON: f32 = 32.0;
+
+impl ChatView {
+    /// A right click at `at` on `message`: its menu opens there, with the keys in it. A message that offers no action
+    /// opens nothing.
+    pub fn open_context_menu(&mut self, message: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let offered = self
+            .message_items()
+            .any(|item| item.id == message && !item.actions().is_empty());
+        if !offered {
+            return;
+        }
+        crate::selection::close_link_menu(cx);
+        self.text_selection.close_menu();
+        if self.bar_customize.is_some() {
+            self.close_bar_customize(window, cx);
+        }
+        self.options = None;
+        self.toggle_options(message, cx);
+        self.options_pointer = Some(at);
+        self.keys_into_menu(window, cx);
+    }
+
+    /// Where the open menu is drawn when a right click opened it: its top left corner at the pointer.
+    pub(super) fn context_place(at: Point<Pixels>) -> gpui::Anchored {
+        gpui::anchored()
+            .attach(Bounds::new(at, gpui::size(px(0.0), px(0.0))), gpui::Anchor::BottomRight)
+            .snap_to_window_with_margin(px(super::MENU_MARGIN))
+    }
+
+    /// The first rows of the menu that a right click opened: the quick reactions, then the message's actions in
+    /// Teams' order, then after a hairline Mark as unread and "Translation".
+    pub(super) fn context_entries(
+        &self,
+        message: &str,
+        actions: &[MessageAction],
+        palette: Palette,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut entries = Vec::new();
+        if actions.contains(&MessageAction::React) {
+            entries.push(self.reaction_row(message, palette, cx));
+        }
+        let first: Vec<MessageAction> = [BarItem::Reply, BarItem::Edit, BarItem::Copy, BarItem::Delete]
+            .into_iter()
+            .filter_map(|item| super::bar_customize::bar_action(item, actions))
+            .collect();
+        if !entries.is_empty() && !first.is_empty() {
+            entries.push(crate::workflow_run::menu::separator(palette));
+        }
+        entries.extend(
+            first
+                .into_iter()
+                .map(|action| menu_entry(message, action, palette, window, cx)),
+        );
+        let unread = actions
+            .contains(&MessageAction::MarkUnread)
+            .then(|| menu_entry(message, MessageAction::MarkUnread, palette, window, cx));
+        let translation = self.translation_entry(message, palette, cx);
+        if (unread.is_some() || translation.is_some()) && !entries.is_empty() {
+            entries.push(crate::workflow_run::menu::separator(palette));
+        }
+        entries.extend(unread);
+        entries.extend(translation);
+        entries
+    }
+
+    /// The menu's row of reactions: each quick reaction sets the account's own, or takes it back when it is set (then
+    /// marked), and "More reactions" opens every reaction; each closes the menu.
+    fn reaction_row(&self, message: &str, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mine: Vec<String> = self
+            .message_items()
+            .find(|item| item.id == message)
+            .map(|item| {
+                item.reactions
+                    .iter()
+                    .filter(|reaction| reaction.mine)
+                    .map(|reaction| reaction.key.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let quick = self.quick.iter().map(|key| {
+            let (message, toggled) = (message.to_owned(), key.clone());
+            let face = reactions::emoji(key, px(QUICK_EMOJI)).into_any_element();
+            let described = SharedString::from(reactions::description(key).to_owned());
+            reaction_button(
+                format!("menu-react-{key}"),
+                (face, described),
+                mine.contains(key),
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    this.options = None;
+                    this.toggle_reaction(&message, &toggled, cx);
+                }),
+            )
+        });
+        let shown = message.to_owned();
+        let more = reaction_button(
+            "menu-react-more".to_owned(),
+            (
+                MessageAction::React.glyph().icon().size(px(18.0)).into_any_element(),
+                "More reactions".into(),
+            ),
+            false,
+            palette,
+            cx.listener(move |this, _, window, cx| {
+                this.act(MessageAction::React, &shown, window, cx);
+                this.open_more(window, cx);
+            }),
+        );
+        div()
+            .debug_selector(|| "message-menu-reactions".to_owned())
+            .flex()
+            .items_center()
+            .gap_0p5()
+            .children(quick)
+            .child(more)
+            .into_any_element()
+    }
+}
+
+/// A button of the menu's row of reactions: its face, its tooltip and its test selector `id`; a reaction of the
+/// account's own is marked.
+fn reaction_button(
+    id: String,
+    (face, described): (AnyElement, SharedString),
+    mine: bool,
+    palette: Palette,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let selector = id.clone();
+    let button = div()
+        .id(ElementId::Name(id.clone().into()))
+        .debug_selector(move || selector.clone())
+        .size(px(REACTION_BUTTON))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .cursor_pointer()
+        .text_color(rgb(palette.foreground))
+        .hover(move |style| style.bg(rgb(palette.hover)))
+        .tooltip(move |window, cx| Tooltip::new(described.clone()).build(window, cx))
+        .on_click(on_click)
+        .child(face);
+    let button = if mine { button.bg(rgb(palette.selected)) } else { button };
+    crate::keyboard::stop(id, button, palette).into_any_element()
+}
+
+impl ChatView {
+    /// What a right click on `item`'s bubble calls: its menu opens at the pointer. None on a message that offers no
+    /// action.
+    pub(super) fn context_opener(item: &super::MessageItem, cx: &mut Context<Self>) -> Option<super::OnRightClick> {
+        if item.actions().is_empty() {
+            return None;
+        }
+        let message = item.id.clone();
+        Some(Box::new(cx.listener(
+            move |this, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                this.open_context_menu(&message, event.position, window, cx);
+            },
+        )))
+    }
+
+    /// Where the open menu's panel was drawn last, in the window: none while no menu is open.
+    #[must_use]
+    pub fn message_menu_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.options.as_ref().and(self.menu_at.get())
+    }
+
+    /// Closes the message's menu and the list beside it, wherever they are open.
+    pub fn close_message_menu(&mut self, cx: &mut Context<Self>) {
+        if self.options.take().is_some() {
+            self.side_list = None;
+            cx.notify();
+        }
+    }
+}

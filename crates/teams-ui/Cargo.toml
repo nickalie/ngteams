@@ -135,6 +135,12 @@ name = "copy_messages_window"
 harness = false
 
 [[test]]
+# A message's right-click menu in the private sandbox: the pointer opens it on someone else's message and the
+# account's own, a reaction and the keys pick from it, in Teams Light and Teams Dark (`target/ui-shots/message-menu-*.png`)
+name = "message_menu_window"
+harness = false
+
+[[test]]
 # the chat list drawn on the real platform in the UI sandbox over the fake engine, screenshotted in each theme under
 # `target/ui-shots/chat-list-*.png`: its own `main` (GPUI runs on the main thread), which runs itself again inside the
 # sandbox

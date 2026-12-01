@@ -1999,3 +1999,39 @@ fn a_closed_threads_box_stays_to_tell_a_failed_recycle_of_a_file_removed_while_i
         Some("made-up notes.txt couldn't be removed from the channel's files.")
     );
 }
+
+/// A right click a little in from the left edge of the bubble of message `id` (the first drawn).
+fn right_click_bubble(cx: &mut VisualTestContext, id: &str) {
+    let bubble = bounds(cx, &format!("bubble-{id}")).unwrap_or_else(|| panic!("bubble {id} is drawn"));
+    let at = gpui::point(bubble.left() + gpui::px(4.0), bubble.center().y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    draw(cx);
+}
+
+#[test]
+fn a_right_click_on_a_post_offers_reply_in_thread_and_on_a_reply_in_its_thread_no_reply() {
+    let rig = rig();
+    let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+    right_click_bubble(cx, POST);
+    assert!(bounds(cx, "message-menu").is_some(), "the post's menu opens");
+    assert!(bounds(cx, "message-menu-reactions").is_some());
+    assert!(bounds(cx, "action-reply").is_none(), "a post has no quote");
+    click(cx, "action-reply-in-thread");
+    let (post, _) = thread(&shell, cx).expect("the thread opens");
+    assert_eq!(post, POST);
+    // a reply in the thread: the reactions, copy and mark as unread, no reply of its own
+    right_click_bubble(cx, "1760000300100");
+    assert!(bounds(cx, "message-menu").is_some(), "the reply's menu opens");
+    for selector in ["menu-react-like", "action-copy"] {
+        assert!(bounds(cx, selector).is_some(), "{selector} on a reply");
+    }
+    for selector in ["action-reply", "action-reply-in-thread", "action-edit", "action-delete"] {
+        assert!(bounds(cx, selector).is_none(), "{selector} not on someone else's reply");
+    }
+    click(cx, "menu-react-heart");
+    let reacted = rig.core.actions.lock().unwrap().iter().any(|action| {
+        matches!(action, Action::React { message_id, key, .. } if message_id == "1760000300100" && key == "heart")
+    });
+    assert!(reacted, "the reply took the reaction");
+}

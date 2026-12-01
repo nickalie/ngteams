@@ -32,6 +32,8 @@ mod bot_cards;
 #[path = "chat_view/cards.rs"]
 mod cards;
 // a copy of a selection over several messages, with each sender and time
+#[path = "chat_view/context_menu.rs"]
+mod context_menu;
 #[path = "chat_view/copy_messages.rs"]
 mod copy_messages;
 #[path = "chat_view/files.rs"]
