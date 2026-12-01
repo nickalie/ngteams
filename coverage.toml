@@ -91,14 +91,14 @@ sha256 = "1953c54b6b47602a6c4d8a941a7ba70655c15579f95db023979670e9fdec6cd5"
 reason = "module declarations, re-exports and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-call/src/machine/tests.rs"]
-sha256 = "34606c2b6bd1d1e025a7c2e34a483cf8ecfa1643a410e9c8b1906ce1f0512f9a"
+sha256 = "f6d09ece7138d0cd29a4e9f63fe825ca695e8178ee70c448591e38379adf6f33"
 reason = "unit-test module included only by machine.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-call/src/machine.rs" = "05b15dacdca5c9fdcde551800dd6581f7a7cb79c1d76fec978d07758b988ffe0" }
 
 [unmapped_sources."crates/teams-call/src/track/tests.rs"]
 sha256 = "20d59a09fbc9faac1dc2fec458941d1256cbb47a7e1249285ac8b81c67d0e69f"
 reason = "unit-test module included only by track.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-call/src/track.rs" = "4b57c763870dcb3a32e723cf634a182070dc91efb22d6feeec990da483227e35" }
+context = { "crates/teams-call/src/track.rs" = "4931ee95d5a2beb38137e60ac8c32ad74ff17abd915c7960155c79fea2940371" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests.rs"]
 sha256 = "b5767979abc4153c9c829e54e96da2ab9d9ba9059de626be653fc0096b133e0f"
