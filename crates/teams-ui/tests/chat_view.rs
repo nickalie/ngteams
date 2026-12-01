@@ -31,6 +31,9 @@ mod blocked;
 mod bot_cards;
 #[path = "chat_view/cards.rs"]
 mod cards;
+// a copy of a selection over several messages, with each sender and time
+#[path = "chat_view/copy_messages.rs"]
+mod copy_messages;
 #[path = "chat_view/files.rs"]
 mod files;
 // files dragged from the file manager onto the chat

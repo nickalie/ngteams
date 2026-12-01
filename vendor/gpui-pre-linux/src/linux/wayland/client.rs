@@ -94,7 +94,8 @@ use crate::linux::{
     open_uri_internal, read_fd_with_timeout, reveal_path_internal,
     wayland::{
         clipboard::{
-            Clipboard, DataOffer, FILE_LIST_MIME_TYPE, PORTAL_FILE_TRANSFER_MIME_TYPE, TEXT_MIME_TYPES,
+            Clipboard, DataOffer, FILE_LIST_MIME_TYPE, HTML_MIME_TYPE, PORTAL_FILE_TRANSFER_MIME_TYPE, TEXT_MIME_TYPES,
+            html_of,
         },
         cursor::Cursor,
         serial::{ActivationContext, Serial, SerialKind, SerialTracker},
@@ -1583,11 +1584,15 @@ impl WaylandConnection {
                 );
                 return;
             };
+            let html = html_of(&item).is_some();
             let (source, mime) = state.clipboard.set(item);
             let data_source = data_device_manager
                 .create_data_source(&state.globals.qh, DataSourceKind::Clipboard(source));
             for mime_type in TEXT_MIME_TYPES {
                 data_source.offer(mime_type.to_string());
+            }
+            if html {
+                data_source.offer(HTML_MIME_TYPE.to_string());
             }
             data_source.offer(mime);
             data_device.set_selection(Some(&data_source), serial.as_raw());

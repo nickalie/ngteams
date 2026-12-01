@@ -467,6 +467,8 @@ impl Block {
 pub struct Unit<'r> {
     /// Its path among the message's blocks, as [`render_selectable`] places it.
     pub path: Vec<usize>,
+    /// The quoted message's sender's name, on the first unit of a reply's quote.
+    pub quoted_by: Option<&'r str>,
     text: UnitText<'r>,
 }
 
@@ -507,6 +509,18 @@ impl Unit<'_> {
             UnitText::Code(line) => line.get(range).unwrap_or_default().to_owned(),
         }
     }
+
+    /// `range` of its drawn text as HTML, its links and marks kept ([`crate::message_copy::paragraph_html`]).
+    #[must_use]
+    pub fn copied_html(&self, range: Range<usize>) -> String {
+        match &self.text {
+            UnitText::Paragraph(block) => {
+                let range = block.text.floor_char_boundary(range.start)..block.text.floor_char_boundary(range.end);
+                crate::message_copy::paragraph_html(block, range)
+            }
+            UnitText::Code(_) => format!("<code>{}</code>", crate::message_copy::escape(&self.copied(range))),
+        }
+    }
 }
 
 /// The selectable units of `rendered`, in reading order: each paragraph (a quote's, a list item's and a forward's
@@ -525,11 +539,19 @@ fn collect_units<'r>(blocks: &'r [Block], path: &mut Vec<usize>, units: &mut Vec
         match block {
             Block::Text(text) => units.push(Unit {
                 path: path.clone(),
+                quoted_by: None,
                 text: UnitText::Paragraph(text),
             }),
-            Block::Quote(QuoteBlock { blocks, .. }) | Block::Forward(ForwardBlock { blocks }) => {
+            Block::Quote(QuoteBlock {
+                blocks, sender_name, ..
+            }) => {
+                let first = units.len();
                 collect_units(blocks, path, units);
+                if let Some(unit) = units.get_mut(first) {
+                    unit.quoted_by = sender_name.as_deref();
+                }
             }
+            Block::Forward(ForwardBlock { blocks }) => collect_units(blocks, path, units),
             Block::List(list) => {
                 for (index, item) in list.items.iter().enumerate() {
                     path.push(index);
@@ -553,6 +575,7 @@ fn collect_units<'r>(blocks: &'r [Block], path: &mut Vec<usize>, units: &mut Vec
                 path.push(index);
                 Unit {
                     path,
+                    quoted_by: None,
                     text: UnitText::Code(line.shown().0),
                 }
             })),

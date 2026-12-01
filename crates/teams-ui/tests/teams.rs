@@ -244,7 +244,22 @@ fn channel_text_selection_copies_posts_from_the_model_and_the_context_menu() {
         },
     );
     assert!(cx.update(|_, cx| view.update(cx, |view, cx| view.copy_selection(cx))));
-    let expected = "first post\n\nsecond post";
+    // each post whole after its sender and time, as Teams copies posts
+    let header = |cx: &mut VisualTestContext, id: &str| {
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let post = view.message_items().find(|item| item.id == id).unwrap();
+            let time =
+                teams_ui::clock::message_time(post.arrival_time, &chrono::Local::now(), teams_ui::clock::cycle(cx));
+            format!("[{time}] {}", post.sender_name)
+        })
+    };
+    let expected = format!(
+        "{}\nfirst post\n\n{}\nsecond post",
+        header(cx, POST),
+        header(cx, "1760000400000")
+    );
+    let expected = expected.as_str();
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
         Some(expected)

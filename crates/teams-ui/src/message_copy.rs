@@ -1,0 +1,267 @@
+//! What a copy of selected message text puts on the clipboard, as Teams puts it: plain text and HTML.
+//!
+//! - **A selection inside one message** copies only the selected text ([`crate::selection::TextSelection::copied`]),
+//!   each unit's part a line, and the same parts as HTML paragraphs.
+//! - **A selection over several messages** copies each message from the first to the last whole, as Teams does:
+//!   a header line `[<time>] <name>` (Teams' `[{{timestamp}}] {{name}}`, the time as the message's header shows it),
+//!   a channel post's subject, the text (a reply's quote as its sender's name over what it quotes), the reactions
+//!   (`like 2 heart 1`, Teams' `{{emotion}} {{emotionCount}}`), each link preview's title and description and each
+//!   file's name. In plain text a blank line is between the messages; in HTML each message is a `span` of
+//!   paragraphs with a no-break space after it, all in a `<span data-teams="true">`, as Teams' copy is.
+//! - **Only the sanitized model is read**: the HTML is written from `rich_text`'s laid-out blocks, its text escaped and
+//!   only the model's own links (`http`, `https` or `mailto`) kept, never from a message's raw content.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::ops::Range;
+
+use gpui::ClipboardItem;
+use teams_proto::chat::Marks;
+
+use crate::rich_text::{self, Rendered, TextBlock};
+
+/// The clipboard's MIME type of the HTML form, the key it has in the clipboard item's metadata (as GPUI's Linux
+/// clipboard reads another program's HTML).
+pub const HTML_MIME: &str = "text/html";
+
+/// A copy's two forms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub plain: String,
+    pub html: String,
+}
+
+impl Copied {
+    /// Both forms as one clipboard item: the text, and the HTML in its metadata.
+    #[must_use]
+    pub fn clipboard_item(&self) -> ClipboardItem {
+        ClipboardItem::new_string_with_json_metadata(
+            self.plain.clone(),
+            HashMap::from([(HTML_MIME, self.html.clone())]),
+        )
+    }
+
+    /// The HTML form of a clipboard item ([`Self::clipboard_item`]'s), when it has one.
+    #[must_use]
+    pub fn html_of(item: &ClipboardItem) -> Option<String> {
+        item.entries().iter().find_map(|entry| match entry {
+            gpui::ClipboardEntry::String(text) => text
+                .metadata_json::<HashMap<String, String>>()
+                .and_then(|mut metadata| metadata.remove(HTML_MIME)),
+            _ => None,
+        })
+    }
+}
+
+/// One message as a copy over several messages gives it whole.
+#[derive(Clone, Debug, Default)]
+pub struct WholeMessage<'r> {
+    /// `[<time>] <name>` ([`header`]).
+    pub header: String,
+    pub subject: Option<String>,
+    pub rendered: Option<&'r Rendered>,
+    /// Each reaction's key and how many gave it.
+    pub reactions: Vec<(String, usize)>,
+    /// Each link preview's title and description.
+    pub previews: Vec<(String, Option<String>)>,
+    /// Each file's name and its link.
+    pub files: Vec<(String, Option<String>)>,
+}
+
+/// A message's header line in a copy, Teams' `[{{timestamp}}] {{name}}`.
+#[must_use]
+pub fn header(time: &str, name: &str) -> String {
+    format!("[{time}] {name}")
+}
+
+impl WholeMessage<'_> {
+    /// Its plain lines, each a line of the copy.
+    fn plain_lines(&self) -> Vec<String> {
+        let mut lines = vec![self.header.clone()];
+        lines.extend(self.subject.clone());
+        for unit in self.rendered.map(rich_text::units).unwrap_or_default() {
+            lines.extend(unit.quoted_by.map(str::to_owned));
+            // Teams' copy reads the page's text, where a no-break space is a space
+            lines.push(unit.copied(0..unit.len()).replace('\u{a0}', " "));
+        }
+        lines.extend(self.reactions_line());
+        for (title, description) in &self.previews {
+            lines.push(title.clone());
+            lines.extend(description.clone());
+        }
+        lines.extend(self.files.iter().map(|(name, _)| name.clone()));
+        lines
+    }
+
+    fn reactions_line(&self) -> Option<String> {
+        (!self.reactions.is_empty()).then(|| {
+            self.reactions
+                .iter()
+                .map(|(key, count)| format!("{key} {count}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+
+    /// It as HTML: a `span` of paragraphs and a no-break space after them.
+    fn html(&self) -> String {
+        let mut html = String::from("<span>");
+        paragraph(&mut html, &escape(&self.header));
+        if let Some(subject) = &self.subject {
+            paragraph(&mut html, &format!("<b>{}</b>", escape(subject)));
+        }
+        for unit in self.rendered.map(rich_text::units).unwrap_or_default() {
+            if let Some(name) = unit.quoted_by {
+                paragraph(&mut html, &format!("<strong>{}</strong>", escape(name)));
+            }
+            paragraph(&mut html, &unit.copied_html(0..unit.len()));
+        }
+        if let Some(line) = self.reactions_line() {
+            paragraph(&mut html, &escape(&line));
+        }
+        for (title, description) in &self.previews {
+            paragraph(&mut html, &escape(title));
+            if let Some(description) = description {
+                paragraph(&mut html, &escape(description));
+            }
+        }
+        for (name, link) in &self.files {
+            match link.as_deref().filter(|link| allowed_link(link)) {
+                Some(link) => paragraph(&mut html, &format!("<a href=\"{}\">{}</a>", escape(link), escape(name))),
+                None => paragraph(&mut html, &escape(name)),
+            }
+        }
+        html.push_str("&nbsp;</span>");
+        html
+    }
+}
+
+/// A copy of `messages` whole, in their order; `None` without any.
+#[must_use]
+pub fn whole(messages: &[WholeMessage<'_>]) -> Option<Copied> {
+    if messages.is_empty() {
+        return None;
+    }
+    let plain = messages
+        .iter()
+        .map(|message| message.plain_lines().join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let html = wrapped(&messages.iter().map(WholeMessage::html).collect::<String>());
+    Some(Copied { plain, html })
+}
+
+/// `inner` in Teams' wrapper of a copy's HTML.
+#[must_use]
+pub fn wrapped(inner: &str) -> String {
+    format!("<span data-teams=\"true\">{inner}</span>")
+}
+
+/// `inner` as a paragraph of `html`.
+pub fn paragraph(html: &mut String, inner: &str) {
+    let _ = write!(html, "<p>{inner}</p>");
+}
+
+/// `text` safe in HTML text and attribute values.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// Whether a link is one a copy keeps: `http`, `https` or `mailto`, as the model keeps only those.
+fn allowed_link(link: &str) -> bool {
+    let lower = link.to_ascii_lowercase();
+    ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
+/// `range` of `block`'s drawn text as HTML: its text escaped (an emoticon as its emoji, a line break as `<br>`), its
+/// marks as `b`, `i`, `u`, `s` and `code`, and its links as `a`.
+#[must_use]
+pub fn paragraph_html(block: &TextBlock, range: Range<usize>) -> String {
+    let mut cuts = vec![range.start, range.end];
+    for (piece, _) in &block.pieces {
+        cuts.extend([piece.start, piece.end]);
+    }
+    for link in &block.links {
+        cuts.extend([link.range.start, link.range.end]);
+    }
+    // an emoticon is copied whole, never cut
+    cuts.retain(|cut| {
+        (range.start..=range.end).contains(cut)
+            && !block
+                .emoticons
+                .iter()
+                .any(|emoticon| emoticon.range.start < *cut && *cut < emoticon.range.end)
+    });
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut html = String::new();
+    let mut open: Option<&str> = None;
+    for pair in cuts.windows(2) {
+        let segment = pair[0]..pair[1];
+        let link = block
+            .links
+            .iter()
+            .find(|link| link.range.contains(&segment.start))
+            .map(|link| link.href.as_str())
+            .filter(|href| allowed_link(href));
+        if link != open {
+            if open.is_some() {
+                html.push_str("</a>");
+            }
+            if let Some(href) = link {
+                let _ = write!(html, "<a href=\"{}\">", escape(href));
+            }
+            open = link;
+        }
+        let marks = block
+            .pieces
+            .iter()
+            .find(|(piece, _)| piece.contains(&segment.start))
+            .map(|(_, style)| style.marks)
+            .unwrap_or_default();
+        let text = escape(&block.plain_range(segment)).replace('\n', "<br>");
+        html.push_str(&marked(&text, marks));
+    }
+    if open.is_some() {
+        html.push_str("</a>");
+    }
+    html
+}
+
+/// `text` in the tags of `marks`.
+fn marked(text: &str, marks: Marks) -> String {
+    let tags: Vec<&str> = [
+        (Marks::BOLD, "b"),
+        (Marks::ITALIC, "i"),
+        (Marks::UNDERLINE, "u"),
+        (Marks::STRIKE, "s"),
+        (Marks::CODE, "code"),
+    ]
+    .into_iter()
+    .filter(|(mark, _)| marks.contains(*mark))
+    .map(|(_, tag)| tag)
+    .collect();
+    let mut html = String::new();
+    for tag in &tags {
+        let _ = write!(html, "<{tag}>");
+    }
+    html.push_str(text);
+    for tag in tags.iter().rev() {
+        let _ = write!(html, "</{tag}>");
+    }
+    html
+}

@@ -129,6 +129,12 @@ name = "attachment_window"
 harness = false
 
 [[test]]
+# A drag over several messages and Ctrl+C in the private sandbox, the clipboard's plain text and HTML read back over
+# Wayland
+name = "copy_messages_window"
+harness = false
+
+[[test]]
 # the chat list drawn on the real platform in the UI sandbox over the fake engine, screenshotted in each theme under
 # `target/ui-shots/chat-list-*.png`: its own `main` (GPUI runs on the main thread), which runs itself again inside the
 # sandbox

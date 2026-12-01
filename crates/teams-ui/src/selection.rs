@@ -1,6 +1,6 @@
 //! Selecting a message's text with the mouse and copying it, as Teams allows: drag over the text (across its runs,
 //! lines and blocks, and on into the messages above or below), double-click a word, triple-click a paragraph (a line
-//! of code), Shift+click to extend; Ctrl+C or the right-click menu's "Copy" puts it on the clipboard as plain text.
+//! of code), Shift+click to extend; Ctrl+C or the right-click menu's "Copy" puts it on the clipboard.
 //!
 //! - **One selection per view** ([`TextSelection`]): a chat's or a channel's. Its ends are [`Spot`]s, a place in one
 //!   unit of text: the message ([`MessageKey`], ordered as the view shows its messages), the unit's path among the
@@ -11,10 +11,11 @@
 //!   A press on it starts or extends the selection, a drag extends it into every unit the pointer passes level with,
 //!   and a click that selected nothing on a link opens the link (through `open_url`, only an `http`, `https` or
 //!   `mailto` one). The view clears the selection on a press anywhere else in it.
-//! - **Copied from the model, not the screen** ([`TextSelection::text`]): the view hands every message it holds, and
-//!   the selected units' text is read from their laid-out blocks (`rich_text::units`), an emoticon as its emoji, a
-//!   unit a line, a blank line between messages. So a selection reaching a message scrolled out of the list still
-//!   copies whole.
+//! - **Copied from the model, not the screen** ([`TextSelection::copied`]): the view hands every message it holds,
+//!   and the copy is read from their laid-out blocks (`rich_text::units`), an emoticon as its emoji, as plain text and
+//!   HTML (`crate::message_copy`). A selection inside one message copies the selected text, a unit a line; one over
+//!   several messages copies each whole after its sender and time, as Teams does. So a selection reaching a message
+//!   scrolled out of the list still copies whole.
 //! - **The right-click menu** ([`menu`]): over a selection, "Copy" with its key, as Teams' own menu over selected text.
 //! - **A link's right-click menu** ([`open_link_menu`]): a right-click on a link opens, at the pointer, "Copy link"
 //!   (its `href` on the clipboard, not the text shown) and "Open link" (as a click opens it, only an `http`, `https` or
@@ -35,6 +36,7 @@ use gpui::{
 use gpui_component::kbd::Kbd;
 
 use crate::icons::Glyph;
+use crate::message_copy;
 use crate::picture_viewer::OpenPicture;
 use crate::rich_text::{self, LinkRange, Rendered};
 use crate::theme::Palette;
@@ -192,11 +194,46 @@ impl TextSelection {
         (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
-    /// The selected part of one message, between `ends` (the selection's, in reading order): each unit's a line.
-    fn message_text(&self, ends: &(Spot, Spot), key: &MessageKey, rendered: &Rendered) -> Option<String> {
+    /// The copy of the selection ([`crate::message_copy`]) from `messages` (every message the view holds, each with
+    /// what a whole copy of it says, in any order): the selected text alone when it is inside one message, else
+    /// each message from the first to the last whole. `None` when nothing is selected.
+    pub fn copied<'r>(
+        &self,
+        messages: impl IntoIterator<Item = (MessageKey, message_copy::WholeMessage<'r>)>,
+    ) -> Option<message_copy::Copied> {
+        let (start, end) = self.range()?;
+        let mut messages: Vec<(MessageKey, message_copy::WholeMessage<'r>)> = messages
+            .into_iter()
+            .filter(|(key, _)| *key >= start.message && *key <= end.message)
+            .collect();
+        messages.sort_by(|a, b| a.0.cmp(&b.0));
+        if start.message != end.message {
+            let whole: Vec<_> = messages.into_iter().map(|(_, message)| message).collect();
+            return message_copy::whole(&whole);
+        }
+        let rendered = messages.into_iter().find_map(|(_, message)| message.rendered)?;
+        let ends = (start.clone(), end.clone());
+        let plain = self.message_text(&ends, &start.message, rendered)?;
+        let mut html = String::new();
+        for (unit, range) in self.selected_units(&ends, &start.message, rendered) {
+            message_copy::paragraph(&mut html, &unit.copied_html(range));
+        }
+        Some(message_copy::Copied {
+            plain,
+            html: message_copy::wrapped(&html),
+        })
+    }
+
+    /// The selected units of one message, between `ends`, each with its selected range.
+    fn selected_units<'r>(
+        &self,
+        ends: &(Spot, Spot),
+        key: &MessageKey,
+        rendered: &'r Rendered,
+    ) -> Vec<(rich_text::Unit<'r>, Range<usize>)> {
         let (start, end) = ends;
-        let lines: Vec<String> = rich_text::units(rendered)
-            .iter()
+        rich_text::units(rendered)
+            .into_iter()
             .filter_map(|unit| {
                 let here = (key, unit.path.as_slice());
                 // an empty unit inside the selection (a blank line) keeps its line
@@ -204,8 +241,17 @@ impl TextSelection {
                     && here > (&start.message, start.path.as_slice())
                     && here < (&end.message, end.path.as_slice());
                 let range = self.range_in(key, &unit.path, unit.len()).or(blank.then_some(0..0))?;
-                Some(unit.copied(range))
+                Some((unit, range))
             })
+            .collect()
+    }
+
+    /// The selected part of one message, between `ends` (the selection's, in reading order): each unit's a line.
+    fn message_text(&self, ends: &(Spot, Spot), key: &MessageKey, rendered: &Rendered) -> Option<String> {
+        let lines: Vec<String> = self
+            .selected_units(ends, key, rendered)
+            .into_iter()
+            .map(|(unit, range)| unit.copied(range))
             .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
     }

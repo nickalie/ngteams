@@ -163,6 +163,7 @@ mod bar_customize;
 mod bot_chat;
 mod bots;
 pub mod channel;
+mod copy;
 mod email;
 mod events;
 mod menu_keys;
@@ -2436,23 +2437,6 @@ impl ChatView {
         if let Some(text) = text {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
-    }
-
-    /// Puts the text selected with the mouse on the clipboard, as plain text; whether there was any.
-    pub fn copy_selection(&self, cx: &mut App) -> bool {
-        let messages = self.items.iter().filter_map(|item| match item {
-            Item::Message(message) => match &message.body {
-                Body::Text(text) => Some((message_key(message), &*text.0)),
-                _ => None,
-            },
-            Item::Pending(pending) => pending.body.as_ref().map(|text| (pending_key(pending), &*text.0)),
-            _ => None,
-        });
-        let Some(text) = self.text_selection.text(messages) else {
-            return false;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        true
     }
 
     /// The text selected with the mouse.

@@ -28,8 +28,18 @@ pub(crate) const PORTAL_FILE_TRANSFER_MIME_TYPE: &str = "application/vnd.portal.
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
 
-/// ngteams: the HTML a rich-text paste reads beside the text.
-const HTML_MIME_TYPE: &str = "text/html";
+/// ngteams: the HTML a rich-text paste reads beside the text, and a copy offers beside its text.
+pub(crate) const HTML_MIME_TYPE: &str = "text/html";
+
+/// ngteams: the HTML of `item`'s metadata (`{"text/html": "<html>"}`), which a copy offers beside its text.
+pub(crate) fn html_of(item: &ClipboardItem) -> Option<String> {
+    item.entries().iter().find_map(|entry| match entry {
+        ClipboardEntry::String(text) => text
+            .metadata_json::<std::collections::HashMap<String, String>>()
+            .and_then(|mut metadata| metadata.remove(HTML_MIME_TYPE)),
+        _ => None,
+    })
+}
 
 pub(crate) struct Clipboard {
     connection: Connection,
@@ -359,13 +369,18 @@ impl Clipboard {
         self.primary.cancelled(source);
     }
 
-    pub fn send(&self, source: u64, _mime_type: String, fd: OwnedFd) {
-        if let Some(text) = self
-            .selection
-            .contents_for_source(source)
-            .and_then(|contents| contents.text())
-        {
-            self.send_bytes(fd, text.as_bytes().to_owned());
+    pub fn send(&self, source: u64, mime_type: String, fd: OwnedFd) {
+        let Some(contents) = self.selection.contents_for_source(source) else {
+            return;
+        };
+        // ngteams: a copy's HTML, kept in its metadata as a read keeps another program's
+        let bytes = if mime_type == HTML_MIME_TYPE {
+            html_of(contents)
+        } else {
+            contents.text()
+        };
+        if let Some(bytes) = bytes {
+            self.send_bytes(fd, bytes.into_bytes());
         }
     }
 
@@ -458,6 +473,18 @@ mod local_selection_tests {
 
     fn text(selection: &mut Selection<Offer>, connection: &Connection) -> Option<String> {
         selection.read(connection, true).and_then(|item| item.text())
+    }
+
+    #[test]
+    fn a_copy_s_html_is_its_metadata_s_and_a_copy_without_any_has_none() {
+        let html = ClipboardItem::new_string_with_json_metadata(
+            "synthetic text".into(),
+            std::collections::HashMap::from([(HTML_MIME_TYPE, "<p>synthetic</p>")]),
+        );
+        assert_eq!(html_of(&html).as_deref(), Some("<p>synthetic</p>"));
+        assert_eq!(html_of(&ClipboardItem::new_string("plain".into())), None);
+        let other = ClipboardItem::new_string_with_metadata("rich".into(), OLD_METADATA.into());
+        assert_eq!(html_of(&other), None);
     }
 
     #[test]
