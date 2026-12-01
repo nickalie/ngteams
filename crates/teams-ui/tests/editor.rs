@@ -913,6 +913,36 @@ fn a_plain_address_of_a_loaded_message_is_linked_when_the_user_deletes_in_it() {
 }
 
 #[test]
+fn a_deletion_next_to_a_plain_address_of_a_loaded_message_keeps_it_plain() {
+    let load = |html: &str| from_nodes(&parse_html(html).nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let mut doc = load("<p>see https://a.test/x https://b.test/y</p>");
+    doc.delete(Pos::new(0, 20), Pos::new(0, 37));
+    let built = saved_html(&doc);
+    assert!(!built.contains("<a href"), "the address before it stays plain: {built}");
+
+    let mut doc = load("<p>see https://a.test/x https://b.test/y</p>");
+    doc.delete(Pos::new(0, 4), Pos::new(0, 21));
+    let built = saved_html(&doc);
+    assert!(!built.contains("<a href"), "the address after it stays plain: {built}");
+
+    let mut doc = load("<p>see https://a.test/x</p><p>https://b.test/y z</p>");
+    doc.delete(Pos::new(0, 20), Pos::new(1, 16));
+    let built = saved_html(&doc);
+    assert!(
+        !built.contains("<a href"),
+        "a deletion across lines keeps it plain: {built}"
+    );
+
+    let mut doc = load("<p>see https://a.test/file.pdf</p>");
+    doc.delete(Pos::new(0, 24), Pos::new(0, 27));
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://a.test/file\""),
+        "a deletion at the end of an address links it: {built}"
+    );
+}
+
+#[test]
 fn a_plain_address_of_a_loaded_message_stays_plain_when_it_is_saved() {
     let nodes = parse_html("<p>see https://example.test/a</p>").nodes;
     let mut doc = from_nodes(&nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
