@@ -72,6 +72,10 @@ enum Route {
     Filtered {
         id: String,
     },
+    /// `GET v1/threads/<id>/consumptionhorizons`: the members' read horizons.
+    Horizons {
+        id: String,
+    },
     UserProperties {
         write: bool,
     },
@@ -115,6 +119,7 @@ impl Route {
             ("GET", ["threads", id]) => Self::Thread { id: text(id) },
             ("GET", ["threads", id, "members"]) => Self::Members { id: text(id) },
             ("GET", ["threads", id, "filtered"]) => Self::Filtered { id: text(id) },
+            ("GET", ["threads", id, "consumptionhorizons"]) => Self::Horizons { id: text(id) },
             ("POST", ["threads"]) => Self::CreateChat,
             ("PUT", ["threads", id, "members"]) => Self::AddMembers { id: text(id) },
             ("PUT", ["threads", id, "properties"]) => Self::Topic { id: text(id) },
@@ -254,6 +259,7 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
         Route::Thread { id } => reads::thread(state, call, &id),
         Route::Members { id } => reads::members(state, call, &id),
         Route::Filtered { id } => reads::filtered(state, call, &id),
+        Route::Horizons { id } => reads::horizons(state, call, &id),
         Route::Post { chat } => writes::post(state, call, &chat),
         Route::Edit { chat, message } => writes::edit(state, call, &chat, &message),
         Route::Delete { chat, message } => writes::delete(state, call, &chat, &message),

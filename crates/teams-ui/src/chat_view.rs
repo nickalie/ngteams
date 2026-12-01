@@ -70,6 +70,8 @@
 //!   acts on, unless a newer write on the same thing makes it out of date ([`sending::superseded`]). "Send again" on
 //!   a failed row or an earlier session's is the engine's explicit [`Core::resend`], after a warning when its message
 //!   may have arrived, or when it changes a message (a later change may have gone out since).
+//! - **Send status** ([`seen`]): Teams' mark right of the account's own bubble: sending and failed on a post on its
+//!   way, sent or seen on the newest own message, its readers read from the members' read horizons.
 //! - **Read receipts**: with the "send read receipts" setting on, while the chat is shown ([`ChatView::set_shown`]:
 //!   the shell hides it behind the settings), the window is active and the list is at the newest message, the
 //!   account's read horizon moves to the newest message from someone else that is after it, [`READ_DEBOUNCE`] after
@@ -170,6 +172,7 @@ mod menu_keys;
 mod notes;
 pub mod reactors;
 mod saved;
+mod seen;
 mod translate;
 
 pub use bar_customize::{CUSTOMIZE, SHOW_IN_BAR};
@@ -179,6 +182,7 @@ pub use email::{EmailPost, REPLY_IN_THREAD, VIA_EMAIL, VIEW_ORIGINAL_EMAIL, open
 use events::Expiry;
 pub use events::UNVERIFIED;
 pub use notes::{NOTES_INTRO_TEXT, NOTES_INTRO_TITLE};
+pub use seen::{MAX_RECEIPT_PEOPLE, SEEN_POLL, SendStatus};
 
 actions!(
     teams_ui,
@@ -1269,6 +1273,8 @@ pub struct ChatView {
     shown: Visibility,
     /// Rendered text of the pending message posts, per row id.
     pending_rendered: HashMap<i64, Arc<Rendered>>,
+    /// Who read the account's own messages ([`seen`]).
+    seen_by: seen::SeenBy,
     /// What each message's cards show besides what they say: toggled elements, opened cards, their bot state.
     held_cards: bots::HeldCards,
     /// The newest message the account has read up to (its arrival time): the store's horizon, or the last receipt.
@@ -1499,6 +1505,7 @@ impl ChatView {
             stored_posts: HashSet::new(),
             shown: Visibility::Shown,
             pending_rendered: HashMap::new(),
+            seen_by: seen::SeenBy::default(),
             held_cards: bots::HeldCards::new(),
             read_upto: None,
             receipt: None,
@@ -1520,6 +1527,7 @@ impl ChatView {
         self.sync_on_open(cx);
         self.read_saved(cx);
         self.ask_chat_bot(cx);
+        self.watch_seen(cx);
         self
     }
 
@@ -3923,6 +3931,7 @@ impl ChatView {
             anchor.restore(&self.list, &items);
         }
         self.items = items;
+        self.note_newest_own(cx);
         if let Some(selected) = &self.selected
             && !self.message_items().any(|item| &item.id == selected)
         {
@@ -4508,6 +4517,10 @@ impl ChatView {
                 .items_center()
                 .child(mark)
         });
+        let status = item.own.then(|| {
+            let status = self.held_status(&item.id, cx);
+            seen::mark_column(&item.id, status, self.group_receipts(), palette)
+        });
         column
             .children(header)
             .children(mark_line)
@@ -4530,8 +4543,8 @@ impl ChatView {
                 },
                 highlighted,
                 palette,
-                bar,
-                forward,
+                (bar, forward),
+                status,
             ))
             .children(footer)
             .children(item.replies.as_ref().map(|replies| {
@@ -5454,7 +5467,8 @@ fn note_line(note: &Note, palette: Palette, cx: &mut Context<ChatView>) -> AnyEl
         .into_any_element()
 }
 
-/// A message post on its way: the account's bubble, muted, with the row's state.
+/// A message post on its way: the account's bubble with its send status beside it ([`seen`]), and under it the row's
+/// state in words when it is not simply on its way or sent (a failed post with "send again").
 fn pending_row(
     pending: &PendingItem,
     selection: &TextSelection,
@@ -5469,6 +5483,36 @@ fn pending_row(
         Some(text) => rich_text::render_selectable(&id, &text.0, palette, None, Some(&scope)),
         None => muted(UNSUPPORTED, palette),
     };
+    let status = SendStatus::of_row(pending.note.state);
+    let bubble = bubble_surface(
+        div().max_w(relative(0.8)).px(px(BUBBLE_INSET)).py_2().rounded_lg(),
+        true,
+        false,
+        palette,
+    )
+    .child(content)
+    .children(files::file_cards(
+        &format!("pending-{row}"),
+        &pending.files,
+        None,
+        None,
+        in_channel,
+        palette,
+    ));
+    let line = div()
+        .w_full()
+        .flex()
+        .items_start()
+        .justify_end()
+        .child(bubble)
+        .child(seen::mark_column(
+            &format!("pending-{row}"),
+            Some(status),
+            false,
+            palette,
+        ));
+    let words = (!matches!(status, SendStatus::Sending | SendStatus::Sent))
+        .then(|| div().pr(px(MARK_COLUMN)).child(note_line(&pending.note, palette, cx)));
     div()
         .debug_selector(move || format!("pending-{row}"))
         .w_full()
@@ -5477,25 +5521,8 @@ fn pending_row(
         .flex()
         .flex_col()
         .items_end()
-        .child(
-            div()
-                .max_w(relative(0.8))
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .opacity(0.7)
-                .bg(rgb(palette.selected))
-                .child(content),
-        )
-        .children(files::file_cards(
-            &format!("pending-{row}"),
-            &pending.files,
-            None,
-            None,
-            in_channel,
-            palette,
-        ))
-        .child(note_line(&pending.note, palette, cx))
+        .child(line)
+        .children(words)
         .into_any_element()
 }
 
@@ -6186,20 +6213,22 @@ fn mentions_me(item: &MessageItem) -> bool {
 }
 
 /// A message's bubble (with its hover bar `bar` over its top, while shown, and `forward`, a forwarded message's card's
-/// header) and, for someone else's, the column right of it that holds Teams' "@" when it mentions the account.
+/// header) and the column right of it: for someone else's, it holds Teams' "@" when it mentions the account; for the
+/// account's own, its send status (`status`, [`seen`]).
 fn bubble_line(
     item: &MessageItem,
     chat: InChat<'_>,
     highlighted: bool,
     palette: Palette,
-    bar: Option<AnyElement>,
-    forward: Option<AnyElement>,
+    (bar, forward): (Option<AnyElement>, Option<AnyElement>),
+    status: Option<AnyElement>,
 ) -> gpui::Div {
     let line = div().w_full().flex().items_start();
     if item.own {
         return line
             .justify_end()
-            .child(bubble(item, chat, highlighted, palette, bar, forward));
+            .child(bubble(item, chat, highlighted, palette, bar, forward))
+            .children(status);
     }
     let id = item.id.clone();
     let mark = mentions_me(item).then(|| {

@@ -47,6 +47,10 @@ pub(crate) fn post(state: &mut State, call: &Call<'_>, chat: &str) -> ResponseTe
     if !is_message(messagetype) {
         return status(400);
     }
+    let twist = state.post_twists.pop_front();
+    if let Some(crate::PostTwist::Refuse(code)) = twist {
+        return status(code);
+    }
     let arrival = state.tick();
     let Some(message) = new_message(state, &call.caller, chat, &body, arrival) else {
         return status(400);
@@ -56,7 +60,36 @@ pub(crate) fn post(state: &mut State, call: &Call<'_>, chat: &str) -> ResponseTe
         "{}/v1/users/ME/conversations/{chat}/messages/{arrival}",
         state.location_base()
     );
-    posted(state, arrival, Some(location))
+    let answer = posted(state, arrival, Some(location));
+    match twist {
+        Some(crate::PostTwist::Slow(wait)) => answer.set_delay(wait),
+        _ => answer,
+    }
+}
+
+/// `reader` reads `chat` up to its message `id`, as its client's read receipt does: its read horizon, which
+/// `GET v1/threads/<chat>/consumptionhorizons` gives every member. `false` when there is no such message.
+pub(crate) fn read_as(state: &mut State, reader: &str, chat: &str, id: &str) -> bool {
+    if member_of(state, chat, reader).is_err() {
+        return false;
+    }
+    let time = state.tick();
+    let Some(conversation) = state.conversation_mut(chat) else {
+        return false;
+    };
+    let Some(message) = conversation
+        .messages
+        .iter()
+        .find(|message| message["id"].as_str() == Some(id))
+    else {
+        return false;
+    };
+    let client = message["clientmessageid"].as_str().unwrap_or_default().to_owned();
+    conversation
+        .horizons
+        .insert(reader.to_owned(), format!("{id};{time};{client}"));
+    conversation.version = time;
+    true
 }
 
 /// Stores `from`'s `message`, arrived at `arrival`, in `chat` and queues it, as a read gives it back: a team channel's

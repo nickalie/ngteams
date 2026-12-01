@@ -34,7 +34,8 @@
 //! - reads: the conversation list (`GET v1/users/ME/conversations`, and the sync link it hands out, which names the
 //!   caller's MRI), message pages (`GET …/conversations/<id>/messages`, first page, sync and backward links) and the
 //!   page around a time (`…/messages/epochTimeStamp/<ms>`), the thread read (`GET v1/threads/<id>`), the member list
-//!   (`…/members`) and the filtered view (`…/filtered`, refused as the service refused it);
+//!   (`…/members`), the members' read horizons (`…/consumptionhorizons`) and the filtered view (`…/filtered`, refused
+//!   as the service refused it);
 //! - writes: message posts and typing (`POST …/messages`), edits (`PUT …/messages/<id>`), soft deletes, reactions
 //!   (`PUT`/`DELETE …/messages/<id>/properties?name=emotions`), read receipts (`PUT
 //!   …/conversations/<id>/properties?name=consumptionhorizon`), chat creation (`POST v1/threads`) and group chat
@@ -288,6 +289,15 @@ impl std::fmt::Debug for ChatServiceMock {
     }
 }
 
+/// A change to the answer to a message post ([`ChatServiceMock::twist_next_post`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostTwist {
+    /// The post is stored at once, and its answer comes after this time.
+    Slow(std::time::Duration),
+    /// The post is refused with this status, and nothing is stored.
+    Refuse(u16),
+}
+
 impl ChatServiceMock {
     /// Starts the mock with its world (see the crate docs) on a free loopback port.
     ///
@@ -397,6 +407,24 @@ impl ChatServiceMock {
     #[must_use = "None says the post was refused"]
     pub fn post_as(&self, from: &str, chat: &str, html: &str) -> Option<String> {
         writes::post_text(&mut self.lock(), from, chat, html)
+    }
+
+    /// `reader` reads `chat` up to its message `id`, as its client's read receipt does: every member's later read of
+    /// the members' read horizons gives it. `false` when `reader` isn't in the chat or there is no such message.
+    #[must_use = "false says nothing was read"]
+    pub fn read_as(&self, reader: &str, chat: &str, id: &str) -> bool {
+        writes::read_as(&mut self.lock(), reader, chat, id)
+    }
+
+    /// Moves the mock's clock, which names every later write's arrival, to `at` (ms) unless it is past it already: a
+    /// test's posts then come after the fixtures' messages.
+    pub fn advance_clock_to(&self, at: u64) {
+        self.lock().advance_to(at);
+    }
+
+    /// Changes the answer to the next message post of any account in a chat ([`PostTwist`]); several queue in order.
+    pub fn twist_next_post(&self, twist: PostTwist) {
+        self.lock().post_twists.push_back(twist);
     }
 
     /// Changes the message of `conversation` that carries `client_message_id` as `change` says, as every later read

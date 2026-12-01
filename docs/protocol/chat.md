@@ -1570,6 +1570,19 @@ The native client: [`teams_core::activity`](../../crates/teams-core/src/activity
   Thus a bot chat is marked read as any chat is.
 - `GET v1/threads/<chat>/consumptionhorizons` answers `{id, version, consumptionhorizons: []}`: for the lab chat the
   list was empty both times it was read (the members' horizons that others may see, when read receipts are on).
+  The native client reads it to show the account's own message as "Seen" (`teams_ui::chat_view::SendStatus`): when
+  the newest own message changes, and then every 10 s while that message is not seen and the chat is shown. An entry
+  is taken as `{"id": <member MRI>, "consumptionhorizon": "<arrival id>;<ms>;<clientmessageid>"}`, the form of the
+  account's own horizon. No answer with an entry was captured, so that form is not verified, and an entry of another
+  form is skipped. No push of another member's horizon was seen ([trouter.md](trouter.md)).
+- What browser Teams shows of the account's own messages (`team-manage` steps, lab account a in its 1:1 chat with b
+  and the a–b–c group chat, 2026-12-01): a mark right of the bubble, in the brand colour. A post on its way has an
+  empty circle; a post held for capture kept it for at least 20 s, with no failure shown. The newest sent message has
+  a circle with a check, also while a later post is on its way. The newest message that the others read has an eye,
+  with the tooltip "Seen" in the 1:1 chat and "Seen by everyone" in the group chat, and newer messages keep their own
+  marks. The group chat showed one eye, not the readers' faces. The marks' `aria-label`s are the same words.
+  The held post went out after the page loaded again in a later run: the web client sends a post that is still
+  pending when it starts.
 - A page sends its receipt only while it is in use. In the first run b's page sent none while it showed a's messages;
   in the confirming run it sent none within 30 s of showing them and focusing its compose box, and sent one during its
   reaction, once the pointer was over a message. a's page sent its receipts as it typed and posted.

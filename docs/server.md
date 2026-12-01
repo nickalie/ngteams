@@ -1895,7 +1895,9 @@ arrival ID. While an incremental answer is cut, its segment start stays above th
 the last row is a changed older message; only the final page reports that prior watermark. This keeps the
 native engine following every backward continuation. Message arrays stay below a 3 MiB serialized budget.
 
-Read horizons are stored per `(chat, account)` and returned only in that account's conversation listing.
+Read horizons are stored per `(chat, account)` and returned only in that account's conversation listing, and to
+every member in `GET v1/threads/<chat>/consumptionhorizons` (`id`, the member's MRI, and its `consumptionhorizon`),
+which shows a sender that a message was seen.
 Their own endpoints receive a `ConversationUpdate` with `propertiesUpdated` and the changed property. Other
 members get an internal `ReadReceipt` resource (`id`, `mri`, `consumptionhorizon`); that is separate from the own
 horizon update, which must never mark another member's conversation read. A conversation's

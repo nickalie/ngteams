@@ -136,6 +136,8 @@ pub(crate) struct State {
     pub(crate) notes_in_favorites: Vec<String>,
     /// The events the scheduling form created, answered, cancelled and deleted (`calendar.rs`).
     pub(crate) calendar_writes: crate::calendar::Kept,
+    /// The changes queued for the next message posts ([`crate::PostTwist`]).
+    pub(crate) post_twists: std::collections::VecDeque<crate::PostTwist>,
     clock: u64,
     groups_made: u64,
 }
@@ -281,6 +283,7 @@ impl State {
             notes: BTreeMap::new(),
             notes_in_favorites: Vec::new(),
             calendar_writes: crate::calendar::Kept::default(),
+            post_twists: std::collections::VecDeque::new(),
             clock: CLOCK_START,
             groups_made: 0,
         })
@@ -290,6 +293,10 @@ impl State {
     pub(crate) fn tick(&mut self) -> u64 {
         self.clock += 1;
         self.clock
+    }
+
+    pub(crate) fn advance_to(&mut self, at: u64) {
+        self.clock = self.clock.max(at);
     }
 
     pub(crate) fn now(&self) -> u64 {

@@ -198,6 +198,25 @@ pub(crate) fn members(state: &State, call: &Call<'_>, id: &str) -> ResponseTempl
     json(200, &body)
 }
 
+/// `GET v1/threads/<id>/consumptionhorizons`: each member's own read horizon, as the account's own is written. The
+/// answer seen live held no entry, so the form of an entry (`id`, `consumptionhorizon`) is not verified
+/// (`docs/protocol/chat.md`, "Read horizons").
+pub(crate) fn horizons(state: &State, call: &Call<'_>, id: &str) -> ResponseTemplate {
+    let conversation = match member_of(state, id, &call.caller) {
+        Ok(conversation) => conversation,
+        Err(code) => return status(code),
+    };
+    let entries: Vec<Value> = conversation
+        .horizons
+        .iter()
+        .map(|(mri, horizon)| json!({"id": mri, "consumptionhorizon": horizon}))
+        .collect();
+    json(
+        200,
+        &json!({"id": id, "version": conversation.version.to_string(), "consumptionhorizons": entries}),
+    )
+}
+
 /// `GET v1/threads/<id>/filtered`: refused for a member, as `thread-group-filtered.json` recorded it.
 pub(crate) fn filtered(state: &State, call: &Call<'_>, id: &str) -> ResponseTemplate {
     match member_of(state, id, &call.caller) {

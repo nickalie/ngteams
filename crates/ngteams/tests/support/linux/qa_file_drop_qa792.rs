@@ -70,7 +70,7 @@ pub(super) const CHECKS: [super::Check; 5] = [
 
 impl User<'_> {
     /// A made-up file `name` of `size` bytes (a real PNG for a .png) in a fresh folder of the sandbox.
-    fn made_up_of(&mut self, name: &str, size: usize) -> SandboxResult<PathBuf> {
+    pub(super) fn made_up_of(&mut self, name: &str, size: usize) -> SandboxResult<PathBuf> {
         let path = self.made_up(&[name])?.remove(0);
         let bytes = if std::path::Path::new(name).extension().is_some_and(|ext| ext == "png") {
             png()
@@ -83,7 +83,12 @@ impl User<'_> {
     }
 
     /// As [`User::until`], with the wait `wait`.
-    fn until_within(&mut self, what: &str, wait: Duration, wanted: impl Fn(&Value) -> bool) -> SandboxResult<Value> {
+    pub(super) fn until_within(
+        &mut self,
+        what: &str,
+        wait: Duration,
+        wanted: impl Fn(&Value) -> bool,
+    ) -> SandboxResult<Value> {
         let start = Instant::now();
         loop {
             let state = self.state()?;
@@ -108,7 +113,7 @@ impl User<'_> {
     }
 
     /// Types a made-up line into the shown chat's box and presses Enter; the line.
-    fn type_and_send(&mut self) -> SandboxResult<String> {
+    pub(super) fn type_and_send(&mut self) -> SandboxResult<String> {
         let mark = self.mark();
         let line = format!("A made-up file {mark}");
         let state = self.state()?;

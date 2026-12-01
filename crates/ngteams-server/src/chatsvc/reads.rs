@@ -59,6 +59,29 @@ pub(super) async fn members(
     })))
 }
 
+/// `GET v1/threads/<chat>/consumptionhorizons`: each member's own read horizon, as each member set it. The answer
+/// seen live held no entry, so the form of an entry (`id`, `consumptionhorizon`) is not verified
+/// (`docs/protocol/chat.md`, "Read horizons").
+pub(super) async fn horizons(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(path): Path<Params>,
+) -> Result<Json<Value>, Error> {
+    let id = target(&path)?;
+    streams::no_thread(id)?;
+    let (chat, members) = member_of(&app, &caller, id).await?;
+    let mut entries = Vec::new();
+    for member in members.iter().filter(|member| !member.app) {
+        let properties = super::property_repo::conversation(&app.db, &chat.id, &member.user_id).await?;
+        if let Some(horizon) = properties.get("consumptionhorizon").and_then(Value::as_str) {
+            entries.push(json!({"id": member.mri(), "consumptionhorizon": horizon}));
+        }
+    }
+    Ok(Json(json!({
+        "id": id, "version": chat.version.to_string(), "consumptionhorizons": entries,
+    })))
+}
+
 pub(super) async fn conversations(
     State(app): State<Arc<App>>,
     caller: Caller,

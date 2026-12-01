@@ -24,6 +24,8 @@
 //! - **Looks**: Teams Dark, a font of 20, a narrow window.
 //! - **QA of task 706**: the `qa706_*` checks ([`qa706`]): Attach, a drop, a paste, a reply, a copy, Remove and a
 //!   failed upload in a channel's boxes.
+//! - **QA of task 1188**: the `qa1188_*` checks ([`qa1188`]): a text, a file and a failed post show in the chat at
+//!   once, with their send status (sending, sent, seen, failed).
 //!
 //! The mock serves no OneDrive upload, so each file staged in a chat shows its upload error; the files' names are what
 //! is checked there. `QA697_ONLY` (a comma list of check names) runs only those. `QA697_EVIDENCE` names a directory that gets
@@ -80,6 +82,9 @@ mod qa706;
 
 #[path = "qa_file_drop_qa792.rs"]
 mod qa792;
+
+#[path = "qa_file_drop_qa1188.rs"]
+mod qa1188;
 
 const CHILD_ENV: &str = "QA697_CHILD";
 const ONLY_ENV: &str = "QA697_ONLY";
@@ -212,7 +217,12 @@ fn parent() -> SandboxResult {
     dir.path().clone_into(&mut user.dir);
     let mut passed = Vec::new();
     let mut failed = Vec::new();
-    for (name, check) in CHECKS.into_iter().chain(qa706::CHECKS).chain(qa792::CHECKS) {
+    for (name, check) in CHECKS
+        .into_iter()
+        .chain(qa706::CHECKS)
+        .chain(qa792::CHECKS)
+        .chain(qa1188::CHECKS)
+    {
         if wanted(name) {
             user.run_check(name, check, &mut passed, &mut failed);
         }
@@ -1567,6 +1577,9 @@ fn child() -> SandboxResult {
     let settings = teams_ui::SettingsFile::new(dir.join("settings.toml"));
     let mut opened = settings.load().settings;
     opened.selected_chat = Some(AB_CHAT.to_owned());
+    // a user past the first run's screen: read receipts go and show only then
+    opened.first_run = teams_ui::settings::FirstRunState::Confirmed;
+    opened.ai_features = Some(false);
     settings.save(&opened).map_err(|problem| format!("{problem:?}"))?;
     let failed = Arc::new(Mutex::new(None));
     let failed_in_app = Arc::clone(&failed);
@@ -1715,6 +1728,12 @@ fn on_shell_with(shell: &Entity<Shell>, other: &str, window: &mut Window, cx: &m
     if let Some(id) = other.strip_prefix("open ") {
         shell.update(cx, |shell, cx| shell.open_chat(id.to_owned(), window, cx));
         "ok".to_owned()
+    } else if let Some(row) = other.strip_prefix("send-again ") {
+        let (Ok(row), Some(view)) = (row.parse::<i64>(), shell.read(cx).chat().cloned()) else {
+            return format!("no row {row}");
+        };
+        view.update(cx, |view, cx| view.send_again(row, cx));
+        "ok".to_owned()
     } else if let Some(size) = other.strip_prefix("font ") {
         let Ok(size) = size.parse::<u16>() else {
             return format!("bad size {size}");
@@ -1794,9 +1813,23 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
                 .collect()
         })
         .unwrap_or_default();
+    let shown = shell_ref.chat().filter(|_| matches!(shell_ref.main(), Main::Chat(_)));
+    let status = shown
+        .and_then(|view| view.read(cx).own_status(cx))
+        .map(|(id, status)| json!({"id": id, "status": status.name()}));
+    let (pending, pending_files) = shown.map_or((0, 0), |view| {
+        let view = view.read(cx);
+        (
+            view.pending_items().count(),
+            view.pending_items().map(|pending| pending.files.len()).sum(),
+        )
+    });
     json!({
         "main": main,
         "cards": cards,
+        "status": status,
+        "pending": pending,
+        "pending_files": pending_files,
         "width": f32::from(window.viewport_size().width),
         "keyboard": window.last_input_was_keyboard(),
         "chat": chat,

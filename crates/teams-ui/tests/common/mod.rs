@@ -137,6 +137,8 @@ pub struct FakeCore {
     pub expirations: Mutex<HashMap<String, i64>>,
     /// The account's read horizons by conversation.
     pub horizons: Mutex<HashMap<String, ReadHorizon>>,
+    /// The members' read horizons (`member_horizons`) by conversation: none read for a conversation not named.
+    pub member_horizons: Mutex<HashMap<String, Vec<teams_proto::chat::MemberHorizon>>>,
     /// Where the account marked conversations unread (`unread_mark`), by conversation.
     pub unread_marks: Mutex<HashMap<String, i64>>,
     /// Per conversation, the service's older pages `load_older` brings into `messages`, the next one first (each the
@@ -1415,6 +1417,17 @@ impl Core for FakeCore {
 
     fn unread_mark(&self, conversation: String) -> Reply<Option<i64>> {
         self.answer("unread_mark", || locked(&self.unread_marks).get(&conversation).copied())
+    }
+
+    fn member_horizons(&self, conversation: String) -> Reply<Option<Vec<teams_proto::chat::MemberHorizon>>> {
+        self.answer("member_horizons", || {
+            Some(
+                locked(&self.member_horizons)
+                    .get(&conversation)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
     }
 
     fn translations(&self, conversation: String, language: String, ids: Vec<String>) -> Reply<Vec<StoredTranslation>> {

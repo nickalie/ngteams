@@ -111,11 +111,11 @@ impl RowState {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Sending => "Sending…",
+            Self::Sending => "Sending",
             Self::Waiting => "Waiting to send",
             Self::Sent => "Sent",
             Self::Denied => "Refused: not sent",
-            Self::Failed => "Failed: not sent",
+            Self::Failed => "Failed to send",
             Self::MayHaveArrived => "May have arrived",
             Self::EarlierSession => "Not sent (left by an earlier session)",
         }

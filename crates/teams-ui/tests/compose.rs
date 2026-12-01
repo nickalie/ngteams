@@ -38,7 +38,8 @@ use teams_store::{Applied, Member, Message, OutboxEntry, OutboxState, Reaction, 
 use teams_ui::ViewTrace;
 use teams_ui::bridge::Core;
 use teams_ui::chat_view::{
-    ChatView, DEFAULT_QUICK_REACTIONS, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE, quick_reactions,
+    ChatView, DEFAULT_QUICK_REACTIONS, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE, SEEN_POLL, SendStatus,
+    quick_reactions,
 };
 use teams_ui::compose::{
     Candidate, Compose, EVERYONE_MAX_MEMBERS, Mode, PREVIEW_MAX, Quoted, READ_ONLY_APP, TYPING_EVERY, TypingThrottle,
@@ -1895,6 +1896,182 @@ fn a_post_shows_at_once_as_it_is_queued_then_sent_until_its_message_is_held() {
     assert!(pending(&view, cx).is_empty(), "the message itself shows now");
     let shown = cx.update(|_, cx| view.read(cx).message_items().any(|item| item.id == mine.id));
     assert!(shown);
+}
+
+/// The newest own message's send status as the view shows it: its id (`pending-<row>` on its way) and status.
+fn own_status(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Option<(String, SendStatus)> {
+    cx.update(|_, cx| view.read(cx).own_status(cx))
+}
+
+/// `reader` read the a–b chat up to `arrival`, as the members' read horizons give it.
+fn read_up_to(rig: &Rig, reader: &str, arrival: i64) {
+    let horizon = teams_proto::chat::ConsumptionHorizon::parse(&format!("{arrival};{};1", arrival + 1));
+    rig.core
+        .member_horizons
+        .lock()
+        .unwrap()
+        .entry(AB.to_owned())
+        .or_default()
+        .push(teams_proto::chat::MemberHorizon {
+            mri: reader.to_owned(),
+            horizon,
+        });
+}
+
+/// The account's post: queued, sent, then its message held; the newest own message `mine`.
+fn post_held(rig: &Rig, view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Message {
+    let queued = row(9, &post("on its way"), OutboxState::Pending);
+    rig.send(Event::Queued(queued.clone()));
+    draw(cx);
+    assert_eq!(
+        own_status(view, cx),
+        Some(("pending-9".to_owned(), SendStatus::Sending))
+    );
+    assert!(cx.debug_bounds("send-status-pending-9").is_some());
+    let mut sent = queued;
+    sent.state = OutboxState::Sent;
+    rig.send(Event::Outbox(sent.clone()));
+    draw(cx);
+    assert_eq!(own_status(view, cx), Some(("pending-9".to_owned(), SendStatus::Sent)));
+    let mut mine = message(NOON + MINUTE, LAB_A, "<p>on its way</p>");
+    mine.client_message_id = Some(sent.client_message_id);
+    rig.send(deliver(rig, &mine));
+    draw(cx);
+    mine
+}
+
+#[test]
+fn an_own_post_shows_sending_then_sent_then_seen_in_place() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mine = post_held(&rig, &view, cx);
+    assert!(pending(&view, cx).is_empty(), "no duplicate: the message itself shows");
+    assert_eq!(own_status(&view, cx), Some((mine.id.clone(), SendStatus::Sent)));
+    let selector: &'static str = Box::leak(format!("send-status-{}", mine.id).into_boxed_str());
+    assert!(cx.debug_bounds(selector).is_some(), "the mark beside the bubble");
+    assert!(
+        rig.core.asked.lock().unwrap().contains(&"member_horizons"),
+        "read at once"
+    );
+
+    // b read an older message only: still sent
+    read_up_to(&rig, LAB_B, NOON);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id.clone(), SendStatus::Sent)));
+    read_up_to(&rig, LAB_B, mine.arrival_time);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id.clone(), SendStatus::Seen)));
+    let reads = rig
+        .core
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|asked| **asked == "member_horizons")
+        .count();
+    cx.executor().advance_clock(SEEN_POLL * 3);
+    draw(cx);
+    let later = rig
+        .core
+        .asked
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|asked| **asked == "member_horizons")
+        .count();
+    assert_eq!(reads, later, "a message seen is not read for again");
+}
+
+#[test]
+fn the_eye_marks_the_newest_message_read_and_a_newer_one_keeps_its_check() {
+    let older = message(NOON - MINUTE, LAB_A, "<p>read already</p>");
+    let rig = rig_with(vec![older.clone(), message(NOON, LAB_B, "<p>hi</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mine = post_held(&rig, &view, cx);
+    read_up_to(&rig, LAB_B, NOON);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    let status = |id: &str, cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).send_status(id, cx));
+    assert_eq!(status(&older.id, cx), Some(SendStatus::Seen));
+    assert_eq!(status(&mine.id, cx), Some(SendStatus::Sent));
+
+    // a post on its way: the check stays on the newest sent one
+    rig.send(Event::Queued(row(10, &post("next"), OutboxState::Pending)));
+    draw(cx);
+    assert_eq!(status(&mine.id, cx), Some(SendStatus::Sent));
+    assert_eq!(
+        own_status(&view, cx),
+        Some(("pending-10".to_owned(), SendStatus::Sending))
+    );
+}
+
+#[test]
+fn a_group_chat_s_message_is_seen_once_everyone_read_it() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    rig.core.members.lock().unwrap().insert(
+        AB.to_owned(),
+        vec![
+            Member::new(LAB_A, None),
+            Member::new(LAB_B, None),
+            Member::new(LAB_C, None),
+        ],
+    );
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mine = post_held(&rig, &view, cx);
+    read_up_to(&rig, LAB_B, mine.arrival_time);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    assert_eq!(
+        own_status(&view, cx),
+        Some((mine.id.clone(), SendStatus::Sent)),
+        "c did not read it"
+    );
+    read_up_to(&rig, LAB_C, mine.arrival_time + 5);
+    cx.executor().advance_clock(SEEN_POLL);
+    draw(cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Seen)));
+}
+
+#[test]
+fn without_read_receipts_an_own_message_is_never_shown_seen() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let settings = Settings {
+        send_read_receipts: false,
+        ..Settings::default()
+    };
+    let (view, cx, _) = chat_window(&rig, settings);
+    let mine = post_held(&rig, &view, cx);
+    read_up_to(&rig, LAB_B, mine.arrival_time);
+    cx.executor().advance_clock(SEEN_POLL * 2);
+    draw(cx);
+    assert_eq!(own_status(&view, cx), Some((mine.id, SendStatus::Sent)));
+    assert!(
+        !rig.core.asked.lock().unwrap().contains(&"member_horizons"),
+        "nobody's horizon is read"
+    );
+}
+
+#[test]
+fn a_failed_post_shows_its_failure_and_send_again() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mut failed = row(9, &post("not shared"), OutboxState::Failed);
+    failed.last_error = Some("Not everyone in this chat can access the file. Try again.".to_owned());
+    rig.send(Event::Queued(failed));
+    draw(cx);
+    assert_eq!(
+        own_status(&view, cx),
+        Some(("pending-9".to_owned(), SendStatus::Failed))
+    );
+    assert!(cx.debug_bounds("send-status-pending-9").is_some());
+    click(cx, "send-again-9");
+    assert_eq!(
+        *rig.core.resent.lock().unwrap(),
+        [9],
+        "send again is the explicit resend"
+    );
 }
 
 /// The notes on message `id`: each row, its state, whether "send again" is offered.

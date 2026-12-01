@@ -234,6 +234,12 @@ pub trait Core: Send + Sync + 'static {
         let _ = conversation;
         Reply::ready(Ok(None))
     }
+    /// The read horizons of a chat's members that others may see, read now from the service; `None` when the read
+    /// fails. A fake reads none.
+    fn member_horizons(&self, conversation: String) -> Reply<Option<Vec<teams_proto::chat::MemberHorizon>>> {
+        let _ = conversation;
+        Reply::ready(Ok(Some(Vec::new())))
+    }
     /// The account's activity feed as stored ([`teams_core::activity`]); an empty one where the engine has none.
     fn activity(&self) -> Reply<teams_core::activity::ActivityFeed> {
         Reply::ready(Ok(teams_core::activity::ActivityFeed::default()))
@@ -1127,6 +1133,10 @@ impl Core for EngineRequests {
 
     fn unread_mark(&self, conversation: String) -> Reply<Option<i64>> {
         EngineRequests::unread_mark(self, conversation)
+    }
+
+    fn member_horizons(&self, conversation: String) -> Reply<Option<Vec<teams_proto::chat::MemberHorizon>>> {
+        EngineRequests::member_horizons(self, conversation)
     }
 
     fn history_complete(&self, conversation: String) -> Reply<Option<bool>> {

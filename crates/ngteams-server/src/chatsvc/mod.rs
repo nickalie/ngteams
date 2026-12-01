@@ -57,6 +57,10 @@ pub(super) fn router() -> Router<Arc<App>> {
             put(channels::set_property),
         )
         .route(
+            "/api/chatsvc/{region}/v1/threads/{chat}/consumptionhorizons",
+            get(reads::horizons),
+        )
+        .route(
             "/api/chatsvc/{region}/v1/users/{owner}/conversations",
             get(reads::conversations),
         )

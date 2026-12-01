@@ -42,6 +42,11 @@ async fn an_engine_reads_a_message_and_its_own_horizon_syncs_without_becoming_th
                 .consumption_horizon()
                 .is_none()
         );
+        // the sender sees that b read it: b's horizon, and no other member's, in the members' read horizons
+        let seen = pair.a.member_horizons(&pair.chat).await.unwrap().unwrap();
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        assert_eq!(seen[0].mri, format!("8:orgid:{}", pair.b_id));
+        assert_eq!(seen[0].horizon.last_read_arrival, Some(id.parse().unwrap()));
         pair.stop().await;
     }
 }
