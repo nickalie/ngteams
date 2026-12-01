@@ -228,6 +228,11 @@ name = "qa_final_dot_window"
 harness = false
 
 [[test]]
+# QA of task 1189: a web address in a message shows as a link, in the UI sandbox
+name = "qa_url_links_window"
+harness = false
+
+[[test]]
 # QA of task 580: the update notice of each Nix install kind in the app's window, in the UI sandbox
 name = "qa_nix_update_window"
 harness = false
