@@ -38,9 +38,10 @@ use teams_store::{Applied, Member, Message, OutboxEntry, OutboxState, Reaction, 
 use teams_ui::ViewTrace;
 use teams_ui::bridge::Core;
 use teams_ui::chat_view::{
-    ChatView, DEFAULT_QUICK_REACTIONS, MAX_RECEIPT_PEOPLE, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE, SEEN_POLL,
-    SendStatus, quick_reactions,
+    ChatView, DEFAULT_QUICK_REACTIONS, Item, MAX_RECEIPT_PEOPLE, MessageAction, PAGE, QUICK_COUNT, READ_DEBOUNCE,
+    SEEN_POLL, SendStatus, quick_reactions,
 };
+use teams_ui::clock::{self, HourCycle};
 use teams_ui::compose::{
     Candidate, Compose, EVERYONE_MAX_MEMBERS, Mode, PREVIEW_MAX, Quoted, READ_ONLY_APP, TYPING_EVERY, TypingThrottle,
     candidates, load, matching, mention_query, message_of, offered, plain_doc, quotes_of, try_candidates,
@@ -1938,6 +1939,71 @@ fn post_held(rig: &Rig, view: &Entity<ChatView>, cx: &mut VisualTestContext) -> 
     rig.send(deliver(rig, &mine));
     draw(cx);
     mine
+}
+
+/// The view's rows from its day separators on: `day`, a message (`+` when it heads its group) or `pending`.
+fn row_shape(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        view.read(cx)
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Day(_) => Some("day".to_owned()),
+                Item::Message(message) => Some(format!("{}{}", if message.header { "+" } else { "" }, message.id)),
+                Item::Pending(pending) => Some(format!("{}pending", if pending.header { "+" } else { "" })),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Where the time over a message (`<prefix> <time>`, made at `ms`) was drawn, in either hour cycle.
+fn time_bounds(cx: &mut VisualTestContext, prefix: &str, ms: i64) -> Option<gpui::Bounds<gpui::Pixels>> {
+    [HourCycle::Twelve, HourCycle::TwentyFour]
+        .into_iter()
+        .find_map(|cycle| {
+            let time = clock::message_time(ms, &chrono::Local::now(), cycle);
+            let selector: &'static str = Box::leak(format!("{prefix} {time}").into_boxed_str());
+            cx.debug_bounds(selector)
+        })
+}
+
+/// A post sent a day after the account's last message shows under its own day with its time at once, and the sent
+/// message keeps that place and the time's place (QA 1188 Q1).
+#[test]
+fn a_post_on_its_way_keeps_its_day_time_and_place_once_sent() {
+    let day = 24 * 60 * MINUTE;
+    let rig = rig_with(vec![message(NOON - day, LAB_A, "<p>yesterday</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let mut queued = row(9, &post("today"), OutboxState::Pending);
+    queued.created_at = NOON;
+    rig.send(Event::Queued(queued.clone()));
+    draw(cx);
+    let earlier = (NOON - day).to_string();
+    assert_eq!(
+        row_shape(&view, cx),
+        ["day", format!("+{earlier}").as_str(), "day", "+pending"]
+    );
+    let sending = time_bounds(cx, "pending-time-9", NOON).expect("the time over the post on its way");
+
+    let mut sent = queued;
+    sent.state = OutboxState::Sent;
+    rig.send(Event::Outbox(sent.clone()));
+    let mut mine = message(NOON + 1, LAB_A, "<p>today</p>");
+    mine.client_message_id = Some(sent.client_message_id);
+    rig.send(deliver(&rig, &mine));
+    draw(cx);
+    let id = mine.id.clone();
+    assert_eq!(
+        row_shape(&view, cx),
+        ["day", format!("+{earlier}").as_str(), "day", format!("+{id}").as_str()]
+    );
+    let shown = time_bounds(cx, &format!("message-time-{id}"), NOON + 1).expect("the time over the sent message");
+    assert_eq!(
+        shown.right(),
+        sending.right(),
+        "the time doesn't move as the post is sent"
+    );
 }
 
 #[test]

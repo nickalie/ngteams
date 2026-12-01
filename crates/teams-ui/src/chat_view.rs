@@ -5520,14 +5520,17 @@ fn pending_row(
         let time = clock::message_time(pending.created_at, &Local::now(), clock::cycle(cx));
         let label = time.clone();
         div()
-            .debug_selector(move || format!("pending-time-{row} {label}"))
             .h(rems(HEADER_REMS))
             .pr(px(MARK_COLUMN))
             .flex()
             .items_center()
             .text_sm()
             .text_color(rgb(palette.muted_foreground))
-            .child(time)
+            .child(
+                div()
+                    .debug_selector(move || format!("pending-time-{row} {label}"))
+                    .child(time),
+            )
     });
     let bubble = bubble_surface(
         div().max_w(relative(0.8)).px(px(BUBBLE_INSET)).py_2().rounded_lg(),
@@ -6069,8 +6072,11 @@ fn header_line(
         }
     });
     let app = (item.name_mark == NameMark::App).then(|| app_mark(id, palette));
+    // the account's own time stands over its bubble's edge, not over the send status beside it, as Teams' does
+    let inset = if item.own { MARK_COLUMN } else { 0.0 };
     div()
         .h(rems(HEADER_REMS))
+        .pr(px(inset))
         .flex()
         .gap_3()
         .items_center()
