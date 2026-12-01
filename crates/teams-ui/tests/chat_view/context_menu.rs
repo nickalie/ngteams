@@ -40,10 +40,14 @@ fn window(rig: &Rig) -> (Entity<ChatView>, &'static mut VisualTestContext) {
 }
 
 fn window_with(rig: &Rig, settings: Settings) -> (Entity<ChatView>, &'static mut VisualTestContext) {
+    window_sized(rig, settings, 800.0)
+}
+
+fn window_sized(rig: &Rig, settings: Settings, width: f32) -> (Entity<ChatView>, &'static mut VisualTestContext) {
     let parts = parts::parts(rig, settings, Arc::new(ViewTrace::off()));
     let app: &'static mut gpui::TestAppContext = Box::leak(Box::new(rig.cx.clone()));
     let (view, cx) = app.add_window_view(|window, cx| ChatView::new(parts, AB.to_owned(), window, cx));
-    cx.simulate_resize(size(px(800.0), px(600.0)));
+    cx.simulate_resize(size(px(width), px(600.0)));
     draw(cx);
     (view, cx)
 }
@@ -72,6 +76,14 @@ fn right_click(cx: &mut VisualTestContext, at: Point<Pixels>) {
 fn right_click_bubble(cx: &mut VisualTestContext, id: &str) -> Point<Pixels> {
     let bubble = bounds(cx, &format!("bubble-{id}")).unwrap_or_else(|| panic!("bubble {id} is shown"));
     let at = point(bubble.left() + px(4.0), bubble.center().y);
+    right_click(cx, at);
+    at
+}
+
+/// A right click on the text of message `id`, where [`select_word`] clicks; where it was.
+fn right_click_text(cx: &mut VisualTestContext, id: &str) -> Point<Pixels> {
+    let bubble = bounds(cx, &format!("bubble-{id}")).unwrap_or_else(|| panic!("bubble {id} is shown"));
+    let at = point(bubble.left() + px(20.0), bubble.center().y);
     right_click(cx, at);
     at
 }
@@ -281,7 +293,7 @@ fn a_right_click_on_another_message_than_the_selected_text_opens_that_messages_m
     let rig = three();
     let (view, cx) = window(&rig);
     select_word(&view, cx, "1");
-    right_click_bubble(cx, "2");
+    right_click_text(cx, "2");
     assert_eq!(open(&view, cx).as_deref(), Some("2"));
     assert!(!shown(cx, "selection-menu"), "the selection's menu does not open");
 }
@@ -345,4 +357,40 @@ fn the_translation_list_translates_with_translate_on_the_bar_and_does_not_move_t
         list.left() >= menu.right(),
         "the list is on the menu's right: {list:?} {menu:?}"
     );
+}
+
+#[test]
+fn the_translation_list_of_an_own_message_at_the_right_edge_opens_on_the_menus_left() {
+    let rig = three();
+    let mut settings = Settings::default();
+    settings.show_bar_item(LAB_A, BarItem::Translate, true);
+    let (_, cx) = window_with(&rig, settings);
+    let bubble = bounds(cx, "bubble-2").expect("bubble 2 is shown");
+    right_click(cx, point(bubble.right() - px(4.0), bubble.center().y));
+    let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    click(cx, "action-translation");
+    let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    assert_eq!(bounds(cx, "message-menu"), Some(menu), "the menu keeps its place");
+    assert!(
+        list.right() <= menu.left(),
+        "the list is on the menu's left: {list:?} {menu:?}"
+    );
+}
+
+#[test]
+fn a_list_with_no_space_beside_the_menu_goes_in_its_row_and_does_not_cover_it() {
+    let rig = three();
+    let mut settings = Settings::default();
+    settings.show_bar_item(LAB_A, BarItem::Translate, true);
+    let (_, cx) = window_sized(&rig, settings, 500.0);
+    right_click_bubble(cx, "1");
+    click(cx, "action-translation");
+    draw(cx);
+    let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    assert!(
+        list.left() >= menu.right(),
+        "the list is beside the menu: {list:?} {menu:?}"
+    );
+    assert!(list.right() <= px(500.0), "the list stays in the window: {list:?}");
 }

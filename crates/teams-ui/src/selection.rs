@@ -129,10 +129,10 @@ impl TextSelection {
         self.range().is_none()
     }
 
-    /// Whether `spot` is in the selected range (its ends too).
+    /// Whether the character that starts at `spot` is selected.
     #[must_use]
     pub fn contains(&self, spot: &Spot) -> bool {
-        self.range().is_some_and(|(start, end)| (&start..=&end).contains(&spot))
+        self.range().is_some_and(|(start, end)| (&start..&end).contains(&spot))
     }
 
     /// Selects from `anchor` to `head`.
@@ -598,11 +598,10 @@ impl SelectableText {
                     }
                 }
                 MouseButton::Right => {
-                    let on_selection = |place: &&Place| {
-                        place
-                            .selection
-                            .contains(&place.spot(closest_index(&layout, event.position)))
-                    };
+                    // only a character under the pointer, not the nearest one
+                    let under = layout.index_for_position(event.position).ok();
+                    let on_selection =
+                        |place: &&Place| under.is_some_and(|index| place.selection.contains(&place.spot(index)));
                     if let Some(place) = place.as_ref().filter(on_selection) {
                         place.selection.open_menu(event.position);
                         cx.stop_propagation();
@@ -945,6 +944,15 @@ mod tests {
         assert_eq!(word_at(text, text.len()), 19..20);
         assert_eq!(word_at("", 0), 0..0);
         assert_eq!(word_at("привет мир", 3), 0..12);
+    }
+
+    #[test]
+    fn the_character_after_the_selection_is_not_in_it() {
+        let selection = TextSelection::default();
+        selection.select(spot(1, &[0], 6), spot(1, &[0], 0));
+        assert!(selection.contains(&spot(1, &[0], 0)));
+        assert!(selection.contains(&spot(1, &[0], 5)));
+        assert!(!selection.contains(&spot(1, &[0], 6)));
     }
 
     #[test]

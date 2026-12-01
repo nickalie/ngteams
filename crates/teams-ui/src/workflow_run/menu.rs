@@ -187,13 +187,16 @@ pub fn separator(palette: Palette) -> AnyElement {
     div().my_1().h(px(1.0)).bg(rgb(palette.border)).into_any_element()
 }
 
+/// The width of a [`panel`], px.
+pub const PANEL_WIDTH: f32 = 260.0;
+
 /// A floating menu panel, as the message menu's.
 #[must_use]
 pub fn panel(id: &'static str, palette: Palette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .debug_selector(move || id.to_owned())
-        .w(px(260.0))
+        .w(px(PANEL_WIDTH))
         .p_1()
         .flex()
         .flex_col()

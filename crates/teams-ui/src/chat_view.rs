@@ -5020,7 +5020,7 @@ impl ChatView {
         let (offers_workflows, workflows) = self.menu_workflows(&message, cx);
         // apps' actions on a message that takes the account's writes, beside the workflows or alone
         let offers_apps = !actions.is_empty() && !self.message_app_actions().is_empty();
-        // the list and the menu share their holder: a taller list would push the menu out
+        // beside the bar's menu the list shares its holder: a taller list would push the menu out
         let more = (offers_workflows || offers_apps)
             .then(|| self.more_actions_list(&message, &workflows, offers_workflows, palette, cx))
             .flatten()
@@ -5056,7 +5056,7 @@ impl ChatView {
         let placed = match pointer {
             Some(pointer) => {
                 let side = translation_menu.or(more.map(IntoElement::into_any_element));
-                self.context_placed(pointer, menu, side, cx)
+                self.context_placed(pointer, menu, side, window, cx)
             }
             None => anchored()
                 .anchor(gpui::Anchor::TopRight)

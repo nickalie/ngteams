@@ -23,6 +23,29 @@ use crate::theme::Palette;
 /// The side of a reaction's button in the menu's row, px.
 const REACTION_BUTTON: f32 = 32.0;
 
+/// The space between the menu and its open list, px.
+const SIDE_GAP: f32 = 4.0;
+
+/// A holder at the pointer `at`: its top left corner there, or on the other side when it has no space, in the window.
+fn pointer_anchored(at: Point<Pixels>) -> gpui::Anchored {
+    gpui::anchored()
+        .attach(Bounds::new(at, gpui::size(px(0.0), px(0.0))), gpui::Anchor::BottomRight)
+        .snap_to_window_with_margin(px(super::MENU_MARGIN))
+}
+
+/// Whether a list fits on the right or on the left of a menu `width` wide that a right click at `at` opened, in a
+/// window `viewport` wide. It is found from the pointer, not from where the menu was drawn, so the choice is stable.
+fn list_fits_beside(at: Point<Pixels>, width: Pixels, viewport: Pixels) -> bool {
+    let margin = px(super::MENU_MARGIN);
+    let list = px(SIDE_GAP + crate::workflow_run::menu::PANEL_WIDTH);
+    let left = if at.x + width + margin <= viewport {
+        at.x
+    } else {
+        (at.x - width).max(margin)
+    };
+    left + width + list + margin <= viewport || left - list >= margin
+}
+
 impl ChatView {
     /// A right click at `at` on `message`: its menu opens there, with the keys in it. A message that offers no action
     /// opens nothing.
@@ -46,28 +69,35 @@ impl ChatView {
 
     /// The menu that a right click opened, its top left corner at the pointer, and its open list (`side`) on its
     /// right, or on its left when the right has no space. Each has its own anchor, so the list does not move the menu.
+    /// When the list fits on neither side, the menu and the list go in one row that stays in the window.
     pub(super) fn context_placed(
         &self,
         at: Point<Pixels>,
         menu: impl IntoElement,
         side: Option<AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let menu = gpui::anchored()
-            .attach(Bounds::new(at, gpui::size(px(0.0), px(0.0))), gpui::Anchor::BottomRight)
+        let viewport = window.viewport_size().width;
+        let holder = Self::menu_keys_on(div(), cx);
+        let Some((list, menu_at)) = side.zip(self.menu_at.get()) else {
+            return holder
+                .child(pointer_anchored(at).child(div().pt_1().child(menu)))
+                .into_any_element();
+        };
+        if !list_fits_beside(at, menu_at.size.width, viewport) {
+            let row = div().pt_1().flex().items_start().gap_1().child(menu).child(list);
+            return holder.child(pointer_anchored(at).child(row)).into_any_element();
+        }
+        let side = gpui::anchored()
+            .attach(menu_at, gpui::Anchor::TopRight)
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(SIDE_GAP), px(0.0)))
             .snap_to_window_with_margin(px(super::MENU_MARGIN))
-            .child(div().pt_1().child(menu));
-        let side = side.zip(self.menu_at.get()).map(|(list, menu_at)| {
-            gpui::anchored()
-                .attach(menu_at, gpui::Anchor::TopRight)
-                .anchor(gpui::Anchor::TopLeft)
-                .offset(gpui::point(px(4.0), px(0.0)))
-                .snap_to_window_with_margin(px(super::MENU_MARGIN))
-                .child(list)
-        });
-        Self::menu_keys_on(div(), cx)
-            .child(menu)
-            .children(side)
+            .child(list);
+        holder
+            .child(pointer_anchored(at).child(div().pt_1().child(menu)))
+            .child(side)
             .into_any_element()
     }
 
