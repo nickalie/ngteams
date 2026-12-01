@@ -270,6 +270,7 @@ impl Block {
     /// Puts `runs` at `offset`; the offset after them.
     pub fn insert_runs(&mut self, offset: usize, runs: Vec<Run>) -> usize {
         let offset = self.snap(offset, true);
+        self.release_joined_at(offset);
         let len: usize = runs.iter().map(|run| run.text.len()).sum();
         let index = self.split_at(offset);
         self.runs.splice(index..index, runs);
@@ -280,6 +281,7 @@ impl Block {
     /// Cuts the block at `offset`: what follows it, as runs.
     pub fn split_off(&mut self, offset: usize) -> Vec<Run> {
         let offset = self.snap(offset, true);
+        self.release_joined_at(offset);
         let index = self.split_at(offset);
         let tail = self.runs.split_off(index);
         self.normalize();
@@ -401,22 +403,46 @@ impl Block {
     /// Frees from its hold ([`Attrs::held`]) each web address that a deletion of `range` cuts into but does not take
     /// whole: the user changed it, as typing in it does.
     fn release_cut_addresses(&mut self, range: Range<usize>) {
+        if !self.is_holding() {
+            return;
+        }
         for one in find_links(&self.text()) {
             let cut = one.range.start < range.end && range.start < one.range.end;
             let whole = range.start <= one.range.start && one.range.end <= range.end;
             if cut && !whole {
-                self.apply(one.range, &|attrs: &mut Attrs| attrs.held = false);
+                self.release(&one.range);
             }
         }
     }
 
-    /// Frees from its hold the web address that a deletion joined at `offset`: one with text on both sides of it.
+    /// Frees from its hold the web address with text on both sides of `offset`: one that a deletion joined there,
+    /// or that text put or a cut made there divides.
     fn release_joined_at(&mut self, offset: usize) {
+        if !self.is_holding() {
+            return;
+        }
         for one in find_links(&self.text()) {
             if one.range.start < offset && offset < one.range.end {
-                self.apply(one.range, &|attrs: &mut Attrs| attrs.held = false);
+                self.release(&one.range);
             }
         }
+    }
+
+    fn is_holding(&self) -> bool {
+        self.runs.iter().any(|run| run.attrs.held)
+    }
+
+    /// Frees each run that `range` touches from its hold. It splits no run, so that a mention next to it stays whole.
+    fn release(&mut self, range: &Range<usize>) {
+        let mut at = 0;
+        for run in &mut self.runs {
+            let start = at;
+            at += run.text.len();
+            if start < range.end && range.start < at {
+                run.attrs.held = false;
+            }
+        }
+        self.normalize();
     }
 
     /// Whether the web address at `range` may be made a link of by itself: it is free, and not all of it is held.

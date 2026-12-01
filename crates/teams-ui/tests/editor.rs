@@ -7,6 +7,7 @@
 #![cfg(test)]
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _,
@@ -940,6 +941,79 @@ fn a_deletion_next_to_a_plain_address_of_a_loaded_message_keeps_it_plain() {
         built.contains("<a href=\"https://a.test/file\""),
         "a deletion at the end of an address links it: {built}"
     );
+}
+
+#[test]
+fn a_deletion_that_joins_two_plain_addresses_of_a_loaded_message_links_them() {
+    let load = |html: &str| from_nodes(&parse_html(html).nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let mut doc = load("<p>see https://a.test/x https://b.test/y</p>");
+    doc.delete(Pos::new(0, 20), Pos::new(0, 21));
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://a.test/xhttps://b.test/y\""),
+        "the joined address is linked: {built}"
+    );
+
+    let mut doc = load("<p>see https://a.test/x</p><p>https://b.test/y</p>");
+    doc.delete(Pos::new(0, 20), Pos::new(1, 0));
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://a.test/xhttps://b.test/y\""),
+        "two lines joined link it: {built}"
+    );
+}
+
+#[test]
+fn text_or_a_new_line_put_inside_a_plain_address_of_a_loaded_message_links_it() {
+    let load = |html: &str| from_nodes(&parse_html(html).nodes, &HashMap::<String, String>::new(), Load::Edit).unwrap();
+    let mut doc = load("<p>see https://a.test/xyz</p>");
+    doc.insert_text(Pos::new(0, 20), " ", Attrs::default());
+    doc.blocks[0].autolink_word_before(21);
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://a.test/x\""),
+        "a space typed in it links it: {built}"
+    );
+
+    let mut doc = load("<p>see https://a.test/xyz</p>");
+    doc.split(Pos::new(0, 20));
+    doc.blocks[0].autolink_word_before(20);
+    let built = saved_html(&doc);
+    assert!(
+        built.contains("<a href=\"https://a.test/x\""),
+        "Enter in it links it: {built}"
+    );
+}
+
+#[test]
+fn a_deletion_next_to_a_mention_keeps_the_mention_whole() {
+    let mention = || Attrs {
+        mention: Some("8:orgid:00000000-0000-4000-8000-00000000000b".to_owned()),
+        ..Attrs::default()
+    };
+    let held = Attrs {
+        held: true,
+        ..Attrs::default()
+    };
+    for address in [Attrs::default(), held] {
+        let mut doc = Doc::new(vec![Block::new(
+            Kind::Paragraph,
+            0,
+            vec![
+                Run::new("see ", Attrs::default()),
+                Run::new("https://a.test", address),
+                Run::new(" ", Attrs::default()),
+                Run::new("Bob Smith", mention()),
+            ],
+        )]);
+        doc.delete(Pos::new(0, 18), Pos::new(0, 19));
+        assert_eq!(
+            doc.blocks[0].mention_ranges(),
+            vec![Range { start: 18, end: 27 }],
+            "{:?}",
+            doc.blocks[0]
+        );
+    }
 }
 
 #[test]
