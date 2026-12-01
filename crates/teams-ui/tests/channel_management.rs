@@ -672,7 +672,30 @@ fn a_create_that_still_reads_no_address_fails_once_without_a_second_create() {
 }
 
 #[test]
-fn try_again_after_a_failed_create_creates_again() {
+fn try_again_after_a_refused_create_creates_again() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"), ChannelData(serde_json::json!({})));
+    let (shell, cx) = shell(&rig);
+    *rig.core.team_written.lock().unwrap() = None;
+    *rig.core.team_refusal.lock().unwrap() = Some("MadeUpRefusal".to_owned());
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed").is_some());
+    *rig.core.team_written.lock().unwrap() = Some(teams_core::TeamWritten::default());
+    click(cx, "channel-management-reload");
+    assert_eq!(
+        email_writes(&rig),
+        [ChannelChange::CreateEmail, ChannelChange::CreateEmail]
+    );
+    click(cx, "channel-management-reload");
+    assert_eq!(email_writes(&rig).len(), 2, "a create that worked is not sent again");
+}
+
+#[test]
+fn try_again_after_a_create_with_an_unknown_outcome_only_reads() {
     let rig = Rig::start();
     rig.core
         .channel_data
@@ -685,12 +708,8 @@ fn try_again_after_a_failed_create_creates_again() {
     assert!(bounds(cx, "channel-email-failed").is_some());
     *rig.core.team_written.lock().unwrap() = Some(teams_core::TeamWritten::default());
     click(cx, "channel-management-reload");
-    assert_eq!(
-        email_writes(&rig),
-        [ChannelChange::CreateEmail, ChannelChange::CreateEmail]
-    );
-    click(cx, "channel-management-reload");
-    assert_eq!(email_writes(&rig).len(), 2, "a create that worked is not sent again");
+    assert_eq!(email_writes(&rig), [ChannelChange::CreateEmail], "no blind resend");
+    assert!(bounds(cx, "channel-email-failed").is_some());
 }
 
 #[test]

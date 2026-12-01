@@ -70,7 +70,7 @@ pub(super) struct Email {
     /// The chosen sender type's wire key.
     pub senders: String,
     pub advanced: bool,
-    /// Set once the dialog creates: a later empty read, Try again too, fails; a failed create clears it.
+    /// Set once the dialog creates: a later empty read, Try again too, fails; only Teams' coded refusal clears it.
     pub created: bool,
     pub problem: Option<&'static str>,
 }
@@ -121,7 +121,10 @@ impl ChannelManagement {
     }
 
     fn create_failed(&mut self, error: &EngineError) {
-        self.email.created = false;
+        // Without Teams' code the create may have landed, and a second one would be a blind resend.
+        if matches!(error, EngineError::TeamNotChanged { code: Some(_) }) {
+            self.email.created = false;
+        }
         self.email_failed(error);
     }
 

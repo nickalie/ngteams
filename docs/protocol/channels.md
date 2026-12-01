@@ -414,7 +414,8 @@ Seen 2026-12-01 in browser Teams (`team-manage`, a lab-only team). All requests 
 
 The native dialog does the same. Any other failure than `404` `NotFound` is a failure, never a reason to create.
 A create whose next read still has no address is a failure too, and Try again then only reads again, so the dialog
-never creates twice; only a failed create lets Try again create. Only a team's owners see Remove and Advanced
+never creates twice; only a create that Teams refused with its error code lets Try again create. A create with an
+unknown outcome (no answer, or no code) keeps Try again to a read. Only a team's owners see Remove and Advanced
 settings. The read-only mode does not offer Get email address.
 
 ### Sections and the rest
