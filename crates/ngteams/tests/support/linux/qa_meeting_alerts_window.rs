@@ -10,7 +10,7 @@
 //!   the calendar's bar, goes out once, and its notice goes with its card. An occurrence asks "Change the reminder
 //!   for": Cancel sends nothing, "This event" patches the occurrence, "All events in the series" its master. A
 //!   cancelled and an all-day event show no switch.
-//! - **The read-only mode** (`read-only`): the card shows no switch, and nothing goes out.
+//! - **The read-only mode** (`read-only`): the card shows no switch, and no alert write goes out.
 //! - **The banner** (`banner`, a meeting that runs now and an event that is not online): the event that is not online
 //!   shows no switch. Meeting started off: no banner for the pushed start nor for the chat's start. A muted group
 //!   chat: no banner for its Meet now; unmuted, one. Meeting started on again: the pushed start shows the banner.

@@ -151,7 +151,8 @@ impl CalendarView {
 
     /// Shows `notice` on the card of `carded`, or in the calendar's bar when that card has closed.
     fn alerts_say(&mut self, carded: &str, notice: &'static str, cx: &mut Context<Self>) {
-        match self.alerts.as_mut().filter(|alerts| alerts.event == carded) {
+        let shown = self.card.as_ref().is_some_and(|shown| shown.event.id == carded);
+        match self.alerts.as_mut().filter(|alerts| shown && alerts.event == carded) {
             Some(alerts) => {
                 alerts.notice = Some(notice);
                 cx.notify();

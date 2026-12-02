@@ -1646,6 +1646,42 @@ fn a_refused_reminder_whose_card_closed_says_so_in_the_calendar() {
 }
 
 #[test]
+fn a_refused_reminder_whose_card_gave_way_to_another_says_so_in_the_calendar() {
+    let rig = Rig::start();
+    rig.core.calendar.lock().unwrap().hold_writes = true;
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    click(cx, "calendar-card-reminder");
+    let other = Shown::of(std::rc::Rc::new(alerted_meeting("other", 11))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(other, cx)));
+    for answer in std::mem::take(&mut rig.core.calendar.lock().unwrap().held_writes) {
+        answer.send(Err(teams_core::EngineError::CalendarUnread));
+    }
+    draw(cx);
+    let said = cx.update(|_, cx| (view.read(cx).card_notice(), view.read(cx).notice()));
+    assert_eq!(said, (None, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED)));
+}
+
+#[test]
+fn a_refused_reminder_whose_card_gave_way_to_edit_says_so_in_the_calendar() {
+    let rig = Rig::start();
+    rig.core.calendar.lock().unwrap().hold_writes = true;
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    click(cx, "calendar-card-reminder");
+    cx.update(|_, cx| view.update(cx, |view, cx| view.edit_event("alerted".into(), cx)));
+    draw(cx);
+    for answer in std::mem::take(&mut rig.core.calendar.lock().unwrap().held_writes) {
+        answer.send(Err(teams_core::EngineError::CalendarUnread));
+    }
+    draw(cx);
+    let said = cx.update(|_, cx| (view.read(cx).card_notice(), view.read(cx).notice()));
+    assert_eq!(said, (None, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED)));
+}
+
+#[test]
 fn a_muted_meeting_chat_shows_its_meeting_started_switch_off() {
     let rig = Rig::start();
     rig.core.channel_data.lock().unwrap().insert(
@@ -1751,6 +1787,8 @@ fn a_whole_read_that_comes_after_a_refused_reminder_still_gives_the_reminder() {
     draw(cx);
     answered(&rig);
     click(cx, "calendar-card-reminder");
+    let said = cx.update(|_, cx| view.read(cx).card_notice());
+    assert_eq!(said, None, "a new try clears it");
     assert!(matches!(
         rig.core.calendar.lock().unwrap().writes.as_slice(),
         [EventWrite::Reminder { minutes: None, .. }, EventWrite::Reminder { id, minutes: Some(15) }] if id == "alerted"
