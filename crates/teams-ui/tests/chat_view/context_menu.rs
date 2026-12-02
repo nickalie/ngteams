@@ -1,9 +1,9 @@
 //! A right click on a message opens Teams' context menu at the pointer, on GPUI's test context over the fake engine:
 //! the quick reactions in a row, then the message's actions in Teams' order (Edit and Delete only on the account's
 //! own), each doing what its row of "More options" does; Escape, a click outside or a row closes it, and the keys move
-//! through it, and Escape gives them back. It stays in the window, and its open list does not move it. A right click
-//! on a link or on selected text opens their menus instead; on a system line, nothing. The messages and ids are made
-//! up.
+//! through it, and Escape gives them back. It stays in the window, and its open list does not move it when the list
+//! fits beside it. A right click on a link or on selected text opens their menus instead; on a system line, nothing.
+//! The messages and ids are made up.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -378,19 +378,80 @@ fn the_translation_list_of_an_own_message_at_the_right_edge_opens_on_the_menus_l
 }
 
 #[test]
-fn a_list_with_no_space_beside_the_menu_goes_in_its_row_and_does_not_cover_it() {
+fn a_list_with_no_space_beside_the_menu_goes_in_one_row_with_it_and_the_menu_moves() {
     let rig = three();
     let mut settings = Settings::default();
     settings.show_bar_item(LAB_A, BarItem::Translate, true);
     let (_, cx) = window_sized(&rig, settings, 500.0);
-    right_click_bubble(cx, "1");
+    let at = right_click_bubble(cx, "1");
+    let before = bounds(cx, "message-menu").expect("the menu is drawn");
+    assert!(
+        before.left() >= at.x - px(1.0),
+        "the menu opens at the pointer: {before:?} {at:?}"
+    );
     click(cx, "action-translation");
     draw(cx);
     let menu = bounds(cx, "message-menu").expect("the menu is drawn");
     let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
     assert!(
-        list.left() >= menu.right(),
-        "the list is beside the menu: {list:?} {menu:?}"
+        menu.left() < before.left(),
+        "the row moves the menu: {menu:?} {before:?}"
+    );
+    assert!(
+        list.left() >= menu.right() && list.left() - menu.right() <= px(8.0),
+        "the list is next to the menu in its row: {list:?} {menu:?}"
     );
     assert!(list.right() <= px(500.0), "the list stays in the window: {list:?}");
+}
+
+#[test]
+fn with_client_decorations_the_list_does_not_cover_the_menu_near_the_right_edge() {
+    let long = "theirs, made up, a long made-up message that goes across most of the chat";
+    let rig = rig_with(vec![message("1", LAB_B, &format!("<p>{long}</p>"), NOON)]);
+    let mut settings = Settings::default();
+    settings.show_bar_item(LAB_A, BarItem::Translate, true);
+    let (_, cx) = window_sized(&rig, settings, 650.0);
+    cx.update(|window, _| window.set_client_inset(px(20.0)));
+    draw(cx);
+    let bubble = bounds(cx, "bubble-1").expect("bubble 1 is shown");
+    // in the strip where the menu flips only because of the 20 px shadow
+    let at = point(px(436.0), bubble.top() + px(4.0));
+    assert!(bubble.contains(&at), "the click is on the bubble: {bubble:?}");
+    right_click(cx, at);
+    click(cx, "action-translation");
+    draw(cx);
+    let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    assert!(
+        list.left() >= menu.right() || list.right() <= menu.left(),
+        "the list does not cover the menu: {list:?} {menu:?}"
+    );
+    assert!(list.right() <= px(630.0), "the list stays out of the shadow: {list:?}");
+}
+
+/// A left drag from `from` to past the right of the message's text; where the selection starts then.
+fn drag_start(view: &Entity<ChatView>, cx: &mut VisualTestContext, from: Point<Pixels>, past: Pixels) -> Option<usize> {
+    cx.update(|_, cx| view.read(cx).text_selection().clear());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    let to = point(past, from.y);
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    draw(cx);
+    cx.update(|_, cx| view.read(cx).text_selection().range().map(|(start, _)| start.offset))
+}
+
+#[test]
+fn a_right_click_on_the_character_before_the_selection_opens_the_messages_menu() {
+    let rig = three();
+    let (view, cx) = window(&rig);
+    let bubble = bounds(cx, "bubble-1").expect("bubble 1 is shown");
+    let y = bubble.center().y;
+    // the first spot whose nearest gap is after the first character: still on that character
+    let at = (0..120_u8)
+        .map(|step| point(bubble.left() + px(f32::from(step) * 0.5), y))
+        .find(|from| drag_start(&view, cx, *from, bubble.right() + px(40.0)) == Some(1))
+        .expect("a drag selects from the second character");
+    right_click(cx, at);
+    assert!(!shown(cx, "selection-menu"), "the selection's menu does not open");
+    assert_eq!(open(&view, cx).as_deref(), Some("1"));
 }

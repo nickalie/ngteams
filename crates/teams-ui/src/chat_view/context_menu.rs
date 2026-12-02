@@ -6,7 +6,8 @@
 //!
 //! It is the menu of "More options" ([`ChatView::options_overlay`]): the same rows, keys, lists and actions. Only its
 //! place and its first rows are different. It opens at the pointer and moves to the other side of the pointer when
-//! it has no space, then stays in the window. The keys go into it, so Up and Down move through its rows. A system
+//! it has no space, then stays in the window. Its open list goes beside it; only when neither side has space do the
+//! two go in one row, and the menu moves. The keys go into it, so Up and Down move through its rows. A system
 //! message opens nothing. A right click on a link, on selected text or on a file card opens the menu of that thing
 //! instead (`crate::selection`, `crate::files`).
 
@@ -33,17 +34,44 @@ fn pointer_anchored(at: Point<Pixels>) -> gpui::Anchored {
         .snap_to_window_with_margin(px(super::MENU_MARGIN))
 }
 
-/// Whether a list fits on the right or on the left of a menu `width` wide that a right click at `at` opened, in a
-/// window `viewport` wide. It is found from the pointer, not from where the menu was drawn, so the choice is stable.
-fn list_fits_beside(at: Point<Pixels>, width: Pixels, viewport: Pixels) -> bool {
-    let margin = px(super::MENU_MARGIN);
-    let list = px(SIDE_GAP + crate::workflow_run::menu::PANEL_WIDTH);
-    let left = if at.x + width + margin <= viewport {
-        at.x
-    } else {
-        (at.x - width).max(margin)
-    };
-    left + width + list + margin <= viewport || left - list >= margin
+/// The room across a window for an anchored holder: its width and its client inset (the shadow of client-side
+/// decorations, which is not room).
+#[derive(Clone, Copy)]
+struct Room {
+    viewport: Pixels,
+    inset: Pixels,
+}
+
+impl Room {
+    /// How far a holder from `left`, `width` wide, goes past the visible part of the window.
+    fn overflow(self, left: Pixels, width: Pixels) -> Pixels {
+        (self.inset - left).max(px(0.0)) + (left + width - (self.viewport - self.inset)).max(px(0.0))
+    }
+
+    /// The left edge that `gpui::anchored` gives a holder `width` wide attached `gap` away on the right of the span
+    /// `target`: on its left when that goes less past the window, then snapped in with the menu's margin.
+    fn attached_left(self, target: (Pixels, Pixels), width: Pixels, gap: Pixels) -> Pixels {
+        let mut left = target.1 + gap;
+        let overflow = self.overflow(left, width);
+        let flipped = target.0 - gap - width;
+        if overflow > px(0.0) && self.overflow(flipped, width) < overflow {
+            left = flipped;
+        }
+        let margin = px(super::MENU_MARGIN) + self.inset;
+        if left + width > self.viewport {
+            left = self.viewport - width - margin;
+        }
+        if left < px(0.0) { margin } else { left }
+    }
+}
+
+/// Whether a list goes beside a menu `width` wide that a right click at `at` opened, and does not cover it. It is
+/// found from the pointer, not from where the menu was drawn, so the choice is stable.
+fn list_fits_beside(at: Point<Pixels>, width: Pixels, room: Room) -> bool {
+    let list = px(crate::workflow_run::menu::PANEL_WIDTH);
+    let menu = room.attached_left((at.x, at.x), width, px(0.0));
+    let left = room.attached_left((menu, menu + width), list, px(SIDE_GAP));
+    left >= menu + width || left + list <= menu
 }
 
 impl ChatView {
@@ -69,7 +97,8 @@ impl ChatView {
 
     /// The menu that a right click opened, its top left corner at the pointer, and its open list (`side`) on its
     /// right, or on its left when the right has no space. Each has its own anchor, so the list does not move the menu.
-    /// When the list fits on neither side, the menu and the list go in one row that stays in the window.
+    /// When the list fits on neither side, the menu and the list go in one row at the pointer that stays in the window,
+    /// so the menu moves when the list opens; a window narrower than the row cuts the row's right end.
     pub(super) fn context_placed(
         &self,
         at: Point<Pixels>,
@@ -78,14 +107,17 @@ impl ChatView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let viewport = window.viewport_size().width;
+        let room = Room {
+            viewport: window.viewport_size().width,
+            inset: window.client_inset().unwrap_or_default(),
+        };
         let holder = Self::menu_keys_on(div(), cx);
         let Some((list, menu_at)) = side.zip(self.menu_at.get()) else {
             return holder
                 .child(pointer_anchored(at).child(div().pt_1().child(menu)))
                 .into_any_element();
         };
-        if !list_fits_beside(at, menu_at.size.width, viewport) {
+        if !list_fits_beside(at, menu_at.size.width, room) {
             let row = div().pt_1().flex().items_start().gap_1().child(menu).child(list);
             return holder.child(pointer_anchored(at).child(row)).into_any_element();
         }
@@ -240,5 +272,41 @@ impl ChatView {
             self.side_list = None;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{point, px};
+
+    use super::{Room, list_fits_beside};
+
+    const MENU: f32 = 200.0;
+
+    fn fits(x: f32, viewport: f32, inset: f32) -> bool {
+        let room = Room {
+            viewport: px(viewport),
+            inset: px(inset),
+        };
+        list_fits_beside(point(px(x), px(100.0)), px(MENU), room)
+    }
+
+    #[test]
+    fn the_shadow_of_client_decorations_is_not_room_for_the_menu_or_its_list() {
+        // the menu flips to the pointer's left, and the list on its left would snap over it
+        assert!(!fits(436.0, 650.0, 20.0));
+        assert!(fits(436.0, 650.0, 0.0));
+    }
+
+    #[test]
+    fn the_menu_flips_only_when_it_goes_past_the_window_not_its_margin() {
+        // the menu stays at 395 and the list fits on its left, at 131
+        assert!(fits(395.0, 600.0, 0.0));
+    }
+
+    #[test]
+    fn a_list_with_room_on_neither_side_does_not_fit() {
+        assert!(!fits(250.0, 500.0, 0.0));
+        assert!(fits(20.0, 800.0, 0.0));
     }
 }
