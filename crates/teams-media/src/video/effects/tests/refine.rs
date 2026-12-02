@@ -9,7 +9,9 @@ use super::super::edge::{
     self, EdgeRefiner, FEATHER_PASSES, FEATHER_RADIUS, GUIDE_EPSILON, GUIDE_RADIUS, SETTLE, work_size,
 };
 use super::super::segment::{MODEL_HEIGHT, MODEL_WIDTH};
+use super::super::{Backdrop, STOCK, to_usize};
 use super::{median, ramp};
+use crate::devices::VideoFrame;
 use crate::test_signal::Noise;
 
 /// `edge::box_mean` in its plain form: the window mean per pixel, the edges clipped.
@@ -242,6 +244,50 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
     let mut line = [7; 4];
     empty.row(&[], 0, &mut line, &mut Vec::new());
     assert_eq!(line, [7; 4]);
+}
+
+/// A camera frame `width` by `height` with the synthetic person in its luma.
+fn person_frame(noise: &mut Noise, width: u32, height: u32) -> VideoFrame {
+    let (columns, rows) = (to_usize(width), to_usize(height));
+    let mut frame = ramp(width, height);
+    frame.data[..columns * rows].copy_from_slice(&person_luma(noise, columns, rows));
+    frame
+}
+
+/// The blur and the picture of one compositor, a frame of each size in turn; `None` if the picture is not there.
+fn composited(compositor: &mut Compositor, frame: &VideoFrame, mask: &[u8]) -> Option<[VideoFrame; 2]> {
+    let (mut blurred, mut replaced) = (frame.clone(), frame.clone());
+    compositor.blur(&mut blurred, mask);
+    let picture = compose::backdrop_frame(&Backdrop::Stock(&STOCK[0]), frame.width, frame.height).ok()?;
+    compositor.replace(&mut replaced, mask, &picture);
+    Some([blurred, replaced])
+}
+
+#[test]
+fn a_camera_that_changes_its_size_mid_blur_gets_the_edge_of_its_new_size() {
+    let mut noise = Noise::new(11);
+    let mask = person_mask(&mut noise);
+    let mut kept = Compositor::default();
+    for (width, height) in [
+        (1280, 720),
+        (640, 360),
+        (360, 640),
+        (1280, 720),
+        (320, 180),
+        (1280, 720),
+    ] {
+        let frame = person_frame(&mut noise, width, height);
+        let first = composited(&mut kept, &frame, &mask);
+        assert!(first.is_some(), "{width}x{height}: the picture");
+        // a still camera: the next frame comes out the same, with no flicker
+        assert_eq!(composited(&mut kept, &frame, &mask), first, "{width}x{height} again");
+        // no mask, scaling or buffer of the size before is left
+        assert_eq!(
+            composited(&mut Compositor::default(), &frame, &mask),
+            first,
+            "{width}x{height} after a change"
+        );
+    }
 }
 
 /// What the edge costs on a 720p frame, in a release build (`cargo test --release -p teams-media refine --
