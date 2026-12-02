@@ -386,6 +386,7 @@ fn state(calendar: &Entity<teams_ui::calendar_view::CalendarView>, cx: &App) -> 
         "card": view.card().map(|shown| shown.event.id.clone()),
         "reminder": view.card().map(|shown| format!("{:?}", shown.event.reminder)),
         "notice": view.notice(),
+        "card_notice": view.card_notice(),
         "palette": {"background": hex(palette.background), "brand": hex(palette.brand)},
     })
 }

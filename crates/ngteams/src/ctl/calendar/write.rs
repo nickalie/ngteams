@@ -422,7 +422,8 @@ fn target(write: &EventWrite) -> Option<String> {
         EventWrite::Respond { id, .. }
         | EventWrite::Cancel { id, .. }
         | EventWrite::Delete { id }
-        | EventWrite::Update { id, .. } => Some(id.clone()),
+        | EventWrite::Update { id, .. }
+        | EventWrite::Reminder { id, .. } => Some(id.clone()),
         _ => None,
     }
 }

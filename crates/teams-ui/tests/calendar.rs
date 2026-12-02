@@ -1597,6 +1597,50 @@ fn a_reminder_that_was_not_changed_says_so_and_stays_on() {
     click(cx, "calendar-card-reminder");
     let reminder = cx.update(|_, cx| view.read(cx).card().map(|shown| shown.event.reminder));
     assert_eq!(reminder, Some(teams_core::EventReminder::Before(15)));
+    let said = cx.update(|_, cx| (view.read(cx).card_notice(), view.read(cx).notice()));
+    assert_eq!(
+        said,
+        (Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED), None),
+        "on the card, not the bar"
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("calendar-card-alerts-notice").is_some());
+    // the notice goes with its card
+    let other = Shown::of(std::rc::Rc::new(alerted_meeting("other", 11))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(other, cx)));
+    let said = cx.update(|_, cx| (view.read(cx).card_notice(), view.read(cx).notice()));
+    assert_eq!(said, (None, None));
+}
+
+#[test]
+fn a_refused_meeting_started_says_so_on_its_card_until_the_switch_is_turned_again() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    click(cx, "calendar-card-start-alerts");
+    let said = cx.update(|_, cx| (view.read(cx).card_notice(), view.read(cx).notice()));
+    assert_eq!(said, (Some(teams_ui::calendar_view::START_ALERTS_NOT_CHANGED), None));
+    rig.core.calendar.lock().unwrap().hold_writes = true;
+    click(cx, "calendar-card-start-alerts");
+    let said = cx.update(|_, cx| view.read(cx).card_notice());
+    assert_eq!(said, None, "a new try clears it");
+}
+
+#[test]
+fn a_refused_reminder_whose_card_closed_says_so_in_the_calendar() {
+    let rig = Rig::start();
+    rig.core.calendar.lock().unwrap().hold_writes = true;
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(alerted_meeting("alerted", 9))).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    click(cx, "calendar-card-reminder");
+    cx.update(|_, cx| view.update(cx, teams_ui::calendar_view::CalendarView::close_card));
+    for answer in std::mem::take(&mut rig.core.calendar.lock().unwrap().held_writes) {
+        answer.send(Err(teams_core::EngineError::CalendarUnread));
+    }
+    draw(cx);
     let said = cx.update(|_, cx| view.read(cx).notice());
     assert_eq!(said, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED));
 }
@@ -1697,7 +1741,7 @@ fn a_whole_read_that_comes_after_a_refused_reminder_still_gives_the_reminder() {
     cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
     draw(cx);
     click(cx, "calendar-card-reminder");
-    let said = cx.update(|_, cx| view.read(cx).notice());
+    let said = cx.update(|_, cx| view.read(cx).card_notice());
     assert_eq!(said, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED));
     let held = std::mem::take(&mut rig.core.calendar.lock().unwrap().held_full);
     assert!(!held.is_empty(), "the card's read whole is in flight");

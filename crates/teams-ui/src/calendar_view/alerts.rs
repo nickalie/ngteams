@@ -40,6 +40,8 @@ pub(super) struct CardAlerts {
     sending: bool,
     /// A reminder was sent from the card and not refused: a whole read asked before it no longer tells its reminder.
     reminder_sent: bool,
+    /// What the card says about a change of its alerts that didn't go through; it goes with the card.
+    notice: Option<&'static str>,
 }
 
 impl CardAlerts {
@@ -111,6 +113,7 @@ impl CalendarView {
             asking: None,
             sending: false,
             reminder_sent: false,
+            notice: None,
         });
         let Some(chat) = chat else { return };
         let read = self
@@ -137,6 +140,23 @@ impl CalendarView {
             && !alerts.reminder_sent
         {
             alerts.reminder = reminder;
+        }
+    }
+
+    /// What the open card says about a change of its alerts that didn't go through.
+    #[must_use]
+    pub fn card_notice(&self) -> Option<&'static str> {
+        self.alerts.as_ref().and_then(|alerts| alerts.notice)
+    }
+
+    /// Shows `notice` on the card of `carded`, or in the calendar's bar when that card has closed.
+    fn alerts_say(&mut self, carded: &str, notice: &'static str, cx: &mut Context<Self>) {
+        match self.alerts.as_mut().filter(|alerts| alerts.event == carded) {
+            Some(alerts) => {
+                alerts.notice = Some(notice);
+                cx.notify();
+            }
+            None => self.say(notice, cx),
         }
     }
 
@@ -182,6 +202,7 @@ impl CalendarView {
             )
         });
         let scope = alerts.asking.map(|on| Self::reminder_scope(on, palette, cx));
+        let notice = alerts.notice.map(|notice| alerts_notice(notice, palette));
         Some(
             div()
                 .debug_selector(|| "calendar-card-alerts".to_owned())
@@ -190,7 +211,8 @@ impl CalendarView {
                 .gap_1()
                 .child(reminder)
                 .children(scope)
-                .children(started),
+                .children(started)
+                .children(notice),
         )
     }
 
@@ -267,6 +289,7 @@ impl CalendarView {
         alerts.asking = None;
         alerts.sending = true;
         alerts.reminder_sent = true;
+        alerts.notice = None;
         let id = if series {
             event.series_master_id.clone().unwrap_or_else(|| event.id.clone())
         } else {
@@ -307,7 +330,7 @@ impl CalendarView {
             }
         }
         let Some(touched) = written else {
-            self.say(REMINDER_NOT_CHANGED, cx);
+            self.alerts_say(carded, REMINDER_NOT_CHANGED, cx);
             return;
         };
         if let Some(shown) = self.card.as_mut().filter(|shown| shown.event.id == carded) {
@@ -328,6 +351,7 @@ impl CalendarView {
         let Some(alerts) = self.alerts.as_mut() else { return };
         let Some(chat) = alerts.chat.clone() else { return };
         alerts.sending = true;
+        alerts.notice = None;
         let carded = alerts.event.clone();
         self.trace.record(
             &crate::trace::TraceLine::new("calendar-event", "meeting-started").kind(if on { "on" } else { "off" }),
@@ -350,10 +374,32 @@ impl CalendarView {
             }
         }
         if !written {
-            self.say(START_ALERTS_NOT_CHANGED, cx);
+            self.alerts_say(carded, START_ALERTS_NOT_CHANGED, cx);
         }
         cx.notify();
     }
+}
+
+/// The card's `notice` under its switches, wrapped to the card's width.
+fn alerts_notice(notice: &'static str, palette: Palette) -> gpui::Div {
+    div()
+        .debug_selector(|| "calendar-card-alerts-notice".to_owned())
+        .px_3()
+        .py_2()
+        .flex()
+        .items_start()
+        .gap_2()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.background))
+        .child(
+            div()
+                .flex_none()
+                .pt(px(2.0))
+                .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(palette.brand))),
+        )
+        .child(div().flex_1().min_w_0().text_sm().child(notice))
 }
 
 /// One alert's row: its bell (crossed out while it is off), its name, what it does now, and its `control`.

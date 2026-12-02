@@ -6,9 +6,10 @@
 //!
 //! - **The card** (`card`, the mock's made-up week): an online meeting's card shows both switches (Light and Dark).
 //!   Reminder on and off: one Outlook `PATCH` each. Meeting started off and on: one `PUT` of the chat's `alerts`
-//!   each, and the chat's own properties say so. A refused write shows its notice and goes out once. An occurrence
-//!   asks "Change the reminder for": Cancel sends nothing, "This event" patches the occurrence, "All events in the
-//!   series" its master. A cancelled and an all-day event show no switch.
+//!   each, and the chat's own properties say so. A refused write shows its notice on the card (Light and Dark), not in
+//!   the calendar's bar, goes out once, and its notice goes with its card. An occurrence asks "Change the reminder
+//!   for": Cancel sends nothing, "This event" patches the occurrence, "All events in the series" its master. A
+//!   cancelled and an all-day event show no switch.
 //! - **The read-only mode** (`read-only`): the card shows no switch, and nothing goes out.
 //! - **The banner** (`banner`, a meeting that runs now and an event that is not online): the event that is not online
 //!   shows no switch. Meeting started off: no banner for the pushed start nor for the chat's start. A muted group
@@ -687,13 +688,15 @@ impl<'a> Qa<'a> {
         .ok_or_else(|| format!("{what}: fewer than {count} writes: {:?}", writes(self.world)).into())
     }
 
-    /// Waits until the card's notice is `notice`.
+    /// Waits until the card's notice is `notice`, with no notice in the calendar's bar.
     fn notice_until(&mut self, notice: &str) -> SandboxResult {
         let deadline = Instant::now() + WAIT;
         loop {
             let state = self.ask("state")?;
-            if state["notice"] == notice {
-                return Ok(());
+            if state["card_notice"] == notice {
+                return ensure(state["notice"].is_null(), || {
+                    format!("the notice also shows in the calendar's bar: {state}")
+                });
             }
             if Instant::now() > deadline {
                 return Err(format!("the notice {notice:?} never showed: {state}").into());
@@ -742,11 +745,11 @@ const CARD_CHECKS: [Check; 9] = [
         started_off_on,
     ),
     (
-        "a_refused_reminder_shows_the_notice_and_goes_out_once",
+        "a_refused_reminder_shows_the_notice_on_the_card_and_goes_out_once",
         refused_reminder,
     ),
     (
-        "a_refused_meeting_started_shows_the_notice_and_goes_out_once",
+        "a_refused_meeting_started_shows_the_notice_on_its_card_only_and_goes_out_once",
         refused_started,
     ),
     ("an_occurrence_s_scope_cancel_sends_nothing", scope_cancel),
@@ -842,6 +845,10 @@ fn refused_reminder(qa: &mut Qa<'_>) -> SandboxResult {
     qa.writes_until("the refused reminder", before + 1, World::reminder_writes)?;
     qa.notice_until(teams_ui::calendar_view::REMINDER_NOT_CHANGED)?;
     qa.shot("refused-reminder-notice")?;
+    qa.theme("dark")?;
+    let dark = qa.shot("refused-reminder-notice-dark");
+    qa.theme("light")?;
+    dark?;
     thread::sleep(RESEND_WAIT);
     let after = qa.world.reminder_writes();
     note(&format!("reminder writes after the refusal: {after:?}"));
@@ -859,6 +866,14 @@ fn refused_started(qa: &mut Qa<'_>) -> SandboxResult {
     qa.writes_until("the refused meeting started", before + 1, World::alerts_writes)?;
     qa.notice_until(teams_ui::calendar_view::START_ALERTS_NOT_CHANGED)?;
     qa.shot("refused-started-notice")?;
+    // the notice goes with its card
+    qa.open_card(SERIES)?;
+    let state = qa.ask("state")?;
+    note(&format!("another card after the refusal: {state}"));
+    ensure(state["card_notice"].is_null() && state["notice"].is_null(), || {
+        format!("the notice stays on another card: {state}")
+    })?;
+    qa.shot("refused-started-other-card")?;
     thread::sleep(RESEND_WAIT);
     let after = qa.world.alerts_writes();
     note(&format!("alerts writes after the refusal: {after:?}"));

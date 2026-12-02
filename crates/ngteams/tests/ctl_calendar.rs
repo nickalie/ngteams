@@ -685,14 +685,22 @@ fn ctl_reminder_series_goes_to_the_master_and_a_single_meeting_has_no_series() {
     let occurrence = lab.event("App migration review");
     // the mock's made-up series' master (`teams_mock::calendar`)
     let master = "AAMkMadeUpSeriesmigration".to_owned();
-    lab.alert(&occurrence.id, EventAlert::Reminder, Toggle::Off, true)
+    let answer = lab
+        .alert(&occurrence.id, EventAlert::Reminder, Toggle::Off, true)
         .unwrap();
+    assert_eq!(
+        answer,
+        written(EventAction::ReminderOff, &master),
+        "the answer names the master"
+    );
     assert_eq!(
         lab.reminders_sent(),
         [(master, serde_json::json!({"IsReminderOn": false}))]
     );
-    lab.alert(&occurrence.id, EventAlert::Reminder, Toggle::On, false)
+    let answer = lab
+        .alert(&occurrence.id, EventAlert::Reminder, Toggle::On, false)
         .unwrap();
+    assert_eq!(answer, written(EventAction::ReminderOn, &occurrence.id));
     assert_eq!(lab.reminders_sent()[1].0, occurrence.id);
 
     let single = lab.event("Product all hands").id;
