@@ -487,5 +487,25 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertEqual(run.call_count, 3)
 
 
+    def test_a_query_error_does_not_extend_the_deadline(self):
+        clock = [0.0]
+        pending = [{"workflow_runs": [self.workflow_run(status="in_progress", conclusion=None)]}]
+        with patch.object(RELEASE.subprocess, "run", side_effect=[
+                types.SimpleNamespace(stdout=json.dumps(pending)),
+                *[subprocess.CalledProcessError(1, "gh")] * 10]) as run, \
+                patch.object(RELEASE.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(RELEASE.time, "sleep", side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+            RELEASE.wait_for_coverage("owner/repo", "abc", "main", 60)
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(clock[0], 60)
+
+    def test_the_publish_recheck_can_retry_a_failed_query(self):
+        release = (ROOT / ".github/workflows/release.yml").read_text()
+        step = release.split("      - name: Recheck Coverage immediately before publishing\n", 1)[1].split("      - ", 1)[0]
+        seconds = int(step.split("release-coverage.py --timeout ", 1)[1].split()[0])
+        self.assertGreaterEqual(seconds, 60)
+        self.assertLessEqual(seconds, 300)
+
 if __name__ == "__main__":
     unittest.main()

@@ -456,7 +456,9 @@ package (its `paths` list: code, dependencies, packaging and release scripts, no
 manual dispatch. Its `tests` job waits for the newest standalone Coverage run with the exact repository, branch and commit SHA,
 accepting only push/manual runs and a completed success. A newer failed or cancelled run takes precedence over an
 older success. The publish job rechecks immediately before creating releases, so a newer failed rerun during
-packaging also blocks publication. API errors, absence of a run after the timeout, and every non-success conclusion block publishing.
+packaging also blocks publication. That recheck waits up to 2 minutes, so one failed API query is tried again.
+Ten API errors in a row, an API error at the end of the wait, absence of a run after the timeout, and every
+non-success conclusion block publishing.
 The wait lasts up to 330 minutes, which covers Coverage's runner queues as well as its slowest measured run.
 Coverage runs outside pull requests are keyed by branch and commit, so neither a later push nor a manual run of the
 same commit on another branch cancels the run a release waits for; only a pull request's newer push replaces its

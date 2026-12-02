@@ -670,7 +670,8 @@ jobs:
       - name: Recheck Coverage immediately before publishing
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/release-coverage.py --timeout 0
+        # A short wait lets one failed GitHub API query retry instead of failing the finished release.
+        run: python3 scripts/release-coverage.py --timeout 120
       # Before the app release exists: nothing published may pin a runtime that is not there yet.
       - name: Web engine prerelease
         env:
