@@ -11,7 +11,8 @@
 //!   ([`EventRead`], [`EngineError::NoSuchEvent`] for a blank id or a 404) before the form opens on it (a series' master too, when the form changes a whole series). The
 //!   form's Scheduler reads the attendees' busy times and the suggested times ([`MeetingAvailability`]): two reads sent as a
 //!   `PUT`, which reach nobody.
-//! - **Writes** ([`EventWrite`]): an event created, changed, cancelled or deleted, each a sealed `teams-proto` write
+//! - **Writes** ([`EventWrite`]): an event created, changed, cancelled or deleted, or a meeting's reminder or chat mute
+//!   (sent to Outlook's REST service and to the chat service, not the middle tier), each a sealed `teams-proto` write
 //!   through the outbox's calendar kind ([`Outbox::try_calendar`]): no row, nothing sent again by a later run; one more attempt only after a 401 or a short
 //!   throttle ([`CallRetries`]), never after an unknown outcome (an invitation sent twice is worse than a failed save).
 //!   A write that wasn't answered with a 2xx is [`EngineError::EventNotSaved`], saying why, and one whose outcome isn't
@@ -191,8 +192,8 @@ impl Touched {
 
 impl EventWrite {
     /// The events whose kept copies it leaves out of date once it is applied ([`Touched`]): the event a change, a
-    /// cancellation, a delete or an answer names (a series' master: the whole series), a channel's meeting changed
-    /// or cancelled; none for a creation.
+    /// cancellation, a delete, an answer or a reminder names (a series' master: the whole series), a channel's meeting
+    /// changed or cancelled; none for a creation or a meeting chat's mute.
     #[must_use]
     pub fn touched(&self) -> Touched {
         match self {
@@ -681,9 +682,8 @@ where
                     Some(respond) => send(&outbox, &respond, kind).await,
                     None => Err(not_saved(kind, "no event")),
                 },
-                alert @ (EventWrite::Reminder { .. } | EventWrite::StartAlerts { .. }) => {
-                    alert_sent(&outbox, alert, kind).await
-                }
+                EventWrite::Reminder { id, minutes } => reminder_sent(&outbox, id, minutes, kind).await,
+                EventWrite::StartAlerts { chat, on } => start_alerts_sent(&outbox, chat, on, kind).await,
             };
             Box::new(WriteOver::of(
                 client.transport().cloud(),
@@ -1033,25 +1033,39 @@ async fn online_meeting<C: Credentials + 'static>(client: &Client<HttpTransport<
     CreateOnlineMeeting::read_answer_in(client.transport().cloud(), answer.body())
 }
 
-/// Sends `write` until it is answered or no further attempt may follow ([`CallRetries`]); the answer's body on a 2xx.
-/// A meeting's alert switched (`EventWrite::Reminder`, `EventWrite::StartAlerts`) sent as [`send`] sends a write.
-async fn alert_sent<T>(outbox: &Outbox<T>, write: EventWrite, kind: &'static str) -> Result<Vec<u8>, EngineError>
+/// A meeting's reminder set ([`EventWrite::Reminder`]), sent as [`send`] sends a write.
+async fn reminder_sent<T>(
+    outbox: &Outbox<T>,
+    id: String,
+    minutes: Option<u32>,
+    kind: &'static str,
+) -> Result<Vec<u8>, EngineError>
 where
     T: Transport<Error = HttpError>,
 {
-    match write {
-        EventWrite::Reminder { id, minutes } => match SetEventReminder::new(id, minutes) {
-            Some(reminder) => send(outbox, &reminder, kind).await,
-            None => Err(not_saved(kind, "no event")),
-        },
-        EventWrite::StartAlerts { chat, on } => match SetChatAlerts::new(chat, on) {
-            Some(alerts) => send(outbox, &alerts, kind).await,
-            None => Err(not_saved(kind, "the meeting has no chat")),
-        },
-        _ => Err(not_saved(kind, "not a meeting's alert")),
+    match SetEventReminder::new(id, minutes) {
+        Some(reminder) => send(outbox, &reminder, kind).await,
+        None => Err(not_saved(kind, "no event")),
     }
 }
 
+/// A meeting's chat muted or unmuted ([`EventWrite::StartAlerts`]), sent as [`send`] sends a write.
+async fn start_alerts_sent<T>(
+    outbox: &Outbox<T>,
+    chat: String,
+    on: bool,
+    kind: &'static str,
+) -> Result<Vec<u8>, EngineError>
+where
+    T: Transport<Error = HttpError>,
+{
+    match SetChatAlerts::new(chat, on) {
+        Some(alerts) => send(outbox, &alerts, kind).await,
+        None => Err(not_saved(kind, "the meeting has no chat")),
+    }
+}
+
+/// Sends `write` until it is answered or no further attempt may follow ([`CallRetries`]); the answer's body on a 2xx.
 async fn send<T, R>(outbox: &Outbox<T>, write: &R, kind: &'static str) -> Result<Vec<u8>, EngineError>
 where
     T: Transport<Error = HttpError>,

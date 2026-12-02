@@ -4,7 +4,8 @@
 //! notification, which Teams holds back while the meeting's chat is muted (the chat's Mute). Each is a switch of its
 //! own. An occurrence's reminder asks first, as Teams' calendar does: "This event" or "All events in the series" (its
 //! master's reminder). A series has one chat, so its meeting started switch is the whole series'. A switch off shows
-//! a crossed-out bell, as Teams marks a muted chat.
+//! a crossed-out bell, as Teams marks a muted chat. A channel's meeting has no Meeting started switch: its chat is
+//! the channel, whose mute silences every post there, and no capture showed what Teams does for one.
 
 use std::rc::Rc;
 
@@ -37,12 +38,14 @@ pub(super) struct CardAlerts {
     /// A reminder turned on (`true`) or off that waits for "This event" or "All events in the series".
     asking: Option<bool>,
     sending: bool,
+    /// A reminder was sent from the card: a whole read asked before it no longer tells its reminder.
+    reminder_sent: bool,
 }
 
 impl CardAlerts {
     /// Whether the reminder is on: a reminder the event doesn't name is Outlook's default, on.
     fn reminder_on(&self) -> bool {
-        self.reminder != EventReminder::Off
+        reminder_on(self.reminder)
     }
 
     fn reminder_caption(&self) -> String {
@@ -67,9 +70,29 @@ fn before(minutes: u32) -> String {
     format!("{count} {unit}{plural} before")
 }
 
-/// Whether `event`'s card offers its alerts: a Teams meeting that stands, in a build that writes.
-fn alerted(event: &CalendarEvent) -> bool {
+/// Whether `reminder` is on: a reminder the event doesn't name is Outlook's default, on.
+#[must_use]
+pub fn reminder_on(reminder: EventReminder) -> bool {
+    reminder != EventReminder::Off
+}
+
+/// Whether `event`'s card offers its alerts (in a build that writes): a Teams meeting that stands, not all day.
+#[must_use]
+pub fn alerted(event: &CalendarEvent) -> bool {
     event.online && !event.cancelled && !event.all_day
+}
+
+/// The chat whose mute the card's Meeting started switch sets for `event`: its meeting chat, none for a channel's
+/// meeting (see the module docs).
+#[must_use]
+pub fn start_alerts_chat(event: &CalendarEvent) -> Option<&str> {
+    if event.channel_meeting.is_some() {
+        return None;
+    }
+    event
+        .meeting_chat
+        .as_deref()
+        .filter(|chat| !teams_proto::is_team_thread_id(chat))
 }
 
 impl CalendarView {
@@ -79,7 +102,7 @@ impl CalendarView {
             self.alerts = None;
             return;
         }
-        let chat = event.meeting_chat.clone();
+        let chat = start_alerts_chat(event).map(str::to_owned);
         self.alerts = Some(CardAlerts {
             event: event.id.clone(),
             chat: chat.clone(),
@@ -87,6 +110,7 @@ impl CalendarView {
             muted: None,
             asking: None,
             sending: false,
+            reminder_sent: false,
         });
         let Some(chat) = chat else { return };
         let read = self
@@ -111,6 +135,7 @@ impl CalendarView {
         if let Some(alerts) = self.alerts.as_mut().filter(|alerts| alerts.event == id)
             && reminder != EventReminder::Unknown
             && !alerts.sending
+            && !alerts.reminder_sent
         {
             alerts.reminder = reminder;
         }
@@ -242,6 +267,7 @@ impl CalendarView {
         };
         alerts.asking = None;
         alerts.sending = true;
+        alerts.reminder_sent = true;
         let id = if series {
             event.series_master_id.clone().unwrap_or_else(|| event.id.clone())
         } else {
@@ -288,6 +314,10 @@ impl CalendarView {
             changed.reminder = reminder;
             shown.event = Rc::new(changed);
         }
+        cx.emit(super::CalendarViewEvent::ReminderSet {
+            touched: touched.clone(),
+            reminder,
+        });
         self.written(touched, cx);
         cx.notify();
     }

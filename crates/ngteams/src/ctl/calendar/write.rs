@@ -21,7 +21,7 @@
 //! - `calendar reminder` and `calendar meeting-started`: the event read whole, then its card's Reminder or Meeting
 //!   started switch set, only where the card offers them (a Teams meeting that stands, not all day). The reminder goes
 //!   on 15 minutes before or off, for the occurrence or, with `series`, its series' master; the meeting started
-//!   notification mutes or unmutes the meeting's chat. `toggle` reads the state first: the event's reminder, the
+//!   notification mutes or unmutes the meeting's chat (none for a channel's meeting, whose chat is the channel). `toggle` reads the state first: the event's reminder, the
 //!   chat's properties.
 //!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
@@ -36,7 +36,9 @@ use teams_ctl::protocol::{
 };
 use teams_ui::Core;
 use teams_ui::calendar::event_title;
-use teams_ui::calendar_view::{CardRemoval, answerable, card_removal, own_channel_meeting};
+use teams_ui::calendar_view::{
+    CardRemoval, alerted, answerable, card_removal, own_channel_meeting, reminder_on, start_alerts_chat,
+};
 use teams_ui::event_form::repeat::{Preset, Repeat};
 use teams_ui::event_form::{Fields, Slot, text_html, typed_attendee};
 
@@ -184,7 +186,7 @@ pub async fn alert_write(
     asked: Alert,
 ) -> Result<(EventWrite, EventAction), CtlError> {
     let title = event_title(event);
-    if !event.online || event.cancelled || event.all_day {
+    if !alerted(event) {
         return Err(CtlError::new(
             ErrorCode::NotOffered,
             format!("{title} is no Teams meeting that stands: its card has no alerts"),
@@ -193,7 +195,7 @@ pub async fn alert_write(
     match asked.alert {
         EventAlert::Reminder => {
             let id = scope(event, asked.series)?;
-            let on = switched(asked.op, event.reminder != teams_core::EventReminder::Off);
+            let on = switched(asked.op, reminder_on(event.reminder));
             let minutes = on.then_some(teams_proto::DEFAULT_REMINDER_MINUTES);
             let action = if on {
                 EventAction::ReminderOn
@@ -203,10 +205,10 @@ pub async fn alert_write(
             Ok((EventWrite::Reminder { id, minutes }, action))
         }
         EventAlert::MeetingStarted => {
-            let Some(chat) = event.meeting_chat.clone() else {
+            let Some(chat) = start_alerts_chat(event).map(str::to_owned) else {
                 return Err(CtlError::new(
                     ErrorCode::NotOffered,
-                    format!("{title} has no meeting chat to mute"),
+                    format!("{title} has no meeting chat of its own to mute"),
                 ));
             };
             let on = match asked.op {
@@ -745,5 +747,157 @@ mod tests {
             )
         );
         assert_eq!(not_written(&EngineError::Stopped).code, ErrorCode::Stopped);
+    }
+
+    /// An engine whose meeting chat reads muted or not, and that does nothing else.
+    struct Chat {
+        muted: bool,
+    }
+
+    macro_rules! stopped {
+        ($($name:ident($($arg:ty),*) -> $out:ty;)*) => {
+            $(fn $name(&self, $(_: $arg),*) -> teams_core::Reply<$out> {
+                teams_core::Reply::ready(Err(EngineError::Stopped))
+            })*
+        };
+    }
+
+    impl Core for Chat {
+        fn me(&self) -> &str {
+            ME
+        }
+
+        fn channel_data(&self, _: teams_proto::ChannelRead) -> teams_core::Reply<teams_proto::ChannelData> {
+            let alerts = if self.muted { "false" } else { "true" };
+            teams_core::Reply::ready(Ok(teams_proto::ChannelData(
+                serde_json::json!({"properties": {"alerts": alerts}}),
+            )))
+        }
+
+        stopped! {
+            write(teams_core::Action) -> teams_store::OutboxEntry;
+            resend(i64) -> teams_store::OutboxEntry;
+            transient(teams_core::Transient) -> teams_core::TransientSent;
+            own_availability(teams_core::OwnStatus) -> teams_core::TransientSent;
+            sync() -> teams_core::CatchUpReport;
+            load_older(String) -> Option<teams_core::sync::Synced>;
+            conversations(usize) -> Vec<teams_store::Conversation>;
+            messages(String, Option<teams_store::PageCursor>, usize) -> teams_store::MessagePage;
+            message(String, String) -> Option<teams_store::Message>;
+            reactions(String, String) -> Vec<teams_store::Reaction>;
+            members(String) -> Vec<teams_store::Member>;
+            unread_count(String) -> u64;
+            person(String) -> teams_core::Person;
+            presence(String) -> teams_core::Availability;
+            reaction_animation(String) -> Option<teams_core::Strip>;
+            message_picture(String) -> Option<teams_core::PictureBytes>;
+            file_thumbnail(String) -> Option<teams_core::PictureBytes>;
+            file_stream(String, u64, u64) -> teams_core::FileStream;
+            file_size(String) -> u64;
+            recent_reactions(usize) -> Vec<String>;
+            frequent_reactions(usize) -> Vec<String>;
+            read_horizon(String) -> Option<teams_store::ReadHorizon>;
+            history_complete(String) -> Option<bool>;
+            outbox_entry(i64) -> Option<teams_store::OutboxEntry>;
+            outbox_unsettled(String) -> Vec<teams_store::OutboxEntry>;
+            left_by_earlier_runs() -> Vec<teams_store::OutboxEntry>;
+            search(String, Vec<String>, usize) -> Vec<teams_store::SearchHit>;
+            teams() -> Option<Vec<teams_store::Team>>;
+            chat_listing() -> teams_core::ChatListing;
+            sync_conversation(String) -> teams_core::sync::Synced;
+            reply_roots(String) -> Vec<(String, String)>;
+            call(teams_core::CallAction) -> teams_core::CallId;
+            calendar(i64, i64) -> Vec<CalendarEvent>;
+            stored_calendar(i64, i64) -> Vec<CalendarEvent>;
+        }
+    }
+
+    /// `asked` of `event` on an engine whose meeting chat is `muted`, which answers at once.
+    fn alert(event: &CalendarEvent, muted: bool, asked: Alert) -> Result<(EventWrite, EventAction), CtlError> {
+        let core = Chat { muted };
+        let mut write = std::pin::pin!(alert_write(&core, event, asked));
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match write.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(done) => done,
+            std::task::Poll::Pending => Err(CtlError::new(ErrorCode::Engine, "the engine didn't answer")),
+        }
+    }
+
+    fn meeting(kind: &str) -> CalendarEvent {
+        let mut meeting = event(kind, "Accepted");
+        meeting.online = true;
+        meeting
+    }
+
+    const fn asked(alert: EventAlert, op: Toggle, series: bool) -> Alert {
+        Alert { alert, op, series }
+    }
+
+    #[test]
+    fn a_reminder_goes_to_the_occurrence_or_its_series_and_toggle_turns_it_over() {
+        let mut occurrence = meeting("Occurrence");
+        occurrence.reminder = teams_core::EventReminder::Before(15);
+        let (write, action) = alert(&occurrence, false, asked(EventAlert::Reminder, Toggle::Off, true)).unwrap();
+        assert_eq!(action, EventAction::ReminderOff);
+        assert_eq!(
+            write,
+            EventWrite::Reminder {
+                id: "AAMkMadeUpSeries".to_owned(),
+                minutes: None
+            }
+        );
+        let (write, _) = alert(&occurrence, false, asked(EventAlert::Reminder, Toggle::Toggle, false)).unwrap();
+        assert_eq!(
+            write,
+            EventWrite::Reminder {
+                id: "AAMkMadeUpOccurrence".to_owned(),
+                minutes: None
+            }
+        );
+        occurrence.reminder = teams_core::EventReminder::Off;
+        let (write, action) = alert(&occurrence, false, asked(EventAlert::Reminder, Toggle::Toggle, false)).unwrap();
+        assert_eq!(action, EventAction::ReminderOn);
+        assert_eq!(
+            write,
+            EventWrite::Reminder {
+                id: "AAMkMadeUpOccurrence".to_owned(),
+                minutes: Some(teams_proto::DEFAULT_REMINDER_MINUTES)
+            }
+        );
+    }
+
+    #[test]
+    fn the_meeting_started_toggle_unmutes_a_muted_chat_and_mutes_an_unmuted_one() {
+        let single = meeting("Single");
+        let chat = "19:meeting_MadeUp@thread.v2".to_owned();
+        for (muted, on, action) in [
+            (true, true, EventAction::MeetingStartedOn),
+            (false, false, EventAction::MeetingStartedOff),
+        ] {
+            let done = alert(&single, muted, asked(EventAlert::MeetingStarted, Toggle::Toggle, false)).unwrap();
+            assert_eq!(done, (EventWrite::StartAlerts { chat: chat.clone(), on }, action));
+        }
+    }
+
+    #[test]
+    fn a_switch_the_card_does_not_offer_is_refused() {
+        let reminder = asked(EventAlert::Reminder, Toggle::Off, false);
+        let mut offline = meeting("Single");
+        offline.online = false;
+        let mut cancelled = meeting("Single");
+        cancelled.cancelled = true;
+        let mut all_day = meeting("Single");
+        all_day.all_day = true;
+        for event in [offline, cancelled, all_day] {
+            assert_eq!(alert(&event, false, reminder).unwrap_err().code, ErrorCode::NotOffered);
+        }
+        let mut channel = meeting("Single");
+        channel.meeting_chat = Some("19:MadeUpChannel@thread.tacv2".to_owned());
+        let error = alert(&channel, false, asked(EventAlert::MeetingStarted, Toggle::Off, false)).unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotOffered);
+        assert!(
+            alert(&channel, false, reminder).is_ok(),
+            "a channel's meeting keeps its reminder"
+        );
     }
 }

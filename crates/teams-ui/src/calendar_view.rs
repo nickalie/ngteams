@@ -80,7 +80,7 @@ pub mod people;
 mod reveal;
 mod rsvp;
 
-pub use alerts::{REMINDER_NOT_CHANGED, START_ALERTS_NOT_CHANGED};
+pub use alerts::{REMINDER_NOT_CHANGED, START_ALERTS_NOT_CHANGED, alerted, reminder_on, start_alerts_chat};
 pub use filter::{Hidden, Shows};
 pub use join_id::ID_INVALID;
 pub use meet_now::{MEET_NOW_FAILED, mail_link};
@@ -120,6 +120,11 @@ pub enum CalendarViewEvent {
     },
     /// Join the meeting with this ID and passcode, which the calendar doesn't have.
     JoinCode(teams_core::MeetingCode),
+    /// The card set the reminder of the events `touched` to `reminder`: the meeting reminders forget what they read.
+    ReminderSet {
+        touched: teams_core::Touched,
+        reminder: teams_core::EventReminder,
+    },
 }
 
 /// One of the calendar's switches.

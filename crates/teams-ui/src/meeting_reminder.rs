@@ -282,6 +282,17 @@ impl MeetingReminders {
         self.look(cx);
     }
 
+    /// The account set the reminder of the events `touched` to `reminder` (its calendar card): each one's read is
+    /// replaced, so a reminder turned off before the next read doesn't show.
+    pub fn reminder_set(&mut self, touched: &teams_core::Touched, reminder: EventReminder, cx: &mut Context<Self>) {
+        let now = wall_ms(cx);
+        for event in self.last.iter().filter(|event| touched.touches(event)) {
+            self.reminders.insert(event.id.clone(), (reminder, now));
+        }
+        let last = std::mem::take(&mut self.last);
+        self.apply(&last, cx);
+    }
+
     /// The reminders the window shows as cards now, the soonest first.
     #[must_use]
     pub fn cards(&self, cx: &App) -> Vec<ReminderCard> {

@@ -188,7 +188,7 @@ pub enum ShowAs {
 pub enum Reminder {
     /// Set, this many minutes before the start.
     Before(u32),
-    /// Not set (`isReminderSet` `false`).
+    /// Not set (`isReminderSet` `false`, or left out beside its minutes).
     Off,
     /// The entry doesn't say.
     #[default]
@@ -196,8 +196,8 @@ pub enum Reminder {
 }
 
 impl Reminder {
-    /// The reminder `entry` names: `Unknown` without a boolean `isReminderSet`, or when it is set without minutes that
-    /// read. An event read whole leaves out each flag that is `false` (live 2026-12-01: a reminder turned off came back
+    /// The reminder `entry` names: `Unknown` when `isReminderSet` is present but not a boolean, or absent with no
+    /// minutes, or set without minutes that read. An event read whole leaves out each flag that is `false` (live 2026-12-01: a reminder turned off came back
     /// with `reminderMinutesBeforeStart` alone), so minutes without the flag are a reminder turned off; the calendar
     /// view's answer carries neither.
     fn of(entry: &Value) -> Self {

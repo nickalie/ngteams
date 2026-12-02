@@ -147,7 +147,7 @@ immutable-id `prefer` and the hosted headers) with `500` and `x-owa-error: ExAss
 (lab b). On the same service with the same token, Outlook's REST API saves the same change: `PATCH
 https://outlook.office.com/api/v2.0/me/events/<middle tier id>` with `{"IsReminderOn": false}` (or `true` with
 `"ReminderMinutesBeforeStart": 15`) answered `200` with the event. Teams' own traffic uses the same REST API
-(`api/v2.0/me/messages`, above). Afterwards the middle tier's event read whole left `isReminderSet` out (it leaves out
+(`api/v2.0/me/messages`, see [endpoints.md](endpoints.md)). Afterwards the middle tier's event read whole left `isReminderSet` out (it leaves out
 each `false` flag) and kept `reminderMinutesBeforeStart`: the native reader takes minutes without the flag as a
 reminder turned off.
 
@@ -159,7 +159,7 @@ msnp24Equivalent`) gives it back in `properties.alerts`.
 The native client (`teams_ui::calendar_view::alerts`) puts both on the event's card as two switches, **Reminder**
 and **Meeting started**, each with a bell that is crossed out while it is off. An occurrence's Reminder asks "This
 event" or "All events in the series". Reminder sends `SetEventReminder`, the REST `PATCH` above (on again: 15
-minutes before, the default). Meeting started sends `SetChatAlerts` for the meeting's chat. Both are typed writes
+minutes before, the default). Meeting started sends `SetChatAlerts` for the meeting's chat. A channel's meeting has no Meeting started switch: its chat is the channel, whose mute silences every post there, and no capture showed what Teams does for one. Both are typed writes
 through the outbox's calendar kind (`EventWrite::Reminder`, `EventWrite::StartAlerts`). The reminder then reads back as off, so no reminder shows;
 the meeting started banner looks at the chat's `properties.alerts` and shows none for a muted chat
 ([calling.md](calling.md#when-a-meeting-starts)). `ngteamsctl calendar reminder <id> on|off|toggle [--series]` and

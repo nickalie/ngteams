@@ -568,3 +568,24 @@ fn a_notice_the_server_answers_after_a_dismiss_is_closed() {
     assert_eq!(r.server.closed(), [1]);
     assert!(!r.activate(1, DISMISS_ACTION), "not kept as the reminder's notice");
 }
+
+#[test]
+fn a_reminder_the_card_turned_off_shows_no_more_before_the_next_read() {
+    let r = Reminding::start(Settings::default(), |now| {
+        vec![meeting("planning", now + 17 * MINUTE, EventReminder::Unknown)]
+    });
+    assert_eq!(r.rig.core.calendar.lock().unwrap().full_reads, ["planning"]);
+    let touched = teams_core::EventWrite::Reminder {
+        id: "planning".to_owned(),
+        minutes: None,
+    }
+    .touched();
+    r.rig.cx.update(|cx| {
+        r.reminders.update(cx, |reminders, cx| {
+            reminders.reminder_set(&touched, EventReminder::Off, cx);
+        });
+    });
+    r.wait(3);
+    assert!(r.server.shown().is_empty(), "a reminder turned off shows nothing");
+    assert_eq!(r.rig.core.calendar.lock().unwrap().full_reads.len(), 1);
+}

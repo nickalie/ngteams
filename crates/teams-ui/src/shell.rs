@@ -986,6 +986,13 @@ impl Shell {
                 this.join_meeting_chat(chat.clone(), Some(title.clone()), link.clone(), cx);
             }
             CalendarViewEvent::JoinCode(meeting_code) => this.join_meeting_code(meeting_code.clone(), cx),
+            CalendarViewEvent::ReminderSet { touched, reminder } => {
+                if let Some(notices) = &this.meeting_notices {
+                    notices
+                        .reminders
+                        .update(cx, |reminders, cx| reminders.reminder_set(touched, *reminder, cx));
+                }
+            }
         });
         (calendar, events)
     }

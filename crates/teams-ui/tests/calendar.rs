@@ -1618,3 +1618,42 @@ fn a_muted_meeting_chat_shows_its_meeting_started_switch_off() {
         [EventWrite::StartAlerts { chat, on: true }] if chat == ALERTS_CHAT
     ));
 }
+
+#[test]
+fn a_card_shows_the_reminder_its_event_read_whole_gives() {
+    let rig = Rig::start();
+    let mut listed = alerted_meeting("alerted", 9);
+    listed.reminder = teams_core::EventReminder::Unknown;
+    let mut full = fixtures::full("alerted", 9);
+    full.event = listed.clone();
+    full.event.reminder = teams_core::EventReminder::Off;
+    rig.core
+        .calendar
+        .lock()
+        .unwrap()
+        .full
+        .insert("alerted".to_owned(), full);
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(listed)).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::Reminder { id, minutes: Some(15) }] if id == "alerted"
+    ));
+}
+
+#[test]
+fn a_channel_s_meeting_has_a_reminder_but_no_meeting_started_switch() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    let mut meeting = alerted_meeting("channel", 9);
+    meeting.meeting_chat = Some("19:MadeUpChannel@thread.tacv2".to_owned());
+    let shown = Shown::of(std::rc::Rc::new(meeting)).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    assert!(cx.debug_bounds("calendar-card-reminder").is_some());
+    assert!(cx.debug_bounds("calendar-card-start-alerts").is_none());
+}
