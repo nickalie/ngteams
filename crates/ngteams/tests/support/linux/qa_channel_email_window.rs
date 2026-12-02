@@ -495,7 +495,6 @@ fn counts(world: &dyn World) -> Counts {
     }
 }
 
-/// How the notes name the write check: counted on the wire, or only the kept state.
 /// What a flow's note may claim: `wire` when the world counts the writes, else only the kept state.
 fn checked(world: &dyn World, wire: &str) -> String {
     if world.writes("PUT").is_some() {

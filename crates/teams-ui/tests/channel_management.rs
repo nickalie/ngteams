@@ -3,7 +3,9 @@
 #[expect(dead_code, reason = "shared view-test rig")]
 mod common;
 use common::{LAB_A, LAB_B, Rig};
-use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+};
 use std::sync::Arc;
 use teams_proto::{ChannelChange, ChannelData, ChannelSectionAction, EmailSenders, OwnTeamView, TeamWrite};
 use teams_store::{ChannelKind, Team, TeamChannel};
@@ -12,6 +14,7 @@ use teams_ui::{
     channel_menu::ChannelChoice,
     settings::{Settings, SettingsModel},
     shell::{Shell, ShellParts},
+    window::KitRoot,
 };
 const TEAM: &str = "19:synthetic-team@thread.tacv2";
 const CHANNEL: &str = "19:synthetic-channel@thread.tacv2";
@@ -46,21 +49,36 @@ fn shell(rig: &Rig) -> (Entity<Shell>, &'static mut VisualTestContext) {
     with_team(rig, team())
 }
 fn with_team(rig: &Rig, team: Team) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    let parts = shell_parts(rig, team);
+    let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
+    let (view, cx) = app.add_window_view(|window, cx| Shell::new(parts, window, cx));
+    cx.run_until_parked();
+    (view, cx)
+}
+/// The shell in the kit's root, as the app has it: the root binds Tab to the window's stops.
+fn keyboard_shell(rig: &Rig) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    let parts = shell_parts(rig, team());
+    let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
+    let (root, cx) = app.add_window_view(|window, cx| {
+        let shell = cx.new(|cx| Shell::new(parts, window, cx));
+        KitRoot::new(shell, window, cx)
+    });
+    let shell = cx.update(|_, cx| root.read(cx).view().clone().downcast::<Shell>().unwrap());
+    cx.run_until_parked();
+    (shell, cx)
+}
+fn shell_parts(rig: &Rig, team: Team) -> ShellParts {
     rig.cx.update(teams_ui::window::init);
     *rig.core.teams.lock().unwrap() = Some(vec![team]);
     *rig.core.team_written.lock().unwrap() = Some(teams_core::TeamWritten::default());
-    let parts = ShellParts {
+    ShellParts {
         core: rig.cx.read(|cx| rig.bridge.read(cx).core()),
         models: rig.models.clone(),
         settings: rig
             .cx
             .update(|cx| cx.new(|_| SettingsModel::in_memory(Settings::default()))),
         trace: Arc::new(ViewTrace::off()),
-    };
-    let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
-    let (view, cx) = app.add_window_view(|window, cx| Shell::new(parts, window, cx));
-    cx.run_until_parked();
-    (view, cx)
+    }
 }
 fn bounds(cx: &mut VisualTestContext, selector: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     cx.run_until_parked();
@@ -780,29 +798,69 @@ fn a_failed_read_without_a_code_is_a_load_failure() {
     assert!(bounds(cx, "channel-email-failed-forbidden").is_none());
 }
 
+/// Presses each key down and up after a draw, as a person does: a focused button clicks on the key's release.
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
+    for spec in keys.split(' ') {
+        let keystroke = Keystroke::parse(spec).unwrap();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+}
+
+fn chosen_senders(cx: &mut VisualTestContext) -> Vec<&'static str> {
+    ["anyone", "members", "domains"]
+        .into_iter()
+        .filter(|key| bounds(cx, &format!("channel-email-allowed-{key}-dot")).is_some())
+        .collect()
+}
+
 #[test]
 fn the_keyboard_reaches_the_sender_choices_as_a_radio_group() {
     let rig = Rig::start();
-    let (shell, cx) = shell(&rig);
+    let (shell, cx) = keyboard_shell(&rig);
     open(&shell, ChannelChoice::Email, cx);
-    click(cx, "channel-email-settings");
-    let chosen = |cx: &mut VisualTestContext| {
-        ["anyone", "members", "domains"]
-            .into_iter()
-            .filter(|key| bounds(cx, &format!("channel-email-allowed-{key}-dot")).is_some())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(chosen(cx), ["members"]);
-    click(cx, "channel-email-allowed-anyone");
-    cx.simulate_keystrokes("down");
-    assert_eq!(chosen(cx), ["members"], "Down chooses the next");
-    cx.simulate_keystrokes("down");
-    assert_eq!(chosen(cx), ["domains"], "the keyboard follows the choice");
-    cx.simulate_keystrokes("down");
-    assert_eq!(chosen(cx), ["anyone"], "Down wraps round");
-    cx.simulate_keystrokes("end");
-    assert_eq!(chosen(cx), ["domains"]);
+    // Tab: Remove, Tab: Advanced settings, which Enter opens
+    press(cx, "tab tab enter");
+    assert_eq!(chosen_senders(cx), ["members"]);
+    // Tab: the chosen row, whose arrows choose the others
+    press(cx, "tab down");
+    assert_eq!(chosen_senders(cx), ["domains"], "Tab reached the chosen row");
+    press(cx, "down");
+    assert_eq!(chosen_senders(cx), ["anyone"], "Down wraps round");
+    press(cx, "down");
+    assert_eq!(chosen_senders(cx), ["members"], "the keyboard follows the choice");
+    press(cx, "end");
+    assert_eq!(chosen_senders(cx), ["domains"]);
+    // Tab: out of the group, where the arrows choose nothing
+    press(cx, "tab down");
+    assert_eq!(chosen_senders(cx), ["domains"], "one Tab left the group");
     assert!(email_writes(&rig).is_empty(), "choosing sends nothing");
+}
+
+#[test]
+fn an_unknown_sender_type_keeps_the_first_choice_a_tab_stop() {
+    let rig = Rig::start();
+    rig.core.channel_data.lock().unwrap().insert(
+        format!("email:{CHANNEL}"),
+        ChannelData(serde_json::json!({
+            "emailAddressDetails":{"emailId":"synthetic-channel@example.invalid"},
+            "allowedSenders":{"allowedSenderType":"synthetic-unknown","allowedDomains":[]}
+        })),
+    );
+    let (shell, cx) = keyboard_shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    press(cx, "tab tab enter");
+    assert!(chosen_senders(cx).is_empty());
+    press(cx, "tab down");
+    assert_eq!(chosen_senders(cx), ["members"], "Tab reached the first row");
 }
 
 #[test]

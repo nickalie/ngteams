@@ -399,6 +399,9 @@ impl ChannelManagement {
     ) -> AnyElement {
         let chosen = self.email.senders == key;
         let enabled = self.working.is_none();
+        let known = SENDERS.iter().any(|(shown, _)| *shown == self.email.senders);
+        // An uncaptured sender type chooses no row; the first then keeps the group's tab stop.
+        let tab_stop = enabled && (chosen || (!known && key == SENDERS[0].0));
         let id = format!("channel-email-allowed-{key}");
         let row = div()
             .debug_selector(|| id.clone())
@@ -432,7 +435,7 @@ impl ChannelManagement {
             .child(
                 keyboard::stop(SharedString::from(format!("channel-email-allowed-{key}")), row, palette)
                     .handle(&self.email.choices.get(key, cx))
-                    .tab_stop(chosen && enabled),
+                    .tab_stop(tab_stop),
             )
             .into_any_element()
     }
