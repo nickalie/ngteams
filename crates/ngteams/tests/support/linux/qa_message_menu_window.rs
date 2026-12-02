@@ -1122,7 +1122,15 @@ impl Walk<'_> {
     /// waits and tries again, six times at most.
     fn select_word(&mut self, at: At) -> SandboxResult {
         const TRIES: usize = 6;
-        let mut state = Value::Null;
+        // an old selection would pass the wait below before the double click lands
+        let outside = self.empty()?;
+        self.run.click(outside)?;
+        let (mut state, cleared) = self
+            .run
+            .until("state chat", Duration::from_secs(5), |state| state["selected"] == false)?;
+        if !cleared {
+            return Err(format!("a click at {outside:?} kept the selection: {state}").into());
+        }
         for _ in 0..TRIES {
             self.run.double_click(at)?;
             let (now, selected) = self
@@ -1687,20 +1695,27 @@ fn mine(view: &Entity<ChatView>, cx: &App) -> Value {
     Value::Object(mine)
 }
 
-/// A press of `button` at `at` in the window, as the platform gives it, `count` clicks in a row.
-fn press(window: &mut Window, cx: &mut App, at: gpui::Point<gpui::Pixels>, button: gpui::MouseButton, count: usize) {
+/// A press of `button` at `at` in the window with `modifiers` held, as the platform gives it, `count` clicks in a row.
+fn press(
+    window: &mut Window,
+    cx: &mut App,
+    at: gpui::Point<gpui::Pixels>,
+    button: gpui::MouseButton,
+    count: usize,
+    modifiers: gpui::Modifiers,
+) {
     let events = [
         gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
             position: at,
             button,
-            modifiers: gpui::Modifiers::none(),
+            modifiers,
             click_count: count,
             first_mouse: false,
         }),
         gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
             position: at,
             button,
-            modifiers: gpui::Modifiers::none(),
+            modifiers,
             click_count: count,
         }),
     ];
@@ -1719,7 +1734,7 @@ enum Hit {
 
 /// A right click at `at` that the child gives the window itself, and what it opened, closed again.
 fn probe(view: &Entity<ChatView>, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) -> Hit {
-    press(window, cx, at, gpui::MouseButton::Right, 1);
+    press(window, cx, at, gpui::MouseButton::Right, 1, gpui::Modifiers::none());
     let hit = if let Some(id) = view.read(cx).options() {
         Hit::Message(id.to_owned())
     } else if teams_ui::selection::link_menu(window, cx).is_some() {
@@ -1733,51 +1748,48 @@ fn probe(view: &Entity<ChatView>, at: gpui::Point<gpui::Pixels>, window: &mut Wi
     hit
 }
 
-/// The middle of the character just after the selection, right of `at` (output pixels) on the same line, as a hand
-/// clicks next to it. A shift-click extends the selection to the nearest character boundary, so the first spot where
-/// it ends one character past the selection is that middle; the right click's own logic does not find it.
+/// A spot right of `at` (output pixels) on the same line, on the left half of the character just after the
+/// selection, as a hand clicks next to it. On this half the nearest boundary is still the selection's end, so only
+/// here a right click that took the nearest boundary for the character under it opens the Copy menu. A shift-click extends the selection to the nearest boundary,
+/// so the first spot where it ends one character past the selection is that character's middle; the right click's
+/// own logic does not find it.
 fn past_selection(view: &Entity<ChatView>, at: (f32, f32), window: &mut Window, cx: &mut App) -> Value {
+    const STEP: f32 = 0.25;
     let selection = view.read(cx).text_selection().clone();
     let Some((start, end)) = selection.range() else {
         return json!({"error": "nothing selected"});
     };
     let scale = window.scale_factor();
     let y = gpui::px(at.1 / scale);
-    let mut x = at.0 / scale;
-    let limit = x + 300.0;
-    while x < limit {
-        x += 1.0;
-        shift_press(window, cx, gpui::point(gpui::px(x), y));
-        let reached = selection.range().map(|(_, head)| head);
+    let head_at = |x: f32, window: &mut Window, cx: &mut App| {
+        press(
+            window,
+            cx,
+            gpui::point(gpui::px(x / scale), y),
+            gpui::MouseButton::Left,
+            1,
+            gpui::Modifiers::shift(),
+        );
+        let head = selection.range().map(|(_, head)| head);
         selection.select(start.clone(), end.clone());
-        if reached.is_some_and(|head| head.path == end.path && head.offset > end.offset) {
-            return json!([f64::from(x * scale), f64::from(at.1)]);
+        head.map(|head| head.path.cmp(&end.path).then(head.offset.cmp(&end.offset)))
+    };
+    let mut x = at.0;
+    let limit = x + 300.0 * scale;
+    while x < limit {
+        x += STEP * scale;
+        if head_at(x, window, cx) != Some(std::cmp::Ordering::Greater) {
+            continue;
         }
+        // the last whole output pixel before the middle, which is after the previous step
+        let spot = ((x - STEP * scale).ceil() - 1.0).max(at.0);
+        return if head_at(spot, window, cx) == Some(std::cmp::Ordering::Equal) {
+            json!([f64::from(spot), f64::from(at.1)])
+        } else {
+            json!({"error": format!("the spot {spot} before the middle at {x} is not at the selection's end")})
+        };
     }
     json!({"error": "the selection does not end on the line"})
-}
-
-/// A left press and release at `at` with Shift held, as the platform gives it.
-fn shift_press(window: &mut Window, cx: &mut App, at: gpui::Point<gpui::Pixels>) {
-    let modifiers = gpui::Modifiers::shift();
-    let events = [
-        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-            position: at,
-            button: gpui::MouseButton::Left,
-            modifiers,
-            click_count: 1,
-            first_mouse: false,
-        }),
-        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-            position: at,
-            button: gpui::MouseButton::Left,
-            modifiers,
-            click_count: 1,
-        }),
-    ];
-    for event in events {
-        window.dispatch_event(event, cx);
-    }
 }
 
 /// Each message's spots where a right click opens its menu (`left`, `right`, `top`, `top_right`), and a `hole` in
