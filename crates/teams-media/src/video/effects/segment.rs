@@ -216,7 +216,7 @@ pub(super) struct Segmenter {
     /// The masks so far, smoothed; empty before the first.
     confidence: Vec<f32>,
     /// The count of the newest mask taken.
-    taken: u64,
+    pub(super) taken: u64,
     /// The mask handed out last.
     mask: Vec<u8>,
 }

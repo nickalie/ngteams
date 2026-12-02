@@ -97,7 +97,7 @@ fn old_unit_to_u8(value: f32) -> u8 {
     clippy::cast_sign_loss,
     reason = "noise in [0, 255]"
 )]
-fn noise_bytes(noise: &mut Noise, count: usize) -> Vec<u8> {
+pub(super) fn noise_bytes(noise: &mut Noise, count: usize) -> Vec<u8> {
     (0..count)
         .map(|_| ((noise.next_sample() + 1.0) * 127.5) as u8)
         .collect()
@@ -105,11 +105,16 @@ fn noise_bytes(noise: &mut Noise, count: usize) -> Vec<u8> {
 
 /// A frame's luma with a person's shape (bright, a round head on a body) on a textured room, grain on both.
 fn person_luma(noise: &mut Noise, width: usize, height: usize) -> Vec<u8> {
+    person_luma_at(noise, width, height, width / 2)
+}
+
+/// [`person_luma`] with the person's middle at column `middle`.
+pub(super) fn person_luma_at(noise: &mut Noise, width: usize, height: usize, middle: usize) -> Vec<u8> {
     let grain = noise_bytes(noise, width * height);
     (0..width * height)
         .map(|index| {
             let (x, y) = (index % width, index / width);
-            let (dx, dy) = (x.abs_diff(width / 2), y.abs_diff(height / 3));
+            let (dx, dy) = (x.abs_diff(middle), y.abs_diff(height / 3));
             let head = dx * dx + dy * dy < (height / 6) * (height / 6);
             let body = y > height / 2 && dx < width / 5;
             let base = if head || body {
@@ -125,11 +130,16 @@ fn person_luma(noise: &mut Noise, width: usize, height: usize) -> Vec<u8> {
 /// A model's mask, its person a little off the frame's and stepped (the model's coarse pixels), with some unsure
 /// values.
 fn person_mask(noise: &mut Noise) -> Vec<u8> {
+    person_mask_at(noise, MODEL_WIDTH / 2 + 3)
+}
+
+/// [`person_mask`] with the person's middle at model column `middle`.
+pub(super) fn person_mask_at(noise: &mut Noise, middle: usize) -> Vec<u8> {
     let unsure = noise_bytes(noise, MODEL_WIDTH * MODEL_HEIGHT);
     (0..MODEL_WIDTH * MODEL_HEIGHT)
         .map(|index| {
             let (x, y) = (index % MODEL_WIDTH, index / MODEL_WIDTH);
-            let (dx, dy) = (x.abs_diff(MODEL_WIDTH / 2 + 3), y.abs_diff(MODEL_HEIGHT / 3));
+            let (dx, dy) = (x.abs_diff(middle), y.abs_diff(MODEL_HEIGHT / 3));
             let head = dx * dx + dy * dy < (MODEL_HEIGHT / 6) * (MODEL_HEIGHT / 6);
             let body = y > MODEL_HEIGHT / 2 + 2 && dx < MODEL_WIDTH / 5;
             match (head || body, unsure[index] > 230) {

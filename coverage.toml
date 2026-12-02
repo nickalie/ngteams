@@ -101,14 +101,19 @@ reason = "unit-test module included only by track.rs cfg(test); omitted by cargo
 context = { "crates/teams-call/src/track.rs" = "4931ee95d5a2beb38137e60ac8c32ad74ff17abd915c7960155c79fea2940371" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests.rs"]
-sha256 = "b2599f98a7e7e11ab78d6da4ac1c79c2673d1fe23a8f92d429f03b11cae4b0c6"
+sha256 = "02eb85a9b8d0f804223f61f5d8bb598f0c44cf6be13337c1b223f44ac0bebd67"
 reason = "unit-test module included only by effects.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects.rs" = "7c4753841bcb551ab4210642856b58fef1f2696febbe662285cf6011c4db36dd" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/refine.rs"]
-sha256 = "44068a5ff48202616238f896538ee9d5299554fb86d14173549206b24b0900bf"
+sha256 = "69d9c11b3130929471b738cfe2950402006ffb1a2d20a33fde1cfa6cd625bbef"
 reason = "unit-test module (the edge refiner and the bilinear scaling against their plain forms, a compositor kept across a size change, and their timer) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-media/src/video/effects/tests.rs" = "b2599f98a7e7e11ab78d6da4ac1c79c2673d1fe23a8f92d429f03b11cae4b0c6" }
+context = { "crates/teams-media/src/video/effects/tests.rs" = "02eb85a9b8d0f804223f61f5d8bb598f0c44cf6be13337c1b223f44ac0bebd67" }
+
+[unmapped_sources."crates/teams-media/src/video/effects/tests/reuse.rs"]
+sha256 = "2e7ca09d6761799361540ff00af90c57f2d6931a8a6893471c49fb1e6257469a"
+reason = "unit-test module (the timer of the edge refine in a 720p blur, the model's mask rate, and the lag of an edge reused between frames) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
+context = { "crates/teams-media/src/video/effects/tests.rs" = "02eb85a9b8d0f804223f61f5d8bb598f0c44cf6be13337c1b223f44ac0bebd67" }
 
 
 [unmapped_sources."crates/teams-proto/src/chat/mod.rs"]
