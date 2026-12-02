@@ -825,7 +825,7 @@ fn layout_key(layout: ChannelLayout) -> &'static str {
 }
 
 /// A radio's mark.
-fn radio(chosen: bool, palette: Palette) -> gpui::Div {
+pub(crate) fn radio(chosen: bool, palette: Palette) -> gpui::Div {
     div()
         .size(px(16.0))
         .flex_none()

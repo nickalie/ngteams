@@ -110,10 +110,10 @@ pub fn underline(image: &RgbImage, brand: Rgb) -> Option<Blob> {
         .find(|blob| blob.width() >= 300 && blob.height() <= 3)
 }
 
-/// The selected address: a brand box at least 120 px wide and 14–30 px high, over the line `under`.
+/// The selected address: a brand box at least 120 px wide and one or two rows (14–64 px) high, over the line `under`.
 pub fn selection(image: &RgbImage, brand: Rgb, under: Blob) -> Option<Blob> {
     blobs(image, brand).into_iter().find(|blob| {
-        blob.width() >= 120 && (14..=30).contains(&blob.height()) && blob.y1 < under.y0 && under.y0 - blob.y1 <= 16
+        blob.width() >= 120 && (14..=64).contains(&blob.height()) && blob.y1 < under.y0 && under.y0 - blob.y1 <= 16
     })
 }
 

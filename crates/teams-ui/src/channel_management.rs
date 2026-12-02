@@ -990,7 +990,6 @@ impl Render for ChannelManagement {
             }));
         if self.mode == Mode::Email {
             return dialog
-                .w(px(560.0))
                 .children(self.email_parts(palette, cx))
                 .focus_trap("channel-management-trap", &self.focus);
         }

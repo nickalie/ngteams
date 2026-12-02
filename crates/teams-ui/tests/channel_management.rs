@@ -763,3 +763,62 @@ fn a_failed_remove_keeps_the_dialog_with_a_problem() {
     assert!(bounds(cx, "channel-management-error").is_some());
     assert_eq!(email_writes(&rig), [ChannelChange::RemoveEmail]);
 }
+
+/// Teams shows the whole `<channel> - <team> <address>` line; a cut line hid the address end.
+#[test]
+fn a_long_address_line_shows_whole_in_a_dialog_as_wide_as_teams() {
+    let rig = Rig::start();
+    let address = "0a1b2c3d4e5f.synthetic-tenant-with-a-long-name.example.invalid@teams.example.invalid";
+    rig.core.channel_data.lock().unwrap().insert(
+        format!("email:{CHANNEL}"),
+        ChannelData(serde_json::json!({
+            "emailAddressDetails":{"emailId":address},
+            "allowedSenders":{"allowedSenderType":"members"}
+        })),
+    );
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    let dialog = bounds(cx, "channel-management-dialog").expect("dialog drawn");
+    assert_eq!(dialog.size.width, gpui::px(600.0), "the web dialog's width");
+    let line = bounds(cx, "channel-email-line").expect("line drawn");
+    let address_box = bounds(cx, "channel-email-address").expect("box drawn");
+    assert!(
+        line.size.height > gpui::px(30.0),
+        "a line too long for one row wraps: {line:?}"
+    );
+    assert!(
+        address_box.size.height >= line.size.height,
+        "the box grows with the line"
+    );
+    click(cx, "channel-email-copy");
+    assert_eq!(
+        rig.cx.read(|cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        format!("Synthetic channel - Synthetic team <{address}>")
+    );
+}
+
+/// Teams aligns the actions left with their icons at the edge, and marks the chosen sender with a dot.
+#[test]
+fn email_actions_align_left_and_the_chosen_sender_has_a_radio_dot() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    click(cx, "channel-email-settings");
+    let address_box = bounds(cx, "channel-email-address").expect("box drawn");
+    for action in ["channel-email-remove", "channel-email-settings"] {
+        let row = bounds(cx, action).expect("action drawn");
+        assert_eq!(row.origin.x, address_box.origin.x, "{action} starts at the left edge");
+        assert!(
+            row.size.width < address_box.size.width / 2.0,
+            "{action} is not stretched"
+        );
+    }
+    assert!(
+        bounds(cx, "channel-email-allowed-members-dot").is_some(),
+        "members is chosen"
+    );
+    assert!(bounds(cx, "channel-email-allowed-anyone-dot").is_none());
+    click(cx, "channel-email-allowed-anyone");
+    assert!(bounds(cx, "channel-email-allowed-anyone-dot").is_some());
+    assert!(bounds(cx, "channel-email-allowed-members-dot").is_none());
+}

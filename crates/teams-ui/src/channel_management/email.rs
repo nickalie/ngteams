@@ -3,8 +3,8 @@
 //! Remove asks first and only its confirming button sends the delete. Save and Remove close the dialog when the
 //! service confirms; nothing is resent.
 use super::*;
+use crate::channel_dialog;
 use gpui::AnyElement;
-use gpui_component::radio::Radio;
 use teams_proto::{ChannelEmail, EmailSenders};
 
 pub(super) const DOMAINS_PLACEHOLDER: &str = "e.g. microsoft.com, gmail.com";
@@ -317,7 +317,7 @@ impl ChannelManagement {
                 }),
             ));
             if self.email.advanced {
-                parts.push(self.sender_choices(cx));
+                parts.push(self.sender_choices(palette, cx));
             }
         }
         if let Some(problem) = self.email.problem {
@@ -332,21 +332,19 @@ impl ChannelManagement {
     fn address_box(&self, palette: Palette) -> AnyElement {
         div()
             .debug_selector(|| "channel-email-address".to_owned())
-            .h(px(32.0))
+            .min_h(px(32.0))
             .px_3()
+            .py_1()
             .flex()
             .items_center()
             .rounded_t_md()
             .bg(rgb(palette.hover))
             .border_b_2()
             .border_color(rgb(palette.brand))
-            .overflow_hidden()
             .child(
                 div()
+                    .debug_selector(|| "channel-email-line".to_owned())
                     .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
                     .px_0p5()
                     .bg(rgb(palette.brand))
                     .text_color(rgb(palette.on_brand))
@@ -362,33 +360,67 @@ impl ChannelManagement {
         words: &'static str,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
-        selected_by(
-            selector,
-            Button::new(selector)
-                .ghost()
-                .icon(glyph.icon().size(px(16.0)))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(words))
-                .disabled(self.working.is_some())
-                .on_click(on_click),
-        )
-        .into_any_element()
+        div()
+            .flex()
+            .child(selected_by(
+                selector,
+                Button::new(selector)
+                    .ghost()
+                    .icon(glyph.icon().size(px(16.0)))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(words))
+                    .disabled(self.working.is_some())
+                    .on_click(on_click),
+            ))
+            .into_any_element()
     }
 
-    fn sender_choices(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// A sender choice as Teams draws it: a ring with a dot when chosen, then the words.
+    fn sender_choice(
+        &self,
+        key: &'static str,
+        words: &'static str,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chosen = self.email.senders == key;
+        let id = format!("channel-email-allowed-{key}");
+        div()
+            .flex()
+            .child(
+                div()
+                    .debug_selector(|| id.clone())
+                    .id(SharedString::from(id.clone()))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .child(
+                        channel_dialog::radio(chosen, palette)
+                            .when(chosen, |mark| mark.debug_selector(move || format!("{id}-dot"))),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(if chosen {
+                                palette.foreground
+                            } else {
+                                palette.muted_foreground
+                            }))
+                            .child(words),
+                    )
+                    .when(self.working.is_none(), |row| {
+                        row.on_click(cx.listener(move |this, _, _, cx| {
+                            key.clone_into(&mut this.email.senders);
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn sender_choices(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut choices = div().flex().flex_col().gap_2().pl_8();
         for (key, words) in SENDERS {
-            let id = format!("channel-email-allowed-{key}");
-            choices = choices.child(selected_by(
-                id.clone(),
-                Radio::new(SharedString::from(id))
-                    .label(words)
-                    .checked(self.email.senders == key)
-                    .disabled(self.working.is_some())
-                    .on_click(cx.listener(move |this, _: &bool, _, cx| {
-                        key.clone_into(&mut this.email.senders);
-                        cx.notify();
-                    })),
-            ));
+            choices = choices.child(self.sender_choice(key, words, palette, cx));
         }
         let domains = self.email.senders == "domains";
         let problem = if domains {
