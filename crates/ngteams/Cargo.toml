@@ -467,6 +467,13 @@ harness = false
 name = "qa_secondary_keys_window"
 harness = false
 
+[[test]]
+# QA of task 1201: a right click on a message, a post or a thread reply opens its menu at the pointer, each row acts,
+# the menu stays in the window, and a link, selected text, a file card and an image preview keep their own menus, in
+# the app's window over the mock
+name = "qa_message_menu_window"
+harness = false
+
 [build-dependencies]
 embed-resource.workspace = true
 
