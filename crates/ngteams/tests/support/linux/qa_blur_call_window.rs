@@ -86,9 +86,13 @@ const EXIT: Duration = Duration::from_secs(15);
 /// How long the camera stays off between its runs.
 const IDLE: Duration = Duration::from_secs(5);
 /// The most of a core the GPU threads may use while no frame comes.
-const IDLE_SHARE: f64 = 3.0;
+const IDLE_SHARE: f64 = 1.0;
 /// The frames the self view must present after each change.
 const PRESENTED: u64 = 30;
+/// The longest wait for those frames: with blur on the self view presents about 3 frames a second, slower under load.
+const FRAMES_WAIT: Duration = Duration::from_secs(180);
+/// The longest time the child takes to read a trigger file.
+const TRIGGER_READ: Duration = Duration::from_secs(10);
 /// a's screen: the main window and the call window side by side.
 const SCREEN: (u32, u32) = (2048, 800);
 const SIDE_BY_SIDE: &str = "layout {\n    gaps 0\n    default-column-width { proportion 0.5; }\n    focus-ring {\n        off\n    }\n    border {\n        off\n    }\n}\n";
@@ -261,15 +265,6 @@ fn test_call(user: &mut User<'_>, a: &mut AppUnderTest, number: u64) -> SandboxR
     a.in_call(&["test-call", "connected"])?;
     a.call_window_opened(usize::try_from(number)?)?;
     user.note(format!("test call {number}: connected in {:?}", start.elapsed()));
-    if number > 1 {
-        // the new call window loses the keyboard to the main window (QA 1226 Q1): the user clicks it first
-        a.trace.catch_up();
-        user.keys
-            .click(SCREEN.0 * 3 / 4, SCREEN.1 / 8, ui_sandbox::input::keys::BTN_LEFT)?;
-        a.trace.next_where("the call window activated", |line| {
-            line["view"] == "window" && line["change"] == "activated"
-        })?;
-    }
     let start = Instant::now();
     user.ctrl_shift('o')?;
     a.in_call(&["test-call", "camera-on"])?;
@@ -344,7 +339,15 @@ impl User<'_> {
 fn trigger(sandbox: &Sandbox, name: &str, what: &str) -> SandboxResult {
     let staged = sandbox.path(&format!("{name}.staged"));
     fs::write(&staged, what)?;
-    fs::rename(&staged, sandbox.path(name))?;
+    let path = sandbox.path(name);
+    fs::rename(&staged, &path)?;
+    let start = Instant::now();
+    while path.exists() {
+        if start.elapsed() > TRIGGER_READ {
+            return Err(format!("the app didn't read the {name} trigger {what:?}").into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     Ok(())
 }
 
@@ -424,7 +427,8 @@ impl AppUnderTest {
         Ok(())
     }
 
-    /// Waits until the self view of call `call` presented [`PRESENTED`] frames more than it had; the time it took.
+    /// Waits until the self view of call `call` presented [`PRESENTED`] frames after its first traced count from now;
+    /// the time it took.
     fn presents_more(&mut self, call: u64, what: &str) -> SandboxResult<Duration> {
         let frames = |line: &Value| {
             (line["view"] == "video-tile"
@@ -434,12 +438,20 @@ impl AppUnderTest {
             .then(|| line["frames"].as_u64())
             .flatten()
         };
-        let before = self.trace.catch_up().iter().filter_map(frames).max().unwrap_or(0);
+        // the tile traces its count only now and then: the first count from now can hold frames from before the change
+        self.trace.catch_up();
         let start = Instant::now();
-        self.trace
-            .next_where(&format!("{what}: {PRESENTED} more frames presented"), |line| {
-                frames(line).is_some_and(|count| count >= before + PRESENTED)
+        let first = self
+            .trace
+            .next_within(FRAMES_WAIT, &format!("{what}: the first frame count"), |line| {
+                frames(line).is_some()
             })?;
+        let first = frames(&first).unwrap_or(0);
+        self.trace.next_within(
+            FRAMES_WAIT.saturating_sub(start.elapsed()),
+            &format!("{what}: {PRESENTED} more frames presented"),
+            |line| frames(line).is_some_and(|count| count >= first + PRESENTED),
+        )?;
         Ok(start.elapsed())
     }
 
@@ -532,7 +544,11 @@ impl TraceReader {
     }
 
     fn next_where(&mut self, what: &str, found: impl Fn(&Value) -> bool) -> SandboxResult<Value> {
-        let deadline = Instant::now() + WAIT;
+        self.next_within(WAIT, what, found)
+    }
+
+    fn next_within(&mut self, within: Duration, what: &str, found: impl Fn(&Value) -> bool) -> SandboxResult<Value> {
+        let deadline = Instant::now() + within;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             let line = self.lines.recv_timeout(left).map_err(|_| {
