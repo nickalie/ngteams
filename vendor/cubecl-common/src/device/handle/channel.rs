@@ -836,13 +836,14 @@ mod custom_channel {
     /// Number of `thread::yield_now` calls after the spin budget is exhausted,
     /// before the server parks.
     const YIELD_BUDGET_SERVER: u32 = 8;
-    /// First wait of a parked server before it looks at its state again. A
-    /// client that fills a buffer wakes it at once, so this bounds only how
-    /// late it notices a shutdown, never how late it runs work.
+    /// First wait of a parked server before it looks at its state again, and
+    /// each wait once a shutdown is requested. A client that fills a buffer
+    /// wakes it at once, so the waits never delay work.
     const PARK_STEP_SERVER: Duration = Duration::from_micros(150);
     /// Longest wait of a parked server: each idle wait is twice the one before,
     /// up to this. A fixed short wait woke an idle server thousands of times a
-    /// second, a notable part of a core per device for no work.
+    /// second, a notable part of a core per device for no work. This bounds how
+    /// late a parked server notices that its last client is gone.
     const PARK_STEP_SERVER_MAX: Duration = Duration::from_millis(50);
 
     /// The client has the buffer to fill plus we add a factor of two to account for the double
@@ -852,10 +853,11 @@ mod custom_channel {
     /// Number of `spin_loop` iterations on the client before yielding when the
     /// queue is full. Longer than the server budget because a producer stall is
     /// expected to resolve quickly (the server only needs to swap buffers).
-    const SPIN_BUDGET_CLIENT: u32 = SPIN_BUDGET_SERVER * CLIENT_BUDGET_FACTOR;
+    /// Kept at upstream's value: the shorter server budget is not for the client.
+    const SPIN_BUDGET_CLIENT: u32 = 8192 * CLIENT_BUDGET_FACTOR;
     /// Number of `thread::yield_now` calls on the client after the spin budget
     /// is exhausted, before dropping to sleeping.
-    const YIELD_BUDGET_CLIENT: u32 = YIELD_BUDGET_SERVER * CLIENT_BUDGET_FACTOR;
+    const YIELD_BUDGET_CLIENT: u32 = 64 * CLIENT_BUDGET_FACTOR;
     /// Sleep duration on the client once both budgets are exhausted. Kept short
     /// to avoid stalling the producer's critical path.
     const SLEEP_STEP_CLIENT: Duration = Duration::from_micros(75);
@@ -910,7 +912,7 @@ mod custom_channel {
         /// server keeps draining until the last one is gone.
         pub fn request_shutdown(&self) {
             self.state.shutdown.store(true, Ordering::Release);
-            // A parked server waits up to `PARK_STEP_SERVER_MAX`: wake it now.
+            // A parked server can wait up to `PARK_STEP_SERVER_MAX`: end that wait.
             if let Some(server) = self.state.server.get() {
                 server.unpark();
             }
@@ -1145,6 +1147,10 @@ mod custom_channel {
         fn park(&mut self) {
             self.state.parked.store(true, Ordering::SeqCst);
             if (self.state.enqueued_count.load(Ordering::SeqCst) as usize) < CHANNEL_MAX_TASK {
+                // A shutdown waits on the last client's drop, which wakes nothing.
+                if self.state.shutdown.load(Ordering::Acquire) {
+                    self.park_step = PARK_STEP_SERVER;
+                }
                 std::thread::park_timeout(self.park_step);
                 self.park_step = (self.park_step * 2).min(PARK_STEP_SERVER_MAX);
             }

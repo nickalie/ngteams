@@ -439,12 +439,13 @@ fn effects_on_a_sample_picture() {
     }
 }
 
-/// What the GPU runtime's channel threads (cubecl's `DSU-*` and `DSD-*`) cost: with the camera at 30 frames a
-/// second and the effect on, and with no frames. Run it alone, in a release build (`cargo test --release -p
-/// teams-media gpu_threads -- --ignored --nocapture`): another test's runs of the model add to its threads.
+/// What the GPU runtime's channel threads (cubecl's `DSU-*` and `DSD-*`) cost with no frames, after the camera ran at
+/// 30 frames a second with the effect on. It prints the cost at 30 frames a second too, but does not limit it: that
+/// is the model runs' own work. Run it alone, in a release build (`cargo test --release -p teams-media gpu_threads --
+/// --ignored --nocapture`): another test's runs of the model add to its threads.
 #[test]
 #[ignore = "a timing: run alone in a release build"]
-fn the_gpu_threads_sleep_between_runs() {
+fn the_gpu_threads_sleep_when_idle() {
     let _ = gpu::ready();
     while gpu::preparing() {
         std::thread::sleep(Duration::from_millis(50));
@@ -477,7 +478,7 @@ fn the_gpu_threads_sleep_between_runs() {
         "on {on_gpu:?}: {rate} masks a second; the channel threads use {busy:.1}% of a core at 30 frames a second, {idle:.1}% with none"
     );
     assert!(rate > 20.0, "{rate} masks a second");
-    assert!(idle < 3.0, "the idle channel threads use {idle:.1}% of a core");
+    assert!(idle < 1.0, "the idle channel threads use {idle:.1}% of a core");
 }
 
 /// The CPU time of cubecl's channel threads so far (`/proc/self/task/*/schedstat`), ns.
@@ -499,7 +500,6 @@ fn channel_threads_time() -> u64 {
         .sum()
 }
 
-/// `nanoseconds` of CPU time over `seconds`, in percent of a core.
 fn share_of_a_core(nanoseconds: u64, seconds: f64) -> f64 {
     Duration::from_nanos(nanoseconds).as_secs_f64() * 100.0 / seconds
 }
