@@ -12,8 +12,8 @@
 //! - **The window's edges**: the menu opens at the pointer and stays in the window at the bottom right corner, the
 //!   bottom, the top and the top right of the messages.
 //! - **Their own menus**: a right click on a link, on selected text, on a file card and on an image preview opens no
-//!   message menu. With text selected, a right click next to it, away from it or on another message opens the
-//!   message's menu.
+//!   message menu. With text selected, a right click on the text next to it, on the text away from it, on another
+//!   message's text and in each bubble's margin opens the message's menu.
 //! - **A channel's post** offers "Reply in thread", and **a thread's reply** its own rows.
 //! - Teams Light and Teams Dark.
 //!
@@ -82,6 +82,10 @@ const MARKER: &str = "qa1201 clipboard before the copy";
 const PLAIN: &str = "text/plain;charset=utf-8";
 /// How far the menu's corner may be from the pointer, in output pixels: its holder's top padding and its border.
 const AT_POINTER: f64 = 14.0;
+/// The menu panel's border outside its drawn bounds, px (`MENU_BORDER` in `teams-ui`).
+const MENU_BORDER: f64 = 1.0;
+/// The space between the menu panel and its open list, px (`SIDE_GAP` in `teams-ui`).
+const SIDE_GAP: f64 = 4.0;
 /// How far from the window's right edge a spot for the top right corner may be, in output pixels.
 const NEAR_THE_RIGHT: u32 = 200;
 
@@ -607,8 +611,8 @@ fn changed(before: &Path, after: &Path, at: At) -> SandboxResult<usize> {
     Ok(count)
 }
 
-/// Whether the list in `after` is on side `beside` (`right` or `left`) of the menu, in the window and clear of the
-/// menu, and the menu is where it was in `before`; or what is wrong.
+/// Whether the list in `after` is on side `beside` (`right` or `left`) of the menu, in the window and `SIDE_GAP` from
+/// the menu's border, and the menu is where it was in `before`; or what is wrong.
 fn beside_the_menu(before: &Value, after: &Value, beside: &str) -> Result<(), String> {
     let menu = rect(&before["menu"]).ok_or("no menu before the list")?;
     let moved = rect(&after["menu"]).ok_or("no menu with the list")?;
@@ -622,12 +626,16 @@ fn beside_the_menu(before: &Value, after: &Value, beside: &str) -> Result<(), St
     if menu.iter().zip(moved).any(|(a, b)| (a - b).abs() > 1.0) {
         return Err(format!("the menu moved: {said}"));
     }
-    let on_side = match beside {
-        "right" => x >= menu[0] + menu[2],
-        _ => x + w <= menu[0],
+    let scale = after["scale"].as_f64().ok_or("no scale")?;
+    let (border, gap) = (MENU_BORDER * scale, SIDE_GAP * scale);
+    let space = match beside {
+        "right" => x - (menu[0] + menu[2] + border),
+        _ => menu[0] - border - (x + w),
     };
-    if !on_side {
-        return Err(format!("the list is not on the menu's {beside}, or covers it: {said}"));
+    if (space - gap).abs() > 0.5 {
+        return Err(format!(
+            "the list is not {gap} px from the menu's border on its {beside}, but {space}: {said}"
+        ));
     }
     Ok(())
 }
@@ -905,7 +913,7 @@ impl Walk<'_> {
     }
 
     /// Translation and "More actions": each opens its list beside the menu, on the side `beside` (`right` or
-    /// `left`), in the window and clear of the menu, which keeps its place; Escape closes them.
+    /// `left`), in the window and `SIDE_GAP` from the menu's border, which keeps its place; Escape closes them.
     fn side_lists(
         &mut self,
         id: &str,
@@ -1072,12 +1080,26 @@ impl Walk<'_> {
             state.to_string()
         });
         let own = self.seeded.own.clone();
-        let (end, other_message) = (self.spot(&other, "right")?, self.spot(&own, "right")?);
-        for (spot, id, what) in [
-            (edge, &other, "next to the selected text"),
-            (end, &other, "on the same message away from the selected text"),
-            (other_message, &own, "on another message"),
-        ] {
+        self.select_word(at)?;
+        let answer = self.run.json(&format!("past chat {} {}", at.0, at.1))?;
+        let next = point(&answer).ok_or_else(|| format!("no spot after the selected word: {answer}"))?;
+        let end = self.spot(&other, "right")?;
+        let own_edge = self.spot(&own, "left")?;
+        let text_spots = [
+            (next, &other, "on the text next to the selected text"),
+            (
+                (u32::midpoint(next.0, end.0).min(next.0 + 60), next.1),
+                &other,
+                "on the same message's text away from the selected text",
+            ),
+            ((own_edge.0 + 30, own_edge.1), &own, "on another message's text"),
+        ];
+        let margin_spots = [
+            (edge, &other, "in the bubble's margin before the selected text"),
+            (end, &other, "in the same message's margin away from the selected text"),
+            (self.spot(&own, "right")?, &own, "in another message's margin"),
+        ];
+        for (spot, id, what) in text_spots.into_iter().chain(margin_spots) {
             self.select_word(at)?;
             self.run.right_click(spot)?;
             let (state, opened) = self.run.until("state chat", Duration::from_secs(5), |state| {
@@ -1572,7 +1594,7 @@ fn on_shell(
     }
 }
 
-/// The verbs on one chat view: `state` and `scan`.
+/// The verbs on one chat view: `state`, `scan` and `past`.
 fn on_view(
     shell: &Entity<teams_ui::shell::Shell>,
     verb: &str,
@@ -1587,6 +1609,13 @@ fn on_view(
     match verb {
         "state" => state_of(shell, &view, window, cx).to_string(),
         "scan" => scan(&view, window, cx).to_string(),
+        "past" => {
+            let at: Vec<f32> = words.filter_map(|word| word.parse().ok()).collect();
+            match at[..] {
+                [x, y] => past_selection(&view, (x, y), window, cx).to_string(),
+                _ => format!("past needs x and y: {rest}"),
+            }
+        }
         other => format!("unknown {other}"),
     }
 }
@@ -1701,6 +1730,53 @@ fn probe(view: &Entity<ChatView>, at: gpui::Point<gpui::Pixels>, window: &mut Wi
     teams_ui::selection::close_link_menu(cx);
     view.read(cx).text_selection().close_menu();
     hit
+}
+
+/// The middle of the character just after the selection, right of `at` (output pixels) on the same line, as a hand
+/// clicks next to it. A shift-click extends the selection to the nearest character boundary, so the first spot where
+/// it ends one character past the selection is that middle; the right click's own logic does not find it.
+fn past_selection(view: &Entity<ChatView>, at: (f32, f32), window: &mut Window, cx: &mut App) -> Value {
+    let selection = view.read(cx).text_selection().clone();
+    let Some((start, end)) = selection.range() else {
+        return json!({"error": "nothing selected"});
+    };
+    let scale = window.scale_factor();
+    let y = gpui::px(at.1 / scale);
+    let mut x = at.0 / scale;
+    let limit = x + 300.0;
+    while x < limit {
+        x += 1.0;
+        shift_press(window, cx, gpui::point(gpui::px(x), y));
+        let reached = selection.range().map(|(_, head)| head);
+        selection.select(start.clone(), end.clone());
+        if reached.is_some_and(|head| head.path == end.path && head.offset > end.offset) {
+            return json!([f64::from(x * scale), f64::from(at.1)]);
+        }
+    }
+    json!({"error": "the selection does not end on the line"})
+}
+
+/// A left press and release at `at` with Shift held, as the platform gives it.
+fn shift_press(window: &mut Window, cx: &mut App, at: gpui::Point<gpui::Pixels>) {
+    let modifiers = gpui::Modifiers::shift();
+    let events = [
+        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }),
+        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            position: at,
+            button: gpui::MouseButton::Left,
+            modifiers,
+            click_count: 1,
+        }),
+    ];
+    for event in events {
+        window.dispatch_event(event, cx);
+    }
 }
 
 /// Each message's spots where a right click opens its menu (`left`, `right`, `top`, `top_right`), and a `hole` in
