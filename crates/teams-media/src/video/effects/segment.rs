@@ -23,6 +23,7 @@ use tract_onnx::prelude::{
 
 use crate::devices::VideoFrame;
 use crate::video::convert::to_rgb;
+use crate::video::timings::{self, Stage};
 
 /// The model's input width, px.
 pub const MODEL_WIDTH: usize = 256;
@@ -144,9 +145,13 @@ impl Worker {
     fn start() -> Result<Self, String> {
         let exchange = Arc::new(Exchange::default());
         let shared = Arc::clone(&exchange);
+        let timed = timings::timed();
         let handle = thread::Builder::new()
             .name("teams-media-seg".into())
-            .spawn(move || segment_loop(&shared))
+            .spawn(move || {
+                let _timed = timed.then(timings::Timed::start);
+                segment_loop(&shared);
+            })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             exchange,
@@ -190,7 +195,7 @@ fn segment_loop(exchange: &Exchange) {
         if gpu.is_none() {
             gpu = super::gpu::ready().map(|ready| ready as Shared);
         }
-        let (confidence, gpu_failed) = run_once(&mut gpu, &plan, &input);
+        let (confidence, gpu_failed) = timings::time(Stage::Model, || run_once(&mut gpu, &plan, &input));
         if let Some(error) = gpu_failed {
             super::gpu::disable(&error);
         }

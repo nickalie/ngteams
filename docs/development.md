@@ -668,6 +668,7 @@ ngteamsctl join <chat>
 ngteamsctl join meeting <event-id> [--now]
 ngteamsctl mute on|off|toggle
 ngteamsctl camera on|off|toggle
+ngteamsctl camera-stats                     # the camera loop's timings per stage and its threads' CPU, the newest 10 s
 
 ngteamsctl events [--follow] [--kind K,…] [--chat C] [--from WHO] [--mentions] [--detail] [--lead MIN,…]
 ngteamsctl events kinds
@@ -849,6 +850,13 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
 - **Calls** are asked as the call buttons ask them (the one-call rule, the call window and devices apply) and answer
   with the call's row once the engine took it. `mute` and `camera` with `on`/`off` change only what differs.
   `join meeting` opens the pre-join as the calendar's Join does; `--now` joins at once (microphone on, camera off).
+- **Camera timings**: while the camera is on in a call, the camera thread closes a window each 10 s. `camera-stats`
+  shows the newest window: the frames, the dropped frames, and the count, mean, p95 and maximum of each stage of a
+  frame. The stages are `decode` (MJPEG), `to_i420`, `segment` (the hand-off to the segmentation), `model` (one run on
+  the model thread), `refine` (the edge), `compose`, `self_view` and `send` (the hand-off to libwebrtc). A stage does
+  not include the stages inside it. On Linux it also shows the CPU time of the `camera`, `segmentation` and `gpu`
+  (`DSU-*` and `DSD-*`) threads, as a share of one core. The app's `debug` log has the same window as one line,
+  `camera timings over …`. No window is there before the first 10 s of a camera in a call.
 - **Output** is tables and one line per event; `--json` prints each response, error or event as the JSON line the
   app sent. The wire is a JSON line per request (`{"id":N,"cmd":"…","account":"…"}`), answered
   `{"id":N,"ok":{"kind":"…",…}}` or `{"id":N,"error":{"code":"…","message":"…"}}`, after a `hello` that checks the
@@ -856,10 +864,10 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `unknown_chat`, `ambiguous_chat`, `busy`, `no_calling`, `no_call`, `not_ringing`, `no_video`, `no_meeting`,
   `unknown_event`, `not_offered`, `outcome_unknown`, `no_tray`, `no_window`, `unknown_action`, `refused_read_only`,
   `stopped`, `timeout`, `bad_request`, `version_mismatch`, `engine`, `no_attachment`, `file_exists`,
-  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 7 (version 6
-  had no `markdown` and no `mentions` on `send` and `edit`, version 5 no `shared`, version 4 no `recap` and
-  `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`, version 1 no attachments and no
-  `download`).
+  `unknown_person`, `ambiguous_person`, `not_a_group_chat`, `unknown_activity`. The protocol is version 8 (version 7
+  had no `camera_stats`, version 6 no `markdown` and no `mentions` on `send` and `edit`, version 5 no `shared`,
+  version 4 no `recap` and `transcript`, version 3 no `topic` on `new_chat`, version 2 no `reply_to` on `send`,
+  version 1 no attachments and no `download`).
 - **Exit codes**: 0 success; 1 an error answer, a write whose row failed (with `--wait`, one not sent), or a stream
   that ended early or lagged; 2 no app on the socket, no socket path, or a usage error; 3 `wait` timed out.
 

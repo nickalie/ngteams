@@ -127,6 +127,65 @@ fn status_tells_the_accounts_the_window_and_no_call() {
 }
 
 #[test]
+fn camera_stats_tells_the_newest_window_of_the_camera_loop_and_none_before_one() {
+    use teams_media::video::timings::{self, Report, Stage, StageSummary, ThreadCpu, Threads};
+
+    let dir = tempfile::tempdir().unwrap();
+    let socket = socket_in(&dir);
+    let cx = TestAppContext::single();
+    let _launched = launched(&cx, dir.path(), &socket);
+    let ask = |cx: &TestAppContext| {
+        let socket = socket.clone();
+        match pumped(cx, move || connect(&socket)?.request(None, Request::CameraStats)) {
+            Ok(Response::CameraStats { stats }) => stats,
+            other => panic!("not camera stats: {other:?}"),
+        }
+    };
+    timings::keep(None);
+    assert_eq!(ask(&cx), None);
+
+    timings::keep(Some(Report {
+        window: Duration::from_millis(10_004),
+        frames: 300,
+        dropped: 2,
+        stages: vec![StageSummary {
+            stage: Stage::Refine,
+            count: 300,
+            mean: Duration::from_micros(4_250),
+            p95: Duration::from_micros(6_001),
+            max: Duration::from_millis(9),
+        }],
+        cpu: vec![ThreadCpu {
+            threads: Threads::Gpu,
+            cores: 0.426,
+        }],
+        ended: Instant::now(),
+    }));
+    let stats = ask(&cx).unwrap();
+    assert_eq!((stats.window_ms, stats.frames, stats.dropped), (10_004, 300, 2));
+    assert!(u128::from(stats.age_ms) < WAIT.as_millis());
+    let [stage] = stats.stages.as_slice() else {
+        panic!("one stage: {:?}", stats.stages);
+    };
+    assert_eq!(
+        (
+            stage.stage.as_str(),
+            stage.count,
+            stage.mean_us,
+            stage.p95_us,
+            stage.max_us
+        ),
+        ("refine", 300, 4_250, 6_001, 9_000)
+    );
+    let [cpu] = stats.cpu.as_slice() else {
+        panic!("one group of threads: {:?}", stats.cpu);
+    };
+    assert_eq!((cpu.threads.as_str(), cpu.percent), ("gpu", 43));
+    timings::keep(None);
+    quit(&cx);
+}
+
+#[test]
 fn a_malformed_line_is_a_bad_request_and_the_connection_goes_on() {
     let dir = tempfile::tempdir().unwrap();
     let socket = socket_in(&dir);

@@ -4,7 +4,7 @@
 //!   I420 at the size the call sends ([`crate::video::convert::to_i420`]), its background blurred or replaced as the
 //!   choice says at that frame ([`crate::video::effects`]), shown to the self view, and handed to
 //!   libwebrtc's video source, which encodes it (an IDR whenever the far end asks) at the rate its bandwidth estimate
-//!   allows. A camera that fails (`DeviceClosed(Camera)`) ends the thread and turns the camera off; the rest of the
+//!   allows. It times each stage of a frame ([`crate::video::timings`]). A camera that fails (`DeviceClosed(Camera)`) ends the thread and turns the camera off; the rest of the
 //!   session goes on.
 //! - **The screen thread** runs while the account shares its screen ([`super::MediaSession::share_screen`]): each
 //!   frame turned into I420 at most [`SCREEN_MAX`] and handed to the sharing line's source. A screen cast sends a frame
@@ -37,6 +37,7 @@ use crate::rtc::{LineMap, Next, Peer, next_within};
 use crate::video::codec::EncoderSettings;
 use crate::video::convert::{MaxSize, from_buffer, to_buffer, to_i420};
 use crate::video::effects::{BackgroundChoice, Effects};
+use crate::video::timings::{self, Meter, Stage};
 
 use super::{SessionDevice, SessionEvent, Shared};
 
@@ -248,7 +249,9 @@ impl CameraLoop {
     pub(super) fn run(mut self) {
         let epoch = Instant::now();
         let mut effects = Effects::new();
+        let mut meter = Meter::start(epoch);
         while !self.stop.load(Ordering::Relaxed) && !self.shared.stopping() {
+            let _ = meter.tick(Instant::now());
             let frame = match self.camera.next_frame(FRAME_WAIT) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => continue,
@@ -260,17 +263,24 @@ impl CameraLoop {
                 }
             };
             VideoShared::count(&self.shared.video.captured);
-            let Some(mut i420) = to_i420(&frame, self.max_size) else {
+            let Some(mut i420) = timings::time(Stage::Convert, || to_i420(&frame, self.max_size)) else {
                 VideoShared::count(&self.shared.video.unsent);
+                meter.frame(false);
                 continue;
             };
             effects.apply_chosen(&mut i420, &self.background);
-            if let Some(preview) = self.preview.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
-                let _ = preview.show(&i420);
-            }
-            let mut sent = RtcVideoFrame::new(VideoRotation::VideoRotation0, to_buffer(&i420));
-            sent.timestamp_us = i64::try_from(epoch.elapsed().as_micros()).unwrap_or(i64::MAX);
-            if self.source.capture_frame(&sent) {
+            timings::time(Stage::SelfView, || {
+                if let Some(preview) = self.preview.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+                    let _ = preview.show(&i420);
+                }
+            });
+            let taken = timings::time(Stage::Send, || {
+                let mut sent = RtcVideoFrame::new(VideoRotation::VideoRotation0, to_buffer(&i420));
+                sent.timestamp_us = i64::try_from(epoch.elapsed().as_micros()).unwrap_or(i64::MAX);
+                self.source.capture_frame(&sent)
+            });
+            meter.frame(taken);
+            if taken {
                 VideoShared::count(&self.shared.video.sent);
             } else {
                 VideoShared::count(&self.shared.video.unsent);

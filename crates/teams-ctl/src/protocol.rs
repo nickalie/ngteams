@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod camera;
 pub mod compose;
 pub mod people;
 pub mod recap;
@@ -24,6 +25,7 @@ pub mod search;
 pub mod shared;
 pub mod text;
 
+pub use camera::{CameraStats, StageRow, ThreadCpuRow};
 pub use compose::{EVERYONE, Mention, mentions_placed};
 pub use people::{CardPersonRow, PEOPLE_ANSWER, PRESENCE_MOST, PRESENCE_WAIT, PeopleRow, PersonCard, PresenceRow};
 pub use recap::{
@@ -37,7 +39,7 @@ pub use shared::{
 pub use text::{CUT_MARK, ForwardedRow, HyperlinkRow, MentionRow, QuoteRow, TextParts};
 
 /// The protocol's version: a `hello` from a client of another version is refused.
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// How long a write asked to `wait` waits for its outbox row to settle before it answers [`ErrorCode::Timeout`]: past
 /// the outbox's own retries of a send that keeps failing for a while.
@@ -364,6 +366,8 @@ pub enum Request {
     Mute { op: Toggle },
     /// Turn the camera on or off in the call up.
     Camera { op: Toggle },
+    /// The timings of the camera loop: its newest window ([`camera`]).
+    CameraStats,
     /// Join the running call of a group chat.
     Join { chat: String },
     /// The account's calendar between two local dates (`YYYY-MM-DD`, both included); today without them.
@@ -842,6 +846,11 @@ pub enum Response {
         calls: Vec<CallRow>,
     },
     Call(CallRow),
+    /// The newest window of the camera loop; none before a camera ran for a window in a call.
+    CameraStats {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stats: Option<CameraStats>,
+    },
     Calendar {
         events: Vec<CalendarRow>,
     },

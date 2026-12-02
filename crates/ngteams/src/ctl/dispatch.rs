@@ -14,6 +14,7 @@
 //!   feed marked, through the account addressed, its outbox.
 //! - the call commands ([`calls`]): through the account addressed, or the one ringing or in the call, asked as the call
 //!   buttons ask.
+//! - `camera-stats` ([`camera`]): the newest window of the camera loop's timings, for no account.
 //! - the calendar commands ([`calendar`]): the account's events through the account addressed, and its meetings
 //!   joined as the calendar's Join and the pre-join's Join now join them.
 //! - `download` ([`download`]): attachments of a message saved through the account addressed, a read.
@@ -37,7 +38,9 @@ use teams_ui::{Account, Bridge, Desktop, Engine, Link, Status};
 
 use super::address::{self, Addressed};
 use super::listener::Answer;
-use super::{calendar, calls, chat_admin, download, events, links, people, reads, recap, search, shared, ui, writes};
+use super::{
+    calendar, calls, camera, chat_admin, download, events, links, people, reads, recap, search, shared, ui, writes,
+};
 use crate::app::Running;
 
 /// The app's version, as `hello` and `status` tell it.
@@ -119,6 +122,7 @@ async fn ask(
         Ok(match request {
             Request::Hello { protocol, .. } => Step::Answered(hello(*protocol)),
             Request::Status => Step::Answered(Ok(Response::Status(status(running, cx)))),
+            Request::CameraStats => Step::Answered(Ok(camera::answer())),
             Request::Accounts => Step::Answered(Ok(Response::Accounts {
                 accounts: account_rows(running, cx),
             })),

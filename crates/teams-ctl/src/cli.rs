@@ -20,7 +20,8 @@
 //!   answering within [`SYNC_ANSWER`].
 //! - **Calls**: `calls` lists the call up and the invitation that rings; `call`, `join`, `answer`, `decline`,
 //!   `hangup`, `mute` and `camera` answer with the call's row as the app shows it once the engine took the ask, the
-//!   app answering within [`CALL_ANSWER`]. They default to the account ringing or in the call.
+//!   app answering within [`CALL_ANSWER`]. They default to the account ringing or in the call. `camera-stats`
+//!   tells the timings of the camera loop in the newest window of 10 s.
 //! - **Calendar**: `calendar` lists the account's events of today, or of the days `--from` and `--to` name;
 //!   `calendar show <id>` one event read whole, as the event card shows it. `calendar respond`, `create`, `cancel`,
 //!   `reminder` and `meeting-started` write the calendar as the event card and the New event form do, the app
@@ -446,6 +447,9 @@ pub enum CallCommand {
         #[arg(value_enum)]
         op: ToggleArg,
     },
+    /// The timings of the camera loop in the newest window of 10 s: each stage of a frame, and the CPU time of the
+    /// camera and model threads.
+    CameraStats,
 }
 
 /// `join meeting`.
@@ -1361,6 +1365,7 @@ fn call_request(call: &CallCommand) -> Request {
         },
         CallCommand::Mute { op } => Request::Mute { op: toggle(*op) },
         CallCommand::Camera { op } => Request::Camera { op: toggle(*op) },
+        CallCommand::CameraStats => Request::CameraStats,
     }
 }
 
@@ -1507,7 +1512,7 @@ pub fn answer_time(command: &Command) -> Duration {
         command if write_waits(command) == Some(true) => WRITE_ANSWER + WRITE_WAIT + slack,
         command if write_waits(command).is_some() => WRITE_ANSWER + slack,
         Command::Sync => SYNC_ANSWER + slack,
-        Command::Call(CallCommand::Calls) => slack,
+        Command::Call(CallCommand::Calls | CallCommand::CameraStats) => slack,
         Command::Call(_) => CALL_ANSWER + slack,
         command if writes_calendar(command) => EVENT_WRITE_ANSWER + slack,
         command if reads_recap(command) => RECAP_ANSWER + slack,

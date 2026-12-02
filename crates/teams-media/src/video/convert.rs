@@ -39,7 +39,7 @@ struct Yuv {
 #[must_use]
 pub fn to_i420(frame: &VideoFrame, max: MaxSize) -> Option<VideoFrame> {
     if frame.format == PixelFormat::Mjpeg {
-        let decoded = super::mjpeg::decode(frame)?;
+        let decoded = super::timings::time(super::timings::Stage::Decode, || super::mjpeg::decode(frame))?;
         if decoded.format == PixelFormat::I420 && decoded.width <= max.width && decoded.height <= max.height {
             return Some(decoded);
         }

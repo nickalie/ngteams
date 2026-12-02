@@ -15,6 +15,7 @@
 //! - [`rich`]: the text of a `send` or an `edit`, plain or markdown, with its mentions, as the compose box makes it.
 //! - [`thread_reply`]: where a `send` goes: a chat, a channel, or a channel post's thread.
 //! - [`calls`]: the call commands, asked of the account's calls as the call buttons ask them.
+//! - [`camera`]: the timings of the camera loop, as the camera thread kept them.
 //! - [`calendar`]: the account's calendar, and its meetings joined as the calendar's Join joins them.
 //! - [`download`]: the attachments of a message saved in a folder, read by the account's engine.
 //! - [`people`]: the people search, one person's profile card and others' presence, through the account's `Core`.
@@ -35,6 +36,7 @@
 pub mod address;
 pub mod calendar;
 pub mod calls;
+pub mod camera;
 pub mod chat_admin;
 pub mod dispatch;
 pub mod download;

@@ -11,6 +11,7 @@ use image::{ImageReader, RgbImage};
 
 use crate::devices::{PixelFormat, VideoFrame};
 use crate::video::convert::{MaxSize, to_i420};
+use crate::video::timings::{self, Stage};
 
 use super::edge::EdgeRefiner;
 use super::segment::{MODEL_HEIGHT, MODEL_WIDTH};
@@ -338,13 +339,13 @@ impl Compositor {
     /// luma and chroma sizes, into [`Compositor::alpha`] and its chroma twin.
     pub(super) fn scale_mask(&mut self, mask: &[u8], frame: &VideoFrame) {
         let (width, height) = (to_usize(frame.width), to_usize(frame.height));
-        let (edge, work) = match self.edges {
+        let (edge, work) = timings::time(Stage::Refine, || match self.edges {
             Edges::Smooth => {
                 let luma = frame.data.get(..width * height).unwrap_or_default();
                 self.edge.refine(mask, luma, width, height)
             }
             Edges::Scaled => (mask, (MODEL_WIDTH, MODEL_HEIGHT)),
-        };
+        });
         let mut to_luma = Resampler::kept(self.mask_luma.take(), work, (width, height));
         let mut to_chroma = Resampler::kept(self.mask_chroma.take(), work, (width / 2, height / 2));
         to_luma.scale(edge, &mut self.alpha);

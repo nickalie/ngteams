@@ -26,15 +26,15 @@ use teams_ctl::client::Timeouts;
 use teams_ctl::codec::{LineReader, decode_request};
 use teams_ctl::path::Env;
 use teams_ctl::protocol::{
-    AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, ChannelRow,
-    ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
+    AccountRow, ActivityRow, AppStatus, CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CalendarRow, CallRow, CameraStats,
+    ChannelRow, ChatRef, ChatRow, CtlError, CtlEvent, Cut, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, ErrorCode, EventAction,
     EventFilter, EventLine, EventWritten, FileRow, HISTORY_LOAD, Hello, HistoryEnd, HitSource, ManualStatus, MemberRow,
     Mention, MessageRow, MessageSource, NewEvent, OpenTarget, OutboxRow, OutboxState, Outcome, OwnStatus,
     PEOPLE_ANSWER, PRESENCE_WAIT, PROTOCOL_VERSION, PeopleRow, PersonCard, PresenceRow, RECAP_ANSWER, Recap,
     RecapPartRow, RepeatChoice, Request, RequestLine, Response, ResponseLine, RsvpChoice, SYNC_ANSWER, SavedFile,
-    SearchTab, ServiceGap, SharedHistory, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, Toggle, TranscriptLineRow,
-    TranscriptPartRow, TranscriptSource, Transcripts, UNANSWERED_EVENT_WRITE, UNANSWERED_WRITE, UiState, Unread,
-    UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
+    SearchTab, ServiceGap, SharedHistory, StageRow, StatusChoice, SyncReport, TEAMS_ANSWER, TeamRow, ThreadCpuRow,
+    Toggle, TranscriptLineRow, TranscriptPartRow, TranscriptSource, Transcripts, UNANSWERED_EVENT_WRITE,
+    UNANSWERED_WRITE, UiState, Unread, UnreadRow, View, WRITE_ANSWER, WRITE_WAIT, WindowOp, WindowState,
 };
 
 fn accept(listener: &UnixListener) -> teams_ctl::transport::Stream {
@@ -1246,6 +1246,53 @@ fn call_cases() -> Vec<Case> {
     ]
 }
 
+fn camera_stats_cases() -> Vec<Case> {
+    vec![
+        Case {
+            args: &["camera-stats"],
+            account: None,
+            request: Request::CameraStats,
+            response: Response::CameraStats {
+                stats: Some(camera_stats()),
+            },
+            shows: &[
+                "window 10.0 s, 2.5 s ago: 300 frames, 1 dropped",
+                "STAGE   COUNT  MEAN MS  P95 MS  MAX MS",
+                "refine  300    4.25     6.00    9.00",
+                "THREADS  CPU",
+                "camera   74%",
+            ],
+        },
+        Case {
+            args: &["camera-stats"],
+            account: None,
+            request: Request::CameraStats,
+            response: Response::CameraStats { stats: None },
+            shows: &["no camera timings yet: they come 10 s after the camera is on in a call"],
+        },
+    ]
+}
+
+fn camera_stats() -> CameraStats {
+    CameraStats {
+        window_ms: 10_000,
+        age_ms: 2_500,
+        frames: 300,
+        dropped: 1,
+        stages: vec![StageRow {
+            stage: s("refine"),
+            count: 300,
+            mean_us: 4_250,
+            p95_us: 6_000,
+            max_us: 9_000,
+        }],
+        cpu: vec![ThreadCpuRow {
+            threads: s("camera"),
+            percent: 74,
+        }],
+    }
+}
+
 fn calendar_row(id: &str, subject: &str, joinable: bool) -> CalendarRow {
     CalendarRow {
         id: s(id),
@@ -1944,6 +1991,7 @@ fn a_meeting_s_join_is_waited_for_as_a_call_command_and_a_calendar_read_past_its
     for args in [&["join", "meeting", "AAMk"][..], &["join", "meeting", "AAMk", "--now"]] {
         assert_eq!(answer_time(&parsed(args).command), CALL_ANSWER + default, "{args:?}");
     }
+    assert_eq!(answer_time(&parsed(&["camera-stats"]).command), default);
     for args in [&["calendar"][..], &["calendar", "show", "AAMk"]] {
         assert_eq!(
             answer_time(&parsed(args).command),
@@ -2177,6 +2225,7 @@ fn each_command_asks_its_request_and_prints_its_answer() {
         .chain(chat_admin_more_cases())
         .chain(status_cases())
         .chain(call_cases())
+        .chain(camera_stats_cases())
     {
         let (run, request) = run_one(Server::answering(case.response), case.args);
         assert_eq!(run.code, 0, "{:?}: {}", case.args, run.stderr);

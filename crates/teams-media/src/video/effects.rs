@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::devices::{PixelFormat, VideoFrame};
+use crate::video::timings::{self, Stage};
 
 mod compose;
 mod edge;
@@ -214,15 +215,15 @@ impl Effects {
         if !is_plain_i420(frame) {
             return;
         }
-        let mask = self.segmenter.mask(frame);
+        let mask = timings::time(Stage::Segment, || self.segmenter.mask(frame));
         let picture = match background {
             Background::Picture(backdrop) => prepare(&mut self.prepared, backdrop, frame.width, frame.height),
             _ => None,
         };
-        match picture {
+        timings::time(Stage::Compose, || match picture {
             Some(picture) => self.compositor.replace(frame, mask, picture),
             None => self.compositor.blur(frame, mask),
-        }
+        });
     }
 }
 

@@ -78,9 +78,10 @@ fn request_index(request: &Request) -> usize {
         Request::Transcript { .. } => 55,
         Request::Shared { .. } => 56,
         Request::SetEventAlert { .. } => 57,
+        Request::CameraStats => 58,
     }
 }
-const REQUESTS: usize = 58;
+const REQUESTS: usize = 59;
 
 /// One line of each request (and of each value of their enums).
 const REQUEST_LINES: &[&str] = &[
@@ -137,6 +138,7 @@ const REQUEST_LINES: &[&str] = &[
     r#"{"id":48,"cmd":"mute","op":"on"}"#,
     r#"{"id":49,"cmd":"mute","op":"off"}"#,
     r#"{"id":50,"cmd":"camera","op":"toggle"}"#,
+    r#"{"id":501,"cmd":"camera_stats"}"#,
     r#"{"id":51,"cmd":"join","chat":"19:x@thread.v2"}"#,
     r#"{"id":52,"cmd":"calendar","from":"2026-11-01","to":"2026-11-07"}"#,
     r#"{"id":53,"cmd":"calendar"}"#,
@@ -321,9 +323,10 @@ fn response_index(response: &Response) -> usize {
         Response::Recap(_) => 27,
         Response::Transcript(_) => 28,
         Response::Shared(_) => 29,
+        Response::CameraStats { .. } => 30,
     }
 }
-const RESPONSES: usize = 30;
+const RESPONSES: usize = 31;
 
 /// One `ok` answer of each kind (and of each value of their enums).
 const RESPONSE_LINES: &[&str] = &[
@@ -391,6 +394,9 @@ const RESPONSE_LINES: &[&str] = &[
     r#"{"id":58,"ok":{"kind":"shared","chat":"19:x@thread.v2","title":"Lab B","items":[{"kind":"file","name":"report.pdf","url":"https://lab.invalid/f","file_type":"pdf","time":5,"sender":"8:orgid:b","sender_name":"Lab B","message":"1700000000000","index":1},{"kind":"link","name":"the wiki","url":"https://lab.invalid/w","time":4,"message":"1700000000001"}],"cut":"limit"}}"#,
     r#"{"id":59,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[],"cut":"line"}}"#,
     r#"{"id":60,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[]}}"#,
+    r#"{"id":61,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":2500,"frames":300,"dropped":1,"stages":[{"stage":"refine","count":300,"mean_us":4250,"p95_us":6000,"max_us":9000}],"cpu":[{"threads":"camera","percent":74}]}}}"#,
+    r#"{"id":62,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":0,"frames":0,"dropped":0,"stages":[]}}}"#,
+    r#"{"id":63,"ok":{"kind":"camera_stats"}}"#,
 ];
 
 #[test]

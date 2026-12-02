@@ -29,10 +29,10 @@ pub use recap::{CUT, EMPTY, NO_FILES, NO_PARTS, NO_TRANSCRIPT, PART_UNREAD, SAVI
 pub use shared::{MORE_SHARED, NOTHING_SHARED, SHARED_CUT, older_shared};
 
 use crate::protocol::{
-    AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, ChatRow,
-    CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAction, EventAnswer, EventLine, EventRow, EventWritten,
-    HistoryEnd, MemberRow, MessageRow, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow, Response, SavedFile,
-    SyncReport, TeamRow, UiState, Unread, View, WindowState,
+    AccountRow, ActivityRow, AppStatus, AttachmentKind, AttachmentRow, AttendeeRow, CalendarRow, CallRow, CameraStats,
+    ChatRow, CtlError, CtlEvent, Cut, EmailPerson, EmailRow, EventAction, EventAnswer, EventLine, EventRow,
+    EventWritten, HistoryEnd, MemberRow, MessageRow, OutboxRow, OutboxState, OwnStatus, PersonRow, ReactionRow,
+    Response, SavedFile, SyncReport, TeamRow, UiState, Unread, View, WindowState,
 };
 
 /// Print `response` for a person.
@@ -89,6 +89,7 @@ fn unescaped(response: &Response) -> String {
         Response::Synced(report) => synced(report),
         Response::Calls { calls } => call_table(calls),
         Response::Call(call) => call_table(std::slice::from_ref(call)),
+        Response::CameraStats { stats } => camera_stats(stats.as_ref()),
         Response::Calendar { events } => calendar_table(events),
         Response::CalendarEvent(event) => calendar_event(event),
         Response::EventWritten(written) => event_written(written),
@@ -671,6 +672,47 @@ fn call_table(calls: &[CallRow]) -> String {
         ]
     });
     table(&["ID", "ACCOUNT", "CHAT", "STATE"], rows)
+}
+
+/// Said when no camera ran for a window in a call.
+pub const NO_CAMERA_STATS: &str = "no camera timings yet: they come 10 s after the camera is on in a call\n";
+
+fn camera_stats(stats: Option<&CameraStats>) -> String {
+    let Some(stats) = stats else {
+        return NO_CAMERA_STATS.to_owned();
+    };
+    let mut text = format!(
+        "window {:.1} s, {:.1} s ago: {} frames, {} dropped\n",
+        thousandths(stats.window_ms),
+        thousandths(stats.age_ms),
+        stats.frames,
+        stats.dropped
+    );
+    let micros = |value: u64| format!("{:.2}", thousandths(value));
+    let rows = stats.stages.iter().map(|stage| {
+        vec![
+            stage.stage.clone(),
+            stage.count.to_string(),
+            micros(stage.mean_us),
+            micros(stage.p95_us),
+            micros(stage.max_us),
+        ]
+    });
+    text.push_str(&table(&["STAGE", "COUNT", "MEAN MS", "P95 MS", "MAX MS"], rows));
+    if !stats.cpu.is_empty() {
+        let rows = stats
+            .cpu
+            .iter()
+            .map(|cpu| vec![cpu.threads.clone(), format!("{}%", cpu.percent)]);
+        text.push_str(&table(&["THREADS", "CPU"], rows));
+    }
+    text
+}
+
+/// `value` in units of a thousandth: ms as s, µs as ms.
+#[expect(clippy::cast_precision_loss, reason = "a time far below 2^52")]
+fn thousandths(value: u64) -> f64 {
+    value as f64 / 1000.0
 }
 
 fn call_line(call: &CallRow) -> String {
