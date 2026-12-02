@@ -282,9 +282,9 @@ impl MeetingReminders {
         self.look(cx);
     }
 
-    /// The account set the reminder of the events `touched` to `reminder` (its calendar card): each one's read is
-    /// replaced, so a reminder turned off before the next read doesn't show. A read in flight for one of them is
-    /// dropped when it answers, as it may give the reminder from before the write.
+    /// The account set the reminder of the events `touched` to `reminder` (its calendar card or `ngteamsctl`): each
+    /// one's read is replaced, so a reminder turned off before the next read doesn't show. A read in flight for one of
+    /// them is dropped when it answers, as it may give the reminder from before the write.
     pub fn reminder_set(&mut self, touched: &teams_core::Touched, reminder: EventReminder, cx: &mut Context<Self>) {
         let now = wall_ms(cx);
         for event in self.last.iter().filter(|event| touched.touches(event)) {

@@ -1685,6 +1685,35 @@ fn a_whole_read_that_comes_while_meeting_started_is_sent_still_gives_the_reminde
 }
 
 #[test]
+fn a_whole_read_that_comes_after_a_refused_reminder_still_gives_the_reminder() {
+    let rig = Rig::start();
+    let listed = alerted_meeting("alerted", 9);
+    let mut full = fixtures::full("alerted", 9);
+    full.event = listed.clone();
+    full.event.reminder = teams_core::EventReminder::Off;
+    rig.core.calendar.lock().unwrap().hold_full = true;
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(listed)).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    click(cx, "calendar-card-reminder");
+    let said = cx.update(|_, cx| view.read(cx).notice());
+    assert_eq!(said, Some(teams_ui::calendar_view::REMINDER_NOT_CHANGED));
+    let held = std::mem::take(&mut rig.core.calendar.lock().unwrap().held_full);
+    assert!(!held.is_empty(), "the card's read whole is in flight");
+    for answer in held {
+        answer.send(Ok(full.clone()));
+    }
+    draw(cx);
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::Reminder { minutes: None, .. }, EventWrite::Reminder { id, minutes: Some(15) }] if id == "alerted"
+    ));
+}
+
+#[test]
 fn a_channel_s_meeting_has_a_reminder_but_no_meeting_started_switch() {
     let rig = Rig::start();
     let (view, cx, _) = window(&rig);

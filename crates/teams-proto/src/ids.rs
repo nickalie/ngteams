@@ -126,7 +126,8 @@ pub fn is_meeting_chat_id(id: &str) -> bool {
 }
 
 /// Whether `id` is a team's or a channel's thread id: `19:<id>@thread.tacv2` or `19:<id>@thread.skype`, the id 1–128
-/// ASCII letters, digits, `_` or `-` (no reply chain), and not a legacy meeting chat's (`19:meeting_…@thread.skype`).
+/// ASCII letters, digits, `_` or `-` (no reply chain), and not a meeting chat's (an id that starts with `meeting_`, in
+/// any case).
 #[must_use]
 pub fn is_team_thread_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("19:") else {

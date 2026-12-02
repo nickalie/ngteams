@@ -38,7 +38,7 @@ pub(super) struct CardAlerts {
     /// A reminder turned on (`true`) or off that waits for "This event" or "All events in the series".
     asking: Option<bool>,
     sending: bool,
-    /// A reminder was sent from the card: a whole read asked before it no longer tells its reminder.
+    /// A reminder was sent from the card and not refused: a whole read asked before it no longer tells its reminder.
     reminder_sent: bool,
 }
 
@@ -302,6 +302,8 @@ impl CalendarView {
             alerts.sending = false;
             if written.is_some() {
                 alerts.reminder = reminder;
+            } else {
+                alerts.reminder_sent = false;
             }
         }
         let Some(touched) = written else {
