@@ -17,16 +17,30 @@ def matching_runs(runs, repository, sha, branch):
                   key=lambda run: (run["run_number"], run["run_attempt"]), reverse=True)
 
 
-def wait_for_coverage(repository, sha, branch, timeout, interval=30):
+def query_runs(repository, sha):
+    result = subprocess.run([
+        "gh", "api", "--method", "GET", "--paginate", "--slurp",
+        f"repos/{repository}/actions/workflows/coverage.yml/runs",
+        "-f", f"head_sha={sha}", "-f", "per_page=100",
+    ], capture_output=True, text=True, check=True)
+    return [run for page in json.loads(result.stdout) for run in page["workflow_runs"]]
+
+
+def wait_for_coverage(repository, sha, branch, timeout, interval=30, max_query_errors=10):
     deadline = time.monotonic() + timeout
+    query_errors = 0
     while True:
-        result = subprocess.run([
-            "gh", "api", "--method", "GET", "--paginate", "--slurp",
-            f"repos/{repository}/actions/workflows/coverage.yml/runs",
-            "-f", f"head_sha={sha}", "-f", "per_page=100",
-        ], capture_output=True, text=True, check=True)
-        runs = matching_runs([run for page in json.loads(result.stdout) for run in page["workflow_runs"]],
-                             repository, sha, branch)
+        try:
+            runs = matching_runs(query_runs(repository, sha), repository, sha, branch)
+            query_errors = 0
+        except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            # One failed poll of a wait that can last hours is a GitHub API hiccup, not a Coverage result.
+            query_errors += 1
+            detail = (getattr(error, "stderr", None) or "").strip()
+            print(f"Coverage query failed ({query_errors}/{max_query_errors}): {error} {detail}".rstrip(), flush=True)
+            if query_errors >= max_query_errors or time.monotonic() >= deadline:
+                raise
+            runs = None
         if runs:
             run = runs[0]
             print(f"Coverage {run['html_url']}: {run['status']} / {run['conclusion']}", flush=True)
@@ -38,7 +52,7 @@ def wait_for_coverage(repository, sha, branch, timeout, interval=30):
                     with open(summary, "a") as output:
                         output.write(f"Reused [Coverage]({run['html_url']}) for `{sha}`.\n")
                 return
-        else:
+        elif runs is not None:
             print(f"Waiting for Coverage on {branch} at {sha}", flush=True)
         if time.monotonic() >= deadline:
             raise ValueError(f"no successful completed Coverage run before timeout for {sha}")

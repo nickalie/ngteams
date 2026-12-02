@@ -556,7 +556,12 @@ impl Devices for PipeWireDevices {
             .remote
             .take()
             .ok_or_else(|| DeviceError::Portal("the screen-cast portal handed over no remote".to_owned()))?;
-        let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), Choices::default(), false)?);
+        let connection = Arc::new(Connection::start(
+            remote,
+            self.client_conf.clone(),
+            Choices::default(),
+            false,
+        )?);
         let frames = Queue::new(QUEUED_VIDEO);
         let shared = frames.clone();
         let node = cast.node;

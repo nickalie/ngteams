@@ -467,6 +467,25 @@ class ReleaseGateTests(unittest.TestCase):
                 self.assertRaises(subprocess.CalledProcessError):
             RELEASE.wait_for_coverage("owner/repo", "abc", "main", 0)
 
+    def test_a_failed_query_is_retried_while_coverage_runs(self):
+        pending = [{"workflow_runs": [self.workflow_run(status="in_progress", conclusion=None)]}]
+        with patch.object(RELEASE.subprocess, "run", side_effect=[
+                types.SimpleNamespace(stdout=json.dumps(pending)),
+                subprocess.CalledProcessError(1, "gh", stderr="HTTP 502"),
+                types.SimpleNamespace(stdout="not json"),
+                types.SimpleNamespace(stdout=json.dumps([{"workflow_runs": [self.workflow_run()]}]))]), \
+                patch.object(RELEASE.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()) as out:
+            RELEASE.wait_for_coverage("owner/repo", "abc", "main", 300)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertIn("HTTP 502", out.getvalue())
+
+    def test_repeated_query_errors_fail_closed(self):
+        with patch.object(RELEASE.subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")) as run, \
+                patch.object(RELEASE.time, "sleep"), contextlib.redirect_stdout(io.StringIO()), \
+                self.assertRaises(subprocess.CalledProcessError):
+            RELEASE.wait_for_coverage("owner/repo", "abc", "main", 3600, max_query_errors=3)
+        self.assertEqual(run.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
