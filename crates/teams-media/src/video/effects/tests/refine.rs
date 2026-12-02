@@ -41,13 +41,13 @@ fn count(value: usize) -> f32 {
     value as f32
 }
 
-/// `EdgeRefiner::refine` in its plain form, on `plain_box_mean`.
+/// `EdgeRefiner::refine` in its old plain form: on `plain_box_mean`, the scalings rounded half up and the output
+/// rounded half away from zero.
 fn plain_refine(mask: &[u8], luma: &[u8], width: usize, height: usize) -> Vec<u8> {
     let work = work_size(width, height);
-    let mut small_mask = Vec::new();
-    let mut small_luma = Vec::new();
-    Resampler::kept(None, (MODEL_WIDTH, MODEL_HEIGHT), work).scale(mask, &mut small_mask);
-    Resampler::kept(None, (width, height), work).scale(luma, &mut small_luma);
+    let bytes = |plane: Vec<(u8, bool)>| -> Vec<u8> { plane.into_iter().map(|(byte, _)| byte).collect() };
+    let small_mask = bytes(plain_scale(mask, (MODEL_WIDTH, MODEL_HEIGHT), work));
+    let small_luma = bytes(plain_scale(luma, (width, height), work));
     let unit = |values: &[u8]| -> Vec<f32> { values.iter().map(|&value| f32::from(value) / 255.0).collect() };
     let guide = unit(&small_luma);
     let mut mask = unit(&small_mask);
@@ -76,7 +76,17 @@ fn plain_refine(mask: &[u8], luma: &[u8], width: usize, height: usize) -> Vec<u8
     for _ in 0..FEATHER_PASSES {
         plain_box_mean(&mut mask, work, FEATHER_RADIUS);
     }
-    mask.iter().map(|&value| edge::unit_to_u8(value)).collect()
+    mask.iter().map(|&value| old_unit_to_u8(value)).collect()
+}
+
+/// A value in `[0, 1]` as 0..=255, rounded half away from zero (the refiner's old rounding).
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to [0, 255] first"
+)]
+fn old_unit_to_u8(value: f32) -> u8 {
+    (value * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Bytes of noise, 0..=255.
@@ -226,8 +236,12 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
     let mut out = Vec::new();
     Resampler::kept(None, (4, 4), (8, 8)).scale(&[9; 8], &mut out);
     assert_eq!((out.len(), out[0], out[63]), (64, 9, 0));
-    Resampler::kept(None, (0, 2), (4, 2)).scale(&[], &mut out);
+    let mut empty = Resampler::kept(None, (0, 2), (4, 2));
+    empty.scale(&[], &mut out);
     assert_eq!(out.len(), 8);
+    let mut line = [7; 4];
+    empty.row(&[], 0, &mut line, &mut Vec::new());
+    assert_eq!(line, [7; 4]);
 }
 
 /// What the edge costs on a 720p frame, in a release build (`cargo test --release -p teams-media refine --

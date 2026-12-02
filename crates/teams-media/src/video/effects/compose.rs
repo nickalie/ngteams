@@ -171,8 +171,9 @@ impl Resampler {
                 .map(|(&upper, &lower)| u16::from(upper) * (256 - down) + u16::from(lower) * down),
         );
         if !self.long_runs {
-            // a source row of no width has no runs, so it never comes here
-            let last = width.saturating_sub(1);
+            let Some(last) = width.checked_sub(1) else {
+                return;
+            };
             for (out, &(left, right, across)) in out.iter_mut().zip(&self.columns) {
                 let (left, right) = (
                     u32::from(vertical[left.min(last)]),
