@@ -566,7 +566,7 @@ mod tests {
             &[mention(BEA, None), mention("everyone", Some("All"))],
         )
         .unwrap();
-        let link = "<a href=\"https://example.invalid\" rel=\"noreferrer noopener\" title=\"https://example.invalid\" target=\"_blank\">";
+        let link = "<a href=\"https://example.invalid\" rel=\"noreferrer noopener\" title=\"https://example.invalid/\" target=\"_blank\">";
         assert_eq!(
             text.html(),
             format!(
