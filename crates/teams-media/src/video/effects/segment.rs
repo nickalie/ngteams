@@ -216,7 +216,7 @@ pub(super) struct Segmenter {
     /// The masks so far, smoothed; empty before the first.
     confidence: Vec<f32>,
     /// The count of the newest mask taken.
-    pub(super) taken: u64,
+    taken: u64,
     /// The mask handed out last.
     mask: Vec<u8>,
 }
@@ -265,6 +265,12 @@ impl Segmenter {
         } else {
             self.confidence = confidence;
         }
+    }
+
+    /// The count of the newest mask taken.
+    #[cfg(test)]
+    pub(super) fn taken(&self) -> u64 {
+        self.taken
     }
 
     /// Waits up to `timeout` for the model to have made a mask of `frame` (a test's frame, the same each time).

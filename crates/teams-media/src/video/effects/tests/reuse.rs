@@ -75,7 +75,7 @@ fn the_refine_share_of_a_720p_blur() {
         .collect();
     let mut effects = Effects::new();
     effects.segmenter.settle(&frames[0], Duration::from_secs(10));
-    let first = effects.segmenter.taken;
+    let first = effects.segmenter.taken();
     let mut costs = Vec::new();
     let start = Instant::now();
     for (index, source) in frames.iter().cycle().take(150).enumerate() {
@@ -88,7 +88,7 @@ fn the_refine_share_of_a_720p_blur() {
     }
     let seconds = start.elapsed().as_secs_f64();
     costs.sort();
-    let masks = effects.segmenter.taken - first;
+    let masks = effects.segmenter.taken() - first;
     println!(
         "Effects::apply with blur at 30 fps: median {:?}, {masks} new masks in {seconds:.1} s ({:.1} a second)",
         costs[costs.len() / 2],
@@ -106,7 +106,7 @@ fn right_edge(alpha: &[u8], work: (usize, usize), width: usize) -> f64 {
         .find(|&x| row[x - 1] >= 128 && row[x] < 128)
         .unwrap_or(0);
     let (inside, outside) = (f64::from(row[at - 1]), f64::from(row[at]));
-    let x = pixels(at) - 0.5 + (inside - 128.0) / (inside - outside);
+    let x = pixels(at - 1) + (inside - 128.0) / (inside - outside);
     (x + 0.5) * pixels(width) / pixels(work.0) - 0.5
 }
 
