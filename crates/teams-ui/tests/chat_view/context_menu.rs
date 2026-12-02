@@ -429,6 +429,28 @@ fn with_client_decorations_the_list_does_not_cover_the_menu_near_the_right_edge(
     assert!(list.right() <= px(630.0), "the list stays out of the shadow: {list:?}");
 }
 
+#[test]
+fn the_flip_of_the_menu_counts_its_border_so_the_list_does_not_cover_it() {
+    let long = "theirs, made up, a long made-up message that goes across most of the chat";
+    let rig = rig_with(vec![message("1", LAB_B, &format!("<p>{long}</p>"), NOON)]);
+    let mut settings = Settings::default();
+    settings.show_bar_item(LAB_A, BarItem::Translate, true);
+    let (_, cx) = window_sized(&rig, settings, 600.0);
+    let bubble = bounds(cx, "bubble-1").expect("bubble 1 is shown");
+    // the 200 px panel flips here only because of its 1 px border
+    let at = point(px(401.0), bubble.top() + px(4.0));
+    assert!(bubble.contains(&at), "the click is on the bubble: {bubble:?}");
+    right_click(cx, at);
+    click(cx, "action-translation");
+    draw(cx);
+    let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    assert!(
+        list.left() >= menu.right() || list.right() <= menu.left(),
+        "the list does not cover the menu: {list:?} {menu:?}"
+    );
+}
+
 /// A left drag from `from` to past the right of the message's text; where the selection starts then.
 fn drag_start(view: &Entity<ChatView>, cx: &mut VisualTestContext, from: Point<Pixels>, past: Pixels) -> Option<usize> {
     cx.update(|_, cx| view.read(cx).text_selection().clear());

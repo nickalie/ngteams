@@ -228,6 +228,8 @@ const BAR_GAP: f32 = 2.0;
 const MENU_WIDTH: f32 = 200.0;
 /// The space the menus keep from the window's edges.
 const MENU_MARGIN: f32 = 8.0;
+/// The width of a menu panel's border (`border_1`), px: its measured bounds are inside it.
+const MENU_BORDER: f32 = 1.0;
 /// A reaction drawn in its pill under a message, px.
 const CHIP_EMOJI: f32 = 18.0;
 /// A reaction's pill's height, px.

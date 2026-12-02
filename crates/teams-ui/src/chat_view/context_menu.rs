@@ -117,12 +117,14 @@ impl ChatView {
                 .child(pointer_anchored(at).child(div().pt_1().child(menu)))
                 .into_any_element();
         };
-        if !list_fits_beside(at, menu_at.size.width, room) {
+        // gpui places the whole panel, its border too
+        let panel = menu_at.dilate(px(super::MENU_BORDER));
+        if !list_fits_beside(at, panel.size.width, room) {
             let row = div().pt_1().flex().items_start().gap_1().child(menu).child(list);
             return holder.child(pointer_anchored(at).child(row)).into_any_element();
         }
         let side = gpui::anchored()
-            .attach(menu_at, gpui::Anchor::TopRight)
+            .attach(panel, gpui::Anchor::TopRight)
             .anchor(gpui::Anchor::TopLeft)
             .offset(gpui::point(px(SIDE_GAP), px(0.0)))
             .snap_to_window_with_margin(px(super::MENU_MARGIN))
