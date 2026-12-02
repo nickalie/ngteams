@@ -327,12 +327,13 @@ impl<'a> User<'a> {
     /// What the dialog shows now.
     fn seen(&mut self) -> SandboxResult<Seen> {
         let brand = self.colour("brand")?;
+        let selected_colours = (self.colour("selection")?, self.colour("foreground")?);
         let image = self.image()?;
         let primary = pixels::primary(&image, brand);
         let Some(under) = pixels::underline(&image, brand) else {
             return Ok(primary.map_or(Seen::Other, |primary| Seen::Buttons { primary }));
         };
-        let selected = pixels::selection(&image, brand, under).is_some();
+        let selected = pixels::selection(&image, selected_colours, under).is_some();
         let bottom = primary.map_or(under.y1 + 260, |button| button.y0.saturating_sub(4));
         let lines = pixels::lines(&image, (under.x0, under.x1), (under.y1 + 3, bottom));
         // the problem shows only under the domains box (line 5)

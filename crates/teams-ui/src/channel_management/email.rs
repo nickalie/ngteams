@@ -360,8 +360,8 @@ impl ChannelManagement {
                     .debug_selector(|| "channel-email-line".to_owned())
                     .min_w_0()
                     .px_0p5()
-                    .bg(rgb(palette.brand))
-                    .text_color(rgb(palette.on_brand))
+                    .bg(rgb(selected_line(palette).fill))
+                    .text_color(rgb(selected_line(palette).text))
                     .child(self.email_line().unwrap_or_default()),
             )
             .into_any_element()
@@ -560,5 +560,66 @@ impl ChannelManagement {
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ))
             .into_any_element()
+    }
+}
+
+/// The colours of selected text: the theme's selection, as Teams draws the address it opens selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SelectedLine {
+    fill: u32,
+    text: u32,
+}
+
+fn selected_line(palette: Palette) -> SelectedLine {
+    SelectedLine {
+        fill: palette.selection,
+        text: palette.foreground,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(colour: u32) -> f32 {
+        let channel = |shift: u32| {
+            let value = f32::from(u8::try_from((colour >> shift) & 0xff).unwrap_or(0)) / 255.0;
+            if value <= 0.039_28 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    fn contrast(one: u32, two: u32) -> f32 {
+        let (light, dark) = (luminance(one).max(luminance(two)), luminance(one).min(luminance(two)));
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// Teams Dark selects the address white on dark blue; the brand fill drew it dark on light purple.
+    #[test]
+    fn the_address_line_takes_each_themes_selection_colours() {
+        let dark = selected_line(teams_theme::DARK_PALETTE);
+        assert_eq!(dark.text, 0x00ff_ffff, "white text in Teams Dark");
+        assert!(
+            luminance(dark.fill) < 0.2,
+            "a dark fill in Teams Dark: {:06x}",
+            dark.fill
+        );
+        for spec in teams_theme::THEMES {
+            let line = selected_line(spec.palette);
+            assert_eq!(line.fill, spec.palette.selection, "{}", spec.name);
+            assert_eq!(line.text, spec.palette.foreground, "{}", spec.name);
+        }
+        for palette in [
+            teams_theme::LIGHT_PALETTE,
+            teams_theme::DARK_PALETTE,
+            teams_theme::HIGH_CONTRAST_PALETTE,
+        ] {
+            let line = selected_line(palette);
+            assert!(contrast(line.fill, line.text) >= 4.5, "{line:?} reads");
+        }
     }
 }

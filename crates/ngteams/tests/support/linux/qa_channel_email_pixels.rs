@@ -110,11 +110,24 @@ pub fn underline(image: &RgbImage, brand: Rgb) -> Option<Blob> {
         .find(|blob| blob.width() >= 300 && blob.height() <= 3)
 }
 
-/// The selected address: a brand box at least 120 px wide and one or two rows (14–64 px) high, over the line `under`.
-pub fn selection(image: &RgbImage, brand: Rgb, under: Blob) -> Option<Blob> {
-    blobs(image, brand).into_iter().find(|blob| {
-        blob.width() >= 120 && (14..=64).contains(&blob.height()) && blob.y1 < under.y0 && under.y0 - blob.y1 <= 16
+/// The selected address: a box of the theme's selection colour at least 120 px wide and one or two rows (14–64 px)
+/// high, over the line `under`, with text in the theme's text colour on it.
+pub fn selection(image: &RgbImage, (fill, text): (Rgb, Rgb), under: Blob) -> Option<Blob> {
+    blobs(image, fill).into_iter().find(|blob| {
+        blob.width() >= 120
+            && (14..=64).contains(&blob.height())
+            && blob.y1 < under.y0
+            && under.y0 - blob.y1 <= 16
+            && inked(image, *blob, text) >= 40
     })
+}
+
+/// How many pixels in `blob` are within 60 of `colour`.
+fn inked(image: &RgbImage, blob: Blob, colour: Rgb) -> usize {
+    (blob.y0..=blob.y1)
+        .flat_map(|y| (blob.x0..=blob.x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| distance(at(image, x, y), colour) <= 60)
+        .count()
 }
 
 /// The filled brand button lowest on the screen: 36–160 px wide, 22–44 px high, filled to 60 %.

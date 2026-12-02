@@ -279,6 +279,8 @@ fn state_of(kit: &KitRoot, cx: &App) -> Value {
             "background": hex(palette.background),
             "surface": hex(palette.surface),
             "brand": hex(palette.brand),
+            "selection": hex(palette.selection),
+            "foreground": hex(palette.foreground),
         },
     })
 }
