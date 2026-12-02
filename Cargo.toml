@@ -210,6 +210,8 @@ gpui-kit-assets = { version = "0.11.0", default-features = false }
 image = { version = "0.25.10", default-features = false }
 # Keep the decoder's allocation bounds when resolving image's transitive dependencies.
 image-webp = "=0.2.4"
+# Test pictures in the Motion JPEG forms cameras send (4:2:2, 4:2:0, grey, progressive), which `image` can't write
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 # STUN MESSAGE-INTEGRITY (HMAC-SHA1 over a long-term key) for the echo call's TURN client
 hmac = "0.13.0"
 # a Signal sticker pack's keys derived from its pack key, as Signal derives them (teams-core's `signal`); no logging

@@ -2,8 +2,13 @@
 //! segment), which then means the standard ones (ITU-T T.81, Annex K.3). A still-picture decoder doesn't assume them
 //! (`zune-jpeg` does only for a frame marked `AVI1`, which many cameras leave out too), so [`decode`] puts them in
 //! first, as the `GStreamer` and `FFmpeg` Motion JPEG decoders do.
+//!
+//! libyuv's `MJPGToI420` (in the libwebrtc we link, on Chromium's libjpeg-turbo) decodes a picture straight to its
+//! YCbCr planes: a picture through `image`'s RGB and back to YUV took four to five times as long, a third of the camera
+//! thread in a call. The `image` path stays for the forms libyuv refuses.
 
 use std::borrow::Cow;
+use std::ffi::c_int;
 
 use crate::devices::{PixelFormat, VideoFrame};
 
@@ -68,16 +73,117 @@ const STANDARD_TABLES: [Table; 4] = [
     },
 ];
 
-/// A Motion JPEG `frame` as RGB; `None` for a picture that doesn't decode, or that was cut short (a camera's first
-/// one can be, or one whose transfer broke off): the decoder would fill what is missing with grey rather than fail, so
-/// a picture without its end marker is dropped before it is decoded. Nothing else in a picture's data can read as
-/// that marker (a 0xFF in the coded data is followed by 0x00), so a camera's padding after it is fine. JPEG's colours
-/// are full range: the decoder's RGB is converted to limited range as any RGB camera's is.
+/// A Motion JPEG `frame` as I420 (limited range, each plane's stride its width), or as RGB for a form libyuv doesn't
+/// decode; `None` for a picture that doesn't decode, or that was cut short (a camera's first one can be, or one whose
+/// transfer broke off): the decoder would fill what is missing with grey rather than fail, so a picture without its end
+/// marker is dropped before it is decoded. Nothing else in a picture's data can read as that marker (a 0xFF in the
+/// coded data is followed by 0x00), so a camera's padding after it is fine.
 pub(super) fn decode(frame: &VideoFrame) -> Option<VideoFrame> {
     if !frame.data.windows(2).rev().any(|pair| pair == EOI) {
         return None;
     }
-    let picture = image::load_from_memory_with_format(&with_tables(&frame.data), image::ImageFormat::Jpeg)
+    let jpeg = with_tables(&frame.data);
+    by_libyuv(&jpeg).or_else(|| by_image(&jpeg))
+}
+
+unsafe extern "C" {
+    /// libyuv's `MJPGSize`: a JPEG picture's width and height from its frame header; 0 on success.
+    fn MJPGSize(sample: *const u8, sample_size: usize, width: *mut c_int, height: *mut c_int) -> c_int;
+    /// libyuv's `MJPGToI420`: a JPEG picture of 4:2:0, 4:2:2, 4:4:4 or grey YCbCr into three planes, the source size
+    /// as it is (no scaling); 0 on success.
+    fn MJPGToI420(
+        sample: *const u8,
+        sample_size: usize,
+        dst_y: *mut u8,
+        dst_stride_y: c_int,
+        dst_u: *mut u8,
+        dst_stride_u: c_int,
+        dst_v: *mut u8,
+        dst_stride_v: c_int,
+        src_width: c_int,
+        src_height: c_int,
+        dst_width: c_int,
+        dst_height: c_int,
+    ) -> c_int;
+}
+
+/// The most pixels a picture's header may claim before libyuv decodes it, far over any camera's: a broken header
+/// otherwise makes the planes take gigabytes.
+const MOST_PIXELS: usize = 8192 * 8192;
+
+/// `jpeg` as I420 by libyuv, its full-range YCbCr mapped to limited range; `None` for odd sides, a size over
+/// [`MOST_PIXELS`] or a form libyuv refuses (another subsampling, CMYK).
+fn by_libyuv(jpeg: &[u8]) -> Option<VideoFrame> {
+    let (mut width, mut height): (c_int, c_int) = (0, 0);
+    // SAFETY: `jpeg` is a live slice of `jpeg.len()` bytes that libyuv only reads (its decoder stops at the end and
+    // longjmps out of a broken picture); the two out pointers are to live locals
+    let failed = unsafe { MJPGSize(jpeg.as_ptr(), jpeg.len(), &raw mut width, &raw mut height) };
+    let (columns, rows) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
+    let luma_size = columns.checked_mul(rows)?;
+    if failed != 0 || luma_size == 0 || luma_size > MOST_PIXELS || !columns.is_multiple_of(2) || !rows.is_multiple_of(2)
+    {
+        return None;
+    }
+    let half = width / 2;
+    let mut data = vec![0_u8; luma_size * 3 / 2];
+    let (luma, chroma) = data.split_at_mut(luma_size);
+    let (cb, cr) = chroma.split_at_mut(luma_size / 4);
+    // SAFETY: the planes are `width` by `height` and two of `width / 2` by `height / 2` (both even) at those strides,
+    // which libyuv writes in full and no further; the source is read only, as in `MJPGSize`
+    let failed = unsafe {
+        MJPGToI420(
+            jpeg.as_ptr(),
+            jpeg.len(),
+            luma.as_mut_ptr(),
+            width,
+            cb.as_mut_ptr(),
+            half,
+            cr.as_mut_ptr(),
+            half,
+            width,
+            height,
+            width,
+            height,
+        )
+    };
+    if failed != 0 {
+        return None;
+    }
+    for value in luma.iter_mut() {
+        *value = LIMITED_LUMA[usize::from(*value)];
+    }
+    for value in chroma.iter_mut() {
+        *value = LIMITED_CHROMA[usize::from(*value)];
+    }
+    Some(VideoFrame {
+        width: width.unsigned_abs(),
+        height: height.unsigned_abs(),
+        format: PixelFormat::I420,
+        stride: width.unsigned_abs(),
+        data,
+    })
+}
+
+/// Full-range luma (0 to 255, as JPEG writes it) to limited range (16 to 235), rounded.
+const LIMITED_LUMA: [u8; 256] = limited(219, 16);
+/// Full-range chroma (0 to 255 around 128) to limited range (16 to 240), rounded.
+const LIMITED_CHROMA: [u8; 256] = limited(224, 16);
+
+/// `low + value * span / 255`, rounded, for each byte `value` (`low + span` stays within a byte).
+const fn limited(span: usize, low: usize) -> [u8; 256] {
+    let mut table = [0_u8; 256];
+    let mut value = 0;
+    while value < 256 {
+        table[value] = (low + (value * span + 127) / 255).to_le_bytes()[0];
+        value += 1;
+    }
+    table
+}
+
+/// `jpeg` as RGB through `image`: JPEG's colours are full range, and the RGB is converted to limited range as any RGB
+/// camera's is.
+fn by_image(jpeg: &[u8]) -> Option<VideoFrame> {
+    let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
         .ok()?
         .into_rgb8();
     let (width, height) = picture.dimensions();
@@ -141,7 +247,251 @@ fn standard_tables_segment() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
+
+    use super::super::convert::{MaxSize, to_i420};
     use super::*;
+
+    /// A camera-like test picture as RGB: smooth gradients over the whole range, a fine noise from a fixed seed, and
+    /// with `with_bars`, saturated and grey bars over its top quarter.
+    fn scene(width: u16, height: u16, with_bars: bool) -> Vec<u8> {
+        let (columns, rows) = (usize::from(width), usize::from(height));
+        let mut seed = 0x2545_f491_u32;
+        let mut rgb = Vec::with_capacity(columns * rows * 3);
+        for row in 0..rows {
+            for column in 0..columns {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = i32::from(seed.to_le_bytes()[3] % 9) - 4;
+                let bars = [
+                    [255, 255, 255],
+                    [0, 0, 0],
+                    [255, 0, 0],
+                    [0, 255, 0],
+                    [0, 0, 255],
+                    [128, 128, 128],
+                ];
+                let base = if with_bars && row < rows / 4 {
+                    bars[column * bars.len() / columns]
+                } else {
+                    [column * 255 / columns, row * 255 / rows, 255 - column * 255 / columns]
+                        .map(|v| i32::try_from(v).unwrap())
+                };
+                rgb.extend(base.map(|channel| u8::try_from((channel + noise).clamp(0, 255)).unwrap()));
+            }
+        }
+        rgb
+    }
+
+    fn encode(
+        pixels: &[u8],
+        (width, height): (u16, u16),
+        color: ColorType,
+        sampling: SamplingFactor,
+        progressive: bool,
+    ) -> VideoFrame {
+        let mut data = Vec::new();
+        let mut encoder = Encoder::new(&mut data, 90);
+        encoder.set_sampling_factor(sampling);
+        encoder.set_progressive(progressive);
+        encoder.encode(pixels, width, height, color).unwrap();
+        VideoFrame {
+            width: u32::from(width),
+            height: u32::from(height),
+            format: PixelFormat::Mjpeg,
+            stride: 0,
+            data,
+        }
+    }
+
+    /// The I420 the picture made before libyuv decoded it: `image`'s RGB, converted per pixel.
+    fn through_rgb(frame: &VideoFrame) -> VideoFrame {
+        to_i420(&by_image(&with_tables(&frame.data)).unwrap(), MaxSize::HD).unwrap()
+    }
+
+    /// How far one plane of a picture is from the same plane of another.
+    #[derive(Debug)]
+    struct Difference {
+        mean: f64,
+        /// The difference 99% of the samples stay within.
+        most_samples: u8,
+        largest: u8,
+    }
+
+    /// The difference of the luma plane, then of both chroma planes together.
+    fn difference(new: &VideoFrame, old: &VideoFrame) -> [Difference; 2] {
+        assert_eq!(
+            (new.width, new.height, new.data.len()),
+            (old.width, old.height, old.data.len())
+        );
+        let luma = usize::try_from(new.width * new.height).unwrap();
+        let plane = |range: std::ops::Range<usize>| {
+            let mut each: Vec<u8> = new.data[range.clone()]
+                .iter()
+                .zip(&old.data[range])
+                .map(|(a, b)| a.abs_diff(*b))
+                .collect();
+            each.sort_unstable();
+            let sum: u32 = each.iter().map(|value| u32::from(*value)).sum();
+            Difference {
+                mean: f64::from(sum) / f64::from(u32::try_from(each.len()).unwrap()),
+                most_samples: each[each.len() * 99 / 100],
+                largest: each.last().copied().unwrap_or(0),
+            }
+        };
+        [plane(0..luma), plane(luma..new.data.len())]
+    }
+
+    /// Each form with whether libyuv takes it, from the RGB `scene` of `size`.
+    fn forms(rgb: &[u8], size: (u16, u16)) -> [(&'static str, VideoFrame, bool); 6] {
+        let grey: Vec<u8> = rgb.as_chunks::<3>().0.iter().map(|pixel| pixel[1]).collect();
+        let colour = |sampling, progressive| encode(rgb, size, ColorType::Rgb, sampling, progressive);
+        [
+            ("4:2:2", colour(SamplingFactor::R_4_2_2, false), true),
+            ("4:2:0", colour(SamplingFactor::R_4_2_0, false), true),
+            ("4:4:4", colour(SamplingFactor::R_4_4_4, false), true),
+            ("progressive 4:2:2", colour(SamplingFactor::R_4_2_2, true), true),
+            (
+                "grey",
+                encode(&grey, size, ColorType::Luma, SamplingFactor::R_4_4_4, false),
+                true,
+            ),
+            ("4:4:0", colour(SamplingFactor::R_4_4_0, false), false),
+        ]
+    }
+
+    /// On smooth colours each sample stays within 4 levels of the old path's (3 measured on Linux), the mean within
+    /// 0.75. With the bars, only the mean is held (within 1): at a hard colour edge the old path took a 2x2 block's
+    /// chroma from the top-left pixel of `image`'s smoothed chroma, and libyuv keeps the picture's own samples.
+    #[test]
+    fn each_form_a_camera_sends_decodes_to_the_colours_the_rgb_path_gave() {
+        let size = (320, 184);
+        for bars in [false, true] {
+            for (name, frame, by_libyuv_too) in forms(&scene(size.0, size.1, bars), size) {
+                assert_eq!(by_libyuv(&frame.data).is_some(), by_libyuv_too, "{name}");
+                let new = to_i420(&frame, MaxSize::HD).unwrap();
+                let [luma, chroma] = difference(&new, &through_rgb(&frame));
+                let within = if bars {
+                    luma.mean <= 1.0 && chroma.mean <= 1.0
+                } else {
+                    luma.mean <= 0.75 && chroma.mean <= 0.75 && luma.largest <= 4 && chroma.largest <= 4
+                };
+                assert!(within, "{name}, bars {bars}: luma {luma:?}, chroma {chroma:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_full_range_of_a_jpeg_maps_to_limited_range_as_through_rgb() {
+        for colour in [
+            [0, 0, 0],
+            [255, 255, 255],
+            [255, 0, 0],
+            [0, 255, 0],
+            [0, 0, 255],
+            [128, 128, 128],
+        ] {
+            let rgb: Vec<u8> = colour.iter().copied().cycle().take(16 * 16 * 3).collect();
+            let frame = encode(&rgb, (16, 16), ColorType::Rgb, SamplingFactor::R_4_2_2, false);
+            let [luma, chroma] = difference(&to_i420(&frame, MaxSize::HD).unwrap(), &through_rgb(&frame));
+            assert!(
+                luma.largest <= 2 && chroma.largest <= 2,
+                "{colour:?}: luma {luma:?}, chroma {chroma:?}"
+            );
+        }
+        assert_eq!((limited(219, 16), limited(224, 16)), (LIMITED_LUMA, LIMITED_CHROMA));
+        assert_eq!((LIMITED_LUMA[0], LIMITED_LUMA[255]), (16, 235));
+        assert_eq!(
+            (LIMITED_CHROMA[0], LIMITED_CHROMA[128], LIMITED_CHROMA[255]),
+            (16, 128, 240)
+        );
+    }
+
+    #[test]
+    fn a_picture_bigger_than_the_call_sends_is_scaled_down_after_libyuv() {
+        let size = (64, 32);
+        let frame = encode(
+            &scene(size.0, size.1, false),
+            size,
+            ColorType::Rgb,
+            SamplingFactor::R_4_2_2,
+            false,
+        );
+        let half = MaxSize { width: 32, height: 16 };
+        let scaled = to_i420(&frame, half).unwrap();
+        assert_eq!(
+            (scaled.width, scaled.height, scaled.data.len()),
+            (32, 16, 32 * 16 * 3 / 2)
+        );
+    }
+
+    #[test]
+    fn a_picture_libyuv_refuses_is_decoded_through_rgb() {
+        let (width, height) = (33, 17);
+        let rgb = scene(width, height, true);
+        let odd = encode(&rgb, (width, height), ColorType::Rgb, SamplingFactor::R_4_2_2, false);
+        assert!(by_libyuv(&odd.data).is_none());
+        let decoded = decode(&odd).unwrap();
+        assert_eq!(
+            (decoded.width, decoded.height, decoded.format),
+            (33, 17, PixelFormat::Rgb)
+        );
+        let cmyk: Vec<u8> = rgb.as_chunks::<3>().0[..32 * 16]
+            .iter()
+            .flat_map(|[cyan, magenta, yellow]| [*cyan, *magenta, *yellow, 0])
+            .collect();
+        let cmyk = encode(&cmyk, (32, 16), ColorType::Cmyk, SamplingFactor::R_4_4_4, false);
+        assert!(by_libyuv(&cmyk.data).is_none());
+        assert_eq!(decode(&cmyk).map(|frame| frame.format), Some(PixelFormat::Rgb));
+        assert!(by_libyuv(b"not a picture").is_none());
+        let mut huge = encode(
+            &scene(16, 16, false),
+            (16, 16),
+            ColorType::Rgb,
+            SamplingFactor::R_4_2_2,
+            false,
+        );
+        let header = huge.data.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
+        huge.data[header + 5..header + 9].copy_from_slice(&[0xff, 0xfe, 0xff, 0xfe]);
+        assert!(
+            by_libyuv(&huge.data).is_none(),
+            "a header claiming 65534 by 65534 is refused before the planes are made"
+        );
+    }
+
+    /// Times a 720p Motion JPEG picture's decode and `to_i420`, through RGB as before and through libyuv now. Run it
+    /// in an optimized build: `cargo test --release -p teams-media --lib mjpeg::tests::timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timer, not a check: run it by hand on a quiet host"]
+    fn timing_of_a_720p_picture_through_rgb_and_through_libyuv() {
+        let size = (1280, 720);
+        let rgb = scene(size.0, size.1, true);
+        for (name, sampling) in [("4:2:2", SamplingFactor::R_4_2_2), ("4:2:0", SamplingFactor::R_4_2_0)] {
+            let frame = encode(&rgb, size, ColorType::Rgb, sampling, false);
+            let time = |convert: &dyn Fn() -> VideoFrame| {
+                let start = Instant::now();
+                for _ in 0..50 {
+                    std::hint::black_box(convert());
+                }
+                start.elapsed() / 50
+            };
+            let old: Duration = time(&|| through_rgb(&frame));
+            let new: Duration = time(&|| to_i420(&frame, MaxSize::HD).unwrap());
+            let [luma, chroma] = difference(&to_i420(&frame, MaxSize::HD).unwrap(), &through_rgb(&frame));
+            println!(
+                "{name}: through RGB {old:?}, through libyuv {new:?} ({:.1}x); luma mean {:.2}, 99% within {}, \
+                 largest {}; chroma mean {:.2}, 99% within {}, largest {}",
+                old.as_secs_f64() / new.as_secs_f64(),
+                luma.mean,
+                luma.most_samples,
+                luma.largest,
+                chroma.mean,
+                chroma.most_samples,
+                chroma.largest,
+            );
+        }
+    }
 
     #[test]
     fn each_standard_table_holds_as_many_values_as_its_counts_say() {
