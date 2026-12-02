@@ -17,7 +17,8 @@
 //!   links. Resume reads at rest. a's camera and microphone keys change nothing (Teams greys them out). a clicks
 //!   Resume. Then a's and b's cameras and shares go to their own mixer links, and the mixer gets a's camera frames.
 //! - **`callee-hold`**: the same call, and b (the callee) holds and resumes it. While b holds the call, a's camera goes
-//!   to a's mixer links. After the resume, both cameras and b's share go to their mixer links.
+//!   to a's mixer links. Resume reads at rest, and b's camera and microphone keys change nothing. After the resume,
+//!   both cameras and b's share go to their mixer links.
 //! - **`failure-ack`**: a calls b and holds the call. The acknowledgement of a's answer to the mixer is a `Failure`,
 //!   and an acknowledgement on another call comes too. Neither binds a link: after the resume, nothing goes to the
 //!   links they name.
@@ -289,7 +290,8 @@ fn caller_hold(
 }
 
 /// a calls b and b answers; b (the callee) holds the call and it moves onto the mixer. a's camera goes to a's mixer
-/// links during the hold; after the resume, both cameras and b's share go to their mixer links.
+/// links during the hold, Resume reads at rest, and b's camera and microphone keys change nothing; after the resume,
+/// both cameras and b's share go to their mixer links.
 fn callee_hold(
     user: &mut User<'_>,
     service: &Service<'_>,
@@ -303,6 +305,8 @@ fn callee_hold(
     thread::sleep(SETTLE * 2);
     user.b.shot(&format!("qa1194-callee-held-b-{}.png", theme()))?;
     camera_at_mixer(&mut user.a, a, service, LAB_A, &moved_a, "a during b's hold")?;
+    resume_readable(&mut user.b)?;
+    holder_camera_key(&mut user.b, b, service, LAB_B)?;
     hold(&mut user.b, service, LAB_B, false)?;
     camera_at_mixer(&mut user.b, b, service, LAB_B, &moved_b, "b after its resume")?;
     share_at_mixer(&mut user.b, b, service, LAB_B, "b after its resume")?;
@@ -1704,25 +1708,23 @@ fn app_log(dir: &Path) -> SandboxResult {
     Ok(())
 }
 
-/// The account's settings: a's with the chat with b open, in [`THEME_ENV`]'s theme.
+/// The account's settings, in [`THEME_ENV`]'s theme: a's with the chat with b open.
 fn settings(alias: Alias, dir: &Path) -> SandboxResult<SettingsFile> {
     let settings = SettingsFile::new(dir.join("settings.toml"));
-    if alias == Alias::A {
-        let opened = Settings {
-            selected_chat: Some(AB_CHAT.to_owned()),
-            appearance: teams_ui::theme::Appearance {
-                follow_system: false,
-                theme: if theme() == "dark" {
-                    teams_ui::theme::DARK_KEY
-                } else {
-                    teams_ui::theme::LIGHT_KEY
-                },
-                ..teams_ui::theme::Appearance::default()
+    let opened = Settings {
+        selected_chat: (alias == Alias::A).then(|| AB_CHAT.to_owned()),
+        appearance: teams_ui::theme::Appearance {
+            follow_system: false,
+            theme: if theme() == "dark" {
+                teams_ui::theme::DARK_KEY
+            } else {
+                teams_ui::theme::LIGHT_KEY
             },
-            ..Settings::default()
-        };
-        settings.save(&opened).map_err(|problem| format!("{problem:?}"))?;
-    }
+            ..teams_ui::theme::Appearance::default()
+        },
+        ..Settings::default()
+    };
+    settings.save(&opened).map_err(|problem| format!("{problem:?}"))?;
     Ok(settings)
 }
 
