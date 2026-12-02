@@ -3,7 +3,8 @@
 //!
 //! - `ui-sandbox-run serve --dir <run> --broker <program> [--broker-arg A]... --app <program> [--app-arg A]...`:
 //!   starts a sandbox (no PipeWire; `--pipewire` gives it its private one, with its tone, recorded speaker and test
-//!   pattern camera, for a lab app's calls), a socket pair, the broker **outside** the sandbox (this process's environment,
+//!   pattern camera, for a lab app's calls; `--camera <width>x<height>@<fps>[/mjpeg]` gives that camera another size,
+//!   rate or MJPEG, and the private PipeWire too), a socket pair, the broker **outside** the sandbox (this process's environment,
 //!   the user's bus included, so it reaches the Secret Service) with one end, and the app **inside** it
 //!   (`ui_sandbox::clean_command`: the sandbox's compositor and bus only) with the other end and a view trace file
 //!   (`<run>/trace.jsonl`). In the arguments, `{broker-fd}`, `{secrets-fd}` and `{trace-fd}` are replaced by those
@@ -30,12 +31,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use teams_media::devices::file::PatternCamera;
 use ui_sandbox::clipboard;
 use ui_sandbox::input::{VirtualInput, keys, parse_key};
-use ui_sandbox::pipewire::PipeWireOptions;
+use ui_sandbox::pipewire::chart::Chroma;
+use ui_sandbox::pipewire::{CameraForm, PipeWireOptions};
 use ui_sandbox::{NIRI_FULL_WINDOW, Sandbox, SandboxOptions, SandboxResult, Tools, clean_command, spawn};
 
-const USAGE: &str = "usage: ui-sandbox-run serve --dir <run> [--pipewire] --broker <program> [--broker-arg A]... --app \
+const USAGE: &str = "usage: ui-sandbox-run serve --dir <run> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] --broker <program> [--broker-arg A]... --app \
                      <program> [--app-arg A]...\n       ui-sandbox-run shot|screen <name> | key <spec> | type <text> | click \
                      <x> <y> | scroll <x> <y> <notches> | clipboard <mime> <path> [<mime> <path>]... | windows | \
                      stop  --dir <run>";
@@ -82,6 +85,8 @@ struct Serve {
     app_args: Vec<String>,
     /// The sandbox's private PipeWire, for calls.
     pipewire: bool,
+    /// Its camera's size, rate and form, when not the default.
+    camera: Option<(PatternCamera, CameraForm)>,
 }
 
 impl Serve {
@@ -103,6 +108,10 @@ impl Serve {
                 "--broker-arg" => serve.broker_args.push(value),
                 "--app" => serve.app = PathBuf::from(value),
                 "--app-arg" => serve.app_args.push(value),
+                "--camera" => {
+                    serve.camera = Some(camera_spec(&value)?);
+                    serve.pipewire = true;
+                }
                 other => return Err(format!("unknown argument {other}\n{USAGE}").into()),
             }
         }
@@ -113,6 +122,16 @@ impl Serve {
             return Err(USAGE.into());
         }
         Ok(serve)
+    }
+
+    fn pipewire_options(&self) -> PipeWireOptions {
+        let defaults = PipeWireOptions::default();
+        let (camera, camera_form) = self.camera.unwrap_or((defaults.camera, defaults.camera_form));
+        PipeWireOptions {
+            camera,
+            camera_form,
+            ..defaults
+        }
     }
 
     fn run(self) -> SandboxResult {
@@ -136,7 +155,7 @@ impl Serve {
             &tools,
             &SandboxOptions {
                 niri_extra: NIRI_FULL_WINDOW,
-                pipewire: self.pipewire.then(PipeWireOptions::default),
+                pipewire: self.pipewire.then(|| self.pipewire_options()),
                 ..SandboxOptions::default()
             },
         )?;
@@ -383,5 +402,77 @@ fn ask(command: &str, args: &[String]) -> SandboxResult {
         Ok(())
     } else {
         Err(format!("{command} failed").into())
+    }
+}
+
+/// `<width>x<height>@<fps>`, then `/mjpeg` for an MJPEG camera.
+fn camera_spec(spec: &str) -> SandboxResult<(PatternCamera, CameraForm)> {
+    let bad = || format!("--camera takes <width>x<height>@<fps>[/mjpeg], not {spec:?}");
+    let (shape, form) = match spec.split_once('/') {
+        Some((shape, "mjpeg")) => (shape, CameraForm::Mjpeg(Chroma::Half422)),
+        Some(_) => return Err(bad().into()),
+        None => (spec, CameraForm::Pattern),
+    };
+    let (size, fps) = shape.split_once('@').ok_or_else(bad)?;
+    let (width, height) = size.split_once('x').ok_or_else(bad)?;
+    let number = |text: &str| text.parse::<u32>().ok().filter(|value| (1..=4096).contains(value));
+    match (number(width), number(height), number(fps)) {
+        (Some(width), Some(height), Some(fps)) if fps <= 120 => Ok((PatternCamera { width, height, fps }, form)),
+        _ => Err(bad().into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_spec_gives_its_size_rate_and_form() {
+        let camera = |width, height, fps| PatternCamera { width, height, fps };
+        assert_eq!(
+            camera_spec("1280x720@30/mjpeg").unwrap(),
+            (camera(1280, 720, 30), CameraForm::Mjpeg(Chroma::Half422))
+        );
+        assert_eq!(
+            camera_spec("640x360@15").unwrap(),
+            (camera(640, 360, 15), CameraForm::Pattern)
+        );
+        for bad in [
+            "",
+            "1280x720",
+            "1280@30",
+            "0x720@30",
+            "1280x720@0",
+            "1280x720@30/h264",
+            "1280x720@500",
+        ] {
+            assert!(camera_spec(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_camera_turns_the_private_pipewire_on() {
+        let args: Vec<String> = [
+            "--dir",
+            "/r",
+            "--broker",
+            "/b",
+            "--app",
+            "/a",
+            "--camera",
+            "1280x720@30/mjpeg",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        let serve = Serve::parse(&args).unwrap();
+        assert!(serve.pipewire);
+        let options = serve.pipewire_options();
+        assert_eq!(
+            (options.camera.width, options.camera_form),
+            (1280, CameraForm::Mjpeg(Chroma::Half422))
+        );
+        let plain = Serve::parse(&args[..6]).unwrap();
+        assert!(!plain.pipewire);
+        assert_eq!(plain.pipewire_options(), PipeWireOptions::default());
     }
 }

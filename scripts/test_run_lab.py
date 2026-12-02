@@ -128,7 +128,8 @@ class Launcher(unittest.TestCase):
         tools.mkdir()
         self.executable(tools / "cargo", CARGO)
         self.env = os.environ.copy()
-        for name in ["NGTEAMS_LAB_SERVER", "NGTEAMS_LAB_SERVER_CA", "NGTEAMS_LAB_SERVER_CONFIG"]:
+        for name in ["NGTEAMS_LAB_SERVER", "NGTEAMS_LAB_SERVER_CA", "NGTEAMS_LAB_SERVER_CONFIG", "NGTEAMS_LAB_RELEASE",
+                     "NGTEAMS_LAB_SERVER_TURN", "NGTEAMS_LAB_SERVER_TURN_SECRET"]:
             self.env.pop(name, None)
         self.env.update(
             PATH=f"{tools}:{self.env['PATH']}",
@@ -185,6 +186,11 @@ class Launcher(unittest.TestCase):
             ["build", "--locked", "-p", "ngteams", "-p", "teams-wpe", "-p", "ui-sandbox", "--bin", "ngteams",
              "--bin", "ngteams-web", "--bin", "ui-sandbox-run", "--target-dir", str(self.root / "target/lab")],
         )
+        self.assertFalse((self.root / "state").exists())
+        self.invoke("--build-only", "--server")
+        server = json.loads((self.root / "cargo.jsonl").read_text().splitlines()[-1])["args"]
+        self.assertIn("ngteams-server", server)
+        self.assertIn("ngteamsctl", server)
         self.assertFalse((self.root / "state").exists())
 
     def test_two_aliases_share_the_live_lock_and_controls_remain_separate(self):
@@ -314,6 +320,37 @@ class Launcher(unittest.TestCase):
         missing = self.invoke("srv-a", check=False, extra={"NGTEAMS_LAB_SERVER_CONFIG": ""})
         self.assertIn("NGTEAMS_LAB_SERVER_CONFIG", missing.stderr)
 
+    def test_a_camera_reaches_the_sandbox_and_turns_its_pipewire_on(self):
+        self.start("a", "--camera", "1280x720@30/mjpeg", "--timeout", "60")
+        args = json.loads((self.run_dir("a") / "serve.json").read_text())
+        self.assertEqual(args[args.index("--camera") + 1], "1280x720@30/mjpeg")
+        self.invoke("a", "--stop")
+
+    def test_the_release_build_is_built_and_run_from_its_own_directory(self):
+        release = self.root / "target/lab/release"
+        release.mkdir(parents=True)
+        self.executable(release / "ui-sandbox-run", RUNNER)
+        self.executable(release / "ngteams", "#!/bin/sh\nexit 99\n")
+        self.env["NGTEAMS_LAB_RELEASE"] = "1"
+        self.start("a")
+        self.assertEqual(self.jsonl("cargo.jsonl")[-1]["args"][:3], ["build", "--locked", "--release"])
+        args = json.loads((self.run_dir("a") / "serve.json").read_text())
+        self.assertEqual(args[args.index("--broker") + 1], str(release / "ngteams"))
+        self.invoke("a", "--stop")
+
+    def test_the_runners_own_server_takes_a_named_relay(self):
+        self.srv_fakes()
+        self.env.update(NGTEAMS_LAB_SERVER_TURN="127.0.0.1:53478", NGTEAMS_LAB_SERVER_TURN_SECRET="synthetic-secret")
+        self.start("srv-a")
+        build = self.jsonl("cargo.jsonl")[-1]["args"]
+        self.assertIn("ngteamsctl", build)
+        config = (self.root / "state/ngteams-lab/.srv-server/server.toml").read_text()
+        self.assertIn('[calling.turn]\nsecret = "synthetic-secret"\nurls = ["turn:127.0.0.1:53478?transport=udp"]\n',
+                      config)
+        self.invoke("srv-a", "--stop")
+        bad = self.invoke("srv-b", check=False, extra={"NGTEAMS_LAB_SERVER_TURN_SECRET": "a\"b"})
+        self.assertIn("NGTEAMS_LAB_SERVER_TURN_SECRET", bad.stderr)
+
     def test_build_or_startup_failure_releases_alias_and_live_locks(self):
         result = self.invoke("a", check=False, extra={"SYNTHETIC_BUILD_FAIL": "17"})
         self.assertEqual(result.returncode, 17)
@@ -388,8 +425,10 @@ class Launcher(unittest.TestCase):
 
     def test_invalid_aliases_and_control_arguments_do_not_build(self):
         for args in [["../personal"], ["a", "--type"], ["a", "--click", "12"],
-                     ["a", "--pipewire", "extra"], ["--build-only", "extra"],
-                     ["a", "--timeout", "0"], ["a", "--timeout", "inf"], ["a", "--timeout"]]:
+                     ["a", "--pipewire", "extra"], ["--build-only", "extra"], ["--build-only", "--server", "x"],
+                     ["a", "--timeout", "0"], ["a", "--timeout", "inf"], ["a", "--timeout"],
+                     ["a", "--camera"], ["a", "--camera", "1280x720"], ["a", "--camera", "1280x720@30/h264"],
+                     ["a", "--camera", "1280x720@30;id"]]:
             self.assertNotEqual(self.invoke(*args, check=False).returncode, 0, args)
         self.assertFalse((self.root / "cargo.jsonl").exists())
         self.assertIn("not running", self.invoke("a", "--status").stdout)

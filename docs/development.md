@@ -543,6 +543,46 @@ scripts/run-lab.sh srv-a --stop
 scripts/run-lab.sh srv-b --stop    # the last srv alias: the server stops too
 ```
 
+`--camera <width>x<height>@<fps>[/mjpeg]` gives the sandbox's camera another size and rate, or the still colour
+chart as MJPEG, as a USB 2 camera sends 720p (it also turns `--pipewire` on). `NGTEAMS_LAB_SERVER_TURN` (a
+coturn's `host:port`) with `NGTEAMS_LAB_SERVER_TURN_SECRET` gives the runner's own server that relay, for calls. `NGTEAMS_LAB_RELEASE=1` builds
+and runs the optimized build in `target/lab/release`; set it the same for each command of a run.
+`--build-only --server` also builds `ngteams-server` and `ngteamsctl`.
+
+### The camera CPU bench (`scripts/bench-camera-call.sh`)
+
+The bench measures the CPU cost of the own camera with background blur in a group video call of 9, on this host.
+Use it before and after a change to the camera path, on the same host:
+
+```sh
+scripts/bench-camera-call.sh                          # 9 clients, 60 s warm-up, 30 s window
+scripts/bench-camera-call.sh --clients 5 --keep       # fewer clients; keep the logs and the call's screenshot
+```
+
+The run reaches only an own server on loopback and its synthetic `srv-cam1` … `srv-cam9` users, so the lab-contact
+check is local. The script builds the optimized lab build first. On a loaded host, a fresh release build can
+pass the 30-minute build limit of `scripts/run-lab.sh`: then run the script again, because cargo keeps the crates
+that it built. Then it starts coturn in podman and the clients
+through `scripts/run-lab.sh`, in temporary XDG homes. `srv-cam1` is the measured client: a 1280x720 MJPEG camera at
+30 frames a second and `video_effect = "blur"`. The others have the sandbox's default camera (I420, 640x360, 15
+frames a second). `srv-cam1` makes a group chat of all and calls it, the others answer, and each camera goes on.
+After the warm-up, the script samples `/proc/<pid>/task/*/stat` of `srv-cam1`'s app over the window. At the end, or on
+a failure or the `--timeout`, it stops each client, the server and coturn. A client starts only while `MemAvailable`
+stays above `--min-free-mib` (1500 by default), so a host with little memory gets a smaller call. The table says how
+many clients were in the call.
+
+How to read the table:
+
+- One row is a group of threads with the same name, digits read as `N` (`DSU-N-N` holds each cubecl channel thread).
+  `CPU %` is the sum of the group over the window, and 100% is one core.
+- `teams-media-cam` is the camera thread: the MJPEG decode, `to_i420`, the edge refinement and the blur. `teams-media-seg`
+  is the segmentation hand-off. `ngteams` is the main (UI) thread. libwebrtc's encoder and decoder threads have
+  their own names.
+- `whole process` is the sum of all threads. `host` gives how busy the host was in the window and its load. The
+  `segmentation` line says if the person segmentation ran on the GPU (and which) or on the CPU.
+- All clients and the server share the host's CPUs. Thus compare a number only with a run on the same host, with a
+  similar host load. The MJPEG camera sends the sandbox's still colour chart (`pipewire::chart`), without a person.
+
 ### Personal accounts
 
 The user installs and runs their own app:

@@ -2,8 +2,11 @@
 # A lab account in ngteams, in its own UI sandbox. Before every live start the agent checks whom it reaches.
 #
 # Usage:
-#   scripts/run-lab.sh --build-only             normal lab build only; no account, broker or window is opened
-#   scripts/run-lab.sh <alias> [--pipewire] [--timeout <seconds>] start (default shutdown deadline: 1800 s)
+#   scripts/run-lab.sh --build-only [--server]  normal lab build only (--server: ngteams-server and ngteamsctl too,
+#                                               as for a srv alias); no account, broker or window is opened
+#   scripts/run-lab.sh <alias> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] [--timeout <seconds>]
+#                                               start (default shutdown deadline: 1800 s); --camera gives the
+#                                               sandbox's camera that size, rate or MJPEG (and --pipewire)
 #   scripts/run-lab.sh <alias> --shot <name>    window screenshot (--screen captures the output)
 #   scripts/run-lab.sh <alias> --key <spec>     key, e.g. ctrl+k, Down, Enter
 #   scripts/run-lab.sh <alias> --type <text>    type text (never a password)
@@ -22,7 +25,11 @@
 # users, keeps their passwords 0600 beside the server's data and signs the alias in before its window opens
 # (`ngteams sign-in`, the password on standard input): no password is typed. No Microsoft tenant is reached, so the
 # lab-contact check is local: the srv users on that server. --stop of the last running srv alias stops the server
-# the runner started.
+# the runner started. NGTEAMS_LAB_SERVER_TURN (a coturn's host:port) with NGTEAMS_LAB_SERVER_TURN_SECRET (its
+# static-auth-secret) gives the runner's own server that relay, for calls; a srv build also builds ngteamsctl.
+#
+# NGTEAMS_LAB_RELEASE=1 builds and runs the optimized build (target/lab/release), as for a CPU measurement; set it the
+# same for every command of a run.
 #
 # Each alias has a distinct state directory and exclusive alias lock. Holders share the old lab live.lock,
 # excluding externally locked browser/capture runs while allowing several ngteams aliases together.
@@ -39,9 +46,15 @@ config_home="${XDG_CONFIG_HOME:-}"
 [[ "$config_home" == /* ]] || config_home="$HOME/.config"
 # Existing externally flocked browser runs use this fixed path, even with a custom XDG_DATA_HOME.
 live_lock="$HOME/.local/share/teams-lab/live.lock"
-runner="$root/target/lab/debug/ui-sandbox-run"
-teams="$root/target/lab/debug/ngteams"
-server_bin="$root/target/lab/debug/ngteams-server"
+profile=debug
+profile_flag=()
+if [[ "${NGTEAMS_LAB_RELEASE:-}" == 1 ]]; then
+    profile=release
+    profile_flag=(--release)
+fi
+runner="$root/target/lab/$profile/ui-sandbox-run"
+teams="$root/target/lab/$profile/ngteams"
+server_bin="$root/target/lab/$profile/ngteams-server"
 srv_domain="srv.lab.test"
 
 die() {
@@ -54,11 +67,11 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 # build [server]: ngteams-server too, for a srv alias
 build() {
     local server=()
-    [[ "${1:-}" != server ]] || server=(-p ngteams-server --bin ngteams-server)
-    echo "building ngteams and ui-sandbox-run${server[*]:+ and ngteams-server} (target/lab)..."
+    [[ "${1:-}" != server ]] || server=(-p ngteams-server -p teams-ctl --bin ngteams-server --bin ngteamsctl)
+    echo "building ngteams and ui-sandbox-run${server[*]:+, ngteams-server and ngteamsctl} (target/lab/$profile)..."
     (exec 7>&- 8>&- 9>&-; cd "$root" && timeout 1800 env -u TEAMS_PERSONAL_INSTALL TEAMS_LAB_BUILD=1 \
-        cargo build --locked -p ngteams -p teams-wpe -p ui-sandbox "${server[@]}" --bin ngteams --bin ngteams-web \
-        --bin ui-sandbox-run --target-dir "$root/target/lab")
+        cargo build --locked "${profile_flag[@]}" -p ngteams -p teams-wpe -p ui-sandbox "${server[@]}" --bin ngteams \
+        --bin ngteams-web --bin ui-sandbox-run --target-dir "$root/target/lab")
 }
 
 # --- srv aliases: synthetic users on an own server (see the usage) ---
@@ -139,6 +152,14 @@ srv_local_up() {
         "database_url = \"sqlite://$srv_dir/server.sqlite\"" "storage_url = \"file://$srv_dir/files\"" "" \
         "[tls]" "cert = \"$srv_dir/cert.pem\"" "key = \"$srv_dir/key.pem\"" "" \
         "[mixer]" "udp_listen = \"127.0.0.1:0\"" >"$srv_config"
+    if [[ -n "${NGTEAMS_LAB_SERVER_TURN:-}" ]]; then
+        [[ "$NGTEAMS_LAB_SERVER_TURN" =~ ^[A-Za-z0-9.-]+:[1-9][0-9]*$ ]] ||
+            die "NGTEAMS_LAB_SERVER_TURN is a coturn's host:port: $NGTEAMS_LAB_SERVER_TURN"
+        [[ "${NGTEAMS_LAB_SERVER_TURN_SECRET:-}" =~ ^[A-Za-z0-9_-]+$ ]] ||
+            die "NGTEAMS_LAB_SERVER_TURN needs NGTEAMS_LAB_SERVER_TURN_SECRET (letters, digits, '-' and '_')"
+        printf '%s\n' "" "[calling.turn]" "secret = \"$NGTEAMS_LAB_SERVER_TURN_SECRET\"" \
+            "urls = [\"turn:$NGTEAMS_LAB_SERVER_TURN?transport=udp\"]" >>"$srv_config"
+    fi
     srv_pid >/dev/null && return
     "$server_bin" --config "$srv_config" migrate >>"$srv_dir/server.log" 2>&1 ||
         die "the srv server's database can't be made: $srv_dir/server.log"
@@ -335,7 +356,7 @@ stop() {
 }
 
 start() {
-    local pipewire="$1" seconds="$2" pid launched
+    local pipewire="$1" seconds="$2" camera="$3" pid launched
     install -d -m 0700 "$state" "$state/.locks"
     exec 8>"$state/.locks/$alias.lock"
     flock -xn 8 || die "already running or starting: $alias"
@@ -349,6 +370,7 @@ start() {
     install -d -m 0700 "$run"
     local media=()
     [[ "$pipewire" != yes ]] || media+=(--pipewire)
+    [[ -z "$camera" ]] || media+=(--camera "$camera")
     ! srv_alias "$alias" || srv_prepare
     # timeout signals only serve, whose pass_only boundary closes lock FDs in broker/app; cleanup retains locks.
     # The sandbox clears the app's environment, so it is told where its control socket is: the run dir, where
@@ -392,7 +414,14 @@ start() {
 
 case "${1:-}" in
 "" | -h | --help) usage; exit 0 ;;
---build-only) [[ $# == 1 ]] || die "--build-only takes no arguments"; build; exit 0 ;;
+--build-only)
+    case "$#:${2:-}" in
+    1:) build ;;
+    2:--server) build server ;;
+    *) die "--build-only takes only --server" ;;
+    esac
+    exit 0
+    ;;
 -*) die "unknown option $1 (see --help)" ;;
 esac
 
@@ -402,12 +431,19 @@ run="$state/$alias"
 srv_dir="$(srv_home)"
 shift
 case "${1:-}" in
-"" | --pipewire | --timeout)
+"" | --pipewire | --camera | --timeout)
     pipewire=no
     seconds=1800
+    camera=
     while (($#)); do
         case "$1" in
         --pipewire) pipewire=yes; shift ;;
+        --camera)
+            [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*x[1-9][0-9]*@[1-9][0-9]*(/mjpeg)?$ ]] ||
+                die "--camera needs <width>x<height>@<fps>[/mjpeg]"
+            camera="$2"
+            shift 2
+            ;;
         --timeout)
             [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*$ ]] || die "--timeout needs positive whole seconds"
             seconds="$2"
@@ -416,7 +452,7 @@ case "${1:-}" in
         *) die "unknown start option $1 (see --help)" ;;
         esac
     done
-    start "$pipewire" "$seconds"
+    start "$pipewire" "$seconds" "$camera"
     ;;
 --status)
     [[ $# == 1 ]] || die "--status takes no arguments"
