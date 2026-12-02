@@ -134,7 +134,6 @@ impl CalendarView {
     pub(super) fn alerts_read(&mut self, id: &str, reminder: EventReminder) {
         if let Some(alerts) = self.alerts.as_mut().filter(|alerts| alerts.event == id)
             && reminder != EventReminder::Unknown
-            && !alerts.sending
             && !alerts.reminder_sent
         {
             alerts.reminder = reminder;

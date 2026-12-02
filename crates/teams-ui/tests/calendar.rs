@@ -1646,6 +1646,45 @@ fn a_card_shows_the_reminder_its_event_read_whole_gives() {
 }
 
 #[test]
+fn a_whole_read_that_comes_while_meeting_started_is_sent_still_gives_the_reminder() {
+    let rig = Rig::start();
+    let mut listed = alerted_meeting("alerted", 9);
+    listed.reminder = teams_core::EventReminder::Unknown;
+    let mut full = fixtures::full("alerted", 9);
+    full.event = listed.clone();
+    full.event.reminder = teams_core::EventReminder::Off;
+    {
+        let mut calendar = rig.core.calendar.lock().unwrap();
+        calendar.hold_full = true;
+        calendar.hold_writes = true;
+    }
+    let (view, cx, _) = window(&rig);
+    let shown = Shown::of(std::rc::Rc::new(listed)).unwrap();
+    cx.update(|_, cx| view.update(cx, |view, cx| view.open_card(shown, cx)));
+    draw(cx);
+    click(cx, "calendar-card-start-alerts");
+    let held = std::mem::take(&mut rig.core.calendar.lock().unwrap().held_full);
+    assert!(!held.is_empty(), "the card's read whole is in flight");
+    for answer in held {
+        answer.send(Ok(full.clone()));
+    }
+    draw(cx);
+    let writes = std::mem::take(&mut rig.core.calendar.lock().unwrap().held_writes);
+    assert_eq!(writes.len(), 1, "the meeting started write is in flight");
+    for answer in writes {
+        answer.send(Ok(EventWritten { created: None }));
+    }
+    draw(cx);
+    rig.core.calendar.lock().unwrap().hold_writes = false;
+    answered(&rig);
+    click(cx, "calendar-card-reminder");
+    assert!(matches!(
+        rig.core.calendar.lock().unwrap().writes.as_slice(),
+        [EventWrite::StartAlerts { .. }, EventWrite::Reminder { id, minutes: Some(15) }] if id == "alerted"
+    ));
+}
+
+#[test]
 fn a_channel_s_meeting_has_a_reminder_but_no_meeting_started_switch() {
     let rig = Rig::start();
     let (view, cx, _) = window(&rig);
