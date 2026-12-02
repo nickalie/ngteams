@@ -20,7 +20,10 @@ async fn keys(redis: &mut redis::aio::MultiplexedConnection, pattern: &str) -> V
     let mut keys = Vec::new();
     for key in found {
         let ttl: i64 = redis::cmd("TTL").arg(&key).query_async(redis).await.unwrap();
-        keys.push((key, ttl));
+        // -2: the key expired after KEYS listed it
+        if ttl != -2 {
+            keys.push((key, ttl));
+        }
     }
     keys.sort();
     keys

@@ -26,7 +26,7 @@ use teams_ui::chat_view::{Body, ChatView};
 use teams_ui::shell::{Main, Shell};
 use ui_sandbox::SandboxResult;
 
-use super::{SETTLE, User, WAIT, ensure, launch_on, say, text_line};
+use super::{SETTLE, User, WAIT, ensure, launch_on, say, text_line, unnumbered};
 
 /// How late the mock answers a post: long enough for the shots of the sending state.
 const SLOW: Duration = Duration::from_secs(8);
@@ -355,9 +355,9 @@ impl User<'_> {
         self.until("the files ready", |state| {
             state["chat"]["files"].as_array().is_some_and(|files| {
                 names.iter().all(|name| {
-                    files
-                        .iter()
-                        .any(|file| file["name"] == *name && file["state"] == "ready")
+                    files.iter().any(|file| {
+                        file["name"].as_str().map(unnumbered).as_deref() == Some(*name) && file["state"] == "ready"
+                    })
                 })
             })
         })?;
