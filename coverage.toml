@@ -106,7 +106,7 @@ reason = "unit-test module included only by effects.rs cfg(test); omitted by car
 context = { "crates/teams-media/src/video/effects.rs" = "7c4753841bcb551ab4210642856b58fef1f2696febbe662285cf6011c4db36dd" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/refine.rs"]
-sha256 = "79df4b9a7cf6ff426a1d569ccba2bc88e1e6e301253913d44a9b5c8cc5f84840"
+sha256 = "44068a5ff48202616238f896538ee9d5299554fb86d14173549206b24b0900bf"
 reason = "unit-test module (the edge refiner and the bilinear scaling against their plain forms, a compositor kept across a size change, and their timer) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects/tests.rs" = "b2599f98a7e7e11ab78d6da4ac1c79c2673d1fe23a8f92d429f03b11cae4b0c6" }
 

@@ -1,6 +1,6 @@
 //! The edge refiner and the bilinear scaling against plain forms of the same sums (each window summed as it is, each
-//! pixel from its four taps), which are the look they must keep, and a timer of the refiner and the compositor's mask
-//! on a 720p frame.
+//! pixel from its four taps), which are the look they must keep, a compositor kept across a size change, and a timer
+//! of the refiner and the compositor's mask on a 720p frame.
 
 use std::time::Duration;
 
@@ -246,20 +246,24 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
     assert_eq!(line, [7; 4]);
 }
 
-/// A camera frame `width` by `height` with the synthetic person in its luma.
+/// A camera frame `width` by `height` with the synthetic person in its luma and grain in its chroma.
 fn person_frame(noise: &mut Noise, width: u32, height: u32) -> VideoFrame {
     let (columns, rows) = (to_usize(width), to_usize(height));
     let mut frame = ramp(width, height);
-    frame.data[..columns * rows].copy_from_slice(&person_luma(noise, columns, rows));
+    let (luma, chroma) = frame.data.split_at_mut(columns * rows);
+    luma.copy_from_slice(&person_luma(noise, columns, rows));
+    chroma.copy_from_slice(&noise_bytes(noise, chroma.len()));
     frame
 }
 
-/// The blur and the picture of one compositor, a frame of each size in turn; `None` if the picture is not there.
-fn composited(compositor: &mut Compositor, frame: &VideoFrame, mask: &[u8]) -> Option<[VideoFrame; 2]> {
+/// The blur of `frame` by the first compositor and its picture by the second, as a camera runs only one effect;
+/// `None` if the picture is not there.
+fn composited(effects: &mut [Compositor; 2], frame: &VideoFrame, mask: &[u8]) -> Option<[VideoFrame; 2]> {
+    let [blurring, replacing] = effects;
     let (mut blurred, mut replaced) = (frame.clone(), frame.clone());
-    compositor.blur(&mut blurred, mask);
+    blurring.blur(&mut blurred, mask);
     let picture = compose::backdrop_frame(&Backdrop::Stock(&STOCK[0]), frame.width, frame.height).ok()?;
-    compositor.replace(&mut replaced, mask, &picture);
+    replacing.replace(&mut replaced, mask, &picture);
     Some([blurred, replaced])
 }
 
@@ -267,7 +271,7 @@ fn composited(compositor: &mut Compositor, frame: &VideoFrame, mask: &[u8]) -> O
 fn a_camera_that_changes_its_size_mid_blur_gets_the_edge_of_its_new_size() {
     let mut noise = Noise::new(11);
     let mask = person_mask(&mut noise);
-    let mut kept = Compositor::default();
+    let mut kept = <[Compositor; 2]>::default();
     for (width, height) in [
         (1280, 720),
         (640, 360),
@@ -283,7 +287,7 @@ fn a_camera_that_changes_its_size_mid_blur_gets_the_edge_of_its_new_size() {
         assert_eq!(composited(&mut kept, &frame, &mask), first, "{width}x{height} again");
         // no mask, scaling or buffer of the size before is left
         assert_eq!(
-            composited(&mut Compositor::default(), &frame, &mask),
+            composited(&mut Default::default(), &frame, &mask),
             first,
             "{width}x{height} after a change"
         );
