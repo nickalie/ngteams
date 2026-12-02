@@ -133,6 +133,10 @@ pub(super) struct Start<'a> {
     pub commands: pipewire::channel::Receiver<Command>,
     pub listing: Arc<Listing>,
     pub choices: Choices,
+    /// The loop thread goes real-time ([`go_realtime`]): only the connection that carries the microphone and speaker,
+    /// whose callbacks must meet the audio graph's deadline. The camera-portal and screen-cast connections only copy
+    /// video frames, which must not run ahead of everything else on a core.
+    pub realtime: bool,
 }
 
 /// Runs the loop until [`Command::Quit`] or the server's fatal error; reports on `started` once the devices are
@@ -148,7 +152,31 @@ fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// The real-time priority the loop thread asks for: below the PipeWire server's own data thread (88).
+const LOOP_PRIORITY: i32 = 70;
+
+/// Makes the calling (loop) thread real-time: the audio streams' process callbacks run on it, and at normal priority
+/// a busy machine made them miss the graph's deadline, so the far end's voice choked. FIFO 70 outranks the normal
+/// load and libwebrtc's normal-priority task queues (FIFO 49); libwebrtc's high-priority queues (FIFO 98, video
+/// decoding) and the server's data thread (88 by default) still outrank it. Without the right (no `rtprio` limit)
+/// the thread stays as it was.
+fn go_realtime() {
+    let param = libc::sched_param {
+        sched_priority: LOOP_PRIORITY,
+    };
+    // SAFETY: `param` is a valid `sched_param` for the call's duration; pid 0 is the calling thread.
+    if unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &raw const param) } != 0 {
+        log::info!(
+            "the PipeWire loop thread stays at normal priority: {}",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 fn serve(start: Start<'_>, started: &mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+    if start.realtime {
+        go_realtime();
+    }
     // libwebrtc's stubs of libpipewire's functions stand in for its own in this binary: loaded first
     if !crate::rtc::load_pipewire() {
         log::warn!("libwebrtc couldn't load libpipewire into its stubs");

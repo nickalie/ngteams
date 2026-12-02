@@ -442,7 +442,7 @@ impl PipeWireDevices {
     fn connect_routed(reach: Reach, env: &SessionEnv, camera: CameraRoute) -> Result<Self, DeviceError> {
         let endpoint = endpoint(reach, env)?;
         let stream = UnixStream::connect(&endpoint.socket)?;
-        let connection = Connection::start(stream.into(), endpoint.client_conf.clone(), Choices::default())?;
+        let connection = Connection::start(stream.into(), endpoint.client_conf.clone(), Choices::default(), true)?;
         Ok(Self {
             connection: Arc::new(connection),
             camera,
@@ -500,7 +500,7 @@ impl PipeWireDevices {
                 let remote = portal::open_camera_remote(bus)?;
                 let choices = lock(&self.choices).clone();
                 let started_with = choices.get(DeviceKind::Camera).map(str::to_owned);
-                let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), choices)?);
+                let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), choices, false)?);
                 let mut remotes = lock(&self.remotes);
                 remotes.retain(|remote| remote.strong_count() > 0);
                 remotes.push(Arc::downgrade(&connection));
@@ -556,7 +556,7 @@ impl Devices for PipeWireDevices {
             .remote
             .take()
             .ok_or_else(|| DeviceError::Portal("the screen-cast portal handed over no remote".to_owned()))?;
-        let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), Choices::default())?);
+        let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), Choices::default(), false)?);
         let frames = Queue::new(QUEUED_VIDEO);
         let shared = frames.clone();
         let node = cast.node;
@@ -642,8 +642,9 @@ impl Drop for EndMark {
 }
 
 impl Connection {
-    /// Starts the loop thread on `fd` with the user's `choices`, and waits until the devices are listed.
-    fn start(fd: OwnedFd, client_conf: Option<PathBuf>, choices: Choices) -> Result<Self, DeviceError> {
+    /// Starts the loop thread on `fd` with the user's `choices`, and waits until the devices are listed; `realtime`
+    /// for the connection that carries the microphone and speaker (see [`serve::Start::realtime`]).
+    fn start(fd: OwnedFd, client_conf: Option<PathBuf>, choices: Choices, realtime: bool) -> Result<Self, DeviceError> {
         let (commands, receiver) = pipewire::channel::channel();
         let (started_tx, started_rx) = mpsc::channel();
         let ended = Arc::new(AtomicBool::new(false));
@@ -660,6 +661,7 @@ impl Connection {
                     commands: receiver,
                     listing: start_listing,
                     choices,
+                    realtime,
                 };
                 serve::run(start, &started_tx);
             })?;
