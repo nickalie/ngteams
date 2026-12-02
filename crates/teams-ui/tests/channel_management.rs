@@ -751,6 +751,61 @@ fn a_failed_read_shows_the_teams_error_and_try_again_reads_again() {
 }
 
 #[test]
+fn a_refused_read_says_the_account_has_no_access_and_never_creates() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data_errors
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"));
+    *rig.core.team_refusal.lock().unwrap() = Some("Forbidden".to_owned());
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed-forbidden").is_some());
+    assert!(bounds(cx, "channel-email-failed-load").is_none());
+    assert!(email_writes(&rig).is_empty());
+}
+
+#[test]
+fn a_failed_read_without_a_code_is_a_load_failure() {
+    let rig = Rig::start();
+    rig.core
+        .channel_data_errors
+        .lock()
+        .unwrap()
+        .insert(format!("email:{CHANNEL}"));
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    assert!(bounds(cx, "channel-email-failed-load").is_some());
+    assert!(bounds(cx, "channel-email-failed-forbidden").is_none());
+}
+
+#[test]
+fn the_keyboard_reaches_the_sender_choices_as_a_radio_group() {
+    let rig = Rig::start();
+    let (shell, cx) = shell(&rig);
+    open(&shell, ChannelChoice::Email, cx);
+    click(cx, "channel-email-settings");
+    let chosen = |cx: &mut VisualTestContext| {
+        ["anyone", "members", "domains"]
+            .into_iter()
+            .filter(|key| bounds(cx, &format!("channel-email-allowed-{key}-dot")).is_some())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(chosen(cx), ["members"]);
+    click(cx, "channel-email-allowed-anyone");
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(cx), ["members"], "Down chooses the next");
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(cx), ["domains"], "the keyboard follows the choice");
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(cx), ["anyone"], "Down wraps round");
+    cx.simulate_keystrokes("end");
+    assert_eq!(chosen(cx), ["domains"]);
+    assert!(email_writes(&rig).is_empty(), "choosing sends nothing");
+}
+
+#[test]
 fn a_failed_remove_keeps_the_dialog_with_a_problem() {
     let rig = Rig::start();
     let (shell, cx) = shell(&rig);

@@ -14,7 +14,7 @@ use std::{fs, future, io};
 
 use gpui::{App, AsyncApp, Entity, Window, WindowHandle, WindowingModes};
 use ngteams::accounts::{Runner, Started};
-use ngteams::accounts_file::{self, PersonalPaths};
+use ngteams::accounts_file::PersonalPaths;
 use ngteams::app::{self, Launch};
 use ngteams::secrets::AppSecrets;
 use ngteams::setup::Setup;
@@ -104,19 +104,7 @@ pub fn child(mode: &str) -> SandboxResult {
 /// The own server's account a, signed in with its password, as the app starts it.
 fn own(root: &Path) -> SandboxResult {
     let (origin, ca, upn) = (env(ORIGIN_ENV)?, env(CA_ENV)?, env(OWN_UPN_ENV)?);
-    let paths = PersonalPaths::new(root.join("account").join("config"), root.join("account").join("data"));
-    let setup = Setup::new(paths)?;
-    let server = accounts_file::OwnServer::parse(&origin, &ca)?;
-    let store = MemorySecretStore::new();
-    let runtime = ngteams::accounts::runtime()?;
-    let password = Secret::new(super::own_password());
-    let account = runtime.block_on(ngteams::signin::add_own(&setup, &upn, &server, &password, &store))?;
-    let engine = ngteams::engine::start(&setup.paths, &account, CallFloor::new(), store, true, None)?;
-    let first = Started {
-        account,
-        engine,
-        calls: None,
-    };
+    let first = super::own::own_account(&root.join("account"), (&origin, &ca), &upn)?;
     let runner = support::runner(root)?;
     run_app(root, runner, first)
 }

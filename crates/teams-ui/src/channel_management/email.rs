@@ -4,6 +4,7 @@
 //! service confirms; nothing is resent.
 use super::*;
 use crate::channel_dialog;
+use crate::keyboard;
 use gpui::AnyElement;
 use teams_proto::{ChannelEmail, EmailSenders};
 
@@ -32,6 +33,12 @@ pub(super) enum Failure {
     Forbidden,
 }
 impl Failure {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Load => "load",
+            Self::Forbidden => "forbidden",
+        }
+    }
     fn words(self) -> (&'static str, &'static str) {
         match self {
             Self::Load => (
@@ -73,6 +80,8 @@ pub(super) struct Email {
     /// Set once the dialog creates: a later empty read, Try again too, fails; only Teams' coded refusal clears it.
     pub created: bool,
     pub problem: Option<&'static str>,
+    /// The sender choices' focus: one radio group, the chosen choice its tab stop.
+    pub choices: keyboard::Handles,
 }
 
 impl ChannelManagement {
@@ -277,7 +286,12 @@ impl ChannelManagement {
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(headline))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("channel-email-failed-{}", failure.key()))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(headline),
+                        )
                         .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(words))
                         .into_any_element(),
                     Self::failed_buttons(cx),
@@ -374,7 +388,8 @@ impl ChannelManagement {
             .into_any_element()
     }
 
-    /// A sender choice as Teams draws it: a ring with a dot when chosen, then the words.
+    /// A sender choice as Teams draws it: a ring with a dot when chosen, then the words. The choices are one radio
+    /// group: Tab stops on the chosen one, the arrows choose another.
     fn sender_choice(
         &self,
         key: &'static str,
@@ -383,38 +398,60 @@ impl ChannelManagement {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let chosen = self.email.senders == key;
+        let enabled = self.working.is_none();
         let id = format!("channel-email-allowed-{key}");
+        let row = div()
+            .debug_selector(|| id.clone())
+            .id(SharedString::from(id.clone()))
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded_sm()
+            .child(
+                channel_dialog::radio(chosen, palette)
+                    .when(chosen, |mark| mark.debug_selector(move || format!("{id}-dot"))),
+            )
+            .child(
+                div()
+                    .text_color(rgb(if chosen && enabled {
+                        palette.foreground
+                    } else {
+                        palette.muted_foreground
+                    }))
+                    .child(words),
+            )
+            .when(enabled, |row| {
+                row.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_senders(key, cx)))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        this.sender_key(key, event, window, cx);
+                    }))
+            });
         div()
             .flex()
             .child(
-                div()
-                    .debug_selector(|| id.clone())
-                    .id(SharedString::from(id.clone()))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .child(
-                        channel_dialog::radio(chosen, palette)
-                            .when(chosen, |mark| mark.debug_selector(move || format!("{id}-dot"))),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(if chosen {
-                                palette.foreground
-                            } else {
-                                palette.muted_foreground
-                            }))
-                            .child(words),
-                    )
-                    .when(self.working.is_none(), |row| {
-                        row.on_click(cx.listener(move |this, _, _, cx| {
-                            key.clone_into(&mut this.email.senders);
-                            cx.notify();
-                        }))
-                    }),
+                keyboard::stop(SharedString::from(format!("channel-email-allowed-{key}")), row, palette)
+                    .handle(&self.email.choices.get(key, cx))
+                    .tab_stop(chosen && enabled),
             )
             .into_any_element()
+    }
+
+    fn choose_senders(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        key.clone_into(&mut self.email.senders);
+        cx.notify();
+    }
+
+    /// The sender choices' keys, as a radio group's: the arrows choose the other choice, the keyboard on it.
+    fn sender_key(&mut self, key: &'static str, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = SENDERS.iter().position(|(shown, _)| *shown == key).unwrap_or(0);
+        let Some(to) = keyboard::step(event, SENDERS.len(), at) else {
+            return;
+        };
+        cx.stop_propagation();
+        let (key, _) = SENDERS[to];
+        self.choose_senders(key, cx);
+        self.email.choices.get(key, cx).focus(window, cx);
     }
 
     fn sender_choices(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {

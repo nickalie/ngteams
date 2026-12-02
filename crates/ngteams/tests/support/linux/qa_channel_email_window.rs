@@ -11,10 +11,12 @@
 //!   a bad domain disables Save and shows the problem; a good list saves with one PUT. The dialog shows the saved
 //!   domains again; anyone and members save with one PUT each. Remove asks first: Back and Escape keep the address and
 //!   send nothing; Remove sends one DELETE. A failed read (500) shows Teams' failure with Try again and makes nothing;
-//!   Try again reads and makes the address. A refused read (403) shows the access failure.
+//!   Try again reads and makes the address. A refused read (403) shows a failure and makes nothing; the teams-ui view
+//!   test checks that it is the access failure.
 //! - `own`: the real `ngteams-server` binary on SQLite. Ada (the app) owns a team with the channel "Mail drop"; Bert
-//!   is its member, a client in the parent that reads what the server keeps. The same flows, with what the server
-//!   keeps read back after each write.
+//!   is its member, a client in the parent that reads what the server keeps. The address, settings and remove flows,
+//!   each checked by what the server keeps after it. The server can't fail a read and its log has no requests, so
+//!   this scene has no failure flows and counts no writes.
 //!
 //! `QA_CE_EVIDENCE` names a directory that gets the screenshots and notes too; they also go to
 //! `target/ui-shots/qa1198-*.png`. Synthetic names only. Without weston 15, niri, `dbus-daemon` (or, for `own`, the
@@ -63,10 +65,6 @@ pub(super) fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
-}
-
-fn own_password() -> &'static str {
-    own::password()
 }
 
 fn say(line: &str) {
@@ -498,11 +496,12 @@ fn counts(world: &dyn World) -> Counts {
 }
 
 /// How the notes name the write check: counted on the wire, or only the kept state.
-fn checked(world: &dyn World) -> &'static str {
+/// What a flow's note may claim: `wire` when the world counts the writes, else only the kept state.
+fn checked(world: &dyn World, wire: &str) -> String {
     if world.writes("PUT").is_some() {
-        "counted on the wire"
+        format!("{wire}, counted on the wire")
     } else {
-        "the server's kept state read back"
+        "the server's kept state read back; the writes are not counted".to_owned()
     }
 }
 
@@ -657,9 +656,9 @@ fn settings(user: &mut User<'_>, world: &dyn World, target: &Target<'_>) -> Sand
         })?;
     }
     note(&format!(
-        "{scene}/{}: domains, anyone and members each saved with one PUT ({})",
+        "{scene}/{}: domains, anyone and members each saved ({})",
         user.theme,
-        checked(world)
+        checked(world, "one PUT each")
     ));
     Ok(())
 }
@@ -688,9 +687,9 @@ fn remove(user: &mut User<'_>, world: &dyn World, target: &Target<'_>) -> Sandbo
         "Back or Escape removed the address".to_owned()
     })?;
     note(&format!(
-        "{scene}/{}: Back and Escape kept the address and sent nothing ({})",
+        "{scene}/{}: Back and Escape kept the address ({})",
         user.theme,
-        checked(world)
+        checked(world, "nothing sent")
     ));
     user.click_line(0)?;
     user.until_seen("the question", |seen| matches!(seen, Seen::Buttons { .. }))?;
@@ -702,9 +701,9 @@ fn remove(user: &mut User<'_>, world: &dyn World, target: &Target<'_>) -> Sandbo
         "the address stays after Remove".to_owned()
     })?;
     note(&format!(
-        "{scene}/{}: Remove sent one DELETE ({})",
+        "{scene}/{}: Remove removed the address ({})",
         user.theme,
-        checked(world)
+        checked(world, "one DELETE")
     ));
     Ok(())
 }
@@ -713,6 +712,10 @@ fn remove(user: &mut User<'_>, world: &dyn World, target: &Target<'_>) -> Sandbo
 fn failures(user: &mut User<'_>, world: &dyn World, target: &Target<'_>) -> SandboxResult {
     let scene = target.scene;
     if !world.fail_next_read(500) {
+        note(&format!(
+            "{scene}/{}: the failure flows are skipped: this server can't fail a read",
+            user.theme
+        ));
         return Ok(());
     }
     let before = counts(world);

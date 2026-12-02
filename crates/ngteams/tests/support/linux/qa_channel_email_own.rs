@@ -5,6 +5,7 @@
 
 use std::path::Path;
 
+use ngteams::accounts::Started;
 use teams_auth::secrets::{MemorySecretStore, Secret};
 use teams_core::account::AccountEngine;
 use teams_core::{CallFloor, ChannelDraft};
@@ -29,12 +30,12 @@ const BERT: (&str, &str) = ("bert@own.example.test", "Bert Made-Up");
 const TEAM: &str = "Made-up crew";
 const CHANNEL: &str = "Mail drop";
 
-pub fn password() -> &'static str {
-    PASSWORD
-}
-
 /// An own server's account signed in with its password and started as the app starts it, with no calls.
-fn own_account(dir: &Path, (origin, ca): (&str, &str), upn: &str) -> SandboxResult<AccountEngine<MemorySecretStore>> {
+pub(super) fn own_account(
+    dir: &Path,
+    (origin, ca): (&str, &str),
+    upn: &str,
+) -> SandboxResult<Started<MemorySecretStore>> {
     let paths = ngteams::accounts_file::PersonalPaths::new(dir.join("config"), dir.join("data"));
     let setup = ngteams::setup::Setup::new(paths)?;
     let server = ngteams::accounts_file::OwnServer::parse(origin, ca)?;
@@ -47,14 +48,12 @@ fn own_account(dir: &Path, (origin, ca): (&str, &str), upn: &str) -> SandboxResu
         &Secret::new(PASSWORD),
         &store,
     ))?;
-    Ok(ngteams::engine::start(
-        &setup.paths,
-        &account,
-        CallFloor::new(),
-        store,
-        true,
-        None,
-    )?)
+    let engine = ngteams::engine::start(&setup.paths, &account, CallFloor::new(), store, true, None)?;
+    Ok(Started {
+        account,
+        engine,
+        calls: None,
+    })
 }
 
 /// Ada's team with the channel [`CHANNEL`], Bert on it; the channel's thread id.
@@ -154,13 +153,13 @@ pub fn scene() -> SandboxResult {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    let ada = own_account(&dir.path().join("ada-maker"), (&server.origin, &ca), ADA.0)?;
+    let ada = own_account(&dir.path().join("ada-maker"), (&server.origin, &ca), ADA.0)?.engine;
     let channel = make_team(&runtime, &ada, &format!("8:orgid:{bert_oid}"))?;
     ada.handle.shutdown();
     note(&format!(
         "own: Ada made the team with the channel {CHANNEL} ({channel}); Bert is a member"
     ));
-    let bert = own_account(&dir.path().join("b"), (&server.origin, &ca), BERT.0)?;
+    let bert = own_account(&dir.path().join("b"), (&server.origin, &ca), BERT.0)?.engine;
     let world = Server {
         bert: &bert,
         runtime: &runtime,

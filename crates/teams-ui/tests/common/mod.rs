@@ -761,7 +761,9 @@ impl Core for FakeCore {
             ),
         };
         if locked(&self.channel_data_errors).contains(&key) {
-            return Reply::ready(Err(EngineError::TeamNotChanged { code: None }));
+            return Reply::ready(Err(EngineError::TeamNotChanged {
+                code: locked(&self.team_refusal).clone(),
+            }));
         }
         self.answer("channel_data", || {
             locked(&self.channel_data)
