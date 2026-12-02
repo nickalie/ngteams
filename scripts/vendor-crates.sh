@@ -39,6 +39,11 @@
 #   image-webp    bound cumulative Huffman group, tree and lookup-table allocations to 16 MiB per lossless decoder,
 #                  including compressed alpha, and check VP8 dimensions before allocating frame buffers;
 #                  the image wrapper does not forward its allocation limit.
+#   cubecl-common  our own: a device channel server spins a short time after a batch (512 spins and 8 yields, not
+#                  8192 and 64), then parks for a time that doubles from 150 us to 50 ms, and a shutdown request
+#                  wakes it (0001). The long spin and the fixed 150 us park used half a core in cubecl's threads of
+#                  the GPU segmentation (crates/teams-media/src/video/effects/gpu.rs). Keep it until upstream parks
+#                  sooner (0.11.4 and 0.12.0-pre.3 do not).
 #
 # Each source is the crates.io archive of the crate's VERSION, verified against SHA256 below (the release's crates.io
 # checksum: the `cksum` of its line in https://index.crates.io/<prefix>/<crate>, also what Cargo.lock recorded for the
@@ -68,6 +73,7 @@ declare -A VERSION=(
   [gpui-pre-windows]="0.3.14"
   [libwebrtc]="0.3.55"
   [webrtc-sys]="0.3.52"
+  [cubecl-common]="0.11.3"
 )
 declare -A SHA256=(
   [image-webp]="525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
@@ -77,8 +83,9 @@ declare -A SHA256=(
   [gpui-pre-windows]="8badbaa4129a88e4d2fdaa1615fc61b2a59d4ebb2ac36e5de51f75598f0dd992"
   [libwebrtc]="c0399e372f69d3bb3ad8d51f6354f3090c57317de4f61521aa2f5a542c06fe1f"
   [webrtc-sys]="bae66695bde7b250a9e5f7976db6015e30fa06033afc1745e5499d55aa51612a"
+  [cubecl-common]="0d0cf12d9bd1ba40cae471d3963f42c50c2c8df699b04ab83a7c2cbb8923800e"
 )
-CRATES=(gpui-pre gpui-pre-wgpu gpui-pre-linux gpui-pre-windows libwebrtc webrtc-sys image-webp)
+CRATES=(gpui-pre gpui-pre-wgpu gpui-pre-linux gpui-pre-windows libwebrtc webrtc-sys image-webp cubecl-common)
 
 # No next snapshot is set. For a port, set NEXT_SNAPSHOT, its crates in NEXT_CRATES, and their versions and sums.
 NEXT_SNAPSHOT=""

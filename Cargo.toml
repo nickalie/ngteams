@@ -536,3 +536,8 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 # torch-sys 0.22's zip 0.6.6 (GHSA zip cloaking, AES HMAC bypass), though no build enables the backend. The stub keeps
 # the vulnerable zip out of the lockfile. Remove it with the move to burn 0.23, which drops burn-tch.
 burn-tch = { path = "vendor/burn-tch" }
+# cubecl-common 0.11.3 plus build/patches/cubecl-common (scripts/vendor-crates.sh): a device channel server of the GPU
+# segmentation spins only briefly after a batch and then parks for a time that doubles up to 50 ms, so cubecl's
+# `DSU-*`/`DSD-*` threads do not use half a core around the model's runs (crates/teams-media/src/video/effects/gpu.rs).
+# Keep it until upstream parks its idle server (0.11.4 and 0.12.0-pre.3 do not).
+cubecl-common = { path = "vendor/cubecl-common" }

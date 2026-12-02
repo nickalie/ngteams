@@ -438,3 +438,68 @@ fn effects_on_a_sample_picture() {
         }
     }
 }
+
+/// What the GPU runtime's channel threads (cubecl's `DSU-*` and `DSD-*`) cost: with the camera at 30 frames a
+/// second and the effect on, and with no frames. Run it alone, in a release build (`cargo test --release -p
+/// teams-media gpu_threads -- --ignored --nocapture`): another test's runs of the model add to its threads.
+#[test]
+#[ignore = "a timing: run alone in a release build"]
+fn the_gpu_threads_sleep_between_runs() {
+    let _ = gpu::ready();
+    while gpu::preparing() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(on_gpu) = gpu::ready() else {
+        println!("no GPU: nothing to time");
+        return;
+    };
+    let frame = ramp(1280, 720);
+    let mut segmenter = segment::Segmenter::default();
+    segmenter.settle(&frame, Duration::from_secs(10));
+    let frames = |segmenter: &mut segment::Segmenter, seconds: u64| {
+        let until = Instant::now() + Duration::from_secs(seconds);
+        let mut next = Instant::now();
+        while Instant::now() < until {
+            let _ = segmenter.mask(&frame);
+            next += Duration::from_millis(33);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    };
+    frames(&mut segmenter, 1);
+    let (taken, busy) = (segmenter.taken(), channel_threads_time());
+    frames(&mut segmenter, 4);
+    let rate = f64::from(u32::try_from(segmenter.taken() - taken).unwrap()) / 4.0;
+    let busy = share_of_a_core(channel_threads_time() - busy, 4.0);
+    let idle = channel_threads_time();
+    std::thread::sleep(Duration::from_secs(4));
+    let idle = share_of_a_core(channel_threads_time() - idle, 4.0);
+    println!(
+        "on {on_gpu:?}: {rate} masks a second; the channel threads use {busy:.1}% of a core at 30 frames a second, {idle:.1}% with none"
+    );
+    assert!(rate > 20.0, "{rate} masks a second");
+    assert!(idle < 3.0, "the idle channel threads use {idle:.1}% of a core");
+}
+
+/// The CPU time of cubecl's channel threads so far (`/proc/self/task/*/schedstat`), ns.
+fn channel_threads_time() -> u64 {
+    std::fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .filter_map(|task| {
+            let path = task.ok()?.path();
+            let name = std::fs::read_to_string(path.join("comm")).ok()?;
+            (name.starts_with("DSU-") || name.starts_with("DSD-")).then_some(())?;
+            std::fs::read_to_string(path.join("schedstat"))
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse::<u64>()
+                .ok()
+        })
+        .sum()
+}
+
+/// `nanoseconds` of CPU time over `seconds`, in percent of a core.
+fn share_of_a_core(nanoseconds: u64, seconds: f64) -> f64 {
+    Duration::from_nanos(nanoseconds).as_secs_f64() * 100.0 / seconds
+}

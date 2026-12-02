@@ -277,8 +277,8 @@ impl Segmenter {
     #[cfg(test)]
     pub(super) fn settle(&mut self, frame: &VideoFrame, timeout: Duration) {
         let until = Instant::now() + timeout;
-        let start = self.taken;
-        while Instant::now() < until && self.taken < start + 3 {
+        let start = self.taken();
+        while Instant::now() < until && self.taken() < start + 3 {
             let _ = self.mask(frame);
             thread::sleep(Duration::from_millis(5));
         }

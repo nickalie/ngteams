@@ -14,6 +14,8 @@
 //!   [`AGREE`]; a driver that computes something else is left alone.
 //! - **Dropped when it fails**: a run that fails or panics (a lost device) turns the GPU off for the rest of the
 //!   process ([`disable`]); the CPU takes over from that frame.
+//! - **Quiet between runs**: cubecl's channel threads (`DSU-*`, `DSD-*`) spin only briefly after a batch and then
+//!   park (`build/patches/cubecl-common`); as released, they used about half a core at the camera's rate.
 //!
 //! The runtimes' own configuration files (`cubecl.toml`, `burn.toml` in the working directory or above) are never
 //! read: their defaults are set first, so nothing on disk changes how the app runs and nothing is cached to disk.

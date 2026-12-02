@@ -1,0 +1,86 @@
+--- a/src/device/handle/channel.rs
++++ b/src/device/handle/channel.rs
+@@ -829,14 +829,21 @@
+ 
+     /// Number of `spin_loop` iterations before the server starts yielding.
+     /// Gives a hot window to absorb back-to-back submits without any syscall.
+-    const SPIN_BUDGET_SERVER: u32 = 8192;
++    /// Short: a model run that submits a batch every few hundred microseconds
++    /// kept a longer window spinning through all of it, about a core for each
++    /// run's length, where a client's unpark costs a few microseconds.
++    const SPIN_BUDGET_SERVER: u32 = 512;
+     /// Number of `thread::yield_now` calls after the spin budget is exhausted,
+     /// before the server parks.
+-    const YIELD_BUDGET_SERVER: u32 = 64;
+-    /// Longest a parked server waits before it looks at its state again. A
++    const YIELD_BUDGET_SERVER: u32 = 8;
++    /// First wait of a parked server before it looks at its state again. A
+     /// client that fills a buffer wakes it at once, so this bounds only how
+     /// late it notices a shutdown, never how late it runs work.
+     const PARK_STEP_SERVER: Duration = Duration::from_micros(150);
++    /// Longest wait of a parked server: each idle wait is twice the one before,
++    /// up to this. A fixed short wait woke an idle server thousands of times a
++    /// second, a notable part of a core per device for no work.
++    const PARK_STEP_SERVER_MAX: Duration = Duration::from_millis(50);
+ 
+     /// The client has the buffer to fill plus we add a factor of two to account for the double
+     /// buffering approach.
+@@ -903,6 +910,10 @@
+         /// server keeps draining until the last one is gone.
+         pub fn request_shutdown(&self) {
+             self.state.shutdown.store(true, Ordering::Release);
++            // A parked server waits up to `PARK_STEP_SERVER_MAX`: wake it now.
++            if let Some(server) = self.state.server.get() {
++                server.unpark();
++            }
+         }
+ 
+         /// Atomically reserves a slot in the buffer and writes the task.
+@@ -1045,6 +1056,8 @@
+         client_buf: usize,
+         buffers: [TaskBuffer; 2],
+         ready_to_execute: bool,
++        /// How long the next park waits at most ([`Server::park`]).
++        park_step: Duration,
+     }
+ 
+     impl Server {
+@@ -1066,6 +1079,7 @@
+                 client_buf: 0,
+                 buffers,
+                 ready_to_execute: false,
++                park_step: PARK_STEP_SERVER,
+             }
+         }
+ 
+@@ -1078,6 +1092,7 @@
+                 if self.ready_to_execute {
+                     self.execute_tasks();
+                     idle_count = 0;
++                    self.park_step = PARK_STEP_SERVER;
+                 }
+ 
+                 let queue_size = self.state.enqueued_count.load(Ordering::Acquire) as usize;
+@@ -1112,7 +1127,7 @@
+         }
+ 
+         /// Parks the server thread until a client fills a buffer, or for
+-        /// [`PARK_STEP_SERVER`] at most.
++        /// `park_step` at most, which doubles up to [`PARK_STEP_SERVER_MAX`].
+         ///
+         /// A sleep of fixed length here put the server to sleep through a burst
+         /// of work: a host that submits a few kernels, waits on them, then submits
+@@ -1127,10 +1142,11 @@
+         /// the server sees the full queue and does not park, or the client sees
+         /// the flag and unparks it. An unpark that lands before the park is kept
+         /// by the thread and ends the park at once.
+-        fn park(&self) {
++        fn park(&mut self) {
+             self.state.parked.store(true, Ordering::SeqCst);
+             if (self.state.enqueued_count.load(Ordering::SeqCst) as usize) < CHANNEL_MAX_TASK {
+-                std::thread::park_timeout(PARK_STEP_SERVER);
++                std::thread::park_timeout(self.park_step);
++                self.park_step = (self.park_step * 2).min(PARK_STEP_SERVER_MAX);
+             }
+             self.state.parked.store(false, Ordering::SeqCst);
+         }
