@@ -495,9 +495,41 @@ fn selected_text_reads_in_every_theme() {
         "a dark fill in Teams Dark"
     );
     for spec in &theme::THEMES {
-        let ratio = contrast(spec.palette.selection, spec.palette.foreground);
+        let palette = spec.palette;
+        let ratio = contrast(palette.selection, palette.foreground);
         assert!(ratio >= 4.5, "{}: {ratio:.2}", spec.name);
+        for (fill, name) in [
+            (palette.background, "background"),
+            (palette.surface, "surface"),
+            (palette.hover, "hover"),
+            (palette.selected, "selected"),
+        ] {
+            let step = colour_difference(palette.selection, fill);
+            assert!(step >= 20.0, "{}: selection on {name}: {step:.1}", spec.name);
+        }
     }
+}
+
+/// The CIE76 difference of two colours: a fill that holds the luminance a theme's text needs still shows by its hue.
+fn colour_difference(a: u32, b: u32) -> f32 {
+    let (a, b) = (lab(a), lab(b));
+    a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt()
+}
+
+fn lab(colour: u32) -> [f32; 3] {
+    let linear = |shift: u32| theme::luminance(((colour >> shift) & 0xff) * 0x0001_0101);
+    let (red, green, blue) = (linear(16), linear(8), linear(0));
+    let scale = |part: f32| {
+        if part > 0.008_856 {
+            part.cbrt()
+        } else {
+            7.787 * part + 16.0 / 116.0
+        }
+    };
+    let x = scale((0.4124 * red + 0.3576 * green + 0.1805 * blue) / 0.950_47);
+    let y = scale(0.2126 * red + 0.7152 * green + 0.0722 * blue);
+    let z = scale((0.0193 * red + 0.1192 * green + 0.9505 * blue) / 1.088_83);
+    [116.0 * y - 16.0, 500.0 * (x - y), 200.0 * (y - z)]
 }
 
 #[test]
