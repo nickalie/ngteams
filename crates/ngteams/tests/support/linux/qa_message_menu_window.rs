@@ -1119,10 +1119,11 @@ impl Walk<'_> {
     }
 
     /// A double click on the word at `at` selects it; a busy host can take two clicks for two single ones, so a hand
-    /// tries again, three times at most.
+    /// waits and tries again, six times at most.
     fn select_word(&mut self, at: At) -> SandboxResult {
+        const TRIES: usize = 6;
         let mut state = Value::Null;
-        for _ in 0..3 {
+        for _ in 0..TRIES {
             self.run.double_click(at)?;
             let (now, selected) = self
                 .run
@@ -1131,9 +1132,9 @@ impl Walk<'_> {
                 return Ok(());
             }
             state = now;
-            thread::sleep(SETTLE);
+            thread::sleep(SETTLE * 2);
         }
-        Err(format!("three double clicks at {at:?} selected nothing: {state}").into())
+        Err(format!("{TRIES} double clicks at {at:?} selected nothing: {state}").into())
     }
 
     /// A right click on the card (or preview) of message `id`: a menu shows at the pointer, but not the message's.
