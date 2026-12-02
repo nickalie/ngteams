@@ -14,11 +14,12 @@
 //!
 //! - **`caller-hold`**: a calls b, b answers. Before the hold, a's and b's cameras and a's share go by `renegotiate`.
 //!   a clicks Hold, and the call moves onto the mixer. While a holds the call, b's camera and share go to b's mixer
-//!   links. Resume reads at rest. a's camera and microphone keys change nothing (Teams greys them out). a clicks
-//!   Resume. Then a's and b's cameras and shares go to their own mixer links, and the mixer gets a's camera frames.
+//!   links. Resume reads at rest and under the pointer. a's camera and microphone keys change nothing (Teams greys
+//!   them out). a clicks Resume. Then a's and b's cameras and shares go to their own mixer links, and the mixer gets
+//!   a's camera frames.
 //! - **`callee-hold`**: the same call, and b (the callee) holds and resumes it. While b holds the call, a's camera goes
-//!   to a's mixer links. Resume reads at rest, and b's camera and microphone keys change nothing. After the resume,
-//!   both cameras and b's share go to their mixer links.
+//!   to a's mixer links. Resume reads at rest and under the pointer, and b's camera and microphone keys change
+//!   nothing. After the resume, both cameras and b's share go to their mixer links.
 //! - **`failure-ack`**: a calls b and holds the call. The acknowledgement of a's answer to the mixer is a `Failure`,
 //!   and an acknowledgement on another call comes too. Neither binds a link: after the resume, nothing goes to the
 //!   links they name.
@@ -255,9 +256,9 @@ fn parent() -> SandboxResult {
 type Step = fn(&mut User<'_>, &Service<'_>, &mut AppUnderTest, &mut AppUnderTest) -> SandboxResult;
 
 /// a calls b and b answers. Before the hold, both cameras and a's share go by `renegotiate`. a holds the call and it
-/// moves onto the mixer: b's camera and share go to b's mixer links, Resume reads at rest, and a's camera and
-/// microphone keys change nothing. a resumes: both cameras and shares go to each end's mixer links, and the mixer gets
-/// a's camera.
+/// moves onto the mixer: b's camera and share go to b's mixer links, Resume reads at rest and under the pointer, and
+/// a's camera and microphone keys change nothing. a resumes: both cameras and shares go to each end's mixer links, and
+/// the mixer gets a's camera.
 fn caller_hold(
     user: &mut User<'_>,
     service: &Service<'_>,
@@ -290,8 +291,8 @@ fn caller_hold(
 }
 
 /// a calls b and b answers; b (the callee) holds the call and it moves onto the mixer. a's camera goes to a's mixer
-/// links during the hold, Resume reads at rest, and b's camera and microphone keys change nothing; after the resume,
-/// both cameras and b's share go to their mixer links.
+/// links during the hold, Resume reads at rest and under the pointer, and b's camera and microphone keys change
+/// nothing; after the resume, both cameras and b's share go to their mixer links.
 fn callee_hold(
     user: &mut User<'_>,
     service: &Service<'_>,
