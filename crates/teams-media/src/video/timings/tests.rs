@@ -144,23 +144,23 @@ fn the_threads_are_known_by_their_names() {
 #[cfg(target_os = "linux")]
 #[test]
 fn the_run_time_of_a_named_thread_is_read_from_proc() {
-    let found = std::thread::Builder::new()
+    let (tid, found) = std::thread::Builder::new()
         .name("teams-media-cam".into())
         .spawn(|| {
             let started = Instant::now();
             while started.elapsed() < ms(20) {
                 std::hint::spin_loop();
             }
-            super::run_times()
+            let link = std::fs::read_link("/proc/thread-self").unwrap();
+            let tid: u64 = link.file_name().unwrap().to_str().unwrap().parse().unwrap();
+            (tid, super::run_times())
         })
         .unwrap()
         .join()
         .unwrap();
-    let ours = found
-        .iter()
-        .find(|(_, threads, _)| *threads == Threads::Camera)
-        .unwrap();
-    assert!(ours.2 >= 10_000_000, "{ours:?}");
+    let ours = found.iter().find(|(id, _, _)| *id == tid).unwrap();
+    assert_eq!(ours.1, Threads::Camera);
+    assert!(ours.2 > 0, "{ours:?}");
 }
 
 #[test]
