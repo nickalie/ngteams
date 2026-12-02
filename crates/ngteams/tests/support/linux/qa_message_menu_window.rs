@@ -1772,7 +1772,7 @@ fn past_selection(view: &Entity<ChatView>, at: (f32, f32), window: &mut Window, 
         );
         let head = selection.range().map(|(_, head)| head);
         selection.select(start.clone(), end.clone());
-        head.map(|head| head.path.cmp(&end.path).then(head.offset.cmp(&end.offset)))
+        head.map(|head| head.cmp(&end))
     };
     let mut x = at.0;
     let limit = x + 300.0 * scale;
