@@ -32,9 +32,10 @@ use teams_core::engine::{self, EngineHandle, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
 use teams_ctl::ClientError;
 use teams_ctl::protocol::{
-    AttendeeRow, CalendarRow, CtlError, ErrorCode, EventAnswer, Request, Response, calendar_window, local_today,
+    AttendeeRow, CalendarRow, CtlError, ErrorCode, EventAction, EventAlert, EventAnswer, EventWritten, Request,
+    Response, Toggle, calendar_window, local_today,
 };
-use teams_mock::{CHAT_BASE, ChatServiceMock, ECHO, LAB_A, MIDDLE_TIER_BASE, TENANT};
+use teams_mock::{CHAT_BASE, ChatServiceMock, ECHO, LAB_A, LAB_B, MIDDLE_TIER_BASE, TENANT};
 use teams_proto::{Author, Client, Credentials, HttpTransport, MAX_CALENDAR_WINDOW_MS, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -92,9 +93,9 @@ struct Lab {
     socket: PathBuf,
     traced: Traced,
     cx: TestAppContext,
-    _mock: ChatServiceMock,
+    mock: ChatServiceMock,
     _dir: tempfile::TempDir,
-    _runtime: tokio::runtime::Runtime,
+    runtime: tokio::runtime::Runtime,
 }
 
 impl Lab {
@@ -149,9 +150,9 @@ impl Lab {
             socket,
             traced,
             cx,
-            _mock: mock,
+            mock,
             _dir: dir,
-            _runtime: runtime,
+            runtime,
         }
     }
 
@@ -596,4 +597,181 @@ fn an_attendee_s_copy_shows_no_answers_of_others_and_its_preview_for_an_empty_te
         ],
         "without the organizer's address, nobody is left out"
     );
+}
+
+// QA of task 1212: `calendar reminder` and `calendar meeting-started` through the socket, on the mock's made-up week.
+
+/// The chat of the made-up week's "Product all hands" (the mock names each meeting's chat by its place in the week).
+const ALL_HANDS_CHAT: &str = "19:meeting_MadeUpMeeting02@thread.v2";
+
+impl Lab {
+    /// The writes of `method` the mock got whose path `takes`: each one's last path segment before `properties`
+    /// (an event's id, a chat) and its body.
+    fn sent(&self, method: &str, takes: impl Fn(&str) -> bool) -> Vec<(String, serde_json::Value)> {
+        self.runtime
+            .block_on(self.mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() == method && takes(request.url.path()))
+            .map(|request| {
+                let segments: Vec<&str> = request.url.path_segments().unwrap().collect();
+                let at = segments.len() - if segments.last() == Some(&"properties") { 2 } else { 1 };
+                let target = segments[at].replace("%3A", ":").replace("%40", "@");
+                (target, serde_json::from_slice(&request.body).unwrap())
+            })
+            .collect()
+    }
+
+    /// The reminders sent: Outlook's `PATCH api/v2.0/me/events/<id>`.
+    fn reminders_sent(&self) -> Vec<(String, serde_json::Value)> {
+        self.sent("PATCH", |path| path.starts_with("/api/v2.0/me/events/"))
+    }
+
+    /// The chats' notifications sent: `PUT …/conversations/<chat>/properties?name=alerts`.
+    fn alerts_sent(&self) -> Vec<(String, serde_json::Value)> {
+        self.sent("PUT", |path| path.ends_with("/properties"))
+    }
+
+    /// The answer to `ngteamsctl calendar reminder|meeting-started <event> <op> [--series]`.
+    fn alert(&self, event: &str, alert: EventAlert, op: Toggle, series: bool) -> Result<Response, ClientError> {
+        self.ask(Request::SetEventAlert {
+            event: event.to_owned(),
+            alert,
+            op,
+            series,
+        })
+    }
+}
+
+fn written(action: EventAction, id: &str) -> Response {
+    Response::EventWritten(EventWritten {
+        action,
+        id: Some(id.to_owned()),
+        event: None,
+    })
+}
+
+#[test]
+fn ctl_reminder_on_off_and_toggle_each_patch_the_event_on_outlook_once() {
+    let lab = Lab::start(false);
+    let id = lab.event("Product all hands").id;
+    let on = serde_json::json!({"IsReminderOn": true, "ReminderMinutesBeforeStart": 15});
+    let off = serde_json::json!({"IsReminderOn": false});
+
+    let answer = lab.alert(&id, EventAlert::Reminder, Toggle::On, false).unwrap();
+    assert_eq!(answer, written(EventAction::ReminderOn, &id));
+    assert_eq!(lab.reminders_sent(), [(id.clone(), on.clone())]);
+    let answer = lab.alert(&id, EventAlert::Reminder, Toggle::Off, false).unwrap();
+    assert_eq!(answer, written(EventAction::ReminderOff, &id));
+    // the event read whole now says off, so toggle turns it on
+    let answer = lab.alert(&id, EventAlert::Reminder, Toggle::Toggle, false).unwrap();
+    assert_eq!(answer, written(EventAction::ReminderOn, &id));
+    let answer = lab.alert(&id, EventAlert::Reminder, Toggle::Toggle, false).unwrap();
+    assert_eq!(answer, written(EventAction::ReminderOff, &id));
+    assert_eq!(
+        lab.reminders_sent(),
+        [
+            (id.clone(), on.clone()),
+            (id.clone(), off.clone()),
+            (id.clone(), on),
+            (id, off)
+        ]
+    );
+    assert!(lab.alerts_sent().is_empty());
+}
+
+#[test]
+fn ctl_reminder_series_goes_to_the_master_and_a_single_meeting_has_no_series() {
+    let lab = Lab::start(false);
+    let occurrence = lab.event("App migration review");
+    // the mock's made-up series' master (`teams_mock::calendar`)
+    let master = "AAMkMadeUpSeriesmigration".to_owned();
+    lab.alert(&occurrence.id, EventAlert::Reminder, Toggle::Off, true)
+        .unwrap();
+    assert_eq!(
+        lab.reminders_sent(),
+        [(master, serde_json::json!({"IsReminderOn": false}))]
+    );
+    lab.alert(&occurrence.id, EventAlert::Reminder, Toggle::On, false)
+        .unwrap();
+    assert_eq!(lab.reminders_sent()[1].0, occurrence.id);
+
+    let single = lab.event("Product all hands").id;
+    let refused = lab.refused(Request::SetEventAlert {
+        event: single,
+        alert: EventAlert::Reminder,
+        op: Toggle::Off,
+        series: true,
+    });
+    assert_eq!(refused.code, ErrorCode::NotOffered, "{refused:?}");
+    assert_eq!(lab.reminders_sent().len(), 2, "a refused --series sends nothing");
+}
+
+#[test]
+fn ctl_meeting_started_off_on_and_toggle_put_the_meeting_chat_s_alerts() {
+    let lab = Lab::start(false);
+    assert!(
+        lab.mock
+            .add_meeting_chat(ALL_HANDS_CHAT, "Product all hands", &[LAB_B, LAB_A])
+    );
+    let id = lab.event("Product all hands").id;
+    let alerts = |on: &str| (ALL_HANDS_CHAT.to_owned(), serde_json::json!({"alerts": on}));
+
+    let answer = lab.alert(&id, EventAlert::MeetingStarted, Toggle::Off, false).unwrap();
+    assert_eq!(answer, written(EventAction::MeetingStartedOff, &id));
+    // muted now, so toggle unmutes; then toggle mutes again
+    let answer = lab
+        .alert(&id, EventAlert::MeetingStarted, Toggle::Toggle, false)
+        .unwrap();
+    assert_eq!(answer, written(EventAction::MeetingStartedOn, &id));
+    let answer = lab
+        .alert(&id, EventAlert::MeetingStarted, Toggle::Toggle, false)
+        .unwrap();
+    assert_eq!(answer, written(EventAction::MeetingStartedOff, &id));
+    let answer = lab.alert(&id, EventAlert::MeetingStarted, Toggle::On, false).unwrap();
+    assert_eq!(answer, written(EventAction::MeetingStartedOn, &id));
+    assert_eq!(
+        lab.alerts_sent(),
+        [alerts("false"), alerts("true"), alerts("false"), alerts("true")]
+    );
+    assert!(lab.reminders_sent().is_empty());
+}
+
+#[test]
+fn ctl_alerts_of_an_all_day_or_cancelled_event_are_refused_and_send_nothing() {
+    let lab = Lab::start(false);
+    let all_day = lab.event("Release day").id;
+    let cancelled = lab
+        .week()
+        .into_iter()
+        .find(|event| event.cancelled && event.subject.starts_with("Canceled: "))
+        .unwrap()
+        .id;
+    for event in [all_day, cancelled] {
+        for alert in [EventAlert::Reminder, EventAlert::MeetingStarted] {
+            let refused = lab.refused(Request::SetEventAlert {
+                event: event.clone(),
+                alert,
+                op: Toggle::Off,
+                series: false,
+            });
+            assert_eq!(refused.code, ErrorCode::NotOffered, "{event} {alert:?}: {refused:?}");
+        }
+    }
+    assert!(lab.reminders_sent().is_empty() && lab.alerts_sent().is_empty());
+}
+
+#[test]
+fn ctl_a_refused_reminder_is_an_error_and_is_sent_once() {
+    let lab = Lab::start(false);
+    let id = lab.event("Product all hands").id;
+    lab.runtime.block_on(lab.mock.refuse_next("PATCH", &id, 403));
+    let refused = lab.refused(Request::SetEventAlert {
+        event: id.clone(),
+        alert: EventAlert::Reminder,
+        op: Toggle::On,
+        series: false,
+    });
+    assert_ne!(refused.code, ErrorCode::NotOffered, "{refused:?}");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_eq!(lab.reminders_sent().len(), 1, "{:?}", lab.reminders_sent());
 }

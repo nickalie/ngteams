@@ -479,6 +479,12 @@ harness = false
 name = "qa_message_menu_window"
 harness = false
 
+[[test]]
+# QA of task 1212: a meeting's Reminder and Meeting started switches on its calendar card, and no meeting started
+# banner for a muted meeting chat, in the app's window over the mock
+name = "qa_meeting_alerts_window"
+harness = false
+
 [build-dependencies]
 embed-resource.workspace = true
 
