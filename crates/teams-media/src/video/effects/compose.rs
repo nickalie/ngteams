@@ -29,9 +29,22 @@ pub(super) struct Resampler {
     runs: Vec<(usize, usize, Range<usize>)>,
     /// Per output column: the right source column's weight (0..=256).
     across: Vec<u32>,
+    /// Per output column: its two source columns and the right one's weight, for a scaling whose runs are short.
+    columns: Vec<(usize, usize, u32)>,
+    /// Whether the runs are long enough to blend a run at a time.
+    long_runs: bool,
     /// Per output row: the source rows either side and the lower one's weight.
     rows: Vec<(usize, usize, u32)>,
+    /// The two source rows blended, kept between frames.
+    vertical: Vec<u16>,
+    /// For a wider output: two source rows scaled across, and which source rows they are.
+    across_rows: Vec<f32>,
+    held: [usize; 2],
 }
+
+/// The mean output run, columns, from which a run is blended at a time: a shorter run costs more to start than it
+/// blends.
+const LONG_RUN: usize = 8;
 
 impl Resampler {
     fn new(from: (usize, usize), to: (usize, usize)) -> Self {
@@ -48,9 +61,14 @@ impl Resampler {
         Self {
             from,
             to,
+            long_runs: runs.len() * LONG_RUN <= to.0,
             runs,
             across: columns.iter().map(|&(_, _, across)| across).collect(),
+            columns,
             rows: taps(from.1, to.1),
+            vertical: Vec::new(),
+            across_rows: Vec::new(),
+            held: [usize::MAX; 2],
         }
     }
 
@@ -63,19 +81,68 @@ impl Resampler {
     }
 
     /// `plane` (the source size) scaled into `out` (made the output size).
-    pub(super) fn scale(&self, plane: &[u8], out: &mut Vec<u8>) {
+    pub(super) fn scale(&mut self, plane: &[u8], out: &mut Vec<u8>) {
         let (width, height) = self.to;
         out.resize(width * height, 0);
-        let mut vertical = Vec::new();
+        if self.to.0 > self.from.0 {
+            self.scale_across_first(plane, out);
+            return;
+        }
+        let mut vertical = std::mem::take(&mut self.vertical);
         for (row, line) in out.chunks_exact_mut(width).enumerate() {
             self.row(plane, row, line, &mut vertical);
+        }
+        self.vertical = vertical;
+    }
+
+    /// `plane` scaled into `out` (the output size) across first: each source row once into one of two kept rows (an
+    /// output row shares its source rows with its neighbours), then each output row blended from two of them. The
+    /// same values as [`Resampler::row`] (but a tie), with far fewer lookups for a wider output.
+    fn scale_across_first(&mut self, plane: &[u8], out: &mut [u8]) {
+        let width = self.to.0;
+        let mut across_rows = std::mem::take(&mut self.across_rows);
+        across_rows.resize(2 * width, 0.0);
+        self.held = [usize::MAX; 2];
+        for (line, &(above, below, down)) in out.chunks_exact_mut(width).zip(&self.rows) {
+            for source in [above, below] {
+                let slot = source % 2;
+                if self.held[slot] != source {
+                    self.across(plane, source, &mut across_rows[slot * width..(slot + 1) * width]);
+                    self.held[slot] = source;
+                }
+            }
+            let (top, bottom) = (above % 2 * width, below % 2 * width);
+            let (top, bottom) = (&across_rows[top..top + width], &across_rows[bottom..bottom + width]);
+            let (keep, take) = (weight(256 - down), weight(down));
+            for ((out, &upper), &lower) in line.iter_mut().zip(top).zip(bottom) {
+                *out = rounded_byte(upper * keep + lower * take);
+            }
+        }
+        self.across_rows = across_rows;
+    }
+
+    /// Source row `row` of `plane` scaled across into `out` (the output width), in 8-bit fixed point. The values are
+    /// whole numbers below 2^16 and the blend's below 2^24, which `f32` holds exactly: the bytes of the integer
+    /// blend (but a tie, rounded to even), and the blend vectorizes (SSE2 has no 32-bit integer multiply).
+    fn across(&self, plane: &[u8], row: usize, out: &mut [f32]) {
+        let width = self.from.0;
+        let Some(line) = plane.get(row * width..(row + 1) * width) else {
+            return;
+        };
+        let Some(last) = width.checked_sub(1) else {
+            return;
+        };
+        // the taps are in the row already: `min` only lets the compiler drop the checks
+        for (out, &(left, right, across)) in out.iter_mut().zip(&self.columns) {
+            let (left, right) = (line[left.min(last)], line[right.min(last)]);
+            *out = weight(u32::from(left) * (256 - across) + u32::from(right) * across);
         }
     }
 
     /// Output row `row` of `plane` (the source size) into `out` (the output width); `vertical` is scratch, kept by
     /// the caller between rows. The two source rows are blended first (a source row is short), then each output pixel
     /// takes its two columns of that.
-    fn row(&self, plane: &[u8], row: usize, out: &mut [u8], vertical: &mut Vec<u32>) {
+    fn row(&self, plane: &[u8], row: usize, out: &mut [u8], vertical: &mut Vec<u16>) {
         let Some(&(above, below, down)) = self.rows.get(row) else {
             return;
         };
@@ -86,12 +153,27 @@ impl Resampler {
         ) else {
             return;
         };
+        // at most 255 · 256: 16 bits, so eight to a vector
+        let down = u16::try_from(down).unwrap_or(256);
         vertical.clear();
         vertical.extend(
             top.iter()
                 .zip(bottom)
-                .map(|(&upper, &lower)| u32::from(upper) * (256 - down) + u32::from(lower) * down),
+                .map(|(&upper, &lower)| u16::from(upper) * (256 - down) + u16::from(lower) * down),
         );
+        if !self.long_runs {
+            let Some(last) = width.checked_sub(1) else {
+                return;
+            };
+            for (out, &(left, right, across)) in out.iter_mut().zip(&self.columns) {
+                let (left, right) = (
+                    u32::from(vertical[left.min(last)]),
+                    u32::from(vertical[right.min(last)]),
+                );
+                *out = narrow((left * (256 - across) + right * across + (1 << 15)) >> 16);
+            }
+            return;
+        }
         for (left, right, outputs) in &self.runs {
             let (Some(&left), Some(&right), Some(out), Some(across)) = (
                 vertical.get(*left),
@@ -101,12 +183,27 @@ impl Resampler {
             ) else {
                 continue;
             };
+            let (left, right) = (u32::from(left), u32::from(right));
             // the two source values are the run's own: a straight line between them, which vectorizes
             for (out, &across) in out.iter_mut().zip(across) {
                 *out = narrow((left * (256 - across) + right * across + (1 << 15)) >> 16);
             }
         }
     }
+}
+
+/// A fixed-point weight or value, below 2^24, as the `f32` that holds it exactly.
+#[expect(clippy::cast_precision_loss, reason = "below 2^24, which f32 holds exactly")]
+fn weight(value: u32) -> f32 {
+    value as f32
+}
+
+/// A blend of 16-bit fixed point (a whole number at most 255 · 2^16) as a byte, rounded to the nearest (a tie to the
+/// even one). Added to 2^39, where an `f32`'s step is 2^16, the value is rounded in the addition and its byte is the
+/// low byte of its bits: plain vector operations, where a cast to an integer goes a pixel at a time.
+#[expect(clippy::cast_possible_truncation, reason = "the low byte is the value")]
+fn rounded_byte(value: f32) -> u8 {
+    (value + 549_755_813_888.0).to_bits() as u8
 }
 
 /// A value known to be at most 255 as a byte.
@@ -117,7 +214,7 @@ fn narrow(value: u32) -> u8 {
 
 /// For each of `to` output positions, the two source positions of `from` either side of its centre and the second
 /// one's weight out of 256.
-fn taps(from: usize, to: usize) -> Vec<(usize, usize, u32)> {
+pub(super) fn taps(from: usize, to: usize) -> Vec<(usize, usize, u32)> {
     let last = from.saturating_sub(1);
     (0..to)
         .map(|index| {
@@ -218,12 +315,12 @@ impl Compositor {
 
     /// The mask made a soft edge against `frame`'s luma ([`super::edge`]) and scaled to its luma and chroma sizes,
     /// into [`Compositor::alpha`] and its chroma twin.
-    fn scale_mask(&mut self, mask: &[u8], frame: &VideoFrame) {
+    pub(super) fn scale_mask(&mut self, mask: &[u8], frame: &VideoFrame) {
         let (width, height) = (to_usize(frame.width), to_usize(frame.height));
         let luma = frame.data.get(..width * height).unwrap_or_default();
         let (edge, work) = self.edge.refine(mask, luma, width, height);
-        let to_luma = Resampler::kept(self.mask_luma.take(), work, (width, height));
-        let to_chroma = Resampler::kept(self.mask_chroma.take(), work, (width / 2, height / 2));
+        let mut to_luma = Resampler::kept(self.mask_luma.take(), work, (width, height));
+        let mut to_chroma = Resampler::kept(self.mask_chroma.take(), work, (width / 2, height / 2));
         to_luma.scale(edge, &mut self.alpha);
         to_chroma.scale(edge, &mut self.alpha_chroma);
         self.mask_luma = Some(to_luma);

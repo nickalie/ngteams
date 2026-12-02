@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 use super::compose::Compositor;
 use super::*;
 
+mod refine;
+
 /// An I420 frame `width` by `height`: luma a diagonal ramp, chroma grey.
 fn ramp(width: u32, height: u32) -> VideoFrame {
     let (w, h) = (to_usize(width), to_usize(height));
