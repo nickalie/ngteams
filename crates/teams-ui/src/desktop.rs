@@ -608,6 +608,15 @@ impl Desktop {
             .map(|slot| &slot.notifier)
     }
 
+    /// Account `key`'s meeting reminders.
+    #[must_use]
+    pub fn meeting_reminders_of(&self, key: &str) -> Option<&Entity<MeetingReminders>> {
+        self.slots
+            .iter()
+            .find(|slot| slot.key == key)
+            .map(|slot| &slot.meeting_reminders)
+    }
+
     /// The first account's incoming call's ringtone and notification.
     #[must_use]
     pub fn call_alert(&self) -> &Entity<CallAlert> {

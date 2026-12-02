@@ -38,7 +38,7 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 
 use gpui::{App, AsyncApp, WeakEntity};
-use teams_core::{CalendarEvent, EngineError, EventResponse, FullEvent};
+use teams_core::{CalendarEvent, EngineError, EventReminder, EventResponse, FullEvent, Touched};
 use teams_ctl::protocol::{
     AttendeeRow, CALENDAR_ANSWER, CALL_ANSWER, CalendarRow, CtlError, EVENT_WRITE_ANSWER, ErrorCode, EventAnswer,
     Request, Response, UNANSWERED_EVENT_WRITE, calendar_window, local_today,
@@ -104,13 +104,17 @@ pub async fn answer(
             "the event write wasn't answered in {}s: it may still go out. {UNANSWERED_EVENT_WRITE}",
             EVENT_WRITE_ANSWER.as_secs()
         );
-        return within(
+        let answered = within(
             EVENT_WRITE_ANSWER,
             &late,
             write::answer(core, request, joinable),
             &executor,
         )
-        .await;
+        .await?;
+        if let Some((touched, reminder)) = &answered.reminder {
+            cx.update(|cx| reminder_set(running, &addressed.mri, touched, *reminder, cx));
+        }
+        return Ok(answered.response);
     }
     let late = format!("the calendar wasn't read in {}s", CALENDAR_ANSWER.as_secs());
     match request {
@@ -128,6 +132,15 @@ pub async fn answer(
             Ok(Response::CalendarEvent(Box::new(shown(&full, repeats, joinable))))
         }
         _ => Err(CtlError::new(ErrorCode::BadRequest, "not a calendar command")),
+    }
+}
+
+/// The account `mri`'s meeting reminders take the reminder its write set, as they take the card's.
+fn reminder_set(running: &WeakEntity<Running>, mri: &str, touched: &Touched, reminder: EventReminder, cx: &mut App) {
+    let Ok(running) = alive(running, cx) else { return };
+    let reminders = running.read(cx).desktop().read(cx).meeting_reminders_of(mri).cloned();
+    if let Some(reminders) = reminders {
+        reminders.update(cx, |reminders, cx| reminders.reminder_set(touched, reminder, cx));
     }
 }
 

@@ -24,11 +24,15 @@
 //!   notification mutes or unmutes the meeting's chat (none for a channel's meeting, whose chat is the channel). `toggle` reads the state first: the event's reminder, the
 //!   chat's properties.
 //!
+//! A reminder set ([`reminder_set`]) goes to the account's meeting reminders as the card's does, so a reminder turned
+//! off doesn't show before their next read.
+//!
 //! A refusal is [`ErrorCode::NotOffered`]; an outcome that isn't known [`ErrorCode::OutcomeUnknown`], since the write
 //! may have been saved. The read-only mode refuses each one ([`ErrorCode::RefusedReadOnly`]).
 
 use teams_core::{
-    CalendarEvent, EngineError, EventDraft, EventKind, EventResponse, EventShowAs, EventWrite, RsvpAnswer,
+    CalendarEvent, EngineError, EventDraft, EventKind, EventReminder, EventResponse, EventShowAs, EventWrite,
+    RsvpAnswer, Touched,
 };
 use teams_ctl::protocol::{
     CtlError, ErrorCode, EventAction, EventAlert, EventWritten, NewEvent, RepeatChoice, Request, Response, RsvpChoice,
@@ -57,12 +61,19 @@ pub fn serves(request: &Request) -> bool {
     )
 }
 
+/// A calendar write's answer, with the reminder it set: the events it touched and their reminder now, for the
+/// account's meeting reminders as the card's own write gives them.
+pub struct Answered {
+    pub response: Response,
+    pub reminder: Option<(Touched, EventReminder)>,
+}
+
 /// `request`, a calendar write, done on `core` (see the module docs); a new event's row `joinable` as [`row`] says.
 ///
 /// # Errors
 /// The read-only mode, an event the service hasn't, a write the app doesn't offer for the event, fields that don't
 /// read, or the engine's refusal, failure or unknown outcome.
-pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Result<Response, CtlError> {
+pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Result<Answered, CtlError> {
     if core.read_only() {
         return Err(CtlError::new(
             ErrorCode::RefusedReadOnly,
@@ -125,13 +136,29 @@ pub async fn answer(core: &dyn Core, request: &Request, joinable: bool) -> Resul
         Request::SetEventAlert { event, .. } => Some(event.clone()),
         _ => None,
     });
+    let reminder = reminder_set(&write);
     let written = core.write_event(write).await.map_err(|error| not_written(&error))?;
     let created = written.created.map(|event| Box::new(row(&event, joinable)));
-    Ok(Response::EventWritten(EventWritten {
-        action,
-        id: created.as_ref().map(|event| event.id.clone()).or(target),
-        event: created,
-    }))
+    Ok(Answered {
+        response: Response::EventWritten(EventWritten {
+            action,
+            id: created.as_ref().map(|event| event.id.clone()).or(target),
+            event: created,
+        }),
+        reminder,
+    })
+}
+
+/// The events `write` touches and their reminder now, when it sets a reminder.
+#[must_use]
+pub fn reminder_set(write: &EventWrite) -> Option<(Touched, EventReminder)> {
+    match write {
+        EventWrite::Reminder { minutes, .. } => Some((
+            write.touched(),
+            minutes.map_or(EventReminder::Off, EventReminder::Before),
+        )),
+        _ => None,
+    }
 }
 
 /// What `calendar respond` asks: the answer, its note, whether the organizer is told, and for the whole series or not.
@@ -831,6 +858,25 @@ mod tests {
 
     const fn asked(alert: EventAlert, op: Toggle, series: bool) -> Alert {
         Alert { alert, op, series }
+    }
+
+    #[test]
+    fn only_a_reminder_write_gives_the_reminder_it_set() {
+        let off = EventWrite::Reminder {
+            id: "AAMkMadeUp".to_owned(),
+            minutes: None,
+        };
+        assert_eq!(reminder_set(&off), Some((off.touched(), EventReminder::Off)));
+        let on = EventWrite::Reminder {
+            id: "AAMkMadeUp".to_owned(),
+            minutes: Some(15),
+        };
+        assert_eq!(reminder_set(&on), Some((on.touched(), EventReminder::Before(15))));
+        let mute = EventWrite::StartAlerts {
+            chat: "19:meeting_MadeUp@thread.v2".to_owned(),
+            on: false,
+        };
+        assert_eq!(reminder_set(&mute), None);
     }
 
     #[test]
