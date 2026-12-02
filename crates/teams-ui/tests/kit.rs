@@ -486,6 +486,20 @@ fn contrast(a: u32, b: u32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
+/// Text drawn selected, such as a channel's email line, keeps the foreground on the selection fill.
+#[test]
+fn selected_text_reads_in_every_theme() {
+    assert_eq!(DARK_PALETTE.foreground, 0x00ff_ffff, "white text in Teams Dark");
+    assert!(
+        theme::luminance(DARK_PALETTE.selection) < 0.2,
+        "a dark fill in Teams Dark"
+    );
+    for spec in &theme::THEMES {
+        let ratio = contrast(spec.palette.selection, spec.palette.foreground);
+        assert!(ratio >= 4.5, "{}: {ratio:.2}", spec.name);
+    }
+}
+
 #[test]
 fn a_theme_is_dark_by_its_background() {
     for spec in &theme::THEMES {
