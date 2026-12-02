@@ -13,6 +13,8 @@ gpui-pre.workspace = true
 gpui-pre-platform.workspace = true
 # `png`: screenshots are read back
 image = { workspace = true, features = ["png"] }
+# the camera's still colour chart as Motion JPEG (`pipewire::chart`), 4:2:2 too, which `image` does not write
+jpeg-encoder.workspace = true
 libc.workspace = true
 log.workspace = true
 # the private PipeWire's camera and recording thread (`pipewire::media`)

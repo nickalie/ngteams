@@ -14459,6 +14459,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "jpeg-encoder",
  "libc",
  "log",
  "pipewire",

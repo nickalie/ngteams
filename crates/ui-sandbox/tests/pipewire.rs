@@ -27,9 +27,10 @@ use teams_media::devices::pipewire::{PipeWireDevices, QUEUED_VIDEO, Reach, SANDB
 use teams_media::devices::wav;
 use teams_media::tone::{Tone, ToneGenerator, amplitude_at, decibels};
 use tempfile::TempDir;
+use ui_sandbox::pipewire::chart::Chroma;
 use ui_sandbox::pipewire::nodes::NodeSpec;
 use ui_sandbox::pipewire::timeline::now_us;
-use ui_sandbox::pipewire::{DEVICE_PRIORITY, Echo, PipeWireOptions, PipeWireTools, PrivatePipeWire};
+use ui_sandbox::pipewire::{CameraForm, DEVICE_PRIORITY, Echo, PipeWireOptions, PipeWireTools, PrivatePipeWire};
 use ui_sandbox::{
     LineError, Running, SANDBOX_ENV, SandboxOptions, SandboxResult, clean_command, required, spawn, unavailable,
 };
@@ -171,6 +172,28 @@ fn the_private_pipewire_hears_a_tone_records_the_speaker_shows_a_camera_and_loop
     for pid in pids {
         assert!(!Path::new(&format!("/proc/{pid}")).exists(), "{pid} still runs");
     }
+}
+
+/// A camera asked for Motion JPEG sends the still chart at the exact size asked, odd sides too.
+#[test]
+fn a_motion_jpeg_camera_sends_the_chart_at_its_exact_size() {
+    let options = PipeWireOptions {
+        camera: teams_media::devices::file::PatternCamera {
+            width: 481,
+            height: 641,
+            fps: 15,
+        },
+        camera_form: CameraForm::Mjpeg(Chroma::Half422),
+        ..PipeWireOptions::default()
+    };
+    let Some(private) = private_or_skip("a_motion_jpeg_camera", &options) else {
+        return;
+    };
+    let env = private.pipewire.client_env();
+    let seen = probe(&env, &["camera", "5", "20"]).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+    assert!(value::<u64>(&seen, "frames") >= 5, "{seen:?}");
+    assert_eq!(seen["format"], "MJPG");
+    assert_eq!(seen["size"], "481x641");
 }
 
 fn check_everything(pipewire: &PrivatePipeWire) -> SandboxResult {

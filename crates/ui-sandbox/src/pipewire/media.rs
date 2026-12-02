@@ -18,6 +18,7 @@
 //! ([`check_environment`]) before anything starts.
 
 use std::any::Any;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -50,7 +51,7 @@ use teams_media::devices::pipewire::CONFIG_OVERRIDES;
 use teams_media::devices::wav::WavWriter;
 
 use super::timeline::{Timeline, now_us, samples_to_us};
-use super::{CAMERA_NODE, SPEAKER_NODE, ScreenCast};
+use super::{CAMERA_NODE, CameraForm, SPEAKER_NODE, ScreenCast};
 use crate::{SOCKET_WAIT, SandboxResult};
 
 /// The camera and the recording, stopped (and the recording's header brought up to date) on drop.
@@ -99,6 +100,7 @@ impl MediaHelper {
         client_conf: &Path,
         recording: &Path,
         camera: PatternCamera,
+        form: CameraForm,
         cast: ScreenCast,
     ) -> SandboxResult<Self> {
         check_environment()?;
@@ -114,6 +116,7 @@ impl MediaHelper {
             client_conf: client_conf.to_owned(),
             recording: recording.to_owned(),
             camera,
+            form,
             frames: Arc::clone(&frames),
             screen: screen.clone(),
             cast,
@@ -195,6 +198,7 @@ struct Setup {
     client_conf: PathBuf,
     recording: PathBuf,
     camera: PatternCamera,
+    form: CameraForm,
     frames: Arc<AtomicU64>,
     screen: ScreenShown,
     cast: ScreenCast,
@@ -224,7 +228,7 @@ impl Setup {
             ContextRc::new(&main_loop, Some(properties! { *pipewire::keys::CONFIG_NAME => conf })).map_err(text)?;
         let core = context.connect_fd_rc(self.stream.into(), None).map_err(text)?;
         let _recorder = recorder(&core, &self.recording, self.recorded, ready.clone())?;
-        let camera = Camera::show(&core, self.camera, self.frames)?;
+        let camera = Camera::show(&core, self.camera, self.form, self.frames)?;
         let ticks = camera.stream.clone();
         let timer = main_loop.loop_().add_timer(move |_| {
             let _ = ticks.trigger_process();
@@ -390,13 +394,28 @@ struct Camera {
 
 struct Showing {
     pattern: TestPattern,
+    /// The still Motion JPEG picture sent in place of the pattern ([`CameraForm::Mjpeg`]).
+    still: Option<Vec<u8>>,
+    /// Each buffer's size and stride.
+    buffer: (u32, u32),
     index: Rc<Cell<u32>>,
     frames: Arc<AtomicU64>,
 }
 
 impl Camera {
-    fn show(core: &CoreRc, camera: PatternCamera, frames: Arc<AtomicU64>) -> Result<Self, String> {
+    fn show(core: &CoreRc, camera: PatternCamera, form: CameraForm, frames: Arc<AtomicU64>) -> Result<Self, String> {
         let pattern = TestPattern::new(camera.width, camera.height);
+        let still = match form {
+            CameraForm::Pattern => None,
+            CameraForm::Mjpeg(chroma) => {
+                let side = |value: u32| u16::try_from(value).map_err(text);
+                Some(super::chart::mjpeg(side(camera.width)?, side(camera.height)?, chroma)?)
+            }
+        };
+        let buffer = match &still {
+            None => (pattern.width * pattern.height * 3 / 2, pattern.width),
+            Some(jpeg) => (u32::try_from(jpeg.len()).map_err(text)?, 0),
+        };
         let props = properties! {
             *pipewire::keys::MEDIA_TYPE => "Video",
             *pipewire::keys::MEDIA_CATEGORY => "Source",
@@ -409,6 +428,8 @@ impl Camera {
         let stream = StreamRc::new(core.clone(), CAMERA_NODE, props).map_err(text)?;
         let showing = Showing {
             pattern,
+            still: still.clone(),
+            buffer,
             index: Rc::default(),
             frames,
         };
@@ -416,14 +437,17 @@ impl Camera {
             .add_local_listener_with_user_data(showing)
             .param_changed(|stream, showing, id, param| {
                 if id == ParamType::Format.as_raw() && param.is_some() {
-                    let _ = buffers(showing.pattern)
+                    let _ = buffers(showing.buffer)
                         .and_then(|params| stream.update_params(&mut [as_pod(&params)?]).map_err(text));
                 }
             })
             .process(show_frame)
             .register()
             .map_err(text)?;
-        let format = camera_format(pattern, camera.fps)?;
+        let format = match still {
+            None => camera_format(pattern, camera.fps)?,
+            Some(_) => mjpeg_format(camera, camera.fps)?,
+        };
         stream
             .connect(
                 Direction::Output,
@@ -450,15 +474,20 @@ fn show_frame(stream: &pipewire::stream::Stream, showing: &mut Showing) {
     let Some(data) = buffer.datas_mut().first_mut() else {
         return;
     };
-    let frame = showing.pattern.frame(showing.index.get());
+    let (picture, stride) = if let Some(jpeg) = &showing.still {
+        (Cow::Borrowed(jpeg.as_slice()), 0)
+    } else {
+        let frame = showing.pattern.frame(showing.index.get());
+        (Cow::Owned(frame.data), frame.stride)
+    };
     let Some(bytes) = data.data() else {
         return;
     };
-    let size = frame.data.len().min(bytes.len());
-    bytes[..size].copy_from_slice(&frame.data[..size]);
+    let size = picture.len().min(bytes.len());
+    bytes[..size].copy_from_slice(&picture[..size]);
     let chunk = data.chunk_mut();
     *chunk.offset_mut() = 0;
-    *chunk.stride_mut() = i32::try_from(frame.stride).unwrap_or(0);
+    *chunk.stride_mut() = i32::try_from(stride).unwrap_or(0);
     *chunk.size_mut() = u32::try_from(size).unwrap_or(0);
     showing.index.set(showing.index.get().wrapping_add(1));
     showing.frames.fetch_add(1, Ordering::Relaxed);
@@ -491,9 +520,34 @@ fn camera_format(pattern: TestPattern, fps: u32) -> Result<Vec<u8>, String> {
     ))
 }
 
-/// The buffers the camera's frames need: one block of a whole I420 frame each.
-fn buffers(pattern: TestPattern) -> Result<Vec<u8>, String> {
-    let size = pattern.width * pattern.height * 3 / 2;
+/// The camera's format as Motion JPEG: the chart at the camera's exact size and `fps`.
+fn mjpeg_format(camera: PatternCamera, fps: u32) -> Result<Vec<u8>, String> {
+    serialize(pod::object!(
+        SpaTypes::ObjectParamFormat,
+        ParamType::EnumFormat,
+        pod::property!(FormatProperties::MediaType, Id, MediaType::Video),
+        pod::property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Mjpg),
+        pod::property!(
+            FormatProperties::VideoSize,
+            Rectangle,
+            Rectangle {
+                width: camera.width,
+                height: camera.height
+            }
+        ),
+        pod::property!(
+            FormatProperties::VideoFramerate,
+            Fraction,
+            Fraction {
+                num: fps.max(1),
+                denom: 1
+            }
+        ),
+    ))
+}
+
+/// The buffers the camera's frames need: one block of `size` bytes each, rows of `stride`.
+fn buffers((size, stride): (u32, u32)) -> Result<Vec<u8>, String> {
     let int = |value: u32| Value::Int(i32::try_from(value).unwrap_or(i32::MAX));
     serialize(pod::Object {
         type_: SpaTypes::ObjectParamBuffers.as_raw(),
@@ -502,7 +556,7 @@ fn buffers(pattern: TestPattern) -> Result<Vec<u8>, String> {
             Property::new(spa::sys::SPA_PARAM_BUFFERS_buffers, int(4)),
             Property::new(spa::sys::SPA_PARAM_BUFFERS_blocks, int(1)),
             Property::new(spa::sys::SPA_PARAM_BUFFERS_size, int(size)),
-            Property::new(spa::sys::SPA_PARAM_BUFFERS_stride, int(pattern.width)),
+            Property::new(spa::sys::SPA_PARAM_BUFFERS_stride, int(stride)),
         ],
     })
 }

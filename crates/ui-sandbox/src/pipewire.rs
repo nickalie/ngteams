@@ -21,6 +21,7 @@
 //! the same server, config and plugin dirs; `teams-media`'s PipeWire backend with sandbox reach opens only this
 //! server, at its fixed place inside [`SANDBOX_ENV`](crate::SANDBOX_ENV)'s dir.
 
+pub mod chart;
 pub mod media;
 pub mod nodes;
 mod screen;
@@ -113,8 +114,20 @@ pub struct PipeWireOptions {
     /// The loopback from the speaker into the microphone; `None` leaves the microphone the tone alone.
     pub echo: Option<Echo>,
     pub camera: PatternCamera,
+    /// What the camera sends: the moving test pattern, or a still colour chart as Motion JPEG.
+    pub camera_form: CameraForm,
     /// How the screen the fake screen-cast portal shares is cast.
     pub screen: ScreenCast,
+}
+
+/// What the sandbox's camera sends, at the size and rate of [`PipeWireOptions::camera`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraForm {
+    /// The moving test pattern, I420, each frame with its index.
+    #[default]
+    Pattern,
+    /// The still colour chart ([`chart`]) as Motion JPEG, at the exact size asked (odd sides too).
+    Mjpeg(chart::Chroma),
 }
 
 /// How the sandbox's screen is cast: as niri does (the default), or in plain memory, as compositors that offer no
@@ -137,6 +150,7 @@ impl Default for PipeWireOptions {
             },
             echo: None,
             camera: PatternCamera::default(),
+            camera_form: CameraForm::default(),
             screen: ScreenCast::default(),
         }
     }
@@ -349,6 +363,7 @@ impl PrivatePipeWire {
             &pipewire.layout.config.join(client_conf_name()?),
             &pipewire.recording(),
             options.camera,
+            options.camera_form,
             options.screen,
         );
         match helper {
