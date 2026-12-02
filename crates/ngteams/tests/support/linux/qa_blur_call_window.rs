@@ -91,6 +91,9 @@ const IDLE_SHARE: f64 = 1.0;
 const PRESENTED: u64 = 30;
 /// The longest wait for those frames: with blur on the self view presents about 3 frames a second, slower under load.
 const FRAMES_WAIT: Duration = Duration::from_secs(180);
+/// The app traces a key's call action when it handles the key, so no trace in this time means no window got the key.
+const KEY_HANDLED: Duration = Duration::from_secs(5);
+const KEY_TRIES: usize = 3;
 /// The longest time the child takes to read a trigger file.
 const TRIGGER_READ: Duration = Duration::from_secs(10);
 /// a's screen: the main window and the call window side by side.
@@ -252,7 +255,8 @@ fn blur_in_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResult {
     }
     user.shot("qa1226-blur-call-ended.png")?;
     test_call(user, a, 2)?;
-    user.shot("qa1226-blur-second-call.png")?;
+    // The main window can take the keyboard from a second call window (Q1), so this shot is of the full screen.
+    user.shot_screen("qa1226-blur-second-call.png")?;
     Ok(())
 }
 
@@ -266,7 +270,7 @@ fn test_call(user: &mut User<'_>, a: &mut AppUnderTest, number: u64) -> SandboxR
     a.call_window_opened(usize::try_from(number)?)?;
     user.note(format!("test call {number}: connected in {:?}", start.elapsed()));
     let start = Instant::now();
-    user.ctrl_shift('o')?;
+    a.camera_asked(user)?;
     a.in_call(&["test-call", "camera-on"])?;
     a.self_view("shown")?;
     let shown = start.elapsed();
@@ -310,8 +314,17 @@ impl User<'_> {
 
     /// Screenshots the focused window into `target/ui-shots/` and the evidence directory.
     fn shot(&self, name: &str) -> SandboxResult {
+        self.keep_shot(name, true)
+    }
+
+    /// Screenshots the full screen into `target/ui-shots/` and the evidence directory.
+    fn shot_screen(&self, name: &str) -> SandboxResult {
+        self.keep_shot(name, false)
+    }
+
+    fn keep_shot(&self, name: &str, focused: bool) -> SandboxResult {
         thread::sleep(Duration::from_millis(800));
-        let png = self.sandbox.screenshot(name, true)?;
+        let png = self.sandbox.screenshot(name, focused)?;
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .parent()
             .map_or_else(|| PathBuf::from("target"), Path::to_owned)
@@ -408,6 +421,22 @@ impl AppUnderTest {
                     .iter()
                     .all(|kind| strings(line, "kinds").iter().any(|shown| shown == kind))
         })
+    }
+
+    /// Presses the camera key until the app asks for the camera, at most [`KEY_TRIES`] times.
+    fn camera_asked(&mut self, user: &mut User<'_>) -> SandboxResult {
+        for _ in 0..KEY_TRIES {
+            user.ctrl_shift('o')?;
+            let asked = self.trace.next_within(KEY_HANDLED, "call asked camera", |line| {
+                line["view"] == "call" && line["change"] == "asked" && strings(line, "kinds") == ["camera"]
+            });
+            if asked.is_ok() {
+                return Ok(());
+            }
+            // a key pressed while the focus moves to a new call window (Q1) can reach no window
+            user.note("the camera key reached no window: pressed again".to_owned());
+        }
+        Err(format!("the camera key reached no window in {KEY_TRIES} tries").into())
     }
 
     /// Waits until the trace told `count` `call-window opened` lines in all.
