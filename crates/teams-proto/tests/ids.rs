@@ -131,6 +131,8 @@ fn a_team_thread_id_is_19_an_id_and_thread_tacv2_or_thread_skype() {
         "19:abc@thread.tacv2;messageid=1",
         "abc@thread.tacv2",
         "19:a.b@thread.tacv2",
+        "19:meeting_MadeUpLegacy@thread.skype",
+        "19:Meeting_MadeUpLegacy@thread.tacv2",
         GROUP,
     ] {
         assert!(!is_team_thread_id(id), "{id}");

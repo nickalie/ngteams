@@ -126,7 +126,7 @@ pub fn is_meeting_chat_id(id: &str) -> bool {
 }
 
 /// Whether `id` is a team's or a channel's thread id: `19:<id>@thread.tacv2` or `19:<id>@thread.skype`, the id 1–128
-/// ASCII letters, digits, `_` or `-` (no reply chain).
+/// ASCII letters, digits, `_` or `-` (no reply chain), and not a legacy meeting chat's (`19:meeting_…@thread.skype`).
 #[must_use]
 pub fn is_team_thread_id(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("19:") else {
@@ -139,6 +139,7 @@ pub fn is_team_thread_id(id: &str) -> bool {
         return false;
     };
     (1..=128).contains(&inner.len())
+        && !has_meeting_prefix(inner)
         && inner
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
@@ -182,7 +183,7 @@ fn thread_v2(id: &str) -> Option<&str> {
     .then_some(inner)
 }
 
-/// Whether a `@thread.v2` chat's inner id begins with `meeting_`, in any case.
+/// Whether a chat's inner id begins with `meeting_`, in any case.
 fn has_meeting_prefix(inner: &str) -> bool {
     inner
         .get(..MEETING_PREFIX.len())
