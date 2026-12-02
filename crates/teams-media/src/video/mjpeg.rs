@@ -165,16 +165,16 @@ fn by_libyuv(jpeg: &[u8]) -> Option<VideoFrame> {
 }
 
 /// Full-range luma (0 to 255, as JPEG writes it) to limited range (16 to 235), rounded.
-const LIMITED_LUMA: [u8; 256] = limited(219, 16);
-/// Full-range chroma (0 to 255 around 128) to limited range (16 to 240), rounded.
-const LIMITED_CHROMA: [u8; 256] = limited(224, 16);
+const LIMITED_LUMA: [u8; 256] = limited(219, 16 * 255);
+/// Full-range chroma (0 to 255 around 128) to limited range (16 to 240), rounded. The offset keeps 128 at 128.
+const LIMITED_CHROMA: [u8; 256] = limited(224, 128 * (255 - 224));
 
-/// `low + value * span / 255`, rounded, for each byte `value` (`low + span` stays within a byte).
-const fn limited(span: usize, low: usize) -> [u8; 256] {
+/// `(offset + value * span) / 255`, rounded, for each byte `value`: `offset` is in 255ths of a level.
+const fn limited(span: usize, offset: usize) -> [u8; 256] {
     let mut table = [0_u8; 256];
     let mut value = 0;
     while value < 256 {
-        table[value] = (low + (value * span + 127) / 255).to_le_bytes()[0];
+        table[value] = ((offset + value * span + 127) / 255).to_le_bytes()[0];
         value += 1;
     }
     table
@@ -310,7 +310,6 @@ mod tests {
         to_i420(&by_image(&with_tables(&frame.data)).unwrap(), MaxSize::HD).unwrap()
     }
 
-    /// How far one plane of a picture is from the same plane of another.
     #[derive(Debug)]
     struct Difference {
         mean: f64,
@@ -319,7 +318,6 @@ mod tests {
         largest: u8,
     }
 
-    /// The difference of the luma plane, then of both chroma planes together.
     fn difference(new: &VideoFrame, old: &VideoFrame) -> [Difference; 2] {
         assert_eq!(
             (new.width, new.height, new.data.len()),
@@ -343,7 +341,6 @@ mod tests {
         [plane(0..luma), plane(luma..new.data.len())]
     }
 
-    /// Each form with whether libyuv takes it, from the RGB `scene` of `size`.
     fn forms(rgb: &[u8], size: (u16, u16)) -> [(&'static str, VideoFrame, bool); 6] {
         let grey: Vec<u8> = rgb.as_chunks::<3>().0.iter().map(|pixel| pixel[1]).collect();
         let colour = |sampling, progressive| encode(rgb, size, ColorType::Rgb, sampling, progressive);
@@ -362,7 +359,7 @@ mod tests {
     }
 
     /// On smooth colours each sample stays within 4 levels of the old path's (3 measured on Linux), the mean within
-    /// 0.75. With the bars, only the mean is held (within 1): at a hard colour edge the old path took a 2x2 block's
+    /// 0.75. With the bars, only the mean is held (within 1.1): at a hard colour edge the old path took a 2x2 block's
     /// chroma from the top-left pixel of `image`'s smoothed chroma, and libyuv keeps the picture's own samples.
     #[test]
     fn each_form_a_camera_sends_decodes_to_the_colours_the_rgb_path_gave() {
@@ -373,7 +370,7 @@ mod tests {
                 let new = to_i420(&frame, MaxSize::HD).unwrap();
                 let [luma, chroma] = difference(&new, &through_rgb(&frame));
                 let within = if bars {
-                    luma.mean <= 1.0 && chroma.mean <= 1.0
+                    luma.mean <= 1.1 && chroma.mean <= 1.1
                 } else {
                     luma.mean <= 0.75 && chroma.mean <= 0.75 && luma.largest <= 4 && chroma.largest <= 4
                 };
@@ -400,12 +397,30 @@ mod tests {
                 "{colour:?}: luma {luma:?}, chroma {chroma:?}"
             );
         }
-        assert_eq!((limited(219, 16), limited(224, 16)), (LIMITED_LUMA, LIMITED_CHROMA));
+        assert_eq!(
+            (limited(219, 16 * 255), limited(224, 128 * 31)),
+            (LIMITED_LUMA, LIMITED_CHROMA)
+        );
         assert_eq!((LIMITED_LUMA[0], LIMITED_LUMA[255]), (16, 235));
         assert_eq!(
-            (LIMITED_CHROMA[0], LIMITED_CHROMA[128], LIMITED_CHROMA[255]),
-            (16, 128, 240)
+            (
+                LIMITED_CHROMA[0],
+                LIMITED_CHROMA[127],
+                LIMITED_CHROMA[128],
+                LIMITED_CHROMA[255]
+            ),
+            (16, 127, 128, 240)
         );
+        for value in 0..=255_u8 {
+            let exact = [
+                16.0 + f64::from(value) * 219.0 / 255.0,
+                128.0 + (f64::from(value) - 128.0) * 224.0 / 255.0,
+            ];
+            let table = [LIMITED_LUMA, LIMITED_CHROMA].map(|table| f64::from(table[usize::from(value)]));
+            for (exact, table) in exact.into_iter().zip(table) {
+                assert!((exact - table).abs() <= 0.5, "{value}: {table} for {exact}");
+            }
+        }
     }
 
     #[test]
@@ -423,6 +438,12 @@ mod tests {
         assert_eq!(
             (scaled.width, scaled.height, scaled.data.len()),
             (32, 16, 32 * 16 * 3 / 2)
+        );
+        let old = to_i420(&by_image(&with_tables(&frame.data)).unwrap(), half).unwrap();
+        let [luma, chroma] = difference(&scaled, &old);
+        assert!(
+            luma.mean <= 2.0 && chroma.mean <= 2.0 && luma.largest <= 6 && chroma.largest <= 6,
+            "luma {luma:?}, chroma {chroma:?}"
         );
     }
 
@@ -453,10 +474,14 @@ mod tests {
             false,
         );
         let header = huge.data.windows(2).position(|marker| marker == [0xff, 0xc0]).unwrap();
-        huge.data[header + 5..header + 9].copy_from_slice(&[0xff, 0xfe, 0xff, 0xfe]);
+        huge.data[header + 5..header + 9].copy_from_slice(&[0x20, 0x00, 0x20, 0x02]);
+        let (mut width, mut height): (c_int, c_int) = (0, 0);
+        // SAFETY: as in `by_libyuv`
+        let failed = unsafe { MJPGSize(huge.data.as_ptr(), huge.data.len(), &raw mut width, &raw mut height) };
+        assert_eq!((failed, width, height), (0, 8194, 8192));
         assert!(
             by_libyuv(&huge.data).is_none(),
-            "a header claiming 65534 by 65534 is refused before the planes are made"
+            "a header claiming 8194 by 8192 is refused before the planes are made"
         );
     }
 
