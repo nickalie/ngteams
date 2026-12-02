@@ -18,6 +18,9 @@ pub struct CalendarFake {
     pub held: Vec<Answer<Vec<CalendarEvent>>>,
     pub full: HashMap<String, FullEvent>,
     pub full_reads: Vec<String>,
+    /// While set, a read whole is recorded but held in `held_full` for the test to answer.
+    pub hold_full: bool,
+    pub held_full: Vec<Answer<FullEvent>>,
     pub writes: Vec<EventWrite>,
     pub write_answers: VecDeque<Result<EventWritten, EngineError>>,
     pub hold_writes: bool,
@@ -45,6 +48,18 @@ impl CalendarFake {
         } else {
             Reply::ready(self.answers.pop_front().unwrap_or_else(|| Ok(self.events.clone())))
         }
+    }
+
+    pub fn full(&mut self, id: String) -> Reply<FullEvent> {
+        if self.hold_full {
+            self.full_reads.push(id);
+            let (answer, reply) = Reply::later();
+            self.held_full.push(answer);
+            return reply;
+        }
+        let full = self.full.get(&id).cloned().ok_or(EngineError::CalendarUnread);
+        self.full_reads.push(id);
+        Reply::ready(full)
     }
 
     pub fn stored(&mut self, start_ms: i64, end_ms: i64) -> Reply<Vec<CalendarEvent>> {

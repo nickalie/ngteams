@@ -31,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter};
-use teams_core::{CalendarEvent, EventReminder, EventResponse};
+use teams_core::{CalendarEvent, EngineError, EventReminder, EventResponse};
 
 use crate::bridge::Core;
 use crate::calls::Calls;
@@ -283,10 +283,12 @@ impl MeetingReminders {
     }
 
     /// The account set the reminder of the events `touched` to `reminder` (its calendar card): each one's read is
-    /// replaced, so a reminder turned off before the next read doesn't show.
+    /// replaced, so a reminder turned off before the next read doesn't show. A read in flight for one of them is
+    /// dropped when it answers, as it may give the reminder from before the write.
     pub fn reminder_set(&mut self, touched: &teams_core::Touched, reminder: EventReminder, cx: &mut Context<Self>) {
         let now = wall_ms(cx);
         for event in self.last.iter().filter(|event| touched.touches(event)) {
+            self.reading.remove(&event.id);
             self.reminders.insert(event.id.clone(), (reminder, now));
         }
         let last = std::mem::take(&mut self.last);
@@ -499,18 +501,26 @@ impl MeetingReminders {
             cx.spawn(async move |this, cx: &mut AsyncApp| {
                 let read = core.calendar_event(id.clone()).await;
                 let _ = this.update(cx, |this, cx| {
-                    this.reading.remove(&id);
-                    let before = this.reminders.get(&id).map(|(reminder, _)| *reminder);
-                    let reminder = read.map_or(before.unwrap_or(EventReminder::Unknown), |full| full.event.reminder);
-                    log::debug!("meeting reminder: {id} read whole, its reminder {reminder:?}");
-                    this.reminders.insert(id, (reminder, wall_ms(cx)));
-                    let last = std::mem::take(&mut this.last);
-                    this.apply(&last, cx);
+                    this.read_whole(id, read.map(|full| full.event.reminder), cx);
                 });
             })
             .detach();
         }
         read.map(|(reminder, _)| reminder)
+    }
+
+    /// Event `id`'s read whole answered `read`: a failed read keeps the last reminder. A read that
+    /// [`Self::reminder_set`] dropped while it was in flight changes nothing.
+    fn read_whole(&mut self, id: String, read: Result<EventReminder, EngineError>, cx: &mut Context<Self>) {
+        if !self.reading.remove(&id) {
+            return;
+        }
+        let before = self.reminders.get(&id).map(|(reminder, _)| *reminder);
+        let reminder = read.unwrap_or(before.unwrap_or(EventReminder::Unknown));
+        log::debug!("meeting reminder: {id} read whole, its reminder {reminder:?}");
+        self.reminders.insert(id, (reminder, wall_ms(cx)));
+        let last = std::mem::take(&mut self.last);
+        self.apply(&last, cx);
     }
 
     /// Shows `occasion` at `stage` unless it is dismissed, snoozed, or shown at that stage already.

@@ -710,9 +710,7 @@ impl Core for FakeCore {
     }
 
     fn calendar_event(&self, id: String) -> Reply<teams_core::FullEvent> {
-        let mut calendar = locked(&self.calendar);
-        calendar.full_reads.push(id.clone());
-        Reply::ready(calendar.full.get(&id).cloned().ok_or(EngineError::CalendarUnread))
+        locked(&self.calendar).full(id)
     }
 
     fn write_event(&self, write: teams_core::EventWrite) -> Reply<teams_core::EventWritten> {

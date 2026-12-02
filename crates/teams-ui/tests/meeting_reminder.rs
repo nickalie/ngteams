@@ -589,3 +589,45 @@ fn a_reminder_the_card_turned_off_shows_no_more_before_the_next_read() {
     assert!(r.server.shown().is_empty(), "a reminder turned off shows nothing");
     assert_eq!(r.rig.core.calendar.lock().unwrap().full_reads.len(), 1);
 }
+
+#[test]
+fn a_read_in_flight_as_the_card_turns_the_reminder_off_does_not_turn_it_on_again() {
+    let r = Reminding::start(Settings::default(), |now| {
+        vec![meeting("planning", now + 34 * MINUTE, EventReminder::Unknown)]
+    });
+    let now = r.now();
+    r.whole(meeting("planning", now + 34 * MINUTE, EventReminder::Before(30)), 30);
+    r.rig.core.calendar.lock().unwrap().hold_full = true;
+    r.wait(6);
+    assert_eq!(
+        r.rig.core.calendar.lock().unwrap().held_full.len(),
+        1,
+        "the read again is in flight"
+    );
+    let touched = teams_core::EventWrite::Reminder {
+        id: "planning".to_owned(),
+        minutes: None,
+    }
+    .touched();
+    r.rig.cx.update(|cx| {
+        r.reminders.update(cx, |reminders, cx| {
+            reminders.reminder_set(&touched, EventReminder::Off, cx);
+        });
+    });
+    let held = std::mem::take(&mut r.rig.core.calendar.lock().unwrap().held_full);
+    let full = r
+        .rig
+        .core
+        .calendar
+        .lock()
+        .unwrap()
+        .full
+        .get("planning")
+        .cloned()
+        .unwrap();
+    for answer in held {
+        answer.send(Ok(full.clone()));
+    }
+    r.rig.cx.run_until_parked();
+    assert!(r.server.shown().is_empty(), "the read from before the write is dropped");
+}
