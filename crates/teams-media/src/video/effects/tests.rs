@@ -503,3 +503,65 @@ fn channel_threads_time() -> u64 {
 fn share_of_a_core(nanoseconds: u64, seconds: f64) -> f64 {
     Duration::from_nanos(nanoseconds).as_secs_f64() * 100.0 / seconds
 }
+
+/// QA of task 1226: after the camera stops for some seconds, the GPU threads park, and the first mask of the new frames
+/// still comes in about the time of a normal run. Run it alone, in a release build (`cargo test --release -p
+/// teams-media first_mask_after -- --ignored --nocapture`).
+#[test]
+#[ignore = "a timing: run alone in a release build"]
+fn the_first_mask_after_an_idle_gap_comes_quickly() {
+    let _ = gpu::ready();
+    while gpu::preparing() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let Some(on_gpu) = gpu::ready() else {
+        println!("no GPU: nothing to time");
+        return;
+    };
+    let frame = ramp(1280, 720);
+    let mut segmenter = segment::Segmenter::default();
+    segmenter.settle(&frame, Duration::from_secs(10));
+    let steady = masks_in(&mut segmenter, &frame, Duration::from_secs(2));
+    let interval = Duration::from_secs(2) / u32::try_from(steady.max(1)).unwrap_or(1);
+    let mut gaps = Vec::new();
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_secs(5));
+        let first = first_mask_time(&mut segmenter, &frame);
+        let rate = masks_in(&mut segmenter, &frame, Duration::from_secs(1));
+        gaps.push((first, rate));
+    }
+    println!(
+        "on {on_gpu:?}: {interval:?} between masks at 30 frames a second; after 5 s with no frames (first mask, masks in the next second) {gaps:?}"
+    );
+    for (first, rate) in gaps {
+        assert!(
+            first <= interval * 2 + Duration::from_millis(60),
+            "the first mask after the gap came in {first:?}, {interval:?} between masks with no gap"
+        );
+        assert!(rate > 20, "{rate} masks in the second after the gap");
+    }
+}
+
+/// The time from a new frame to the mask of it, the frame given again each 5 ms. The first call takes the mask of a
+/// run that ended in the gap.
+fn first_mask_time(segmenter: &mut segment::Segmenter, frame: &VideoFrame) -> Duration {
+    let _ = segmenter.mask(frame);
+    let (start, taken) = (Instant::now(), segmenter.taken());
+    while segmenter.taken() == taken && start.elapsed() < Duration::from_secs(5) {
+        let _ = segmenter.mask(frame);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    start.elapsed()
+}
+
+/// The new masks in `stretch` with a frame each 33 ms.
+fn masks_in(segmenter: &mut segment::Segmenter, frame: &VideoFrame, stretch: Duration) -> u64 {
+    let (until, taken) = (Instant::now() + stretch, segmenter.taken());
+    let mut next = Instant::now();
+    while Instant::now() < until {
+        let _ = segmenter.mask(frame);
+        next += Duration::from_millis(33);
+        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    segmenter.taken() - taken
+}

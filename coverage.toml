@@ -101,7 +101,7 @@ reason = "unit-test module included only by track.rs cfg(test); omitted by cargo
 context = { "crates/teams-call/src/track.rs" = "4931ee95d5a2beb38137e60ac8c32ad74ff17abd915c7960155c79fea2940371" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests.rs"]
-sha256 = "6020be178c187e7452f57eba6a75b8ad64c47380f7709e9770ca66d7ab95fd18"
+sha256 = "e96fdca8d61f40ddf1b4f3f9ec6b246fbbedd53a514ce6c9ccda86910736f9b6"
 reason = "unit-test module included only by effects.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects.rs" = "7c4753841bcb551ab4210642856b58fef1f2696febbe662285cf6011c4db36dd" }
 

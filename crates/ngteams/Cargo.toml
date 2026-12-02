@@ -314,6 +314,12 @@ name = "qa_noise_window"
 harness = false
 
 [[test]]
+# QA of task 1226: background blur in a call off and on, the camera off and on, the call ended and the app quit with
+# blur on, in the UI sandbox on the mock
+name = "qa_blur_call_window"
+harness = false
+
+[[test]]
 # QA of task 575: one message translated from its More options menu, over the mock and an own server, in the UI sandbox
 name = "qa_translate_message_window"
 harness = false
