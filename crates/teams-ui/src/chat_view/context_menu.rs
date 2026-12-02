@@ -112,7 +112,9 @@ impl ChatView {
             inset: window.client_inset().unwrap_or_default(),
         };
         let holder = Self::menu_keys_on(div(), cx);
+        let side = side.map(|list| div().relative().child(list).child(super::measured(&self.side_at)));
         let Some((list, menu_at)) = side.zip(self.menu_at.get()) else {
+            self.side_at.set(None);
             return holder
                 .child(pointer_anchored(at).child(div().pt_1().child(menu)))
                 .into_any_element();
@@ -266,6 +268,15 @@ impl ChatView {
     #[must_use]
     pub fn message_menu_bounds(&self) -> Option<Bounds<Pixels>> {
         self.options.as_ref().and(self.menu_at.get())
+    }
+
+    /// Where the list beside the menu that a right click opened was drawn last, in the window: none while no list
+    /// is open there.
+    #[must_use]
+    pub fn message_side_list_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.options_pointer
+            .and(self.side_list.as_ref())
+            .and(self.side_at.get())
     }
 
     /// Closes the message's menu and the list beside it, wherever they are open.

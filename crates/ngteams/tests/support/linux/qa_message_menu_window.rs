@@ -6,12 +6,14 @@
 //! clicks there with the sandbox's pointer and presses the sandbox's keys, and the child says what the app shows.
 //!
 //! - **A 1:1 chat**: someone else's message and the account's own. Each row acts: Reply, Edit, Copy text, Delete, a
-//!   quick reaction, Mark as unread, Translation and "More actions". Escape, a click outside and a row close the menu,
-//!   and Up and Down move through its rows.
+//!   quick reaction, Mark as unread, Translation and "More actions"; the last two open their list beside the menu, in
+//!   the window, and the menu stays. Escape, a click outside and a row close the menu, and Up and Down move through
+//!   its rows.
 //! - **The window's edges**: the menu opens at the pointer and stays in the window at the bottom right corner, the
 //!   bottom, the top and the top right of the messages.
 //! - **Their own menus**: a right click on a link, on selected text, on a file card and on an image preview opens no
-//!   message menu.
+//!   message menu. With text selected, a right click next to it, away from it or on another message opens the
+//!   message's menu.
 //! - **A channel's post** offers "Reply in thread", and **a thread's reply** its own rows.
 //! - Teams Light and Teams Dark.
 //!
@@ -80,6 +82,8 @@ const MARKER: &str = "qa1201 clipboard before the copy";
 const PLAIN: &str = "text/plain;charset=utf-8";
 /// How far the menu's corner may be from the pointer, in output pixels: its holder's top padding and its border.
 const AT_POINTER: f64 = 14.0;
+/// How far from the window's right edge a spot for the top right corner may be, in output pixels.
+const NEAR_THE_RIGHT: u32 = 200;
 
 const OWN_NAME: &str = "Lab A";
 const B_NAME: &str = "Lab B";
@@ -603,6 +607,31 @@ fn changed(before: &Path, after: &Path, at: At) -> SandboxResult<usize> {
     Ok(count)
 }
 
+/// Whether the list in `after` is on side `beside` (`right` or `left`) of the menu, in the window and clear of the
+/// menu, and the menu is where it was in `before`; or what is wrong.
+fn beside_the_menu(before: &Value, after: &Value, beside: &str) -> Result<(), String> {
+    let menu = rect(&before["menu"]).ok_or("no menu before the list")?;
+    let moved = rect(&after["menu"]).ok_or("no menu with the list")?;
+    let list = rect(&after["side"]).ok_or("no list drawn")?;
+    let window = point(&after["window"]).ok_or("no window size")?;
+    let said = format!("list {list:?}, menu {moved:?} (before {menu:?}), window {window:?}");
+    let [x, y, w, h] = list;
+    if x < 0.0 || y < 0.0 || x + w > f64::from(window.0) || y + h > f64::from(window.1) {
+        return Err(format!("the list is not in the window: {said}"));
+    }
+    if menu.iter().zip(moved).any(|(a, b)| (a - b).abs() > 1.0) {
+        return Err(format!("the menu moved: {said}"));
+    }
+    let on_side = match beside {
+        "right" => x >= menu[0] + menu[2],
+        _ => x + w <= menu[0],
+    };
+    if !on_side {
+        return Err(format!("the list is not on the menu's {beside}, or covers it: {said}"));
+    }
+    Ok(())
+}
+
 struct Walk<'a> {
     run: &'a mut AppRun,
     sandbox: &'a Sandbox,
@@ -821,7 +850,7 @@ impl Walk<'_> {
         self.copy_with_keys(&other)?;
         self.react(&other)?;
         self.mark_unread(&other)?;
-        self.side_lists(&other, "left", &OTHER_ROWS, "other")
+        self.side_lists(&other, ("left", "right"), &OTHER_ROWS, "other")
     }
 
     /// Down to Translation, Up twice to Copy text, Enter: the text on the clipboard.
@@ -875,18 +904,34 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Translation and "More actions": each opens its list beside the menu, and Escape closes them.
-    fn side_lists(&mut self, id: &str, side: &str, rows: &[(&str, f64)], name: &str) -> SandboxResult {
+    /// Translation and "More actions": each opens its list beside the menu, on the side `beside` (`right` or
+    /// `left`), in the window and clear of the menu, which keeps its place; Escape closes them.
+    fn side_lists(
+        &mut self,
+        id: &str,
+        (side, beside): (&str, &str),
+        rows: &[(&str, f64)],
+        name: &str,
+    ) -> SandboxResult {
         for (row, what) in [("translation", "Translation"), ("more", "More actions")] {
             let state = self.open_menu("chat", id, side, what)?;
             self.run.click(Self::row(&state, rows, row)?)?;
-            thread::sleep(SETTLE);
-            let after = self.state("chat")?;
+            let (after, shown) = self.run.until("state chat", Duration::from_secs(5), |state| {
+                state["options"] == id && !state["side"].is_null()
+            })?;
             check(
-                &format!("{name}: {what} keeps the menu open with its list"),
-                after["options"] == id,
+                &format!("{name}: {what} keeps the menu open and shows its list"),
+                shown,
                 || after.to_string(),
             );
+            if shown {
+                let placed = beside_the_menu(&state, &after, beside);
+                check(
+                    &format!("{name}: the {what} list is {beside} of the menu, in the window, and the menu stays"),
+                    placed.is_ok(),
+                    || placed.err().unwrap_or_default(),
+                );
+            }
             self.shot(&format!("{name}-{row}"))?;
             self.escape_all("chat")?;
             self.closed("chat", &format!("{name}: Escape closes the menu and the {what} list"))?;
@@ -919,7 +964,7 @@ impl Walk<'_> {
         );
         self.shot("own-edit")?;
         self.run.press("Escape")?;
-        self.side_lists(&own, "right", &OWN_ROWS, "own")
+        self.side_lists(&own, ("right", "left"), &OWN_ROWS, "own")
     }
 
     /// Escape and a click outside close the menu.
@@ -1007,13 +1052,7 @@ impl Walk<'_> {
         // the bubble's left edge, then into its first word
         let edge = self.spot(&other, "left")?;
         let at = (edge.0 + 30, edge.1);
-        self.run.double_click(at)?;
-        let (state, selected) = self
-            .run
-            .until("state chat", Duration::from_secs(5), |state| state["selected"] == true)?;
-        if !selected {
-            return Err(format!("a double click at {at:?} selected nothing: {state}").into());
-        }
+        self.select_word(at)?;
         self.run.right_click(at)?;
         let (state, opened) = self.run.until("state chat", Duration::from_secs(5), |state| {
             state["selection_menu"] == true
@@ -1032,7 +1071,47 @@ impl Walk<'_> {
         check("a click outside closes the selected text's menu", closed, || {
             state.to_string()
         });
+        let own = self.seeded.own.clone();
+        let (end, other_message) = (self.spot(&other, "right")?, self.spot(&own, "right")?);
+        for (spot, id, what) in [
+            (edge, &other, "next to the selected text"),
+            (end, &other, "on the same message away from the selected text"),
+            (other_message, &own, "on another message"),
+        ] {
+            self.select_word(at)?;
+            self.run.right_click(spot)?;
+            let (state, opened) = self.run.until("state chat", Duration::from_secs(5), |state| {
+                state["options"] == id.as_str()
+            })?;
+            check(
+                &format!("with text selected, a right click {what} opens the message's menu, not the Copy menu"),
+                opened && state["selection_menu"] == false,
+                || format!("a right click at {spot:?}: {state}"),
+            );
+            self.escape_all("chat")?;
+            self.closed("chat", &format!("Escape closes the menu opened {what}"))?;
+        }
+        let outside = self.empty()?;
+        self.run.click(outside)?;
         Ok(())
+    }
+
+    /// A double click on the word at `at` selects it; a busy host can take two clicks for two single ones, so a hand
+    /// tries again, three times at most.
+    fn select_word(&mut self, at: At) -> SandboxResult {
+        let mut state = Value::Null;
+        for _ in 0..3 {
+            self.run.double_click(at)?;
+            let (now, selected) = self
+                .run
+                .until("state chat", Duration::from_secs(5), |state| state["selected"] == true)?;
+            if selected {
+                return Ok(());
+            }
+            state = now;
+            thread::sleep(SETTLE);
+        }
+        Err(format!("three double clicks at {at:?} selected nothing: {state}").into())
     }
 
     /// A right click on the card (or preview) of message `id`: a menu shows at the pointer, but not the message's.
@@ -1078,8 +1157,21 @@ impl Walk<'_> {
         self.wheel(-6)?;
         thread::sleep(SETTLE);
         self.rescan("chat")?;
+        let width = point(&self.state("chat")?["window"]).map_or(0, |window| window.0);
         for (side, name) in [("top", "edge-top"), ("top_right", "edge-top-right")] {
-            let Some((id, _)) = self.topmost(side) else {
+            let found = if side == "top" {
+                self.topmost(side)
+            } else {
+                self.topmost_right()
+            };
+            if let Some((_, at)) = found.as_ref().filter(|_| side == "top_right") {
+                check(
+                    "the top right spot is near the window's right edge",
+                    at.0 + NEAR_THE_RIGHT >= width,
+                    || format!("the spot {at:?} in a window {width} wide"),
+                );
+            }
+            let Some((id, _)) = found else {
                 check(&format!("a message near the top ({side})"), false, || {
                     self.scan.to_string()
                 });
@@ -1091,6 +1183,21 @@ impl Walk<'_> {
         }
         self.wheel(40)?;
         self.rescan("chat")
+    }
+
+    /// Of the messages whose top row ends at the right (the account's own), the highest in the last scan, and that
+    /// spot.
+    fn topmost_right(&self) -> Option<(String, At)> {
+        let spots: Vec<(String, At)> = self.scan["ids"]
+            .as_object()?
+            .iter()
+            .filter_map(|(id, spots)| point(&spots["top_right"]).map(|at| (id.clone(), at)))
+            .collect();
+        let right = spots.iter().map(|(_, at)| at.0).max()?;
+        spots
+            .into_iter()
+            .filter(|(_, at)| at.0 + 16 >= right)
+            .min_by_key(|(_, at)| at.1)
     }
 
     /// The message whose spot `side` is highest in the last scan, and that spot.
@@ -1484,18 +1591,20 @@ fn on_view(
     }
 }
 
-/// What the view shows: its open menu and where, the other menus, the compose box's mode and the chat's count.
+/// What the view shows: its open menu and its list and where, the other menus, the compose box's mode and the chat's count.
 fn state_of(shell: &Entity<teams_ui::shell::Shell>, view: &Entity<ChatView>, window: &Window, cx: &App) -> Value {
     let scale = f64::from(window.scale_factor());
     let read = view.read(cx);
-    let menu = read.message_menu_bounds().map(|menu| {
+    let scaled = |drawn: gpui::Bounds<gpui::Pixels>| {
         json!([
-            f64::from(f32::from(menu.origin.x)) * scale,
-            f64::from(f32::from(menu.origin.y)) * scale,
-            f64::from(f32::from(menu.size.width)) * scale,
-            f64::from(f32::from(menu.size.height)) * scale,
+            f64::from(f32::from(drawn.origin.x)) * scale,
+            f64::from(f32::from(drawn.origin.y)) * scale,
+            f64::from(f32::from(drawn.size.width)) * scale,
+            f64::from(f32::from(drawn.size.height)) * scale,
         ])
-    });
+    };
+    let menu = read.message_menu_bounds().map(scaled);
+    let side = read.message_side_list_bounds().map(scaled);
     let actions: Vec<&str> = read
         .options()
         .and_then(|id| read.message_items().find(|item| item.id == id))
@@ -1511,6 +1620,7 @@ fn state_of(shell: &Entity<teams_ui::shell::Shell>, view: &Entity<ChatView>, win
     json!({
         "options": read.options(),
         "menu": menu,
+        "side": side,
         "actions": actions,
         "link_menu": teams_ui::selection::link_menu(window, cx).is_some(),
         "selection_menu": read.text_selection().menu().is_some(),

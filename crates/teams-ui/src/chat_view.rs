@@ -1286,6 +1286,8 @@ pub struct ChatView {
     menu_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The list the open more-options menu shows beside it ("More actions" or "Translation"), and its message.
     side_list: Option<(SideList, String)>,
+    /// Where the list beside the menu that a right click opened was last drawn, in the window.
+    side_at: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The more-options menu's keyboard, and where its list was last drawn ([`menu_keys`]).
     menu_keys: menu_keys::MenuKeys,
     /// The list of the hover bar's buttons, while it is open ([`bar_customize`]).
@@ -1537,6 +1539,7 @@ impl ChatView {
             escape_in_a_popup: Cell::new(false),
             escape_in_the_list: Cell::new(false),
             side_list: None,
+            side_at: Rc::default(),
             menu_keys: menu_keys::MenuKeys::new(cx),
             workflows: None,
             deleting: None,
@@ -5004,6 +5007,7 @@ impl ChatView {
         let Some(message) = self.options.clone() else {
             self.options_at.set(None);
             self.menu_at.set(None);
+            self.side_at.set(None);
             self.settle_menu_keys(false, window, cx);
             return None;
         };

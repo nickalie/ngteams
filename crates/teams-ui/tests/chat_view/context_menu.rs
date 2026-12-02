@@ -345,11 +345,18 @@ fn the_translation_list_translates_with_translate_on_the_bar_and_does_not_move_t
     let rig = three();
     let mut settings = Settings::default();
     settings.show_bar_item(LAB_A, BarItem::Translate, true);
-    let (_, cx) = window_with(&rig, settings);
+    let (view, cx) = window_with(&rig, settings);
     right_click_bubble(cx, "1");
     let menu = bounds(cx, "message-menu").expect("the menu is drawn");
+    assert_eq!(view.read_with(cx, |view, _| view.message_side_list_bounds()), None);
     click(cx, "action-translation");
+    draw(cx);
     let list = bounds(cx, "message-translation-menu").expect("the list is drawn");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.message_side_list_bounds()),
+        Some(list),
+        "the view says where the list is drawn"
+    );
     let translate = bounds(cx, "action-translate").expect("the list offers Translate: the bar is hidden");
     assert!(list.contains(&translate.center()));
     assert_eq!(bounds(cx, "message-menu"), Some(menu), "the menu keeps its place");
@@ -382,7 +389,7 @@ fn a_list_with_no_space_beside_the_menu_goes_in_one_row_with_it_and_the_menu_mov
     let rig = three();
     let mut settings = Settings::default();
     settings.show_bar_item(LAB_A, BarItem::Translate, true);
-    let (_, cx) = window_sized(&rig, settings, 500.0);
+    let (view, cx) = window_sized(&rig, settings, 500.0);
     let at = right_click_bubble(cx, "1");
     let before = bounds(cx, "message-menu").expect("the menu is drawn");
     assert!(
@@ -402,6 +409,11 @@ fn a_list_with_no_space_beside_the_menu_goes_in_one_row_with_it_and_the_menu_mov
         "the list is next to the menu in its row: {list:?} {menu:?}"
     );
     assert!(list.right() <= px(500.0), "the list stays in the window: {list:?}");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.message_side_list_bounds()),
+        Some(list),
+        "the view says where the list in the row is drawn"
+    );
 }
 
 #[test]
