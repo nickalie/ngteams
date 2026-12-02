@@ -37,9 +37,8 @@ pub(super) struct Resampler {
     rows: Vec<(usize, usize, u32)>,
     /// The two source rows blended, kept between frames.
     vertical: Vec<u16>,
-    /// For a wider output: two source rows scaled across, and which source rows they are.
+    /// For a wider output: two source rows scaled across.
     across_rows: Vec<f32>,
-    held: [usize; 2],
 }
 
 /// The mean output run, columns, from which a run is blended at a time: a shorter run costs more to start than it
@@ -68,7 +67,6 @@ impl Resampler {
             rows: taps(from.1, to.1),
             vertical: Vec::new(),
             across_rows: Vec::new(),
-            held: [usize::MAX; 2],
         }
     }
 
@@ -102,14 +100,12 @@ impl Resampler {
         let width = self.to.0;
         let mut across_rows = std::mem::take(&mut self.across_rows);
         across_rows.resize(2 * width, 0.0);
-        self.held = [usize::MAX; 2];
+        let mut held = [usize::MAX; 2];
         for (line, &(above, below, down)) in out.chunks_exact_mut(width).zip(&self.rows) {
-            for source in [above, below] {
-                let slot = source % 2;
-                if self.held[slot] != source {
-                    self.across(plane, source, &mut across_rows[slot * width..(slot + 1) * width]);
-                    self.held[slot] = source;
-                }
+            if !(self.hold(plane, above, &mut across_rows, &mut held)
+                && self.hold(plane, below, &mut across_rows, &mut held))
+            {
+                continue;
             }
             let (top, bottom) = (above % 2 * width, below % 2 * width);
             let (top, bottom) = (&across_rows[top..top + width], &across_rows[bottom..bottom + width]);
@@ -121,28 +117,41 @@ impl Resampler {
         self.across_rows = across_rows;
     }
 
+    /// Source row `source` of `plane` scaled across into its slot of `across_rows` (two output rows), unless `held`
+    /// (the source row in each slot) says it is there already. Whether `plane` has that row.
+    fn hold(&self, plane: &[u8], source: usize, across_rows: &mut [f32], held: &mut [usize; 2]) -> bool {
+        let (width, slot) = (self.to.0, source % 2);
+        if held[slot] == source {
+            return true;
+        }
+        let has = self.across(plane, source, &mut across_rows[slot * width..(slot + 1) * width]);
+        if has {
+            held[slot] = source;
+        }
+        has
+    }
+
     /// Source row `row` of `plane` scaled across into `out` (the output width), in 8-bit fixed point. The values are
     /// whole numbers below 2^16 and the blend's below 2^24, which `f32` holds exactly: the bytes of the integer
     /// blend (but a tie, rounded to even), and the blend vectorizes (SSE2 has no 32-bit integer multiply).
-    fn across(&self, plane: &[u8], row: usize, out: &mut [f32]) {
+    /// Whether `plane` has that row.
+    fn across(&self, plane: &[u8], row: usize, out: &mut [f32]) -> bool {
         let width = self.from.0;
-        let Some(line) = plane.get(row * width..(row + 1) * width) else {
-            return;
-        };
-        let Some(last) = width.checked_sub(1) else {
-            return;
+        let (Some(line), Some(last)) = (plane.get(row * width..(row + 1) * width), width.checked_sub(1)) else {
+            return false;
         };
         // the taps are in the row already: `min` only lets the compiler drop the checks
         for (out, &(left, right, across)) in out.iter_mut().zip(&self.columns) {
             let (left, right) = (line[left.min(last)], line[right.min(last)]);
             *out = weight(u32::from(left) * (256 - across) + u32::from(right) * across);
         }
+        true
     }
 
     /// Output row `row` of `plane` (the source size) into `out` (the output width); `vertical` is scratch, kept by
     /// the caller between rows. The two source rows are blended first (a source row is short), then each output pixel
     /// takes its two columns of that.
-    fn row(&self, plane: &[u8], row: usize, out: &mut [u8], vertical: &mut Vec<u16>) {
+    pub(super) fn row(&self, plane: &[u8], row: usize, out: &mut [u8], vertical: &mut Vec<u16>) {
         let Some(&(above, below, down)) = self.rows.get(row) else {
             return;
         };
@@ -162,9 +171,8 @@ impl Resampler {
                 .map(|(&upper, &lower)| u16::from(upper) * (256 - down) + u16::from(lower) * down),
         );
         if !self.long_runs {
-            let Some(last) = width.checked_sub(1) else {
-                return;
-            };
+            // a source row of no width has no runs, so it never comes here
+            let last = width.saturating_sub(1);
             for (out, &(left, right, across)) in out.iter_mut().zip(&self.columns) {
                 let (left, right) = (
                     u32::from(vertical[left.min(last)]),

@@ -200,9 +200,19 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
     for (from, to) in shapes {
         let plane = noise_bytes(&mut noise, from.0 * from.1);
         let mut out = Vec::new();
-        Resampler::kept(None, from, to).scale(&plane, &mut out);
+        let mut resampler = Resampler::kept(None, from, to);
+        resampler.scale(&plane, &mut out);
         let plain = plain_scale(&plane, from, to);
         assert_eq!(out.len(), plain.len());
+        // a row at a time (the blur's way): the integer blend, exactly
+        let (mut line, mut vertical) = (vec![0; to.0], Vec::new());
+        for (row, plain) in plain.chunks_exact(to.0).enumerate() {
+            resampler.row(&plane, row, &mut line, &mut vertical);
+            assert!(
+                line.iter().zip(plain).all(|(&fast, &(plain, _))| fast == plain),
+                "{from:?} to {to:?}"
+            );
+        }
         let mut ties = 0;
         for (&fast, &(plain, tie)) in out.iter().zip(&plain) {
             // a wider output rounds a tie to the even byte, not up; all else is the integer blend's byte
@@ -212,6 +222,12 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
         }
         assert!(ties * 10 < out.len(), "{from:?} to {to:?}: {ties} ties down");
     }
+    // a plane shorter than its size, or of no width, leaves the rows it lacks as they were
+    let mut out = Vec::new();
+    Resampler::kept(None, (4, 4), (8, 8)).scale(&[9; 8], &mut out);
+    assert_eq!((out.len(), out[0], out[63]), (64, 9, 0));
+    Resampler::kept(None, (0, 2), (4, 2)).scale(&[], &mut out);
+    assert_eq!(out.len(), 8);
 }
 
 /// What the edge costs on a 720p frame, in a release build (`cargo test --release -p teams-media refine --
