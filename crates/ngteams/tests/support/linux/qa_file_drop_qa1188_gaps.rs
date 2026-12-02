@@ -353,13 +353,9 @@ impl User<'_> {
             self.attach_by_button("chat", &path)?;
         }
         self.until("the files ready", |state| {
-            state["chat"]["files"].as_array().is_some_and(|files| {
-                names.iter().all(|name| {
-                    files.iter().any(|file| {
-                        file["name"].as_str().map(unnumbered).as_deref() == Some(*name) && file["state"] == "ready"
-                    })
-                })
-            })
+            state["chat"]["files"]
+                .as_array()
+                .is_some_and(|files| names.iter().all(|name| files.iter().any(|file| ready_as(file, name))))
         })?;
         Ok(())
     }
@@ -471,6 +467,11 @@ impl User<'_> {
         thread::sleep(SETTLE * 2);
         Ok(())
     }
+}
+
+/// Whether the staged `file` is ready and is `name`, with or without the number the drive adds to a name it has.
+fn ready_as(file: &Value, name: &str) -> bool {
+    file["state"] == "ready" && file["name"].as_str().map(unnumbered).as_deref() == Some(name)
 }
 
 /// The send state of `view` in `state`: `chat` (the shown chat), `post_send` or `thread_send` (a channel's).
