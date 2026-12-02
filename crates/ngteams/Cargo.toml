@@ -444,6 +444,11 @@ name = "qa_rename_group_chat_window"
 harness = false
 
 [[test]]
+# QA of task 1198: a channel's email address got, changed and removed in the app's window over the mock and the own server
+name = "qa_channel_email_window"
+harness = false
+
+[[test]]
 # QA of task 715: a mention of everyone in the reader's words in the chat list, notifications, a reply's quote and
 # search, in the app's window over the mock
 name = "qa_everyone_preview_window"
