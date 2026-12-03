@@ -23,7 +23,8 @@ use teams_mock::{AB_CHAT, DRIVE_HOST, DriveTwist, LAB_B};
 use ui_sandbox::{SandboxResult, wait_until};
 
 use super::{
-    CALM, DOLPHIN, POLL, SETTLE, User, WAIT, box_centre, ensure, launch_as, problem_of, px, say, staged, text_line,
+    CALM, DOLPHIN, POLL, SETTLE, User, WAIT, box_centre, ensure, file_in, launch_as, problem_of, px, say, staged,
+    text_line,
 };
 
 /// The made-up files of the first check: their names, sent in this order.
@@ -204,10 +205,6 @@ fn file_state(boxed: &Value, name: &str) -> String {
     file_in(boxed, name)
         .and_then(|file| file["state"].as_str().map(str::to_owned))
         .unwrap_or_default()
-}
-
-fn file_in<'v>(boxed: &'v Value, name: &str) -> Option<&'v Value> {
-    boxed["files"].as_array()?.iter().find(|file| file["name"] == name)
 }
 
 fn ready_or_failed(boxed: &Value, name: &str) -> bool {

@@ -797,6 +797,10 @@ fn names_of(paths: &[PathBuf]) -> Vec<String> {
     names
 }
 
+fn file_in<'v>(boxed: &'v Value, name: &str) -> Option<&'v Value> {
+    boxed["files"].as_array()?.iter().find(|file| file["name"] == name)
+}
+
 fn staged(boxed: &Value) -> Vec<String> {
     let mut names: Vec<String> = boxed["files"]
         .as_array()

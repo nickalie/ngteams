@@ -15,7 +15,7 @@ use teams_mock::CHANNEL;
 use teams_ui::shell::Shell;
 use ui_sandbox::{SandboxResult, wait_until};
 
-use super::{User, WAIT, ensure, problem_of, ready, say, staged};
+use super::{User, WAIT, ensure, file_in, problem_of, ready, say, staged};
 
 /// The channel folders of the mock's team, as server-relative paths.
 const TOPIC_FOLDER: &str = "/sites/mockteam/Shared Documents/Channel";
@@ -85,7 +85,7 @@ impl User<'_> {
             .block_on(self.mock.answer_next_after("POST", "addStub(@fn)", SLOW_STUB));
         self.attach_by_button("post", path)?;
         self.until("the card while the file uploads", |state| {
-            file_state(&state["post"], &name) == "uploading"
+            file_text(&state["post"], &name, "state") == "uploading"
         })?;
         self.shot(&format!("{shot}-uploading"))?;
         let state = self.until("the ready cards", |state| ready(&state["post"], all))?;
@@ -95,21 +95,10 @@ impl User<'_> {
     }
 }
 
-/// The state of the file `name` in `boxed`, or nothing.
-fn file_state<'a>(boxed: &'a Value, name: &str) -> &'a str {
-    boxed["files"]
-        .as_array()
-        .and_then(|files| files.iter().find(|file| file["name"] == name))
-        .and_then(|file| file["state"].as_str())
-        .unwrap_or_default()
-}
-
-/// The error of the file `name` in `boxed`, or nothing.
-fn file_error<'a>(boxed: &'a Value, name: &str) -> &'a str {
-    boxed["files"]
-        .as_array()
-        .and_then(|files| files.iter().find(|file| file["name"] == name))
-        .and_then(|file| file["error"].as_str())
+/// The text in `field` of the file `name` in `boxed`, or nothing.
+fn file_text<'a>(boxed: &'a Value, name: &str, field: &str) -> &'a str {
+    file_in(boxed, name)
+        .and_then(|file| file[field].as_str())
         .unwrap_or_default()
 }
 
@@ -178,9 +167,9 @@ fn team_thread_refused(user: &mut User<'_>) -> SandboxResult {
         .block_on(user.mock.refuse_next("GET", &format!("/threads/{CHANNEL}"), 403));
     user.attach_by_button("post", &refused)?;
     let state = user.until("the failed card", |state| {
-        file_state(&state["post"], REFUSED) == "failed"
+        file_text(&state["post"], REFUSED, "state") == "failed"
     })?;
-    let error = file_error(&state["post"], REFUSED).to_owned();
+    let error = file_text(&state["post"], REFUSED, "error").to_owned();
     say(&format!("  the card says: {error:?}"));
     user.shots_light_and_dark("qa1305-team-thread-refused")?;
     ensure(error == NO_FOLDER, || {
