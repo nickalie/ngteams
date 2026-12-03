@@ -137,6 +137,7 @@ fn the_cpu_share_is_the_run_time_of_each_group_over_the_window() {
     assert!(shares(&before, &[], ms(1)).is_empty());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_threads_are_known_by_their_names() {
     assert_eq!(Threads::of("teams-media-cam"), Some(Threads::Camera));
@@ -144,6 +145,10 @@ fn the_threads_are_known_by_their_names() {
     assert_eq!(Threads::of("DSU-97-0"), Some(Threads::Gpu));
     assert_eq!(Threads::of("DSD-1-0"), Some(Threads::Gpu));
     assert_eq!(Threads::of("teams-media-vid"), None);
+}
+
+#[test]
+fn each_group_of_threads_has_a_name() {
     for threads in Threads::ALL {
         assert!(!threads.name().is_empty());
     }

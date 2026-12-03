@@ -106,9 +106,9 @@ reason = "unit-test module included only by effects.rs cfg(test); omitted by car
 context = { "crates/teams-media/src/video/effects.rs" = "de60eda27bfbc7eacbfed4142767f80d466ac664da5fd4ceca86336b549e08fb" }
 
 [unmapped_sources."crates/teams-media/src/video/timings/tests.rs"]
-sha256 = "edd70ea41b5cf7c0ddb039509cfb6171ba186834cdd71c63835131d15fb6e2a3"
+sha256 = "1a35cffd593fca1ae6fc1a9c698ab7663d3ffcc583e5d07a7f835aa0ee3dee96"
 reason = "unit-test module (the stage clocks, the windows of the meter, the CPU shares and the log line) included only by timings.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-media/src/video/timings.rs" = "8e5b69946bee0a9a61c6a8652f30502885d1f28059b182c4336ced289f409412" }
+context = { "crates/teams-media/src/video/timings.rs" = "337007c7a48b87c1c36a90cfbf84e320277ff6586a42c417dcfebccae9a8ea40" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/refine.rs"]
 sha256 = "69d9c11b3130929471b738cfe2950402006ffb1a2d20a33fde1cfa6cd625bbef"

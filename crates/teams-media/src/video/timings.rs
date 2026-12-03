@@ -241,6 +241,7 @@ impl Threads {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn of(comm: &str) -> Option<Self> {
         match comm {
             "teams-media-cam" => Some(Self::Camera),
