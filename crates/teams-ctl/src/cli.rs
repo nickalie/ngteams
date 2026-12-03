@@ -210,6 +210,9 @@ pub enum Command {
         #[command(subcommand)]
         target: OpenArg,
     },
+    /// Open a Teams link as a click on it opens it: a meeting's join link (its pre-join), or a chat's, a channel's or a
+    /// message's link. The same as `ngteams <url>` on a running app.
+    OpenLink { url: String },
     /// The accounts the window shows.
     Account {
         #[command(subcommand)]
@@ -1146,6 +1149,7 @@ fn request(command: &Command, stdin: &mut dyn FnMut() -> io::Result<String>) -> 
         Command::Open { target } => Request::Open {
             target: open_target(target),
         },
+        Command::OpenLink { url } => Request::OpenLink { url: url.clone() },
         Command::Account {
             command: AccountCommand::Switch { to },
         } => Request::SwitchAccount { to: to.clone() },
@@ -1499,7 +1503,7 @@ fn ask(cli: &Cli, mut client: Client, request: Request, out: &mut dyn Write, err
 
 /// How long `command`'s answer is waited for: a write's past the app's own bound on it ([`WRITE_ANSWER`], and
 /// [`WRITE_WAIT`] more with `--wait`), a `sync`'s past [`SYNC_ANSWER`], a call command's (`join meeting` too) past
-/// [`CALL_ANSWER`], a calendar read's past [`CALENDAR_ANSWER`] and a calendar write's past [`EVENT_WRITE_ANSWER`],
+/// [`CALL_ANSWER`], a calendar read's and `open-link`'s past [`CALENDAR_ANSWER`] and a calendar write's past [`EVENT_WRITE_ANSWER`],
 /// `messages` past a channel's sync ([`CHANNEL_SYNC`]) and the load of older history ([`HISTORY_LOAD`]), `thread` past
 /// a channel's sync, `teams` past the teams' first read ([`TEAMS_ANSWER`]), a people read's past [`PEOPLE_ANSWER`]
 /// ([`PRESENCE_WAIT`] more for `presence` and `person`), a recap read's past [`RECAP_ANSWER`], `shared` past
@@ -1516,7 +1520,7 @@ pub fn answer_time(command: &Command) -> Duration {
         Command::Call(_) => CALL_ANSWER + slack,
         command if writes_calendar(command) => EVENT_WRITE_ANSWER + slack,
         command if reads_recap(command) => RECAP_ANSWER + slack,
-        Command::Calendar { .. } => CALENDAR_ANSWER + slack,
+        Command::Calendar { .. } | Command::OpenLink { .. } => CALENDAR_ANSWER + slack,
         Command::Download(_) => DOWNLOAD_ANSWER + slack,
         Command::Shared(_) => SHARED_ANSWER + slack,
         Command::Messages { .. } => CHANNEL_SYNC + HISTORY_LOAD + slack,
@@ -1580,6 +1584,13 @@ fn answered(cli: &Cli, line: ResponseLine, out: &mut dyn Write, err: &mut dyn Wr
             "the running app is older and does not know `search --kind`: restart it",
         );
     }
+    if !cli.json && link_not_opened(&cli.command, &line.outcome) {
+        return told(
+            err,
+            Exit::Ok,
+            "that link isn't a Teams link the app opens: its window is shown",
+        );
+    }
     if cli.json {
         let printed = written(json_line(out, &line));
         return match &line.outcome {
@@ -1594,6 +1605,15 @@ fn answered(cli: &Cli, line: ResponseLine, out: &mut dyn Write, err: &mut dyn Wr
             Exit::Error
         }
     }
+}
+
+/// Whether `outcome` is the window's state that `open-link` answers for a link the app does not open, as the hand-off
+/// launch tells it.
+fn link_not_opened(command: &Command, outcome: &Outcome) -> bool {
+    matches!(
+        (command, outcome),
+        (Command::OpenLink { .. }, Outcome::Ok(Response::UiState(_)))
+    )
 }
 
 /// Whether `response` is a write's row that failed, or with `waited` one not sent.

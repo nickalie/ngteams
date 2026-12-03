@@ -366,12 +366,19 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
         state["channel"]["id"] == TEAM_CHANNEL
     })?;
     note(&format!("post link: thread {}", state["channel"]["thread"]));
+    let state = user.until("the post shows selected, the newest in view", |state| {
+        state["channel"]["posts_selected"] == POST && state["channel"]["posts_pill"] == false
+    })?;
+    ensure(state["channel"]["thread"].is_null(), || {
+        format!("a thread opened: {state}")
+    })?;
     user.shot("5-post")?;
     user.opens(&post_link(REPLY, POST))?;
     user.until("the reply's link opened its thread at the reply", |state| {
         state["channel"]["id"] == TEAM_CHANNEL
             && state["channel"]["thread"] == POST
             && state["channel"]["thread_selected"] == REPLY
+            && state["channel"]["thread_pill"] == false
     })?;
     user.shot("6-reply-in-thread")?;
     Ok(())
@@ -418,7 +425,10 @@ const OTHER_TENANT: &str = "00000000-0000-4000-8000-0000000000f9";
 fn forms_and_bad_input(user: &mut User<'_>) -> SandboxResult {
     let slashes = format!("msteams://teams.microsoft.com/l/chat/{}/0", encoded(AB_CHAT));
     user.opens(&slashes)?;
-    user.until("the msteams:// link opened its chat", |state| state["chat"] == AB_CHAT)?;
+    // after the message link of the same chat: at the newest, nothing selected
+    user.until("the msteams:// link opened its chat at the newest", |state| {
+        state["chat"] == AB_CHAT && state["selected"].is_null() && state["pill"] == false
+    })?;
     user.shot("9-msteams-slashes-chat")?;
     let first = user.hand(&chat_link(ABC_CHAT));
     let second = user.hand(&channel_link(TEAM_CHANNEL));
@@ -427,8 +437,13 @@ fn forms_and_bad_input(user: &mut User<'_>) -> SandboxResult {
         first == HandOff::Done { note: None } && second == HandOff::Done { note: None },
         || format!("back to back: {first:?}, {second:?}"),
     )?;
+    // after the reply link of the same channel: no thread, the newest posts, nothing selected
     user.until("the second link of two won", |state| {
-        state["channel"]["id"] == TEAM_CHANNEL && state["main"].as_str().is_some_and(|main| main.starts_with("Channel"))
+        state["channel"]["id"] == TEAM_CHANNEL
+            && state["main"].as_str().is_some_and(|main| main.starts_with("Channel"))
+            && state["channel"]["thread"].is_null()
+            && state["channel"]["posts_selected"].is_null()
+            && state["channel"]["posts_pill"] == false
     })?;
     user.shot("10-back-to-back")?;
     let malformed = format!("https://teams.microsoft.com/l/message/{AB_CHAT}/not-a-message-id");
@@ -455,13 +470,13 @@ fn other_tenant(user: &mut User<'_>) -> SandboxResult {
             return Err(format!("{link}: opened in an account of another tenant").into());
         };
         note(&format!("other tenant: the launch says {why:?}"));
-        ensure(why.contains("no account here is signed in to"), || {
+        ensure(why.contains("not signed in to that organization"), || {
             format!("{why}: unclear")
         })?;
         let state = user.until("the window's notice", |state| {
             state["notice"]
                 .as_str()
-                .is_some_and(|notice| notice.contains("no account here is signed in to"))
+                .is_some_and(|notice| notice.contains("not signed in to that organization"))
         })?;
         ensure(state["channel"]["id"] == TEAM_CHANNEL, || {
             format!("what was shown changed: {state}")

@@ -2822,6 +2822,25 @@ impl Shell {
         }
     }
 
+    /// Opens chat or channel `id` ([`Shell::open_chat`], [`Shell::open_channel_id`]) at its newest messages, with no
+    /// thread pane, as Teams opens a plain link to it.
+    pub fn open_at_newest(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if teams_proto::is_team_thread_id(&id) {
+            self.open_channel_id(id.clone(), window, cx);
+        } else {
+            self.open_chat(id.clone(), window, cx);
+        }
+        if self.main == Main::Channel(id.clone()) {
+            if let Some((channel, _)) = &self.channel {
+                channel.update(cx, ChannelView::open_at_newest);
+            }
+        } else if self.main == Main::Chat(id)
+            && let Some(chat) = &self.chat
+        {
+            chat.update(cx, ChatView::open_at_newest);
+        }
+    }
+
     /// Opens a message's chat ([`Shell::open_chat`]) at the message: the chat view reads back to it, shows it and
     /// selects it ([`ChatView::reveal`]); a channel's opens at the message's thread ([`ChannelView::reveal`]).
     pub fn open_message(&mut self, target: HitTarget, window: &mut Window, cx: &mut Context<Self>) {

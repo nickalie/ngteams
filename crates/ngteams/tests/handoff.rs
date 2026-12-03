@@ -768,12 +768,12 @@ fn a_link_of_another_organization_names_none_of_the_accounts() {
     }) else {
         panic!("opened in an account of another tenant");
     };
-    assert!(why.contains("no account here is signed in to"), "{why}");
+    assert!(why.contains("not signed in to that organization"), "{why}");
     let shown = running.cx.read(|cx| notice(&running.desktop, cx));
     assert!(
         shown
             .as_deref()
-            .is_some_and(|shown| shown.contains("no account here is signed in to")),
+            .is_some_and(|shown| shown.contains("not signed in to that organization")),
         "{shown:?}"
     );
     // --account names the account whatever the link's tenant

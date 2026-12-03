@@ -257,6 +257,8 @@ struct Placed {
     messages: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The messages' width, for "Jump to newest" alone: the shell takes [`Self::messages`] each frame.
     messages_width: Rc<Cell<Option<Pixels>>>,
+    /// Whether the last frame showed the newest row whole: "Jump to newest" does not show then.
+    newest_shown: Rc<Cell<bool>>,
 }
 /// Between the avatar's column and the bubble, px.
 const AVATAR_GAP: f32 = 12.0;
@@ -1253,6 +1255,8 @@ pub struct ChatView {
     bar_hovered: Option<String>,
     placed: Placed,
     selected: Option<String>,
+    /// The message a link selected ([`ChatView::reveal`]): Teams shows no hover bar on it until the selection moves.
+    linked: Option<String>,
     focus: ListFocus,
     traced: Option<Vec<Traced>>,
     typing_traced: bool,
@@ -1517,6 +1521,7 @@ impl ChatView {
             bar_hovered: None,
             placed: Placed::default(),
             selected: None,
+            linked: None,
             focus: ListFocus::new(cx),
             traced: None,
             typing_traced: false,
@@ -2063,10 +2068,11 @@ impl ChatView {
         &self.list
     }
 
-    /// Whether the "Jump to newest" pill shows: the list is scrolled up from the newest.
+    /// Whether the "Jump to newest" pill shows: the list is scrolled up from the newest, and the last frame did not
+    /// show the newest row whole.
     #[must_use]
     pub fn scrolled_up(&self) -> bool {
-        !self.list.is_following_tail()
+        !self.list.is_following_tail() && !self.placed.newest_shown.get()
     }
 
     #[must_use]
@@ -2170,8 +2176,14 @@ impl ChatView {
             return;
         }
         self.select(Some(message.clone()), cx);
+        self.linked = Some(message.clone());
         self.list.pause_following_tail();
-        self.list.scroll_to_reveal_item(index);
+        // in the middle of the view, as a quote's click puts its message: the pill at the foot never covers it
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.0),
+        });
+        self.quote.centring = Some((index, false));
         self.trace.record(
             &TraceLine::new(self.trace_view(), "revealed")
                 .conversation(&self.conversation)
@@ -2294,6 +2306,19 @@ impl ChatView {
         self.quote.flashed.as_ref().map(|(id, _)| id.as_str())
     }
 
+    /// Opens the view at the newest message, as a plain link to the chat opens it: a message that an earlier link
+    /// opened the view at is no longer selected or read back to.
+    pub fn open_at_newest(&mut self, cx: &mut Context<Self>) {
+        self.reveal = None;
+        self.revealing = None;
+        self.seeking = None;
+        self.quote.centring = None;
+        if self.linked.is_some() {
+            self.select(None, cx);
+        }
+        self.jump_to_newest(cx);
+    }
+
     /// Scrolls to the newest message and follows the tail again.
     pub fn jump_to_newest(&mut self, cx: &mut Context<Self>) {
         self.list.scroll_to_end();
@@ -2318,6 +2343,7 @@ impl ChatView {
             }
             self.reactors.unfocus();
             self.selected = message;
+            self.linked = None;
             cx.notify();
         }
     }
@@ -2789,6 +2815,7 @@ impl ChatView {
         )
         .absolute()
         .size_full();
+        let newest_probe = self.newest_probe();
         let messages = reactors::reaction_keys(hover_bar_keys(div(), cx), cx)
             .key_context(CONTEXT)
             .track_focus(&self.focus.handle)
@@ -2803,10 +2830,28 @@ impl ChatView {
             .min_h_0()
             .child(area_probe)
             .child(rows)
+            .child(newest_probe)
             .children(self.bot_intro(palette))
             .children(self.notes_intro(palette))
             .children(pill)
             .children(self.list_ring(palette, window))
+    }
+
+    /// An empty element over the messages, laid out after them, that keeps whether they show the newest row whole
+    /// ([`Placed::newest_shown`]); a change draws the next frame again, so the pill follows it.
+    fn newest_probe(&self) -> impl IntoElement {
+        let (list, shown) = (self.list.clone(), Rc::clone(&self.placed.newest_shown));
+        canvas(
+            move |_, window, _| {
+                let now = newest_whole(&list);
+                if shown.replace(now) != now {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
     }
 
     /// Tab on the list itself: the first stop past its controls, as the list is one stop of Tab in Teams. On a control
@@ -4881,7 +4926,7 @@ impl ChatView {
     ) -> Option<AnyElement> {
         let id = item.id.as_str();
         let reacting = self.reacting.as_deref() == Some(id);
-        let shown = highlighted
+        let shown = (highlighted && self.linked.as_deref() != Some(id))
             || reacting
             || self.hovered.as_deref() == Some(id)
             || self.bar_hovered.as_deref() == Some(id)
@@ -5311,6 +5356,16 @@ fn menu_height_cap(window: &Window) -> Pixels {
 /// The narrowest message list that shows "Jump to newest" whole, px: a channel's posts beside an open thread and
 /// Find in chat can be narrower.
 const JUMP_PILL_ROOM: f32 = 168.0;
+
+/// Whether `list`'s last row was laid out whole in its view.
+fn newest_whole(list: &ListState) -> bool {
+    let Some(newest) = list.item_count().checked_sub(1) else {
+        return true;
+    };
+    let view = list.viewport_bounds();
+    list.bounds_for_item(newest)
+        .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom() + px(1.0))
+}
 
 fn pill_fits(width: Pixels) -> bool {
     width >= px(JUMP_PILL_ROOM)

@@ -151,8 +151,7 @@ async fn open_teams_link(
             return Err(CtlError::new(ErrorCode::UnknownChat, words));
         };
         desktop.update(cx, |desktop, cx| match opened {
-            Opened::Chat(chat) => desktop.open_chat_of(&addressed.mri, chat, cx),
-            Opened::Channel(channel) => desktop.open_channel_of(&addressed.mri, channel, cx),
+            Opened::Conversation(id) => desktop.open_at_newest_of(&addressed.mri, id, cx),
             Opened::Message(target) => desktop.open_message_of(&addressed.mri, target, cx),
         });
         Ok(Response::Done)
@@ -184,7 +183,7 @@ fn link_accounts(
     let Some(first) = keys.first() else {
         return Err(CtlError::new(
             ErrorCode::UnknownAccount,
-            "the link is of an organization that no account here is signed in to: add that account first",
+            "You're not signed in to that organization. Add its account first.",
         ));
     };
     let first = address::account(running, Some(first.as_str()), cx);
@@ -267,8 +266,8 @@ fn catching_up(running: &Running, accounts: &[Addressed], cx: &App) -> bool {
 
 /// What a link opens in the window.
 enum Opened {
-    Chat(String),
-    Channel(String),
+    /// A chat or a channel, at its newest messages.
+    Conversation(String),
     Message(HitTarget),
 }
 
@@ -290,10 +289,10 @@ async fn seen_by<'a>(
 /// (any channel when the teams are still not read after [`TEAMS_READ`]), a message in either.
 async fn sees(core: &dyn Core, target: &LinkTarget, executor: &BackgroundExecutor) -> Result<Option<Opened>, CtlError> {
     match target {
-        LinkTarget::Chat { chat } => Ok(has_chat(core, chat).await?.then(|| Opened::Chat(chat.clone()))),
+        LinkTarget::Chat { chat } => Ok(has_chat(core, chat).await?.then(|| Opened::Conversation(chat.clone()))),
         LinkTarget::Channel { channel } => Ok(has_channel(core, channel, executor)
             .await?
-            .then(|| Opened::Channel(channel.clone()))),
+            .then(|| Opened::Conversation(channel.clone()))),
         LinkTarget::Message {
             conversation,
             message,

@@ -913,6 +913,47 @@ fn opened_at_a_message_the_store_never_had_the_view_reads_the_service_back_to_it
 }
 
 #[test]
+fn a_linked_message_shows_selected_with_no_hover_bar_and_no_pill_while_the_newest_shows() {
+    let rig = rig_with(many(3));
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    let target = many(3)[1].clone();
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.reveal(target.arrival_time, target.id.clone(), cx));
+    });
+    draw(cx);
+    let selected = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).selected().map(str::to_owned));
+    assert_eq!(selected(cx), Some("2".to_owned()));
+    assert!(
+        cx.debug_bounds("message-actions").is_none(),
+        "a hover bar with no pointer on it"
+    );
+    assert!(!cx.update(|_, cx| view.read(cx).scrolled_up()), "the newest shows");
+    assert!(cx.debug_bounds("jump-to-newest").is_none());
+    cx.update(|_, cx| view.update(cx, ChatView::open_at_newest));
+    draw(cx);
+    assert_eq!(selected(cx), None, "a plain link opens at the newest");
+}
+
+#[test]
+fn a_plain_link_after_a_message_link_opens_a_long_chat_at_the_newest() {
+    let all = many(300);
+    let rig = rig_with(all.clone());
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    let target = &all[200];
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| view.reveal(target.arrival_time, target.id.clone(), cx));
+    });
+    draw(cx);
+    assert!(cx.update(|_, cx| view.read(cx).scrolled_up()));
+    assert!(cx.debug_bounds("jump-to-newest").is_some());
+    cx.update(|_, cx| view.update(cx, ChatView::open_at_newest));
+    draw(cx);
+    assert!(!cx.update(|_, cx| view.read(cx).scrolled_up()));
+    assert!(cx.debug_bounds("message-300").is_some(), "the newest is in view");
+    assert!(cx.debug_bounds("jump-to-newest").is_none());
+}
+
+#[test]
 fn a_long_chat_scrolls_without_loading_everything_at_once() {
     const ROWS_IN_A_FRAME: usize = 80;
     let rig = rig_with(many(1_000));

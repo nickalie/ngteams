@@ -677,6 +677,7 @@ ngteamsctl transcript <chat> [--part N]
 
 ngteamsctl window show|hide|toggle|focus    # hide needs a tray item (no_tray)
 ngteamsctl activate
+ngteamsctl open-link '<url>'                # a meeting, chat, channel or message link, as `ngteams <url>` opens it; exits 1 if not opened
 ngteamsctl open chat <chat> | channel <channel> | calendar | activity | settings [page] | search <words…>
 ngteamsctl account switch <account>
 ngteamsctl ui state

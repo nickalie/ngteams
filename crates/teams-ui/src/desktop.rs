@@ -811,6 +811,13 @@ impl Desktop {
         self.in_shell(cx, |shell, window, cx| shell.open_channel_id(id, window, cx));
     }
 
+    /// Opens chat or channel `id` of account `key` in the window at its newest messages, that account shown
+    /// ([`Shell::open_at_newest`]).
+    pub fn open_at_newest_of(&mut self, key: &str, id: String, cx: &mut Context<Self>) {
+        self.switch(key, cx);
+        self.in_shell(cx, |shell, window, cx| shell.open_at_newest(id, window, cx));
+    }
+
     /// Opens message `target` of account `key` in the window, that account shown: its chat at it, or its channel's
     /// thread at it, as a search hit opens it ([`Shell::open_message`]).
     pub fn open_message_of(&mut self, key: &str, target: crate::search::HitTarget, cx: &mut Context<Self>) {

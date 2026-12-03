@@ -724,6 +724,7 @@ fn ui_cases() -> Vec<Case> {
             Request::SwitchAccount { to: s("b@lab.invalid") },
         ),
         done(&["activate"], Request::Activate),
+        done(&["open-link", LINK], Request::OpenLink { url: s(LINK) }),
         Case {
             args: &["action", "list"],
             account: None,
@@ -2032,6 +2033,52 @@ fn an_event_without_a_meeting_exits_1_with_its_code() {
     );
     assert_eq!(run.code, 1, "{}", run.stderr);
     assert!(run.stderr.contains("no_meeting: Release day"), "{}", run.stderr);
+}
+
+const LINK: &str = "https://teams.cloud.microsoft/l/chat/19%3Alab%40thread.v2/conversations";
+
+#[test]
+fn open_link_exits_as_the_hand_off_launch_and_is_waited_for_past_a_meeting_s_read() {
+    let refused = Server::new(Box::new(|request: &RequestLine| {
+        (
+            vec![error_line(
+                request.id,
+                ErrorCode::UnknownChat,
+                "We can't take you to that message because it's in a chat you're not in.",
+            )],
+            true,
+        )
+    }));
+    let run = ctl(refused.dir.path(), &refused.path, &["open-link", LINK]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(run.stderr.contains("unknown_chat: We can't take you"), "{}", run.stderr);
+
+    let shown = Response::UiState(UiState {
+        shown: Some(s("a@lab.invalid")),
+        view: View::Chat,
+        chat: None,
+        chat_title: None,
+        window: WindowState::Shown,
+        call_window: false,
+        activity: false,
+    });
+    let (run, request) = run_one(Server::answering(shown), &["open-link", "https://example.invalid/x"]);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        request.request,
+        Request::OpenLink {
+            url: s("https://example.invalid/x")
+        }
+    );
+    assert_eq!(run.stdout, "");
+    assert!(
+        run.stderr.contains("isn't a Teams link the app opens"),
+        "{}",
+        run.stderr
+    );
+
+    let parsed = Cli::try_parse_from(["ngteamsctl", "open-link", LINK]).unwrap();
+    assert_eq!(answer_time(&parsed.command), CALENDAR_ANSWER + Timeouts::default().read);
 }
 
 #[test]

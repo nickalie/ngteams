@@ -332,6 +332,13 @@ impl ChannelView {
         }
     }
 
+    /// Opens the view at the newest posts with no thread beside them, as a plain link to the channel opens it.
+    pub fn open_at_newest(&mut self, cx: &mut Context<Self>) {
+        self.revealing = None;
+        self.close_thread(cx);
+        self.posts.update(cx, ChatView::open_at_newest);
+    }
+
     /// Takes the open thread away, keeping its box when it holds a draft: the thread's post, if one was open.
     fn put_thread_away(&mut self, cx: &App) -> Option<String> {
         self.drafts.retain(|_, compose| compose.read(cx).keeps_box(cx));
