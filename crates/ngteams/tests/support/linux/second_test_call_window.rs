@@ -171,8 +171,8 @@ fn two_test_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResult {
     user.ctrl_shift('h')?;
     a.in_call(&["test-call", "ended", "hung-up"])?;
     a.trace.wait_for("test-call", "results")?;
-    user.focus(main_id)?;
     a.trace.catch_up();
+    user.focus(main_id)?;
     a.trace.next_where("main window activated", |line| {
         line["view"] == "window" && line["change"] == "activated"
     })?;

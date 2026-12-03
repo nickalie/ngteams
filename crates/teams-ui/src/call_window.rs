@@ -7,8 +7,8 @@
 //!   far end hung up, it dropped or never connected) keeps its window on how it ended ([`CallStage`]: who it was
 //!   with, why it ended in plain words, how long it lasted, Call back or Rejoin, Close) until it is closed, by Close,
 //!   the window's own close or by itself a few seconds later; a test call's window stays on its results until it is
-//!   closed, as Teams' test call does. A new call takes the window of the last call's end, so the keyboard stays on
-//!   it.
+//!   closed, as Teams' test call does. A new call takes the window of the last call's end, brought to the front with
+//!   the keyboard on it.
 //! - **Closing it while the call is up leaves the call** (one hang-up, as the window's Leave asks), as closing Teams'
 //!   call window does, without asking. It isn't opened again for that call by itself; the main window's "Return to
 //!   call" ([`raise`]) brings it back while the call is still up (its leave refused, say), and else brings the open
