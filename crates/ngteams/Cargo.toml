@@ -338,6 +338,12 @@ name = "second_test_call_window"
 harness = false
 
 [[test]]
+# QA of task 1264: the GPU model of the background blur over calls of some minutes, with blur, Smoother edges and the
+# camera off and on many times and a second call, read with ngteamsctl camera-stats, in the UI sandbox on the mock
+name = "qa_model_run_call_window"
+harness = false
+
+[[test]]
 # QA of task 575: one message translated from its More options menu, over the mock and an own server, in the UI sandbox
 name = "qa_translate_message_window"
 harness = false
