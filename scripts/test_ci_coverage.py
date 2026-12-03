@@ -335,26 +335,55 @@ class TargetTests(unittest.TestCase):
             script.chmod(0o755)
             native = root / "target/coverage-continuous-build/debug/native"
             shutil.copyfile(shutil.which("true"), native)
+            (root / "covmap").write_bytes(b"synthetic coverage map")
+            subprocess.run(["objcopy", "--add-section", "__llvm_covmap=covmap", str(native)], cwd=root, check=True)
             native.chmod(0o755)
+            linked = root / "target/coverage-continuous-build/debug/deps/native"
+            linked.parent.mkdir()
+            linked.hardlink_to(native)
             profile = root / "target/coverage-continuous-build/shard-0-1-2.profraw"
             profile.write_text("synthetic profile\n")
-            expected = {path: path.read_bytes() for path in [script, native, profile]}
+            expected = {path: path.read_bytes() for path in [script, profile]}
+            native_size = native.stat().st_size
 
             def pack(name, *paths):
                 subprocess.run(["tar", "-I", "zstd --long=30", "-cf", f"target/coverage-inputs/{name}.tar.zst",
                                 *[str(path.relative_to(root)) for path in paths]], cwd=root, check=True)
 
             pack("coverage-common", script)
-            pack("coverage-shard-0", native)
+            pack("coverage-shard-0", native, linked)
             pack("profiles-0", profile)
             (inputs / "shard-0.json").write_text("{}\n")
-            for path in expected:
+            for path in [*expected, native, linked]:
                 path.unlink()
+            tools = root / "tools"
+            tools.mkdir()
+            log = root / "tools.log"
+            tar = tools / "tar"
+            tar.write_text(f'#!/bin/sh\necho "tar $* :: $(ls target/coverage-inputs)" >> "{log}"\n'
+                           f'exec "{shutil.which("tar")}" "$@"\n')
+            objcopy = tools / "objcopy"
+            objcopy.write_text(f'#!/bin/sh\nfor last; do :; done\necho "objcopy $(stat -c %i -- "$last")" >> "{log}"\n'
+                               f'exec "{shutil.which("objcopy")}" "$@"\n')
+            for tool in [tar, objcopy]:
+                tool.chmod(0o755)
+            env = dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}")
             collect = ["bash", str(ROOT / ".github/ci/collect.sh"), "target/coverage-inputs"]
-            subprocess.run(collect, cwd=root, capture_output=True, text=True, check=True)
+            subprocess.run(collect, cwd=root, env=env, capture_output=True, text=True, check=True)
             for path, content in expected.items():
                 self.assertEqual(path.read_bytes(), content)
+            self.assertTrue(native.samefile(linked))
+            self.assertLess(native.stat().st_size, native_size)
+            sections = subprocess.run(["readelf", "-SW", str(native)], capture_output=True, text=True).stdout
+            self.assertIn(" __llvm_covmap ", sections)
+            self.assertNotIn(" .text ", sections)
             self.assertEqual([path.name for path in inputs.iterdir()], ["shard-0.json"])
+            calls = log.read_text().splitlines()
+            unpacks = [line for line in calls if "coverage-shard-0.tar.zst ::" in line]
+            self.assertEqual(len(unpacks), 1)
+            self.assertNotIn("coverage-common.tar.zst", unpacks[0].split(" :: ")[1])
+            self.assertEqual([line for line in calls if line.startswith("objcopy")],
+                             [f"objcopy {native.stat().st_ino}"])
             self.assertNotEqual(subprocess.run(collect, cwd=root, capture_output=True).returncode, 0)
             (inputs / "coverage-shard-1.tar.zst").write_text("synthetic corrupt archive\n")
             self.assertNotEqual(subprocess.run(collect, cwd=root, capture_output=True).returncode, 0)
