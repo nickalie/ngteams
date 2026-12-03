@@ -413,6 +413,9 @@ fn old_file_and_each_theme(sandbox: &Sandbox, home: &Path, evidence: Option<&Pat
             new_keys.difference(&old_keys).collect::<Vec<_>>()
         )
     })?;
+    ensure(file.lines().any(|line| line == "smooth_edges = false"), || {
+        "the save did not keep smooth_edges = false".to_owned()
+    })?;
     let expected = text(&loaded, "settings").replace("theme: \"solarized-dark\"", "theme: \"nord\"");
     ensure(settings == expected, || {
         "a value other than the theme changed".to_owned()
