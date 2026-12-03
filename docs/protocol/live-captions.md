@@ -143,16 +143,23 @@ A report is a mismatch only when the code is in that table and its locales do no
 outside the table is not a mismatch. Teams then picks a locale for the code: the only one, else one that the user
 chose before, else the user's interface locale, else the first one.
 
-Static inspection of the web client (2026-11-22 capture) shows how browser Teams uses the event. It shows a call-screen
-alert ("MismatchedSpokenLanguage") with the detected language and a button that opens the spoken-language dialog.
-It confirms or changes the language only on the user's click, except in an "auto update" mode, where it sends
-`setLanguage` itself and then shows the alert. Teams shows the alert only while a transcription or Copilot runs, and
-only to the transcription's starter or the meeting's organizer. The English text of the alert was not in the
-captures. No live run has yet shown the event, so its arrival during captions alone is not confirmed.
+Static inspection of the web client (2026-11-22 capture) shows how browser Teams uses the event. It confirms or
+changes the language only on the user's click, except in an "auto update" mode, where it sends `setLanguage` itself
+and then shows its alert. Teams shows the alert only while a transcription or Copilot runs, and only to the
+transcription's starter or the meeting's organizer.
+
+A live run on 2026-12-04 (`meeting-steps`, lab account a alone in its scheduled meeting, b only invited, the English
+public-domain speech recording as the microphone) showed it. With the spoken language set to German (Germany) and
+captions alone, Teams showed nothing for a minute. Some seconds after a transcription started, a card at the top of
+the call stage said "Spoken language setting may be incorrect", "Change meeting spoken language to **English (US)**
+for everyone to ensure the accuracy of features that process audio.", with "Manage settings" and "Yes, change it".
+"Yes, change it" sent `setLanguage` with `en-us`, and a second card said "Spoken language has been changed",
+"Meeting language was changed to **English (US)**. This will change for everyone in the meeting." Data-channel frames
+are not in a browser capture, so the run cannot tell if the service also sends the event while captions run alone.
 
 The native client changes the spoken language at once (`setLanguage`, the command above) when it reads a mismatch
-while its captions are on, for every call. It takes the first locale of the code. The call window then shows a
-notice with the new language and Undo. To stop a loop of changes, it never changes automatically to a language that
+while its captions are on, for every call. It takes the first locale of the code. The call window then shows Teams'
+"Spoken language has been changed" card, with Undo added. To stop a loop of changes, it never changes automatically to a language that
 the call already used: the language when captions started, each language it changed to, and each language that
 someone set. An Undo sets the old language back, and the undone language thus does not come back. A report about
 another `currentLanguage` than the call's is old and is ignored. The used languages are kept until the call ends

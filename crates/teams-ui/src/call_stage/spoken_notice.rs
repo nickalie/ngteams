@@ -71,15 +71,17 @@ impl CallStage {
                     })),
             )
         });
-        let line = format!(
-            "Captions now use the language people speak in this call. Undo sets {} back.",
-            spoken_name(&switch.from)
-        );
+        let to_start = NOTICE_LEAD.len();
+        let line = format!("{NOTICE_LEAD}{to}{NOTICE_TAIL}");
+        let bold = gpui::HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..gpui::HighlightStyle::default()
+        };
         Some(
             div()
                 .debug_selector(|| "call-spoken-notice".to_owned())
                 .occlude()
-                .w(px(360.0))
+                .w(px(320.0))
                 .max_w_full()
                 .px_3()
                 .py_2()
@@ -97,16 +99,15 @@ impl CallStage {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(Glyph::LANGUAGES.icon().size(px(16.0)))
-                        // without `min_w_0` a long language name pushes Close out
+                        .child(Glyph::SPEECH.icon().size(px(16.0)))
+                        // without `min_w_0` a long heading pushes Close out
                         .child(
                             div()
                                 .debug_selector(|| "call-spoken-notice-heading".to_owned())
                                 .flex_1()
                                 .min_w_0()
                                 .text_sm()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(SharedString::from(format!("Spoken language changed to {to}"))),
+                                .child("Spoken language has been changed"),
                         )
                         .child(close),
                 )
@@ -114,13 +115,17 @@ impl CallStage {
                     div()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(SharedString::from(line)),
+                        .child(gpui::StyledText::new(line).with_highlights([(to_start..to_start + to.len(), bold)])),
                 )
                 .children(undo.map(|undo| div().pt_1().flex().justify_end().child(undo)))
                 .into_any_element(),
         )
     }
 }
+
+/// Teams' words around the new language's name in the notice.
+const NOTICE_LEAD: &str = "Meeting language was changed to ";
+const NOTICE_TAIL: &str = ". This will change for everyone in the meeting.";
 
 /// A spoken language's name as the caption settings list it; an unknown code stays as the service sent it.
 fn spoken_name(code: &str) -> String {

@@ -54,6 +54,8 @@ impl Glyph {
     /// Teams' "Mark as unread": Lucide's glasses with its "-off" icons' slash.
     pub const GLASSES_OFF: Self = Self(include_bytes!("../assets/icons/glasses-off.svg"));
     pub const GLOBE: Self = Self(include_bytes!("../assets/icons/globe.svg"));
+    /// The call's spoken language changed (Teams' "Spoken language has been changed" notice).
+    pub const SPEECH: Self = Self(include_bytes!("../assets/icons/speech.svg"));
     /// A chat's translation (Teams' "aあ" mark beside a translated message's time).
     pub const LANGUAGES: Self = Self(include_bytes!("../assets/icons/languages.svg"));
     /// The general channel in a team's list of channels.
