@@ -46,16 +46,11 @@ fn a_topic_threads_site_is_its_teams_own() {
     // only the team the channel names, and only when the channel names no site
     let stranger = json!({"id": "19:another@thread.tacv2", "properties": {"sharepointSiteUrl": SITE}});
     assert!(ChannelFolder::from_threads_in(&cloud, CHANNEL, &topic, Some(&stranger)).is_none());
-    assert!(ChannelFolder::team_to_read(CHANNEL, &folder_thread()).is_none());
+    let general = thread(&json!({"sharepointSiteUrl": SITE, "spaceId": team_id}));
+    assert!(ChannelFolder::team_to_read(CHANNEL, &general).is_none());
     assert!(ChannelFolder::team_to_read(CHANNEL, &thread(&json!({"spaceId": CHANNEL}))).is_none());
     assert!(ChannelFolder::team_to_read(CHANNEL, &thread(&json!({"spaceId": "19:chat@thread.v2"}))).is_none());
     assert!(ChannelFolder::team_to_read(CHANNEL, &json!({"id": CHANNEL})).is_none());
-}
-
-fn folder_thread() -> Value {
-    thread(
-        &json!({"sharepointSiteUrl": SITE, "channelDocsFolderRelativeUrl": "/sites/labteam/Shared Documents/General"}),
-    )
 }
 
 #[test]

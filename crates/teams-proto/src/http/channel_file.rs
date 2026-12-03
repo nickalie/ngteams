@@ -35,16 +35,16 @@ impl<C: Credentials> HttpTransport<C> {
     /// # Errors
     /// Refused for a thread that names no folder of this cloud; else transport, credentials or service answers.
     pub async fn channel_folder(&self, channel: &str) -> Result<ChannelFolder, HttpError> {
-        let thread = self.thread_properties(channel).await?;
+        let thread = self.read_thread(channel).await?;
         let team = match ChannelFolder::team_to_read(channel, &thread) {
-            Some(team) => Some(self.thread_properties(&team).await?),
+            Some(team) => Some(self.read_thread(&team).await?),
             None => None,
         };
         ChannelFolder::from_threads_in(&self.cloud, channel, &thread, team.as_ref())
             .ok_or(HttpError::Refused(Refusal::ChannelFile))
     }
 
-    async fn thread_properties(&self, thread: &str) -> Result<serde_json::Value, HttpError> {
+    async fn read_thread(&self, thread: &str) -> Result<serde_json::Value, HttpError> {
         let answer = self
             .preflight_read(
                 crate::Service::ChatService,
