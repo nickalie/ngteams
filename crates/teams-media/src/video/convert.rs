@@ -157,6 +157,9 @@ fn by_libyuv(frame: &VideoFrame, factor: u32, width: u32, height: u32) -> Option
 /// libyuv converts the top-left `width` by `height` pixels of `frame` (packed RGB or NV12) into `planes`, BT.601
 /// limited range as [`from_rgb`]. `None` for another format.
 fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) -> Option<()> {
+    if matches!(frame.format, PixelFormat::Rgb | PixelFormat::Bgr) {
+        return packed_rgb_into(frame, planes, width, height);
+    }
     let (width, height) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
     let Planes {
         y: (y, stride_y),
@@ -189,14 +192,6 @@ fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) 
             width,
             height,
         ),
-        PixelFormat::Rgb | PixelFormat::Bgr => {
-            let planes = Planes {
-                y: (y, stride_y),
-                u: (u, stride_u),
-                v: (v, stride_v),
-            };
-            return packed_rgb_into(frame, planes, width, height);
-        }
         PixelFormat::Nv12 => {
             let (luma, chroma) = frame
                 .data
@@ -222,35 +217,50 @@ fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) 
 }
 
 /// libyuv converts the top-left `width` by `height` pixels of `frame` (three bytes a pixel) into `planes`; `None` for a
-/// plane or source too short for its rows.
-fn packed_rgb_into(frame: &VideoFrame, planes: Planes<'_>, width: c_int, height: c_int) -> Option<()> {
+/// stride narrower than its row, a plane or source too short for its rows, or a conversion that libyuv refuses.
+fn packed_rgb_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) -> Option<()> {
     let Planes {
         y: (y, stride_y),
         u: (u, stride_u),
         v: (v, stride_v),
     } = planes;
-    let rows = to_usize(height.unsigned_abs());
+    let (rows, chroma_rows) = (to_usize(height), to_usize(height.div_ceil(2)));
+    let (columns, chroma_columns) = (to_usize(width), to_usize(width.div_ceil(2)));
     let fits = [
-        (frame.data.len(), frame.stride, rows),
-        (y.len(), stride_y, rows),
-        (u.len(), stride_u, rows / 2),
-        (v.len(), stride_v, rows / 2),
+        (frame.data.len(), frame.stride, columns.checked_mul(3)?, rows),
+        (y.len(), stride_y, columns, rows),
+        (u.len(), stride_u, chroma_columns, chroma_rows),
+        (v.len(), stride_v, chroma_columns, chroma_rows),
     ]
     .into_iter()
-    .all(|(length, stride, rows)| length >= to_usize(stride) * rows);
-    let strides = [frame.stride, stride_y, stride_u, stride_v].map(|stride| c_int::try_from(stride).ok());
-    let (true, [Some(stride), Some(stride_y), Some(stride_u), Some(stride_v)]) = (fits, strides) else {
+    .all(|(length, stride, row, rows)| {
+        let stride = to_usize(stride);
+        stride >= row && stride.checked_mul(rows).is_some_and(|size| length >= size)
+    });
+    let sizes = [frame.stride, stride_y, stride_u, stride_v, width, height].map(|value| c_int::try_from(value).ok());
+    let [
+        Some(stride),
+        Some(stride_y),
+        Some(stride_u),
+        Some(stride_v),
+        Some(width),
+        Some(height),
+    ] = sizes
+    else {
         return None;
     };
+    if !fits {
+        return None;
+    }
     let convert = if frame.format == PixelFormat::Rgb {
         RAWToI420
     } else {
         RGB24ToI420
     };
-    // SAFETY: the source holds `height` rows `stride` bytes apart (checked above), each row at least `width` pixels of
-    // three bytes ([`holds`]), which libyuv only reads; each plane holds its rows at its stride (checked above), which
-    // libyuv writes and no further
-    unsafe {
+    // SAFETY: the source holds `height` rows of at least `width` three-byte pixels `stride` bytes apart, which libyuv
+    // only reads; each plane holds its rows (`height`, or half of it rounded up) of at least its width (`width`, or
+    // half of it rounded up) at its stride, which libyuv writes and no further (all checked above)
+    let failed = unsafe {
         convert(
             frame.data.as_ptr(),
             stride,
@@ -262,9 +272,9 @@ fn packed_rgb_into(frame: &VideoFrame, planes: Planes<'_>, width: c_int, height:
             stride_v,
             width,
             height,
-        );
-    }
-    Some(())
+        )
+    };
+    (failed == 0).then_some(())
 }
 
 unsafe extern "C" {
@@ -696,6 +706,28 @@ mod tests {
             v: (v, 2),
         };
         assert!(libyuv_into(&frame, planes, 4, 4).is_none());
+        let (odd, _) = blocks(PixelFormat::Bgr, 4, 3);
+        let mut luma = [0_u8; 12];
+        let mut chroma = [0_u8; 4];
+        let (u, v) = chroma.split_at_mut(2);
+        let one_chroma_row_short = Planes {
+            y: (&mut luma, 4),
+            u: (u, 2),
+            v: (v, 2),
+        };
+        assert!(libyuv_into(&odd, one_chroma_row_short, 4, 3).is_none());
+        let mut narrow = [0_u8; 24];
+        let (y, chroma) = narrow.split_at_mut(16);
+        let (u, v) = chroma.split_at_mut(4);
+        let narrow_chroma = Planes {
+            y: (y, 4),
+            u: (u, 1),
+            v: (v, 1),
+        };
+        assert!(libyuv_into(&frame, narrow_chroma, 4, 4).is_none());
+        let mut short_source = frame.clone();
+        short_source.stride = 11;
+        assert!(libyuv_into(&short_source, planes_of(&mut [0; 24], 4), 4, 4).is_none());
         assert!(libyuv_into(&solid(PixelFormat::Yuy2, 4, 4, &[0]), planes_of(&mut [0; 24], 4), 4, 4).is_none());
     }
 
