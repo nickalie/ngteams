@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 use super::compose::Compositor;
 use super::*;
 
+mod blur;
 mod refine;
 mod reuse;
 mod scaled;

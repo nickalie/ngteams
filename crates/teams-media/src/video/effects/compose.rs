@@ -244,7 +244,7 @@ pub(super) fn taps(from: usize, to: usize) -> Vec<(usize, usize, u32)> {
 
 /// How many pixels a side of the blur's cell takes in a frame `width` wide: about 80 cells across, even (a chroma
 /// cell is half as many).
-fn blur_factor(width: usize) -> usize {
+pub(super) fn blur_factor(width: usize) -> usize {
     ((width / 80).max(2) + 1) & !1
 }
 
@@ -273,6 +273,8 @@ pub(super) struct Compositor {
     /// The mask at the frame's luma size, and at its chroma size.
     alpha: Vec<u8>,
     alpha_chroma: Vec<u8>,
+    /// The blur's grids and rows.
+    cells: CellBlur,
 }
 
 /// One plane of a frame: its bytes, width and height.
@@ -290,24 +292,16 @@ impl Compositor {
         let factor = blur_factor(width);
         let cells = (width.div_ceil(factor), height.div_ceil(factor));
         let chroma_cells = ((width / 2).div_ceil(factor / 2), (height / 2).div_ceil(factor / 2));
-        self.blur_luma = Some(Resampler::kept(self.blur_luma.take(), cells, (width, height)));
-        self.blur_chroma = Some(Resampler::kept(
-            self.blur_chroma.take(),
-            chroma_cells,
-            (width / 2, height / 2),
-        ));
+        let mut to_luma = Resampler::kept(self.blur_luma.take(), cells, (width, height));
+        let mut to_chroma = Resampler::kept(self.blur_chroma.take(), chroma_cells, (width / 2, height / 2));
         let [luma, u_plane, v_plane] = planes(frame);
-        let (alpha, alpha_chroma) = (&self.alpha, &self.alpha_chroma);
-        for (plane, alpha, step, resampler) in [
-            (luma, alpha, factor, &self.blur_luma),
-            (u_plane, alpha_chroma, factor / 2, &self.blur_chroma),
-            (v_plane, alpha_chroma, factor / 2, &self.blur_chroma),
-        ] {
-            let Some(resampler) = resampler else { continue };
-            let small = blurred_cells(&plane, alpha, step, resampler.from);
-            let mut vertical = Vec::new();
-            blend_rows(plane, alpha, |row, out| resampler.row(&small, row, out, &mut vertical));
+        self.cells.blur_plane(luma, &self.alpha, factor, &mut to_luma);
+        for chroma in [u_plane, v_plane] {
+            self.cells
+                .blur_plane(chroma, &self.alpha_chroma, factor / 2, &mut to_chroma);
         }
+        self.blur_luma = Some(to_luma);
+        self.blur_chroma = Some(to_chroma);
     }
 
     /// Puts `picture` (I420 at `frame`'s size) behind the person in `frame`, `mask` saying where the person is.
@@ -325,13 +319,7 @@ impl Compositor {
             (u_plane, &self.alpha_chroma, luma_size),
             (v_plane, &self.alpha_chroma, luma_size + chroma_size),
         ] {
-            let width = plane.width;
-            let source = &picture.data[from..];
-            blend_rows(plane, alpha, |row, out| {
-                if let Some(line) = source.get(row * width..(row + 1) * width) {
-                    out.copy_from_slice(line);
-                }
-            });
+            blend_plane(plane, alpha, &picture.data[from..]);
         }
     }
 
@@ -384,113 +372,167 @@ fn planes(frame: &mut VideoFrame) -> [Plane<'_>; 3] {
     ]
 }
 
-/// Blends each row of `plane` toward the background row `background` makes, by `alpha` (255 keeps the frame).
-fn blend_rows(plane: Plane<'_>, alpha: &[u8], mut background: impl FnMut(usize, &mut [u8])) {
-    let Plane { data, width, height } = plane;
-    let mut behind = vec![0_u8; width];
-    for (row, (line, weights)) in data
-        .chunks_exact_mut(width)
-        .zip(alpha.chunks_exact(width))
-        .take(height)
-        .enumerate()
-    {
-        if weights.iter().all(|&weight| weight == 255) {
-            continue;
-        }
-        background(row, &mut behind);
-        for ((front, &back), &weight) in line.iter_mut().zip(&behind).zip(weights) {
-            let weight = u32::from(weight);
-            *front = narrow((u32::from(*front) * weight + u32::from(back) * (255 - weight) + 127) / 255);
-        }
+/// Blends `plane` toward `background` (a plane of its size), by `alpha` (255 keeps the frame).
+fn blend_plane(Plane { data, width, height }: Plane<'_>, alpha: &[u8], background: &[u8]) {
+    for ((front, &back), &weight) in data.iter_mut().zip(background).zip(alpha).take(width * height) {
+        *front = blend(*front, back, weight);
     }
 }
 
-/// `plane`'s background in cells of `step` pixels (`cells` across and down), blurred: each cell the mean of its
-/// pixels weighted by how much they are background (the person counts next to nothing, so they don't spread into it),
-/// then box-blurred [`BLUR_PASSES`] times each way.
-fn blurred_cells(plane: &Plane<'_>, alpha: &[u8], step: usize, cells: (usize, usize)) -> Vec<u8> {
-    let (across, down) = cells;
-    let mut sums = vec![0.0_f64; across * down];
-    let mut weights = vec![0.0_f64; across * down];
-    // every other pixel each way is plenty for a blur this wide
-    let sample = if step >= 4 { 2 } else { 1 };
-    for (row, (line, line_alpha)) in plane
-        .data
-        .chunks_exact(plane.width)
-        .zip(alpha.chunks_exact(plane.width))
-        .take(plane.height)
-        .enumerate()
-        .step_by(sample)
-    {
-        let cell_row = (row / step).min(down - 1) * across;
-        for (cell, (pixels, pixel_alpha)) in line.chunks(step).zip(line_alpha.chunks(step)).enumerate() {
-            let (mut sum, mut weight) = (0_u32, 0_u32);
-            for (&value, &person) in pixels.iter().zip(pixel_alpha).step_by(sample) {
-                let background = 256 - u32::from(person);
-                sum += u32::from(value) * background;
-                weight += background;
+/// `front` blended toward `back` by `weight` (255 keeps `front`), rounded to the nearest. In 16 bits, eight to a
+/// vector: the sum is at most 255 · 255 + 127, and `(x + 1 + (x >> 8)) >> 8` is `x / 255` below 2^16 - 1.
+pub(super) fn blend(front: u8, back: u8, weight: u8) -> u8 {
+    let weight = u16::from(weight);
+    let sum = u16::from(front) * weight + u16::from(back) * (255 - weight) + 127;
+    narrow_word((sum + 1 + (sum >> 8)) >> 8)
+}
+
+/// A 16-bit value known to be at most 255 as a byte.
+#[expect(clippy::cast_possible_truncation, reason = "the callers' values are at most 255")]
+fn narrow_word(value: u16) -> u8 {
+    value as u8
+}
+
+/// The blur's cell grids and rows, kept between frames so that a frame allocates nothing.
+#[derive(Default)]
+struct CellBlur {
+    /// Per cell: its pixels weighted by how much they are background, and those weights, box-summed.
+    sums: Vec<u64>,
+    weights: Vec<u64>,
+    /// A copy of the grid (or of one line of it, its ends repeated) that a box sum reads.
+    copy: Vec<u64>,
+    /// One row of cells: the sums and weights of each column over the cell's rows.
+    column_sums: Vec<u32>,
+    column_weights: Vec<u32>,
+    /// The blurred cells as bytes, and scaled up to the plane.
+    small: Vec<u8>,
+    background: Vec<u8>,
+}
+
+impl CellBlur {
+    /// Blurs the background of `plane` in cells of `step` pixels. `resampler` scales the cells up to the plane.
+    fn blur_plane(&mut self, plane: Plane<'_>, alpha: &[u8], step: usize, resampler: &mut Resampler) {
+        self.blur_cells(&plane, alpha, step, resampler.from);
+        resampler.scale(&self.small, &mut self.background);
+        blend_plane(plane, alpha, &self.background);
+    }
+
+    /// `plane`'s background in cells of `step` pixels (`cells` across and down), blurred, into [`CellBlur::small`]:
+    /// each cell the mean of its pixels weighted by how much they are background (the person counts next to nothing,
+    /// so that the person does not spread into it), then box-blurred [`BLUR_PASSES`] times each way.
+    fn blur_cells(&mut self, plane: &Plane<'_>, alpha: &[u8], step: usize, cells: (usize, usize)) {
+        let (across, down) = cells;
+        self.gather(plane, alpha, step, cells);
+        for values in [&mut self.sums, &mut self.weights] {
+            for _ in 0..BLUR_PASSES {
+                for line in values.chunks_exact_mut(across) {
+                    window_line(line, &mut self.copy);
+                }
             }
-            let at = cell_row + cell.min(across - 1);
-            sums[at] += f64::from(sum);
-            weights[at] += f64::from(weight);
+            for _ in 0..BLUR_PASSES {
+                window_columns(values, &mut self.copy, across, down);
+            }
+        }
+        // the box sums are the means times this; a mean weight below 1 counts as 1, as it did in the means
+        let scale = u64::try_from((2 * BLUR_RADIUS + 1).pow(2 * u32::try_from(BLUR_PASSES).unwrap_or(0))).unwrap_or(1);
+        self.small.clear();
+        self.small
+            .extend(self.sums.iter().zip(&self.weights).map(|(&sum, &weight)| {
+                let weight = weight.max(scale);
+                u8::try_from((2 * sum + weight) / (2 * weight)).unwrap_or(u8::MAX)
+            }));
+    }
+
+    /// The sums and weights of each cell of `plane`, from every other pixel each way when a cell is 4 pixels or more
+    /// (plenty for a blur this wide). The rows of a cell are summed per column first, which vectorizes.
+    fn gather(&mut self, plane: &Plane<'_>, alpha: &[u8], step: usize, (across, down): (usize, usize)) {
+        for values in [&mut self.sums, &mut self.weights] {
+            values.clear();
+            values.resize(across * down, 0);
+        }
+        let (width, sample) = (plane.width, if step >= 4 { 2 } else { 1 });
+        if width == 0 {
+            return;
+        }
+        let size = width * plane.height;
+        let rows = plane.data[..size]
+            .chunks(step * width)
+            .zip(alpha[..size].chunks(step * width));
+        for (cell_row, (lines, line_alphas)) in rows.enumerate().take(down) {
+            self.column_sums.clear();
+            self.column_sums.resize(width, 0);
+            self.column_weights.clear();
+            self.column_weights.resize(width, 0);
+            // the sampled rows are the even rows of the plane, also where a cell starts on an odd one
+            let first = cell_row * step % sample;
+            let sampled = lines.chunks_exact(width).zip(line_alphas.chunks_exact(width));
+            for (line, line_alpha) in sampled.skip(first).step_by(sample) {
+                add_columns(&mut self.column_sums, &mut self.column_weights, line, line_alpha);
+            }
+            let cells = self.sums[cell_row * across..(cell_row + 1) * across]
+                .iter_mut()
+                .zip(&mut self.weights[cell_row * across..(cell_row + 1) * across]);
+            let columns = self.column_sums.chunks(step).zip(self.column_weights.chunks(step));
+            for ((sum, weight), (sums, weights)) in cells.zip(columns) {
+                *sum = sums.iter().step_by(sample).map(|&value| u64::from(value)).sum();
+                *weight = weights.iter().step_by(sample).map(|&value| u64::from(value)).sum();
+            }
         }
     }
-    for _ in 0..BLUR_PASSES {
-        for values in [&mut sums, &mut weights] {
-            box_blur(values, across, down);
-        }
-    }
-    sums.iter()
-        .zip(&weights)
-        .map(|(&sum, &weight)| to_u8(sum / weight.max(1.0)))
-        .collect()
 }
 
-/// One box blur of [`BLUR_RADIUS`] along the rows, then along the columns, of a grid `across` by `down`; the edges
-/// repeat.
-fn box_blur(values: &mut [f64], across: usize, down: usize) {
-    let mut line = Vec::new();
-    for row in values.chunks_exact_mut(across) {
-        blur_line(row, &mut line);
-    }
-    let mut column = vec![0.0; down];
-    for x in 0..across {
-        for (y, value) in column.iter_mut().enumerate() {
-            *value = values[y * across + x];
-        }
-        blur_line(&mut column, &mut line);
-        for (y, value) in column.iter().enumerate() {
-            values[y * across + x] = *value;
-        }
+/// Adds each pixel of `line` weighted by how much it is background (`line_alpha`) to its column's sum, and that
+/// weight to its column's weight. All four the same length, so that the loop has no bounds checks and vectorizes.
+fn add_columns(sums: &mut [u32], weights: &mut [u32], line: &[u8], line_alpha: &[u8]) {
+    let width = sums.len().min(weights.len()).min(line.len()).min(line_alpha.len());
+    let (sums, weights, line, line_alpha) = (
+        &mut sums[..width],
+        &mut weights[..width],
+        &line[..width],
+        &line_alpha[..width],
+    );
+    for x in 0..width {
+        let background = 256 - u16::from(line_alpha[x]);
+        sums[x] += u32::from(u16::from(line[x]) * background);
+        weights[x] += u32::from(background);
     }
 }
 
-/// A running box blur of [`BLUR_RADIUS`] over `values`, `scratch` its copy.
-fn blur_line(values: &mut [f64], scratch: &mut Vec<f64>) {
-    let Some(last) = values.len().checked_sub(1) else {
+/// Each value of `line` made the sum of the window of [`BLUR_RADIUS`] around it, the ends repeated; `padded` is
+/// scratch.
+fn window_line(line: &mut [u64], padded: &mut Vec<u64>) {
+    let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
         return;
     };
-    scratch.clear();
-    scratch.extend_from_slice(values);
-    let at = |index: isize| scratch[usize::try_from(index).unwrap_or(0).min(last)];
-    let radius = isize::try_from(BLUR_RADIUS).unwrap_or(1);
-    let width = f64::from(u32::try_from(2 * BLUR_RADIUS + 1).unwrap_or(1));
-    let mut sum: f64 = (-radius..=radius).map(at).sum();
-    for (index, value) in values.iter_mut().enumerate() {
-        *value = sum / width;
-        let index = isize::try_from(index).unwrap_or(0);
-        sum += at(index + radius + 1) - at(index - radius);
+    padded.clear();
+    padded.extend(std::iter::repeat_n(first, BLUR_RADIUS));
+    padded.extend_from_slice(line);
+    padded.extend(std::iter::repeat_n(last, BLUR_RADIUS));
+    line.fill(0);
+    for offset in 0..=2 * BLUR_RADIUS {
+        for (out, &value) in line.iter_mut().zip(&padded[offset..]) {
+            *out += value;
+        }
     }
 }
 
-/// A value in `[0, 255]` as a byte.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to [0, 255] first"
-)]
-fn to_u8(value: f64) -> u8 {
-    value.round().clamp(0.0, 255.0) as u8
+/// Each value of a grid `across` by `down` made the sum of the window of [`BLUR_RADIUS`] around it in its column,
+/// the ends repeated; `copy` is scratch. A row at a time, so that the sums go along the rows.
+fn window_columns(values: &mut [u64], copy: &mut Vec<u64>, across: usize, down: usize) {
+    let Some(last) = down.checked_sub(1) else {
+        return;
+    };
+    copy.clear();
+    copy.extend_from_slice(values);
+    for (row, line) in values.chunks_exact_mut(across).enumerate() {
+        line.fill(0);
+        for offset in 0..=2 * BLUR_RADIUS {
+            let source = (row + offset).saturating_sub(BLUR_RADIUS).min(last) * across;
+            for (out, &value) in line.iter_mut().zip(&copy[source..source + across]) {
+                *out += value;
+            }
+        }
+    }
 }
 
 /// `backdrop` as I420 at `width` by `height`: scaled to cover the frame and cropped to it, centred.
