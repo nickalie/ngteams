@@ -103,7 +103,12 @@ context = { "crates/teams-call/src/track.rs" = "4931ee95d5a2beb38137e60ac8c32ad7
 [unmapped_sources."crates/teams-media/src/video/effects/tests.rs"]
 sha256 = "693f18108fd7f9b174182fc7ab9d157d37340878dc953862970fe1d7e0c9f8a7"
 reason = "unit-test module included only by effects.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-media/src/video/effects.rs" = "31eff9d228783721a4b63e6fc7cd13b0806098cdd75786f0fb776442b6df7f8c" }
+context = { "crates/teams-media/src/video/effects.rs" = "de60eda27bfbc7eacbfed4142767f80d466ac664da5fd4ceca86336b549e08fb" }
+
+[unmapped_sources."crates/teams-media/src/video/timings/tests.rs"]
+sha256 = "edd70ea41b5cf7c0ddb039509cfb6171ba186834cdd71c63835131d15fb6e2a3"
+reason = "unit-test module (the stage clocks, the windows of the meter, the CPU shares and the log line) included only by timings.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
+context = { "crates/teams-media/src/video/timings.rs" = "8e5b69946bee0a9a61c6a8652f30502885d1f28059b182c4336ced289f409412" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/refine.rs"]
 sha256 = "69d9c11b3130929471b738cfe2950402006ffb1a2d20a33fde1cfa6cd625bbef"
@@ -151,7 +156,7 @@ sha256 = "420b3401f026412d21bac6569e96c538dbc79faccbcbd5176a9cc0bc06070d27"
 reason = "module declarations and derived error type only; no authored executable bodies"
 
 [unmapped_sources."crates/teams-media/src/video.rs"]
-sha256 = "4f27776ff2e3d9d662467a5ecb6542670137e2e47658e9d5b3dc26196987a972"
+sha256 = "e2211827155b0495a515cf517e26f130e2dcf8404c5dd72b0c7ab6afb31ec4a7"
 reason = "module declarations, documentation and an integer constant only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/lib.rs"]
@@ -699,7 +704,7 @@ context = { "crates/teams-media/src/processing.rs" = "b6a1717fde886509db286dc431
 [unmapped_sources."crates/teams-media/src/video/effects/no_model.rs"]
 sha256 = "f9b66fb2d9c4991270f4a5861aa85a44923f0a0a1e5c507e4547c0960c80cb70"
 reason = "segmenter of the build without the effects feature (an all-background mask); selected by cfg(not(feature = \"effects\")) in effects.rs, checked by the macOS portability workflow"
-context = { "crates/teams-media/src/video/effects.rs" = "31eff9d228783721a4b63e6fc7cd13b0806098cdd75786f0fb776442b6df7f8c" }
+context = { "crates/teams-media/src/video/effects.rs" = "de60eda27bfbc7eacbfed4142767f80d466ac664da5fd4ceca86336b549e08fb" }
 
 [unmapped_sources."crates/teams-auth/src/secrets/macos.rs"]
 sha256 = "16567d5d2542516f7e22cff100a28da238e36f5fadea33d4266375ed372b5b32"
