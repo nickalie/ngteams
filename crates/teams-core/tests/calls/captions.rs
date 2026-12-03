@@ -109,7 +109,7 @@ pub(super) async fn enable(lab: &Lab, account: &mut Account, call: CallId) {
     phase(account, call, CaptionPhase::On).await;
 }
 
-async fn language(account: &Account, call: CallId, value: &str) {
+pub(super) async fn language(account: &Account, call: CallId, value: &str) {
     let deadline = tokio::time::Instant::now() + WAIT;
     loop {
         match account

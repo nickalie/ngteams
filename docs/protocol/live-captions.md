@@ -140,7 +140,7 @@ service hears another language than the call's spoken language:
 locale. Teams' calling configuration (`languageLocaleMappings`, captured 2026-12-01) maps each code to its locales,
 for example `de` to `de-de` and `de-ch`, and `zhh` to `zh-hk`. The table is in `teams_proto::captions` (`detect.rs`).
 A report is a mismatch only when the code is in that table and its locales do not include `currentLanguage`. A code
-outside the table is not a mismatch. Teams then picks a locale for the code: the only one, else one that the user
+outside the table, a locale too (no capture showed one there), is not a mismatch. Teams then picks a locale for the code: the only one, else one that the user
 chose before, else the user's interface locale, else the first one.
 
 Static inspection of the web client (2026-11-22 capture) shows how browser Teams uses the event. It confirms or
@@ -163,7 +163,9 @@ while its captions are on, for every call. It takes the first locale of the code
 the call already used: the language when captions started, each language it changed to, and each language that
 someone set. An Undo sets the old language back, and the undone language thus does not come back. A report about
 another `currentLanguage` than the call's is old and is ignored. The used languages are kept until the call ends
-(`crates/teams-core/src/calling/captions.rs`).
+(`crates/teams-core/src/calling/captions.rs`). A failed Undo shows the card again, so that Undo can be done again. A
+failed automatic change shows an error that does not ask for a retry, because the client does not try that language
+again.
 Future translated-caption support should preserve audio timestamp, track language and speaker when identifying utterances.
 
 The app's own "Save live captions of every call" (off by default) is the one exception to keeping the text out of

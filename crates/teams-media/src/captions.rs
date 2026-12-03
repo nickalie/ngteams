@@ -31,10 +31,9 @@ impl fmt::Debug for Caption {
 }
 
 /// The service's `LanguageMismatch` event: the language it heard differs from the call's spoken language. Both codes
-/// are kept as the service sent them (lower case); a code the client does not know stays unknown to it.
+/// are lowercased; a code the client does not know stays unknown to it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct LanguageMismatch {
-    pub speaker: Option<String>,
     /// The spoken language the service used when it heard the speech (a locale such as `en-us`).
     pub current: String,
     /// The language the service heard (a language code such as `de`).
@@ -124,7 +123,6 @@ fn mismatches(body: &Value) -> Vec<LanguageMismatch> {
                     .map(|code| code.to_ascii_lowercase())
             };
             Some(LanguageMismatch {
-                speaker: bounded(event, "userId", 256),
                 current: code("currentLanguage")?,
                 detected: code("detectedLanguage")?,
             })
@@ -211,7 +209,6 @@ mod tests {
         assert_eq!(
             received.mismatches,
             [LanguageMismatch {
-                speaker: Some("8:orgid:00000000-0000-4000-8000-00000000000a".into()),
                 current: "en-us".into(),
                 detected: "de".into(),
             }]

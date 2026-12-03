@@ -1,7 +1,6 @@
 //! The notice that the spoken language changed by itself: it names the new language, its Undo asks the engine to set
 //! the old one back, and it goes on Close, after its time, or when the change is gone. Every code here is synthetic.
 
-use gpui::VisualTestContext;
 use teams_core::{CallAction, CallCaptions, CaptionPhase, Event, LanguageSwitch};
 use teams_ui::call_stage::SPOKEN_NOTICE_SHOWN_FOR;
 
@@ -25,10 +24,6 @@ fn switched(rig: &Rig, switch: Option<(&str, &str, u64)>) {
     rig.cx.run_until_parked();
 }
 
-fn heading(window: &mut VisualTestContext) -> bool {
-    drawn(window, "call-spoken-notice-heading")
-}
-
 #[test]
 fn the_notice_names_the_new_language_and_its_undo_asks_the_engine() {
     let (rig, _windows, window) = caption_stage();
@@ -37,7 +32,6 @@ fn the_notice_names_the_new_language_and_its_undo_asks_the_engine() {
 
     switched(&rig, Some(("en-us", "de-de", 1)));
     assert!(drawn(window, "call-spoken-notice"));
-    assert!(heading(window));
     click(window, "call-spoken-notice-undo");
     assert!(matches!(
         actions(&rig).last(),

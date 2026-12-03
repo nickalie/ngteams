@@ -52,12 +52,6 @@ impl CallStage {
     pub(super) fn spoken_notice(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let switch = self.spoken_notice.shown.as_ref()?;
         let to = spoken_name(&switch.to);
-        let close = selected_by(
-            "call-spoken-notice-close",
-            icon_button("call-spoken-notice-close", Glyph::X, "Close")
-                .xsmall()
-                .on_click(cx.listener(|this, _, _, cx| this.spoken_notice_close(cx))),
-        );
         let undo = (!self.core.read_only()).then(|| {
             selected_by(
                 "call-spoken-notice-undo",
@@ -72,54 +66,20 @@ impl CallStage {
             )
         });
         let to_start = NOTICE_LEAD.len();
-        let line = format!("{NOTICE_LEAD}{to}{NOTICE_TAIL}");
+        let text = format!("{NOTICE_LEAD}{to}{NOTICE_TAIL}");
         let bold = gpui::HighlightStyle {
             font_weight: Some(gpui::FontWeight::BOLD),
             ..gpui::HighlightStyle::default()
         };
-        Some(
-            div()
-                .debug_selector(|| "call-spoken-notice".to_owned())
-                .occlude()
-                .w(px(320.0))
-                .max_w_full()
-                .px_3()
-                .py_2()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface))
-                .text_color(rgb(palette.foreground))
-                .shadow_md()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(Glyph::SPEECH.icon().size(px(16.0)))
-                        // without `min_w_0` a long heading pushes Close out
-                        .child(
-                            div()
-                                .debug_selector(|| "call-spoken-notice-heading".to_owned())
-                                .flex_1()
-                                .min_w_0()
-                                .text_sm()
-                                .child("Spoken language has been changed"),
-                        )
-                        .child(close),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(palette.muted_foreground))
-                        .child(gpui::StyledText::new(line).with_highlights([(to_start..to_start + to.len(), bold)])),
-                )
-                .children(undo.map(|undo| div().pt_1().flex().justify_end().child(undo)))
-                .into_any_element(),
-        )
+        let line = div()
+            .child(gpui::StyledText::new(text).with_highlights([(to_start..to_start + to.len(), bold)]))
+            .children(undo.map(|undo| div().pt_1().flex().justify_end().child(undo)));
+        Some(meeting::notice(
+            ("call-spoken-notice", Glyph::SPEECH, "Spoken language has been changed"),
+            line,
+            palette,
+            cx.listener(|this, _, _, cx| this.spoken_notice_close(cx)),
+        ))
     }
 }
 

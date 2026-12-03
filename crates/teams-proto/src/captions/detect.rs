@@ -52,14 +52,11 @@ const LANGUAGE_LOCALES: &[(&str, &[&str])] = &[
     ("sr", &["sr-rs"]),
 ];
 
-/// The spoken-language locales a detected language covers, the default first; empty for a code the table lacks.
-/// A detected value that is itself an offered spoken language covers only itself.
+/// The spoken-language locales a detected language covers, the default first; empty for a code the table lacks, a
+/// locale too: no capture showed one there.
 #[must_use]
 pub fn detected_locales(detected: &str) -> Vec<&'static str> {
     let detected = detected.to_ascii_lowercase();
-    if let Some((code, _)) = SPOKEN_LANGUAGES.iter().find(|(code, _)| *code == detected) {
-        return vec![*code];
-    }
     LANGUAGE_LOCALES
         .iter()
         .find(|(code, _)| *code == detected)
@@ -88,7 +85,7 @@ mod tests {
     fn a_language_code_maps_to_its_offered_locales() {
         assert_eq!(detected_locales("DE"), ["de-de", "de-ch"]);
         assert_eq!(detected_locales("zhh"), ["zh-hk"]);
-        assert_eq!(detected_locales("en-gb"), ["en-gb"]);
+        assert!(detected_locales("en-gb").is_empty());
         // Icelandic is mapped but no spoken language offers it
         assert!(detected_locales("is").is_empty());
         assert!(detected_locales("xx").is_empty());

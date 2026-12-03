@@ -65,11 +65,11 @@ pub(super) enum Operation {
 #[cfg(feature = "calls")]
 enum Switching {
     /// The user picked the language.
-    Chosen,
+    Chosen(String),
     /// The service heard another language.
     Followed { from: String, to: String },
     /// The user undid the last automatic change: the language set back.
-    Undo(String),
+    Undo(LanguageSwitch),
 }
 
 /// The spoken languages one call used (see the module docs).
@@ -190,7 +190,7 @@ where
         }
         let write = self.calls.caption_command(call, Some(language))?;
         self.captions.view.error = None;
-        self.captions.switching = Some(Switching::Chosen);
+        self.captions.switching = Some(Switching::Chosen(language.to_ascii_lowercase()));
         self.caption_send(Operation::Language, write);
         Ok(call)
     }
@@ -209,7 +209,7 @@ where
         let write = self.calls.caption_command(call, Some(&switch.from))?;
         self.captions.view.error = None;
         self.captions.view.switched = None;
-        self.captions.switching = Some(Switching::Undo(switch.from));
+        self.captions.switching = Some(Switching::Undo(switch));
         self.caption_send(Operation::Language, write);
         self.caption_emit();
         Ok(call)
@@ -316,27 +316,41 @@ where
     }
 
     fn caption_language_written(&mut self, success: bool) {
-        let switching = self.captions.switching.take();
-        if !success {
-            self.captions.view.error = Some("The meeting spoken language could not be changed. Try again.".into());
-            self.caption_emit();
-            return;
-        }
-        let view = &mut self.captions.view;
-        match switching {
-            Some(Switching::Followed { from, to }) => {
-                self.captions.spoken.serial += 1;
-                view.spoken_language.clone_from(&to);
-                view.switched = Some(LanguageSwitch {
-                    from,
-                    to,
-                    serial: self.captions.spoken.serial,
-                });
+        match self.captions.switching.take() {
+            Some(Switching::Followed { from, to }) if success => {
+                self.captions.view.spoken_language.clone_from(&to);
+                self.caption_switched(from, to);
             }
-            Some(Switching::Undo(language)) => view.spoken_language = language,
-            Some(Switching::Chosen) | None => view.switched = None,
+            // the loop guard does not try it again, so the words do not ask for that
+            Some(Switching::Followed { .. }) => {
+                self.captions.view.error =
+                    Some("The meeting spoken language could not follow the language heard.".into());
+            }
+            Some(Switching::Undo(switch)) if success => self.captions.view.spoken_language = switch.from,
+            // the notice comes back with a new serial, so that Undo can be done again
+            Some(Switching::Undo(switch)) => {
+                self.captions.view.error = Some(LANGUAGE_FAILED.into());
+                self.caption_switched(switch.from, switch.to);
+            }
+            Some(Switching::Chosen(language)) if success => {
+                // at once: a mismatch report about the old language must not change it
+                self.captions.spoken.note(&language);
+                self.captions.view.spoken_language = language;
+                self.captions.view.switched = None;
+            }
+            Some(Switching::Chosen(_)) => self.captions.view.error = Some(LANGUAGE_FAILED.into()),
+            None => {}
         }
         self.caption_emit();
+    }
+
+    fn caption_switched(&mut self, from: String, to: String) {
+        self.captions.spoken.serial += 1;
+        self.captions.view.switched = Some(LanguageSwitch {
+            from,
+            to,
+            serial: self.captions.spoken.serial,
+        });
     }
 
     pub(super) fn caption_fail(&mut self, message: &str) {
@@ -398,6 +412,9 @@ where
         }
     }
 }
+
+#[cfg(feature = "calls")]
+const LANGUAGE_FAILED: &str = "The meeting spoken language could not be changed. Try again.";
 
 #[cfg(feature = "calls")]
 fn update(lines: &mut Vec<Caption>, line: Caption) {

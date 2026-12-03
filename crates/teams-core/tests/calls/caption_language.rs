@@ -7,7 +7,7 @@ use teams_core::{CallAction, CallCaptions, CallId, CaptionPhase, End, Event, Lan
 use teams_media::mcp::{MIXER_RECIPIENT, Packetizer};
 use teams_mock::LAB_A;
 
-use super::captions::{COMMAND_END, connected, enable, phase};
+use super::captions::{COMMAND_END, connected, enable, language, phase};
 use super::support::{Account, Lab};
 
 const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -180,8 +180,9 @@ async fn hidden_and_shown_again(lab: &Lab, a: &mut Account, call: CallId, packet
     assert_eq!(languages_sent(lab).await, ["de-de", "en-us", "fr-fr", "it-it"]);
 }
 
-/// Two speakers in two languages: one change, then no change back and forth. A change the service refuses shows the
-/// error, and the same language is not tried again.
+/// Two speakers in two languages: one change, then no change back and forth. A change the service refuses shows an
+/// error that asks for no retry, and the same language is not tried again. An Undo the service refuses brings the
+/// notice back, so that the Undo can be done again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_languages_in_turn_change_the_language_once_and_a_refused_change_is_not_retried() {
     let (lab, mut a, call) = connected().await;
@@ -211,9 +212,74 @@ async fn two_languages_in_turn_change_the_language_once_and_a_refused_change_is_
     assert_eq!(refused.phase, CaptionPhase::On);
     assert_eq!(refused.spoken_language, "es-mx");
     assert_eq!(refused.switched.as_ref().map(|switch| switch.serial), Some(1));
+    assert!(!refused.error.unwrap().contains("Try again"));
     heard(&lab, &mut packets, "es-mx", "ja");
     barrier(&lab, &mut a, call, &mut packets, "Again").await;
     assert_eq!(languages_sent(&lab).await, ["es-mx", "ja-jp"]);
+
+    refused_undo(&lab, &mut a, call).await;
+
+    a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
+    assert_eq!(a.ended(call).await, End::HungUp);
+}
+
+/// An Undo answered 403: the change comes back with a new serial and the error; a second Undo then sets it back.
+async fn refused_undo(lab: &Lab, a: &mut Account, call: CallId) {
+    let undo = CallAction::CaptionLanguageUndo { call };
+    lab.mock.answer_next("POST", COMMAND_END, 403, &json!({})).await;
+    a.handle.requests().call(undo.clone()).await.unwrap();
+    let again = switched(a, call, 2).await;
+    assert_eq!(
+        again.switched,
+        Some(LanguageSwitch {
+            from: "en-us".into(),
+            to: "es-mx".into(),
+            serial: 2
+        })
+    );
+    assert!(again.error.unwrap().contains("Try again"));
+    assert_eq!(again.spoken_language, "es-mx");
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    a.handle.requests().call(undo).await.unwrap();
+    let undone = a
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions }
+                if *of == call && captions.switched.is_none() && captions.spoken_language == "en-us" =>
+            {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(undone.error.is_none());
+    assert_eq!(languages_sent(lab).await, ["es-mx", "ja-jp", "en-us", "en-us"]);
+}
+
+/// A language the user picks is the spoken language once the service says yes: a report about the old language that
+/// comes before the roster changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chosen_language_is_used_at_once_and_a_report_about_the_old_one_is_stale() {
+    let (lab, mut a, call) = connected().await;
+    enable(&lab, &mut a, call).await;
+    let mut packets = Packetizer::new(3);
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    language(&a, call, "fr-fr").await;
+    let chosen = a
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions } if *of == call && captions.spoken_language == "fr-fr" => {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(chosen.error.is_none() && chosen.switched.is_none());
+
+    heard(&lab, &mut packets, "en-us", "de");
+    heard(&lab, &mut packets, "fr-fr", "fr");
+    barrier(&lab, &mut a, call, &mut packets, "Chosen").await;
+    assert_eq!(languages_sent(&lab).await, ["fr-fr"]);
 
     a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
     assert_eq!(a.ended(call).await, End::HungUp);
