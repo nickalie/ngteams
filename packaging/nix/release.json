@@ -1,7 +1,7 @@
 {
-  "version": "0.1.0.262",
+  "version": "0.1.0.277",
   "x86_64-linux": {
-    "url": "https://github.com/nickalie/ngteams/releases/download/v0.1.0.262/ngteams-0.1.0.262-linux-x86_64.tar.gz",
-    "hash": "sha256-xusLG7sSorVzmc2mmCyD+EE8L76/SH+F+QZkmW3HUUk="
+    "url": "https://github.com/nickalie/ngteams/releases/download/v0.1.0.277/ngteams-0.1.0.277-linux-x86_64.tar.gz",
+    "hash": "sha256-cXavsG30MK0QJT7TpaP1q14m2jXZwsNnCY2D9ndy9YU="
   }
 }
