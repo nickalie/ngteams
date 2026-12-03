@@ -9,8 +9,8 @@
 //!   our own: the policy only, with every hardware monitor (ALSA, Bluetooth, V4L2, libcamera) and every D-Bus feature
 //!   (portal, reservation, logind, MPRIS) off.
 //! - **The camera and the recording** ([`media`]): a thread of the process that owns the sandbox shows the test
-//!   pattern as a video source (`sandbox-camera`, the default camera) and records the speaker to
-//!   [`PrivatePipeWire::recording`].
+//!   pattern as a video source (`sandbox-camera`, the default camera), or with [`CameraForm::Mjpeg`] the still colour
+//!   chart ([`chart`]) as Motion JPEG, and records the speaker to [`PrivatePipeWire::recording`].
 //! - **Devices plugged in and out** ([`nodes`]): the same thread adds another microphone or speaker while the sandbox
 //!   runs ([`PrivatePipeWire::add_microphone`], [`PrivatePipeWire::add_speaker`]) and removes it again.
 //!

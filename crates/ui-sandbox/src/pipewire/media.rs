@@ -2,7 +2,7 @@
 //!
 //! - **The camera** (`sandbox-camera`, a video source): `teams-media`'s test pattern ([`TestPattern`]), I420 at the
 //!   size and rate asked, a frame on each tick of its own timer (it drives its graph, as a camera does), each frame
-//!   carrying its index.
+//!   carrying its index; or, with [`CameraForm::Mjpeg`], the still colour chart ([`super::chart`]) as Motion JPEG.
 //! - **The screen** (`sandbox-screen`, [`super::screen`]): the same pattern at 720p, 15 frames a second, cast as niri
 //!   casts a screen (or in plain memory, [`super::ScreenCast::Memory`]; a stream of the kind a compositor's screen
 //!   cast is, `Stream/Output/Video`, so no camera list names it); its node is what the sandbox's fake screen-cast portal hands out ([`MediaHelper::screen_node`]).
@@ -425,10 +425,14 @@ impl Camera {
             *pipewire::keys::NODE_DESCRIPTION => "Sandbox camera",
             *pipewire::keys::PRIORITY_SESSION => super::DEVICE_PRIORITY.to_string().as_str(),
         };
+        let format = match &still {
+            None => camera_format(pattern, camera.fps)?,
+            Some(_) => mjpeg_format(camera)?,
+        };
         let stream = StreamRc::new(core.clone(), CAMERA_NODE, props).map_err(text)?;
         let showing = Showing {
             pattern,
-            still: still.clone(),
+            still,
             buffer,
             index: Rc::default(),
             frames,
@@ -444,10 +448,6 @@ impl Camera {
             .process(show_frame)
             .register()
             .map_err(text)?;
-        let format = match still {
-            None => camera_format(pattern, camera.fps)?,
-            Some(_) => mjpeg_format(camera, camera.fps)?,
-        };
         stream
             .connect(
                 Direction::Output,
@@ -520,8 +520,8 @@ fn camera_format(pattern: TestPattern, fps: u32) -> Result<Vec<u8>, String> {
     ))
 }
 
-/// The camera's format as Motion JPEG: the chart at the camera's exact size and `fps`.
-fn mjpeg_format(camera: PatternCamera, fps: u32) -> Result<Vec<u8>, String> {
+/// The camera's format as Motion JPEG: the chart at the camera's exact size and rate.
+fn mjpeg_format(camera: PatternCamera) -> Result<Vec<u8>, String> {
     serialize(pod::object!(
         SpaTypes::ObjectParamFormat,
         ParamType::EnumFormat,
@@ -539,7 +539,7 @@ fn mjpeg_format(camera: PatternCamera, fps: u32) -> Result<Vec<u8>, String> {
             FormatProperties::VideoFramerate,
             Fraction,
             Fraction {
-                num: fps.max(1),
+                num: camera.fps.max(1),
                 denom: 1
             }
         ),

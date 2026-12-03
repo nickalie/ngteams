@@ -8,15 +8,19 @@
 //! (481x641, 4:2:2: odd sides, so the decode goes through RGB). In each, a places the test call from the settings'
 //! Calls page and turns its camera on (Ctrl+Shift+O). The call window is screenshotted in Teams Light and Teams Dark,
 //! each with the background as it is and blurred (the camera turned off and on again after each change). In each
-//! shot without blur, every patch of the chart must show in its colour: at least [`PATCH_PIXELS`] pixels within
-//! [`NEAR`] levels of it. The mean colour of those pixels is printed for each patch.
+//! shot, the test finds the chart's 4x2 grid in the self view and looks at the middle of each cell: at least a quarter
+//! of its pixels (the "You" label covers part of one) must be within [`NEAR`] levels of the patch's colour, the mean
+//! of those pixels within [`PATCH_OFF`] levels of it, and the patches on average within [`MEAN_OFF`] levels. A range
+//! or matrix fault moves the worst patch by 16 to 18 levels and the average by about 10.
 //!
 //! Screenshots go to `target/ui-shots/qa1227-*.png` and, with `QA_MJPEG_EVIDENCE` set, to that directory too.
-//! `QA_MJPEG_FORMS` runs only the named forms (comma-separated). Every name, id and text is made up.
+//! `QA_MJPEG_FORMS` runs only the named forms (comma-separated; an unknown name fails). Every name, id and text is
+//! made up.
 //!
 //! Without weston 15, niri, `dbus-daemon`, PipeWire or WirePlumber it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::ops::Range;
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -26,7 +30,7 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{fs, future, io, thread};
 
 use gpui::{App, AsyncApp, WindowingModes};
-use image::RgbImage;
+use image::{GenericImageView as _, RgbImage};
 use ngteams::app::{self, Launch};
 #[path = "../window.rs"]
 mod support;
@@ -92,8 +96,10 @@ const WAIT: Duration = Duration::from_secs(60);
 const PRESENTED: u64 = 30;
 /// A pixel shows a patch when each channel is within this many levels of the patch's colour.
 const NEAR: u8 = 24;
-/// The pixels each patch must show in a shot.
-const PATCH_PIXELS: usize = 400;
+/// The most levels a patch's mean may be off in any channel (at most 3 in a good run).
+const PATCH_OFF: u8 = 6;
+/// The most levels the patches' means may be off on average, each by its worst channel (about 2 in a good run).
+const MEAN_OFF: usize = 4;
 
 /// One camera form: its name, size and chroma.
 struct Form {
@@ -163,8 +169,17 @@ fn sandbox_options(form: &Form) -> SandboxOptions {
     }
 }
 
-fn chosen(form: &Form) -> bool {
-    std::env::var(FORMS_ENV).map_or(true, |names| names.split(',').any(|name| name.trim() == form.name))
+/// The forms `QA_MJPEG_FORMS` names, or all of them without it.
+fn chosen() -> SandboxResult<Vec<&'static Form>> {
+    let Ok(names) = std::env::var(FORMS_ENV) else {
+        return Ok(FORMS.iter().collect());
+    };
+    let mut forms = Vec::new();
+    for name in names.split(',').map(str::trim) {
+        let form = FORMS.iter().find(|form| form.name == name);
+        forms.push(form.ok_or_else(|| format!("{FORMS_ENV} names no form {name:?}"))?);
+    }
+    Ok(forms)
 }
 
 fn parent() -> SandboxResult {
@@ -182,7 +197,7 @@ fn parent() -> SandboxResult {
             amplitude: 0.5,
         },
     )?;
-    for form in FORMS.iter().filter(|form| chosen(form)) {
+    for form in chosen()? {
         let Some(sandbox) = sandbox_or_skip("qa mjpeg camera", &sandbox_options(form))? else {
             return Ok(());
         };
@@ -211,7 +226,7 @@ fn parent() -> SandboxResult {
     Ok(())
 }
 
-/// The test call with the camera on, in each theme and effect: a shot of each, the patches checked without blur.
+/// The test call with the camera on, in each theme and effect: a shot of each, its patches checked.
 fn self_views(a: &mut AppUnderTest, sandbox: &Sandbox, form: &Form) -> SandboxResult {
     let mut keys = sandbox.input()?;
     ask(sandbox, SETTINGS_TRIGGER, SETTINGS_CALLS)?;
@@ -230,9 +245,7 @@ fn self_views(a: &mut AppUnderTest, sandbox: &Sandbox, form: &Form) -> SandboxRe
             let png = shot(sandbox, &name)?;
             let patches = patches(&png)?;
             say(&format!("{name}: {patches}"));
-            if effect == "no-blur" {
-                patches.check()?;
-            }
+            patches.check().map_err(|error| format!("{name}: {error}"))?;
         }
     }
     ctrl_shift(&mut keys, 'h')?;
@@ -264,13 +277,43 @@ fn ask(sandbox: &Sandbox, name: &str, what: &str) -> SandboxResult {
     Ok(())
 }
 
-/// What a shot shows of each patch: how many pixels are near its colour, and their mean.
-struct Patches(Vec<([u8; 3], usize, [u8; 3])>);
+/// What a shot shows in the middle of each cell of the chart: its patch, the pixels near the patch's colour, all the
+/// pixels, and the mean of the near ones.
+struct Patches(Vec<Patch>);
+
+struct Patch {
+    colour: [u8; 3],
+    near: usize,
+    pixels: usize,
+    mean: [u8; 3],
+}
+
+impl Patch {
+    /// The levels the mean is off in its worst channel.
+    fn off(&self) -> u8 {
+        self.mean
+            .iter()
+            .zip(self.colour)
+            .map(|(seen, wanted)| seen.abs_diff(wanted))
+            .max()
+            .unwrap_or(u8::MAX)
+    }
+}
 
 impl std::fmt::Display for Patches {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (colour, count, mean) in &self.0 {
-            write!(f, "{colour:?}: {count} px, mean {mean:?}; ")?;
+        for patch in &self.0 {
+            let Patch {
+                colour,
+                near,
+                pixels,
+                mean,
+            } = patch;
+            write!(
+                f,
+                "{colour:?}: {near} of {pixels} px, mean {mean:?} ({} off); ",
+                patch.off()
+            )?;
         }
         Ok(())
     }
@@ -278,33 +321,135 @@ impl std::fmt::Display for Patches {
 
 impl Patches {
     fn check(&self) -> SandboxResult {
-        match self.0.iter().find(|(_, count, _)| *count < PATCH_PIXELS) {
-            Some((colour, count, _)) => {
-                Err(format!("the patch {colour:?} shows in {count} px, not {PATCH_PIXELS}: {self}").into())
+        if let Some(patch) = self.0.iter().find(|patch| patch.near * 4 < patch.pixels) {
+            return Err(format!(
+                "the patch {:?} shows in only {} of {} px: {self}",
+                patch.colour, patch.near, patch.pixels
+            )
+            .into());
+        }
+        if let Some(patch) = self.0.iter().find(|patch| patch.off() > PATCH_OFF) {
+            return Err(format!("the patch {:?} is off by more than {PATCH_OFF}: {self}", patch.colour).into());
+        }
+        let total: usize = self.0.iter().map(|patch| usize::from(patch.off())).sum();
+        if total > MEAN_OFF * self.0.len() {
+            return Err(
+                format!("the patches are off by {total} levels in all, more than {MEAN_OFF} each: {self}").into(),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn near(pixel: [u8; 3], colour: [u8; 3]) -> bool {
+    pixel
+        .iter()
+        .zip(colour)
+        .all(|(seen, wanted)| seen.abs_diff(wanted) <= NEAR)
+}
+
+/// The chart in a shot: where its top-left cell starts and the step from one cell to the next.
+struct Grid {
+    left: u32,
+    top: u32,
+    step: (u32, u32),
+}
+
+/// Finds the chart from its green, magenta and cyan patches, whose colours nothing else in the call window has.
+fn grid(image: &RgbImage) -> SandboxResult<Grid> {
+    let [top_row, bottom_row] = &PATCHES;
+    let (green_columns, green_rows) = extent(image, top_row[1])?;
+    let (magenta_columns, magenta_rows) = extent(image, bottom_row[1])?;
+    let (cyan_columns, _) = extent(image, bottom_row[2])?;
+    let lost = || {
+        format!(
+            "no 4x2 chart in the shot: green {green_columns:?} {green_rows:?}, magenta {magenta_columns:?} {magenta_rows:?}, cyan {cyan_columns:?}"
+        )
+    };
+    let step_x = cyan_columns
+        .start
+        .checked_sub(magenta_columns.start)
+        .filter(|step| *step > 0)
+        .ok_or_else(lost)?;
+    let step_y = magenta_rows
+        .start
+        .checked_sub(green_rows.start)
+        .filter(|step| *step > 0)
+        .ok_or_else(lost)?;
+    let left = green_columns.start.checked_sub(step_x).ok_or_else(lost)?;
+    if left + 4 * step_x > image.width() || green_rows.start + 2 * step_y > image.height() {
+        return Err(lost().into());
+    }
+    Ok(Grid {
+        left,
+        top: green_rows.start,
+        step: (step_x, step_y),
+    })
+}
+
+/// Where a patch shows: the longest run of columns with at least half the most pixels near its colour that any column
+/// has, then the same for the rows within those columns.
+fn extent(image: &RgbImage, colour: [u8; 3]) -> SandboxResult<(Range<u32>, Range<u32>)> {
+    let count = |columns: Range<u32>, rows: Range<u32>| {
+        columns
+            .flat_map(|x| rows.clone().map(move |y| (x, y)))
+            .filter(|&(x, y)| near(image.get_pixel(x, y).0, colour))
+            .count()
+    };
+    let by_column: Vec<usize> = (0..image.width()).map(|x| count(x..x + 1, 0..image.height())).collect();
+    let columns = longest_run(&by_column);
+    let by_row: Vec<usize> = (0..image.height()).map(|y| count(columns.clone(), y..y + 1)).collect();
+    let rows = longest_run(&by_row);
+    if columns.is_empty() || rows.is_empty() {
+        return Err(format!("no patch {colour:?} in the shot").into());
+    }
+    Ok((columns, rows))
+}
+
+fn longest_run(counts: &[usize]) -> Range<u32> {
+    let floor = (counts.iter().copied().max().unwrap_or(0) / 2).max(1);
+    let (mut best, mut start) = (0..0, 0);
+    for (at, count) in (0_u32..).zip(counts.iter().copied().chain([0])) {
+        if count < floor {
+            if at - start > best.end - best.start {
+                best = start..at;
             }
-            None => Ok(()),
+            start = at + 1;
         }
     }
+    best
 }
 
 fn patches(png: &Path) -> SandboxResult<Patches> {
     let image: RgbImage = image::open(png)?.into_rgb8();
+    let Grid { left, top, step } = grid(&image)?;
     let mut seen = Vec::new();
-    for colour in PATCHES.iter().flatten() {
-        let near = image
-            .pixels()
-            .filter(|pixel| pixel.0.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) <= NEAR));
-        let (mut count, mut sums) = (0_usize, [0_usize; 3]);
-        for pixel in near {
-            count += 1;
-            for (sum, value) in sums.iter_mut().zip(pixel.0) {
-                *sum += usize::from(value);
-            }
+    for (row, colours) in (0_u32..).zip(&PATCHES) {
+        for (column, colour) in (0_u32..).zip(colours) {
+            let x = left + column * step.0 + step.0 / 4;
+            let y = top + row * step.1 + step.1 / 4;
+            seen.push(look(&image, (x, y, step.0 / 2, step.1 / 2), *colour));
         }
-        let mean = sums.map(|sum| u8::try_from(sum / count.max(1)).unwrap_or(u8::MAX));
-        seen.push((*colour, count, mean));
     }
     Ok(Patches(seen))
+}
+
+/// What the `(x, y, width, height)` part of a shot shows of `colour`.
+fn look(image: &RgbImage, (x, y, width, height): (u32, u32, u32, u32), colour: [u8; 3]) -> Patch {
+    let middle = image::imageops::crop_imm(image, x, y, width, height);
+    let (mut near_count, mut sums) = (0_usize, [0_usize; 3]);
+    for (_, _, pixel) in middle.pixels().filter(|(_, _, pixel)| near(pixel.0, colour)) {
+        near_count += 1;
+        for (sum, value) in sums.iter_mut().zip(pixel.0) {
+            *sum += usize::from(value);
+        }
+    }
+    Patch {
+        colour,
+        near: near_count,
+        pixels: usize::try_from(u64::from(width) * u64::from(height)).unwrap_or(usize::MAX),
+        mean: sums.map(|sum| u8::try_from(sum / near_count.max(1)).unwrap_or(u8::MAX)),
+    }
 }
 
 /// Where the children reach the mock.

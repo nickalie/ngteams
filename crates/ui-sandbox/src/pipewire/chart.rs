@@ -62,6 +62,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_luma_sampling_of_the_chart_matches_its_chroma() {
+        for (chroma, sampling) in [(Chroma::Half422, 0x21), (Chroma::Quarter420, 0x22)] {
+            let jpeg = mjpeg(481, 641, chroma).unwrap();
+            assert_eq!(luma_sampling(&jpeg), sampling, "{chroma:?}");
+        }
+    }
+
+    /// The horizontal and vertical sampling factors of the first component in the baseline frame header (SOF0).
+    fn luma_sampling(jpeg: &[u8]) -> u8 {
+        let mut at = 2;
+        loop {
+            assert_eq!(jpeg[at], 0xFF, "a segment at {at}");
+            let length = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+            if jpeg[at + 1] == 0xC0 {
+                return jpeg[at + 11];
+            }
+            at += 2 + length;
+        }
+    }
+
     fn check_patches(width: u16, height: u16, chroma: Chroma) {
         let jpeg = mjpeg(width, height, chroma).unwrap();
         let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
