@@ -111,7 +111,7 @@ fn plain_blur(frame: &VideoFrame, mask: &[u8]) -> VideoFrame {
 }
 
 /// The fastest and the median of 300 runs of `run`, after 10 to warm up: the fastest says the most on a busy host.
-fn timed(mut run: impl FnMut()) -> (Duration, Duration) {
+pub(super) fn timed(mut run: impl FnMut()) -> (Duration, Duration) {
     for _ in 0..10 {
         run();
     }

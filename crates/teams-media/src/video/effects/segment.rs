@@ -3,10 +3,11 @@
 //! makes its edge soft against the frame, [`super::edge`]).
 //!
 //! The model runs on a thread of its own (`teams-media-seg`), so the camera's thread never waits for it: each frame
-//! hands it the frame scaled to the model's size (the newest one replaces one it hasn't started), and takes the newest
-//! mask it made. The mask so trails the picture by about one run of the model, which the smoothing hides. Until the
-//! first mask comes (the model loading, a fraction of a second) the whole picture is the background, never the
-//! camera's picture as it is.
+//! hands it a copy of the frame (the newest one replaces one it hasn't started), and takes the newest mask it made.
+//! The model's thread scales only the frame it takes to the model's size, so a frame that the next one replaces
+//! costs only its copy. The mask so trails the picture by about one run of the model, which the smoothing hides.
+//! Until the first mask comes (the model loading, a fraction of a second) the whole picture is the background, never
+//! the camera's picture as it is.
 //!
 //! **Where it runs**: on the GPU once one is ready ([`super::gpu`]: Burn on wgpu), on the CPU until then and wherever
 //! there is none (tract, here). Both run the same model, so a switch between them doesn't show.
@@ -122,8 +123,10 @@ struct Exchange {
 
 #[derive(Default)]
 struct ExchangeState {
-    /// The newest input the model hasn't taken yet.
-    input: Option<Vec<f32>>,
+    /// The newest frame the model hasn't taken yet.
+    frame: Option<VideoFrame>,
+    /// A frame the model is done with, for the camera's thread to copy the next frame into.
+    spare: Option<VideoFrame>,
     /// The newest mask's confidence and its count (from 1).
     output: Option<(u64, Vec<f32>)>,
     stop: bool,
@@ -170,32 +173,37 @@ impl Drop for Worker {
     }
 }
 
-/// The newest input, waited for; `None` once the model's thread is to stop.
-fn next_input(exchange: &Exchange) -> Option<Vec<f32>> {
+/// The newest frame, waited for; `None` once the model's thread is to stop.
+fn next_frame(exchange: &Exchange) -> Option<VideoFrame> {
     let mut state = exchange.lock();
     loop {
         if state.stop {
             return None;
         }
-        if let Some(input) = state.input.take() {
-            return Some(input);
+        if let Some(frame) = state.frame.take() {
+            return Some(frame);
         }
         state = exchange.wake.wait(state).unwrap_or_else(PoisonError::into_inner);
     }
 }
 
-/// The model's thread: runs the model on each newest input until told to stop, on the GPU once it is ready, else on
+/// The model's thread: runs the model on each newest frame until told to stop, on the GPU once it is ready, else on
 /// the CPU. A model that can't load or run gives masks of no person (said once).
 fn segment_loop(exchange: &Exchange) {
     let plan = plan();
     let mut gpu: Option<Shared> = None;
     let mut count = 0_u64;
     let mut said = false;
-    while let Some(input) = next_input(exchange) {
+    let mut input = Vec::new();
+    while let Some(frame) = next_frame(exchange) {
         if gpu.is_none() {
             gpu = super::gpu::ready().map(|ready| ready as Shared);
         }
-        let (confidence, gpu_failed) = timings::time(Stage::Model, || run_once(&mut gpu, &plan, &input));
+        let (confidence, gpu_failed) = timings::time(Stage::Model, || {
+            model_input_into(&frame, &mut input);
+            exchange.lock().spare = Some(frame);
+            run_once(&mut gpu, &plan, &input)
+        });
         if let Some(error) = gpu_failed {
             super::gpu::disable(&error);
         }
@@ -224,6 +232,8 @@ pub(super) struct Segmenter {
     taken: u64,
     /// The mask handed out last.
     mask: Vec<u8>,
+    /// A frame to copy the next frame into, for the model.
+    spare: Option<VideoFrame>,
 }
 
 impl Segmenter {
@@ -231,6 +241,7 @@ impl Segmenter {
     pub(super) fn forget(&mut self) {
         self.worker = None;
         self.confidence.clear();
+        self.mask.clear();
         self.taken = 0;
     }
 
@@ -244,19 +255,29 @@ impl Segmenter {
             }
         }
         if let Some(worker) = &self.worker {
-            worker.exchange.lock().input = Some(model_input(frame));
+            let mut copy = self.spare.take().unwrap_or_else(|| VideoFrame {
+                data: Vec::new(),
+                ..*frame
+            });
+            copy_frame(frame, &mut copy);
+            let mut state = worker.exchange.lock();
+            self.spare = state.frame.replace(copy).or_else(|| state.spare.take());
+            let newest = state.output.take_if(|(count, _)| *count > self.taken);
+            drop(state);
             worker.exchange.wake.notify_one();
-            let newest = worker.exchange.lock().output.clone();
-            if let Some((count, confidence)) = newest.filter(|(count, _)| *count > self.taken) {
+            if let Some((count, confidence)) = newest {
                 self.taken = count;
                 self.blend(confidence);
+                self.mask.clear();
             }
         }
-        self.mask.clear();
-        if self.confidence.len() == MODEL_PIXELS {
-            self.mask.extend(self.confidence.iter().map(|&value| unit_to_u8(value)));
-        } else {
-            self.mask.resize(MODEL_PIXELS, 0);
+        if self.mask.len() != MODEL_PIXELS {
+            self.mask.clear();
+            if self.confidence.len() == MODEL_PIXELS {
+                self.mask.extend(self.confidence.iter().map(|&value| unit_to_u8(value)));
+            } else {
+                self.mask.resize(MODEL_PIXELS, 0);
+            }
         }
         &self.mask
     }
@@ -290,31 +311,124 @@ impl Segmenter {
     }
 }
 
+/// `frame` copied into `copy`, keeping `copy`'s buffer.
+fn copy_frame(frame: &VideoFrame, copy: &mut VideoFrame) {
+    copy.width = frame.width;
+    copy.height = frame.height;
+    copy.format = frame.format;
+    copy.stride = frame.stride;
+    copy.data.clear();
+    copy.data.extend_from_slice(&frame.data);
+}
+
 /// `frame` (I420) scaled to the model's size as planar RGB in `[0, 1]`: each input pixel the mean of the luma under
 /// it (up to 4 by 4 samples) with the chroma at its centre.
+#[cfg(test)]
 pub(super) fn model_input(frame: &VideoFrame) -> Vec<f32> {
+    let mut input = Vec::new();
+    model_input_into(frame, &mut input);
+    input
+}
+
+/// [`model_input`] into `input`, keeping its buffer.
+pub(super) fn model_input_into(frame: &VideoFrame, input: &mut Vec<f32>) {
     let (width, height) = (to_usize(frame.width), to_usize(frame.height));
     let (luma, chroma) = frame.data.split_at(width * height);
     let (u_plane, v_plane) = chroma.split_at(width * height / 4);
-    let mut input = vec![0.0_f32; 3 * MODEL_PIXELS];
+    let unit: [f32; 256] = std::array::from_fn(|value| f32::from(u8::try_from(value).unwrap_or(u8::MAX)) / 255.0);
+    let columns: [(usize, usize); MODEL_WIDTH] = std::array::from_fn(|x| span(x, MODEL_WIDTH, width));
+    let mut means = LumaMeans::new(width);
+    input.clear();
+    input.resize(3 * MODEL_PIXELS, 0.0);
     let (red, rest) = input.split_at_mut(MODEL_PIXELS);
     let (green, blue) = rest.split_at_mut(MODEL_PIXELS);
-    let columns: Vec<(usize, usize)> = (0..MODEL_WIDTH).map(|x| span(x, MODEL_WIDTH, width)).collect();
-    for y in 0..MODEL_HEIGHT {
-        let rows = span(y, MODEL_HEIGHT, height);
-        for (x, &(left, right)) in columns.iter().enumerate() {
-            let luma_mean = mean(luma, width, (left, right), rows);
-            let at = ((rows.0 + rows.1) / 4) * (width / 2) + (left + right) / 4;
+    let rows = red
+        .as_chunks_mut::<MODEL_WIDTH>()
+        .0
+        .iter_mut()
+        .zip(green.as_chunks_mut::<MODEL_WIDTH>().0.iter_mut())
+        .zip(blue.as_chunks_mut::<MODEL_WIDTH>().0.iter_mut());
+    for (y, ((red, green), blue)) in rows.enumerate() {
+        let lines = span(y, MODEL_HEIGHT, height);
+        let luma_means = means.row(luma, lines, &columns);
+        let chroma_row = ((lines.0 + lines.1) / 4) * (width / 2);
+        let pixels = red.iter_mut().zip(green.iter_mut()).zip(blue.iter_mut());
+        for (((red, green), blue), (&luma_mean, &(left, right))) in pixels.zip(luma_means.iter().zip(&columns)) {
+            let at = chroma_row + (left + right) / 4;
             let cb = u_plane.get(at).copied().unwrap_or(128);
             let cr = v_plane.get(at).copied().unwrap_or(128);
             let (r, g, b) = to_rgb(luma_mean, cb, cr);
-            let index = y * MODEL_WIDTH + x;
-            red[index] = f32::from(r) / 255.0;
-            green[index] = f32::from(g) / 255.0;
-            blue[index] = f32::from(b) / 255.0;
+            (*red, *green, *blue) = (unit[usize::from(r)], unit[usize::from(g)], unit[usize::from(b)]);
         }
     }
-    input
+}
+
+/// The most luma samples under one model pixel: 4 rows of 4.
+const MOST_SAMPLES: usize = 16;
+
+/// `2^24 / count + 1` for each count of samples: a mean of up to 16 bytes is its sum times this, shifted down 24 bits,
+/// much faster than a division. It is exact because the error of the product stays below 1/4096 of one step.
+pub(super) const RECIPROCALS: [u64; MOST_SAMPLES + 1] = reciprocals();
+
+pub(super) const fn reciprocals() -> [u64; MOST_SAMPLES + 1] {
+    let mut table = [0; MOST_SAMPLES + 1];
+    let mut count = 1;
+    while count <= MOST_SAMPLES {
+        table[count] = (1 << 24) / (count as u64) + 1;
+        count += 1;
+    }
+    table
+}
+
+/// `sum` divided by `count` (1 to [`MOST_SAMPLES`], `sum` at most 255 for each), through [`RECIPROCALS`]; 0 for no
+/// samples.
+pub(super) fn mean_of(sum: u32, count: usize) -> u8 {
+    let reciprocal = RECIPROCALS.get(count).copied().unwrap_or(0);
+    u8::try_from((u64::from(sum) * reciprocal) >> 24).unwrap_or(u8::MAX)
+}
+
+/// The luma means of one row of model pixels, with the sums it keeps between rows.
+struct LumaMeans {
+    width: usize,
+    /// The sum of the rows' luma in each column.
+    columns: Vec<u16>,
+    /// The sums of `columns` before each column, and of all of them last.
+    before: Vec<u32>,
+    means: [u8; MODEL_WIDTH],
+}
+
+impl LumaMeans {
+    fn new(width: usize) -> Self {
+        Self {
+            width,
+            columns: vec![0; width],
+            before: vec![0; width + 1],
+            means: [0; MODEL_WIDTH],
+        }
+    }
+
+    /// The mean of `plane`'s values in `rows` under each of `spans`.
+    fn row(&mut self, plane: &[u8], rows: (usize, usize), spans: &[(usize, usize)]) -> &[u8; MODEL_WIDTH] {
+        let width = self.width;
+        self.columns.fill(0);
+        let mut count = 0;
+        for line in (rows.0..rows.1).filter_map(|row| plane.get(row * width..(row + 1) * width)) {
+            count += 1;
+            for (sum, &value) in self.columns.iter_mut().zip(line) {
+                *sum += u16::from(value);
+            }
+        }
+        let mut running = 0;
+        for (before, &sum) in self.before.iter_mut().skip(1).zip(&self.columns) {
+            running += u32::from(sum);
+            *before = running;
+        }
+        for (mean, &(left, right)) in self.means.iter_mut().zip(spans) {
+            let at = |column: usize| self.before.get(column).copied().unwrap_or(0);
+            *mean = mean_of(at(right) - at(left), count * (right - left));
+        }
+        &self.means
+    }
 }
 
 /// The source pixels `[start, end)` model pixel `index` of `count` covers in a side of `size` pixels, sampled at most
@@ -323,22 +437,6 @@ fn span(index: usize, count: usize, size: usize) -> (usize, usize) {
     let start = index * size / count;
     let end = ((index + 1) * size / count).max(start + 1);
     (start, end.min(start + 4))
-}
-
-/// The mean of `plane`'s values in the columns and rows given.
-fn mean(plane: &[u8], stride: usize, columns: (usize, usize), rows: (usize, usize)) -> u8 {
-    let mut sum = 0_u32;
-    let mut count = 0_u32;
-    for row in rows.0..rows.1 {
-        if let Some(line) = plane.get(row * stride + columns.0..row * stride + columns.1) {
-            sum += line.iter().map(|&value| u32::from(value)).sum::<u32>();
-            count += u32::try_from(line.len()).unwrap_or(0);
-        }
-    }
-    if count == 0 {
-        return 0;
-    }
-    u8::try_from(sum / count).unwrap_or(u8::MAX)
 }
 
 /// A value in `[0, 1]` as 0..=255.

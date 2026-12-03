@@ -1,0 +1,152 @@
+//! The model input against its plain form, a forgotten segmenter, and a timer of the segment hand-off on the camera
+//! thread (`Segmenter::mask`) at 720p.
+
+use std::time::{Duration, Instant};
+
+use super::super::gpu;
+use super::super::segment::{self, MODEL_HEIGHT, MODEL_PIXELS, MODEL_WIDTH, Segmenter};
+use super::super::to_usize;
+use super::blur::timed;
+use super::ramp;
+use super::refine::{noise_bytes, person_luma_at};
+use crate::devices::VideoFrame;
+use crate::test_signal::Noise;
+use crate::video::convert::to_rgb;
+
+/// A 720p frame with the synthetic person's middle at column `middle`.
+fn frame_at(noise: &mut Noise, middle: usize) -> VideoFrame {
+    let (width, height) = (1280, 720);
+    let mut frame = ramp(1280, 720);
+    let (luma, chroma) = frame.data.split_at_mut(width * height);
+    luma.copy_from_slice(&person_luma_at(noise, width, height, middle));
+    chroma.copy_from_slice(&noise_bytes(noise, chroma.len()));
+    frame
+}
+
+/// What the segment hand-off costs the camera thread per 720p frame at 30 frames a second with the real model, and
+/// how many new masks it gets a second, in a release build (`cargo test --release -p teams-media segment_hand_off --
+/// --ignored --nocapture`).
+#[test]
+#[ignore = "a timing: run in a release build"]
+fn the_segment_hand_off_of_a_720p_frame() {
+    let mut noise = Noise::new(7);
+    let frames: Vec<VideoFrame> = (0..30).map(|index| frame_at(&mut noise, 520 + 8 * index)).collect();
+    let mut turn = 0;
+    let input = timed(|| {
+        turn += 1;
+        segment::model_input(&frames[turn % frames.len()]);
+    });
+    println!("model_input at 720p: fastest, median {input:?}");
+    let mut segmenter = Segmenter::default();
+    segmenter.settle(&frames[0], Duration::from_secs(10));
+    let first = segmenter.taken();
+    let mut costs = Vec::new();
+    let start = Instant::now();
+    for (index, frame) in frames.iter().cycle().take(300).enumerate() {
+        let due = start + Duration::from_millis(100) * u32::try_from(index).unwrap_or(0) / 3;
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        let begun = Instant::now();
+        let _ = segmenter.mask(frame);
+        costs.push(begun.elapsed());
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    costs.sort();
+    let masks = f64::from(u32::try_from(segmenter.taken() - first).unwrap_or(0)) / seconds;
+    let mean = costs.iter().sum::<Duration>() / u32::try_from(costs.len()).unwrap_or(1);
+    println!(
+        "Segmenter::mask at 720p, 30 fps: fastest {:?}, median {:?}, mean {mean:?}, {masks:.1} new masks a second",
+        costs[0],
+        costs[costs.len() / 2]
+    );
+    assert!(masks > 0.0, "no new masks");
+}
+
+/// The model's input as it was first made: each pixel's mean of the luma under it, one at a time.
+fn plain_model_input(frame: &VideoFrame) -> Vec<f32> {
+    let (width, height) = (to_usize(frame.width), to_usize(frame.height));
+    let (luma, chroma) = frame.data.split_at(width * height);
+    let (u_plane, v_plane) = chroma.split_at(width * height / 4);
+    let span = |index: usize, count: usize, size: usize| {
+        let start = index * size / count;
+        let end = ((index + 1) * size / count).max(start + 1);
+        (start, end.min(start + 4))
+    };
+    let mut input = vec![0.0_f32; 3 * MODEL_PIXELS];
+    for y in 0..MODEL_HEIGHT {
+        let rows = span(y, MODEL_HEIGHT, height);
+        for x in 0..MODEL_WIDTH {
+            let (left, right) = span(x, MODEL_WIDTH, width);
+            let (mut sum, mut count) = (0_u32, 0_u32);
+            for row in rows.0..rows.1 {
+                for &value in &luma[row * width + left..row * width + right] {
+                    sum += u32::from(value);
+                    count += 1;
+                }
+            }
+            let at = ((rows.0 + rows.1) / 4) * (width / 2) + (left + right) / 4;
+            let (r, g, b) = to_rgb(u8::try_from(sum / count).unwrap_or(u8::MAX), u_plane[at], v_plane[at]);
+            let index = y * MODEL_WIDTH + x;
+            input[index] = f32::from(r) / 255.0;
+            input[MODEL_PIXELS + index] = f32::from(g) / 255.0;
+            input[2 * MODEL_PIXELS + index] = f32::from(b) / 255.0;
+        }
+    }
+    input
+}
+
+#[test]
+fn the_model_input_is_its_plain_form_at_each_size() {
+    let mut noise = Noise::new(11);
+    let mut input = vec![1.0; 7];
+    for (width, height) in [
+        (1280, 720),
+        (1920, 1080),
+        (640, 480),
+        (320, 180),
+        (256, 144),
+        (200, 100),
+        (64, 36),
+    ] {
+        let mut frame = ramp(width, height);
+        let bytes = noise_bytes(&mut noise, frame.data.len());
+        frame.data.copy_from_slice(&bytes);
+        segment::model_input_into(&frame, &mut input);
+        assert_eq!(input, plain_model_input(&frame), "{width}x{height}");
+        assert_eq!(segment::model_input(&frame), input, "{width}x{height}");
+    }
+}
+
+#[test]
+fn a_forgotten_segmenter_hands_out_no_person_until_a_new_mask() {
+    // the process must not exit while the GPU's setup runs on its own thread
+    let _ = gpu::ready();
+    while gpu::preparing() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut noise = Noise::new(13);
+    let frame = frame_at(&mut noise, 640);
+    let mut segmenter = Segmenter::default();
+    segmenter.settle(&frame, Duration::from_secs(10));
+    assert!(segmenter.taken() > 0, "no mask came");
+    assert_eq!(segmenter.mask(&frame).len(), MODEL_PIXELS);
+    segmenter.forget();
+    assert!(segmenter.mask(&frame).iter().all(|&value| value == 0));
+    segmenter.settle(&frame, Duration::from_secs(10));
+    assert!(segmenter.taken() > 0, "no mask came after the segmenter was forgotten");
+}
+
+#[test]
+fn the_mean_through_a_reciprocal_is_the_division_for_every_sum_and_count() {
+    for count in 1..=16_u32 {
+        for sum in 0..=255 * count {
+            let plain = u8::try_from(sum / count).unwrap();
+            assert_eq!(
+                segment::mean_of(sum, usize::try_from(count).unwrap()),
+                plain,
+                "{sum} / {count}"
+            );
+        }
+    }
+    assert_eq!(segment::mean_of(100, 0), 0);
+    assert_eq!(segment::reciprocals(), segment::RECIPROCALS);
+}

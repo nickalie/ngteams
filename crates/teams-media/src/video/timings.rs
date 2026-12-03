@@ -30,9 +30,9 @@ pub enum Stage {
     Decode,
     /// The conversion to I420 at the size sent ([`super::convert::to_i420`]), without the decode.
     Convert,
-    /// The hand-off to the segmentation: the model input made and the newest mask taken.
+    /// The hand-off to the segmentation: the frame copied for the model and the newest mask taken.
     Segment,
-    /// One run of the model, on the model thread.
+    /// On the model thread: the frame scaled for the model and one run of it.
     Model,
     /// The edge refine of the mask.
     Refine,

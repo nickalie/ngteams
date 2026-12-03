@@ -4,6 +4,7 @@ use super::compose::Compositor;
 use super::*;
 
 mod blur;
+mod handoff;
 mod model_run;
 mod refine;
 mod reuse;
