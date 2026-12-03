@@ -19,7 +19,9 @@ MAVEN_URL="${MAVEN_URL:-https://repo1.maven.org/maven2}"
 ARTIFACT=org/robolectric/android-all-instrumented
 
 fetch() {
-  curl --fail --silent --show-error --location --retry 8 --retry-max-time 600 --output "$2" "$1"
+  # --retry-max-time does not stop a stalled transfer; --max-time and the speed limit do
+  curl --fail --silent --show-error --location --retry 8 --retry-max-time 600 \
+    --connect-timeout 30 --max-time 600 --speed-limit 1024 --speed-time 60 --output "$2" "$1"
 }
 
 for version in "$@"; do
