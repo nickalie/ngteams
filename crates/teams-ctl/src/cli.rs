@@ -76,9 +76,9 @@ use crate::client::{Client, ClientError, Events, Refused, Timeouts};
 use crate::path::{Env, Mode};
 use crate::protocol::{
     CALENDAR_ANSWER, CALL_ANSWER, CHANNEL_SYNC, CtlEvent, DATE_FORMAT, DOWNLOAD_ANSWER, EVENT_WRITE_ANSWER, EventAlert,
-    EventFilter, EventLine, HISTORY_LOAD, Mention, NewEvent, OpenTarget, OutboxState, Outcome, PEOPLE_ANSWER,
-    PRESENCE_WAIT, RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice, SEARCH_ANSWER,
-    SHARED_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE,
+    EventFilter, EventLine, HISTORY_LOAD, LINK_NOT_OPENED, Mention, NewEvent, OpenTarget, OutboxState, Outcome,
+    PEOPLE_ANSWER, PRESENCE_WAIT, RECAP_ANSWER, RepeatChoice, Request, Response, ResponseLine, RsvpChoice,
+    SEARCH_ANSWER, SHARED_ANSWER, SYNC_ANSWER, SearchTab, StatusChoice, TEAMS_ANSWER, Toggle, UNANSWERED_EVENT_WRITE,
     UNANSWERED_WRITE, WRITE_ANSWER, WRITE_WAIT, WindowOp, event_times, mentions_placed, search_window,
 };
 use crate::render;
@@ -1585,11 +1585,7 @@ fn answered(cli: &Cli, line: ResponseLine, out: &mut dyn Write, err: &mut dyn Wr
         );
     }
     if !cli.json && link_not_opened(&cli.command, &line.outcome) {
-        return told(
-            err,
-            Exit::Ok,
-            "that link isn't a Teams link the app opens: its window is shown",
-        );
+        return told(err, Exit::Ok, LINK_NOT_OPENED);
     }
     if cli.json {
         let printed = written(json_line(out, &line));

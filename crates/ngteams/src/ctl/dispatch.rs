@@ -22,7 +22,8 @@
 //! - `search` ([`search`]): what the app's search gives, the store's and the service's, through the account addressed.
 //! - `recap` and `transcript` ([`recap`]): a meeting's recap and its transcripts through the account addressed.
 //! - `shared` ([`shared`]): what a chat's Shared tab lists through the account addressed, a read.
-//! - `open-link` ([`links`]): a meeting's join link opened in its pre-join, any other link showing the window.
+//! - `open-link` ([`links`]): a meeting's join link opened in its pre-join, a chat's, channel's or
+//!   message's link opened in the account that sees it, any other link showing the window.
 //! - `subscribe` ([`events`]): answered `subscribed` with the stream the connection writes from then on.
 //!
 //! A request the app doesn't serve yet is a [`ErrorCode::BadRequest`]; once the app is going, every request is

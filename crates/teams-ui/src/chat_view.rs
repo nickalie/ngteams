@@ -1403,8 +1403,8 @@ struct QuoteJump {
     flashed: Option<(String, Task<()>)>,
     /// Quote clicks shown so far: each ring's animation is its own, so a second click on a quote plays it again.
     flashes: u64,
-    /// The row it scrolled to the top, to be centred once the list has laid it out there, and whether a frame has laid
-    /// it out yet ([`ChatView::centre`]).
+    /// The row a quote's click or a revealed message ([`ChatView::reveal`]) put at the top, to be centred once the list
+    /// has laid it out there, and whether a frame has laid it out yet ([`ChatView::centre`]).
     centring: Option<(usize, bool)>,
 }
 
@@ -2279,7 +2279,7 @@ impl ChatView {
         }
     }
 
-    /// Once a frame has laid out the row a quote's click put at the top, scrolls it to the middle of the view (as far
+    /// Once a frame has laid out the row a quote's click or a revealed message put at the top, scrolls it to the middle of the view (as far
     /// as the list goes: the newest stay at the bottom); until then asks for that frame.
     fn centre(&mut self, cx: &mut Context<Self>) {
         match self.quote.centring {
@@ -2312,6 +2312,7 @@ impl ChatView {
         self.reveal = None;
         self.revealing = None;
         self.seeking = None;
+        self.quote.going_to = None;
         self.quote.centring = None;
         if self.linked.is_some() {
             self.select(None, cx);
@@ -2798,7 +2799,7 @@ impl ChatView {
             cx.processor(|this: &mut Self, index: usize, _window, cx| this.render_item(index, cx)),
         )
         .size_full()
-        .pb_3();
+        .pb(LIST_FOOT);
         self.centre(cx);
         let pill = self.jump_pill(cx);
         let (area, width) = (Rc::clone(&self.placed.messages), Rc::clone(&self.placed.messages_width));
@@ -5357,14 +5358,17 @@ fn menu_height_cap(window: &Window) -> Pixels {
 /// Find in chat can be narrower.
 const JUMP_PILL_ROOM: f32 = 168.0;
 
-/// Whether `list`'s last row was laid out whole in its view.
+/// The space under the message list's last row.
+const LIST_FOOT: Pixels = px(12.0);
+
+/// Whether `list`'s last row was laid out whole in its view, as far down as the list goes again to follow the newest.
 fn newest_whole(list: &ListState) -> bool {
     let Some(newest) = list.item_count().checked_sub(1) else {
         return true;
     };
     let view = list.viewport_bounds();
     list.bounds_for_item(newest)
-        .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom() + px(1.0))
+        .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom() - LIST_FOOT + px(1.0))
 }
 
 fn pill_fits(width: Pixels) -> bool {

@@ -18,7 +18,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use teams_ctl::protocol::{CALENDAR_ANSWER, Request, Response};
+use teams_ctl::protocol::{CALENDAR_ANSWER, LINK_NOT_OPENED, Request, Response};
 use teams_ctl::{Client, ClientError, Timeouts};
 
 /// The hand-off's bounds: a second to connect, five for the app's answer; an `open-link`'s answer is waited for
@@ -55,7 +55,7 @@ pub fn hand_off(socket: &Path, request: Request, timeouts: Timeouts) -> HandOff 
     });
     match answered {
         Ok(Response::UiState(_)) if link => HandOff::Done {
-            note: Some("that link isn't a Teams link the app opens: its window is shown".to_owned()),
+            note: Some(LINK_NOT_OPENED.to_owned()),
         },
         Ok(_) => HandOff::Done { note: None },
         Err(ClientError::NotRunning { .. }) => HandOff::NotRunning,

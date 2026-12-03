@@ -2072,7 +2072,7 @@ fn open_link_exits_as_the_hand_off_launch_and_is_waited_for_past_a_meeting_s_rea
     );
     assert_eq!(run.stdout, "");
     assert!(
-        run.stderr.contains("isn't a Teams link the app opens"),
+        run.stderr.contains(teams_ctl::protocol::LINK_NOT_OPENED),
         "{}",
         run.stderr
     );

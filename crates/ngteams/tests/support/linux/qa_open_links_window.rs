@@ -470,13 +470,13 @@ fn other_tenant(user: &mut User<'_>) -> SandboxResult {
             return Err(format!("{link}: opened in an account of another tenant").into());
         };
         note(&format!("other tenant: the launch says {why:?}"));
-        ensure(why.contains("not signed in to that organization"), || {
+        ensure(why.contains(teams_ui::link_notice::NOT_SIGNED_IN), || {
             format!("{why}: unclear")
         })?;
         let state = user.until("the window's notice", |state| {
             state["notice"]
                 .as_str()
-                .is_some_and(|notice| notice.contains("not signed in to that organization"))
+                .is_some_and(|notice| notice.contains(teams_ui::link_notice::NOT_SIGNED_IN))
         })?;
         ensure(state["channel"]["id"] == TEAM_CHANNEL, || {
             format!("what was shown changed: {state}")

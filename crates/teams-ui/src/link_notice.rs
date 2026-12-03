@@ -18,6 +18,8 @@ pub const NOT_IN_CHAT: &str = "We can't take you to that message because it's in
 /// The client's own words, in the form of [`NOT_IN_CHAT`], for a channel, or a message in one, that the account
 /// doesn't see (Teams showed nothing there).
 pub const NOT_IN_CHANNEL: &str = "We can't take you to that channel because it's in a team you're not in.";
+/// The client's own words for a link naming an organization that no signed-in account is in.
+pub const NOT_SIGNED_IN: &str = "You're not signed in to that organization. Add its account first.";
 
 /// The dialog (see the module docs).
 pub struct LinkNotice {

@@ -83,6 +83,10 @@ pub const CALL_ANSWER: std::time::Duration = std::time::Duration::from_secs(60);
 /// and when that runs out the event is still told, as part of a series.
 pub const CALENDAR_ANSWER: std::time::Duration = std::time::Duration::from_secs(90);
 
+/// What `open-link` and the hand-off launch tell when the app answers a link with its window's state: a link the app
+/// does not open, only its window shown.
+pub const LINK_NOT_OPENED: &str = "that link isn't a Teams link the app opens: its window is shown";
+
 /// How long the app takes at most to answer a calendar write (`calendar respond`, `create`, `cancel`): the event's
 /// read whole first ([`CALENDAR_ANSWER`]), then the write, one attempt and one more after a token renewed or a short
 /// throttle ([`WRITE_ANSWER`]). Past it the app answers [`ErrorCode::Timeout`], and the write may still go out

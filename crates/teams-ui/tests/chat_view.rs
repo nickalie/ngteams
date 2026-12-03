@@ -954,6 +954,23 @@ fn a_plain_link_after_a_message_link_opens_a_long_chat_at_the_newest() {
 }
 
 #[test]
+fn a_plain_link_while_a_quote_click_still_looks_for_its_message_stays_at_the_newest() {
+    let all = many(300);
+    let rig = rig_with(all.clone());
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    assert!(!ids(&view, cx).contains(&"10".to_owned()), "not held at first");
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.go_to_quoted("10".to_owned(), Some(all[9].arrival_time), cx);
+            view.open_at_newest(cx);
+        });
+    });
+    draw(cx);
+    assert!(!cx.update(|_, cx| view.read(cx).scrolled_up()));
+    assert!(cx.debug_bounds("message-300").is_some(), "the newest is in view");
+}
+
+#[test]
 fn a_long_chat_scrolls_without_loading_everything_at_once() {
     const ROWS_IN_A_FRAME: usize = 80;
     let rig = rig_with(many(1_000));

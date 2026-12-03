@@ -181,10 +181,7 @@ fn link_accounts(
         .collect();
     keys.sort_by_key(|mri| *mri != shown);
     let Some(first) = keys.first() else {
-        return Err(CtlError::new(
-            ErrorCode::UnknownAccount,
-            "You're not signed in to that organization. Add its account first.",
-        ));
+        return Err(CtlError::new(ErrorCode::UnknownAccount, link_notice::NOT_SIGNED_IN));
     };
     let first = address::account(running, Some(first.as_str()), cx);
     let mut accounts: Vec<Addressed> = keys
