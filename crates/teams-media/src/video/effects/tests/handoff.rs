@@ -1,5 +1,5 @@
-//! The model input against its plain form, a forgotten segmenter, and a timer of the segment hand-off on the camera
-//! thread (`Segmenter::mask`) at 720p.
+//! The model input against its plain form, a forgotten segmenter, a camera that changes its size, and a timer of the
+//! segment hand-off on the camera thread (`Segmenter::mask`) at 720p.
 
 use std::time::{Duration, Instant};
 
@@ -23,8 +23,13 @@ fn settle_gpu() {
 
 /// A 720p frame with the synthetic person's middle at column `middle`.
 fn frame_at(noise: &mut Noise, middle: usize) -> VideoFrame {
-    let (width, height) = (1280, 720);
-    let mut frame = ramp(1280, 720);
+    sized_frame_at(noise, (1280, 720), middle)
+}
+
+/// A frame of `size` with the synthetic person's middle at column `middle`.
+fn sized_frame_at(noise: &mut Noise, (width, height): (u32, u32), middle: usize) -> VideoFrame {
+    let mut frame = ramp(width, height);
+    let (width, height) = (to_usize(width), to_usize(height));
     let (luma, chroma) = frame.data.split_at_mut(width * height);
     luma.copy_from_slice(&person_luma_at(noise, width, height, middle));
     chroma.copy_from_slice(&noise_bytes(noise, chroma.len()));
@@ -148,6 +153,22 @@ fn a_forgotten_segmenter_hands_out_no_person_until_a_new_mask() {
         segmenter.mask(&frame).iter().any(|&value| value > 0),
         "the new mask did not replace the forgotten one"
     );
+}
+
+/// QA of task 1302: the camera changes its size (another camera, or another resolution) while the model runs. At each
+/// size the mask keeps the model's size and new masks keep coming.
+#[test]
+fn a_camera_that_changes_its_size_keeps_the_masks_coming() {
+    settle_gpu();
+    let mut noise = Noise::new(17);
+    let mut segmenter = Segmenter::default();
+    for size in [(1280, 720), (640, 360), (1920, 1080), (320, 180), (1280, 720)] {
+        let frame = sized_frame_at(&mut noise, size, to_usize(size.0) / 2);
+        let before = segmenter.taken();
+        segmenter.settle(&frame, Duration::from_secs(10));
+        assert!(segmenter.taken() >= before + 3, "{size:?}: no new masks came");
+        assert_eq!(segmenter.mask(&frame).len(), MODEL_PIXELS, "{size:?}");
+    }
 }
 
 #[test]
