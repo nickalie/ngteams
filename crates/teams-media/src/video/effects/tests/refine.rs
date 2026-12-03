@@ -257,7 +257,7 @@ fn the_scaling_matches_its_plain_form_up_and_down() {
 }
 
 /// A camera frame `width` by `height` with the synthetic person in its luma and grain in its chroma.
-fn person_frame(noise: &mut Noise, width: u32, height: u32) -> VideoFrame {
+pub(super) fn person_frame(noise: &mut Noise, width: u32, height: u32) -> VideoFrame {
     let (columns, rows) = (to_usize(width), to_usize(height));
     let mut frame = ramp(width, height);
     let (luma, chroma) = frame.data.split_at_mut(columns * rows);

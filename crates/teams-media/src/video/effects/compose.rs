@@ -19,7 +19,9 @@ use super::{Backdrop, to_usize};
 
 /// The blur's radius in cells, and its passes (three box blurs: near a Gaussian).
 const BLUR_RADIUS: usize = 2;
-const BLUR_PASSES: usize = 3;
+const BLUR_PASSES: u32 = 3;
+/// The box sums are the means times this; a mean weight below 1 counts as 1, as it did in the means.
+const BLUR_SCALE: u64 = (2 * BLUR_RADIUS as u64 + 1).pow(2 * BLUR_PASSES);
 /// The largest picture file read, bytes.
 const MAX_PICTURE_FILE: u64 = 64 * 1024 * 1024;
 /// Bilinear scaling of one 8-bit plane from one size to another (pixel centres matched), in 8-bit fixed point.
@@ -433,12 +435,10 @@ impl CellBlur {
                 window_columns(values, &mut self.copy, across, down);
             }
         }
-        // the box sums are the means times this; a mean weight below 1 counts as 1, as it did in the means
-        let scale = u64::try_from((2 * BLUR_RADIUS + 1).pow(2 * u32::try_from(BLUR_PASSES).unwrap_or(0))).unwrap_or(1);
         self.small.clear();
         self.small
             .extend(self.sums.iter().zip(&self.weights).map(|(&sum, &weight)| {
-                let weight = weight.max(scale);
+                let weight = weight.max(BLUR_SCALE);
                 u8::try_from((2 * sum + weight) / (2 * weight)).unwrap_or(u8::MAX)
             }));
     }

@@ -7,21 +7,15 @@ use super::super::compose::{self, Compositor, Edges, Resampler};
 use super::super::edge::EdgeRefiner;
 use super::super::segment::{MODEL_HEIGHT, MODEL_WIDTH};
 use super::super::{Background, Effects, to_usize};
-use super::refine::{noise_bytes, person_luma_at, person_mask_at};
-use super::{left_half_person, ramp};
+use super::left_half_person;
+use super::refine::{person_frame, person_mask_at};
+use super::scaled::scaled;
 use crate::devices::VideoFrame;
 use crate::test_signal::Noise;
 
 /// The plain blur's radius in cells and its passes.
 const RADIUS: usize = 2;
 const PASSES: usize = 3;
-
-/// `mask` scaled bilinearly from the model's size to `size`.
-fn scaled(mask: &[u8], size: (usize, usize)) -> Vec<u8> {
-    let mut out = Vec::new();
-    Resampler::kept(None, (MODEL_WIDTH, MODEL_HEIGHT), size).scale(mask, &mut out);
-    out
-}
 
 /// The background of `plane` (`width` by `height`) in cells of `step` pixels, each weighted by how much its pixels
 /// are background, box-blurred in `f64`.
@@ -132,16 +126,6 @@ fn timed(mut run: impl FnMut()) -> (Duration, Duration) {
     (costs[0], costs[150])
 }
 
-/// A camera frame `width` by `height`: the synthetic person in its luma, grain in its chroma.
-fn person_frame(noise: &mut Noise, (width, height): (u32, u32)) -> VideoFrame {
-    let (columns, rows) = (to_usize(width), to_usize(height));
-    let mut frame = ramp(width, height);
-    let (luma, chroma) = frame.data.split_at_mut(columns * rows);
-    luma.copy_from_slice(&person_luma_at(noise, columns, rows, columns / 2));
-    chroma.copy_from_slice(&noise_bytes(noise, chroma.len()));
-    frame
-}
-
 #[test]
 fn the_blend_is_the_division_by_255_for_every_byte_and_weight() {
     for weight in 0..=255_u8 {
@@ -172,9 +156,11 @@ fn the_blur_matches_its_plain_form() {
         (64, 36),
         (1920, 1080),
         (162, 90),
+        (800, 600),
+        (1440, 1080),
     ];
     for size in sizes {
-        let frame = person_frame(&mut noise, size);
+        let frame = person_frame(&mut noise, size.0, size.1);
         for mask in [
             person_mask_at(&mut noise, MODEL_WIDTH / 2),
             left_half_person(),
@@ -206,7 +192,7 @@ fn the_compose_stage_of_a_720p_blur() {
     const SIZE: (u32, u32) = (1280, 720);
     let (width, height) = (to_usize(SIZE.0), to_usize(SIZE.1));
     let mut noise = Noise::new(5);
-    let source = person_frame(&mut noise, SIZE);
+    let source = person_frame(&mut noise, SIZE.0, SIZE.1);
     let middle = MODEL_WIDTH / 2;
     let masks = [
         person_mask_at(&mut noise, middle),

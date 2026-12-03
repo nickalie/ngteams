@@ -8,7 +8,7 @@ use super::{left_half_person, ramp};
 use crate::devices::VideoFrame;
 
 /// `mask` scaled bilinearly from the model's size to `size`.
-fn scaled(mask: &[u8], size: (usize, usize)) -> Vec<u8> {
+pub(super) fn scaled(mask: &[u8], size: (usize, usize)) -> Vec<u8> {
     let mut out = Vec::new();
     Resampler::kept(None, (MODEL_WIDTH, MODEL_HEIGHT), size).scale(mask, &mut out);
     out
