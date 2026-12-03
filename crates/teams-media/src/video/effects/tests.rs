@@ -4,6 +4,7 @@ use super::compose::Compositor;
 use super::*;
 
 mod blur;
+mod model_run;
 mod refine;
 mod reuse;
 mod scaled;
@@ -483,23 +484,9 @@ fn the_gpu_threads_sleep_when_idle() {
     assert!(idle < 1.0, "the idle channel threads use {idle:.1}% of a core");
 }
 
-/// The CPU time of cubecl's channel threads so far (`/proc/self/task/*/schedstat`), ns.
+/// The CPU time of cubecl's channel threads so far, ns.
 fn channel_threads_time() -> u64 {
-    std::fs::read_dir("/proc/self/task")
-        .into_iter()
-        .flatten()
-        .filter_map(|task| {
-            let path = task.ok()?.path();
-            let name = std::fs::read_to_string(path.join("comm")).ok()?;
-            (name.starts_with("DSU-") || name.starts_with("DSD-")).then_some(())?;
-            std::fs::read_to_string(path.join("schedstat"))
-                .ok()?
-                .split_whitespace()
-                .next()?
-                .parse::<u64>()
-                .ok()
-        })
-        .sum()
+    model_run::threads_time(&["DSU-", "DSD-"])
 }
 
 fn share_of_a_core(nanoseconds: u64, seconds: f64) -> f64 {
