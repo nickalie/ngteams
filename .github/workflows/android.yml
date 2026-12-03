@@ -84,6 +84,8 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       CARGO_INCREMENTAL: 0
+      # the android-all-instrumented jars of Robolectric 4.17 for the SDK levels of the tests (@Config): 36 and 32
+      ROBOLECTRIC_JARS: 16-robolectric-13921718-i7 12.1-robolectric-8229987-i7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,6 +116,28 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-android-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle/**') }}
+      # Robolectric downloads its android-all-instrumented jars from Maven Central in the tests, with no retry, and Maven
+      # Central can answer 429. These jars stay in a cache. On a miss, the script fetches them with retries.
+      - name: Robolectric jars
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ env.ROBOLECTRIC_JARS }}
+      - name: Robolectric jars (read only)
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-${{ env.ROBOLECTRIC_JARS }}
+      - name: Fetch the Robolectric jars that the cache does not hold
+        # a failure here leaves the download to Robolectric, as before the cache
+        continue-on-error: true
+        run: |
+          grep -qx 'robolectric = "4.17"' mobile/android/gradle/libs.versions.toml ||
+            echo "::warning::ROBOLECTRIC_JARS in android.yml names the jars of Robolectric 4.17: update it"
+          read -ra jars <<< "$ROBOLECTRIC_JARS"
+          scripts/fetch-robolectric-jars.sh "${jars[@]}"
       - name: JDK 21, the SDK platform and build tools of the app
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"

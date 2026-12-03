@@ -445,6 +445,13 @@ step fails, it keeps the Gradle reports and the shot comparisons as `android-rep
 installs the SDK platform 37.0 and build tools 36.0.0. The [development guide](development.md#android-app) shows the
 same build on a host.
 
+Robolectric downloads its `android-all-instrumented` jars from Maven Central into `~/.m2/repository` when the tests
+start. It does not retry, and Maven Central can answer HTTP 429. Thus the job keeps these jars in a cache, keyed on
+the `ROBOLECTRIC_JARS` list of the job: the jars of Robolectric 4.17 for SDK 36 and 32. Only `main` saves the cache. On
+a miss, `scripts/fetch-robolectric-jars.sh` fetches each jar with curl retries and checks its SHA-512. If that step
+fails, Robolectric downloads the jars as before. When Robolectric or the SDK levels of the tests change, update
+`ROBOLECTRIC_JARS`. The step gives a warning if `libs.versions.toml` names a Robolectric other than 4.17.
+
 After the signing dry run, the `android-app` job runs the emulator e2e tests with `scripts/android-e2e.sh`. The runner has
 KVM: a udev rule gives the job access to `/dev/kvm`, and `sdkmanager` installs the emulator and the image
 `system-images;android-36;google_apis;x86_64`. The script builds the harness and the qa APKs, boots the AVD
