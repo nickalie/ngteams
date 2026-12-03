@@ -13,6 +13,8 @@
 //!   on the second. A malformed link only shows the window. A link of a tenant that no account has fails, and the
 //!   window says so in the dialog, in Teams Light and Dark.
 //!
+//! - Round 2: the same links given to `ngteamsctl open-link` ([`ctl`]).
+//!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1046-*.png`; `QA_OL_EVIDENCE` names a
 //! directory that gets a copy of each and the notes. Without weston 15, niri or `dbus-daemon` it says so and passes,
 //! unless `GPUI_SMOKE_REQUIRE=1`.
@@ -32,6 +34,8 @@ use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResu
 
 #[path = "qa_open_links_child.rs"]
 mod child;
+#[path = "qa_open_links_ctl.rs"]
+mod ctl;
 
 const EVIDENCE_ENV: &str = "QA_OL_EVIDENCE";
 const STARTUP: Duration = Duration::from_secs(180);
@@ -334,7 +338,8 @@ fn flows(user: &mut User<'_>, linked: &str) -> SandboxResult {
     chats(user, linked)?;
     channel(user)?;
     not_seen(user)?;
-    forms_and_bad_input(user)
+    forms_and_bad_input(user)?;
+    ctl::flows(user, linked)
 }
 
 fn chats(user: &mut User<'_>, linked: &str) -> SandboxResult {
@@ -373,6 +378,11 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
         format!("a thread opened: {state}")
     })?;
     user.shot("5-post")?;
+    let state = user.state()?;
+    note(&format!(
+        "post link, after the shot: pill {}",
+        state["channel"]["posts_pill"]
+    ));
     user.opens(&post_link(REPLY, POST))?;
     user.until("the reply's link opened its thread at the reply", |state| {
         state["channel"]["id"] == TEAM_CHANNEL
