@@ -7,7 +7,7 @@
 #
 # The run reaches only an own server on loopback and its synthetic users: scripts/run-lab.sh starts that server for
 # the srv-cam1 ... srv-cam9 aliases, in a temporary state, data and config home, with a coturn in podman
-# (docker.io/coturn/coturn, host network, loopback only) as its relay. No Microsoft account takes part.
+# (docker.io/coturn/coturn:4.19, host network, loopback only) as its relay. No Microsoft account takes part.
 #
 #   1. builds the optimized lab build (NGTEAMS_LAB_RELEASE=1: ngteams, ui-sandbox-run, ngteams-server, ngteamsctl),
 #      before the run's deadline starts;
@@ -23,7 +23,7 @@
 # The results also go to <temporary dir>/result.txt (printed at the end; kept with --keep).
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
 lab="$root/scripts/run-lab.sh"
 clients=9
 warmup=60
@@ -63,7 +63,7 @@ done
 
 # the build first, outside the run's deadline; then the whole run under it, TERM running the cleanup below
 if [[ -z "${NGCAM_UNDER_TIMEOUT:-}" ]]; then
-    NGTEAMS_LAB_RELEASE=1 timeout 5400 "$lab" --build-only --server || die "the lab build failed"
+    NGTEAMS_LAB_RELEASE=1 "$lab" --build-only --server || die "the lab build failed"
     exec timeout --foreground --kill-after=180 "$deadline" env NGCAM_UNDER_TIMEOUT=1 "$0" "${options[@]}"
 fi
 
@@ -88,9 +88,12 @@ coturn_up=no
 cleanup() {
     local status=$? alias pid
     trap - EXIT INT TERM
+    # coturn first and the clients together, so the KILL after --timeout finds little left to stop
+    [[ "$coturn_up" != yes ]] || timeout 60 "${podman[@]}" stop -t 5 "$coturn" >/dev/null 2>&1 || true
     for alias in "${started[@]}"; do
-        timeout 90 "$lab" "$alias" --stop >/dev/null 2>&1 || echo "bench-camera-call: $alias didn't stop" >&2
+        timeout 90 "$lab" "$alias" --stop >/dev/null 2>&1 || echo "bench-camera-call: $alias didn't stop" >&2 &
     done
+    wait
     # a server whose first alias never started stays up: stop it too
     if [[ -f "$XDG_STATE_HOME/ngteams-lab/.srv-server/server.pid" ]]; then
         read -r pid <"$XDG_STATE_HOME/ngteams-lab/.srv-server/server.pid" || pid=
@@ -98,7 +101,6 @@ cleanup() {
             kill -TERM "$pid" 2>/dev/null || true
         fi
     fi
-    [[ "$coturn_up" != yes ]] || timeout 60 "${podman[@]}" stop -t 5 "$coturn" >/dev/null 2>&1 || true
     if [[ -s "$result" ]]; then
         cat "$result"
     fi
@@ -114,6 +116,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
+
+# a child in the background, so a TERM is taken at once and not after the child ends
+waited() {
+    "$@" 0<&0 &
+    wait $!
+}
 
 say() { echo "bench-camera-call: $*"; }
 
@@ -138,12 +146,24 @@ start_coturn() {
     secret="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
     cli="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
     say "starting coturn on 127.0.0.1:$port (podman)"
-    timeout 600 "${podman[@]}" run -d --rm --name "$coturn" --network host docker.io/coturn/coturn -n \
+    waited timeout 600 "${podman[@]}" run -d --rm --name "$coturn" --network host docker.io/coturn/coturn:4.19 -n \
         --listening-ip=127.0.0.1 --listening-port="$port" --relay-ip=127.0.0.1 --use-auth-secret \
         --static-auth-secret="$secret" --realm=rtcmedia --allow-loopback-peers --cli-password="$cli" \
         --no-tls >/dev/null || die "coturn didn't start"
     coturn_up=yes
     export NGTEAMS_LAB_SERVER_TURN="127.0.0.1:$port" NGTEAMS_LAB_SERVER_TURN_SECRET="$secret"
+}
+
+# the server on a fixed port: the account ids (origin/upn) stay the same, so each run's tokens replace the last
+# run's items in the ngteams-lab keyring and don't pile up
+server_port() {
+    local dir="$XDG_STATE_HOME/ngteams-lab/.srv-server" port=47731
+    if [[ -n "$(ss -Htln "sport = :$port" 2>/dev/null)" ]]; then
+        say "port $port is in use: the server takes another, and the lab keyring keeps this run's tokens"
+        return
+    fi
+    install -d -m 0700 "$XDG_STATE_HOME/ngteams-lab" "$dir"
+    echo "$port" >"$dir/port"
 }
 
 # the measured client's settings before its first start: the camera's background blurred
@@ -165,20 +185,36 @@ start_clients() {
         args=(--pipewire --timeout "$deadline")
         [[ "$index" != 1 ]] || args=(--camera 1280x720@30/mjpeg --timeout "$deadline")
         started+=("$alias")
-        timeout 2400 "$lab" "$alias" "${args[@]}" >"$work/start-$alias.log" 2>&1 ||
+        waited timeout 2400 "$lab" "$alias" "${args[@]}" >"$work/start-$alias.log" 2>&1 ||
             die "$alias didn't start: $(tail -5 "$work/start-$alias.log")"
         say "started $alias (MemAvailable $(free_mib) MiB)"
     done
     ((${#started[@]} >= 2)) || die "fewer than two clients: no call"
 }
 
+# ngteamsctl bounds its own wait for each answer; this outer limit is past the longest (new-chat --wait)
 lab_ctl() {
     local alias="$1"
     shift
-    timeout 60 "$ctl" --lab "$alias" "$@"
+    waited timeout 600 "$ctl" --lab "$alias" "$@"
 }
 
-# a ctl command again until it answers, for at most `tries` seconds
+# a write once: sent again only while no app answers on the socket (exit 2), or while the error has `again`
+once() {
+    local tries="$1" again="$2" out status
+    shift 2
+    for ((try = 0; try < tries; try++)); do
+        status=0
+        out="$(lab_ctl "$@" 2>&1)" || status=$?
+        printf '%s\n' "$out" >>"$work/ctl.log"
+        ((status != 0)) || return 0
+        ((status == 2)) || [[ -n "$again" && "$out" == *"$again"* ]] || return 1
+        sleep 1
+    done
+    return 1
+}
+
+# a ctl command again until it answers, for at most `tries` tries
 retry() {
     local tries="$1"
     shift
@@ -198,8 +234,9 @@ make_call() {
         topic="Srv CAM2"
         topic_args=()
     fi
-    retry 120 lab_ctl srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || die "no chat: $work/ctl.log"
-    retry 60 lab_ctl srv-cam1 call "$topic" || die "srv-cam1 couldn't call: $work/ctl.log"
+    once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || die "no chat: $work/ctl.log"
+    # the new chat can be missing from the chat list for a moment
+    once 60 "unknown_chat" srv-cam1 call "$topic" || die "srv-cam1 couldn't call: $work/ctl.log"
     for alias in "${started[@]:1}"; do
         retry 60 lab_ctl "$alias" answer || die "$alias didn't answer: $work/ctl.log"
     done
@@ -232,57 +269,72 @@ measure() {
     {
         echo "camera call bench: ${#started[@]} clients, srv-cam1 1280x720 MJPEG 30 fps, blur; window $window s"
         echo "at $(git -C "$root" rev-parse --short HEAD) on $(uname -n), $(nproc) CPUs"
-        python3 -I - "$pid" "$window" <<'EOF'
+        waited python3 -I - "$pid" "$window" <<'EOF'
 import os, re, sys, time
 
 pid, window = int(sys.argv[1]), float(sys.argv[2])
 tick = os.sysconf("SC_CLK_TCK")
 
 
+def stat(path):
+    with open(path) as file:
+        text = file.read()
+    return text[text.index("(") + 1:text.rindex(")")], text[text.rindex(")") + 2:].split()
+
+
+# keyed on the thread's start time too: a reused TID is another thread
 def threads():
     found = {}
     for tid in os.listdir(f"/proc/{pid}/task"):
         try:
-            with open(f"/proc/{pid}/task/{tid}/stat") as stat:
-                text = stat.read()
+            name, fields = stat(f"/proc/{pid}/task/{tid}/stat")
         except OSError:
             continue
-        name = text[text.index("(") + 1:text.rindex(")")]
-        fields = text[text.rindex(")") + 2:].split()
-        found[tid] = (name, int(fields[11]) + int(fields[12]))
+        found[(tid, fields[19])] = (name, int(fields[11]) + int(fields[12]))
     return found
 
 
+# the process's own count holds the threads that ended in the window too
+def process():
+    fields = stat(f"/proc/{pid}/stat")[1]
+    return int(fields[11]) + int(fields[12])
+
+
 def host():
-    with open("/proc/stat") as stat:
-        values = [int(value) for value in stat.readline().split()[1:]]
-    return sum(values), values[3] + values[4]
+    with open("/proc/stat") as file:
+        values = [int(value) for value in file.readline().split()[1:]]
+    # guest and guest_nice are in user and nice already
+    return sum(values[:8]), values[3] + values[4]
 
 
-before, host_before, start = threads(), host(), time.monotonic()
+before, process_before, host_before, start = threads(), process(), host(), time.monotonic()
 time.sleep(window)
-after, host_after, elapsed = threads(), host(), time.monotonic() - start
+after, process_after, host_after, elapsed = threads(), process(), host(), time.monotonic() - start
 groups = {}
-for tid, (name, ticks) in after.items():
-    used = ticks - before.get(tid, (name, 0))[1]
+for thread, (name, ticks) in after.items():
+    used = ticks - before.get(thread, (name, 0))[1]
     key = re.sub(r"\d+", "N", name)
     count, total = groups.get(key, (0, 0))
     groups[key] = (count + 1, total + used)
-total_ticks = sum(total for _, total in groups.values())
+ended = process_after - process_before - sum(total for _, total in groups.values())
+if ended > 0:
+    groups["(ended in the window)"] = (len(set(before) - set(after)), ended)
 print(f"{'thread':<24}{'count':>6}{'CPU %':>9}")
 for key, (count, used) in sorted(groups.items(), key=lambda item: -item[1][1]):
     share = 100 * used / tick / elapsed
     if share >= 0.5:
         print(f"{key:<24}{count:>6}{share:>9.1f}")
-print(f"{'whole process':<24}{len(after):>6}{100 * total_ticks / tick / elapsed:>9.1f}")
+whole = 100 * (process_after - process_before) / tick / elapsed
+print(f"{'whole process':<24}{len(after):>6}{whole:>9.1f}")
 all_ticks, idle = host_after[0] - host_before[0], host_after[1] - host_before[1]
 with open("/proc/loadavg") as load:
     loadavg = " ".join(load.read().split()[:3])
 print(f"host: {100 * (all_ticks - idle) / max(all_ticks, 1):.0f}% of {os.cpu_count()} CPUs busy in the window, "
       f"load {loadavg}")
 EOF
-        gpu="$(grep -rhoa 'the person segmentation runs on the [^"]*' "$XDG_DATA_HOME/ngteams-lab/srv-cam1/logs" \
-            "$XDG_STATE_HOME/ngteams-lab/srv-cam1/app.log" 2>/dev/null | tail -1)" || true
+        # the last line: a GPU that failed in the run gives the CPU
+        gpu="$(grep -rhoaE "the person segmentation('s GPU failed, it)? runs on the [^\"]*" \
+            "$XDG_DATA_HOME/ngteams-lab/srv-cam1/logs" "$XDG_STATE_HOME/ngteams-lab/srv-cam1/app.log" 2>/dev/null | tail -1)" || true
         echo "segmentation: ${gpu:-no line in the log}"
         echo "MemAvailable after: $(free_mib) MiB"
     } >"$result"
@@ -291,6 +343,7 @@ EOF
 say "lab-contact check: only srv-cam1..srv-cam$clients (and the runner's srv-a/b/c users) on a server on 127.0.0.1"
 say "temporary homes: $work"
 start_coturn
+server_port
 blur_settings
 start_clients
 make_call

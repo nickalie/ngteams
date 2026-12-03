@@ -576,9 +576,11 @@ How to read the table:
 - One row is a group of threads with the same name, digits read as `N` (`DSU-N-N` holds each cubecl channel thread).
   `CPU %` is the sum of the group over the window, and 100% is one core.
 - `teams-media-cam` is the camera thread: the MJPEG decode, `to_i420`, the edge refinement and the blur. `teams-media-seg`
-  is the segmentation hand-off. `ngteams` is the main (UI) thread. libwebrtc's encoder and decoder threads have
+  runs the person segmentation model: all of it on the CPU, or on a GPU the dispatch, with the GPU work in the
+  `DSU-N-N`/`DSD-N-N` threads. `ngteams` is the main (UI) thread. libwebrtc's encoder and decoder threads have
   their own names.
-- `whole process` is the sum of all threads. `host` gives how busy the host was in the window and its load. The
+- `(ended in the window)` holds the threads that ended before the window's end.
+- `whole process` is the process's own count, the ended threads too. `host` gives how busy the host was in the window and its load. The
   `segmentation` line says if the person segmentation ran on the GPU (and which) or on the CPU.
 - All clients and the server share the host's CPUs. Thus compare a number only with a run on the same host, with a
   similar host load. The MJPEG camera sends the sandbox's still colour chart (`pipewire::chart`), without a person.

@@ -99,8 +99,9 @@ srv_pid() {
     [[ -f "$srv_dir/server.pid" ]] || return 1
     read -r pid <"$srv_dir/server.pid"
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] && alive "$pid" || return 1
-    # a reused PID is another program's
-    tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep -qxF -- "$server_bin" || return 1
+    # a reused PID is another program's; either build's server is the runner's, whatever NGTEAMS_LAB_RELEASE says now
+    tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null |
+        grep -qxF -e "$root/target/lab/debug/ngteams-server" -e "$root/target/lab/release/ngteams-server" || return 1
     echo "$pid"
 }
 
