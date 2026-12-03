@@ -62,7 +62,7 @@ pub(super) const CHECKS: [super::Check; 9] = [
 
 impl User<'_> {
     /// The channel shown, its boxes empty, Teams Light, font 14; the thread of the post open when `thread`.
-    fn fresh_channel(&mut self, thread: bool) -> SandboxResult<Value> {
+    pub(super) fn fresh_channel(&mut self, thread: bool) -> SandboxResult<Value> {
         self.ask("theme-light")?;
         self.ask("font 14")?;
         self.ask("open-channel")?;
@@ -126,7 +126,7 @@ impl User<'_> {
     }
 
     /// Types `text` into the box `key` and sends it; the message the mock got.
-    fn send_from(&mut self, key: &str, text: &str) -> SandboxResult<(String, String)> {
+    pub(super) fn send_from(&mut self, key: &str, text: &str) -> SandboxResult<(String, String)> {
         let state = self.state()?;
         let at = self.on_screen(text_line_of(key, &state[key])?);
         self.click(at)?;

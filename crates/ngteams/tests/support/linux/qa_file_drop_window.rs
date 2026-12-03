@@ -29,6 +29,8 @@
 //! - **QA of task 1188, round 1**: the `qa1188_*` checks of [`qa1188_gaps`]: several files, a slow and a failed
 //!   share, a reply, a channel's post and reply, a group chat's seen, read receipts off, and a close or a kill while a
 //!   post waits for its share.
+//! - **QA of task 1305**: the `qa1305_*` checks ([`qa1305`]): a video and a text file attached in General and in the
+//!   other channel, and a refused read of the team's thread.
 //!
 //! The mock serves no OneDrive upload, so each file staged in a chat shows its upload error; the files' names are what
 //! is checked there. `QA697_ONLY` (a comma list of check names) runs only those. `QA697_EVIDENCE` names a directory that gets
@@ -91,6 +93,9 @@ mod qa1188;
 
 #[path = "qa_file_drop_qa1188_gaps.rs"]
 mod qa1188_gaps;
+
+#[path = "qa_file_drop_qa1305.rs"]
+mod qa1305;
 
 const CHILD_ENV: &str = "QA697_CHILD";
 const ONLY_ENV: &str = "QA697_ONLY";
@@ -229,6 +234,7 @@ fn parent() -> SandboxResult {
         .chain(qa792::CHECKS)
         .chain(qa1188::CHECKS)
         .chain(qa1188_gaps::CHECKS)
+        .chain(qa1305::CHECKS)
     {
         if wanted(name) {
             user.run_check(name, check, &mut passed, &mut failed);
@@ -1758,6 +1764,8 @@ fn on_shell_with(shell: &Entity<Shell>, other: &str, window: &mut Window, cx: &m
         view.update(cx, |view, cx| view.send_again(row, cx));
         "ok".to_owned()
     } else if let Some(answer) = qa1188_gaps::on_shell(shell, other, cx) {
+        answer
+    } else if let Some(answer) = qa1305::on_shell(shell, other, cx) {
         answer
     } else if let Some(size) = other.strip_prefix("font ") {
         let Ok(size) = size.parse::<u16>() else {
