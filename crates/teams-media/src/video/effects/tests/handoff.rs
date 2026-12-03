@@ -156,7 +156,7 @@ fn a_forgotten_segmenter_hands_out_no_person_until_a_new_mask() {
 }
 
 /// QA of task 1302: the camera changes its size (another camera, or another resolution) while the model runs. At each
-/// size the mask keeps the model's size and new masks keep coming.
+/// size new masks keep coming, and the mask is the model's, at the model's size.
 #[test]
 fn a_camera_that_changes_its_size_keeps_the_masks_coming() {
     settle_gpu();
@@ -168,6 +168,7 @@ fn a_camera_that_changes_its_size_keeps_the_masks_coming() {
         segmenter.settle(&frame, Duration::from_secs(10));
         assert!(segmenter.taken() >= before + 3, "{size:?}: no new masks came");
         assert_eq!(segmenter.mask(&frame).len(), MODEL_PIXELS, "{size:?}");
+        assert!(segmenter.holds_a_model_mask(), "{size:?}: the mask is not the model's");
     }
 }
 

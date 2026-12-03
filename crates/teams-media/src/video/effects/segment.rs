@@ -299,6 +299,13 @@ impl Segmenter {
         self.taken
     }
 
+    /// Whether the mask comes from the model's confidence, not the all-background fill of a confidence that isn't
+    /// model-sized.
+    #[cfg(test)]
+    pub(super) fn holds_a_model_mask(&self) -> bool {
+        self.confidence.len() == MODEL_PIXELS
+    }
+
     /// Waits up to `timeout` for the model to have made a mask of `frame` (a test's frame, the same each time).
     #[cfg(test)]
     pub(super) fn settle(&mut self, frame: &VideoFrame, timeout: Duration) {
