@@ -15,13 +15,15 @@
 //!   to showing what it hides.
 //! - **The edge** is soft, as Teams draws it ([`edge`]): the model's coarse mask refined against the frame's own
 //!   picture so it hugs the person, then feathered over a few pixels, and smoothed over frames where it only
-//!   flickers.
+//!   flickers. "Smoother edges" off ([`BackgroundChoice::set_smooth_edges`]) skips the refinement to save CPU: the
+//!   model's mask is only scaled up to the frame.
 //! - **The pictures** are decoded once (a stock one from the bytes built in, the user's from its file), cropped to the
 //!   frame's shape and kept as I420 at the frame's size until the choice or the size changes. One that can't be read
 //!   is blurred instead, for the same reason.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::devices::{PixelFormat, VideoFrame};
@@ -116,10 +118,21 @@ pub enum Background {
     Picture(Backdrop),
 }
 
-/// The background chosen now, shared by whoever chooses it and the camera threads that apply it (see the module docs).
-#[derive(Clone, Debug, Default)]
+/// The background chosen now and if its edge is refined, shared by whoever chooses them and the camera threads that
+/// apply them (see the module docs).
+#[derive(Clone, Debug)]
 pub struct BackgroundChoice {
     chosen: Arc<Mutex<Background>>,
+    smooth_edges: Arc<AtomicBool>,
+}
+
+impl Default for BackgroundChoice {
+    fn default() -> Self {
+        Self {
+            chosen: Arc::default(),
+            smooth_edges: Arc::new(AtomicBool::new(true)),
+        }
+    }
 }
 
 impl BackgroundChoice {
@@ -132,6 +145,17 @@ impl BackgroundChoice {
     #[must_use]
     pub fn get(&self) -> Background {
         self.chosen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Refines the edge (on, the default) or only scales the model's mask (off), from the next frame on.
+    pub fn set_smooth_edges(&self, on: bool) {
+        self.smooth_edges.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the edge is refined now.
+    #[must_use]
+    pub fn smooth_edges(&self) -> bool {
+        self.smooth_edges.load(Ordering::Relaxed)
     }
 }
 
@@ -163,6 +187,21 @@ impl Effects {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Applies what `choice` holds now to `frame`, as [`Effects::apply`] does.
+    pub fn apply_chosen(&mut self, frame: &mut VideoFrame, choice: &BackgroundChoice) {
+        self.set_smooth_edges(choice.smooth_edges());
+        self.apply(frame, &choice.get());
+    }
+
+    /// Refines the edge (on, the default) or only scales the model's mask to the frame (off).
+    pub fn set_smooth_edges(&mut self, on: bool) {
+        self.compositor.edges = if on {
+            compose::Edges::Smooth
+        } else {
+            compose::Edges::Scaled
+        };
     }
 
     /// Applies `background` to `frame` (I420, each plane's stride its width, even sides, as

@@ -95,6 +95,11 @@ impl EdgeRefiner {
         self.alpha.extend(refined.iter().map(|&value| unit_to_u8(value)));
         (&self.alpha, work)
     }
+
+    #[cfg(test)]
+    pub(super) fn ran(&self) -> bool {
+        self.mask_up.is_some()
+    }
 }
 
 impl Planes {

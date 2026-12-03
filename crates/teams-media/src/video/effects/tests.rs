@@ -5,6 +5,7 @@ use super::*;
 
 mod refine;
 mod reuse;
+mod scaled;
 
 /// An I420 frame `width` by `height`: luma a diagonal ramp, chroma grey.
 fn ramp(width: u32, height: u32) -> VideoFrame {

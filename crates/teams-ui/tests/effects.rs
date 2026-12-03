@@ -150,6 +150,16 @@ fn window(
     app.update(teams_ui::window::init);
     let settings =
         app.update(|cx| cx.new(|_| SettingsModel::load(SettingsFile::new(directory.path().join("settings.toml")))));
+    let (picker, cx) = open_picker(app, &settings, place);
+    (settings, picker, cx)
+}
+
+/// A window of its own with a picker at `place` over `settings`.
+fn open_picker(
+    app: &'static mut TestAppContext,
+    settings: &Entity<SettingsModel>,
+    place: PickerPlace,
+) -> (Entity<EffectsPicker>, &'static mut VisualTestContext) {
     let model = settings.clone();
     let (root, cx) = app.add_window_view(|window, cx| {
         let picker = cx.new(|cx| {
@@ -165,7 +175,36 @@ fn window(
     let picker = cx.update(|_, cx| root.read(cx).view().clone().downcast::<EffectsPicker>().unwrap());
     cx.simulate_resize(size(px(850.), px(800.)));
     draw(cx);
-    (settings, picker, cx)
+    (picker, cx)
+}
+
+#[test]
+fn smoother_edges_is_one_switch_for_the_settings_and_the_call_pane() {
+    let directory = tempfile::tempdir().unwrap();
+    let (settings, _, in_settings) = window(&directory, PickerPlace::Settings);
+    let app: &'static mut TestAppContext = Box::leak(Box::new(in_settings.cx.clone()));
+    let (_, in_call) = open_picker(app, &settings, PickerPlace::CallPane);
+    let preview = teams_ui::effects::CameraPreview::new(Arc::new(SyntheticCamera::default()));
+    let feed = VideoFeed::new();
+    in_settings.update(|_, cx| teams_ui::settings::attach_camera_preview(&settings, preview.clone(), cx));
+    let smooth = |cx: &mut VisualTestContext| cx.update(|_, cx| settings.read(cx).settings().smooth_edges);
+    assert!(smooth(in_settings), "on by default");
+    assert!(preview.smooth_edges() && feed.smooth_edges());
+
+    click(in_settings, "effects-smooth-edges");
+    assert!(!smooth(in_settings));
+    assert!(!preview.smooth_edges(), "the preview follows at once");
+    in_settings.update(|_, cx| teams_ui::video::follow_settings(&feed, settings.read(cx)));
+    assert!(!feed.smooth_edges(), "a call's camera follows the settings");
+    let saved = SettingsModel::load(SettingsFile::new(directory.path().join("settings.toml")));
+    assert!(!saved.settings().smooth_edges, "saved with the other settings");
+
+    // the call pane's switch shows off too: a click turns it back on, not off again
+    click(in_call, "effects-smooth-edges");
+    assert!(smooth(in_call));
+    assert!(preview.smooth_edges());
+    click(in_settings, "effects-smooth-edges");
+    assert!(!smooth(in_settings), "and the settings' switch shows on");
 }
 
 #[test]

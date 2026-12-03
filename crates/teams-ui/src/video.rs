@@ -8,7 +8,7 @@
 //!   to it; it turns each into the premultiplied BGRA a window draws, keeps the newest of each, and wakes the window.
 //!   It also carries the settings' video switch ([`VideoFeed::set_enabled`]): while it is off, a call's media starts
 //!   no video and the codec isn't used; and the camera's background the settings choose ([`VideoFeed::set_background`],
-//!   applied by the media to each frame it sends). [`follow_settings`] keeps both as the settings say.
+//!   applied by the media to each frame it sends, with its edge refined or not). [`follow_settings`] keeps both as the settings say.
 //! - **The tiles** ([`Tiles`]) draw the newest frame through the platform video adapter (persistent external
 //!   textures on Linux, bounded BGRA image uploads on Windows). The trace's `video-tile
 //!   presented` (Linux GPU completion) or `submitted` (Windows image paint) line names the tile (`remote`, `line-1` … `line-9`, `share`, `self`) and how many it presented so
@@ -166,6 +166,17 @@ impl VideoFeed {
         self.shared.background.get()
     }
 
+    /// Refines the background effect's edge ("Smoother edges") or not, from the camera's next frame on.
+    pub fn set_smooth_edges(&self, on: bool) {
+        self.shared.background.set_smooth_edges(on);
+    }
+
+    /// Whether the background effect's edge is refined now.
+    #[must_use]
+    pub fn smooth_edges(&self) -> bool {
+        self.shared.background.smooth_edges()
+    }
+
     /// The newest frame of `tile`, unless it is older than [`STALE`].
     #[must_use]
     pub fn picture(&self, tile: Tile) -> Option<Arc<Picture>> {
@@ -245,6 +256,7 @@ impl teams_core::VideoOutput for VideoFeed {
 pub fn follow_settings(feed: &VideoFeed, settings: &SettingsModel) {
     feed.set_enabled(settings.settings().video_calls);
     feed.set_background(settings.background());
+    feed.set_smooth_edges(settings.settings().smooth_edges);
 }
 
 /// A sink of one tile's frames, on the media's threads.

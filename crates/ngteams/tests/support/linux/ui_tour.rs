@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 384 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
+const STEPS: [Step; 5 + 387 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -1384,6 +1384,23 @@ const STEPS: [Step; 5 + 384 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
         }
         view.read(cx).scroll_to_end();
     }),
+    // scrolled up to its Smoother edges switch, on
+    ("settings-video-effects-smooth-edges", |shell, _, cx| {
+        shell
+            .read(cx)
+            .settings_view()
+            .read(cx)
+            .scroll_short_of_end(SMOOTH_EDGES_ABOVE);
+    }),
+    // and turned off: the switch off, the preview's edge only scaled
+    ("settings-video-effects-scaled-edges", |shell, _, cx| {
+        set_smooth_edges(shell, false, cx);
+        shell
+            .read(cx)
+            .settings_view()
+            .read(cx)
+            .scroll_short_of_end(SMOOTH_EDGES_ABOVE);
+    }),
     // the Calls page's local AI tools, scrolled to: captions translated by a model Claude Code lists, recaps
     // summarized by a model typed that Codex doesn't list (its name's field shown)
     ("settings-ai-tools", |shell, _, cx| show_ai_tools(shell, cx)),
@@ -2490,11 +2507,17 @@ const STEPS: [Step; 5 + 384 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
         with_stage(cx, |stage, cx| stage.show_roster(true, cx));
     }),
     // its video effects' pane open from More: the camera off with Preview, the backgrounds, Blur chosen
-    ("call-window-effects", |_, _, cx| {
+    ("call-window-effects", |shell, _, cx| {
+        set_smooth_edges(shell, true, cx);
         with_stage(cx, |stage, cx| stage.show_effects(true, cx));
     }),
+    // and Smoother edges turned off there
+    ("call-window-effects-scaled-edges", |shell, _, cx| {
+        set_smooth_edges(shell, false, cx);
+    }),
     // its Call health pane from More → Settings: made-up measures (the mock's engine runs no call media)
-    ("call-window-health", |_, _, cx| {
+    ("call-window-health", |shell, _, cx| {
+        set_smooth_edges(shell, true, cx);
         with_stage(cx, |stage, cx| stage.show_health_reading(tour_health(), cx));
     }),
     // and its Video page, from View more video data
@@ -4665,6 +4688,15 @@ fn side_by_side(sandbox: &Sandbox, file: &str) -> SandboxResult<PathBuf> {
     // niri's columns move into place
     thread::sleep(SETTLE);
     sandbox.screenshot(file, false)
+}
+
+/// How far above the Calls page's end its Smoother edges switch shows, px.
+const SMOOTH_EDGES_ABOVE: f32 = 640.0;
+
+/// Turns the settings' "Smoother edges" on or off.
+fn set_smooth_edges(shell: &Entity<Shell>, on: bool, cx: &mut App) {
+    let model = shell.read(cx).settings().clone();
+    model.update(cx, |model, cx| model.change(|settings| settings.smooth_edges = on, cx));
 }
 
 fn tour_steps() -> Vec<Step> {

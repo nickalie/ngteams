@@ -706,6 +706,13 @@ impl SettingsView {
         self.scroll.scroll_to_bottom();
     }
 
+    /// Scrolls the page to `above` px short of its end, as it was last drawn.
+    pub fn scroll_short_of_end(&self, above: f32) {
+        let end = self.scroll.max_offset().y;
+        self.scroll
+            .set_offset(gpui::point(px(0.0), -(end - px(above)).max(px(0.0))));
+    }
+
     /// Whether the Calls page offers the video effects: the app's calls have video, or there is a camera to preview.
     fn shows_effects(&self, cx: &App) -> bool {
         let model = self.model.read(cx);

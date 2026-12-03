@@ -13,8 +13,11 @@
 //! - **Pictures the user adds** are copied (scaled down to fit 1080p, as JPEGs) into the backgrounds' directory beside
 //!   the settings file ([`SettingsModel::backgrounds_dir`]); Remove deletes the copy.
 //!
-//! The trace has `video-effect chosen` (the kind: none, blur, stock, added) and `video-effect preview` (on, off), never
-//! a picture's name.
+//! - **Smoother edges**: a switch over the tiles, near Blur, the settings' [`crate::settings::Settings::smooth_edges`] (one for
+//!   every picker). Off, the media skips the edge's refinement to save CPU.
+//!
+//! The trace has `video-effect chosen` (the kind: none, blur, stock, added), `video-effect preview` (on, off) and
+//! `video-effect edges` (smooth, scaled), never a picture's name.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +34,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
+use gpui_component::switch::Switch;
 use gpui_component::tooltip::Tooltip;
 use image::Frame;
 use image::imageops::FilterType;
@@ -142,6 +146,17 @@ impl CameraPreview {
         self.inner.background.set(background);
     }
 
+    /// Refines the effect's edge ("Smoother edges") or not, from the preview's next frame on.
+    pub fn set_smooth_edges(&self, on: bool) {
+        self.inner.background.set_smooth_edges(on);
+    }
+
+    /// Whether the preview refines the effect's edge.
+    #[must_use]
+    pub fn smooth_edges(&self) -> bool {
+        self.inner.background.smooth_edges()
+    }
+
     /// Why the last preview stopped by itself, if it did.
     #[must_use]
     pub fn failure(&self) -> Option<String> {
@@ -223,7 +238,7 @@ impl PreviewRun {
                     let Some(mut shown) = to_i420(&frame, PREVIEW_SIZE) else {
                         continue;
                     };
-                    effects.apply(&mut shown, &self.background.get());
+                    effects.apply_chosen(&mut shown, &self.background);
                     let _ = sink.show(&shown);
                     let first = *first_shown.get_or_insert_with(Instant::now);
                     if first.elapsed() > UNSEEN && lock(&self.seen).elapsed() > UNSEEN {
@@ -388,6 +403,58 @@ impl EffectsPicker {
         self.settings.update(cx, |settings, cx| {
             settings.change(|settings| settings.video_effect = effect, cx);
         });
+    }
+
+    /// "Smoother edges": the settings keep it, and the camera follows it from its next frame.
+    fn set_smooth_edges(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.trace
+            .record(&TraceLine::new("video-effect", "edges").kind(if on { "smooth" } else { "scaled" }));
+        self.settings.update(cx, |settings, cx| {
+            settings.change(|settings| settings.smooth_edges = on, cx);
+        });
+    }
+
+    /// The "Smoother edges" switch, over the tiles: one setting for every picker.
+    fn smooth_edges_row(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let on = self.settings.read(cx).settings().smooth_edges;
+        let weak = cx.entity().downgrade();
+        let switch = Switch::new("effects-smooth-edges")
+            .checked(on)
+            .on_click(move |on: &bool, _, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| this.set_smooth_edges(*on, cx));
+            });
+        let place = self.place;
+        div()
+            .debug_selector(|| "effects-smooth-edges-row".to_owned())
+            // the pane's row as wide as its preview, the switch near it; the settings' at the box's edge, as its others
+            .when(place == PickerPlace::CallPane, |row| {
+                row.w(px(place.preview_width())).max_w_full()
+            })
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(palette.foreground))
+                            .child("Smoother edges"),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.muted_foreground))
+                            .child("Off uses less CPU"),
+                    ),
+            )
+            .child(div().flex_none().child(selected_by("effects-smooth-edges", switch)))
+            .into_any_element()
     }
 
     /// Reads the pictures the user added again.
@@ -844,6 +911,7 @@ impl Render for EffectsPicker {
         let palette = theme::current(cx);
         let preview = self.preview(palette, cx);
         let tiles = self.tiles(palette, cx);
+        let smooth_edges = self.smooth_edges_row(palette, cx);
         div()
             .debug_selector(|| "effects-picker".to_owned())
             .flex()
@@ -857,6 +925,7 @@ impl Render for EffectsPicker {
                     .text_color(rgb(palette.foreground))
                     .child("Background effects"),
             )
+            .child(smooth_edges)
             .child(
                 div()
                     .debug_selector(|| "effects-tiles".to_owned())

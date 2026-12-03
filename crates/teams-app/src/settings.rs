@@ -6,7 +6,8 @@
 //!   ([`Settings::meeting_started`]), the idle time after which the account's availability stops being reported, the
 //!   account's manual status ([`ManualStatus`]), whether calls carry video ([`Settings::video_calls`]), the calls'
 //!   microphone, speaker and camera ([`Settings::microphone`] and the others: a device's name, or the system's default
-//!   when none is named), the camera's background in calls ([`Settings::video_effect`]), how the app looks
+//!   when none is named), the camera's background in calls ([`Settings::video_effect`]) and if its edge is refined
+//!   ([`Settings::smooth_edges`]), how the app looks
 //!   ([`Settings::appearance`]: the theme, following the system's light or dark mode or not, the font size and
 //!   family), the clock times are shown on ([`Settings::time_format`]), the sounds ([`sounds`]), the noise
 //!   suppression of each account's calls ([`noise`]), the local AI choices, and whether the first run's screen of the
@@ -332,6 +333,8 @@ pub struct Settings {
     pub camera: Option<String>,
     /// The camera's background in calls, the app's for every account.
     pub video_effect: VideoEffect,
+    /// The background effect's edge is refined against the camera's picture ("Smoother edges"); off saves CPU.
+    pub smooth_edges: bool,
     /// How the app looks: its theme, font size and font family, the app's for every account.
     pub appearance: Appearance,
     /// The clock times are shown on, the app's for every account.
@@ -677,6 +680,7 @@ impl Default for Settings {
             speaker: None,
             camera: None,
             video_effect: VideoEffect::None,
+            smooth_edges: true,
             appearance: Appearance::default(),
             time_format: TimeFormat::default(),
             caption_translate_to: None,
@@ -724,6 +728,7 @@ pub mod keys {
     pub const SPEAKER: &str = "speaker";
     pub const CAMERA: &str = "camera";
     pub const VIDEO_EFFECT: &str = "video_effect";
+    pub const SMOOTH_EDGES: &str = "smooth_edges";
     pub const FOLLOW_SYSTEM_THEME: &str = "follow_system_theme";
     pub const THEME: &str = "theme";
     pub const LIGHT_THEME: &str = "light_theme";
@@ -1111,15 +1116,16 @@ fn take_translation(settings: &mut Settings, key: &str, value: &Value) -> Result
 }
 
 /// The settings that [`take_switch`] takes.
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 6] = [
     keys::VIDEO_CALLS,
+    keys::SMOOTH_EDGES,
     keys::SAVE_CALL_CAPTIONS,
     keys::MEETING_STARTED,
     keys::MEETING_REMINDERS,
     keys::AI_FEATURES,
 ];
 
-/// Takes an on/off switch: video in calls, saving every call's captions, the meeting started notification, the meeting
+/// Takes an on/off switch: video in calls, smoother edges, saving every call's captions, the meeting started notification, the meeting
 /// reminders, or "Use AI features".
 fn take_switch(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem> {
     if key == keys::AI_FEATURES {
@@ -1132,6 +1138,7 @@ fn take_switch(settings: &mut Settings, key: &str, value: &Value) -> Result<(), 
     }
     let (key, switch) = match key {
         keys::VIDEO_CALLS => (keys::VIDEO_CALLS, &mut settings.video_calls),
+        keys::SMOOTH_EDGES => (keys::SMOOTH_EDGES, &mut settings.smooth_edges),
         keys::MEETING_STARTED => (keys::MEETING_STARTED, &mut settings.meeting_started),
         keys::MEETING_REMINDERS => (keys::MEETING_REMINDERS, &mut settings.meeting_reminders),
         _ => (keys::SAVE_CALL_CAPTIONS, &mut settings.save_call_captions),
@@ -1268,6 +1275,7 @@ pub fn render(settings: &Settings) -> String {
         (keys::SEND_READ_RECEIPTS, settings.send_read_receipts),
         (keys::SEND_PRESENCE, settings.send_presence),
         (keys::VIDEO_CALLS, settings.video_calls),
+        (keys::SMOOTH_EDGES, settings.smooth_edges),
         (keys::SAVE_CALL_CAPTIONS, settings.save_call_captions),
         (keys::MEETING_STARTED, settings.meeting_started),
         (keys::MEETING_REMINDERS, settings.meeting_reminders),

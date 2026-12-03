@@ -1138,6 +1138,7 @@ fn ai_pickers_shown(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         shell.update(cx, Shell::show_settings);
     });
     click(cx, "settings-page-calls");
+    cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_short_of_end(200.0));
     cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_to_end());
 }
 

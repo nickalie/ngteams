@@ -264,7 +264,7 @@ impl CameraLoop {
                 VideoShared::count(&self.shared.video.unsent);
                 continue;
             };
-            effects.apply(&mut i420, &self.background.get());
+            effects.apply_chosen(&mut i420, &self.background);
             if let Some(preview) = self.preview.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
                 let _ = preview.show(&i420);
             }

@@ -69,6 +69,7 @@ fn changed() -> Settings {
         speaker: None,
         camera: Some("v4l2_camera".to_owned()),
         video_effect: VideoEffect::Stock("waves"),
+        smooth_edges: false,
         appearance: Appearance {
             follow_system: false,
             theme: "nord",
@@ -183,6 +184,22 @@ fn the_video_effect_is_none_by_default_and_kept_by_its_key() {
         assert_eq!(read.video_effect, VideoEffect::None, "{bad} keeps the default");
         assert_eq!(problems.len(), 1, "{bad} is reported");
     }
+}
+
+#[test]
+fn smoother_edges_are_on_by_default_and_kept_when_off() {
+    assert!(
+        Settings::default().smooth_edges,
+        "the edge is refined until the user turns it off"
+    );
+    assert!(render(&Settings::default()).contains("smooth_edges = true"));
+    let (read, problems) = parse("smooth_edges = false").expect("TOML");
+    assert!(!read.smooth_edges);
+    assert!(problems.is_empty());
+    assert!(!parse(&render(&read)).expect("TOML").0.smooth_edges, "off round-trips");
+    let (read, problems) = parse("smooth_edges = \"no\"").expect("TOML");
+    assert!(read.smooth_edges, "a bad value keeps the default");
+    assert_eq!(problems.len(), 1);
 }
 
 #[test]

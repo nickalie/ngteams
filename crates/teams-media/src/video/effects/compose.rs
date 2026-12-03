@@ -13,6 +13,7 @@ use crate::devices::{PixelFormat, VideoFrame};
 use crate::video::convert::{MaxSize, to_i420};
 
 use super::edge::EdgeRefiner;
+use super::segment::{MODEL_HEIGHT, MODEL_WIDTH};
 use super::{Backdrop, to_usize};
 
 /// The blur's radius in cells, and its passes (three box blurs: near a Gaussian).
@@ -246,9 +247,20 @@ fn blur_factor(width: usize) -> usize {
     ((width / 80).max(2) + 1) & !1
 }
 
+/// How the compositor makes the mask's edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Edges {
+    /// Refined against the frame ([`super::edge`]).
+    #[default]
+    Smooth,
+    /// The model's mask only scaled up to the frame: no refinement, less CPU.
+    Scaled,
+}
+
 /// The compositor of one camera thread: its scalings and scratch planes, kept between frames of one size.
 #[derive(Default)]
 pub(super) struct Compositor {
+    pub(super) edges: Edges,
     /// The mask to the frame's luma size, and to its chroma size.
     mask_luma: Option<Resampler>,
     mask_chroma: Option<Resampler>,
@@ -322,18 +334,29 @@ impl Compositor {
         }
     }
 
-    /// The mask made a soft edge against `frame`'s luma ([`super::edge`]) and scaled to its luma and chroma sizes,
-    /// into [`Compositor::alpha`] and its chroma twin.
+    /// The mask made a soft edge against `frame`'s luma ([`super::edge`]) unless [`Edges::Scaled`], and scaled to its
+    /// luma and chroma sizes, into [`Compositor::alpha`] and its chroma twin.
     pub(super) fn scale_mask(&mut self, mask: &[u8], frame: &VideoFrame) {
         let (width, height) = (to_usize(frame.width), to_usize(frame.height));
-        let luma = frame.data.get(..width * height).unwrap_or_default();
-        let (edge, work) = self.edge.refine(mask, luma, width, height);
+        let (edge, work) = match self.edges {
+            Edges::Smooth => {
+                let luma = frame.data.get(..width * height).unwrap_or_default();
+                self.edge.refine(mask, luma, width, height)
+            }
+            Edges::Scaled => (mask, (MODEL_WIDTH, MODEL_HEIGHT)),
+        };
         let mut to_luma = Resampler::kept(self.mask_luma.take(), work, (width, height));
         let mut to_chroma = Resampler::kept(self.mask_chroma.take(), work, (width / 2, height / 2));
         to_luma.scale(edge, &mut self.alpha);
         to_chroma.scale(edge, &mut self.alpha_chroma);
         self.mask_luma = Some(to_luma);
         self.mask_chroma = Some(to_chroma);
+    }
+
+    /// Whether the edge refiner ran on any frame yet.
+    #[cfg(test)]
+    pub(super) fn refined(&self) -> bool {
+        self.edge.ran()
     }
 }
 

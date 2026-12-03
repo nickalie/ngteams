@@ -8,7 +8,7 @@
 //!   video ([`Settings::video_calls`], its switch shown only where the app's calls have video), the calls'
 //!   microphone, speaker and camera ([`Settings::microphone`] and the others: a device's name, or the system's default
 //!   when none is named), the camera's background in calls ([`Settings::video_effect`]: none, blurred, one of the
-//!   app's pictures or one the user added, kept in [`SettingsModel::backgrounds_dir`]), how the app looks ([`Settings::appearance`]: the theme, following the system's light or dark
+//!   app's pictures or one the user added, kept in [`SettingsModel::backgrounds_dir`]; its edge refined or not, [`Settings::smooth_edges`]), how the app looks ([`Settings::appearance`]: the theme, following the system's light or dark
 //!   mode or not, the font size and family), the clock times are shown on ([`Settings::time_format`]: the system's,
 //!   12-hour or 24-hour), and whether the first run's screen of the writes that happen on their
 //!   own was confirmed.
@@ -534,6 +534,9 @@ impl SettingsModel {
         {
             preview.set_background(self.background());
         }
+        if let Some(preview) = &self.preview {
+            preview.set_smooth_edges(self.settings.smooth_edges);
+        }
         self.apply_sounds();
         if self.settings.ai_providers != before.ai_providers {
             crate::local_ai::Providers::publish(&self.settings.ai_providers, cx);
@@ -562,6 +565,7 @@ impl SettingsModel {
 pub fn attach_camera_preview(model: &Entity<SettingsModel>, preview: CameraPreview, cx: &mut App) {
     model.update(cx, |model, cx| {
         preview.set_background(model.background());
+        preview.set_smooth_edges(model.settings.smooth_edges);
         model.preview = Some(preview);
         cx.notify();
     });
