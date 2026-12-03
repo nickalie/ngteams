@@ -2343,6 +2343,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Says why a Teams link wasn't opened ([`crate::link_notice`]), in a dialog over everything.
+    pub fn show_link_notice(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let notice = cx.new(|cx| crate::link_notice::LinkNotice::new(words, window, cx));
+        self.show_team_dialog(&notice, window, cx);
+    }
+
     /// A team page's dialog over everything, while one is open.
     fn team_dialog_view(&self) -> Option<gpui::Stateful<gpui::Div>> {
         self.team_dialog.as_ref().map(|(dialog, _)| {

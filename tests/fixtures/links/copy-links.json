@@ -1,0 +1,55 @@
+{
+  "_synthetic": "Written synthetic-from-capture, made-up values: the links that the web client's Copy link gave on 2026-12-03 (lab account a, team-manage steps), one of each shape: a 1:1 chat's and a group chat's (the chat header's More options), a message's in a chat, a channel's (the channel's More options), a post's, the thread's (the thread pane's More options) and a reply's in it. The ids, the tenant, the group, the team's and the channel's names are made up; the forms (the origin, which segment is percent-encoded, the query keys and their order) are as captured. The msteams: forms were not given by the web client: they put the same path under msteams:, as the desktop is handed a link. <guid:a> and <guid:b> are lab accounts' object ids, <guid:tenant> the tenant (<guid:TENANT> the same in upper case) and <guid:group> the team's group; the test fills them in. See docs/protocol/chat.md, Links to a chat, a channel or a message.",
+  "links": [
+    {
+      "shape": "one-to-one chat",
+      "url": "https://teams.cloud.microsoft/l/chat/19%3A<guid:a>_<guid:b>%40unq.gbl.spaces/conversations?context=%7B%22contextType%22%3A%22chat%22%7D",
+      "opens": {"chat": "19:<guid:a>_<guid:b>@unq.gbl.spaces"}
+    },
+    {
+      "shape": "group chat",
+      "url": "https://teams.cloud.microsoft/l/chat/19%3A5ynthet1cgr0upchat000000000000a%40thread.v2/conversations?context=%7B%22contextType%22%3A%22chat%22%7D",
+      "opens": {"chat": "19:5ynthet1cgr0upchat000000000000a@thread.v2"}
+    },
+    {
+      "shape": "group chat, the older form",
+      "url": "https://teams.microsoft.com/l/chat/19%3a5ynthet1cgr0upchat000000000000a%40thread.v2/0?tenantId=<guid:tenant>",
+      "opens": {"chat": "19:5ynthet1cgr0upchat000000000000a@thread.v2"},
+      "tenant": "<guid:tenant>"
+    },
+    {
+      "shape": "message in a chat",
+      "url": "https://teams.cloud.microsoft/l/message/19:<guid:a>_<guid:b>@unq.gbl.spaces/1760000000100?context=%7B%22contextType%22%3A%22chat%22%7D",
+      "opens": {"conversation": "19:<guid:a>_<guid:b>@unq.gbl.spaces", "message": "1760000000100"}
+    },
+    {
+      "shape": "channel",
+      "url": "https://teams.cloud.microsoft/l/channel/19%3ASynthetic_Channel-0000000000000000000000001%40thread.tacv2/Made%20up%20channel?groupId=<guid:group>&tenantId=<guid:TENANT>",
+      "opens": {"channel": "19:Synthetic_Channel-0000000000000000000000001@thread.tacv2"},
+      "tenant": "<guid:tenant>"
+    },
+    {
+      "shape": "post in a channel (its own More options, and the thread pane's)",
+      "url": "https://teams.cloud.microsoft/l/message/19:Synthetic_Channel-0000000000000000000000001@thread.tacv2/1760000000200?tenantId=<guid:tenant>&groupId=<guid:group>&parentMessageId=1760000000200&teamName=Made%20up%20team&channelName=Made%20up%20channel&createdTime=1760000000200",
+      "opens": {"conversation": "19:Synthetic_Channel-0000000000000000000000001@thread.tacv2", "message": "1760000000200", "post": "1760000000200", "created": 1760000000200},
+      "tenant": "<guid:tenant>"
+    },
+    {
+      "shape": "reply in a channel's thread",
+      "url": "https://teams.cloud.microsoft/l/message/19:Synthetic_Channel-0000000000000000000000001@thread.tacv2/1760000000300?tenantId=<guid:tenant>&groupId=<guid:group>&parentMessageId=1760000000200&teamName=Made%20up%20team&channelName=Made%20up%20channel&createdTime=1760000000300",
+      "opens": {"conversation": "19:Synthetic_Channel-0000000000000000000000001@thread.tacv2", "message": "1760000000300", "post": "1760000000200", "created": 1760000000300},
+      "tenant": "<guid:tenant>"
+    },
+    {
+      "shape": "group chat, msteams: form",
+      "url": "msteams:/l/chat/19%3A5ynthet1cgr0upchat000000000000a%40thread.v2/conversations?context=%7B%22contextType%22%3A%22chat%22%7D",
+      "opens": {"chat": "19:5ynthet1cgr0upchat000000000000a@thread.v2"}
+    },
+    {
+      "shape": "reply in a channel's thread, msteams: form with a host",
+      "url": "MSTEAMS://teams.microsoft.com/l/message/19:Synthetic_Channel-0000000000000000000000001@thread.tacv2/1760000000300?tenantId=<guid:tenant>&parentMessageId=1760000000200",
+      "opens": {"conversation": "19:Synthetic_Channel-0000000000000000000000001@thread.tacv2", "message": "1760000000300", "post": "1760000000200"},
+      "tenant": "<guid:tenant>"
+    }
+  ]
+}

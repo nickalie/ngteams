@@ -1495,6 +1495,38 @@ Fixture: `tests/fixtures/chatsvc/mention-group.json`.
   form for a group chat), and its `48:mentions` stream one of `activityType` `mentions`, reason and subtype `mention`,
   each pointing at the message (`T_<chat>_M_<message>`) as in the 1:1 chat.
 
+## Links to a chat, a channel or a message
+
+Read with lab account a on 2026-12-03 (`team-manage` steps, the a↔b chat, the a/b/c group chat and a one-person lab
+team's channel). The web client's Copy link puts a link on the clipboard as plain text and as HTML (an anchor with
+the chat's, channel's or message's title). The fixture `tests/fixtures/links/copy-links.json` has one of each shape,
+with made-up values. All links had the origin `https://teams.cloud.microsoft`. The older `https://teams.microsoft.com`
+origin opens the same links.
+
+- **A chat** (the chat header's More options, Copy link): `/l/chat/<chat id>/conversations?context=<JSON>`. The id is
+  percent-encoded (`19%3A…%40unq.gbl.spaces` for a 1:1 chat, `19%3A…%40thread.v2` for a group chat). The
+  `context` is `{"contextType":"chat"}`. The link has no tenant. The older `/l/chat/<id>/0` form (with or without
+  `?tenantId`) opens the same chat.
+- **A channel** (the channel's More options, Copy link): `/l/channel/<channel id>/<channel name>?groupId=<team's
+  group>&tenantId=<tenant>`. The id and the name are percent-encoded.
+- **A message in a chat** (the message's More options, Copy link): `/l/message/<chat id>/<message id>?context=<JSON>`.
+  Here the chat id is not percent-encoded (`19:…@unq.gbl.spaces`). The context is the chat's.
+- **A post, its thread and a reply**: `/l/message/<channel id>/<message id>?tenantId=…&groupId=…&parentMessageId=<post
+  id>&teamName=…&channelName=…&createdTime=<ms>`. The channel id is not percent-encoded. The post's own link and the
+  thread pane's Copy link are the same link: the message and `parentMessageId` are both the post's id. A reply's link
+  names the reply and its post. `createdTime` is the message's id.
+
+The web client gave no `msteams:` link. Its launcher page (`/dl/launcher/launcher.html?url=…`) went to the web client
+at once in a browser that is signed in. The native client reads `msteams:/l/…` and `msteams://teams.microsoft.com/l/…`
+as the same path, as it reads a meeting's join link.
+
+A link to a chat that the account is not in (a made-up id) opened a dialog: "We can't take you to that message because
+it's in a chat you're not in." with OK. A made-up channel's link showed nothing: the last view stayed.
+
+The native client opens these links in `ngteams <link>` and `open-link` (`teams_proto::TeamsLink`,
+`crates/ngteams/src/ctl/links.rs`). It makes no request for a link: it looks in the account's store and teams list.
+For a channel that no account sees, it shows a dialog of the same form as the chat's.
+
 ## The activity feed
 
 Teams' Activity pane reads the account's own stream `48:notifications` (`threadType` `streamofnotifications`), which

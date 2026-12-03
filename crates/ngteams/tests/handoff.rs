@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use transport::Listener;
 
 use clap::Parser as _;
-use ctl_support::{ask, pump_until, pumped, quit};
+use ctl_support::{ask, pump_until, pumped_advancing, quit};
 use gpui::{Entity, TestAppContext};
 use ngteams::accounts::{Runner, Started};
 use ngteams::accounts_file::{PersonalAccount, PersonalPaths};
@@ -42,10 +42,12 @@ use teams_core::account::AccountEngine;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts};
 use teams_core::{CallFloor, Outbox};
 use teams_ctl::protocol::{
-    ErrorCode, Hello, Outcome as Answered, PROTOCOL_VERSION, Request, Response, ResponseLine, WindowState,
+    ErrorCode, Hello, Outcome as Answered, PROTOCOL_VERSION, Request, Response, ResponseLine, View, WindowState,
 };
 use teams_ctl::{ClientError, LineReader, RequestLine, Timeouts, codec};
-use teams_mock::{CHAT_BASE, ChatServiceMock, ECHO, LAB_A, MIDDLE_TIER_BASE};
+use teams_mock::{
+    AB_CHAT, ABC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, ECHO, LAB_A, LAB_B, MIDDLE_TIER_BASE, TEAM_CHANNEL,
+};
 use teams_proto::{Author, Client, Credentials, HttpTransport, MeetingInfo, Mri};
 use teams_store::Store;
 use teams_ui::bus::BusError;
@@ -94,8 +96,9 @@ impl Credentials for Tokens {
 /// The mock, and the app of lab account a on it serving its control socket.
 struct Running {
     socket: PathBuf,
+    desktop: Entity<teams_ui::Desktop>,
     cx: TestAppContext,
-    _mock: ChatServiceMock,
+    mock: ChatServiceMock,
     _dir: tempfile::TempDir,
     _runtime: tokio::runtime::Runtime,
 }
@@ -147,14 +150,15 @@ impl Running {
             trace: Arc::new(ViewTrace::off()),
             ctl: Some(socket.clone()),
         };
-        let Ok(_launched) = cx.update(|cx| app::launch(cx, launch)) else {
+        let Ok(launched) = cx.update(|cx| app::launch(cx, launch)) else {
             panic!("the window opens");
         };
         cx.run_until_parked();
         Self {
             socket,
+            desktop: launched.desktop,
             cx,
-            _mock: mock,
+            mock,
             _dir: dir,
             _runtime: runtime,
         }
@@ -163,11 +167,18 @@ impl Running {
     /// `request` handed off to the app from a thread of its own, the test thread stepping GPUI.
     fn handed(&self, request: Request) -> HandOff {
         let socket = self.socket.clone();
-        pumped(&self.cx, move || handoff::hand_off(&socket, request, handoff::TIMEOUTS))
+        // the clock goes on: a channel's link waits on an app timer for the first read of the teams
+        pumped_advancing(&self.cx, Duration::from_millis(10), move || {
+            handoff::hand_off(&socket, request, handoff::TIMEOUTS)
+        })
     }
 
     fn ask(&self, request: Request) -> Result<Response, ClientError> {
         ask(&self.cx, &self.socket, None, request)
+    }
+
+    fn ask_as(&self, account: &str, request: Request) -> Result<Response, ClientError> {
+        ask(&self.cx, &self.socket, Some(account), request)
     }
 
     /// The meeting pre-join showing, if one does.
@@ -200,7 +211,7 @@ fn a_engine(mock: &ChatServiceMock, dir: &tempfile::TempDir) -> EngineHandle {
     engine::start(Parts {
         calls: None,
         store: Store::open(&dir.path().join("a.sqlite")).unwrap(),
-        client: Arc::new(Client::new(http())),
+        client: Arc::new(Client::new(http().with_csa(CSA_BASE).unwrap())),
         outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(LAB_A), "bot-a")),
         push: None,
         options: EngineOptions::default(),
@@ -465,6 +476,194 @@ fn links_are_read_by_their_shape() {
     ] {
         assert_eq!(Link::of(&other), Link::Other, "{other}");
     }
+}
+
+/// The links Copy link gives for the mock's chats, its team channel, a post and a reply there (as in
+/// `tests/fixtures/links/copy-links.json`).
+fn chat_link(chat: &str) -> String {
+    let id = encoded(chat);
+    format!("https://teams.cloud.microsoft/l/chat/{id}/conversations?context=%7B%22contextType%22%3A%22chat%22%7D")
+}
+
+fn channel_link(tenant: &str) -> String {
+    let id = encoded(TEAM_CHANNEL);
+    format!(
+        "https://teams.cloud.microsoft/l/channel/{id}/Made%20up?groupId=00000000-0000-4000-8000-0000000000e1&tenantId={tenant}"
+    )
+}
+
+/// A thread's id as a link's segment: its `:` and `@` percent-encoded, as Copy link writes it.
+fn encoded(id: &str) -> String {
+    id.replace(':', "%3A").replace('@', "%40")
+}
+
+fn message_link(conversation: &str, message: &str, post: Option<&str>) -> String {
+    match post {
+        Some(post) => format!(
+            "https://teams.cloud.microsoft/l/message/{conversation}/{message}?tenantId={}&parentMessageId={post}&createdTime={message}",
+            teams_mock::TENANT
+        ),
+        None => format!("msteams:/l/message/{conversation}/{message}?context=%7B%22contextType%22%3A%22chat%22%7D"),
+    }
+}
+
+/// The channel's post whose replies the mock holds, and a reply in it (`channel-messages.json`).
+const POST: &str = "1760000300000";
+const REPLY: &str = "1760000300200";
+
+impl Running {
+    /// `url` handed off once a's chats are synced (this engine has no push channel to sync them), until the app has
+    /// read what it names, at most 60 s.
+    fn opened(&self, url: &str) -> HandOff {
+        assert!(matches!(self.ask(Request::Sync), Ok(Response::Synced(_))));
+        let start = Instant::now();
+        loop {
+            let handed = self.handed(Request::OpenLink { url: url.to_owned() });
+            if handed == (HandOff::Done { note: None }) || start.elapsed() > Duration::from_secs(60) {
+                return handed;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn ui(&self) -> teams_ctl::protocol::UiState {
+        let Ok(Response::UiState(ui)) = self.ask(Request::UiState) else {
+            panic!("ui state");
+        };
+        ui
+    }
+}
+
+#[test]
+fn a_chat_link_opens_its_chat_and_a_message_link_its_message() {
+    let running = Running::start(false);
+    assert_eq!(running.opened(&chat_link(ABC_CHAT)), HandOff::Done { note: None });
+    let ui = running.ui();
+    assert_eq!((ui.view, ui.chat.as_deref()), (View::Chat, Some(ABC_CHAT)));
+    let posted = running
+        .mock
+        .post_as(LAB_B, AB_CHAT, "<p>Made-up linked line</p>")
+        .unwrap();
+    let link = message_link(AB_CHAT, &posted, None);
+    assert_eq!(running.opened(&link), HandOff::Done { note: None });
+    let ui = running.ui();
+    assert_eq!((ui.view, ui.chat.as_deref()), (View::Chat, Some(AB_CHAT)));
+}
+
+#[test]
+fn a_channel_link_opens_its_channel_and_a_post_or_reply_link_its_thread() {
+    let running = Running::start(false);
+    assert_eq!(
+        running.opened(&channel_link(teams_mock::TENANT)),
+        HandOff::Done { note: None }
+    );
+    let ui = running.ui();
+    assert_eq!((ui.view, ui.chat.as_deref()), (View::Channel, Some(TEAM_CHANNEL)));
+    running.handed(Request::OpenLink {
+        url: chat_link(ABC_CHAT),
+    });
+    for link in [
+        message_link(TEAM_CHANNEL, POST, Some(POST)),
+        message_link(TEAM_CHANNEL, REPLY, Some(POST)),
+    ] {
+        assert_eq!(running.opened(&link), HandOff::Done { note: None }, "{link}");
+        let ui = running.ui();
+        assert_eq!(
+            (ui.view, ui.chat.as_deref()),
+            (View::Channel, Some(TEAM_CHANNEL)),
+            "{link}"
+        );
+    }
+}
+
+#[test]
+fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
+    let mut running = Running::start(false);
+    // the first sync is in once a chat of a's opens
+    assert_eq!(running.opened(&chat_link(AB_CHAT)), HandOff::Done { note: None });
+    for (link, words) in [
+        (
+            chat_link("19:5ynthet1cn0tamember000000000000@thread.v2"),
+            "in a chat you're not in",
+        ),
+        (
+            message_link("19:5ynthet1cn0tamember000000000000@thread.v2", "1760000000100", None),
+            "in a chat you're not in",
+        ),
+        (
+            message_link(
+                "19:Synthetic_NotAMember-000000000000000001@thread.tacv2",
+                POST,
+                Some(POST),
+            ),
+            "in a team you're not in",
+        ),
+        (
+            format!(
+                "https://teams.cloud.microsoft/l/channel/{}/Made%20up",
+                encoded("19:Synthetic_NotAMember-000000000000000001@thread.tacv2")
+            ),
+            "in a team you're not in",
+        ),
+    ] {
+        let HandOff::Failed(why) = running.handed(Request::OpenLink { url: link.clone() }) else {
+            panic!("{link}: opened");
+        };
+        assert!(
+            why.starts_with("the running Teams: We can't take you") && why.contains(words),
+            "{why}"
+        );
+        let shown = running.cx.read(|cx| notice(&running.desktop, cx));
+        assert!(shown.as_deref().is_some_and(|shown| shown.contains(words)), "{shown:?}");
+        // Enter is the dialog's OK
+        let window = running.cx.read(|cx| running.desktop.read(cx).window()).unwrap();
+        running.cx.simulate_keystrokes(window.into(), "enter");
+        running.cx.run_until_parked();
+        assert_eq!(running.cx.read(|cx| notice(&running.desktop, cx)), None, "{link}");
+    }
+    let ui = running.ui();
+    assert_eq!(ui.chat.as_deref(), Some(AB_CHAT), "what was shown stays");
+}
+
+/// What the window's link notice says, while one shows.
+fn notice(desktop: &Entity<teams_ui::Desktop>, cx: &gpui::App) -> Option<String> {
+    let window = desktop.read(cx).window()?;
+    let shell = window
+        .read(cx)
+        .ok()?
+        .view()
+        .clone()
+        .downcast::<teams_ui::view::Root>()
+        .ok()?
+        .read(cx)
+        .shell_in(cx)?
+        .clone();
+    let dialog = shell.read(cx).team_dialog()?.clone();
+    let notice = dialog.downcast::<teams_ui::link_notice::LinkNotice>().ok()?;
+    Some(notice.read(cx).words().to_string())
+}
+
+#[test]
+fn a_link_of_another_organization_names_none_of_the_accounts() {
+    let running = Running::start(false);
+    let other = "00000000-0000-4000-8000-0000000000f9";
+    let HandOff::Failed(why) = running.handed(Request::OpenLink {
+        url: channel_link(other),
+    }) else {
+        panic!("opened in an account of another tenant");
+    };
+    assert!(why.contains("no account here is signed in to"), "{why}");
+    // --account names the account whatever the link's tenant
+    let answered = running.ask_as(
+        UPN,
+        Request::OpenLink {
+            url: channel_link(other),
+        },
+    );
+    assert!(
+        !matches!(answered, Err(ClientError::Server(ref error)) if error.code == ErrorCode::UnknownAccount),
+        "{answered:?}"
+    );
 }
 
 #[test]

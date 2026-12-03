@@ -16,7 +16,8 @@
 //! back to `$XDG_RUNTIME_DIR/ngteams/ctl.sock`; a lab or read-only app serves only where its runner tells it (its
 //! state dir, `teams_ctl::Mode`), and none without it.
 //!
-//! A second `ngteams`, or `ngteams <link>` (a Teams meeting's join link, as the desktop entry hands it), hands off to
+//! A second `ngteams`, or `ngteams <link>` (a Teams meeting's join link, or a chat's, a channel's or a message's link,
+//! as the desktop entry hands it), hands off to
 //! the personal app already running (`crate::handoff`) and ends; a link the app doesn't run for yet opens once it
 //! starts. Only the personal desktop app takes a link.
 
@@ -74,8 +75,9 @@ pub struct Cli {
     /// read-only app serves one only where this names, as its runner gives it.
     #[arg(long, value_name = "PATH")]
     pub ctl_socket: Option<PathBuf>,
-    /// A Teams link to open (a meeting's join link, `msteams:` or `https://teams.microsoft.com/l/meetup-join/…`):
-    /// handed to the app already running, or opened once it starts.
+    /// A Teams link to open (a meeting's join link, `msteams:` or `https://teams.microsoft.com/l/meetup-join/…`, or a
+    /// chat's, a channel's or a message's `…/l/chat|channel|message/…`): handed to the app already running, or opened
+    /// once it starts.
     #[arg(value_name = "URL", conflicts_with = "forget")]
     pub url: Option<String>,
 }

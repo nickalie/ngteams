@@ -58,6 +58,8 @@ pub use activity_settings::{
     AppNotificationPreference, UserGraphSettings, UserGraphSettingsError, UserGraphSettingsRead,
 };
 mod team_read;
+mod teams_link;
+pub use teams_link::{LinkTarget, TeamsLink};
 mod thumbnail;
 pub mod transcript;
 pub use attachment::{DriveSite, DriveWrite, MAX_ATTACHMENT_SIZE, OwnDrive, UploadedFile, direct_file_grants};

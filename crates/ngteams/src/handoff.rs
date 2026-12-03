@@ -55,7 +55,7 @@ pub fn hand_off(socket: &Path, request: Request, timeouts: Timeouts) -> HandOff 
     });
     match answered {
         Ok(Response::UiState(_)) if link => HandOff::Done {
-            note: Some("that link isn't a Teams meeting link the app opens: its window is shown".to_owned()),
+            note: Some("that link isn't a Teams link the app opens: its window is shown".to_owned()),
         },
         Ok(_) => HandOff::Done { note: None },
         Err(ClientError::NotRunning { .. }) => HandOff::NotRunning,

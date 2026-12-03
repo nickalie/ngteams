@@ -149,8 +149,8 @@ impl Global for Held {}
 pub struct Running {
     desktop: Entity<Desktop>,
     bridges: Vec<(String, String, Entity<Bridge>)>,
-    /// The own server's origin of each account that is on one, by its MRI.
-    servers: std::collections::HashMap<String, String>,
+    /// Where each account is, by its MRI: its own server, its tenant.
+    homes: std::collections::HashMap<String, Home>,
     runner: Runner,
     settings: Entity<SettingsModel>,
     sign_in_again: Rc<dyn Fn(&PersonalAccount) -> SignInAgain>,
@@ -268,11 +268,11 @@ pub fn launch<S: SecretStore + 'static>(cx: &mut App, launch: Launch<S>) -> Resu
         offer_user_admin(&runner.setup, own, key.clone(), &desktop, cx);
     }
     limit_lab_accounts(&desktop, &runner, cx);
-    let servers = own_server_of(&first.account, &key);
+    let homes = std::iter::once((key.clone(), Home::of(&first.account))).collect();
     let running = cx.new(|_| Running {
         desktop: desktop.clone(),
         bridges: vec![(key, first.account.id(), bridge)],
-        servers,
+        homes,
         runner,
         settings,
         sign_in_again,
@@ -303,14 +303,19 @@ pub fn launch<S: SecretStore + 'static>(cx: &mut App, launch: Launch<S>) -> Resu
     Ok(Launched { window, desktop })
 }
 
-/// The own server's origin of `account` (its MRI `key`), by that MRI; nothing for a Microsoft 365 account.
-fn own_server_of(account: &PersonalAccount, key: &str) -> std::collections::HashMap<String, String> {
-    account
-        .server
-        .clone()
-        .map(|server| (key.to_owned(), server))
-        .into_iter()
-        .collect()
+/// Where an account is: the own server's origin it is on (none for Microsoft 365), the tenant its sign-in named.
+struct Home {
+    server: Option<String>,
+    tenant: Option<String>,
+}
+
+impl Home {
+    fn of(account: &PersonalAccount) -> Self {
+        Self {
+            server: account.server.clone(),
+            tenant: account.tid.clone(),
+        }
+    }
 }
 
 /// The first account watched for the event streams, the `others` started after it, and the app's own events watched;
@@ -565,7 +570,12 @@ impl Running {
 
     /// The own server's origin of the account `mri`; `None` for a Microsoft 365 account.
     pub(crate) fn server_of(&self, mri: &str) -> Option<&str> {
-        self.servers.get(mri).map(String::as_str)
+        self.homes.get(mri).and_then(|home| home.server.as_deref())
+    }
+
+    /// The tenant of the account `mri` (lowercase); `None` when its sign-in named none.
+    pub(crate) fn tenant_of(&self, mri: &str) -> Option<&str> {
+        self.homes.get(mri).and_then(|home| home.tenant.as_deref())
     }
 
     /// Each account as it runs, in the rail's order: its MRI, its name ([`PersonalAccount::id`]: its UPN, with its
@@ -660,9 +670,7 @@ impl Running {
             offer_user_admin(&self.runner.setup, own, key.clone(), &self.desktop, cx);
         }
         let id = account.id();
-        if let Some(server) = account.server {
-            self.servers.insert(key.clone(), server);
-        }
+        self.homes.insert(key.clone(), Home::of(&account));
         crate::ctl::watch::account(&self.hub, &id, &bridge, &self.desktop, cx);
         self.tell(&id, &bridge, teams_ctl::protocol::CtlEvent::AccountAdded, cx);
         self.bridges.push((key, id, bridge));

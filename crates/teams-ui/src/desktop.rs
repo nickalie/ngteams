@@ -811,6 +811,19 @@ impl Desktop {
         self.in_shell(cx, |shell, window, cx| shell.open_channel_id(id, window, cx));
     }
 
+    /// Opens message `target` of account `key` in the window, that account shown: its chat at it, or its channel's
+    /// thread at it, as a search hit opens it ([`Shell::open_message`]).
+    pub fn open_message_of(&mut self, key: &str, target: crate::search::HitTarget, cx: &mut Context<Self>) {
+        self.switch(key, cx);
+        self.in_shell(cx, |shell, window, cx| shell.open_message(target, window, cx));
+    }
+
+    /// Shows account `key` in the window with `words` in a dialog: why a Teams link wasn't opened.
+    pub fn link_notice_of(&mut self, key: &str, words: SharedString, cx: &mut Context<Self>) {
+        self.switch(key, cx);
+        self.in_shell(cx, |shell, window, cx| shell.show_link_notice(words, window, cx));
+    }
+
     /// Shows account `key`'s calendar in the window, that account shown, as the rail's Calendar does.
     pub fn show_calendar_of(&mut self, key: &str, cx: &mut Context<Self>) {
         self.switch(key, cx);

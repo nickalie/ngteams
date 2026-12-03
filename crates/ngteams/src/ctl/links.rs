@@ -6,21 +6,31 @@
 //!   it ([`calls::show_prejoin`]); nothing goes out until the user joins there. The meeting's chat is the link's; its
 //!   organizer and title are read from that chat's thread ([`Core::meeting`]), the organizer otherwise taken from the
 //!   link's `context`. A link that names neither is [`ErrorCode::NoMeeting`]. It answers `done`.
+//! - **A chat's, a channel's or a message's link** ([`TeamsLink`], the forms Teams' "Copy link" gives): the chat, the
+//!   channel, or the message in its chat or its channel's thread opened as a click on a search hit opens it, that
+//!   account shown. The account is the one `--account` names; else the first of the accounts of the link's tenant
+//!   (every account when the link names none), the one shown first, whose store has the chat or whose teams list
+//!   the channel. A tenant no account here has is [`ErrorCode::UnknownAccount`], an account of it whose engine stopped
+//!   [`ErrorCode::Stopped`]. When no account sees it, the window says why as Teams says it ([`link_notice`]) and it is
+//!   [`ErrorCode::UnknownChat`]. It answers `done`.
 //! - **Any other link**: the window shown, and the link logged as unrecognised by its shape alone (its scheme), never
 //!   its text. It answers with what the window shows, as `activate` does.
 //!
-//! The account is the one `--account` names, otherwise the one the window shows. A join while a call is up, rings or is
-//! being set up is refused ([`ErrorCode::Busy`]), as the calendar's Join refuses it; the read-only mode joins nothing
-//! ([`ErrorCode::RefusedReadOnly`]); an app that shows no calls answers [`ErrorCode::NoCalling`]. The link is never
-//! opened in the browser: the desktop hands it here, and would hand it back.
+//! A meeting's account is the one `--account` names, otherwise the one the window shows. A join while a call is up,
+//! rings or is being set up is refused ([`ErrorCode::Busy`]), as the calendar's Join refuses it; the read-only mode
+//! joins nothing ([`ErrorCode::RefusedReadOnly`]); an app that shows no calls answers [`ErrorCode::NoCalling`]. The
+//! link is never opened in the browser: the desktop hands it here, and would hand it back.
 
-use gpui::{App, AsyncApp, WeakEntity};
+use std::time::Duration;
+
+use gpui::{App, AsyncApp, BackgroundExecutor, WeakEntity};
 use teams_ctl::protocol::{CALENDAR_ANSWER, CtlError, ErrorCode, Request, Response};
-use teams_proto::{MeetingInfo, join_url_chat, join_url_meeting};
-use teams_ui::Desktop;
+use teams_proto::{LinkTarget, MeetingInfo, TeamsLink, join_url_chat, join_url_meeting};
 use teams_ui::calls::{self as ui_calls, MeetingToJoin};
+use teams_ui::search::HitTarget;
+use teams_ui::{Core, Desktop, link_notice};
 
-use super::address::engine_error;
+use super::address::{self, Addressed, engine_error};
 use super::calls::{self, Fallback, Target};
 use super::dispatch::alive;
 use super::ui;
@@ -35,6 +45,8 @@ const UNTITLED: &str = "Meeting";
 pub enum Link {
     /// A meeting's join link: its chat, and the organizer its `context` names, when it names one.
     Meeting { chat: String, meeting: Option<MeetingInfo> },
+    /// A chat's, a channel's or a message's link.
+    Teams(TeamsLink),
     /// Anything else.
     Other,
 }
@@ -44,15 +56,13 @@ impl Link {
     #[must_use]
     pub fn of(url: &str) -> Self {
         let url = url.trim();
-        if !(has_prefix(url, "msteams:") || has_prefix(url, "https://teams.microsoft.com/")) {
-            return Self::Other;
-        }
-        match join_url_chat(url) {
+        let meeting = has_prefix(url, "msteams:") || has_prefix(url, "https://teams.microsoft.com/");
+        match join_url_chat(url).filter(|_| meeting) {
             Some(chat) => Self::Meeting {
                 chat,
                 meeting: join_url_meeting(url),
             },
-            None => Self::Other,
+            None => TeamsLink::read(url).map_or(Self::Other, Self::Teams),
         }
     }
 }
@@ -92,6 +102,7 @@ pub async fn answer(
             cx.update(|cx| prejoin(&target, to_join, cx))?;
             Ok(Response::Done)
         }
+        Link::Teams(link) => open_teams_link(running, account, link, cx).await,
         Link::Other => cx.update(|cx| {
             let running = alive(running, cx)?;
             log::info!("an unrecognised {} link was opened: the window is shown", scheme(url));
@@ -99,6 +110,181 @@ pub async fn answer(
             desktop.update(cx, Desktop::show);
             Ok(Response::UiState(ui::ui_state(running.read(cx), cx)))
         }),
+    }
+}
+
+/// `link` opened in the first account that sees what it names (see the module docs).
+async fn open_teams_link(
+    running: &WeakEntity<Running>,
+    account: Option<&str>,
+    link: TeamsLink,
+    cx: &mut AsyncApp,
+) -> Result<Response, CtlError> {
+    let accounts = cx.update(|cx| link_accounts(alive(running, cx)?.read(cx), account, link.tenant.as_deref(), cx))?;
+    let executor = cx.background_executor().clone();
+    let late = format!("the link's chat wasn't read in {}s", CALENDAR_ANSWER.as_secs());
+    let seen = seen_by(&accounts, &link.target, &executor);
+    let found = within(CALENDAR_ANSWER, &late, seen, &executor).await?;
+    cx.update(|cx| {
+        let desktop = alive(running, cx)?.read(cx).desktop().clone();
+        let Some((addressed, opened)) = found else {
+            let words = not_seen(&link.target);
+            if let Some(shown) = accounts.first() {
+                desktop.update(cx, |desktop, cx| desktop.link_notice_of(&shown.mri, words.into(), cx));
+            }
+            log::info!("a Teams link names what no account here sees: the window says so");
+            return Err(CtlError::new(ErrorCode::UnknownChat, words));
+        };
+        desktop.update(cx, |desktop, cx| match opened {
+            Opened::Chat(chat) => desktop.open_chat_of(&addressed.mri, chat, cx),
+            Opened::Channel(channel) => desktop.open_channel_of(&addressed.mri, channel, cx),
+            Opened::Message(target) => desktop.open_message_of(&addressed.mri, target, cx),
+        });
+        Ok(Response::Done)
+    })
+}
+
+/// The accounts that may open a link of `tenant`: the one `named`; else those of the tenant (every one without it,
+/// and one whose tenant isn't known), the one the window shows first.
+///
+/// # Errors
+/// No account is the one named or of the tenant ([`ErrorCode::UnknownAccount`]), or each one's engine stopped.
+fn link_accounts(
+    running: &Running,
+    named: Option<&str>,
+    tenant: Option<&str>,
+    cx: &App,
+) -> Result<Vec<Addressed>, CtlError> {
+    if named.is_some() {
+        return Ok(vec![address::account(running, named, cx)?]);
+    }
+    let (shown, _, _) = address::known(running, None, cx)?;
+    let mut keys: Vec<&String> = running
+        .bridges()
+        .iter()
+        .map(|(mri, _, _)| mri)
+        .filter(|mri| tenant.is_none_or(|tenant| running.tenant_of(mri).is_none_or(|its| its == tenant)))
+        .collect();
+    keys.sort_by_key(|mri| *mri != shown);
+    let Some(first) = keys.first() else {
+        return Err(CtlError::new(
+            ErrorCode::UnknownAccount,
+            "the link is of an organization that no account here is signed in to: add that account first",
+        ));
+    };
+    let first = address::account(running, Some(first.as_str()), cx);
+    let mut accounts: Vec<Addressed> = keys
+        .iter()
+        .filter_map(|mri| address::account(running, Some(mri.as_str()), cx).ok())
+        .collect();
+    if accounts.is_empty() {
+        accounts.push(first?);
+    }
+    Ok(accounts)
+}
+
+/// What a link opens in the window.
+enum Opened {
+    Chat(String),
+    Channel(String),
+    Message(HitTarget),
+}
+
+/// The first of `accounts` that sees what `target` names, and what it opens there.
+async fn seen_by<'a>(
+    accounts: &'a [Addressed],
+    target: &LinkTarget,
+    executor: &BackgroundExecutor,
+) -> Result<Option<(&'a Addressed, Opened)>, CtlError> {
+    for addressed in accounts {
+        if let Some(opened) = sees(&*addressed.core, target, executor).await? {
+            return Ok(Some((addressed, opened)));
+        }
+    }
+    Ok(None)
+}
+
+/// What `target` opens for the account of `core`, when it sees it: a chat its store has, a channel its teams list
+/// (any channel when the teams are still not read after [`TEAMS_READ`]), a message in either.
+async fn sees(core: &dyn Core, target: &LinkTarget, executor: &BackgroundExecutor) -> Result<Option<Opened>, CtlError> {
+    match target {
+        LinkTarget::Chat { chat } => Ok(has_chat(core, chat).await?.then(|| Opened::Chat(chat.clone()))),
+        LinkTarget::Channel { channel } => Ok(has_channel(core, channel, executor)
+            .await?
+            .then(|| Opened::Channel(channel.clone()))),
+        LinkTarget::Message {
+            conversation,
+            message,
+            post,
+            created,
+        } => {
+            let seen = if teams_proto::is_team_thread_id(conversation) {
+                has_channel(core, conversation, executor).await?
+            } else {
+                has_chat(core, conversation).await?
+            };
+            if !seen {
+                return Ok(None);
+            }
+            let stored = core
+                .message(conversation.clone(), message.clone())
+                .await
+                .map_err(|error| engine_error(&error))?;
+            let arrival_time = stored
+                .map(|stored| stored.arrival_time)
+                .or(*created)
+                .or_else(|| message.parse().ok())
+                .unwrap_or_default();
+            Ok(Some(Opened::Message(HitTarget {
+                conversation: conversation.clone(),
+                message: message.clone(),
+                arrival_time,
+                thread: post.clone(),
+            })))
+        }
+    }
+}
+
+async fn has_chat(core: &dyn Core, chat: &str) -> Result<bool, CtlError> {
+    let stored = core
+        .conversation(chat.to_owned())
+        .await
+        .map_err(|error| engine_error(&error))?;
+    Ok(stored.is_some())
+}
+
+/// How often, and how long between, a link looks for the account's first read of its teams, which [`Core::teams`]
+/// starts: 10 s in all.
+const TEAMS_READ: (usize, Duration) = (50, Duration::from_millis(200));
+
+async fn has_channel(core: &dyn Core, channel: &str, executor: &BackgroundExecutor) -> Result<bool, CtlError> {
+    let (tries, between) = TEAMS_READ;
+    let mut teams = None;
+    for tried in 1..=tries {
+        teams = core.teams().await.map_err(|error| engine_error(&error))?;
+        if teams.is_some() || tried == tries {
+            break;
+        }
+        executor.timer(between).await;
+    }
+    Ok(teams.is_none_or(|teams| {
+        teams
+            .iter()
+            .any(|team| team.channels.iter().any(|its| its.id == channel))
+    }))
+}
+
+/// What the window says when no account sees what `target` names.
+fn not_seen(target: &LinkTarget) -> &'static str {
+    let channel = match target {
+        LinkTarget::Chat { .. } => false,
+        LinkTarget::Channel { .. } => true,
+        LinkTarget::Message { conversation, .. } => teams_proto::is_team_thread_id(conversation),
+    };
+    if channel {
+        link_notice::NOT_IN_CHANNEL
+    } else {
+        link_notice::NOT_IN_CHAT
     }
 }
 
