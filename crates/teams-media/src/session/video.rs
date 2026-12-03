@@ -4,8 +4,8 @@
 //!   I420 at the size the call sends ([`crate::video::convert::to_i420`]), its background blurred or replaced as the
 //!   choice says at that frame ([`crate::video::effects`]), shown to the self view, and handed to
 //!   libwebrtc's video source, which encodes it (an IDR whenever the far end asks) at the rate its bandwidth estimate
-//!   allows. It times each stage of a frame ([`crate::video::timings`]). A camera that fails (`DeviceClosed(Camera)`) ends the thread and turns the camera off; the rest of the
-//!   session goes on.
+//!   allows. It times each stage of a frame ([`crate::video::timings`]). A camera that fails (`DeviceClosed(Camera)`)
+//!   ends the thread and turns the camera off; the rest of the session goes on.
 //! - **The screen thread** runs while the account shares its screen ([`super::MediaSession::share_screen`]): each
 //!   frame turned into I420 at most [`SCREEN_MAX`] and handed to the sharing line's source. A screen cast sends a frame
 //!   only when the screen changes. For [`SCREEN_SETTLE`] after a change or a keyframe the last picture goes again every
