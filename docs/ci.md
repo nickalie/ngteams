@@ -100,7 +100,10 @@ The shared build disables incremental compilation and DWARF debug information wh
 debug assertions, with four Cargo compilation jobs. Each shard downloads its assigned test executables and a common
 bundle of helper binaries, executables reused by several scenes, shared libraries and Cargo feature fingerprints,
 without dependency rlibs or object files. Compile-contract tests use the fingerprints to reproduce their parent executable’s enabled features. Shards need only a small disk cleanup; build and report jobs
-free more space. The report job collects every bundle before merging profiles. Zstandard uses a 1 GiB history window to compress
+free more space. The report job collects every bundle before merging profiles. The full executables (about 97 GB)
+do not fit its disk, so [`collect.sh`](../.github/ci/collect.sh) unpacks one bundle at a time. It keeps only the
+coverage sections of each executable (`__llvm_covmap`, `__llvm_covfun`, `__llvm_prf_names`), because `llvm-cov`
+reads only those. Then it deletes the bundle. Zstandard uses a 1 GiB history window to compress
 repeated native code across executables, with four compression threads. Extraction permits that same window and
 restores up to four independent archives in parallel. Every shard uses `/workspace`, so compile-time fixture paths
 and source maps stay valid.

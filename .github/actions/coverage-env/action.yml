@@ -19,7 +19,7 @@ runs:
       env:
         DISK_MODE: ${{ inputs.disk }}
       # The removal takes about three minutes: it runs while the image builds, and the last step waits for it. A shard
-      # skips it when the runner has enough free space; the build and report jobs use more than 86 GiB.
+      # skips it when the runner has enough free space; the build job uses more than 86 GiB.
       run: |
         available=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
         if [[ "$DISK_MODE" == tests ]] && ((available >= 40)); then

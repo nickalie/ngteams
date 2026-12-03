@@ -345,7 +345,7 @@ jobs:
         id: measurement
         if: needs.build.result == 'success' && !cancelled()
         run: |
-          .github/ci/unpack.sh target/coverage-inputs
+          .github/ci/collect.sh target/coverage-inputs
           .github/ci/docker.sh report
       - name: Show measured coverage
         if: always()

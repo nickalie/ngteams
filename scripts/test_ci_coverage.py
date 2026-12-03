@@ -323,6 +323,42 @@ class TargetTests(unittest.TestCase):
                 path.unlink()
             self.assertNotEqual(subprocess.run(unpack, cwd=root, capture_output=True).returncode, 0)
 
+    @unittest.skipUnless(shutil.which("zstd") and shutil.which("objcopy"), "zstd or objcopy unavailable")
+    def test_report_inputs_unpack_one_bundle_at_a_time_and_keep_other_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / "target/coverage-inputs"
+            inputs.mkdir(parents=True)
+            script = root / "target/coverage-continuous-build/debug/helper"
+            script.parent.mkdir(parents=True)
+            script.write_text("synthetic executable\n")
+            script.chmod(0o755)
+            native = root / "target/coverage-continuous-build/debug/native"
+            shutil.copyfile(shutil.which("true"), native)
+            native.chmod(0o755)
+            profile = root / "target/coverage-continuous-build/shard-0-1-2.profraw"
+            profile.write_text("synthetic profile\n")
+            expected = {path: path.read_bytes() for path in [script, native, profile]}
+
+            def pack(name, *paths):
+                subprocess.run(["tar", "-I", "zstd --long=30", "-cf", f"target/coverage-inputs/{name}.tar.zst",
+                                *[str(path.relative_to(root)) for path in paths]], cwd=root, check=True)
+
+            pack("coverage-common", script)
+            pack("coverage-shard-0", native)
+            pack("profiles-0", profile)
+            (inputs / "shard-0.json").write_text("{}\n")
+            for path in expected:
+                path.unlink()
+            collect = ["bash", str(ROOT / ".github/ci/collect.sh"), "target/coverage-inputs"]
+            subprocess.run(collect, cwd=root, capture_output=True, text=True, check=True)
+            for path, content in expected.items():
+                self.assertEqual(path.read_bytes(), content)
+            self.assertEqual([path.name for path in inputs.iterdir()], ["shard-0.json"])
+            self.assertNotEqual(subprocess.run(collect, cwd=root, capture_output=True).returncode, 0)
+            (inputs / "coverage-shard-1.tar.zst").write_text("synthetic corrupt archive\n")
+            self.assertNotEqual(subprocess.run(collect, cwd=root, capture_output=True).returncode, 0)
+
     @unittest.skipUnless(shutil.which("cargo"), "Cargo unavailable")
     def test_shared_executables_merge_to_the_same_coverage_as_cargo(self):
         available = subprocess.run(["cargo", "llvm-cov", "--version"], capture_output=True, check=False)
@@ -393,6 +429,32 @@ class TargetTests(unittest.TestCase):
                 self.assertEqual(summaries(compact), summaries(stripped))
                 self.assertEqual([unit["totals"] for unit in compact["data"]],
                                  [unit["totals"] for unit in stripped["data"]])
+                executables = sorted({str(Path(test["executable"]).relative_to(root))
+                                      for shard in shards for test in shard})
+                # Cargo hard-links an uplifted executable to its deps/ copy; tar keeps the link
+                (root / "target/build/linked").hardlink_to(root / executables[0])
+                executables.append("target/build/linked")
+                profiles = sorted(str(path.relative_to(root)) for path in (root / "target/build").rglob("*.profraw"))
+                (root / "inputs").mkdir()
+                # the serial run below executes these again
+                originals = {name: Path(shutil.copy2(root / name, root / f"original-{index}"))
+                             for index, name in enumerate(executables)}
+                command("tar", "-I", "zstd --long=30", "-cf", "inputs/coverage-shard-0.tar.zst", *executables)
+                command("tar", "-I", "zstd --long=30", "-cf", "inputs/profiles-0.tar.zst", *profiles)
+                for name in [*executables, *profiles]:
+                    (root / name).unlink()
+                command("bash", str(ROOT / ".github/ci/collect.sh"), "inputs")
+                self.assertEqual(list((root / "inputs").iterdir()), [])
+                for name in executables:
+                    self.assertLess((root / name).stat().st_size, 65536)
+                self.assertTrue((root / executables[0]).samefile(root / "target/build/linked"))
+                collected = json.loads(command("cargo", "llvm-cov", "report", "--json", "--summary-only"))
+                self.assertEqual(summaries(compact), summaries(collected))
+                self.assertEqual([unit["totals"] for unit in compact["data"]],
+                                 [unit["totals"] for unit in collected["data"]])
+                for name, original in originals.items():
+                    original.replace(root / name)
+                (root / "target/build/linked").unlink()
             for path in (root / "target/build").rglob("*.profraw"):
                 path.unlink()
             serial = counts(command("cargo", "llvm-cov", "--no-clean", "--json"))
