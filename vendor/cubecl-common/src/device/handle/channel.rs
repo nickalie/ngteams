@@ -804,7 +804,8 @@ mod normal_channel {
 }
 
 /// We implement a custom channel with automatic batching, no locking and
-/// no allocation (most of the time, see [`task`] for more details.
+/// no allocation (most of the time, see [`task`] for more details). Only a
+/// client with a full queue locks, to wait for the server's swap.
 mod custom_channel {
     use crate::device::handle::{
         CallError,
@@ -814,7 +815,6 @@ mod custom_channel {
         },
     };
     use core::{
-        hint::spin_loop,
         sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering},
         time::Duration,
     };
@@ -827,15 +827,6 @@ mod custom_channel {
     /// Maximum number of [`Task`] that can be queued.
     pub const CHANNEL_MAX_TASK: usize = 32;
 
-    /// Number of `spin_loop` iterations before the server starts yielding.
-    /// None: the client that fills a buffer unparks the server. In a model run,
-    /// the spins and yields of the server and of its clients took more CPU than
-    /// the work, and more so on a busy host, where they kept the working
-    /// threads off the cores.
-    const SPIN_BUDGET_SERVER: u32 = 0;
-    /// Number of `thread::yield_now` calls after the spin budget is exhausted,
-    /// before the server parks.
-    const YIELD_BUDGET_SERVER: u32 = 0;
     /// First wait of a parked server before it looks at its state again, and
     /// each wait once a shutdown is requested. A client that fills a buffer
     /// wakes it at once, so the waits never delay work.
@@ -849,7 +840,11 @@ mod custom_channel {
     /// Longest wait of a client with a full queue before it looks at the queue
     /// again. The server unparks it when it swaps the buffers, so this bounds
     /// only a lost wake-up.
+    #[cfg(not(test))]
     const PARK_STEP_CLIENT: Duration = Duration::from_millis(1);
+    /// Long in tests, so that a lost wake-up shows as a stall.
+    #[cfg(test)]
+    pub(super) const PARK_STEP_CLIENT: Duration = Duration::from_secs(1);
 
     /// The client-side handle used to enqueue tasks.
     pub struct DeviceClient {
@@ -1111,11 +1106,13 @@ mod custom_channel {
         fn start(&mut self) {
             // Before the first park, which only this thread can end early.
             let _ = self.state.server.set(std::thread::current());
-            let mut idle_count: u32 = 0;
+            // No spin or yield: the client that fills a buffer unparks the
+            // server. In a model run, the spins and yields of the server and of
+            // its clients took more CPU than the work, and more so on a busy
+            // host, where they kept the working threads off the cores.
             loop {
                 if self.ready_to_execute {
                     self.execute_tasks();
-                    idle_count = 0;
                     self.park_step = PARK_STEP_SERVER;
                 }
 
@@ -1123,30 +1120,19 @@ mod custom_channel {
 
                 if queue_size >= CHANNEL_MAX_TASK {
                     self.fetch();
-                    idle_count = 0;
                     continue;
                 }
 
-                if idle_count < SPIN_BUDGET_SERVER {
-                    spin_loop();
-                } else {
-                    // Past the hot window, so this costs nothing on the fast
-                    // path. A strong count of one means this server owns the
-                    // only reference to the state: every client is gone and no
-                    // new task can arrive.
-                    if (self.state.shutdown.load(Ordering::Acquire)
-                        || Arc::strong_count(&self.state) == 1)
-                        && self.try_shutdown()
-                    {
-                        return;
-                    }
-                    if idle_count < SPIN_BUDGET_SERVER + YIELD_BUDGET_SERVER {
-                        std::thread::yield_now();
-                    } else {
-                        self.park();
-                    }
+                // Each time the server is idle. A strong count of one means this
+                // server owns the only reference to the state: every client is
+                // gone and no new task can arrive.
+                if (self.state.shutdown.load(Ordering::Acquire)
+                    || Arc::strong_count(&self.state) == 1)
+                    && self.try_shutdown()
+                {
+                    return;
                 }
-                idle_count = idle_count.saturating_add(1);
+                self.park();
             }
         }
 
@@ -1237,7 +1223,8 @@ mod custom_channel {
             // Reset indices for the new client buffer
             self.state.enqueued_count.store(0, Ordering::SeqCst);
 
-            // This is what is used for the spin loop on the client size.
+            // A client with a full queue reads this before it parks, and the
+            // server then wakes the waiting clients ([`State::wait_for_swap`]).
             //
             // It is very important to be the last thing to reset.
             self.state.available_index.store(0, Ordering::SeqCst);
@@ -1250,9 +1237,9 @@ mod custom_channel {
 mod tests {
     use crate::device::handle::DeviceFixture;
     use crate::device::handle::{CallResultExt, DeviceHandle};
-    // Only the `cfg(not(miri))` flushing test uses this.
+    // Only the `cfg(not(miri))` tests use these.
     #[cfg(not(miri))]
-    use crate::device::handle::channel::custom_channel::CHANNEL_MAX_TASK;
+    use crate::device::handle::channel::custom_channel::{CHANNEL_MAX_TASK, PARK_STEP_CLIENT};
 
     use super::*;
     use std::sync::Arc;
@@ -1352,7 +1339,8 @@ mod tests {
     }
 
     /// Clients that fill the queue faster than a slow server runs it wait for
-    /// each swap, and every task runs once.
+    /// each swap, and every task runs once. A lost wake-up waits out a whole
+    /// [`PARK_STEP_CLIENT`], which the time limit catches.
     #[test]
     #[cfg(not(miri))]
     fn test_clients_with_a_full_queue_wait_for_the_swap() {
@@ -1364,6 +1352,7 @@ mod tests {
         let fixture = mock_fixture();
         let device_id = fixture.device_id();
         let completed = Arc::new(AtomicUsize::new(0));
+        let start = std::time::Instant::now();
         let clients: Vec<_> = (0..THREADS)
             .map(|_| {
                 let completed = Arc::clone(&completed);
@@ -1387,6 +1376,11 @@ mod tests {
         }
 
         assert_eq!(completed.load(Ordering::SeqCst), THREADS * TASKS);
+        assert!(
+            start.elapsed() < PARK_STEP_CLIENT,
+            "a client waited out a whole park step: {:?}",
+            start.elapsed()
+        );
     }
 
     #[test]

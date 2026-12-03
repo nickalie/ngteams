@@ -51,7 +51,7 @@ fn per_run(gpu: &gpu::Gpu, input: &[f32], runs: u32, every: Duration) -> Cost {
     let mut wall = Duration::ZERO;
     for _ in 0..runs {
         let run = Instant::now();
-        let _ = gpu.segment(input);
+        assert!(gpu.segment(input).is_ok(), "a timed run of the model failed");
         wall += run.elapsed();
         next += every;
         std::thread::sleep(next.saturating_duration_since(Instant::now()));

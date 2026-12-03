@@ -323,6 +323,7 @@ fn an_adapter_that_isnt_there_is_said_so() {
 fn masks_apart_and_panics_caught() {
     assert!(close(gpu::farthest(&[0.0, 0.5], &[0.25, 0.5]), 0.25));
     assert!(gpu::farthest(&[0.0], &[0.0, 1.0]).is_infinite());
+    assert!(gpu::farthest(&[0.0, f32::NAN], &[0.0, 0.5]).is_infinite());
     assert_eq!(gpu::caught(|| 7), Ok(7));
     assert_eq!(
         gpu::caught(|| panic!("a lost device")),

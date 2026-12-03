@@ -210,14 +210,16 @@ fn sample_input() -> Vec<f32> {
         .collect()
 }
 
-/// The largest difference between two masks of the same size; infinite when their sizes differ.
+/// The largest difference between two masks of the same size; infinite when their sizes differ or a value is NaN.
 pub(super) fn farthest(one: &[f32], other: &[f32]) -> f32 {
     if one.len() != other.len() {
         return f32::INFINITY;
     }
+    // `f32::max` drops a NaN, so a NaN mask would pass as close.
     one.iter()
         .zip(other)
         .map(|(one, other)| (one - other).abs())
+        .map(|apart| if apart.is_nan() { f32::INFINITY } else { apart })
         .fold(0.0, f32::max)
 }
 
