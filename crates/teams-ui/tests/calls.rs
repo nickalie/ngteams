@@ -2947,6 +2947,47 @@ fn a_meetings_pre_join_sends_nothing_until_join_now_and_gives_way_to_its_call() 
 }
 
 #[test]
+fn the_pre_joins_background_filters_carry_the_settings_smoother_edges_switch() {
+    let rig = calling();
+    let (trace, written) = trace();
+    let (shell, cx) = shell_window(&rig, Some(AB), Arc::clone(&trace));
+    let (windows, _) = call_windows(&rig, &shell, &trace);
+    registered(&rig);
+    let camera = Arc::new(teams_media::devices::file::FileDevices {
+        input: teams_media::devices::file::AudioInput::Silence,
+        recording: None,
+        camera: teams_media::devices::file::PatternCamera::default(),
+        pacing: teams_media::devices::file::Pacing::RealTime,
+    });
+    cx.update(|_, cx| {
+        let settings = shell.read(cx).settings().clone();
+        teams_ui::settings::attach_camera_preview(&settings, teams_ui::CameraPreview::new(camera), cx);
+        shell.update(cx, |shell, cx| shell.open_prejoin(meeting_to_join(), cx));
+    });
+    let window = prejoin_window(&rig, &windows);
+    let smooth =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).settings().read(cx).settings().smooth_edges);
+    click(window, "prejoin-effects");
+    assert!(
+        drawn(window, "effects-smooth-edges"),
+        "the switch shows in the pre-join's pane"
+    );
+    assert!(smooth(cx), "on by default");
+
+    click(window, "effects-smooth-edges");
+    assert!(!smooth(cx), "the pre-join's switch is the settings'");
+    let edges = lines(&written, "video-effect", "edges");
+    assert_eq!(edges.iter().map(kinds).collect::<Vec<_>>(), [vec!["scaled".to_owned()]]);
+
+    click(window, "prejoin-effects-close");
+    click(window, "prejoin-effects");
+    click(window, "effects-smooth-edges");
+    assert!(smooth(cx), "the pane opened again showed it off: a click turns it on");
+    assert!(actions(&rig).is_empty(), "nothing goes out");
+    no_name_in(&written);
+}
+
+#[test]
 fn a_meetings_pre_join_is_unlocked_by_its_own_refusal_or_give_up_and_never_by_another_asks() {
     let rig = calling();
     let (trace, written) = trace();

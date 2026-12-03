@@ -208,6 +208,76 @@ fn smoother_edges_is_one_switch_for_the_settings_and_the_call_pane() {
 }
 
 #[test]
+fn smoother_edges_takes_tab_and_space_as_the_other_switches() {
+    for place in [PickerPlace::Settings, PickerPlace::CallPane] {
+        let directory = tempfile::tempdir().unwrap();
+        let (settings, _, cx) = window(&directory, place);
+        let read = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let settings = settings.read(cx).settings();
+                (settings.smooth_edges, settings.video_effect.clone())
+            })
+        };
+        press(cx, "tab");
+        assert!(
+            cx.update(|window, cx| window.focused(cx).is_some()),
+            "{place:?}: Tab focuses"
+        );
+        press(cx, "space");
+        assert_eq!(read(cx), (false, VideoEffect::None), "{place:?}: Space turns it off");
+        press(cx, "space");
+        assert_eq!(read(cx), (true, VideoEffect::None), "{place:?}: and on again");
+    }
+}
+
+/// Presses each key of `keys`, down and up: a focused switch acts on the key's release.
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
+    for spec in keys.split(' ') {
+        let keystroke = gpui::Keystroke::parse(spec).unwrap();
+        draw(cx);
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        draw(cx);
+    }
+}
+
+#[test]
+fn smoother_edges_off_survives_a_restart() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("settings.toml");
+    let (_, _, before) = window(&directory, PickerPlace::Settings);
+    click(before, "effects-smooth-edges");
+    assert!(
+        std::fs::read_to_string(&file).unwrap().contains("smooth_edges = false"),
+        "saved in the settings file"
+    );
+
+    let app: &'static mut TestAppContext = Box::leak(Box::new(before.cx.clone()));
+    let restarted = app.update(|cx| cx.new(|_| SettingsModel::load(SettingsFile::new(file.clone()))));
+    let (_, after) = open_picker(app, &restarted, PickerPlace::CallPane);
+    let preview = teams_ui::effects::CameraPreview::new(Arc::new(SyntheticCamera::default()));
+    let feed = VideoFeed::new();
+    after.update(|_, cx| {
+        teams_ui::settings::attach_camera_preview(&restarted, preview.clone(), cx);
+        teams_ui::video::follow_settings(&feed, restarted.read(cx));
+    });
+    assert!(!preview.smooth_edges(), "the preview starts off");
+    assert!(!feed.smooth_edges(), "a call's camera starts off");
+
+    click(after, "effects-smooth-edges");
+    assert!(
+        after.update(|_, cx| restarted.read(cx).settings().smooth_edges),
+        "the switch showed off: a click turns it on"
+    );
+    assert!(preview.smooth_edges());
+    assert!(std::fs::read_to_string(&file).unwrap().contains("smooth_edges = true"));
+}
+
+#[test]
 fn stock_and_blur_choices_are_saved_without_starting_a_camera() {
     for place in [PickerPlace::Settings, PickerPlace::CallPane] {
         let directory = tempfile::tempdir().unwrap();
