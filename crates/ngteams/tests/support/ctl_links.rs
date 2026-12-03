@@ -40,6 +40,7 @@ fn looked(catching_up: bool, after_look: bool, found_on: Option<usize>) -> (Opti
 #[test]
 fn a_catch_up_that_ends_during_a_look_gets_one_more_look() {
     assert_eq!(looked(true, false, Some(2)), (Some(2), 2, 1));
+    assert_eq!(looked(true, false, None), (None, 2, 1));
 }
 
 #[test]

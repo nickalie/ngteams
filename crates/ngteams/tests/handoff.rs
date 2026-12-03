@@ -619,14 +619,16 @@ fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
     let mut running = Running::start(false);
     // the first sync is in once a chat of a's opens
     assert_eq!(running.opened(&chat_link(AB_CHAT)), HandOff::Done { note: None });
-    for (link, words) in [
+    for (link, words, channel) in [
         (
             chat_link("19:5ynthet1cn0tamember000000000000@thread.v2"),
             "in a chat you're not in",
+            false,
         ),
         (
             message_link("19:5ynthet1cn0tamember000000000000@thread.v2", "1760000000100", None),
             "in a chat you're not in",
+            false,
         ),
         (
             message_link(
@@ -635,6 +637,7 @@ fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
                 Some(POST),
             ),
             "in a team you're not in",
+            true,
         ),
         (
             format!(
@@ -642,11 +645,16 @@ fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
                 encoded("19:Synthetic_NotAMember-000000000000000001@thread.tacv2")
             ),
             "in a team you're not in",
+            true,
         ),
     ] {
+        let started = running.cx.executor().now();
         let HandOff::Failed(why) = running.handed(Request::OpenLink { url: link.clone() }) else {
             panic!("{link}: opened");
         };
+        let waited = running.cx.executor().now() - started;
+        // a channel is looked for once, also while the first catch-up hasn't come
+        assert!(!channel || waited < Duration::from_secs(5), "{link}: {waited:?}");
         assert!(
             why.starts_with("the running Teams: We can't take you") && why.contains(words),
             "{why}"
