@@ -15,7 +15,8 @@ pub struct CameraStats {
     pub frames: u64,
     /// The frames that did not convert: a real loss.
     pub dropped: u64,
-    /// The frames that libwebrtc's adapter held back to keep the encoder's frame rate: not a loss.
+    /// The frames that libwebrtc's source did not take: its adapter held them back to keep the target frame rate
+    /// (which falls when CPU or bandwidth is low), or no sink wanted them yet.
     pub adapted: u64,
     /// The stages timed in the window, in the order of a frame.
     pub stages: Vec<StageRow>,

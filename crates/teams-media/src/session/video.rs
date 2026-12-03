@@ -279,7 +279,7 @@ impl CameraLoop {
                 sent.timestamp_us = i64::try_from(epoch.elapsed().as_micros()).unwrap_or(i64::MAX);
                 self.source.capture_frame(&sent)
             });
-            // on the raw path, only the adapter's frame-rate hold makes `capture_frame` false
+            // false: the source's adapter held the frame back, or the source has no sink yet
             meter.frame(if taken { Fate::Sent } else { Fate::Adapted });
             if taken {
                 VideoShared::count(&self.shared.video.sent);

@@ -267,7 +267,7 @@ pub struct Report {
     pub frames: u64,
     /// The frames that did not convert: a real loss.
     pub dropped: u64,
-    /// The frames that libwebrtc's adapter held back to keep the encoder's frame rate: not a loss.
+    /// The frames that libwebrtc's source did not take (see [`Fate::Adapted`]).
     pub adapted: u64,
     pub stages: Vec<StageSummary>,
     /// Empty where the CPU time cannot be read.
@@ -324,7 +324,8 @@ pub enum Fate {
     Sent,
     /// It did not convert.
     Dropped,
-    /// libwebrtc's adapter held it back to keep the encoder's frame rate.
+    /// libwebrtc's source did not take it: its adapter held it back to keep the target frame rate, which falls when
+    /// CPU or bandwidth is low, or no sink wanted it yet (before the answer gives the call a send stream).
     Adapted,
 }
 

@@ -852,7 +852,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   `join meeting` opens the pre-join as the calendar's Join does; `--now` joins at once (microphone on, camera off).
 - **Camera timings**: while the camera is on in a call, the camera thread closes a window each 10 s. `camera-stats`
   shows the newest window: the frames, the `dropped` frames (they did not convert), the `adapted` frames (libwebrtc's
-  adapter held them back to keep the encoder's frame rate, which is not a loss), and the count, mean, p95 and maximum
+  source did not take them: usually its adapter held them back to keep the target frame rate, which falls when CPU or
+  bandwidth is low; also when no sink wants them yet, before the answer gives the call a send stream), and the count, mean, p95 and maximum
   of each stage of a frame. The stages are `decode` (MJPEG), `to_i420`, `segment` (the hand-off to the segmentation), `model` (one run on
   the model thread), `refine` (the edge), `compose`, `self_view` and `send` (the hand-off to libwebrtc). A stage does
   not include the stages inside it. On Linux it also shows the CPU time of the `camera`, `segmentation` and `gpu`

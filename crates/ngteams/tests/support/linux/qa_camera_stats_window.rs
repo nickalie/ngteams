@@ -11,8 +11,8 @@
 //!   and still gives no window.
 //! - a calls b, b answers. With the camera off for more than a window: still no window.
 //! - a turns its camera on, blur off: a window comes with `to_i420`, `self_view` and `send` only, about 15 frames each
-//!   second, each stage's mean and p95 <= its max, the camera thread's CPU share, and no `dropped` frame (the
-//!   encoder's frame-rate hold counts as `adapted`).
+//!   second, each stage's mean and p95 <= its max, the camera thread's CPU share, and no `dropped` frame (a
+//!   frame that libwebrtc's source does not take counts as `adapted`).
 //! - a's settings choose blur (through the settings model, as the video effects pane does): the next whole window also
 //!   has `segment`, `model`, `refine` and `compose`, and the CPU share of the segmentation thread.
 //! - b turns its camera on too: b's `info` log has no `camera timings over` line.
@@ -277,7 +277,7 @@ fn plain_stages(stats: &CameraStats) -> SandboxResult {
     if !cpu_names(stats).contains(&"camera") {
         return Err(format!("blur off: no CPU share of the camera thread: {stats:?}").into());
     }
-    // each pattern frame converts; the encoder's frame-rate hold counts as adapted, not dropped
+    // each pattern frame converts; a frame that libwebrtc's source does not take counts as adapted, not dropped
     if stats.dropped != 0 || stats.adapted >= stats.frames {
         return Err(format!("blur off: frames dropped, or none sent: {stats:?}").into());
     }
