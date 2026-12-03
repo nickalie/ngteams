@@ -8,7 +8,8 @@
 //! (Leave).
 //!
 //! - a places the test call from the settings' Calls page and turns its camera on with blur: the app has GPU threads.
-//!   With no GPU it leaves the call, says so and passes, unless `QA_MODEL_RUN_REQUIRE_GPU=1` (CI has no GPU).
+//!   With no GPU it fails, unless `QA_MODEL_RUN_SKIP_GPU=1` (CI has no GPU): then it leaves the call, says so and
+//!   passes.
 //! - For `QA_MODEL_RUN_MINUTES` (3 if not set): each camera window has model runs, a busy `gpu` CPU row, no dropped
 //!   frame, and the self view continues.
 //! - Blur turns off and on 20 times quickly, Smoother edges off and on 10 times quickly, then each stays: after each,
@@ -86,8 +87,8 @@ const EVIDENCE_ENV: &str = "QA_MODEL_RUN_EVIDENCE";
 /// How long the first call runs with blur on, in minutes.
 const MINUTES_ENV: &str = "QA_MODEL_RUN_MINUTES";
 const MINUTES: u64 = 3;
-/// Set to `1`, a run with no GPU fails; not set, it says so and passes after call 1 (CI has no hardware GPU).
-const REQUIRE_GPU_ENV: &str = "QA_MODEL_RUN_REQUIRE_GPU";
+/// Set to `1`, a run with no GPU says so and passes after call 1 (CI has no hardware GPU); not set, it fails.
+const SKIP_GPU_ENV: &str = "QA_MODEL_RUN_SKIP_GPU";
 /// The longest time from the first frame of call 1 to the app's GPU threads.
 const GPU_START: Duration = Duration::from_secs(10);
 /// The least share of a core the `gpu` CPU row shows in a window with model runs on the GPU (about 30% at 30 fps);
@@ -214,10 +215,10 @@ fn parent() -> SandboxResult {
         )
     });
     user.keep_notes();
-    outcome?;
+    let last_call = outcome?;
     let exit = a.quit(&sandbox)?;
     user.note(format!(
-        "quit with blur on after call 2 ended: exited cleanly {exit:?} after the request"
+        "quit with blur on after call {last_call} ended: exited cleanly {exit:?} after the request"
     ));
     user.keep_notes();
     drop(trouter);
@@ -225,17 +226,19 @@ fn parent() -> SandboxResult {
     Ok(())
 }
 
-fn model_runs_in_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResult {
+/// The calls with the checks; returns the number of the last call (1 with no GPU).
+fn model_runs_in_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResult<u8> {
     a.trace.wait_for("status", "connected")?;
     a.trace.wait_for("calling", "registered")?;
     test_call(user, a, 1)?;
     if !a.has_gpu_threads() {
         let what = "no DSU-/DSD- thread in the app: the segmentation runs on the CPU, not on the GPU";
-        if std::env::var(REQUIRE_GPU_ENV).is_ok_and(|value| value == "1") {
-            return Err(what.into());
+        if std::env::var(SKIP_GPU_ENV).is_ok_and(|value| value == "1") {
+            user.note(format!("{what}: {SKIP_GPU_ENV}=1, so the GPU checks do not run"));
+            a.leave(user)?;
+            return Ok(1);
         }
-        user.note(format!("{what}: no GPU to test, so the GPU checks do not run"));
-        return a.leave(user);
+        return Err(format!("{what} (set {SKIP_GPU_ENV}=1 only on a host with no GPU)").into());
     }
     user.shot("qa1264-call1-blur.png")?;
     long_run(user, a)?;
@@ -286,7 +289,7 @@ fn model_runs_in_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResu
     a.leave(user)?;
     idle_after(user, a, "call 2 ended with blur on")?;
     user.shot_screen("qa1264-call2-ended.png")?;
-    Ok(())
+    Ok(2)
 }
 
 /// Call 1 for [`MINUTES_ENV`] minutes with the camera and blur on: each whole window has model runs on the GPU, and the
