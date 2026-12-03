@@ -303,12 +303,16 @@ pub(crate) fn thread_body(state: &State, conversation: &Conversation) -> Value {
         // what Manage team's settings read of a team's thread
         properties.insert("spaceAdminSettings".to_owned(), crate::team_pages::settings());
         // its files' folder: a team's general channel's is General, another's its name
-        let folder = match (thread_type.as_str(), topic.as_str()) {
-            (Some("topic"), Some(name)) if !name.is_empty() && !name.contains(['/', '#', '%']) => name.to_owned(),
-            (Some("topic"), _) => "Channel".to_owned(),
-            _ => "General".to_owned(),
+        let named = topic
+            .as_str()
+            .filter(|name| !name.is_empty() && !name.contains(['/', '#', '%']));
+        let keys: Vec<_> = if thread_type.as_str() == Some("topic") {
+            let folder = named.unwrap_or("Channel");
+            crate::channel_files::topic_thread_properties(folder, crate::CHANNEL).into()
+        } else {
+            crate::channel_files::thread_properties("General").into()
         };
-        for (key, value) in crate::channel_files::thread_properties(&folder) {
+        for (key, value) in keys {
             properties.insert(key.to_owned(), value);
         }
     }

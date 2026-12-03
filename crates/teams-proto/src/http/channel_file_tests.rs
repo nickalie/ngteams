@@ -184,3 +184,25 @@ async fn the_channel_folder_read_refuses_a_thread_naming_another_place() {
         Some(HttpError::Refused(Refusal::ChannelFile).to_string())
     );
 }
+
+#[tokio::test]
+async fn a_topic_channels_folder_takes_the_site_from_its_teams_thread() {
+    const TOPIC: &str = "19:madeuptopic00000000000000000000@thread.tacv2";
+    const TOPIC_FOLDER: &str = "/sites/labteam/Shared Documents/Topic notes";
+    let server = MockServer::start().await;
+    // the shape of a `topic` thread: its folder and its team, no site
+    Mock::given(method("GET"))
+        .and(path(format!("/api/chatsvc/amer/v1/threads/{TOPIC}")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"id": TOPIC, "properties": {
+            "threadType": "topic", "spaceId": CHANNEL, "sharepointChannelDocsFolder": "Topic notes",
+            "channelDocsFolderRelativeUrl": TOPIC_FOLDER}})),
+        )
+        .mount(&server)
+        .await;
+    channel_says(&server, FOLDER).await;
+    let folder = transport(&server).channel_folder(TOPIC).await.unwrap();
+    assert_eq!(folder.channel(), TOPIC);
+    assert_eq!(folder.path(), TOPIC_FOLDER);
+    assert_eq!(folder.site().url(), SITE);
+}

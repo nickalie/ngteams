@@ -281,6 +281,13 @@ v1/threads/<channel>?view=msnp24Equivalent`, and the same keys in `childThreads`
 server-relative path, `/sites/<site>/Shared Documents/General`). The provisioning service's channel list also gives
 the folder's address (`sharepointUrl`).
 
+Only a team's general channel (a `space` thread) names the site. A probe on 2026-12-03 (`proto-lab probe teams`, lab
+account a, eight `topic` threads in three teams) found that the thread of each other channel has
+`channelDocsFolderRelativeUrl` and `sharepointChannelDocsFolder`, but no `sharepointSiteUrl` and no
+`sharepointRootLibrary`. Its `spaceId` is the id of its team's thread, and that thread names the site. Before an
+upload, the web client reads the team's `v1/threads/<team>/childThreads` and the provisioning service's channel list,
+not the channel's thread alone.
+
 **The upload.** Three `POST`s on the team's site, with a token for the site's origin (`https://<tenant>.sharepoint.com`)
 and the headers `accept: application/json`, `application: Teams_Web`, `scenario: ShareUploadFile`, `scenariotype: AUO`:
 
@@ -328,7 +335,7 @@ added `properties.atp` (the file's address, encoded).
   <site>/_api/web/GetFileById('<UniqueId>')/recycle`, 200.
 
 **The native client** (`teams_proto::channel_file`, `teams-core`'s `channel_files`) uploads with the same steps: it reads the
-folder from the channel's thread, takes only a tenant site (`/sites/` or `/teams/`, never a personal site) and a folder
+folder from the channel's thread and, when that thread names no site, the site from the thread its `spaceId` names. It takes only a tenant site (`/sites/` or `/teams/`, never a personal site) and a folder
 inside it, and sends `addStub` (numbered as the web client numbers it while the name is taken), `StartUpload` with all
 the bytes and `FinishUpload`, each once through the outbox, again only after a 401 or a short throttle
 (`CallRetries`). It doesn't send the web client's `application`, `scenario` and `scenariotype` headers. Before each write the transport reads the channel's thread

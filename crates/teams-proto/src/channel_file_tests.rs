@@ -25,6 +25,40 @@ fn folder() -> ChannelFolder {
 }
 
 #[test]
+fn a_topic_threads_site_is_its_teams_own() {
+    let cloud = crate::Cloud::Microsoft;
+    let team_id = "19:madeupteam0000000000000000000000@thread.tacv2";
+    let topic = thread(&json!({"threadType": "topic", "spaceId": team_id,
+        "sharepointChannelDocsFolder": "Topic", "channelDocsFolderRelativeUrl": "/sites/labteam/Shared Documents/Topic"}));
+    let team = json!({"id": team_id, "properties": {"threadType": "space", "sharepointSiteUrl": SITE,
+        "sharepointRootLibrary": "Shared Documents", "sharepointChannelDocsFolder": "General"}});
+    assert_eq!(ChannelFolder::team_to_read(CHANNEL, &topic).as_deref(), Some(team_id));
+    assert!(ChannelFolder::from_thread_in(&cloud, CHANNEL, &topic).is_none());
+    let folder = ChannelFolder::from_threads_in(&cloud, CHANNEL, &topic, Some(&team)).unwrap();
+    assert_eq!(folder.path(), "/sites/labteam/Shared Documents/Topic");
+    assert_eq!(folder.site().url(), SITE);
+    // the library from the team, never the team's own folder name
+    let named = thread(&json!({"spaceId": team_id, "sharepointChannelDocsFolder": "Topic"}));
+    let derived = ChannelFolder::from_threads_in(&cloud, CHANNEL, &named, Some(&team)).unwrap();
+    assert_eq!(derived.path(), "/sites/labteam/Shared Documents/Topic");
+    let unnamed = thread(&json!({"spaceId": team_id}));
+    assert!(ChannelFolder::from_threads_in(&cloud, CHANNEL, &unnamed, Some(&team)).is_none());
+    // only the team the channel names, and only when the channel names no site
+    let stranger = json!({"id": "19:another@thread.tacv2", "properties": {"sharepointSiteUrl": SITE}});
+    assert!(ChannelFolder::from_threads_in(&cloud, CHANNEL, &topic, Some(&stranger)).is_none());
+    assert!(ChannelFolder::team_to_read(CHANNEL, &folder_thread()).is_none());
+    assert!(ChannelFolder::team_to_read(CHANNEL, &thread(&json!({"spaceId": CHANNEL}))).is_none());
+    assert!(ChannelFolder::team_to_read(CHANNEL, &thread(&json!({"spaceId": "19:chat@thread.v2"}))).is_none());
+    assert!(ChannelFolder::team_to_read(CHANNEL, &json!({"id": CHANNEL})).is_none());
+}
+
+fn folder_thread() -> Value {
+    thread(
+        &json!({"sharepointSiteUrl": SITE, "channelDocsFolderRelativeUrl": "/sites/labteam/Shared Documents/General"}),
+    )
+}
+
+#[test]
 fn a_team_site_is_a_tenant_site_never_a_personal_one() {
     let cloud = crate::Cloud::Microsoft;
     let site = TeamSite::from_url_in(&cloud, SITE).unwrap();

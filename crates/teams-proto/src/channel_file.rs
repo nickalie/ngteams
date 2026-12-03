@@ -2,9 +2,10 @@
 //! them (`docs/protocol/channels.md`, "Files in a channel"). The team's site gives the team its access, so a channel
 //! file gets no share and no grant: the message names the file and every member of the team can open it.
 //!
-//! The folder comes only from the channel's own thread on the chat service (`sharepointSiteUrl`,
-//! `channelDocsFolderRelativeUrl`), read again before each write ([`crate::HttpTransport`]'s preflight), so a write
-//! reaches no folder but that channel's, and a write that names a file reaches only a file in that folder.
+//! The folder comes only from the channel's own thread on the chat service (`channelDocsFolderRelativeUrl`), and the
+//! site from that thread or, for a channel other than the general one, from its team's thread (`spaceId`,
+//! `sharepointSiteUrl`): read again before each write ([`crate::HttpTransport`]'s preflight), so a write reaches no
+//! folder but that channel's, and a write that names a file reaches only a file in that folder.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
@@ -118,24 +119,58 @@ impl ChannelFolder {
     /// `None` when the thread isn't `channel`'s, names no site of the cloud, or a folder outside its site.
     #[must_use]
     pub fn from_thread_in(cloud: &crate::Cloud, channel: &str, thread: &Value) -> Option<Self> {
+        Self::from_threads_in(cloud, channel, thread, None)
+    }
+
+    /// The team thread to read for the site when the channel's thread names none: its `spaceId`. A channel other
+    /// than a team's general one names only its folder; its team's thread names the site.
+    #[must_use]
+    pub fn team_to_read(channel: &str, thread: &Value) -> Option<String> {
+        let properties = thread.get("properties")?;
+        if properties
+            .get("sharepointSiteUrl")
+            .and_then(Value::as_str)
+            .is_some_and(|url| !url.is_empty())
+        {
+            return None;
+        }
+        let team = properties.get("spaceId").and_then(Value::as_str)?;
+        (team != channel && crate::is_team_thread_id(team)).then(|| team.to_owned())
+    }
+
+    /// As [`Self::from_thread_in`], with the site and its library from `team`, the thread the channel's `spaceId`
+    /// names ([`Self::team_to_read`]), when the channel's thread names none.
+    #[must_use]
+    pub fn from_threads_in(cloud: &crate::Cloud, channel: &str, thread: &Value, team: Option<&Value>) -> Option<Self> {
         if !crate::is_team_thread_id(channel) || thread.get("id").and_then(Value::as_str) != Some(channel) {
             return None;
         }
         let properties = thread.get("properties")?;
-        let text = |key: &str| {
+        let team = team.filter(|team| {
+            Self::team_to_read(channel, thread).is_some_and(|id| team.get("id").and_then(Value::as_str) == Some(&id))
+        });
+        let own = |key: &str| {
             properties
                 .get(key)
                 .and_then(Value::as_str)
                 .filter(|text| !text.is_empty())
         };
+        let text = |key: &str| {
+            own(key).or_else(|| {
+                team?
+                    .pointer(&format!("/properties/{key}"))
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+            })
+        };
         let site = TeamSite::from_url_in(cloud, text("sharepointSiteUrl")?)?;
-        let path = match text("channelDocsFolderRelativeUrl") {
+        let path = match own("channelDocsFolderRelativeUrl") {
             Some(path) => path.to_owned(),
             None => format!(
                 "{}/{}/{}",
                 site.path(),
                 text("sharepointRootLibrary")?,
-                text("sharepointChannelDocsFolder")?
+                own("sharepointChannelDocsFolder")?
             ),
         };
         let path = path.trim_end_matches('/').to_owned();

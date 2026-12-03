@@ -29,20 +29,29 @@ impl<C: Credentials> HttpTransport<C> {
         Ok(())
     }
 
-    /// The folder of `channel` as its thread on the chat service names it now.
+    /// The folder of `channel` as its thread on the chat service names it now, the site from its team's thread when
+    /// the channel's names none ([`ChannelFolder::team_to_read`]).
     ///
     /// # Errors
     /// Refused for a thread that names no folder of this cloud; else transport, credentials or service answers.
     pub async fn channel_folder(&self, channel: &str) -> Result<ChannelFolder, HttpError> {
-        let refused = || HttpError::Refused(Refusal::ChannelFile);
-        let thread = self
+        let thread = self.thread_properties(channel).await?;
+        let team = match ChannelFolder::team_to_read(channel, &thread) {
+            Some(team) => Some(self.thread_properties(&team).await?),
+            None => None,
+        };
+        ChannelFolder::from_threads_in(&self.cloud, channel, &thread, team.as_ref())
+            .ok_or(HttpError::Refused(Refusal::ChannelFile))
+    }
+
+    async fn thread_properties(&self, thread: &str) -> Result<serde_json::Value, HttpError> {
+        let answer = self
             .preflight_read(
                 crate::Service::ChatService,
-                crate::Endpoint::new(["v1", "threads", channel]).with_query("view", "msnp24Equivalent"),
+                crate::Endpoint::new(["v1", "threads", thread]).with_query("view", "msnp24Equivalent"),
             )
             .await?;
-        let thread: serde_json::Value = serde_json::from_slice(thread.body()).map_err(|_| refused())?;
-        ChannelFolder::from_thread_in(&self.cloud, channel, &thread).ok_or_else(refused)
+        serde_json::from_slice(answer.body()).map_err(|_| HttpError::Refused(Refusal::ChannelFile))
     }
 
     pub(super) async fn deliver_team_site(&self, write: &ChannelFileWrite) -> Result<Response, HttpError> {

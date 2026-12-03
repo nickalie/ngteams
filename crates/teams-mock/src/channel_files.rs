@@ -39,11 +39,24 @@ pub(crate) struct ChannelFiles {
     pub(crate) files: BTreeMap<String, ChannelFile>,
 }
 
-/// The folder keys a channel's thread carries, its folder named `folder`.
+/// The folder keys a team's general channel's thread carries, its folder named `folder`.
 pub(crate) fn thread_properties(folder: &str) -> [(&'static str, Value); 4] {
     [
         ("sharepointSiteUrl", json!(SITE)),
         ("sharepointRootLibrary", json!(LIBRARY)),
+        ("sharepointChannelDocsFolder", json!(folder)),
+        (
+            "channelDocsFolderRelativeUrl",
+            json!(format!("{SITE_PATH}/{LIBRARY}/{folder}")),
+        ),
+    ]
+}
+
+/// The folder keys another channel's thread carries: its folder and its team's thread (`spaceId`), not the site, as
+/// the chat service gave each `topic` thread to a probe (2026-12-03).
+pub(crate) fn topic_thread_properties(folder: &str, team: &str) -> [(&'static str, Value); 3] {
+    [
+        ("spaceId", json!(team)),
         ("sharepointChannelDocsFolder", json!(folder)),
         (
             "channelDocsFolderRelativeUrl",

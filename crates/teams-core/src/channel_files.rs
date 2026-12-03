@@ -79,7 +79,10 @@ async fn folder<C: Credentials>(
         .channel_folder(channel)
         .await
         .map_err(|error| match error {
-            HttpError::Refused(_) => failed("This channel has no files folder this app can reach."),
+            HttpError::Refused(refusal) => {
+                log::info!("channel files folder refused: {refusal}");
+                failed("This channel has no files folder this app can reach.")
+            }
             _ => failed("Couldn't open this channel's files folder. Check your connection and try again."),
         })
 }
