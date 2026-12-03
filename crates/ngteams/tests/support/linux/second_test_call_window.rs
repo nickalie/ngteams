@@ -5,8 +5,9 @@
 //!
 //! - a places the test call from the settings' Calls page. Its call window gets the keyboard: Ctrl+Shift+O turns
 //!   the camera on. Ctrl+Shift+H ends the call, and the window stays on the results with the keyboard.
-//! - a places a second test call. The results window closes and a new call window opens. The new window keeps the
-//!   keyboard: niri tells it as the focused window, and one Ctrl+Shift+O turns its camera on.
+//! - niri moves the keyboard to the main window, as the user's click on it does. a places a second test call from
+//!   it. The second call takes the results window, and that window gets the keyboard back: niri tells it as the
+//!   focused window, and one Ctrl+Shift+O turns its camera on.
 //!
 //! Every name, id and text is made up. Without weston 15, niri, `dbus-daemon`, PipeWire or WirePlumber it says so and
 //! passes, unless `GPUI_SMOKE_REQUIRE=1`.
@@ -165,11 +166,19 @@ fn two_test_calls(user: &mut User<'_>, a: &mut AppUnderTest) -> SandboxResult {
     a.trace.wait_for("calling", "registered")?;
     user.ask_settings("calls")?;
     a.trace.wait_for("settings", "opened")?;
-    let main = user.focused_title()?;
+    let (main_id, main) = user.focused()?;
     test_call(user, a, 1, &main)?;
     user.ctrl_shift('h')?;
     a.in_call(&["test-call", "ended", "hung-up"])?;
     a.trace.wait_for("test-call", "results")?;
+    user.focus(main_id)?;
+    a.trace.catch_up();
+    a.trace.next_where("main window activated", |line| {
+        line["view"] == "window" && line["change"] == "activated"
+    })?;
+    if user.focused()?.0 != main_id {
+        return Err("niri didn't move the keyboard to the main window".into());
+    }
     test_call(user, a, 2, &main)?;
     user.shot("second-test-call.png")
 }
@@ -190,7 +199,7 @@ fn test_call(user: &mut User<'_>, a: &mut AppUnderTest, number: usize, main: &st
         })?;
     a.in_call(&["test-call", "camera-on"])?;
     thread::sleep(SETTLE);
-    let focused = user.focused_title()?;
+    let (_, focused) = user.focused()?;
     say(&format!("test call {number}: niri focuses {focused:?}"));
     if focused == main {
         return Err(format!("test call {number}: niri focuses the main window {focused:?}").into());
@@ -220,10 +229,18 @@ impl User<'_> {
         trigger(self.sandbox, SETTINGS_TRIGGER, what)
     }
 
-    /// The title of the window niri focuses.
-    fn focused_title(&self) -> SandboxResult<String> {
+    /// The id and the title of the window niri focuses.
+    fn focused(&self) -> SandboxResult<(u64, String)> {
         let told: Value = serde_json::from_str(&self.sandbox.niri_msg(&["--json", "focused-window"])?)?;
-        Ok(told["title"].as_str().unwrap_or_default().to_owned())
+        let id = told["id"].as_u64().ok_or("niri focuses no window")?;
+        Ok((id, told["title"].as_str().unwrap_or_default().to_owned()))
+    }
+
+    /// Moves the keyboard to window `id`, as the user's click on it does.
+    fn focus(&self, id: u64) -> SandboxResult {
+        self.sandbox
+            .niri_msg(&["action", "focus-window", "--id", &id.to_string()])?;
+        Ok(())
     }
 
     /// Screenshots the full screen into `target/ui-shots/`.

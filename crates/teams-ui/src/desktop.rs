@@ -328,7 +328,6 @@ impl Desktop {
                 });
             }
             CallWindowsEvent::Closed => {
-                // a call window closed for another to open in its place keeps the app
                 let open = this.call_windows.read(cx).window().is_some();
                 if this.window.is_none() && !this.in_tray && !open {
                     this.quit(cx);

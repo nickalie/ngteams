@@ -286,10 +286,10 @@ impl CallWindows {
             let calls = account.parts.models.calls.read(cx);
             let active = calls.call()?;
             (active.status != CallStatus::Declining && !calls.answering_in_prejoin())
-                .then(|| (account.key.clone(), active.id))
+                .then(|| (account.key.clone(), active.id, account.parts.clone()))
         });
         self.follow_prejoin(up.is_some(), cx);
-        let Some((key, call)) = up else {
+        let Some((key, call, parts)) = up else {
             self.closed = None;
             let stays = self.open.as_ref().is_some_and(|open| {
                 self.calls_of(&open.key)
@@ -317,21 +317,20 @@ impl CallWindows {
             self.trace_closed(&open, false);
             open.window
         });
-        self.open_for(&key, call, last, cx);
+        self.open_for(key, call, &parts, last, cx);
     }
 
-    /// Opens the window of account `key`'s call `call`, the keyboard on it: window `last` while it is open.
-    fn open_for(&mut self, key: &str, call: CallId, last: Option<WindowHandle<KitRoot>>, cx: &mut Context<Self>) {
-        let Some(account) = self.accounts.iter().find(|account| account.key == key) else {
-            if let Some(last) = last {
-                remove(last, cx);
-                cx.emit(CallWindowsEvent::Closed);
-            }
-            return;
-        };
-        let parts = account.parts.clone();
+    /// Opens the window of account `key`'s (`parts`) call `call`, the keyboard on it: window `last` while it is open.
+    fn open_for(
+        &mut self,
+        key: String,
+        call: CallId,
+        parts: &ShellParts,
+        last: Option<WindowHandle<KitRoot>>,
+        cx: &mut Context<Self>,
+    ) {
         let namer: Option<ChatNamer> = self.namer.clone().map(|namer| {
-            let key = key.to_owned();
+            let key = key.clone();
             Rc::new(move |chat: &str, cx: &App| namer(&key, chat, cx)) as ChatNamer
         });
         let kind = parts
@@ -358,7 +357,6 @@ impl CallWindows {
         let Some(window) = self.window_for(&stage, last, cx) else {
             return;
         };
-        let key = key.to_owned();
         let asked = key.clone();
         let events = cx.subscribe(&stage, move |this: &mut Self, _, event, cx| match event {
             CallStageEvent::DeviceSettings => cx.emit(CallWindowsEvent::DeviceSettings(asked.clone())),
@@ -387,6 +385,8 @@ impl CallWindows {
             let shown = last.update(cx, |_, window, cx| {
                 stage.read(cx).focus_handle().focus(window, cx);
                 window.replace_root(cx, |window, cx| KitRoot::new(stage.clone(), window, cx));
+                // the click that started the call left the compositor's keyboard on the main window
+                window.activate_window();
             });
             if shown.is_ok() {
                 return Some(last);

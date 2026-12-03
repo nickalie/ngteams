@@ -1,4 +1,4 @@
-//! A second test call's window keeps the keyboard after the first test call's window closes, Linux compositor/input
+//! A second test call takes the first test call's results window and gets the keyboard, Linux compositor/input
 //! harness, in the app's window over the mock.
 #[cfg(target_os = "linux")]
 #[path = "support/linux/second_test_call_window.rs"]
