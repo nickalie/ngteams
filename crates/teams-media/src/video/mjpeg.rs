@@ -251,7 +251,7 @@ mod tests {
 
     use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
-    use super::super::convert::{MaxSize, to_i420};
+    use super::super::convert::{MaxSize, by_pixel, to_i420};
     use super::*;
 
     /// A camera-like test picture as RGB: smooth gradients over the whole range, a fine noise from a fixed seed, and
@@ -305,9 +305,15 @@ mod tests {
         }
     }
 
-    /// The I420 the picture made before libyuv decoded it: `image`'s RGB, converted per pixel.
+    /// The I420 the picture made before libyuv decoded it: `image`'s RGB, converted per pixel, each output pixel read
+    /// from every `factor`-th pixel.
+    fn through_rgb_scaled(frame: &VideoFrame, factor: u32) -> VideoFrame {
+        let rgb = by_image(&with_tables(&frame.data)).unwrap();
+        by_pixel(&rgb, factor, (rgb.width / factor) & !1, (rgb.height / factor) & !1)
+    }
+
     fn through_rgb(frame: &VideoFrame) -> VideoFrame {
-        to_i420(&by_image(&with_tables(&frame.data)).unwrap(), MaxSize::HD).unwrap()
+        through_rgb_scaled(frame, 1)
     }
 
     #[derive(Debug)]
@@ -439,7 +445,7 @@ mod tests {
             (scaled.width, scaled.height, scaled.data.len()),
             (32, 16, 32 * 16 * 3 / 2)
         );
-        let old = to_i420(&by_image(&with_tables(&frame.data)).unwrap(), half).unwrap();
+        let old = through_rgb_scaled(&frame, 2);
         let [luma, chroma] = difference(&scaled, &old);
         assert!(
             luma.mean <= 2.0 && chroma.mean <= 2.0 && luma.largest <= 6 && chroma.largest <= 6,

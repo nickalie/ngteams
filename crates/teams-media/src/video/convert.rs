@@ -5,6 +5,8 @@
 //! buffer ([`to_buffer`], [`from_buffer`]). Colours as the camera's pictures and H.264's are written: BT.601, limited
 //! range.
 
+use std::ffi::c_int;
+
 use libwebrtc::native::yuv_helper;
 use libwebrtc::video_frame::{I420Buffer, VideoBuffer as _};
 
@@ -68,10 +70,21 @@ pub fn to_i420(frame: &VideoFrame, max: MaxSize) -> Option<VideoFrame> {
     }
     if matches!(
         frame.format,
-        PixelFormat::Bgrx | PixelFormat::Bgra | PixelFormat::Rgbx | PixelFormat::Rgba | PixelFormat::Nv12
+        PixelFormat::Bgrx
+            | PixelFormat::Bgra
+            | PixelFormat::Rgbx
+            | PixelFormat::Rgba
+            | PixelFormat::Rgb
+            | PixelFormat::Bgr
+            | PixelFormat::Nv12
     ) {
         return by_libyuv(frame, factor, width, height);
     }
+    Some(by_pixel(frame, factor, width, height))
+}
+
+/// `frame` as I420 at `width` by `height`, each output pixel read from every `factor`-th pixel of `frame`.
+pub(super) fn by_pixel(frame: &VideoFrame, factor: u32, width: u32, height: u32) -> VideoFrame {
     let (w, h) = (to_usize(width), to_usize(height));
     let mut data = vec![0_u8; w * h * 3 / 2];
     let (luma, chroma) = data.split_at_mut(w * h);
@@ -88,13 +101,13 @@ pub fn to_i420(frame: &VideoFrame, max: MaxSize) -> Option<VideoFrame> {
             v_plane[row * w / 2 + column] = at.v;
         }
     }
-    Some(VideoFrame {
+    VideoFrame {
         width,
         height,
         format: PixelFormat::I420,
         stride: width,
         data,
-    })
+    }
 }
 
 /// The three planes of an I420 picture that libyuv writes, with the stride of each.
@@ -104,7 +117,7 @@ struct Planes<'a> {
     v: (&'a mut [u8], u32),
 }
 
-/// `frame` (32-bit RGB or NV12, which [`holds`] its size) as I420 at `width` by `height`: libyuv converts its top-left
+/// `frame` (packed RGB or NV12, which [`holds`] its size) as I420 at `width` by `height`: libyuv converts its top-left
 /// `width * factor` by `height * factor` pixels, then scales them down by `factor`. In an unoptimized debug build on a
 /// loaded host, a Rust loop over the pixels of a 1280x800 screen took 0.4 s. The shared screen then went out at about
 /// 2 frames a second.
@@ -141,7 +154,7 @@ fn by_libyuv(frame: &VideoFrame, factor: u32, width: u32, height: u32) -> Option
     })
 }
 
-/// libyuv converts the top-left `width` by `height` pixels of `frame` (32-bit RGB or NV12) into `planes`, BT.601
+/// libyuv converts the top-left `width` by `height` pixels of `frame` (packed RGB or NV12) into `planes`, BT.601
 /// limited range as [`from_rgb`]. `None` for another format.
 fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) -> Option<()> {
     let (width, height) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
@@ -176,6 +189,14 @@ fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) 
             width,
             height,
         ),
+        PixelFormat::Rgb | PixelFormat::Bgr => {
+            let planes = Planes {
+                y: (y, stride_y),
+                u: (u, stride_u),
+                v: (v, stride_v),
+            };
+            return packed_rgb_into(frame, planes, width, height);
+        }
         PixelFormat::Nv12 => {
             let (luma, chroma) = frame
                 .data
@@ -198,6 +219,81 @@ fn libyuv_into(frame: &VideoFrame, planes: Planes<'_>, width: u32, height: u32) 
         _ => return None,
     }
     Some(())
+}
+
+/// libyuv converts the top-left `width` by `height` pixels of `frame` (three bytes a pixel) into `planes`; `None` for a
+/// plane or source too short for its rows.
+fn packed_rgb_into(frame: &VideoFrame, planes: Planes<'_>, width: c_int, height: c_int) -> Option<()> {
+    let Planes {
+        y: (y, stride_y),
+        u: (u, stride_u),
+        v: (v, stride_v),
+    } = planes;
+    let rows = to_usize(height.unsigned_abs());
+    let fits = [
+        (frame.data.len(), frame.stride, rows),
+        (y.len(), stride_y, rows),
+        (u.len(), stride_u, rows / 2),
+        (v.len(), stride_v, rows / 2),
+    ]
+    .into_iter()
+    .all(|(length, stride, rows)| length >= to_usize(stride) * rows);
+    let strides = [frame.stride, stride_y, stride_u, stride_v].map(|stride| c_int::try_from(stride).ok());
+    let (true, [Some(stride), Some(stride_y), Some(stride_u), Some(stride_v)]) = (fits, strides) else {
+        return None;
+    };
+    let convert = if frame.format == PixelFormat::Rgb {
+        RAWToI420
+    } else {
+        RGB24ToI420
+    };
+    // SAFETY: the source holds `height` rows `stride` bytes apart (checked above), each row at least `width` pixels of
+    // three bytes ([`holds`]), which libyuv only reads; each plane holds its rows at its stride (checked above), which
+    // libyuv writes and no further
+    unsafe {
+        convert(
+            frame.data.as_ptr(),
+            stride,
+            y.as_mut_ptr(),
+            stride_y,
+            u.as_mut_ptr(),
+            stride_u,
+            v.as_mut_ptr(),
+            stride_v,
+            width,
+            height,
+        );
+    }
+    Some(())
+}
+
+unsafe extern "C" {
+    /// libyuv's `RAWToI420`: packed R, G, B bytes (libyuv's "RAW") into three planes, BT.601 limited range.
+    fn RAWToI420(
+        src_raw: *const u8,
+        src_stride_raw: c_int,
+        dst_y: *mut u8,
+        dst_stride_y: c_int,
+        dst_u: *mut u8,
+        dst_stride_u: c_int,
+        dst_v: *mut u8,
+        dst_stride_v: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
+    /// libyuv's `RGB24ToI420`: packed B, G, R bytes (libyuv's "RGB24") into three planes, BT.601 limited range.
+    fn RGB24ToI420(
+        src_rgb24: *const u8,
+        src_stride_rgb24: c_int,
+        dst_y: *mut u8,
+        dst_stride_y: c_int,
+        dst_u: *mut u8,
+        dst_stride_u: c_int,
+        dst_v: *mut u8,
+        dst_stride_v: c_int,
+        width: c_int,
+        height: c_int,
+    ) -> c_int;
 }
 
 /// An I420 frame of ours (each plane's stride its width) as libwebrtc's buffer.
@@ -434,7 +530,7 @@ mod tests {
         assert_eq!(black.data[16], 128, "grey chroma");
     }
 
-    /// A `width` by `height` picture in `format` (32-bit RGB or NV12) whose colour changes from each 2x2 block to the
+    /// A `width` by `height` picture in `format` (packed RGB or NV12) whose colour changes from each 2x2 block to the
     /// next, and the I420 of each pixel by the per-pixel formula.
     fn blocks(format: PixelFormat, width: u32, height: u32) -> (VideoFrame, Vec<Yuv>) {
         let (columns, rows) = (to_usize(width), to_usize(height));
@@ -469,8 +565,10 @@ mod tests {
                 .flat_map(|(column, row)| {
                     let (r, g, b) = rgb(column, row);
                     match format {
-                        PixelFormat::Rgbx | PixelFormat::Rgba => [r, g, b, 255],
-                        _ => [b, g, r, 255],
+                        PixelFormat::Rgbx | PixelFormat::Rgba => vec![r, g, b, 255],
+                        PixelFormat::Rgb => vec![r, g, b],
+                        PixelFormat::Bgr => vec![b, g, r],
+                        _ => vec![b, g, r, 255],
                     }
                 })
                 .collect(),
@@ -494,6 +592,8 @@ mod tests {
             PixelFormat::Bgra,
             PixelFormat::Rgbx,
             PixelFormat::Rgba,
+            PixelFormat::Rgb,
+            PixelFormat::Bgr,
             PixelFormat::Nv12,
         ] {
             let (frame, expected) = blocks(format, width, height);
@@ -520,7 +620,7 @@ mod tests {
         let (odd, _) = blocks(PixelFormat::Bgrx, 5, 3);
         let odd = to_i420(&odd, MaxSize::HD).unwrap();
         assert_eq!((odd.width, odd.height, odd.data.len()), (4, 2, 12));
-        for format in [PixelFormat::Bgrx, PixelFormat::Nv12] {
+        for format in [PixelFormat::Bgrx, PixelFormat::Rgb, PixelFormat::Nv12] {
             let (frame, _) = blocks(format, 1920, 1080);
             let scaled = to_i420(&frame, MaxSize::HD).unwrap();
             assert_eq!((scaled.width, scaled.height), (960, 540), "{format:?}");
@@ -531,6 +631,108 @@ mod tests {
         assert_eq!((scaled.width, scaled.height), (1920, 1080));
         assert!(scaled.data[..1920 * 1080].iter().all(|y| y.abs_diff(126) <= 1));
         assert!(scaled.data[1920 * 1080..].iter().all(|c| c.abs_diff(128) <= 1));
+    }
+
+    /// `frame` with `padding` bytes after each row.
+    fn padded(frame: &VideoFrame, padding: u32) -> VideoFrame {
+        let row = to_usize(frame.stride);
+        VideoFrame {
+            stride: frame.stride + padding,
+            data: frame
+                .data
+                .chunks_exact(row)
+                .flat_map(|line| line.iter().copied().chain(std::iter::repeat_n(0xa5, to_usize(padding))))
+                .collect(),
+            ..frame.clone()
+        }
+    }
+
+    /// The largest difference of luma and of chroma between two I420 frames of one size.
+    fn largest_difference(new: &VideoFrame, old: &VideoFrame) -> (u8, u8) {
+        assert_eq!(
+            (new.width, new.height, new.data.len()),
+            (old.width, old.height, old.data.len())
+        );
+        let luma_size = to_usize(new.width) * to_usize(new.height);
+        let largest = |range: std::ops::Range<usize>| {
+            new.data[range.clone()]
+                .iter()
+                .zip(&old.data[range])
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0)
+        };
+        (largest(0..luma_size), largest(luma_size..new.data.len()))
+    }
+
+    #[test]
+    fn packed_rgb_through_libyuv_matches_the_per_pixel_path_at_odd_sizes_and_padded_strides() {
+        for format in [PixelFormat::Rgb, PixelFormat::Bgr] {
+            for (width, height) in [(1280, 720), (5, 3), (7, 9), (2, 2), (642, 481)] {
+                for padding in [0, 1, 5, 64] {
+                    let (frame, _) = blocks(format, width, height);
+                    let frame = padded(&frame, padding);
+                    let new = to_i420(&frame, MaxSize::HD).unwrap();
+                    let old = by_pixel(&frame, 1, width & !1, height & !1);
+                    let (luma, chroma) = largest_difference(&new, &old);
+                    assert!(
+                        luma <= 1 && chroma <= 1,
+                        "{format:?} {width}x{height} +{padding}: luma {luma}, chroma {chroma}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_packed_rgb_frame_with_a_short_plane_is_refused_by_libyuv() {
+        let (frame, _) = blocks(PixelFormat::Rgb, 4, 4);
+        let mut short = [0_u8; 15];
+        let mut chroma = [0_u8; 4];
+        let (u, v) = chroma.split_at_mut(2);
+        let planes = Planes {
+            y: (&mut short, 4),
+            u: (u, 2),
+            v: (v, 2),
+        };
+        assert!(libyuv_into(&frame, planes, 4, 4).is_none());
+        assert!(libyuv_into(&solid(PixelFormat::Yuy2, 4, 4, &[0]), planes_of(&mut [0; 24], 4), 4, 4).is_none());
+    }
+
+    /// I420 planes of a `width`-pixel-wide picture in `data`, each stride its width.
+    fn planes_of(data: &mut [u8], width: u32) -> Planes<'_> {
+        let luma_size = data.len() * 2 / 3;
+        let (y, chroma) = data.split_at_mut(luma_size);
+        let (u, v) = chroma.split_at_mut(luma_size / 4);
+        Planes {
+            y: (y, width),
+            u: (u, width / 2),
+            v: (v, width / 2),
+        }
+    }
+
+    /// Times `to_i420` of a 720p packed RGB frame through the per-pixel path as before and through libyuv now. Run it
+    /// in an optimized build: `cargo test --release -p teams-media --lib convert::tests::timing -- --ignored
+    /// --nocapture`.
+    #[test]
+    #[ignore = "a timer, not a check: run it by hand on a quiet host"]
+    fn timing_of_a_720p_packed_rgb_frame_per_pixel_and_through_libyuv() {
+        for format in [PixelFormat::Rgb, PixelFormat::Bgr] {
+            let (frame, _) = blocks(format, 1280, 720);
+            let time = |convert: &dyn Fn() -> VideoFrame| {
+                let start = std::time::Instant::now();
+                for _ in 0..100 {
+                    std::hint::black_box(convert());
+                }
+                start.elapsed() / 100
+            };
+            let old = time(&|| by_pixel(&frame, 1, 1280, 720));
+            let new = time(&|| to_i420(&frame, MaxSize::HD).unwrap());
+            println!(
+                "{format:?}: per pixel {old:?}, through libyuv {new:?} ({:.1}x)",
+                old.as_secs_f64() / new.as_secs_f64()
+            );
+        }
     }
 
     /// The screen thread converts each frame of a shared screen. A slow conversion sends the share at few frames a
