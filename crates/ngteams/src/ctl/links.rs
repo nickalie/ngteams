@@ -23,6 +23,7 @@
 //! joins nothing ([`ErrorCode::RefusedReadOnly`]); an app that shows no calls answers [`ErrorCode::NoCalling`]. The
 //! link is never opened in the browser: the desktop hands it here, and would hand it back.
 
+use std::future::Future;
 use std::time::Duration;
 
 use gpui::{App, AsyncApp, BackgroundExecutor, Entity, WeakEntity};
@@ -221,15 +222,37 @@ async fn looked_for<'a>(
     cx: &mut AsyncApp,
 ) -> Result<Option<(&'a Addressed, Opened)>, CtlError> {
     let executor = cx.background_executor().clone();
-    let (tries, between) = FIRST_CATCH_UP;
+    if is_channel(target) {
+        return seen_by(accounts, target, &executor).await;
+    }
+    let waiting = || cx.update(|cx| alive(running, cx).map(|running| catching_up(running.read(cx), accounts, cx)));
+    looked_again(
+        waiting,
+        || seen_by(accounts, target, &executor),
+        || executor.timer(FIRST_CATCH_UP.1),
+    )
+    .await
+}
+
+/// `look`, done again after `pause` while `waiting` was true before it, [`FIRST_CATCH_UP`]`.0` times at most.
+async fn looked_again<T, Look, Pause>(
+    mut waiting: impl FnMut() -> Result<bool, CtlError>,
+    mut look: impl FnMut() -> Look,
+    mut pause: impl FnMut() -> Pause,
+) -> Result<Option<T>, CtlError>
+where
+    Look: Future<Output = Result<Option<T>, CtlError>>,
+    Pause: Future,
+{
+    let tries = FIRST_CATCH_UP.0;
     for attempt in 1..=tries {
         // read before the look: a catch-up that ends during the look then gets one more look
-        let waiting = cx.update(|cx| alive(running, cx).map(|running| catching_up(running.read(cx), accounts, cx)))?;
-        let found = seen_by(accounts, target, &executor).await?;
-        if found.is_some() || is_channel(target) || !waiting || attempt == tries {
+        let was_waiting = waiting()?;
+        let found = look().await?;
+        if found.is_some() || !was_waiting || attempt == tries {
             return Ok(found);
         }
-        executor.timer(between).await;
+        pause().await;
     }
     Ok(None)
 }

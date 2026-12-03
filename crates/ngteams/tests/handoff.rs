@@ -664,7 +664,7 @@ fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
 }
 
 #[test]
-fn a_chat_link_waits_for_the_first_catch_up_that_brings_its_chat() {
+fn a_chat_link_is_looked_for_again_while_no_catch_up_has_come() {
     let running = Running::start(false);
     let socket = running.socket.clone();
     let url = chat_link(AC_CHAT);
@@ -706,8 +706,9 @@ fn after_the_first_catch_up_a_chat_link_is_looked_for_once() {
     };
     assert!(why.contains("in a chat you're not in"), "{why}");
     let waited = running.cx.executor().now() - started;
+    // half the look-again wait: the clock goes on also while the hand-off is pumped
     assert!(
-        waited < Duration::from_secs(2),
+        waited < Duration::from_secs(5),
         "{waited:?}: looked for again after the catch-up"
     );
 }
