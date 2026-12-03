@@ -398,7 +398,8 @@ impl CallStage {
         let recording = self.recording_notice_view(active, palette, cx);
         let others = self.recording_notices(active, palette, cx);
         let muted = self.muted_toast(active, palette, cx);
-        if lock.is_none() && recording.is_none() && others.is_empty() && muted.is_none() {
+        let spoken = self.spoken_notice(palette, cx);
+        if lock.is_none() && recording.is_none() && others.is_empty() && muted.is_none() && spoken.is_none() {
             return None;
         }
         Some(
@@ -413,6 +414,7 @@ impl CallStage {
                 .items_center()
                 .gap_2()
                 .children(muted)
+                .children(spoken)
                 .children(others)
                 .children(recording)
                 .children(lock)

@@ -47,6 +47,9 @@ mod notices;
 /// What a call sounds like as it goes along.
 #[path = "calls/sounds.rs"]
 mod sounds;
+/// The notice that the spoken language changed by itself, with its Undo.
+#[path = "calls/spoken_notice.rs"]
+mod spoken_notice;
 /// A recording's notice that fits its card, and Controls' checks a lagging read doesn't flip back.
 #[path = "calls/stage_fit.rs"]
 mod stage_fit;
@@ -4077,6 +4080,7 @@ fn caption_shortcut_pane_hide_and_call_end_keep_speech_ephemeral() {
             audio_timestamp: 123,
             duration: 10,
         }],
+        switched: None,
     };
     rig.send(Event::CallCaptions {
         call: call(1),
@@ -4162,6 +4166,7 @@ fn captions_translate_on_this_computer_and_say_why_when_they_cannot() {
                 audio_timestamp: 123,
                 duration: 10,
             }],
+            switched: None,
         },
     });
     assert!(drawn(window, "call-caption-text"));
@@ -4233,6 +4238,7 @@ fn caption_state(rig: &Rig, phase: teams_core::CaptionPhase, error: Option<&str>
             spoken_language: "en-us".into(),
             error: error.map(str::to_owned),
             lines: Vec::new(),
+            switched: None,
         },
     });
 }
@@ -4344,6 +4350,7 @@ fn caption_font_and_position_choices_are_local_and_preserve_the_ephemeral_lines(
                 audio_timestamp: 7,
                 duration: 1,
             }],
+            switched: None,
         },
     });
     assert!(drawn(window, "call-caption-text"));
@@ -5442,6 +5449,7 @@ fn captions_on(rig: &Rig, lines: Vec<teams_core::Caption>) {
             spoken_language: "en-us".into(),
             error: None,
             lines,
+            switched: None,
         },
     });
     rig.cx.run_until_parked();
@@ -5705,6 +5713,7 @@ fn captions_in(rig: &Rig, phase: teams_core::CaptionPhase) {
             spoken_language: "en-us".into(),
             error: None,
             lines: Vec::new(),
+            switched: None,
         },
     });
     rig.cx.run_until_parked();

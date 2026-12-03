@@ -65,6 +65,7 @@ pub(super) fn call(action: &CallAction) -> String {
     match action {
         CallAction::Captions { call, enabled } => format!("call {} captions {enabled}", call.get()),
         CallAction::CaptionLanguage { call, .. } => format!("call {} caption spoken language", call.get()),
+        CallAction::CaptionLanguageUndo { call } => format!("call {} caption spoken language undo", call.get()),
         CallAction::Record { call, .. } => format!("call {} start recording", call.get()),
         CallAction::StopRecording { call } => format!("call {} stop recording", call.get()),
         CallAction::Transcribe { call, .. } => format!("call {} start transcription", call.get()),

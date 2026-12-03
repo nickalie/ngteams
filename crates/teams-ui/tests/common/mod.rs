@@ -1660,6 +1660,7 @@ impl Core for FakeCore {
         let named = match action {
             CallAction::Captions { call, .. }
             | CallAction::CaptionLanguage { call, .. }
+            | CallAction::CaptionLanguageUndo { call }
             | CallAction::Record { call, .. }
             | CallAction::StopRecording { call }
             | CallAction::Transcribe { call, .. }

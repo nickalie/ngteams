@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 387 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
+const STEPS: [Step; 5 + 389 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -2567,6 +2567,13 @@ const STEPS: [Step; 5 + 387 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("call-window-captions-short", |shell, _, cx| {
         captions_area(shell, 100, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
+    // the spoken language changed by itself to the language the caption service heard: its notice, with Undo
+    ("call-window-spoken-notice", |shell, _, cx| {
+        spoken_switch(shell, 1, teams_ui::theme::LIGHT_KEY, cx);
+    }),
+    ("call-window-spoken-notice-dark", |shell, _, cx| {
+        spoken_switch(shell, 2, teams_ui::theme::DARK_KEY, cx);
+    }),
     // the call window in Teams Dark (the captions hidden again, translating off)
     ("call-window-dark", |shell, _, cx| {
         with_stage(cx, |stage, cx| {
@@ -3633,6 +3640,7 @@ fn transcript_speech(shell: &Entity<Shell>, cx: &mut App) {
                     spoken_language: "en-us".to_owned(),
                     error: None,
                     lines: vec![line],
+                    switched: None,
                 },
             },
             cx,
@@ -4380,6 +4388,7 @@ fn translated_captions(shell: &Entity<Shell>, cx: &mut App) {
                 spoken_language: "en-us".to_owned(),
                 error: None,
                 lines,
+                switched: None,
             },
         },
         cx,
@@ -4444,6 +4453,34 @@ fn captions_area(shell: &Entity<Shell>, height: u32, theme: Option<&'static str>
                 spoken_language: "en-us".to_owned(),
                 error: None,
                 lines,
+                switched: None,
+            },
+        },
+        cx,
+    );
+}
+
+/// The captions on, and the spoken language just changed from English to German by itself (change `serial` of the
+/// call), in `theme`.
+fn spoken_switch(shell: &Entity<Shell>, serial: u64, theme: &'static str, cx: &mut App) {
+    let model = shell.read(cx).settings().clone();
+    model.update(cx, |model, cx| {
+        model.change(|settings| settings.appearance.theme = theme, cx);
+    });
+    let models = shell.read(cx).models().clone();
+    models.apply(
+        teams_core::Event::CallCaptions {
+            call: teams_core::CallId::for_tests(FAKE_CALL),
+            captions: teams_core::CallCaptions {
+                phase: teams_core::CaptionPhase::On,
+                spoken_language: "de-de".to_owned(),
+                error: None,
+                lines: Vec::new(),
+                switched: Some(teams_core::LanguageSwitch {
+                    from: "en-us".to_owned(),
+                    to: "de-de".to_owned(),
+                    serial,
+                }),
             },
         },
         cx,

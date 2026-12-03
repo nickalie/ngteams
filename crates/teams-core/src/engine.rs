@@ -4092,6 +4092,7 @@ fn call_act_in(
     Ok(match action {
         CallAction::Captions { call, enabled } => Act::Captions(call, enabled),
         CallAction::CaptionLanguage { call, language } => Act::CaptionLanguage(call, language),
+        CallAction::CaptionLanguageUndo { call } => Act::CaptionLanguageUndo(call),
         action @ (CallAction::Record { .. }
         | CallAction::StopRecording { .. }
         | CallAction::Transcribe { .. }

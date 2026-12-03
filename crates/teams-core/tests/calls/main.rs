@@ -16,6 +16,7 @@
 #![cfg(test)]
 
 mod acceptance;
+mod caption_language;
 mod captions;
 mod controls;
 mod diagnostics;

@@ -30,6 +30,33 @@ impl fmt::Debug for Caption {
     }
 }
 
+/// The service's `LanguageMismatch` event: the language it heard differs from the call's spoken language. Both codes
+/// are kept as the service sent them (lower case); a code the client does not know stays unknown to it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LanguageMismatch {
+    pub speaker: Option<String>,
+    /// The spoken language the service used when it heard the speech (a locale such as `en-us`).
+    pub current: String,
+    /// The language the service heard (a language code such as `de`).
+    pub detected: String,
+}
+
+impl fmt::Debug for LanguageMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LanguageMismatch")
+            .field("current", &self.current)
+            .field("detected", &self.detected)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one caption message carried.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Received {
+    pub captions: Vec<Caption>,
+    pub mismatches: Vec<LanguageMismatch>,
+}
+
 /// Reassembles caption packets; ignores other data IDs and unsupported/malformed messages.
 #[derive(Default)]
 pub(crate) struct Receiver {
@@ -38,9 +65,9 @@ pub(crate) struct Receiver {
 }
 
 impl Receiver {
-    pub(crate) fn receive(&mut self, packet: &[u8]) -> Vec<Caption> {
+    pub(crate) fn receive(&mut self, packet: &[u8]) -> Received {
         if packet.get(2).is_none_or(|id| id & 63 != 3) {
-            return Vec::new();
+            return Received::default();
         }
         if packet.get(2).is_some_and(|flags| flags & 0x80 != 0) {
             self.pending_bytes = 0;
@@ -49,39 +76,70 @@ impl Receiver {
         if self.pending_bytes > 128 * 1024 {
             self.framing = Depacketizer::default();
             self.pending_bytes = 0;
-            return Vec::new();
+            return Received::default();
         }
         let Ok(Some(message)) = self.framing.depacketize(packet) else {
-            return Vec::new();
+            return Received::default();
         };
         self.pending_bytes = 0;
         read(&message.data)
     }
 }
 
-fn read(bytes: &[u8]) -> Vec<Caption> {
+fn read(bytes: &[u8]) -> Received {
     if bytes.len() > 128 * 1024 {
-        return Vec::new();
+        return Received::default();
     }
     let Ok(body) = serde_json::from_slice::<Value>(bytes) else {
-        return Vec::new();
+        return Received::default();
     };
     if body.get("version").and_then(Value::as_str) != Some("1.1") {
-        return Vec::new();
+        return Received::default();
     }
+    Received {
+        captions: captions(&body),
+        mismatches: mismatches(&body),
+    }
+}
+
+fn bounded(value: &Value, key: &str, max: usize) -> Option<String> {
+    value
+        .get(key)?
+        .as_str()
+        .filter(|value| value.len() <= max)
+        .map(str::to_owned)
+}
+
+fn mismatches(body: &Value) -> Vec<LanguageMismatch> {
+    body.get("events")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(32)
+        .filter(|event| event.get("type").and_then(Value::as_str) == Some("LanguageMismatch"))
+        .filter_map(|event| {
+            let code = |key| {
+                bounded(event, key, 16)
+                    .filter(|code| !code.is_empty())
+                    .map(|code| code.to_ascii_lowercase())
+            };
+            Some(LanguageMismatch {
+                speaker: bounded(event, "userId", 256),
+                current: code("currentLanguage")?,
+                detected: code("detectedLanguage")?,
+            })
+        })
+        .collect()
+}
+
+fn captions(body: &Value) -> Vec<Caption> {
     body.get("recognitionResults")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .take(32)
         .filter_map(|result| {
-            let bounded = |key: &str, max: usize| {
-                result
-                    .get(key)?
-                    .as_str()
-                    .filter(|value| value.len() <= max)
-                    .map(str::to_owned)
-            };
+            let bounded = |key: &str, max: usize| bounded(result, key, max);
             let id = bounded("id", 256).filter(|id| !id.is_empty())?;
             let text = bounded("text", 8192)?;
             Some(Caption {
@@ -119,7 +177,7 @@ mod tests {
                 "spokenLanguage":"en-us","trackLanguage":"en-us","timestampAudioSent":123_456_789,"duration":3_000_000
             }]});
             let packet = packets.packetize(127, &[MIXER_RECIPIENT], body.to_string().as_bytes());
-            let captions = receiver.receive(&packet);
+            let captions = receiver.receive(&packet).captions;
             assert_eq!(captions.len(), 1);
             assert_eq!(captions[0].final_result, final_result);
             assert_eq!(captions[0].text, "Synthetic caption.");
@@ -134,8 +192,29 @@ mod tests {
             br#"{"version":"2","recognitionResults":[]}"#,
             br#"{"version":"1.1","recognitionResults":[{"id":"x","text":"x","isFinal":"false"}]}"#,
         ] {
-            assert!(read(body).is_empty());
+            assert_eq!(read(body), Received::default());
         }
-        assert!(read(&vec![b' '; 128 * 1024 + 1]).is_empty());
+        assert_eq!(read(&vec![b' '; 128 * 1024 + 1]), Received::default());
+    }
+
+    #[test]
+    fn language_mismatch_events_are_read_and_other_events_are_ignored() {
+        let body = json!({"version":"1.1","events":[
+            {"type":"LanguageMismatch","id":"synthetic/9","userId":"8:orgid:00000000-0000-4000-8000-00000000000a",
+             "currentLanguage":"en-US","detectedLanguage":"DE","timestamp":1},
+            {"type":"SomethingElse","currentLanguage":"en-us","detectedLanguage":"fr"},
+            {"type":"LanguageMismatch","currentLanguage":"en-us"},
+            {"type":"LanguageMismatch","currentLanguage":"en-us","detectedLanguage":"a-code-much-too-long"}
+        ]});
+        let received = read(body.to_string().as_bytes());
+        assert!(received.captions.is_empty());
+        assert_eq!(
+            received.mismatches,
+            [LanguageMismatch {
+                speaker: Some("8:orgid:00000000-0000-4000-8000-00000000000a".into()),
+                current: "en-us".into(),
+                detected: "de".into(),
+            }]
+        );
     }
 }

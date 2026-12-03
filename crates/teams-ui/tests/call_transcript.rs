@@ -332,6 +332,7 @@ fn captions(rig: &Rig, number: u64, phase: CaptionPhase, lines: Vec<Caption>) {
             spoken_language: "en-us".into(),
             error: None,
             lines,
+            switched: None,
         },
     });
 }

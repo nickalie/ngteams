@@ -660,6 +660,7 @@ pub(super) enum MediaChange {
     /// The screen the account shares ended at the desktop (the user stopped it there): nothing more goes on its line.
     ScreenEnded,
     Captions(Vec<teams_media::captions::Caption>),
+    CaptionLanguageMismatch(teams_media::captions::LanguageMismatch),
 }
 
 impl LiveMedia {
@@ -697,6 +698,9 @@ impl LiveMedia {
         while let Some(event) = self.session.next_event(Duration::ZERO) {
             match event {
                 SessionEvent::Captions(lines) => changes.push(MediaChange::Captions(lines)),
+                SessionEvent::CaptionLanguageMismatch(mismatch) => {
+                    changes.push(MediaChange::CaptionLanguageMismatch(mismatch));
+                }
                 SessionEvent::Connected => {
                     self.connected = true;
                     self.lost = None;

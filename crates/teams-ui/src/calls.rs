@@ -518,9 +518,11 @@ impl Ask {
     #[must_use]
     pub fn served(&self, capabilities: teams_core::Capabilities) -> bool {
         match self {
-            Self::ToggleCaptions | Self::Captions(_) | Self::RecordCaptions(_) | Self::CaptionLanguage(_) => {
-                capabilities.captions
-            }
+            Self::ToggleCaptions
+            | Self::Captions(_)
+            | Self::RecordCaptions(_)
+            | Self::CaptionLanguage(_)
+            | Self::UndoCaptionLanguage => capabilities.captions,
             Self::Record { .. } | Self::StopRecording | Self::Transcribe { .. } | Self::StopTranscription => {
                 capabilities.recording
             }
@@ -540,6 +542,8 @@ pub enum Ask {
     RecordCaptions(bool),
     /// Shared meeting spoken language, confirmed in the caption settings.
     CaptionLanguage(String),
+    /// Set back the spoken language that changed automatically (the notice's Undo).
+    UndoCaptionLanguage,
     /// Call the chat: its other member, or a group chat's members.
     Call {
         chat: String,
@@ -635,6 +639,7 @@ impl Ask {
             Self::ToggleCaptions | Self::Captions(_) => "captions",
             Self::RecordCaptions(_) => "record-captions",
             Self::CaptionLanguage(_) => "caption-language",
+            Self::UndoCaptionLanguage => "caption-language-undo",
             Self::Call { .. } => "call",
             Self::TestCall => "test-call",
             Self::Join { .. } => "join",
@@ -1957,6 +1962,7 @@ impl Calls {
                 call: call.id,
                 language: language.clone(),
             },
+            Ask::UndoCaptionLanguage => CallAction::CaptionLanguageUndo { call: call.id },
             _ => unreachable!(),
         })
     }
@@ -1974,9 +1980,11 @@ impl Calls {
         }
         let busy = self.busy();
         match ask {
-            Ask::ToggleCaptions | Ask::Captions(_) | Ask::RecordCaptions(_) | Ask::CaptionLanguage(_) => {
-                self.caption_action(ask)
-            }
+            Ask::ToggleCaptions
+            | Ask::Captions(_)
+            | Ask::RecordCaptions(_)
+            | Ask::CaptionLanguage(_)
+            | Ask::UndoCaptionLanguage => self.caption_action(ask),
             Ask::Call { .. }
             | Ask::TestCall
             | Ask::Join { .. }

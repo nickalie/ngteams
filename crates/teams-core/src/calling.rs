@@ -79,7 +79,7 @@
 mod captions;
 #[cfg(feature = "calls")]
 pub use captions::Caption;
-pub use captions::{CallCaptions, CaptionPhase};
+pub use captions::{CallCaptions, CaptionPhase, LanguageSwitch};
 mod recording;
 pub(crate) use recording::record_act;
 pub use recording::{CallRecording, RecordingPhase, RecordingProblem};
@@ -203,6 +203,8 @@ pub enum CallAction {
     Captions { call: CallId, enabled: bool },
     /// Change shared spoken language after the user confirms everyone is speaking it.
     CaptionLanguage { call: CallId, language: String },
+    /// Set back the spoken language that the last automatic change replaced (the notice's Undo).
+    CaptionLanguageUndo { call: CallId },
     /// Start recording (More → Record and transcribe → Start recording, confirmed), with its transcript unless a
     /// transcription runs already: the call's `title` as Teams names its recording ("Call with …", a meeting's title),
     /// a meeting's `organizer`'s name, the spoken `language` picked (a `teams_proto::captions::SPOKEN_LANGUAGES` code),
@@ -423,6 +425,7 @@ pub(crate) type Waiting = oneshot::Sender<Result<CallId, EngineError>>;
 pub(crate) enum Act {
     Captions(CallId, bool),
     CaptionLanguage(CallId, String),
+    CaptionLanguageUndo(CallId),
     /// A recording or a transcription started or stopped.
     Record(CallId, teams_proto::captions::RecordCommand),
     Place(Placement),
@@ -778,6 +781,7 @@ where
         match act {
             Act::Captions(call, enabled) => self.caption_toggle(call, enabled),
             Act::CaptionLanguage(call, language) => self.caption_language(call, &language),
+            Act::CaptionLanguageUndo(call) => self.caption_language_undo(call),
             Act::Record(call, command) => self.record(call, command),
             _ => Err(CallActionError::Call(CallError::NotNow)),
         }
@@ -1789,6 +1793,7 @@ where
                 }
                 MediaChange::ScreenEnded => self.screen_ended(call),
                 MediaChange::Captions(lines) => self.caption_received(call, lines),
+                MediaChange::CaptionLanguageMismatch(mismatch) => self.caption_mismatch(call, &mismatch),
                 MediaChange::Speakers(speakers) => {
                     if let Some(live) = self.live.as_mut() {
                         live.gallery.speakers(&speakers);
@@ -1849,7 +1854,9 @@ where
         let now = Instant::now();
         let answer = match act {
             act @ (Act::Health(..) | Act::Options(..)) => return self.aside(act, reply),
-            Act::Captions(..) | Act::CaptionLanguage(..) | Act::Record(..) => self.service_act(act),
+            Act::Captions(..) | Act::CaptionLanguage(..) | Act::CaptionLanguageUndo(..) | Act::Record(..) => {
+                self.service_act(act)
+            }
             Act::Place(_) | Act::Join(..) | Act::JoinChannel(..) | Act::Answer(_) => return self.set_up(act, reply),
             Act::Decline(call) => self.calls.decline(call).map(|()| call).map_err(CallActionError::from),
             Act::HangUp(call) => self.hang_up(call, now),

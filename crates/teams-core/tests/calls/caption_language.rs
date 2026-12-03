@@ -1,0 +1,220 @@
+//! The spoken language follows the language the caption service hears (`LanguageMismatch` on the caption data
+//! channel), with Undo and the loop guard, through the real loopback engine, HTTP transport and mixer data channel.
+//! Every code, MRI and line here is synthetic.
+
+use serde_json::{Value, json};
+use teams_core::{CallAction, CallCaptions, CallId, CaptionPhase, End, Event, LanguageSwitch};
+use teams_media::mcp::{MIXER_RECIPIENT, Packetizer};
+use teams_mock::LAB_A;
+
+use super::captions::{COMMAND_END, connected, enable, phase};
+use super::support::{Account, Lab};
+
+const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+fn mismatch(packets: &mut Packetizer, current: &str, detected: &str) -> Vec<u8> {
+    packets.packetize(
+        127,
+        &[MIXER_RECIPIENT],
+        json!({"version": "1.1", "events": [{
+            "type": "LanguageMismatch", "id": "synthetic-event", "userId": LAB_A,
+            "currentLanguage": current, "detectedLanguage": detected
+        }]})
+        .to_string()
+        .as_bytes(),
+    )
+}
+
+/// Sends a caption line after what went before and waits for it: everything sent earlier was handled then.
+async fn barrier(lab: &Lab, account: &mut Account, call: CallId, packets: &mut Packetizer, text: &str) -> CallCaptions {
+    let line = packets.packetize(
+        127,
+        &[MIXER_RECIPIENT],
+        json!({"version": "1.1", "recognitionResults": [{
+            "id": format!("synthetic/{text}"), "userId": LAB_A, "displayName": "Synthetic speaker", "text": text,
+            "isFinal": true, "spokenLanguage": "en-us", "trackLanguage": "en-us",
+            "timestampAudioSent": text.len(), "duration": 100
+        }]})
+        .to_string()
+        .as_bytes(),
+    );
+    assert!(lab.mock.send_call_data(&lab.last_call(), LAB_A, line));
+    account
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions }
+                if *of == call && captions.lines.last().is_some_and(|line| line.text == text) =>
+            {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await
+}
+
+async fn switched(account: &mut Account, call: CallId, serial: u64) -> CallCaptions {
+    account
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions }
+                if *of == call && captions.switched.as_ref().is_some_and(|switch| switch.serial == serial) =>
+            {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await
+}
+
+async fn languages_sent(lab: &Lab) -> Vec<String> {
+    lab.mock
+        .received_requests()
+        .await
+        .iter()
+        .filter(|request| request.url.path().ends_with(COMMAND_END))
+        .filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok())
+        .filter(|body| body["action"] == "setLanguage")
+        .map(|body| body["actionParameters"]["spokenLanguage"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn heard(lab: &Lab, packets: &mut Packetizer, current: &str, detected: &str) {
+    assert!(
+        lab.mock
+            .send_call_data(&lab.last_call(), LAB_A, mismatch(packets, current, detected))
+    );
+}
+
+/// A heard language changes the spoken language; Undo sets it back and the same language never comes again; a new
+/// language still does; captions hidden and shown keep the call's guard; the call's end clears it all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_heard_language_becomes_the_spoken_language_and_undo_sets_it_back() {
+    let (lab, mut a, call) = connected().await;
+    enable(&lab, &mut a, call).await;
+    let mut packets = Packetizer::new(3);
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(&lab, &mut packets, "en-US", "de");
+    let german = switched(&mut a, call, 1).await;
+    assert_eq!(
+        german.switched,
+        Some(LanguageSwitch {
+            from: "en-us".into(),
+            to: "de-de".into(),
+            serial: 1
+        })
+    );
+    assert_eq!(german.spoken_language, "de-de");
+    assert_eq!(languages_sent(&lab).await, ["de-de"]);
+
+    // stale (said of English), back to English (used), an unknown code: none of them changes anything
+    heard(&lab, &mut packets, "en-us", "fr");
+    heard(&lab, &mut packets, "de-de", "en");
+    heard(&lab, &mut packets, "de-de", "xx");
+    let after = barrier(&lab, &mut a, call, &mut packets, "One").await;
+    assert_eq!(after.switched.as_ref().map(|switch| switch.serial), Some(1));
+    assert_eq!(languages_sent(&lab).await, ["de-de"]);
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    a.handle
+        .requests()
+        .call(CallAction::CaptionLanguageUndo { call })
+        .await
+        .unwrap();
+    let undone = a
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions }
+                if *of == call && captions.switched.is_none() && captions.spoken_language == "en-us" =>
+            {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(undone.error.is_none());
+    lab.wait_attempts(COMMAND_ID, 3).await;
+    assert_eq!(languages_sent(&lab).await, ["de-de", "en-us"]);
+    assert!(
+        a.handle
+            .requests()
+            .call(CallAction::CaptionLanguageUndo { call })
+            .await
+            .is_err(),
+        "nothing is left to undo"
+    );
+
+    heard(&lab, &mut packets, "en-us", "de");
+    barrier(&lab, &mut a, call, &mut packets, "Two").await;
+    assert_eq!(
+        languages_sent(&lab).await,
+        ["de-de", "en-us"],
+        "an undone language does not come again"
+    );
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(&lab, &mut packets, "en-us", "fr");
+    assert_eq!(switched(&mut a, call, 2).await.spoken_language, "fr-fr");
+
+    hidden_and_shown_again(&lab, &mut a, call, &mut packets).await;
+
+    a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
+    let ended = phase(&mut a, call, CaptionPhase::Off).await;
+    assert!(ended.switched.is_none());
+    assert_eq!(a.ended(call).await, End::HungUp);
+}
+
+/// Captions hidden and shown again in the same call: the notice is gone, the used languages stay.
+async fn hidden_and_shown_again(lab: &Lab, a: &mut Account, call: CallId, packets: &mut Packetizer) {
+    let captions = |enabled| CallAction::Captions { call, enabled };
+    a.handle.requests().call(captions(false)).await.unwrap();
+    assert!(phase(a, call, CaptionPhase::Off).await.switched.is_none());
+    a.handle.requests().call(captions(true)).await.unwrap();
+    let on = phase(a, call, CaptionPhase::On).await;
+    // the service's roster still names English
+    assert_eq!(on.spoken_language, "en-us");
+    heard(lab, packets, "en-us", "de");
+    barrier(lab, a, call, packets, "Three").await;
+    assert_eq!(languages_sent(lab).await, ["de-de", "en-us", "fr-fr"]);
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(lab, packets, "en-us", "it");
+    let italian = switched(a, call, 3).await;
+    assert_eq!(italian.spoken_language, "it-it");
+    assert_eq!(languages_sent(lab).await, ["de-de", "en-us", "fr-fr", "it-it"]);
+}
+
+/// Two speakers in two languages: one change, then no change back and forth. A change the service refuses shows the
+/// error, and the same language is not tried again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_languages_in_turn_change_the_language_once_and_a_refused_change_is_not_retried() {
+    let (lab, mut a, call) = connected().await;
+    enable(&lab, &mut a, call).await;
+    let mut packets = Packetizer::new(3);
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(&lab, &mut packets, "en-us", "es");
+    assert_eq!(switched(&mut a, call, 1).await.spoken_language, "es-mx");
+    for _ in 0..3 {
+        heard(&lab, &mut packets, "es-mx", "en");
+        heard(&lab, &mut packets, "es-mx", "es");
+    }
+    barrier(&lab, &mut a, call, &mut packets, "Turns").await;
+    assert_eq!(languages_sent(&lab).await, ["es-mx"]);
+
+    lab.mock.answer_next("POST", COMMAND_END, 403, &json!({})).await;
+    heard(&lab, &mut packets, "es-mx", "ja");
+    let refused = a
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions } if *of == call && captions.error.is_some() => {
+                Some(captions.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(refused.phase, CaptionPhase::On);
+    assert_eq!(refused.spoken_language, "es-mx");
+    assert_eq!(refused.switched.as_ref().map(|switch| switch.serial), Some(1));
+    heard(&lab, &mut packets, "es-mx", "ja");
+    barrier(&lab, &mut a, call, &mut packets, "Again").await;
+    assert_eq!(languages_sent(&lab).await, ["es-mx", "ja-jp"]);
+
+    a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
+    assert_eq!(a.ended(call).await, End::HungUp);
+}

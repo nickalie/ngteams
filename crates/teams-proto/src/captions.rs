@@ -3,8 +3,10 @@
 //! Credentials are attached only by the transport, never stored in a request or its debug representation.
 use std::fmt;
 
+mod detect;
 mod record;
 mod roster;
+pub use detect::{detected_locales, is_mismatch};
 pub use record::{Processing, RecordCommand, RecordStart};
 pub use roster::{CaptionRoster, FollowedService};
 

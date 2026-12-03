@@ -75,11 +75,13 @@ mod pages;
 mod people_pane;
 mod recording;
 mod share;
+mod spoken_notice;
 mod toolbar;
 mod transcript;
 mod transfer;
 pub use gallery::Layout;
 pub use meeting::{ATTENDANCE_FILE, TimerChange, attendance_list, timer_after, timer_text};
+pub use spoken_notice::SHOWN_FOR as SPOKEN_NOTICE_SHOWN_FOR;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -293,6 +295,8 @@ pub struct CallStage {
     /// The meeting's lock as last seen, and the notice of its change while it shows (locked or not).
     lock_seen: Option<bool>,
     lock_notice: Option<bool>,
+    /// The notice that the spoken language changed by itself.
+    spoken_notice: spoken_notice::SpokenNotice,
     /// A recording ran when last seen, and its notice shows.
     recording_seen: bool,
     recording_notice: bool,
@@ -365,6 +369,13 @@ impl CallStage {
 }
 
 impl CallStage {
+    /// The shell's chats' revision now, and the stage's watch of the shell.
+    fn shell_seen(shell: Option<&ShellParts>, cx: &mut Context<Self>) -> (u64, Option<[Subscription; 2]>) {
+        // profile changes before the stage asked about anyone change nothing it read
+        let seen = shell.map_or(0, |shell| shell.models.chats.read(cx).revision());
+        (seen, Self::observe_shell(shell, cx))
+    }
+
     fn observe_shell(shell: Option<&ShellParts>, cx: &mut Context<Self>) -> Option<[Subscription; 2]> {
         shell.map(|shell| {
             [
@@ -400,9 +411,7 @@ impl CallStage {
         let translation = cx.new(|cx| CaptionTranslation::new(settings.clone(), cx));
         let observing = Self::observing((&calls, &translation, &settings), cx);
         let (waking, tiles) = Self::video_tiles(&calls, &trace, cx);
-        // profile changes before the stage asked about anyone change nothing it read
-        let seen = shell.as_ref().map_or(0, |shell| shell.models.chats.read(cx).revision());
-        let observing_shell = Self::observe_shell(shell.as_ref(), cx);
+        let (seen, observing_shell) = Self::shell_seen(shell.as_ref(), cx);
         let mut stage = Self {
             core,
             calls,
@@ -439,6 +448,7 @@ impl CallStage {
             confirm_lock: false,
             lock_seen: None,
             lock_notice: None,
+            spoken_notice: spoken_notice::SpokenNotice::default(),
             recording_seen: false,
             recording_notice: false,
             record: recording::RecordUi::default(),
@@ -675,6 +685,7 @@ impl CallStage {
     fn changed(&mut self, cx: &mut Context<Self>) {
         let live = self.live(cx);
         self.translate(live.as_ref(), cx);
+        self.spoken_notice_seen(cx);
         if let Some(active) = &live {
             let (core, echo) = (Arc::clone(&self.core), self.calls.read(cx).echo().cloned());
             self.people.follow(

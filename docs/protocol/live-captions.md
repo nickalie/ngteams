@@ -122,9 +122,41 @@ Data channel `main-channel`, framed with the existing Teams data-channel packet 
 ```
 
 The service emits a new sequential result ID for each interim/final update. The speaker, `timestampAudioSent`
-and track language identify the continuing utterance; a final result can shorten the earlier interim duration. It also sends `events`, including
-`LanguageMismatch` with current/detected language and speaker ID. Unknown events/versions are ignored. Native
-caption text stays in bounded memory, is cleared on hide/end, and is excluded from debug logs, traces and storage.
+and track language identify the continuing utterance; a final result can shorten the earlier interim duration. Unknown
+events/versions are ignored. Native caption text stays in bounded memory, is cleared on hide/end, and is excluded
+from debug logs, traces and storage.
+
+### The heard language (`LanguageMismatch`)
+
+The same data ID 3 JSON can carry a top-level `events` array. An entry with `type: "LanguageMismatch"` tells that the
+service hears another language than the call's spoken language:
+
+```
+{"version":"1.1","events":[{"type":"LanguageMismatch","id":"synthetic-event","userId":"<mri:a>",
+  "currentLanguage":"en-us","detectedLanguage":"de"}]}
+```
+
+`currentLanguage` is the spoken-language locale that the service uses. `detectedLanguage` is a language code, not a
+locale. Teams' calling configuration (`languageLocaleMappings`, captured 2026-12-01) maps each code to its locales,
+for example `de` to `de-de` and `de-ch`, and `zhh` to `zh-hk`. The table is in `teams_proto::captions` (`detect.rs`).
+A report is a mismatch only when the code is in that table and its locales do not include `currentLanguage`. A code
+outside the table is not a mismatch. Teams then picks a locale for the code: the only one, else one that the user
+chose before, else the user's interface locale, else the first one.
+
+Static inspection of the web client (2026-11-22 capture) shows how browser Teams uses the event. It shows a call-screen
+alert ("MismatchedSpokenLanguage") with the detected language and a button that opens the spoken-language dialog.
+It confirms or changes the language only on the user's click, except in an "auto update" mode, where it sends
+`setLanguage` itself and then shows the alert. Teams shows the alert only while a transcription or Copilot runs, and
+only to the transcription's starter or the meeting's organizer. The English text of the alert was not in the
+captures. No live run has yet shown the event, so its arrival during captions alone is not confirmed.
+
+The native client changes the spoken language at once (`setLanguage`, the command above) when it reads a mismatch
+while its captions are on, for every call. It takes the first locale of the code. The call window then shows a
+notice with the new language and Undo. To stop a loop of changes, it never changes automatically to a language that
+the call already used: the language when captions started, each language it changed to, and each language that
+someone set. An Undo sets the old language back, and the undone language thus does not come back. A report about
+another `currentLanguage` than the call's is old and is ignored. The used languages are kept until the call ends
+(`crates/teams-core/src/calling/captions.rs`).
 Future translated-caption support should preserve audio timestamp, track language and speaker when identifying utterances.
 
 The app's own "Save live captions of every call" (off by default) is the one exception to keeping the text out of

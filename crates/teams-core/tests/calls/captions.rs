@@ -10,10 +10,10 @@ use teams_proto::captions::{CAPTION_SERVICE_ALTERNATE_MRI, CAPTION_SERVICE_MRI};
 
 use super::support::{A_TONE, Account, Lab, WAIT, jwt, wait_until};
 
-const COMMAND: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep/aks-prod-zz-api.callrecorder.teams.cloud.microsoft:21606/v2/oncommand/00000000-0000-4000-8000-000000000001";
-const COMMAND_END: &str = "/oncommand/00000000-0000-4000-8000-000000000001";
+pub(super) const COMMAND: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep/aks-prod-zz-api.callrecorder.teams.cloud.microsoft:21606/v2/oncommand/00000000-0000-4000-8000-000000000001";
+pub(super) const COMMAND_END: &str = "/oncommand/00000000-0000-4000-8000-000000000001";
 
-async fn connected() -> (Lab, Account, CallId) {
+pub(super) async fn connected() -> (Lab, Account, CallId) {
     let lab = Lab::start_group_video().await;
     let oid = LAB_A.strip_prefix("8:orgid:").unwrap();
     assert!(
@@ -42,7 +42,7 @@ async fn connected() -> (Lab, Account, CallId) {
     (lab, a, call)
 }
 
-async fn callback(lab: &Lab, name: &str) -> String {
+pub(super) async fn callback(lab: &Lab, name: &str) -> String {
     fn find(value: &Value, name: &str) -> Option<String> {
         match value {
             Value::Object(fields) => fields.iter().find_map(|(key, value)| {
@@ -71,7 +71,7 @@ async fn callback(lab: &Lab, name: &str) -> String {
     suffix.split_once('/').unwrap().1.to_owned()
 }
 
-async fn service(lab: &Lab, state: &str, version: u64) {
+pub(super) async fn service(lab: &Lab, state: &str, version: u64) {
     let path = callback(lab, "rosterUpdate").await;
     let body = json!({"participants": {CAPTION_SERVICE_MRI: {
         "state": "active", "version": version, "endpoints": {"synthetic-recorder": {"endpointMetadata": {
@@ -81,7 +81,7 @@ async fn service(lab: &Lab, state: &str, version: u64) {
     let _ = lab.trouter.deliver_call(LAB_A, &path, &body);
 }
 
-async fn phase(account: &mut Account, call: CallId, wanted: CaptionPhase) -> CallCaptions {
+pub(super) async fn phase(account: &mut Account, call: CallId, wanted: CaptionPhase) -> CallCaptions {
     account
         .next(|event| match event {
             Event::CallCaptions { call: of, captions } if *of == call && captions.phase == wanted => {
@@ -92,7 +92,7 @@ async fn phase(account: &mut Account, call: CallId, wanted: CaptionPhase) -> Cal
         .await
 }
 
-async fn enable(lab: &Lab, account: &mut Account, call: CallId) {
+pub(super) async fn enable(lab: &Lab, account: &mut Account, call: CallId) {
     lab.mock.answer_next("POST", "/addParticipant", 200, &json!({})).await;
     lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
     account
@@ -134,7 +134,7 @@ async fn language(account: &Account, call: CallId, value: &str) {
     }
 }
 
-fn packet(packets: &mut Packetizer, text: &str, final_result: bool) -> Vec<u8> {
+pub(super) fn packet(packets: &mut Packetizer, text: &str, final_result: bool) -> Vec<u8> {
     packets.packetize(
         127,
         &[MIXER_RECIPIENT],

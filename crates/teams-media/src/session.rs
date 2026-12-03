@@ -136,6 +136,8 @@ pub enum SessionEvent {
     DominantSpeakers(Vec<i64>),
     /// Ephemeral service captions, with debug output redacting recognized speech.
     Captions(Vec<crate::captions::Caption>),
+    /// The caption service heard another language than the call's spoken language.
+    CaptionLanguageMismatch(crate::captions::LanguageMismatch),
 }
 
 /// How loud the call is on each side now: the RMS level (0 to 1) of the last 10 ms the microphone heard (after its
@@ -939,9 +941,12 @@ impl Network {
                 }
             }
             PeerEvent::ChannelMessage(data) => {
-                let captions = self.captions.receive(&data);
-                if !captions.is_empty() {
-                    self.shared.report(SessionEvent::Captions(captions));
+                let received = self.captions.receive(&data);
+                if !received.captions.is_empty() {
+                    self.shared.report(SessionEvent::Captions(received.captions));
+                }
+                for mismatch in received.mismatches {
+                    self.shared.report(SessionEvent::CaptionLanguageMismatch(mismatch));
                 }
                 if let Some(control) = self.control.as_mut() {
                     control.receive(&data, &self.peer, &self.shared);

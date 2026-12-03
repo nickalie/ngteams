@@ -55,6 +55,7 @@ fn lines(rig: &Rig, count: usize) {
             spoken_language: "en-us".into(),
             error: None,
             lines,
+            switched: None,
         },
     });
     rig.cx.run_until_parked();
@@ -69,6 +70,7 @@ fn captions_off(rig: &Rig) {
             spoken_language: "en-us".into(),
             error: None,
             lines: Vec::new(),
+            switched: None,
         },
     });
     rig.cx.run_until_parked();

@@ -461,6 +461,7 @@ fn say_text(shell: &Entity<Shell>, number: u64, index: u64, who: (&str, &str), t
                     spoken_language: "en-us".to_owned(),
                     error: None,
                     lines: vec![line],
+                    switched: None,
                 },
             },
             cx,

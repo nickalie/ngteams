@@ -1,11 +1,18 @@
 //! Per-viewer ephemeral caption state. No speech or service credentials enter the persistent outbox.
+//!
+//! When the service reports that it hears another language than the call's spoken language (`LanguageMismatch`), the
+//! spoken language follows it at once, and the view offers an Undo. To stop a loop of changes (two speakers in two
+//! languages), the client never changes automatically to a language the call already used: its spoken language when
+//! captions started, each language it changed to, and each language someone set. An Undo thus also stops a second
+//! change to the same language. The used languages are kept until the call ends.
 #[cfg(feature = "calls")]
 use {
     super::{CallActionError, CallId, CallTried, Calling},
     crate::engine::Event,
     std::future::pending,
     std::time::{Duration, Instant},
-    teams_proto::captions::CaptionWrite,
+    teams_media::captions::LanguageMismatch,
+    teams_proto::captions::{CaptionWrite, SPOKEN_LANGUAGES, detected_locales, is_mismatch},
     teams_proto::{Credentials, HttpError, Transport},
 };
 
@@ -32,6 +39,17 @@ pub struct CallCaptions {
     /// A short user-facing service failure, containing no response bodies, URLs or speech.
     pub error: Option<String>,
     pub lines: Vec<Caption>,
+    /// The last automatic change of the spoken language, while it can still be undone.
+    pub switched: Option<LanguageSwitch>,
+}
+
+/// The spoken language changed automatically from `from` to `to` (both `SPOKEN_LANGUAGES` codes). `serial` counts the
+/// changes in the call, so that a view can tell a new change from one it already showed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguageSwitch {
+    pub from: String,
+    pub to: String,
+    pub serial: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +60,39 @@ pub(super) enum Operation {
     Language,
 }
 
+/// Why a spoken-language command goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(feature = "calls")]
+enum Switching {
+    /// The user picked the language.
+    Chosen,
+    /// The service heard another language.
+    Followed { from: String, to: String },
+    /// The user undid the last automatic change: the language set back.
+    Undo(String),
+}
+
+/// The spoken languages one call used (see the module docs).
+#[derive(Default)]
+#[cfg(feature = "calls")]
+struct Spoken {
+    used: Vec<String>,
+    serial: u64,
+}
+
+#[cfg(feature = "calls")]
+impl Spoken {
+    fn note(&mut self, language: &str) {
+        if !language.is_empty() && !self.used.iter().any(|used| used.eq_ignore_ascii_case(language)) {
+            self.used.push(language.to_ascii_lowercase());
+        }
+    }
+
+    fn used(&self, language: &str) -> bool {
+        self.used.iter().any(|used| used.eq_ignore_ascii_case(language))
+    }
+}
+
 #[derive(Default)]
 #[cfg(feature = "calls")]
 pub(super) struct Captions {
@@ -50,6 +101,20 @@ pub(super) struct Captions {
     pub(super) writing: Option<(Operation, super::Attempt)>,
     waiting: bool,
     deadline: Option<Instant>,
+    switching: Option<Switching>,
+    spoken: Spoken,
+}
+
+#[cfg(feature = "calls")]
+impl Captions {
+    /// The used languages of `call`, kept while the same call shows its captions again.
+    fn spoken_of(&mut self, call: CallId) -> Spoken {
+        if self.call == Some(call) {
+            std::mem::take(&mut self.spoken)
+        } else {
+            Spoken::default()
+        }
+    }
 }
 
 #[cfg(feature = "calls")]
@@ -83,6 +148,7 @@ where
         if !enabled {
             self.captions = Captions {
                 call: Some(call),
+                spoken: self.captions.spoken_of(call),
                 ..Captions::default()
             };
             self.caption_emit();
@@ -100,6 +166,7 @@ where
                 ..CallCaptions::default()
             },
             deadline: Some(Instant::now() + Duration::from_secs(60)),
+            spoken: self.captions.spoken_of(call),
             ..Captions::default()
         };
         self.caption_emit();
@@ -123,8 +190,60 @@ where
         }
         let write = self.calls.caption_command(call, Some(language))?;
         self.captions.view.error = None;
+        self.captions.switching = Some(Switching::Chosen);
         self.caption_send(Operation::Language, write);
         Ok(call)
+    }
+
+    /// Sets back the spoken language that the last automatic change replaced.
+    pub(super) fn caption_language_undo(&mut self, call: CallId) -> Result<CallId, CallActionError> {
+        let Some(switch) = self.captions.view.switched.clone() else {
+            return Err(teams_call::CallError::NotNow.into());
+        };
+        if self.captions.call != Some(call)
+            || self.captions.view.phase != CaptionPhase::On
+            || self.captions.writing.is_some()
+        {
+            return Err(teams_call::CallError::NotNow.into());
+        }
+        let write = self.calls.caption_command(call, Some(&switch.from))?;
+        self.captions.view.error = None;
+        self.captions.view.switched = None;
+        self.captions.switching = Some(Switching::Undo(switch.from));
+        self.caption_send(Operation::Language, write);
+        self.caption_emit();
+        Ok(call)
+    }
+
+    /// The service heard another language than the call's: the spoken language follows it, unless the loop guard
+    /// (module docs) or a stale or unknown report stops it.
+    pub(super) fn caption_mismatch(&mut self, call: CallId, mismatch: &LanguageMismatch) {
+        let current = self.captions.view.spoken_language.clone();
+        if self.captions.call != Some(call)
+            || self.captions.view.phase != CaptionPhase::On
+            || self.captions.writing.is_some()
+            || !mismatch.current.eq_ignore_ascii_case(&current)
+            || !SPOKEN_LANGUAGES.iter().any(|(code, _)| *code == current)
+            || !is_mismatch(&mismatch.detected, &current)
+        {
+            return;
+        }
+        let locales = detected_locales(&mismatch.detected);
+        let Some(to) = locales.first().copied() else { return };
+        if locales.iter().any(|locale| self.captions.spoken.used(locale)) {
+            return;
+        }
+        // noted before the send: a failed change is not tried again either
+        self.captions.spoken.note(to);
+        let Ok(write) = self.calls.caption_command(call, Some(to)) else {
+            return;
+        };
+        log::info!("captions: the service heard another language; the spoken language follows it");
+        self.captions.switching = Some(Switching::Followed {
+            from: current,
+            to: to.to_owned(),
+        });
+        self.caption_send(Operation::Language, write);
     }
 
     fn caption_send(&mut self, operation: Operation, write: CaptionWrite) {
@@ -141,6 +260,7 @@ where
             return;
         };
         self.captions.view.spoken_language.clone_from(&service.spoken_language);
+        self.captions.spoken.note(&service.spoken_language);
         if service.state == "Active" {
             self.captions.view.phase = CaptionPhase::On;
             self.captions.view.error = None;
@@ -163,22 +283,21 @@ where
     pub(super) fn caption_written(&mut self, operation: Operation, tried: &CallTried) {
         self.captions.writing = None;
         let success = matches!(tried, CallTried::Answered(answer) if (200..300).contains(&answer.status()));
+        if operation == Operation::Language {
+            self.caption_language_written(success);
+            return;
+        }
         if !success {
-            if operation == Operation::Language {
-                self.captions.view.error = Some("The meeting spoken language could not be changed. Try again.".into());
-                self.caption_emit();
-            } else {
-                let message = match tried {
-                    CallTried::Answered(answer) if matches!(answer.status(), 401 | 403) => {
-                        "Live captions are not allowed by this account or meeting policy."
-                    }
-                    CallTried::Answered(answer) if matches!(answer.status(), 429 | 503) => {
-                        "The live caption service is busy. Try again."
-                    }
-                    _ => "Live captions could not start. Check your connection and try again.",
-                };
-                self.caption_fail(message);
-            }
+            let message = match tried {
+                CallTried::Answered(answer) if matches!(answer.status(), 401 | 403) => {
+                    "Live captions are not allowed by this account or meeting policy."
+                }
+                CallTried::Answered(answer) if matches!(answer.status(), 429 | 503) => {
+                    "The live caption service is busy. Try again."
+                }
+                _ => "Live captions could not start. Check your connection and try again.",
+            };
+            self.caption_fail(message);
             return;
         }
         if operation == Operation::Start {
@@ -194,6 +313,30 @@ where
                 self.caption_service_changed(call);
             }
         }
+    }
+
+    fn caption_language_written(&mut self, success: bool) {
+        let switching = self.captions.switching.take();
+        if !success {
+            self.captions.view.error = Some("The meeting spoken language could not be changed. Try again.".into());
+            self.caption_emit();
+            return;
+        }
+        let view = &mut self.captions.view;
+        match switching {
+            Some(Switching::Followed { from, to }) => {
+                self.captions.spoken.serial += 1;
+                view.spoken_language.clone_from(&to);
+                view.switched = Some(LanguageSwitch {
+                    from,
+                    to,
+                    serial: self.captions.spoken.serial,
+                });
+            }
+            Some(Switching::Undo(language)) => view.spoken_language = language,
+            Some(Switching::Chosen) | None => view.switched = None,
+        }
+        self.caption_emit();
     }
 
     pub(super) fn caption_fail(&mut self, message: &str) {
@@ -245,6 +388,7 @@ where
 
     pub(super) fn caption_ended(&mut self, call: CallId) {
         if self.captions.call == Some(call) {
+            // a new Captions: the call's used languages go with it
             self.captions = Captions {
                 call: Some(call),
                 ..Captions::default()

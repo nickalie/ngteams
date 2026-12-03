@@ -428,6 +428,7 @@ fn say_line(models: &teams_ui::Models, index: u64, cx: &mut App) {
                 spoken_language: "en-us".to_owned(),
                 error: None,
                 lines,
+                switched: None,
             },
         },
         cx,

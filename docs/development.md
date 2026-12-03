@@ -24,7 +24,8 @@ Organization tabs on a picture's click; Chat, a quick message through the outbox
 `crates/teams-ui/src/profile_card.rs`), and keeps unread badges in sync with read receipts. Editing message text
 keeps its existing file references and cards. Channel menus provide management, notification and section
 preferences, email and workflow actions. Calls and meetings support Teams
-live captions and spoken-language controls (Alt+Shift+C); caption text stays in memory and clears on hide or call
+live captions and spoken-language controls (Alt+Shift+C), with the spoken language changed to the language the
+caption service hears (a notice offers Undo); caption text stays in memory and clears on hide or call
 end, unless Settings → Calls → "Save live captions of every call" is on: then every call's captions are turned on
 (their pane stays as the user has it) and saved in the store as the call's transcript, with nothing sent to Teams
 or shown to the others. A saved transcript is linked from its call's end row in the chat (a row of the app's own for a 1:1
