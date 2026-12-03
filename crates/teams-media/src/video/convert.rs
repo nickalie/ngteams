@@ -728,6 +728,7 @@ mod tests {
         let mut short_source = frame.clone();
         short_source.stride = 11;
         assert!(libyuv_into(&short_source, planes_of(&mut [0; 24], 4), 4, 4).is_none());
+        assert!(libyuv_into(&frame, planes_of(&mut [0; 24], 4), 0, 4).is_none());
         assert!(libyuv_into(&solid(PixelFormat::Yuy2, 4, 4, &[0]), planes_of(&mut [0; 24], 4), 4, 4).is_none());
     }
 
