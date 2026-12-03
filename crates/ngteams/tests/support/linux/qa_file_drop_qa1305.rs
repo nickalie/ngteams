@@ -30,9 +30,8 @@ const GENERAL_VIDEO: &str = "made-up clip for general.mp4";
 const GENERAL_TEXT: &str = "made-up notes for general.txt";
 const REFUSED: &str = "made-up refused team thread.txt";
 const AFTER: &str = "made-up after the refusal.txt";
-/// The words the box can show when the folder read fails (`teams-core`'s `channel_files.rs`).
+/// The words the box shows when the service refuses the folder read (`teams-core`'s `channel_files.rs`).
 const NO_FOLDER: &str = "This channel has no files folder this app can reach.";
-const NO_CONNECTION: &str = "Couldn't open this channel's files folder. Check your connection and try again.";
 
 pub(super) const CHECKS: [super::Check; 3] = [
     ("qa1305_topic_video_and_text", topic_video_and_text),
@@ -184,8 +183,8 @@ fn team_thread_refused(user: &mut User<'_>) -> SandboxResult {
     let error = file_error(&state["post"], REFUSED).to_owned();
     say(&format!("  the card says: {error:?}"));
     user.shots_light_and_dark("qa1305-team-thread-refused")?;
-    ensure(error == NO_FOLDER || error == NO_CONNECTION, || {
-        format!("the failed card gives no clear reason: {state}")
+    ensure(error == NO_FOLDER, || {
+        format!("the failed card blames the connection for a refusal: {state}")
     })?;
     ensure(kept(user, TOPIC_FOLDER, REFUSED) == 0, || {
         format!("the refused file is in the folder: {:?}", paths(user))

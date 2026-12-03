@@ -13,6 +13,8 @@ use teams_proto::{
 
 use crate::{CallRetries, CallTried, EngineError, Outbox};
 
+const NO_FOLDER: &str = "This channel has no files folder this app can reach.";
+
 /// How many numbered names an upload tries after its own name is taken.
 const NUMBERED_NAMES: u32 = 20;
 
@@ -81,8 +83,14 @@ async fn folder<C: Credentials>(
         .map_err(|error| match error {
             HttpError::Refused(refusal) => {
                 log::info!("channel files folder refused: {refusal}");
-                failed("This channel has no files folder this app can reach.")
+                failed(NO_FOLDER)
             }
+            // the service refused the read: the network is not the cause
+            HttpError::Status(answer) if matches!(answer.status(), 403 | 404) => {
+                log::info!("channel files folder read answered HTTP {}", answer.status());
+                failed(NO_FOLDER)
+            }
+            HttpError::Status(_) => failed("The chat service couldn't open this channel's files folder. Try again."),
             _ => failed("Couldn't open this channel's files folder. Check your connection and try again."),
         })
 }

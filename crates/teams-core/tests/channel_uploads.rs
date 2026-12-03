@@ -301,3 +301,46 @@ async fn a_channel_naming_no_folder_of_its_own_takes_no_file() {
     );
     assert!(writes(&server).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_refused_thread_read_names_no_folder_and_not_the_connection() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/chatsvc/amer/v1/threads/{CHANNEL}")))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = engine(&server, &dir, false);
+    let error = handle
+        .requests()
+        .upload_channel_file(CHANNEL.to_owned(), made_up_file(&dir, "notes.txt"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, EngineError::Attachment { why } if why.contains("no files folder") && !why.contains("connection")),
+        "{error:?}"
+    );
+    assert!(writes(&server).await.is_empty());
+}
+
+#[tokio::test]
+async fn another_failed_thread_read_does_not_blame_the_connection() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/chatsvc/amer/v1/threads/{CHANNEL}")))
+        .respond_with(ResponseTemplate::new(400))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let handle = engine(&server, &dir, false);
+    let error = handle
+        .requests()
+        .upload_channel_file(CHANNEL.to_owned(), made_up_file(&dir, "notes.txt"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, EngineError::Attachment { why } if why.contains("chat service") && !why.contains("connection")),
+        "{error:?}"
+    );
+}
