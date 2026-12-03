@@ -22,6 +22,7 @@ pub fn stats(report: &Report, now: Instant) -> CameraStats {
         age_ms: millis(now.saturating_duration_since(report.ended)),
         frames: report.frames,
         dropped: report.dropped,
+        adapted: report.adapted,
         stages: report
             .stages
             .iter()

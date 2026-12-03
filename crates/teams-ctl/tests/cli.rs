@@ -1256,7 +1256,7 @@ fn camera_stats_cases() -> Vec<Case> {
                 stats: Some(camera_stats()),
             },
             shows: &[
-                "window 10.0 s, 2.5 s ago: 300 frames, 1 dropped",
+                "window 10.0 s, 2.5 s ago: 300 frames, 1 dropped, 99 adapted",
                 "STAGE   COUNT  MEAN MS  P95 MS  MAX MS",
                 "refine  300    4.25     6.00    9.00",
                 "THREADS  CPU",
@@ -1279,6 +1279,7 @@ fn camera_stats() -> CameraStats {
         age_ms: 2_500,
         frames: 300,
         dropped: 1,
+        adapted: 99,
         stages: vec![StageRow {
             stage: s("refine"),
             count: 300,

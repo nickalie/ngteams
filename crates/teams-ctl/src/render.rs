@@ -682,11 +682,12 @@ fn camera_stats(stats: Option<&CameraStats>) -> String {
         return NO_CAMERA_STATS.to_owned();
     };
     let mut text = format!(
-        "window {:.1} s, {:.1} s ago: {} frames, {} dropped\n",
+        "window {:.1} s, {:.1} s ago: {} frames, {} dropped, {} adapted\n",
         thousandths(stats.window_ms),
         thousandths(stats.age_ms),
         stats.frames,
-        stats.dropped
+        stats.dropped,
+        stats.adapted
     );
     let micros = |value: u64| format!("{:.2}", thousandths(value));
     let rows = stats.stages.iter().map(|stage| {

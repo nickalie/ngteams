@@ -265,8 +265,10 @@ pub struct Report {
     pub window: Duration,
     /// The frames the camera gave.
     pub frames: u64,
-    /// The frames that did not convert, or that libwebrtc did not take.
+    /// The frames that did not convert: a real loss.
     pub dropped: u64,
+    /// The frames that libwebrtc's adapter held back to keep the encoder's frame rate: not a loss.
+    pub adapted: u64,
     pub stages: Vec<StageSummary>,
     /// Empty where the CPU time cannot be read.
     pub cpu: Vec<ThreadCpu>,
@@ -279,10 +281,11 @@ impl Report {
     #[must_use]
     pub fn line(&self) -> String {
         let mut line = format!(
-            "camera timings over {:.1} s: {} frames, {} dropped",
+            "camera timings over {:.1} s: {} frames, {} dropped, {} adapted",
             self.window.as_secs_f64(),
             self.frames,
-            self.dropped
+            self.dropped,
+            self.adapted
         );
         for stage in &self.stages {
             let _ = write!(
@@ -314,6 +317,17 @@ pub fn keep(report: Option<Report>) {
     *LAST.lock().unwrap_or_else(PoisonError::into_inner) = report;
 }
 
+/// What became of a frame of the camera.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// libwebrtc took it.
+    Sent,
+    /// It did not convert.
+    Dropped,
+    /// libwebrtc's adapter held it back to keep the encoder's frame rate.
+    Adapted,
+}
+
 /// The timings of one camera thread: it times the thread while it lives, and closes a window each [`PERIOD`].
 pub struct Meter {
     clocks: &'static Clocks,
@@ -321,6 +335,7 @@ pub struct Meter {
     started: Instant,
     frames: u64,
     dropped: u64,
+    adapted: u64,
     cpu: CpuClock,
     _timed: Timed,
 }
@@ -342,16 +357,19 @@ impl Meter {
             started: now,
             frames: 0,
             dropped: 0,
+            adapted: 0,
             cpu,
             _timed: Timed::start(),
         }
     }
 
-    /// Counts a frame of the camera, `sent` or dropped.
-    pub fn frame(&mut self, sent: bool) {
+    /// Counts a frame of the camera and what became of it.
+    pub fn frame(&mut self, fate: Fate) {
         self.frames += 1;
-        if !sent {
-            self.dropped += 1;
+        match fate {
+            Fate::Sent => {}
+            Fate::Dropped => self.dropped += 1,
+            Fate::Adapted => self.adapted += 1,
         }
     }
 
@@ -365,6 +383,7 @@ impl Meter {
             window,
             frames: std::mem::take(&mut self.frames),
             dropped: std::mem::take(&mut self.dropped),
+            adapted: std::mem::take(&mut self.adapted),
             stages: self.clocks.take(),
             cpu: self.cpu.read(now),
             ended: now,

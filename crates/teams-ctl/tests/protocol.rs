@@ -394,8 +394,8 @@ const RESPONSE_LINES: &[&str] = &[
     r#"{"id":58,"ok":{"kind":"shared","chat":"19:x@thread.v2","title":"Lab B","items":[{"kind":"file","name":"report.pdf","url":"https://lab.invalid/f","file_type":"pdf","time":5,"sender":"8:orgid:b","sender_name":"Lab B","message":"1700000000000","index":1},{"kind":"link","name":"the wiki","url":"https://lab.invalid/w","time":4,"message":"1700000000001"}],"cut":"limit"}}"#,
     r#"{"id":59,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[],"cut":"line"}}"#,
     r#"{"id":60,"ok":{"kind":"shared","chat":"19:x@thread.v2","items":[]}}"#,
-    r#"{"id":61,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":2500,"frames":300,"dropped":1,"stages":[{"stage":"refine","count":300,"mean_us":4250,"p95_us":6000,"max_us":9000}],"cpu":[{"threads":"camera","percent":74}]}}}"#,
-    r#"{"id":62,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":0,"frames":0,"dropped":0,"stages":[]}}}"#,
+    r#"{"id":61,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":2500,"frames":300,"dropped":1,"adapted":99,"stages":[{"stage":"refine","count":300,"mean_us":4250,"p95_us":6000,"max_us":9000}],"cpu":[{"threads":"camera","percent":74}]}}}"#,
+    r#"{"id":62,"ok":{"kind":"camera_stats","stats":{"window_ms":10000,"age_ms":0,"frames":0,"dropped":0,"adapted":0,"stages":[]}}}"#,
     r#"{"id":63,"ok":{"kind":"camera_stats"}}"#,
 ];
 

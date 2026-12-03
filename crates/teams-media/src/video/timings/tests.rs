@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{Clocks, Meter, Report, SAMPLES, Stage, StageSummary, ThreadCpu, Threads, Timed, shares, time_in};
+use super::{Clocks, Fate, Meter, Report, SAMPLES, Stage, StageSummary, ThreadCpu, Threads, Timed, shares, time_in};
 
 fn ms(value: u64) -> Duration {
     Duration::from_millis(value)
@@ -86,17 +86,25 @@ fn the_meter_closes_a_window_at_each_period_and_keeps_it() {
     CLOCKS.record(Stage::Decode, ms(99));
     let mut meter = Meter::with(&CLOCKS, ms(10_000), start);
     CLOCKS.record(Stage::Convert, ms(4));
-    meter.frame(true);
-    meter.frame(false);
+    meter.frame(Fate::Sent);
+    meter.frame(Fate::Dropped);
+    meter.frame(Fate::Adapted);
+    meter.frame(Fate::Adapted);
     assert_eq!(meter.tick(start + ms(9_999)), None);
     let report = meter.tick(start + ms(10_000)).unwrap();
-    assert_eq!((report.window, report.frames, report.dropped), (ms(10_000), 2, 1));
+    assert_eq!(
+        (report.window, report.frames, report.dropped, report.adapted),
+        (ms(10_000), 4, 1, 2)
+    );
     assert_eq!(report.stages.len(), 1, "the window before the meter is thrown away");
     assert_eq!(report.stages[0].stage, Stage::Convert);
     assert_eq!(super::last(), Some(report));
     assert_eq!(meter.tick(start + ms(19_999)), None);
     let next = meter.tick(start + ms(20_500)).unwrap();
-    assert_eq!((next.window, next.frames, next.dropped), (ms(10_500), 0, 0));
+    assert_eq!(
+        (next.window, next.frames, next.dropped, next.adapted),
+        (ms(10_500), 0, 0, 0)
+    );
     assert!(next.stages.is_empty());
 }
 
@@ -169,6 +177,7 @@ fn the_log_line_names_each_stage_and_group() {
         window: ms(10_000),
         frames: 300,
         dropped: 2,
+        adapted: 99,
         stages: vec![StageSummary {
             stage: Stage::Refine,
             count: 300,
@@ -184,7 +193,7 @@ fn the_log_line_names_each_stage_and_group() {
     };
     assert_eq!(
         report.line(),
-        "camera timings over 10.0 s: 300 frames, 2 dropped; refine n=300 mean 4.25 p95 6.00 max 9.00 ms; cpu camera 74%"
+        "camera timings over 10.0 s: 300 frames, 2 dropped, 99 adapted; refine n=300 mean 4.25 p95 6.00 max 9.00 ms; cpu camera 74%"
     );
     let names: Vec<_> = Stage::ALL.iter().map(|stage| stage.name()).collect();
     assert_eq!(

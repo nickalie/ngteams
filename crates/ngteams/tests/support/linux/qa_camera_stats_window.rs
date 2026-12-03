@@ -11,7 +11,8 @@
 //!   and still gives no window.
 //! - a calls b, b answers. With the camera off for more than a window: still no window.
 //! - a turns its camera on, blur off: a window comes with `to_i420`, `self_view` and `send` only, about 15 frames each
-//!   second, each stage's mean and p95 <= its max, and the camera thread's CPU share.
+//!   second, each stage's mean and p95 <= its max, the camera thread's CPU share, and no `dropped` frame (the
+//!   encoder's frame-rate hold counts as `adapted`).
 //! - a's settings choose blur (through the settings model, as the video effects pane does): the next whole window also
 //!   has `segment`, `model`, `refine` and `compose`, and the CPU share of the segmentation thread.
 //! - b turns its camera on too: b's `info` log has no `camera timings over` line.
@@ -276,6 +277,10 @@ fn plain_stages(stats: &CameraStats) -> SandboxResult {
     if !cpu_names(stats).contains(&"camera") {
         return Err(format!("blur off: no CPU share of the camera thread: {stats:?}").into());
     }
+    // each pattern frame converts; the encoder's frame-rate hold counts as adapted, not dropped
+    if stats.dropped != 0 || stats.adapted >= stats.frames {
+        return Err(format!("blur off: frames dropped, or none sent: {stats:?}").into());
+    }
     Ok(())
 }
 
@@ -411,12 +416,15 @@ fn json_stats(json: &str) -> SandboxResult<Option<CameraStats>> {
     })
 }
 
-/// Whether the table tells `stats`: its frames, its dropped frames and a row for each stage, or no window.
+/// Whether the table tells `stats`: its frames, its dropped and adapted frames and a row for each stage, or no window.
 fn table_tells(table: &str, stats: Option<&CameraStats>) -> bool {
     let Some(stats) = stats else {
         return table == NO_CAMERA_STATS;
     };
-    let head = format!("{} frames, {} dropped", stats.frames, stats.dropped);
+    let head = format!(
+        "{} frames, {} dropped, {} adapted",
+        stats.frames, stats.dropped, stats.adapted
+    );
     let rows_told = stats.stages.iter().all(|stage| {
         table
             .lines()

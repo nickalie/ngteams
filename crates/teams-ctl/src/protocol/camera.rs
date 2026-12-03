@@ -13,8 +13,10 @@ pub struct CameraStats {
     pub age_ms: u64,
     /// The frames that the camera gave in the window.
     pub frames: u64,
-    /// The frames that did not convert, or that libwebrtc did not take.
+    /// The frames that did not convert: a real loss.
     pub dropped: u64,
+    /// The frames that libwebrtc's adapter held back to keep the encoder's frame rate: not a loss.
+    pub adapted: u64,
     /// The stages timed in the window, in the order of a frame.
     pub stages: Vec<StageRow>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

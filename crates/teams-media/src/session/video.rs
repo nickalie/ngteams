@@ -37,7 +37,7 @@ use crate::rtc::{LineMap, Next, Peer, next_within};
 use crate::video::codec::EncoderSettings;
 use crate::video::convert::{MaxSize, from_buffer, to_buffer, to_i420};
 use crate::video::effects::{BackgroundChoice, Effects};
-use crate::video::timings::{self, Meter, Stage};
+use crate::video::timings::{self, Fate, Meter, Stage};
 
 use super::{SessionDevice, SessionEvent, Shared};
 
@@ -265,7 +265,7 @@ impl CameraLoop {
             VideoShared::count(&self.shared.video.captured);
             let Some(mut i420) = timings::time(Stage::Convert, || to_i420(&frame, self.max_size)) else {
                 VideoShared::count(&self.shared.video.unsent);
-                meter.frame(false);
+                meter.frame(Fate::Dropped);
                 continue;
             };
             effects.apply_chosen(&mut i420, &self.background);
@@ -279,7 +279,8 @@ impl CameraLoop {
                 sent.timestamp_us = i64::try_from(epoch.elapsed().as_micros()).unwrap_or(i64::MAX);
                 self.source.capture_frame(&sent)
             });
-            meter.frame(taken);
+            // on the raw path, only the adapter's frame-rate hold makes `capture_frame` false
+            meter.frame(if taken { Fate::Sent } else { Fate::Adapted });
             if taken {
                 VideoShared::count(&self.shared.video.sent);
             } else {

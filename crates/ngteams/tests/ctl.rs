@@ -148,6 +148,7 @@ fn camera_stats_tells_the_newest_window_of_the_camera_loop_and_none_before_one()
         window: Duration::from_millis(10_004),
         frames: 300,
         dropped: 2,
+        adapted: 99,
         stages: vec![StageSummary {
             stage: Stage::Refine,
             count: 300,
@@ -162,7 +163,10 @@ fn camera_stats_tells_the_newest_window_of_the_camera_loop_and_none_before_one()
         ended: Instant::now(),
     }));
     let stats = ask(&cx).unwrap();
-    assert_eq!((stats.window_ms, stats.frames, stats.dropped), (10_004, 300, 2));
+    assert_eq!(
+        (stats.window_ms, stats.frames, stats.dropped, stats.adapted),
+        (10_004, 300, 2, 99)
+    );
     assert!(u128::from(stats.age_ms) < WAIT.as_millis());
     let [stage] = stats.stages.as_slice() else {
         panic!("one stage: {:?}", stats.stages);
