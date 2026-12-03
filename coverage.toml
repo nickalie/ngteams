@@ -205,14 +205,14 @@ reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-
 context = { "crates/teams-proto/src/http.rs" = "87a572bbde768a379b22c430507ce9a81392e81d3832c71dea31d44c8adbfe91" }
 
 [unmapped_sources."crates/teams-proto/src/http/channel_file_tests.rs"]
-sha256 = "0d90f41aceaf36384734a9654fd09cc589e20ef0fe83bce2044dfbbedc10a8a5"
+sha256 = "43b11999d5ce573e15f8e5b8c1f472de03265af0894e2d6e10f3b98b1bb97243"
 reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-cov default tests.rs/_tests.rs filename filter; executable parent remains measured"
 context = { "crates/teams-proto/src/http.rs" = "87a572bbde768a379b22c430507ce9a81392e81d3832c71dea31d44c8adbfe91" }
 
 [unmapped_sources."crates/teams-proto/src/channel_file_tests.rs"]
-sha256 = "d49f399c038a06059fd2ed73f630d19bc306f9048c6dd219c0309cde1b8f2b44"
+sha256 = "b1da06402f55ab032d513aaee0bf9979fe9b914eb9e87bf1c35b7863d959ec17"
 reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-cov default tests.rs/_tests.rs filename filter; executable parent remains measured"
-context = { "crates/teams-proto/src/channel_file.rs" = "8f86804e641734aa5d865d314d7b53ecf3bcacfcbceb25fb6defe4144f4ebe8c" }
+context = { "crates/teams-proto/src/channel_file.rs" = "296e1b6fb68f4ea8a44f46c107d85f8f131be8287b51ab1e181e8e31eb4e2d03" }
 
 [unmapped_sources."crates/teams-core/src/attachments_tests.rs"]
 sha256 = "7f813081d4486350b9859328be65185287e95ce2ebc8aedea937a504c2ebf237"
