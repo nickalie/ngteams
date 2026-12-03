@@ -2,7 +2,8 @@
 //!
 //! - **The camera** (`sandbox-camera`, a video source): `teams-media`'s test pattern ([`TestPattern`]), I420 at the
 //!   size and rate asked, a frame on each tick of its own timer (it drives its graph, as a camera does), each frame
-//!   carrying its index; or, with [`CameraForm::Mjpeg`], the still colour chart ([`super::chart`]) as Motion JPEG.
+//!   carrying its index; or, with [`CameraForm::Mjpeg`] or [`CameraForm::Packed`], the still colour chart
+//!   ([`super::chart`]) as Motion JPEG or packed RGB.
 //! - **The screen** (`sandbox-screen`, [`super::screen`]): the same pattern at 720p, 15 frames a second, cast as niri
 //!   casts a screen (or in plain memory, [`super::ScreenCast::Memory`]; a stream of the kind a compositor's screen
 //!   cast is, `Stream/Output/Video`, so no camera list names it); its node is what the sandbox's fake screen-cast portal hands out ([`MediaHelper::screen_node`]).
@@ -394,7 +395,7 @@ struct Camera {
 
 struct Showing {
     pattern: TestPattern,
-    /// The still Motion JPEG picture sent in place of the pattern ([`CameraForm::Mjpeg`]).
+    /// The still picture sent in place of the pattern ([`CameraForm::Mjpeg`], [`CameraForm::Packed`]).
     still: Option<Vec<u8>>,
     /// Each buffer's size and stride.
     buffer: (u32, u32),
@@ -405,16 +406,16 @@ struct Showing {
 impl Camera {
     fn show(core: &CoreRc, camera: PatternCamera, form: CameraForm, frames: Arc<AtomicU64>) -> Result<Self, String> {
         let pattern = TestPattern::new(camera.width, camera.height);
+        let side = |value: u32| u16::try_from(value).map_err(text);
         let still = match form {
             CameraForm::Pattern => None,
-            CameraForm::Mjpeg(chroma) => {
-                let side = |value: u32| u16::try_from(value).map_err(text);
-                Some(super::chart::mjpeg(side(camera.width)?, side(camera.height)?, chroma)?)
-            }
+            CameraForm::Mjpeg(chroma) => Some(super::chart::mjpeg(side(camera.width)?, side(camera.height)?, chroma)?),
+            CameraForm::Packed(order) => Some(super::chart::packed(side(camera.width)?, side(camera.height)?, order)),
         };
-        let buffer = match &still {
-            None => (pattern.width * pattern.height * 3 / 2, pattern.width),
-            Some(jpeg) => (u32::try_from(jpeg.len()).map_err(text)?, 0),
+        let buffer = match (&still, form) {
+            (None, _) => (pattern.width * pattern.height * 3 / 2, pattern.width),
+            (Some(pixels), CameraForm::Packed(_)) => (u32::try_from(pixels.len()).map_err(text)?, camera.width * 3),
+            (Some(jpeg), _) => (u32::try_from(jpeg.len()).map_err(text)?, 0),
         };
         let props = properties! {
             *pipewire::keys::MEDIA_TYPE => "Video",
@@ -425,9 +426,10 @@ impl Camera {
             *pipewire::keys::NODE_DESCRIPTION => "Sandbox camera",
             *pipewire::keys::PRIORITY_SESSION => super::DEVICE_PRIORITY.to_string().as_str(),
         };
-        let format = match &still {
-            None => camera_format(pattern, camera.fps)?,
-            Some(_) => mjpeg_format(camera)?,
+        let format = match form {
+            CameraForm::Pattern => camera_format(pattern, camera.fps)?,
+            CameraForm::Mjpeg(_) => mjpeg_format(camera)?,
+            CameraForm::Packed(order) => packed_format(camera, order)?,
         };
         let stream = StreamRc::new(core.clone(), CAMERA_NODE, props).map_err(text)?;
         let showing = Showing {
@@ -474,8 +476,8 @@ fn show_frame(stream: &pipewire::stream::Stream, showing: &mut Showing) {
     let Some(data) = buffer.datas_mut().first_mut() else {
         return;
     };
-    let (picture, stride) = if let Some(jpeg) = &showing.still {
-        (Cow::Borrowed(jpeg.as_slice()), 0)
+    let (picture, stride) = if let Some(still) = &showing.still {
+        (Cow::Borrowed(still.as_slice()), showing.buffer.1)
     } else {
         let frame = showing.pattern.frame(showing.index.get());
         (Cow::Owned(frame.data), frame.stride)
@@ -527,6 +529,40 @@ fn mjpeg_format(camera: PatternCamera) -> Result<Vec<u8>, String> {
         ParamType::EnumFormat,
         pod::property!(FormatProperties::MediaType, Id, MediaType::Video),
         pod::property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Mjpg),
+        pod::property!(
+            FormatProperties::VideoSize,
+            Rectangle,
+            Rectangle {
+                width: camera.width,
+                height: camera.height
+            }
+        ),
+        pod::property!(
+            FormatProperties::VideoFramerate,
+            Fraction,
+            Fraction {
+                num: camera.fps.max(1),
+                denom: 1
+            }
+        ),
+    ))
+}
+
+/// The camera's format as packed 24-bit RGB or BGR: the chart at the camera's exact size and rate.
+fn packed_format(camera: PatternCamera, order: super::chart::Order) -> Result<Vec<u8>, String> {
+    serialize(pod::object!(
+        SpaTypes::ObjectParamFormat,
+        ParamType::EnumFormat,
+        pod::property!(FormatProperties::MediaType, Id, MediaType::Video),
+        pod::property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Raw),
+        pod::property!(
+            FormatProperties::VideoFormat,
+            Id,
+            match order {
+                super::chart::Order::Rgb => VideoFormat::RGB,
+                super::chart::Order::Bgr => VideoFormat::BGR,
+            }
+        ),
         pod::property!(
             FormatProperties::VideoSize,
             Rectangle,

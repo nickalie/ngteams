@@ -27,7 +27,7 @@ use teams_media::devices::pipewire::{PipeWireDevices, QUEUED_VIDEO, Reach, SANDB
 use teams_media::devices::wav;
 use teams_media::tone::{Tone, ToneGenerator, amplitude_at, decibels};
 use tempfile::TempDir;
-use ui_sandbox::pipewire::chart::Chroma;
+use ui_sandbox::pipewire::chart::{Chroma, Order};
 use ui_sandbox::pipewire::nodes::NodeSpec;
 use ui_sandbox::pipewire::timeline::now_us;
 use ui_sandbox::pipewire::{CameraForm, DEVICE_PRIORITY, Echo, PipeWireOptions, PipeWireTools, PrivatePipeWire};
@@ -194,6 +194,31 @@ fn a_motion_jpeg_camera_sends_the_chart_at_its_exact_size() {
     assert!(value::<u64>(&seen, "frames") >= 5, "{seen:?}");
     assert_eq!(seen["format"], "MJPG");
     assert_eq!(seen["size"], "481x641");
+}
+
+/// A camera asked for packed RGB or BGR sends the still chart in that format at the exact size asked, odd sides too.
+#[test]
+fn a_packed_rgb_camera_sends_the_chart_in_its_format() {
+    for (order, name) in [(Order::Rgb, "RGB"), (Order::Bgr, "BGR")] {
+        let options = PipeWireOptions {
+            camera: teams_media::devices::file::PatternCamera {
+                width: 641,
+                height: 481,
+                fps: 15,
+            },
+            camera_form: CameraForm::Packed(order),
+            ..PipeWireOptions::default()
+        };
+        let Some(private) = private_or_skip("a_packed_rgb_camera", &options) else {
+            return;
+        };
+        let env = private.pipewire.client_env();
+        let seen =
+            probe(&env, &["camera", "5", "20"]).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+        assert!(value::<u64>(&seen, "frames") >= 5, "{seen:?}");
+        assert_eq!(seen["format"], name);
+        assert_eq!(seen["size"], "641x481");
+    }
 }
 
 fn check_everything(pipewire: &PrivatePipeWire) -> SandboxResult {

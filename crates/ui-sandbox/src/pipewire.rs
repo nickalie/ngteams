@@ -9,8 +9,9 @@
 //!   our own: the policy only, with every hardware monitor (ALSA, Bluetooth, V4L2, libcamera) and every D-Bus feature
 //!   (portal, reservation, logind, MPRIS) off.
 //! - **The camera and the recording** ([`media`]): a thread of the process that owns the sandbox shows the test
-//!   pattern as a video source (`sandbox-camera`, the default camera), or with [`CameraForm::Mjpeg`] the still colour
-//!   chart ([`chart`]) as Motion JPEG, and records the speaker to [`PrivatePipeWire::recording`].
+//!   pattern as a video source (`sandbox-camera`, the default camera), or with [`CameraForm::Mjpeg`] or
+//!   [`CameraForm::Packed`] the still colour chart ([`chart`]) as Motion JPEG or packed RGB, and records the speaker to
+//!   [`PrivatePipeWire::recording`].
 //! - **Devices plugged in and out** ([`nodes`]): the same thread adds another microphone or speaker while the sandbox
 //!   runs ([`PrivatePipeWire::add_microphone`], [`PrivatePipeWire::add_speaker`]) and removes it again.
 //!
@@ -114,7 +115,7 @@ pub struct PipeWireOptions {
     /// The loopback from the speaker into the microphone; `None` leaves the microphone the tone alone.
     pub echo: Option<Echo>,
     pub camera: PatternCamera,
-    /// What the camera sends: the moving test pattern, or a still colour chart as Motion JPEG.
+    /// What the camera sends: the moving test pattern, or a still colour chart as Motion JPEG or packed RGB.
     pub camera_form: CameraForm,
     /// How the screen the fake screen-cast portal shares is cast.
     pub screen: ScreenCast,
@@ -128,6 +129,8 @@ pub enum CameraForm {
     Pattern,
     /// The still colour chart ([`chart`]) as Motion JPEG, at the exact size asked (odd sides too).
     Mjpeg(chart::Chroma),
+    /// The still colour chart as packed 24-bit RGB or BGR, rows with no padding, at the exact size asked.
+    Packed(chart::Order),
 }
 
 /// How the sandbox's screen is cast: as niri does (the default), or in plain memory, as compositors that offer no

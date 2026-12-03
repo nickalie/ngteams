@@ -1,5 +1,6 @@
-//! A still colour chart that the sandbox's camera can send as Motion JPEG, as a UVC camera sends its frames: four
-//! columns and two rows of flat patches, saturated colours and two skin tones, so that a colour cast shows.
+//! A still colour chart that the sandbox's camera can send as Motion JPEG, as a UVC camera sends its frames, or as
+//! packed 24-bit RGB or BGR: four columns and two rows of flat patches, saturated colours and two skin tones, so that a
+//! colour cast or a swap of red and blue shows.
 
 use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
 
@@ -18,6 +19,15 @@ pub enum Chroma {
     Quarter420,
 }
 
+/// The byte order of a packed 24-bit chart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// R, G, B in memory (PipeWire's `RGB`).
+    Rgb,
+    /// B, G, R in memory (PipeWire's `BGR`).
+    Bgr,
+}
+
 /// The chart, `width` by `height`, as RGB.
 #[must_use]
 pub fn rgb(width: u16, height: u16) -> Vec<u8> {
@@ -28,6 +38,20 @@ pub fn rgb(width: u16, height: u16) -> Vec<u8> {
         for x in 0..columns {
             pixels.extend_from_slice(&row[x * 4 / columns]);
         }
+    }
+    pixels
+}
+
+/// The chart, `width` by `height`, packed three bytes a pixel in `order`, with no padding at the end of a row.
+#[must_use]
+pub fn packed(width: u16, height: u16, order: Order) -> Vec<u8> {
+    let mut pixels = rgb(width, height);
+    if order == Order::Bgr {
+        pixels
+            .as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .for_each(|pixel| pixel.swap(0, 2));
     }
     pixels
 }
@@ -67,6 +91,27 @@ mod tests {
         for (chroma, sampling) in [(Chroma::Half422, 0x21), (Chroma::Quarter420, 0x22)] {
             let jpeg = mjpeg(481, 641, chroma).unwrap();
             assert_eq!(luma_sampling(&jpeg), sampling, "{chroma:?}");
+        }
+    }
+
+    #[test]
+    fn a_packed_chart_holds_each_patch_in_its_byte_order() {
+        let (width, height) = (641_u16, 481_u16);
+        for order in [Order::Rgb, Order::Bgr] {
+            let pixels = packed(width, height, order);
+            assert_eq!(pixels.len(), usize::from(width) * usize::from(height) * 3);
+            for (row, colours) in (0_usize..).zip(&PATCHES) {
+                for (column, colour) in (0_usize..).zip(colours) {
+                    let x = usize::from(width) * (2 * column + 1) / 8;
+                    let y = usize::from(height) * (2 * row + 1) / 4;
+                    let at = (y * usize::from(width) + x) * 3;
+                    let wanted = match order {
+                        Order::Rgb => *colour,
+                        Order::Bgr => [colour[2], colour[1], colour[0]],
+                    };
+                    assert_eq!(pixels[at..at + 3], wanted, "{order:?} patch {row},{column}");
+                }
+            }
         }
     }
 

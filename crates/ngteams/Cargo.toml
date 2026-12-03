@@ -152,6 +152,10 @@ name = "qa_mjpeg_camera_window"
 harness = false
 
 [[test]]
+name = "qa_rgb_camera_window"
+harness = false
+
+[[test]]
 name = "qa_ring_cancel_window"
 harness = false
 
