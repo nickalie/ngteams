@@ -68,7 +68,7 @@ if [[ -z "${NGCAM_UNDER_TIMEOUT:-}" ]]; then
 fi
 
 command -v podman >/dev/null || die "podman is needed for the coturn relay"
-unset NGTEAMS_LAB_SERVER NGTEAMS_LAB_SERVER_CA NGTEAMS_LAB_SERVER_CONFIG
+unset NGTEAMS_LAB_SERVER NGTEAMS_LAB_SERVER_CA NGTEAMS_LAB_SERVER_CONFIG NGTEAMS_LAB_SERVER_PORT
 export NGTEAMS_LAB_RELEASE=1
 # podman keeps its image store in the user's own data and config homes, not in the temporary ones: so the image is
 # pulled once, and the temporary homes hold no container files
@@ -84,16 +84,38 @@ result="$work/result.txt"
 coturn="ngcam-coturn-$$"
 started=()
 coturn_up=no
+child=
+
+# the child that `waited` runs: TERM to its timeout, which sends it on (a start then stops its own holder)
+stop_child() {
+    [[ -n "$child" ]] || return 0
+    kill -TERM "$child" 2>/dev/null || true
+    for _ in {1..300}; do
+        kill -0 "$child" 2>/dev/null || break
+        sleep 0.1
+    done
+    if kill -0 "$child" 2>/dev/null; then
+        echo "bench-camera-call: a child ($child) didn't stop in 30 s" >&2
+    else
+        wait "$child" 2>/dev/null || true
+    fi
+    child=
+}
 
 cleanup() {
-    local status=$? alias pid
+    local status=$? alias pid stops=()
     trap - EXIT INT TERM
-    # coturn first and the clients together, so the KILL after --timeout finds little left to stop
-    [[ "$coturn_up" != yes ]] || timeout 60 "${podman[@]}" stop -t 5 "$coturn" >/dev/null 2>&1 || true
+    stop_child
+    # coturn and the clients together, so the KILL after --timeout finds little left to stop
+    if [[ "$coturn_up" == yes ]]; then
+        timeout 60 "${podman[@]}" stop -t 5 "$coturn" >/dev/null 2>&1 &
+        stops+=($!)
+    fi
     for alias in "${started[@]}"; do
         timeout 90 "$lab" "$alias" --stop >/dev/null 2>&1 || echo "bench-camera-call: $alias didn't stop" >&2 &
+        stops+=($!)
     done
-    wait
+    ((${#stops[@]} == 0)) || wait "${stops[@]}" || true
     # a server whose first alias never started stays up: stop it too
     if [[ -f "$XDG_STATE_HOME/ngteams-lab/.srv-server/server.pid" ]]; then
         read -r pid <"$XDG_STATE_HOME/ngteams-lab/.srv-server/server.pid" || pid=
@@ -117,10 +139,14 @@ trap cleanup EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 
-# a child in the background, so a TERM is taken at once and not after the child ends
+# a child in the background, so a TERM is taken at once and not after the child ends; cleanup stops it
 waited() {
+    local status=0
     "$@" 0<&0 &
-    wait $!
+    child=$!
+    wait "$child" || status=$?
+    child=
+    return "$status"
 }
 
 say() { echo "bench-camera-call: $*"; }
@@ -146,24 +172,24 @@ start_coturn() {
     secret="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
     cli="$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')"
     say "starting coturn on 127.0.0.1:$port (podman)"
+    # before the start: a TERM during it still stops the container by its name
+    coturn_up=yes
     waited timeout 600 "${podman[@]}" run -d --rm --name "$coturn" --network host docker.io/coturn/coturn:4.19 -n \
         --listening-ip=127.0.0.1 --listening-port="$port" --relay-ip=127.0.0.1 --use-auth-secret \
         --static-auth-secret="$secret" --realm=rtcmedia --allow-loopback-peers --cli-password="$cli" \
         --no-tls >/dev/null || die "coturn didn't start"
-    coturn_up=yes
     export NGTEAMS_LAB_SERVER_TURN="127.0.0.1:$port" NGTEAMS_LAB_SERVER_TURN_SECRET="$secret"
 }
 
 # the server on a fixed port: the account ids (origin/upn) stay the same, so each run's tokens replace the last
 # run's items in the ngteams-lab keyring and don't pile up
 server_port() {
-    local dir="$XDG_STATE_HOME/ngteams-lab/.srv-server" port=47731
+    local port=47731
     if [[ -n "$(ss -Htln "sport = :$port" 2>/dev/null)" ]]; then
         say "port $port is in use: the server takes another, and the lab keyring keeps this run's tokens"
         return
     fi
-    install -d -m 0700 "$XDG_STATE_HOME/ngteams-lab" "$dir"
-    echo "$port" >"$dir/port"
+    export NGTEAMS_LAB_SERVER_PORT="$port"
 }
 
 # the measured client's settings before its first start: the camera's background blurred
@@ -205,8 +231,10 @@ once() {
     shift 2
     for ((try = 0; try < tries; try++)); do
         status=0
-        out="$(lab_ctl "$@" 2>&1)" || status=$?
-        printf '%s\n' "$out" >>"$work/ctl.log"
+        # to a file, not $(...): ctl stays a `waited` child of this shell, so a TERM is taken at once
+        lab_ctl "$@" >"$work/once.out" 2>&1 || status=$?
+        out="$(<"$work/once.out")"
+        cat "$work/once.out" >>"$work/ctl.log"
         ((status != 0)) || return 0
         ((status == 2)) || [[ -n "$again" && "$out" == *"$again"* ]] || return 1
         sleep 1
@@ -348,7 +376,5 @@ blur_settings
 start_clients
 make_call
 say "warming up for $warmup s"
-# in the background, so a TERM is taken at once
-sleep "$warmup" &
-wait $!
+waited sleep "$warmup"
 measure

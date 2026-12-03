@@ -129,7 +129,7 @@ class Launcher(unittest.TestCase):
         self.executable(tools / "cargo", CARGO)
         self.env = os.environ.copy()
         for name in ["NGTEAMS_LAB_SERVER", "NGTEAMS_LAB_SERVER_CA", "NGTEAMS_LAB_SERVER_CONFIG", "NGTEAMS_LAB_RELEASE",
-                     "NGTEAMS_LAB_SERVER_TURN", "NGTEAMS_LAB_SERVER_TURN_SECRET"]:
+                     "NGTEAMS_LAB_SERVER_TURN", "NGTEAMS_LAB_SERVER_TURN_SECRET", "NGTEAMS_LAB_SERVER_PORT"]:
             self.env.pop(name, None)
         self.env.update(
             PATH=f"{tools}:{self.env['PATH']}",
@@ -167,9 +167,9 @@ class Launcher(unittest.TestCase):
     def run_dir(self, alias):
         return self.root / "state/ngteams-lab" / alias
 
-    def start(self, alias, *args):
+    def start(self, alias, *args, extra=None):
         self.started.add(alias)
-        return self.invoke(alias, *args)
+        return self.invoke(alias, *args, extra=extra)
 
     def exclusive_available(self):
         lock = self.root / "home/.local/share/teams-lab/live.lock"
@@ -231,9 +231,10 @@ class Launcher(unittest.TestCase):
         self.assertTrue(self.exclusive_available())
         self.assertIn("not running", self.invoke("b", "--status").stdout)
 
-    def srv_fakes(self):
-        self.executable(self.bin / "ngteams-server", SERVER)
-        self.executable(self.bin / "ngteams", SIGN_IN)
+    def srv_fakes(self, directory=None):
+        directory = directory or self.bin
+        self.executable(directory / "ngteams-server", SERVER)
+        self.executable(directory / "ngteams", SIGN_IN)
         # the server's readiness, as curl asks it
         self.executable(self.tools / "curl", "#!/bin/sh\nexit 0\n")
         self.env.update(SYNTHETIC_SERVER_LOG=str(self.root / "server.jsonl"),
@@ -300,6 +301,29 @@ class Launcher(unittest.TestCase):
             os.kill(server, 0)
         # once srv-b's start ended without a holder, the next srv stop ends the server
         self.assertIn("stopped the srv server", self.invoke("srv-a", "--stop").stdout)
+
+    def test_a_stop_without_the_release_setting_stops_the_release_server(self):
+        release = self.root / "target/lab/release"
+        release.mkdir(parents=True)
+        self.executable(release / "ui-sandbox-run", RUNNER)
+        self.srv_fakes(release)
+        self.start("srv-a", extra={"NGTEAMS_LAB_RELEASE": "1"})
+        home = self.root / "state/ngteams-lab/.srv-server"
+        server = int((home / "server.pid").read_text())
+        self.assertIn("stopped the srv server", self.invoke("srv-a", "--stop").stdout)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(100):
+                os.kill(server, 0)
+                threading.Event().wait(0.05)
+
+    def test_the_runners_own_server_takes_the_port_it_is_given(self):
+        self.srv_fakes()
+        self.start("srv-a", extra={"NGTEAMS_LAB_SERVER_PORT": "47731"})
+        home = self.root / "state/ngteams-lab/.srv-server"
+        self.assertEqual((home / "port").read_text().strip(), "47731")
+        self.assertIn('listen = "127.0.0.1:47731"', (home / "server.toml").read_text())
+        account = (self.root / "data/ngteams-lab/srv-a/accounts.toml").read_text()
+        self.assertIn('server = "https://127.0.0.1:47731"', account)
 
     def test_a_srv_alias_on_a_server_the_caller_names_starts_none(self):
         self.srv_fakes()

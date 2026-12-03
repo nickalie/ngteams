@@ -545,7 +545,8 @@ scripts/run-lab.sh srv-b --stop    # the last srv alias: the server stops too
 
 `--camera <width>x<height>@<fps>[/mjpeg]` gives the sandbox's camera another size and rate, or the still colour
 chart as MJPEG, as a USB 2 camera sends 720p (it also turns `--pipewire` on). `NGTEAMS_LAB_SERVER_TURN` (a
-coturn's `host:port`) with `NGTEAMS_LAB_SERVER_TURN_SECRET` gives the runner's own server that relay, for calls. `NGTEAMS_LAB_RELEASE=1` builds
+coturn's `host:port`) with `NGTEAMS_LAB_SERVER_TURN_SECRET` gives the runner's own server that relay, for calls.
+`NGTEAMS_LAB_SERVER_PORT` gives that server its loopback port when its state has none yet. `NGTEAMS_LAB_RELEASE=1` builds
 and runs the optimized build in `target/lab/release`; set it the same for each command of a run.
 `--build-only --server` also builds `ngteams-server` and `ngteamsctl`.
 
@@ -570,6 +571,10 @@ After the warm-up, the script samples `/proc/<pid>/task/*/stat` of `srv-cam1`'s 
 a failure or the `--timeout`, it stops each client, the server and coturn. A client starts only while `MemAvailable`
 stays above `--min-free-mib` (1500 by default), so a host with little memory gets a smaller call. The table says how
 many clients were in the call.
+
+The clients' tokens stay in the `ngteams-lab` keyring, keyed on the server's origin `https://127.0.0.1:47731` and
+the `srv-camN` user. The server always takes port 47731, so each run replaces the items of the last run. If port 47731
+is in use, the server takes another port, and the script says that this run's items stay.
 
 How to read the table:
 

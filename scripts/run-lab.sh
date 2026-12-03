@@ -26,7 +26,8 @@
 # (`ngteams sign-in`, the password on standard input): no password is typed. No Microsoft tenant is reached, so the
 # lab-contact check is local: the srv users on that server. --stop of the last running srv alias stops the server
 # the runner started. NGTEAMS_LAB_SERVER_TURN (a coturn's host:port) with NGTEAMS_LAB_SERVER_TURN_SECRET (its
-# static-auth-secret) gives the runner's own server that relay, for calls; a srv build also builds ngteamsctl.
+# static-auth-secret) gives the runner's own server that relay, for calls; NGTEAMS_LAB_SERVER_PORT gives it that
+# loopback port when its state has none yet. A srv build also builds ngteamsctl.
 #
 # NGTEAMS_LAB_RELEASE=1 builds and runs the optimized build (target/lab/release), as for a CPU measurement; set it the
 # same for every command of a run.
@@ -141,7 +142,7 @@ srv_local_up() {
     if [[ -s "$srv_dir/port" ]]; then
         read -r port <"$srv_dir/port"
     else
-        port="$(srv_free_port)"
+        port="${NGTEAMS_LAB_SERVER_PORT:-$(srv_free_port)}"
         echo "$port" >"$srv_dir/port"
     fi
     [[ "$port" =~ ^[1-9][0-9]*$ ]] || die "not a port: $srv_dir/port"
