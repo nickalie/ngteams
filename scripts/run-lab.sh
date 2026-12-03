@@ -134,6 +134,10 @@ srv_free_port() {
     die "no free port for the srv server"
 }
 
+srv_is_port() {
+    [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (($1 <= 65535))
+}
+
 # the runner's own server on loopback, started unless it runs: sets srv_origin, srv_ca, srv_config, srv_fresh
 srv_local_up() {
     local port pid
@@ -141,11 +145,12 @@ srv_local_up() {
     [[ -s "$srv_dir/ca.pem" && -s "$srv_dir/cert.pem" ]] || srv_certificates
     if [[ -s "$srv_dir/port" ]]; then
         read -r port <"$srv_dir/port"
+        srv_is_port "$port" || die "not a port: $srv_dir/port"
     else
         port="${NGTEAMS_LAB_SERVER_PORT:-$(srv_free_port)}"
+        srv_is_port "$port" || die "NGTEAMS_LAB_SERVER_PORT is not a port (1-65535): $port"
         echo "$port" >"$srv_dir/port"
     fi
-    [[ "$port" =~ ^[1-9][0-9]*$ ]] || die "not a port: $srv_dir/port"
     srv_origin="https://127.0.0.1:$port"
     srv_ca="$srv_dir/ca.pem"
     srv_config="$srv_dir/server.toml"

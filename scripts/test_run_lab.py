@@ -325,6 +325,15 @@ class Launcher(unittest.TestCase):
         account = (self.root / "data/ngteams-lab/srv-a/accounts.toml").read_text()
         self.assertIn('server = "https://127.0.0.1:47731"', account)
 
+    def test_the_runners_own_server_refuses_a_port_out_of_range(self):
+        self.srv_fakes()
+        home = self.root / "state/ngteams-lab/.srv-server"
+        for port in ["abc", "70000", "0"]:
+            bad = self.invoke("srv-a", check=False, extra={"NGTEAMS_LAB_SERVER_PORT": port})
+            self.assertNotEqual(bad.returncode, 0, port)
+            self.assertIn("NGTEAMS_LAB_SERVER_PORT", bad.stderr)
+            self.assertFalse((home / "port").exists(), port)
+
     def test_a_srv_alias_on_a_server_the_caller_names_starts_none(self):
         self.srv_fakes()
         config = self.root / "node.toml"
