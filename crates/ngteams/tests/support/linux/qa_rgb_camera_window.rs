@@ -4,14 +4,15 @@
 //! private PipeWire camera sends the sandbox's still colour chart (`ui_sandbox::pipewire::chart`) packed in that byte
 //! order, and runs this test again in it as lab account a's app (`ngteams::app::launch` over an engine on the mock).
 //!
-//! The forms: `rgb-720p` and `bgr-720p` (1280x720), `rgb-odd` and `bgr-odd` (641x481: odd sides, so the last chroma
-//! column and row come from one pixel). In each, a places the test call from the settings' Calls page and turns its
-//! camera on (Ctrl+Shift+O). The call window is screenshotted in Teams Light and Teams Dark, each with the background
-//! as it is and blurred (the camera turned off and on again after each change). In each shot, the test finds the
-//! chart's 4x2 grid in the self view and looks at the middle of each cell: at least a quarter of its pixels (the "You"
-//! label covers part of one) must be within [`NEAR`] levels of the patch's colour, the mean of those pixels within
-//! [`PATCH_OFF`] levels of it, and the patches on average within [`MEAN_OFF`] levels. A swap of red and blue moves
-//! the red and blue patches by more than 100 levels; the grid's aspect in a shot without blur must match the camera's.
+//! The forms: `rgb-720p` and `bgr-720p` (1280x720), `rgb-odd` and `bgr-odd` (641x481: odd sides, so a row is 1923 bytes
+//! and the conversion drops the last column and row). In each, a places the test call from the settings' Calls page and
+//! turns its camera on (Ctrl+Shift+O). The call window is screenshotted in Teams Light and Teams Dark, each with the
+//! background as it is and blurred (the camera turned off and on again after each change). In each shot, the test finds
+//! the chart's 4x2 grid in the self view and looks at the middle of each cell: at least a quarter of its pixels (the
+//! "You" label covers part of one) must be within [`NEAR`] levels of the patch's colour, the mean of those pixels
+//! within [`PATCH_OFF`] levels of it, and the patches on average within [`MEAN_OFF`] levels. A swap of red and blue
+//! moves the red and blue patches by more than 100 levels; the grid's aspect in a shot without blur must match the
+//! camera's.
 //!
 //! Screenshots go to `target/ui-shots/qa1229-*.png` and, with `QA_RGB_EVIDENCE` set, to that directory too.
 //! `QA_RGB_FORMS` runs only the named forms (comma-separated; an unknown name fails). Every name, id and text is
