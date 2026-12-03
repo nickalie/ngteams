@@ -1138,7 +1138,6 @@ fn ai_pickers_shown(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         shell.update(cx, Shell::show_settings);
     });
     click(cx, "settings-page-calls");
-    cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_short_of_end(200.0));
     cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_to_end());
 }
 
@@ -1205,6 +1204,23 @@ fn the_recaps_summarizer_is_kept_apart(shell: &Entity<Shell>, cx: &mut VisualTes
     assert!(bounds(cx, "recap-summarizer-model-gpt-6.1-sol").is_none());
     cx.simulate_keystrokes("escape");
     assert_eq!(settings_of(shell, cx).recap_summarizer, AiChoice::default());
+}
+
+#[test]
+fn the_settings_page_scrolls_to_a_point_short_of_its_end() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
+    synthetic_ai_tools(cx);
+    cx.simulate_resize(gpui::size(px(1280.0), px(600.0)));
+    ai_pickers_shown(&shell, cx);
+    let at_end = bounds(cx, "caption-translator-model").expect("the picker is drawn at the end");
+    cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_short_of_end(200.0));
+    let short = bounds(cx, "caption-translator-model").expect("the picker is drawn short of the end");
+    assert_eq!(
+        short.origin.y - at_end.origin.y,
+        px(200.0),
+        "the page moves 200 px back up"
+    );
 }
 
 #[test]
