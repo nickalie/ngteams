@@ -116,7 +116,7 @@ reason = "unit-test module (the blurred background against its plain f64 form, t
 context = { "crates/teams-media/src/video/effects/tests.rs" = "3f706ebba0109ed6116395d63df6f99dab0c0220d7db2457a5b878638bb45899" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/model_run.rs"]
-sha256 = "a825732268073b27df537e116d2454c6bd21a853967ca9c368671bace5f4120d"
+sha256 = "8049bb8dded8837c617206fdb218548461b2c89fb1e7fcd023dcf709896c830d"
 reason = "unit-test module (the timer of the CPU of one GPU model run: the channel threads, the caller, and the mask against the CPU's) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects/tests.rs" = "3f706ebba0109ed6116395d63df6f99dab0c0220d7db2457a5b878638bb45899" }
 
