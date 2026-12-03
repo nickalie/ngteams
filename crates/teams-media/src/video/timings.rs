@@ -6,7 +6,8 @@
 //!   so the same conversions and effects on other threads cost one flag read.
 //! - **No lock and no allocation for each frame**: a stage keeps its count, sum, maximum and the first [`SAMPLES`]
 //!   durations of the window in atomics, so the model thread writes beside the camera thread. The camera thread
-//!   reads and resets them once each window.
+//!   reads and resets them once each window. A model run that ends while the window closes can count in one
+//!   window and add its duration to the next: a skew of at most one sample, accepted for a debug stat.
 //! - **Exclusive times**: a stage timed inside another stage (the edge refine inside the compose) is not counted
 //!   again in the outer stage.
 //! - **CPU**: the per-thread run time from `/proc/self/task/*/schedstat` (Linux only), read once each window.
@@ -267,7 +268,7 @@ pub struct Report {
     /// The frames that did not convert, or that libwebrtc did not take.
     pub dropped: u64,
     pub stages: Vec<StageSummary>,
-    /// Empty where the CPU time cannot be read, and in the first window.
+    /// Empty where the CPU time cannot be read.
     pub cpu: Vec<ThreadCpu>,
     /// When the window closed.
     pub ended: Instant,

@@ -856,7 +856,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   the model thread), `refine` (the edge), `compose`, `self_view` and `send` (the hand-off to libwebrtc). A stage does
   not include the stages inside it. On Linux it also shows the CPU time of the `camera`, `segmentation` and `gpu`
   (`DSU-*` and `DSD-*`) threads, as a share of one core. The app's `debug` log has the same window as one line,
-  `camera timings over …`. No window is there before the first 10 s of a camera in a call.
+  `camera timings over …`. The window stays after the camera or the call stops, and `camera-stats` shows its age;
+  no window is there before the first camera in the app ran for 10 s.
 - **Output** is tables and one line per event; `--json` prints each response, error or event as the JSON line the
   app sent. The wire is a JSON line per request (`{"id":N,"cmd":"…","account":"…"}`), answered
   `{"id":N,"ok":{"kind":"…",…}}` or `{"id":N,"error":{"code":"…","message":"…"}}`, after a `hello` that checks the
