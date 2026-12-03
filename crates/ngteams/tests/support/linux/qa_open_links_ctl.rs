@@ -73,7 +73,10 @@ fn chat(user: &mut User<'_>, linked: &str) -> SandboxResult {
     user.shot("13-ctl-message-in-chat")?;
     opened(user, &chat_link(AB_CHAT))?;
     user.until("ngteamsctl: the plain link opened the chat at the newest", |state| {
-        state["chat"] == AB_CHAT && state["selected"].is_null() && state["pill"] == false
+        state["chat"] == AB_CHAT
+            && state["selected"].is_null()
+            && state["pill"] == false
+            && state["pill_drawn"] == false
     })?;
     user.shot("14-ctl-chat-after-message")?;
     let ran = open_link(&user.socket, &message_link(AB_CHAT, NO_SUCH_MESSAGE))?;
@@ -88,7 +91,10 @@ fn chat(user: &mut User<'_>, linked: &str) -> SandboxResult {
     user.shot("15-ctl-no-such-message")?;
     opened(user, &chat_link(AB_CHAT))?;
     user.until("ngteamsctl: the plain link after no such message", |state| {
-        state["chat"] == AB_CHAT && state["selected"].is_null() && state["pill"] == false
+        state["chat"] == AB_CHAT
+            && state["selected"].is_null()
+            && state["pill"] == false
+            && state["pill_drawn"] == false
     })?;
     Ok(())
 }
@@ -100,6 +106,7 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
             && state["channel"]["thread"] == POST
             && state["channel"]["thread_selected"] == REPLY
             && state["channel"]["thread_pill"] == false
+            && state["channel"]["thread_pill_drawn"] == false
     })?;
     user.shot("16-ctl-reply-in-thread")?;
     opened(user, &channel_link(TEAM_CHANNEL))?;
@@ -108,6 +115,7 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
             && state["channel"]["thread"].is_null()
             && state["channel"]["posts_selected"].is_null()
             && state["channel"]["posts_pill"] == false
+            && state["channel"]["posts_pill_drawn"] == false
     })?;
     user.shot("17-ctl-channel-after-reply")?;
     Ok(())

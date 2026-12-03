@@ -115,11 +115,11 @@ use crate::editor::{Copy as ComposeCopy, Escape as ComposeEscape};
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, TimeZone, Utc};
 use gpui::ClipboardItem;
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, Bounds, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    FollowMode, Global, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ListAlignment, ListOffset,
-    ListState, MouseButton, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, actions, anchored, canvas, deferred, div, list, px, relative,
-    rems, rgb,
+    AnyElement, App, AppContext as _, AsyncApp, Bounds, Context, ElementId, Entity, EntityId, EventEmitter,
+    FocusHandle, FollowMode, Global, InteractiveElement as _, IntoElement, KeyBinding, KeystrokeEvent, ListAlignment,
+    ListOffset, ListState, MouseButton, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, actions, anchored, canvas,
+    deferred, div, list, px, relative, rems, rgb,
 };
 use gpui_component::Selectable as _;
 use gpui_component::button::{Button, ButtonRounded, ButtonVariants as _};
@@ -259,6 +259,8 @@ struct Placed {
     messages_width: Rc<Cell<Option<Pixels>>>,
     /// Whether the last frame showed the newest row whole: "Jump to newest" does not show then.
     newest_shown: Rc<Cell<bool>>,
+    /// Whether the view's last frame drew "Jump to newest".
+    pill_drawn: bool,
 }
 /// Between the avatar's column and the bubble, px.
 const AVATAR_GAP: f32 = 12.0;
@@ -2075,6 +2077,12 @@ impl ChatView {
         !self.list.is_following_tail() && !self.placed.newest_shown.get()
     }
 
+    /// Whether the view's last frame drew the "Jump to newest" pill.
+    #[must_use]
+    pub fn pill_drawn(&self) -> bool {
+        self.placed.pill_drawn
+    }
+
     #[must_use]
     pub fn selected(&self) -> Option<&str> {
         self.selected.as_deref()
@@ -2802,21 +2810,23 @@ impl ChatView {
         .pb(LIST_FOOT);
         self.centre(cx);
         let pill = self.jump_pill(cx);
+        self.placed.pill_drawn = pill.is_some();
         let (area, width) = (Rc::clone(&self.placed.messages), Rc::clone(&self.placed.messages_width));
+        let view = cx.entity_id();
         let area_probe = canvas(
             move |bounds, window, _| {
                 area.set(Some(bounds));
                 let before = width.replace(Some(bounds.size.width));
                 if before.map(pill_fits) != Some(pill_fits(bounds.size.width)) {
                     // the pill was drawn for the width before: shown or hidden on the next frame
-                    window.on_next_frame(|window, _| window.refresh());
+                    draw_again(view, window);
                 }
             },
             |_, (), _, _| {},
         )
         .absolute()
         .size_full();
-        let newest_probe = self.newest_probe();
+        let newest_probe = self.newest_probe(view);
         let messages = reactors::reaction_keys(hover_bar_keys(div(), cx), cx)
             .key_context(CONTEXT)
             .track_focus(&self.focus.handle)
@@ -2840,13 +2850,13 @@ impl ChatView {
 
     /// An empty element over the messages, laid out after them, that keeps whether they show the newest row whole
     /// ([`Placed::newest_shown`]); a change draws the next frame again, so the pill follows it.
-    fn newest_probe(&self) -> impl IntoElement {
+    fn newest_probe(&self, view: EntityId) -> impl IntoElement {
         let (list, shown) = (self.list.clone(), Rc::clone(&self.placed.newest_shown));
         canvas(
             move |_, window, _| {
                 let now = newest_whole(&list);
                 if shown.replace(now) != now {
-                    window.on_next_frame(|window, _| window.refresh());
+                    draw_again(view, window);
                 }
             },
             |_, (), _, _| {},
@@ -5369,6 +5379,11 @@ fn newest_whole(list: &ListState) -> bool {
     let view = list.viewport_bounds();
     list.bounds_for_item(newest)
         .is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom() - LIST_FOOT + px(1.0))
+}
+
+/// Draws `view` again on the next frame: a refresh alone keeps a cached view's last frame.
+fn draw_again(view: EntityId, window: &mut Window) {
+    window.on_next_frame(move |_, cx| cx.notify(view));
 }
 
 fn pill_fits(width: Pixels) -> bool {

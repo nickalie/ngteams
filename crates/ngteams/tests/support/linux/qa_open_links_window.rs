@@ -372,7 +372,9 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
     })?;
     note(&format!("post link: thread {}", state["channel"]["thread"]));
     let state = user.until("the post shows selected, the newest in view", |state| {
-        state["channel"]["posts_selected"] == POST && state["channel"]["posts_pill"] == false
+        state["channel"]["posts_selected"] == POST
+            && state["channel"]["posts_pill"] == false
+            && state["channel"]["posts_pill_drawn"] == false
     })?;
     ensure(state["channel"]["thread"].is_null(), || {
         format!("a thread opened: {state}")
@@ -380,15 +382,19 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
     user.shot("5-post")?;
     let state = user.state()?;
     note(&format!(
-        "post link, after the shot: pill {}",
-        state["channel"]["posts_pill"]
+        "post link, after the shot: pill {}, drawn {}",
+        state["channel"]["posts_pill"], state["channel"]["posts_pill_drawn"]
     ));
+    ensure(state["channel"]["posts_pill_drawn"] == false, || {
+        format!("the post link drew \"Jump to newest\": {state}")
+    })?;
     user.opens(&post_link(REPLY, POST))?;
     user.until("the reply's link opened its thread at the reply", |state| {
         state["channel"]["id"] == TEAM_CHANNEL
             && state["channel"]["thread"] == POST
             && state["channel"]["thread_selected"] == REPLY
             && state["channel"]["thread_pill"] == false
+            && state["channel"]["thread_pill_drawn"] == false
     })?;
     user.shot("6-reply-in-thread")?;
     Ok(())
@@ -437,7 +443,10 @@ fn forms_and_bad_input(user: &mut User<'_>) -> SandboxResult {
     user.opens(&slashes)?;
     // after the message link of the same chat: at the newest, nothing selected
     user.until("the msteams:// link opened its chat at the newest", |state| {
-        state["chat"] == AB_CHAT && state["selected"].is_null() && state["pill"] == false
+        state["chat"] == AB_CHAT
+            && state["selected"].is_null()
+            && state["pill"] == false
+            && state["pill_drawn"] == false
     })?;
     user.shot("9-msteams-slashes-chat")?;
     let first = user.hand(&chat_link(ABC_CHAT));
@@ -454,6 +463,7 @@ fn forms_and_bad_input(user: &mut User<'_>) -> SandboxResult {
             && state["channel"]["thread"].is_null()
             && state["channel"]["posts_selected"].is_null()
             && state["channel"]["posts_pill"] == false
+            && state["channel"]["posts_pill_drawn"] == false
     })?;
     user.shot("10-back-to-back")?;
     let malformed = format!("https://teams.microsoft.com/l/message/{AB_CHAT}/not-a-message-id");

@@ -226,6 +226,8 @@ fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
             "thread_pill": channel.thread().is_some_and(|(_, thread)| thread.read(cx).scrolled_up()),
             "posts_selected": channel.posts().read(cx).selected().map(str::to_owned),
             "posts_pill": channel.posts().read(cx).scrolled_up(),
+            "posts_pill_drawn": channel.posts().read(cx).pill_drawn(),
+            "thread_pill_drawn": channel.thread().is_some_and(|(_, thread)| thread.read(cx).pill_drawn()),
         })
     });
     let notice = shell
@@ -238,6 +240,7 @@ fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         "chat": chat.map(|chat| chat.conversation().to_owned()),
         "selected": chat.and_then(|chat| chat.selected().map(str::to_owned)),
         "pill": chat.is_some_and(ChatView::scrolled_up),
+        "pill_drawn": chat.is_some_and(ChatView::pill_drawn),
         "channel": channel,
         "notice": notice,
     })
