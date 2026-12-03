@@ -223,12 +223,11 @@ async fn looked_for<'a>(
     let executor = cx.background_executor().clone();
     let (tries, between) = FIRST_CATCH_UP;
     for attempt in 1..=tries {
+        // read before the look: a catch-up that ends during the look then gets one more look
+        let waiting = cx.update(|cx| alive(running, cx).map(|running| catching_up(running.read(cx), accounts, cx)))?;
         let found = seen_by(accounts, target, &executor).await?;
-        if found.is_some() || is_channel(target) || attempt == tries {
+        if found.is_some() || is_channel(target) || !waiting || attempt == tries {
             return Ok(found);
-        }
-        if !cx.update(|cx| alive(running, cx).map(|running| catching_up(running.read(cx), accounts, cx)))? {
-            return Ok(None);
         }
         executor.timer(between).await;
     }

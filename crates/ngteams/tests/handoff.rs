@@ -113,16 +113,26 @@ impl Running {
 
     /// a's app on the mock under `dir`, serving at [`socket_of`] it.
     fn start_in(dir: tempfile::TempDir, calls: bool) -> Self {
-        Self::start_accounts(dir, calls, None)
+        Self::start_accounts(dir, calls, None, None)
+    }
+
+    /// a's app, a's engine catching up at its start as the read-only mode's does: its first catch-up comes.
+    fn start_polled() -> Self {
+        Self::start_accounts(
+            tempfile::tempdir().unwrap(),
+            false,
+            None,
+            Some(Duration::from_secs(3600)),
+        )
     }
 
     /// The app of a and of b, b's sign-in of tenant `b_tenant`, a shown.
     fn start_with_b(b_tenant: &str) -> Self {
-        Self::start_accounts(tempfile::tempdir().unwrap(), false, Some(b_tenant))
+        Self::start_accounts(tempfile::tempdir().unwrap(), false, Some(b_tenant), None)
     }
 
-    /// a's app, and b's when `b_tenant` names its tenant, on the mock under `dir`.
-    fn start_accounts(dir: tempfile::TempDir, calls: bool, b_tenant: Option<&str>) -> Self {
+    /// a's app, and b's when `b_tenant` names its tenant, on the mock under `dir`; a's engine polls each `poll`.
+    fn start_accounts(dir: tempfile::TempDir, calls: bool, b_tenant: Option<&str>, poll: Option<Duration>) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -131,7 +141,7 @@ impl Running {
         let mock = runtime.block_on(ChatServiceMock::start()).unwrap();
         let handle = {
             let _entered = runtime.enter();
-            a_engine(&mock, &dir)
+            engine_polled(&mock, &dir, LAB_A, "bot-a", poll)
         };
         let others = b_tenant.map_or_else(Vec::new, |tenant| {
             let _entered = runtime.enter();
@@ -214,13 +224,19 @@ fn calls(cx: &gpui::App) -> Entity<Calls> {
     app::bridges(cx)[0].read(cx).models().calls.clone()
 }
 
-/// a's engine on the mock without a push channel or calling.
-fn a_engine(mock: &ChatServiceMock, dir: &tempfile::TempDir) -> EngineHandle {
-    engine_of(mock, dir, LAB_A, "bot-a")
-}
-
 /// The engine of lab account `mri`, named `name`, on the mock without a push channel or calling.
 fn engine_of(mock: &ChatServiceMock, dir: &tempfile::TempDir, mri: &str, name: &str) -> EngineHandle {
+    engine_polled(mock, dir, mri, name, None)
+}
+
+/// [`engine_of`], catching up at its start and then each `poll`, when given.
+fn engine_polled(
+    mock: &ChatServiceMock,
+    dir: &tempfile::TempDir,
+    mri: &str,
+    name: &str,
+    poll: Option<Duration>,
+) -> EngineHandle {
     let tokens = Arc::new(Tokens(mock.token(mri).unwrap()));
     let origin = mock.origin();
     let http = || {
@@ -235,7 +251,10 @@ fn engine_of(mock: &ChatServiceMock, dir: &tempfile::TempDir, mri: &str, name: &
         client: Arc::new(Client::new(http().with_csa(CSA_BASE).unwrap())),
         outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(mri), name)),
         push: None,
-        options: EngineOptions::default(),
+        options: EngineOptions {
+            poll,
+            ..EngineOptions::default()
+        },
         known_names: Vec::new(),
     })
     .unwrap()
@@ -642,6 +661,75 @@ fn a_link_to_what_no_account_sees_says_so_as_teams_does() {
     }
     let ui = running.ui();
     assert_eq!(ui.chat.as_deref(), Some(AB_CHAT), "what was shown stays");
+}
+
+#[test]
+fn a_chat_link_waits_for_the_first_catch_up_that_brings_its_chat() {
+    let running = Running::start(false);
+    let socket = running.socket.clone();
+    let url = chat_link(AC_CHAT);
+    // the chats come in only while the link is looked for again
+    let (handed, synced) = pumped_advancing(&running.cx, Duration::from_millis(10), move || {
+        let sync = std::thread::spawn({
+            let socket = socket.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(300));
+                ctl_support::connect(&socket)?.request(None, Request::Sync)
+            }
+        });
+        let handed = handoff::hand_off(&socket, Request::OpenLink { url }, handoff::TIMEOUTS);
+        (handed, sync.join().unwrap())
+    });
+    assert!(matches!(synced, Ok(Response::Synced(_))), "{synced:?}");
+    assert_eq!(handed, HandOff::Done { note: None });
+    let ui = running.ui();
+    assert_eq!((ui.view, ui.chat.as_deref()), (View::Chat, Some(AC_CHAT)));
+}
+
+#[test]
+fn after_the_first_catch_up_a_chat_link_is_looked_for_once() {
+    let running = Running::start_polled();
+    pump_until(&running.cx, Duration::from_millis(10), |cx| {
+        app::bridges(cx)[0].read(cx).models().status.read(cx).catch_ups > 0
+    });
+    assert_eq!(
+        running.handed(Request::OpenLink {
+            url: chat_link(AB_CHAT)
+        }),
+        HandOff::Done { note: None }
+    );
+    let started = running.cx.executor().now();
+    let HandOff::Failed(why) = running.handed(Request::OpenLink {
+        url: chat_link("19:5ynthet1cn0tamember000000000000@thread.v2"),
+    }) else {
+        panic!("opened a chat a isn't in");
+    };
+    assert!(why.contains("in a chat you're not in"), "{why}");
+    let waited = running.cx.executor().now() - started;
+    assert!(
+        waited < Duration::from_secs(2),
+        "{waited:?}: looked for again after the catch-up"
+    );
+}
+
+#[test]
+fn a_link_for_an_account_whose_engine_stopped_says_so() {
+    let running = Running::start(false);
+    running.cx.update(|cx| {
+        app::bridges(cx)[0].update(cx, teams_ui::Bridge::shutdown).detach();
+    });
+    running.cx.run_until_parked();
+    let HandOff::Failed(why) = running.handed(Request::OpenLink {
+        url: chat_link(AB_CHAT),
+    }) else {
+        panic!("opened in a stopped account");
+    };
+    assert!(why.contains("engine stopped"), "{why}");
+    let shown = running.cx.read(|cx| notice(&running.desktop, cx));
+    assert!(
+        shown.as_deref().is_some_and(|shown| shown.contains("engine stopped")),
+        "{shown:?}"
+    );
 }
 
 /// What the window's link notice says, while one shows.
