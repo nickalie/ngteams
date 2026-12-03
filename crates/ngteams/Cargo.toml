@@ -166,6 +166,11 @@ name = "qa_camera_no_link_window"
 harness = false
 
 [[test]]
+# QA of task 1230: `ngteamsctl camera-stats` before, in and after a call with the camera on, blur off and on, over the mock
+name = "qa_camera_stats_window"
+harness = false
+
+[[test]]
 # QA of task 1194: the camera and Share in a 1:1 call before, during and after a hold that moves it onto the mixer, in the app's window over the mock
 name = "qa_hold_mixer_window"
 harness = false
