@@ -6,7 +6,7 @@
  /// We implement a custom channel with automatic batching, no locking and
 -/// no allocation (most of the time, see [`task`] for more details.
 +/// no allocation (most of the time, see [`task`] for more details). Only a
-+/// client with a full queue locks, to wait for the server's swap.
++/// full-queue client and the server that wakes it lock the waiters' list.
  mod custom_channel {
      use crate::device::handle::{
          CallError,
