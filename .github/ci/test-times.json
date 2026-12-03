@@ -89,6 +89,7 @@
     "ngteams/test/qa_meeting_notice_window": 636,
     "ngteams/test/qa_meeting_roster_window": 443,
     "ngteams/test/qa_message_extensions_window": 389,
+    "ngteams/test/qa_model_run_call_window": 180,
     "ngteams/test/qa_narrow_compose_window": 330,
     "ngteams/test/qa_new_chat_kept_window": 164,
     "ngteams/test/qa_nix_update_window": 72,
