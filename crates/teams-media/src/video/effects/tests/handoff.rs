@@ -13,6 +13,14 @@ use crate::devices::VideoFrame;
 use crate::test_signal::Noise;
 use crate::video::convert::to_rgb;
 
+/// Waits for the GPU's setup: the process must not exit while it runs on its own thread.
+fn settle_gpu() {
+    let _ = gpu::ready();
+    while gpu::preparing() {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A 720p frame with the synthetic person's middle at column `middle`.
 fn frame_at(noise: &mut Noise, middle: usize) -> VideoFrame {
     let (width, height) = (1280, 720);
@@ -29,6 +37,7 @@ fn frame_at(noise: &mut Noise, middle: usize) -> VideoFrame {
 #[test]
 #[ignore = "a timing: run in a release build"]
 fn the_segment_hand_off_of_a_720p_frame() {
+    settle_gpu();
     let mut noise = Noise::new(7);
     let frames: Vec<VideoFrame> = (0..30).map(|index| frame_at(&mut noise, 520 + 8 * index)).collect();
     let mut turn = 0;
@@ -118,21 +127,27 @@ fn the_model_input_is_its_plain_form_at_each_size() {
 
 #[test]
 fn a_forgotten_segmenter_hands_out_no_person_until_a_new_mask() {
-    // the process must not exit while the GPU's setup runs on its own thread
-    let _ = gpu::ready();
-    while gpu::preparing() {
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    settle_gpu();
     let mut noise = Noise::new(13);
     let frame = frame_at(&mut noise, 640);
     let mut segmenter = Segmenter::default();
+    assert!(segmenter.mask(&frame).iter().all(|&value| value == 0));
     segmenter.settle(&frame, Duration::from_secs(10));
     assert!(segmenter.taken() > 0, "no mask came");
-    assert_eq!(segmenter.mask(&frame).len(), MODEL_PIXELS);
+    let first = segmenter.mask(&frame).to_vec();
+    assert_eq!(first.len(), MODEL_PIXELS);
+    assert!(
+        first.iter().any(|&value| value > 0),
+        "the new mask did not replace the kept one"
+    );
     segmenter.forget();
     assert!(segmenter.mask(&frame).iter().all(|&value| value == 0));
     segmenter.settle(&frame, Duration::from_secs(10));
     assert!(segmenter.taken() > 0, "no mask came after the segmenter was forgotten");
+    assert!(
+        segmenter.mask(&frame).iter().any(|&value| value > 0),
+        "the new mask did not replace the forgotten one"
+    );
 }
 
 #[test]

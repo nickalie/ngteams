@@ -71,7 +71,7 @@ fn load() -> TractResult<Plan> {
 
 /// A runtime of the model.
 pub(super) trait Segment {
-    /// Runs the model on `input` ([`model_input`]): the person's confidence per pixel of the model's size.
+    /// Runs the model on `input` ([`model_input_into`]): the person's confidence per pixel of the model's size.
     fn segment(&self, input: &[f32]) -> Result<Vec<f32>, String>;
 }
 
@@ -321,8 +321,7 @@ fn copy_frame(frame: &VideoFrame, copy: &mut VideoFrame) {
     copy.data.extend_from_slice(&frame.data);
 }
 
-/// `frame` (I420) scaled to the model's size as planar RGB in `[0, 1]`: each input pixel the mean of the luma under
-/// it (up to 4 by 4 samples) with the chroma at its centre.
+/// [`model_input_into`] into a new buffer.
 #[cfg(test)]
 pub(super) fn model_input(frame: &VideoFrame) -> Vec<f32> {
     let mut input = Vec::new();
@@ -330,7 +329,8 @@ pub(super) fn model_input(frame: &VideoFrame) -> Vec<f32> {
     input
 }
 
-/// [`model_input`] into `input`, keeping its buffer.
+/// `frame` (I420) scaled to the model's size as planar RGB in `[0, 1]` into `input`, keeping its buffer: each input
+/// pixel the mean of the luma under it (up to 4 by 4 samples) with the chroma at its centre.
 pub(super) fn model_input_into(frame: &VideoFrame, input: &mut Vec<f32>) {
     let (width, height) = (to_usize(frame.width), to_usize(frame.height));
     let (luma, chroma) = frame.data.split_at(width * height);
