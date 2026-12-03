@@ -332,8 +332,12 @@ fn sealed_files(dir: &Path) -> TestResult<Vec<(PathBuf, Vec<u8>)>> {
     for entry in std::fs::read_dir(dir.join("files/secrets"))? {
         let path = entry?.path();
         if path.extension().is_some_and(|extension| extension == "sealed") {
-            let plain = Xor.open(std::fs::read(&path)?)?;
-            files.push((path, plain));
+            // the app can delete a refused token file between the listing and the read
+            let sealed = match std::fs::read(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                read => read?,
+            };
+            files.push((path, Xor.open(sealed)?));
         }
     }
     Ok(files)

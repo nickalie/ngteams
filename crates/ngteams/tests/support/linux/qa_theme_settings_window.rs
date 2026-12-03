@@ -79,8 +79,8 @@ const CONFIRM: (u32, u32) = (639, 534);
 /// "Keep AI features on", in the AI notice that comes after the first run's dialog.
 const KEEP_AI: (u32, u32) = (789, 541);
 
-/// A settings file of the release before the move (main at 4edd10db), with a value other than the default for each
-/// setting where one is simple to write. The theme is Solarized Dark. It has no `font_family`, because a different
+/// A settings file of the release before the move (main at 4edd10db), plus the keys that the app added later, with a
+/// value other than the default for each setting where one is simple to write. The theme is Solarized Dark. It has no `font_family`, because a different
 /// font moves the clicked positions.
 const OLD_FILE: &str = r#"selected_chat = "19:qa929-chat@thread.v2"
 send_typing = false
@@ -100,6 +100,7 @@ microphone = "alsa_input.qa929-headset"
 speaker = "alsa_output.qa929-headset"
 camera = "qa929-camera"
 video_effect = "blur"
+smooth_edges = false
 follow_system_theme = false
 theme = "solarized-dark"
 light_theme = "solarized-light"
