@@ -21,7 +21,8 @@
 #                  cancel key repeat when its focused window closes or its key is released without focus (0004);
 #                  the path prompt's title and filters on the file chooser portal (0005); a file drop accepted on
 #                  its enter with that enter's serial, read from a URI list or a sandboxed program's portal key, and
-#                  a drop that comes before the files were read delivered once they are (0006)
+#                  a drop that comes before the files were read delivered once they are (0006); a copy's HTML
+#                  offered as text/html beside its text (0007)
 #   gpui-pre-windows our own: test-support `contains` on the DirectX atlas so atlas-inspection tests query
 #                  the real atlas (0001); the path prompt's title and filters on the file open dialog (0002); a
 #                  right-to-left glyph run placed where DirectWrite draws it, and a line whose first strong letter is
