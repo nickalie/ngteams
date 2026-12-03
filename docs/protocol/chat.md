@@ -1524,8 +1524,9 @@ A link to a chat that the account is not in (a made-up id) opened a dialog: "We 
 it's in a chat you're not in." with OK. A made-up channel's link showed nothing: the last view stayed.
 
 The native client opens these links in `ngteams <link>` and `open-link` (`teams_proto::TeamsLink`,
-`crates/ngteams/src/ctl/links.rs`). It makes no request for a link: it looks in the account's store and teams list.
-For a channel that no account sees, it shows a dialog of the same form as the chat's.
+`crates/ngteams/src/ctl/links.rs`). It looks in the account's store and teams list; a channel's link may start the
+account's read of its teams, as the Teams pane does. For a channel that no account sees, it shows a dialog of the same
+form as the chat's, with words of its own.
 
 ## The activity feed
 

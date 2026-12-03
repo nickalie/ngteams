@@ -10,8 +10,10 @@
 //!   channel, or the message in its chat or its channel's thread opened as a click on a search hit opens it, that
 //!   account shown. The account is the one `--account` names; else the first of the accounts of the link's tenant
 //!   (every account when the link names none), the one shown first, whose store has the chat or whose teams list
-//!   the channel. A tenant no account here has is [`ErrorCode::UnknownAccount`], an account of it whose engine stopped
-//!   [`ErrorCode::Stopped`]. When no account sees it, the window says why as Teams says it ([`link_notice`]) and it is
+//!   the channel. A chat no account has is looked for again, for a few seconds, while an account's first catch-up
+//!   hasn't come. A tenant no account here has is [`ErrorCode::UnknownAccount`], an account of it whose engine stopped
+//!   [`ErrorCode::Stopped`]; the window shows that error in a dialog ([`link_notice`]). When no account sees it, the
+//!   window says why in the same dialog, with Teams' words for a chat, the client's own for a channel, and it is
 //!   [`ErrorCode::UnknownChat`]. It answers `done`.
 //! - **Any other link**: the window shown, and the link logged as unrecognised by its shape alone (its scheme), never
 //!   its text. It answers with what the window shows, as `activate` does.
@@ -23,7 +25,7 @@
 
 use std::time::Duration;
 
-use gpui::{App, AsyncApp, BackgroundExecutor, WeakEntity};
+use gpui::{App, AsyncApp, BackgroundExecutor, Entity, WeakEntity};
 use teams_ctl::protocol::{CALENDAR_ANSWER, CtlError, ErrorCode, Request, Response};
 use teams_proto::{LinkTarget, MeetingInfo, TeamsLink, join_url_chat, join_url_meeting};
 use teams_ui::calls::{self as ui_calls, MeetingToJoin};
@@ -120,11 +122,23 @@ async fn open_teams_link(
     link: TeamsLink,
     cx: &mut AsyncApp,
 ) -> Result<Response, CtlError> {
-    let accounts = cx.update(|cx| link_accounts(alive(running, cx)?.read(cx), account, link.tenant.as_deref(), cx))?;
+    let accounts = cx.update(|cx| {
+        let running = alive(running, cx)?;
+        let accounts = link_accounts(running.read(cx), account, link.tenant.as_deref(), cx);
+        if let Err(error) = &accounts {
+            notice_shown(&running, error, cx);
+        }
+        accounts
+    })?;
     let executor = cx.background_executor().clone();
     let late = format!("the link's chat wasn't read in {}s", CALENDAR_ANSWER.as_secs());
-    let seen = seen_by(&accounts, &link.target, &executor);
-    let found = within(CALENDAR_ANSWER, &late, seen, &executor).await?;
+    let found = within(
+        CALENDAR_ANSWER,
+        &late,
+        looked_for(running, &accounts, &link.target, cx),
+        &executor,
+    )
+    .await?;
     cx.update(|cx| {
         let desktop = alive(running, cx)?.read(cx).desktop().clone();
         let Some((addressed, opened)) = found else {
@@ -181,6 +195,52 @@ fn link_accounts(
         accounts.push(first?);
     }
     Ok(accounts)
+}
+
+/// `error`, why a link has no account to open in, said in a dialog over the account the window shows.
+fn notice_shown(running: &Entity<Running>, error: &CtlError, cx: &mut App) {
+    let running = running.read(cx);
+    let Ok((shown, _, _)) = address::known(running, None, cx) else {
+        return;
+    };
+    let (shown, desktop) = (shown.clone(), running.desktop().clone());
+    let words = error.message.clone();
+    log::info!("a Teams link has no account here to open in: the window says so");
+    desktop.update(cx, |desktop, cx| desktop.link_notice_of(&shown, words.into(), cx));
+}
+
+/// How often, and how long between, a chat no account has is looked for again while an account's first catch-up
+/// hasn't come: 10 s in all.
+const FIRST_CATCH_UP: (usize, Duration) = (50, Duration::from_millis(200));
+
+/// [`seen_by`], asked again for a chat while one of `accounts` has had no catch-up yet ([`FIRST_CATCH_UP`]).
+async fn looked_for<'a>(
+    running: &WeakEntity<Running>,
+    accounts: &'a [Addressed],
+    target: &LinkTarget,
+    cx: &mut AsyncApp,
+) -> Result<Option<(&'a Addressed, Opened)>, CtlError> {
+    let executor = cx.background_executor().clone();
+    let (tries, between) = FIRST_CATCH_UP;
+    for attempt in 1..=tries {
+        let found = seen_by(accounts, target, &executor).await?;
+        if found.is_some() || is_channel(target) || attempt == tries {
+            return Ok(found);
+        }
+        if !cx.update(|cx| alive(running, cx).map(|running| catching_up(running.read(cx), accounts, cx)))? {
+            return Ok(None);
+        }
+        executor.timer(between).await;
+    }
+    Ok(None)
+}
+
+/// Whether one of `accounts` has had no catch-up since the app started: its store may still lack a chat.
+fn catching_up(running: &Running, accounts: &[Addressed], cx: &App) -> bool {
+    running.bridges().iter().any(|(mri, _, bridge)| {
+        accounts.iter().any(|addressed| &addressed.mri == mri)
+            && bridge.read(cx).models().status.read(cx).catch_ups == 0
+    })
 }
 
 /// What a link opens in the window.
@@ -276,15 +336,19 @@ async fn has_channel(core: &dyn Core, channel: &str, executor: &BackgroundExecut
 
 /// What the window says when no account sees what `target` names.
 fn not_seen(target: &LinkTarget) -> &'static str {
-    let channel = match target {
-        LinkTarget::Chat { .. } => false,
-        LinkTarget::Channel { .. } => true,
-        LinkTarget::Message { conversation, .. } => teams_proto::is_team_thread_id(conversation),
-    };
-    if channel {
+    if is_channel(target) {
         link_notice::NOT_IN_CHANNEL
     } else {
         link_notice::NOT_IN_CHAT
+    }
+}
+
+/// Whether `target` is a channel, or a message in one.
+fn is_channel(target: &LinkTarget) -> bool {
+    match target {
+        LinkTarget::Chat { .. } => false,
+        LinkTarget::Channel { .. } => true,
+        LinkTarget::Message { conversation, .. } => teams_proto::is_team_thread_id(conversation),
     }
 }
 

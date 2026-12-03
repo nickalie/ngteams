@@ -6,8 +6,8 @@
 //! `--forget` and `--account`), and again, for a few seconds, when the first account turns out to be held by another
 //! app (one still starting, which locks its accounts before it serves its socket). The socket is the one the app
 //! would serve on itself: `--ctl-socket`, else the personal one. Every wait is short ([`TIMEOUTS`]) but a link's
-//! answer, which may wait for its meeting to be read and so is waited for past the app's own bound on that
-//! ([`CALENDAR_ANSWER`], as `ngteamsctl` waits for a calendar read):
+//! answer, which may wait for its meeting, its chat or its channel's teams to be read and so is waited for past the
+//! app's own bound on that ([`CALENDAR_ANSWER`], as `ngteamsctl` waits for a calendar read):
 //!
 //! - nobody behind the socket (no file, or a stale one left by an app that ended): [`HandOff::NotRunning`], and this
 //!   launch starts the app (whose server replaces the stale file);

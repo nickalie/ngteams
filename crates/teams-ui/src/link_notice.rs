@@ -1,5 +1,6 @@
-//! What the window says when a Teams link can't be opened, as Teams says it: a dialog with the reason and OK
-//! ("We can't take you to that message because it's in a chat you're not in.").
+//! What the window says when a Teams link can't be opened: a dialog with the reason and OK, as Teams shows it for a
+//! chat the account isn't in ("We can't take you to that message because it's in a chat you're not in."). Teams showed
+//! nothing for a channel's link; the client uses the same dialog there, with words of its own.
 
 use gpui::{
     Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render,
@@ -14,7 +15,8 @@ use crate::theme;
 
 /// Teams' words for a link to a chat, or a message in one, that the account isn't in.
 pub const NOT_IN_CHAT: &str = "We can't take you to that message because it's in a chat you're not in.";
-/// The same for a channel, or a message in one, that the account doesn't see.
+/// The client's own words, in the form of [`NOT_IN_CHAT`], for a channel, or a message in one, that the account
+/// doesn't see (Teams showed nothing there).
 pub const NOT_IN_CHANNEL: &str = "We can't take you to that channel because it's in a team you're not in.";
 
 /// The dialog (see the module docs).

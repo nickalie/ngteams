@@ -955,8 +955,9 @@ link (what Teams' Copy link gives, on `teams.cloud.microsoft`, `teams.microsoft.
 [chat.md](protocol/chat.md#links-to-a-chat-a-channel-or-a-message)) opens that chat, channel, or message in its chat
 or channel thread. The app opens it in the first account of the link's tenant (each account when the link names
 none, the one shown first) whose store has the chat or whose teams list the channel. If no account sees it, the window
-says so as Teams does, and the launch exits 1 with that message. A tenant that no account here has, or whose account
-is signed out, is said too. Any other link shows the window and says that it was not opened. With nobody behind the socket (no file, or a stale one) the launch starts the app, which
+says so in a dialog (with Teams' words for a chat, the client's own for a channel), and the launch exits 1 with that
+message. A chat that no store has yet is looked for again for some seconds while an account's first catch-up hasn't
+come. A tenant that no account here has, or whose account is signed out, is said in the same dialog too. Any other link shows the window and says that it was not opened. With nobody behind the socket (no file, or a stale one) the launch starts the app, which
 opens a given link once up. An app that takes the connection but doesn't answer in time (a second to connect, five
 to answer, a link's up to 95), or answers an error, is said and the launch exits 1 without starting another app;
 one still starting (holding its accounts before it serves) is asked again for 15 seconds. `--forget`, `--account`,

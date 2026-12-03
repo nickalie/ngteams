@@ -417,7 +417,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "is_false")]
         series: bool,
     },
-    /// Open a Teams link (a meeting's join link) as the app would.
+    /// Open a Teams link (a meeting's join link, or a chat's, a channel's or a message's link) as the app would.
     OpenLink { url: String },
     /// Save attachments of a message in the folder `dir` (an absolute path), each file by the name it has in the
     /// message. The app reads them as the chat view reads them, so the client gets no token.

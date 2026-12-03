@@ -46,7 +46,8 @@ use teams_ctl::protocol::{
 };
 use teams_ctl::{ClientError, LineReader, RequestLine, Timeouts, codec};
 use teams_mock::{
-    AB_CHAT, ABC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, ECHO, LAB_A, LAB_B, MIDDLE_TIER_BASE, TEAM_CHANNEL,
+    AB_CHAT, ABC_CHAT, AC_CHAT, CHAT_BASE, CSA_BASE, ChatServiceMock, ECHO, LAB_A, LAB_B, MIDDLE_TIER_BASE,
+    TEAM_CHANNEL,
 };
 use teams_proto::{Author, Client, Credentials, HttpTransport, MeetingInfo, Mri};
 use teams_store::Store;
@@ -55,6 +56,7 @@ use teams_ui::calls::Prejoin;
 use teams_ui::{Calls, SettingsFile, ViewTrace};
 
 const UPN: &str = "bot-a@lab.example.test";
+const UPN_B: &str = "bot-b@lab.example.test";
 /// The made-up meeting's chat, its organizer and tenant.
 const THREAD: &str = "19:meeting_SyntheticHandoff@thread.v2";
 const ORGANIZER: &str = "00000000-0000-4000-8000-00000000000b";
@@ -111,6 +113,16 @@ impl Running {
 
     /// a's app on the mock under `dir`, serving at [`socket_of`] it.
     fn start_in(dir: tempfile::TempDir, calls: bool) -> Self {
+        Self::start_accounts(dir, calls, None)
+    }
+
+    /// The app of a and of b, b's sign-in of tenant `b_tenant`, a shown.
+    fn start_with_b(b_tenant: &str) -> Self {
+        Self::start_accounts(tempfile::tempdir().unwrap(), false, Some(b_tenant))
+    }
+
+    /// a's app, and b's when `b_tenant` names its tenant, on the mock under `dir`.
+    fn start_accounts(dir: tempfile::TempDir, calls: bool, b_tenant: Option<&str>) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -121,6 +133,10 @@ impl Running {
             let _entered = runtime.enter();
             a_engine(&mock, &dir)
         };
+        let others = b_tenant.map_or_else(Vec::new, |tenant| {
+            let _entered = runtime.enter();
+            vec![started_as(engine_of(&mock, &dir, LAB_B, "bot-b"), UPN_B, LAB_B, tenant)]
+        });
         let socket = socket_of(dir.path());
         let cx = TestAppContext::single();
         let calls = calls.then(|| PersonalCalls {
@@ -137,7 +153,7 @@ impl Running {
                 calls,
                 ..started(handle)
             },
-            others: Vec::new(),
+            others,
             settings: app::settings(SettingsFile::new(dir.path().join("settings.toml")), None),
             bus: Err(BusError::NotGiven),
             sign_in_again: Rc::new(|_| Rc::new(|_| {})),
@@ -200,7 +216,12 @@ fn calls(cx: &gpui::App) -> Entity<Calls> {
 
 /// a's engine on the mock without a push channel or calling.
 fn a_engine(mock: &ChatServiceMock, dir: &tempfile::TempDir) -> EngineHandle {
-    let tokens = Arc::new(Tokens(mock.token(LAB_A).unwrap()));
+    engine_of(mock, dir, LAB_A, "bot-a")
+}
+
+/// The engine of lab account `mri`, named `name`, on the mock without a push channel or calling.
+fn engine_of(mock: &ChatServiceMock, dir: &tempfile::TempDir, mri: &str, name: &str) -> EngineHandle {
+    let tokens = Arc::new(Tokens(mock.token(mri).unwrap()));
     let origin = mock.origin();
     let http = || {
         HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
@@ -210,9 +231,9 @@ fn a_engine(mock: &ChatServiceMock, dir: &tempfile::TempDir) -> EngineHandle {
     };
     engine::start(Parts {
         calls: None,
-        store: Store::open(&dir.path().join("a.sqlite")).unwrap(),
+        store: Store::open(&dir.path().join(format!("{name}.sqlite"))).unwrap(),
         client: Arc::new(Client::new(http().with_csa(CSA_BASE).unwrap())),
-        outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(LAB_A), "bot-a")),
+        outbox: Outbox::new(Arc::new(http()), Author::new(Mri::new(mri), name)),
         push: None,
         options: EngineOptions::default(),
         known_names: Vec::new(),
@@ -223,9 +244,14 @@ fn a_engine(mock: &ChatServiceMock, dir: &tempfile::TempDir) -> EngineHandle {
 /// a's engine as the app starts an account: its session only for the sign-out watch, reaching nothing (an empty
 /// in-memory store, a loopback port nothing listens on).
 fn started(handle: EngineHandle) -> Started<MemorySecretStore> {
-    let account = PersonalAccount::new(UPN, LAB_A.strip_prefix("8:orgid:").unwrap(), teams_mock::TENANT).unwrap();
+    started_as(handle, UPN, LAB_A, teams_mock::TENANT)
+}
+
+/// [`started`] for the account `upn`, `mri`, signed in to `tenant`.
+fn started_as(handle: EngineHandle, upn: &str, mri: &str, tenant: &str) -> Started<MemorySecretStore> {
+    let account = PersonalAccount::new(upn, mri.strip_prefix("8:orgid:").unwrap(), tenant).unwrap();
     let session = Session::new(
-        UPN,
+        upn,
         MemorySecretStore::new(),
         TokenClient::new(EntraConfig::teams_native().with_authority("http://127.0.0.1:9/")).unwrap(),
         AuthzClient::with_endpoint("http://127.0.0.1:9/authz").unwrap(),
@@ -512,18 +538,11 @@ const POST: &str = "1760000300000";
 const REPLY: &str = "1760000300200";
 
 impl Running {
-    /// `url` handed off once a's chats are synced (this engine has no push channel to sync them), until the app has
-    /// read what it names, at most 60 s.
+    /// `url` handed off once, after the shown account's chats are synced (this engine has no push channel to sync
+    /// them).
     fn opened(&self, url: &str) -> HandOff {
         assert!(matches!(self.ask(Request::Sync), Ok(Response::Synced(_))));
-        let start = Instant::now();
-        loop {
-            let handed = self.handed(Request::OpenLink { url: url.to_owned() });
-            if handed == (HandOff::Done { note: None }) || start.elapsed() > Duration::from_secs(60) {
-                return handed;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        self.handed(Request::OpenLink { url: url.to_owned() })
     }
 
     fn ui(&self) -> teams_ctl::protocol::UiState {
@@ -653,6 +672,13 @@ fn a_link_of_another_organization_names_none_of_the_accounts() {
         panic!("opened in an account of another tenant");
     };
     assert!(why.contains("no account here is signed in to"), "{why}");
+    let shown = running.cx.read(|cx| notice(&running.desktop, cx));
+    assert!(
+        shown
+            .as_deref()
+            .is_some_and(|shown| shown.contains("no account here is signed in to")),
+        "{shown:?}"
+    );
     // --account names the account whatever the link's tenant
     let answered = running.ask_as(
         UPN,
@@ -664,6 +690,58 @@ fn a_link_of_another_organization_names_none_of_the_accounts() {
         !matches!(answered, Err(ClientError::Server(ref error)) if error.code == ErrorCode::UnknownAccount),
         "{answered:?}"
     );
+}
+
+#[test]
+fn a_link_opens_in_the_shown_account_that_sees_it_else_in_the_next_one() {
+    let running = Running::start_with_b(teams_mock::TENANT);
+    for account in [UPN, UPN_B] {
+        assert!(matches!(
+            running.ask_as(account, Request::Sync),
+            Ok(Response::Synced(_))
+        ));
+    }
+    assert!(running.ask(Request::SwitchAccount { to: UPN_B.to_owned() }).is_ok());
+    // a and b both have the a↔b chat: b, shown, opens it
+    assert_eq!(running.opened(&chat_link(AB_CHAT)), HandOff::Done { note: None });
+    let ui = running.ui();
+    assert_eq!((ui.shown.as_deref(), ui.chat.as_deref()), (Some(UPN_B), Some(AB_CHAT)));
+    // only a has the a↔c chat
+    assert_eq!(running.opened(&chat_link(AC_CHAT)), HandOff::Done { note: None });
+    let ui = running.ui();
+    assert_eq!((ui.shown.as_deref(), ui.chat.as_deref()), (Some(UPN), Some(AC_CHAT)));
+}
+
+#[test]
+fn a_link_naming_a_tenant_opens_only_in_that_tenants_accounts() {
+    let other = "00000000-0000-4000-8000-0000000000f9";
+    let running = Running::start_with_b(other);
+    for account in [UPN, UPN_B] {
+        assert!(matches!(
+            running.ask_as(account, Request::Sync),
+            Ok(Response::Synced(_))
+        ));
+    }
+    let of = |tenant: &str| {
+        format!(
+            "https://teams.microsoft.com/l/chat/{}/0?tenantId={tenant}",
+            encoded(AC_CHAT)
+        )
+    };
+    // a has the a↔c chat, but the link is of b's tenant, and b isn't in it
+    let HandOff::Failed(why) = running.handed(Request::OpenLink { url: of(other) }) else {
+        panic!("opened in an account of another tenant");
+    };
+    assert!(why.contains("in a chat you're not in"), "{why}");
+    assert_eq!(running.ui().shown.as_deref(), Some(UPN_B));
+    assert_eq!(
+        running.handed(Request::OpenLink {
+            url: of(teams_mock::TENANT)
+        }),
+        HandOff::Done { note: None }
+    );
+    let ui = running.ui();
+    assert_eq!((ui.shown.as_deref(), ui.chat.as_deref()), (Some(UPN), Some(AC_CHAT)));
 }
 
 #[test]
