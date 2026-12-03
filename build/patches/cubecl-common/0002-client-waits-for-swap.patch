@@ -1,0 +1,191 @@
+--- a/src/device/handle/channel.rs
++++ b/src/device/handle/channel.rs
+@@ -819,7 +819,7 @@
+         time::Duration,
+     };
+     use std::{
+-        sync::{Arc, OnceLock},
++        sync::{Arc, Mutex, OnceLock, PoisonError},
+         thread::Thread,
+         vec::Vec,
+     };
+@@ -828,14 +828,14 @@
+     pub const CHANNEL_MAX_TASK: usize = 32;
+ 
+     /// Number of `spin_loop` iterations before the server starts yielding.
+-    /// Gives a hot window to absorb back-to-back submits without any syscall.
+-    /// Short: a model run that submits a batch every few hundred microseconds
+-    /// kept a longer window spinning through all of it, about a core for each
+-    /// run's length, where a client's unpark costs a few microseconds.
+-    const SPIN_BUDGET_SERVER: u32 = 512;
++    /// None: the client that fills a buffer unparks the server. In a model run,
++    /// the spins and yields of the server and of its clients took more CPU than
++    /// the work, and more so on a busy host, where they kept the working
++    /// threads off the cores.
++    const SPIN_BUDGET_SERVER: u32 = 0;
+     /// Number of `thread::yield_now` calls after the spin budget is exhausted,
+     /// before the server parks.
+-    const YIELD_BUDGET_SERVER: u32 = 8;
++    const YIELD_BUDGET_SERVER: u32 = 0;
+     /// First wait of a parked server before it looks at its state again, and
+     /// each wait once a shutdown is requested. A client that fills a buffer
+     /// wakes it at once, so the waits never delay work.
+@@ -846,21 +846,10 @@
+     /// late a parked server notices that its last client is gone.
+     const PARK_STEP_SERVER_MAX: Duration = Duration::from_millis(50);
+ 
+-    /// The client has the buffer to fill plus we add a factor of two to account for the double
+-    /// buffering approach.
+-    const CLIENT_BUDGET_FACTOR: u32 = CHANNEL_MAX_TASK as u32 * 2u32;
+-
+-    /// Number of `spin_loop` iterations on the client before yielding when the
+-    /// queue is full. Longer than the server budget because a producer stall is
+-    /// expected to resolve quickly (the server only needs to swap buffers).
+-    /// Kept at upstream's value: the shorter server budget is not for the client.
+-    const SPIN_BUDGET_CLIENT: u32 = 8192 * CLIENT_BUDGET_FACTOR;
+-    /// Number of `thread::yield_now` calls on the client after the spin budget
+-    /// is exhausted, before dropping to sleeping.
+-    const YIELD_BUDGET_CLIENT: u32 = 64 * CLIENT_BUDGET_FACTOR;
+-    /// Sleep duration on the client once both budgets are exhausted. Kept short
+-    /// to avoid stalling the producer's critical path.
+-    const SLEEP_STEP_CLIENT: Duration = Duration::from_micros(75);
++    /// Longest wait of a client with a full queue before it looks at the queue
++    /// again. The server unparks it when it swaps the buffers, so this bounds
++    /// only a lost wake-up.
++    const PARK_STEP_CLIENT: Duration = Duration::from_millis(1);
+ 
+     /// The client-side handle used to enqueue tasks.
+     pub struct DeviceClient {
+@@ -920,19 +909,11 @@
+ 
+         /// Atomically reserves a slot in the buffer and writes the task.
+         pub fn enqueue<F: FnOnce() + Send + 'static>(&self, func: F) -> Result<(), CallError> {
+-            let mut idle_count: u32 = 0;
+             loop {
+                 let index = self.state.available_index.fetch_add(1, Ordering::Acquire) as usize;
+                 if index >= CHANNEL_MAX_TASK {
+-                    // The queue is full; back off until the server flushes/swaps buffers.
+-                    if idle_count < SPIN_BUDGET_CLIENT {
+-                        spin_loop();
+-                    } else if idle_count < SPIN_BUDGET_CLIENT + YIELD_BUDGET_CLIENT {
+-                        std::thread::yield_now();
+-                    } else {
+-                        std::thread::sleep(SLEEP_STEP_CLIENT);
+-                    }
+-                    idle_count = idle_count.saturating_add(1);
++                    // The queue is full; wait until the server swaps the buffers.
++                    self.state.wait_for_swap();
+                     continue;
+                 }
+ 
+@@ -967,9 +948,48 @@
+         parked: AtomicBool,
+         /// The runner id (for debugging purposes).
+         runner_id: RunnerId,
++        /// Whether `waiters` holds a client. Set and cleared with `waiters` locked.
++        has_waiters: AtomicBool,
++        /// The clients that wait for the server to swap the buffers.
++        waiters: Mutex<Vec<Thread>>,
+     }
+ 
+     impl State {
++        /// Parks a client with a full queue until the server swaps the buffers
++        /// ([`State::wake_waiters`]), or for [`PARK_STEP_CLIENT`] at most.
++        ///
++        /// # Notes
++        ///
++        /// The flag is raised before the index is read again, and the server
++        /// reads the flag after it resets the index, both sequentially
++        /// consistent: either this client sees the reset and does not park, or
++        /// the server sees the flag and unparks it.
++        fn wait_for_swap(&self) {
++            {
++                let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
++                waiters.push(std::thread::current());
++                self.has_waiters.store(true, Ordering::SeqCst);
++            }
++            if self.available_index.load(Ordering::SeqCst) as usize >= CHANNEL_MAX_TASK {
++                std::thread::park_timeout(PARK_STEP_CLIENT);
++            }
++        }
++
++        /// Unparks the clients that wait for the buffers to swap.
++        fn wake_waiters(&self) {
++            if !self.has_waiters.load(Ordering::SeqCst) {
++                return;
++            }
++            let waiters = {
++                let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
++                self.has_waiters.store(false, Ordering::SeqCst);
++                core::mem::take(&mut *waiters)
++            };
++            for waiter in waiters {
++                waiter.unpark();
++            }
++        }
++
+         /// Fills the rest of the current queue with no-op tasks so a partially
+         /// filled buffer reaches [`CHANNEL_MAX_TASK`] and the server swaps it in.
+         ///
+@@ -1074,6 +1094,8 @@
+                 server: OnceLock::new(),
+                 parked: AtomicBool::new(false),
+                 runner_id,
++                has_waiters: AtomicBool::new(false),
++                waiters: Mutex::new(Vec::new()),
+             });
+ 
+             Self {
+@@ -1219,6 +1241,7 @@
+             //
+             // It is very important to be the last thing to reset.
+             self.state.available_index.store(0, Ordering::SeqCst);
++            self.state.wake_waiters();
+         }
+     }
+ }
+@@ -1328,6 +1351,44 @@
+         assert_eq!(completed_count.load(Ordering::SeqCst), 32);
+     }
+ 
++    /// Clients that fill the queue faster than a slow server runs it wait for
++    /// each swap, and every task runs once.
++    #[test]
++    #[cfg(not(miri))]
++    fn test_clients_with_a_full_queue_wait_for_the_swap() {
++        use alloc::vec::Vec;
++        use std::thread;
++
++        const THREADS: usize = 4;
++        const TASKS: usize = 20 * CHANNEL_MAX_TASK;
++        let fixture = mock_fixture();
++        let device_id = fixture.device_id();
++        let completed = Arc::new(AtomicUsize::new(0));
++        let clients: Vec<_> = (0..THREADS)
++            .map(|_| {
++                let completed = Arc::clone(&completed);
++                thread::spawn(move || {
++                    let handle = DeviceHandle::<MockService, ChannelDeviceHandle>::new(device_id);
++                    for index in 0..TASKS {
++                        let completed = Arc::clone(&completed);
++                        handle.submit(move |_| {
++                            if index % CHANNEL_MAX_TASK == 0 {
++                                std::thread::sleep(Duration::from_micros(200));
++                            }
++                            completed.fetch_add(1, Ordering::SeqCst);
++                        });
++                    }
++                    let _ = handle.submit_blocking(|_| {});
++                })
++            })
++            .collect();
++        for client in clients {
++            client.join().unwrap();
++        }
++
++        assert_eq!(completed.load(Ordering::SeqCst), THREADS * TASKS);
++    }
++
+     #[test]
+     fn test_manual_flush_for_partial_buffer() {
+         let handle = mock_fixture();

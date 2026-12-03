@@ -40,12 +40,13 @@
 #   image-webp    bound cumulative Huffman group, tree and lookup-table allocations to 16 MiB per lossless decoder,
 #                  including compressed alpha, and check VP8 dimensions before allocating frame buffers;
 #                  the image wrapper does not forward its allocation limit.
-#   cubecl-common  our own: a device channel server spins a short time after a batch (512 spins and 8 yields, not
-#                  8192 and 64; a client with a full queue keeps upstream's budgets), then parks for a time that
-#                  doubles from 150 us to 50 ms, and a shutdown request wakes it (0001). The long spin and the fixed
-#                  150 us park used about 4% of a core in cubecl's idle threads of the GPU segmentation
-#                  (crates/teams-media/src/video/effects/gpu.rs). Keep it until upstream spins less and backs its
-#                  idle park off (0.11.4 and 0.12.0-pre.3 do not).
+#   cubecl-common  our own: a device channel server parks for a time that doubles from 150 us to 50 ms, and a
+#                  shutdown request wakes it (0001). The fixed 150 us park used about 4% of a core in cubecl's idle
+#                  threads of the GPU segmentation (crates/teams-media/src/video/effects/gpu.rs). Neither the server
+#                  nor a client spins or yields: a client with a full queue parks until the server swaps the
+#                  buffers, and the server parks until a client fills one (0002). The spins of each model run took
+#                  more CPU than its work. Keep it until upstream stops the spins and backs its idle park off
+#                  (0.11.4 and 0.12.0-pre.3 do not).
 #
 # Each source is the crates.io archive of the crate's VERSION, verified against SHA256 below (the release's crates.io
 # checksum: the `cksum` of its line in https://index.crates.io/<prefix>/<crate>, also what Cargo.lock recorded for the

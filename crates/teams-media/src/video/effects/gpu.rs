@@ -14,9 +14,10 @@
 //!   [`AGREE`]; a driver that computes something else is left alone.
 //! - **Dropped when it fails**: a run that fails or panics (a lost device) turns the GPU off for the rest of the
 //!   process ([`disable`]); the CPU takes over from that frame.
-//! - **Quiet when idle**: cubecl's channel threads (`DSU-*`, `DSD-*`) spin only briefly after a batch and then
-//!   park for longer and longer (`build/patches/cubecl-common`). With no frames they use about 0.1% of a core, not
-//!   about 4% as released; at 30 frames a second they still use about 40-50% (about 60% as released).
+//! - **No spin**: cubecl's channel threads (`DSU-*`, `DSD-*`) and the thread that runs the model park while they
+//!   wait, and a parked server parks for longer and longer (`build/patches/cubecl-common`). With no frames they use
+//!   about 0.1% of a core, not about 4% as released. Each run costs about 6 ms of CPU, not about 9 ms (more on a busy
+//!   host, where the spins kept the working threads off the cores).
 //!
 //! The runtimes' own configuration files (`cubecl.toml`, `burn.toml` in the working directory or above) are never
 //! read: their defaults are set first, so nothing on disk changes how the app runs and nothing is cached to disk.

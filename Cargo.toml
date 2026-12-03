@@ -538,9 +538,9 @@ webrtc-sys = { path = "vendor/webrtc-sys" }
 # torch-sys 0.22's zip 0.6.6 (GHSA zip cloaking, AES HMAC bypass), though no build enables the backend. The stub keeps
 # the vulnerable zip out of the lockfile. Remove it with the move to burn 0.23, which drops burn-tch.
 burn-tch = { path = "vendor/burn-tch" }
-# cubecl-common 0.11.3 plus build/patches/cubecl-common (scripts/vendor-crates.sh): a device channel server of the GPU
-# segmentation spins only briefly after a batch and then parks sooner, for a time that doubles up to 50 ms. Thus
-# cubecl's `DSU-*`/`DSD-*` threads use about 0.1% of a core with no frames, not about 4%; at 30 frames a second they
-# still use about 40-50% (crates/teams-media/src/video/effects/gpu.rs). Keep it until upstream spins less and backs
-# its idle park off (0.11.4 and 0.12.0-pre.3 do not).
+# cubecl-common 0.11.3 plus build/patches/cubecl-common (scripts/vendor-crates.sh): the device channel of the GPU
+# segmentation does not spin. A server parks for a time that doubles up to 50 ms, and a client with a full queue parks
+# until the server swaps the buffers. Thus cubecl's `DSU-*`/`DSD-*` threads use about 0.1% of a core with no frames,
+# not about 4%, and a model run costs about a third less CPU (crates/teams-media/src/video/effects/gpu.rs). Keep it
+# until upstream stops the spins and backs its idle park off (0.11.4 and 0.12.0-pre.3 do not).
 cubecl-common = { path = "vendor/cubecl-common" }
