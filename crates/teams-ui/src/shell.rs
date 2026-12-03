@@ -2825,11 +2825,7 @@ impl Shell {
     /// Opens chat or channel `id` ([`Shell::open_chat`], [`Shell::open_channel_id`]) at its newest messages, with no
     /// thread pane, as Teams opens a plain link to it.
     pub fn open_at_newest(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if teams_proto::is_team_thread_id(&id) {
-            self.open_channel_id(id.clone(), window, cx);
-        } else {
-            self.open_chat(id.clone(), window, cx);
-        }
+        self.open_conversation(id.clone(), window, cx);
         if self.main == Main::Channel(id.clone()) {
             if let Some((channel, _)) = &self.channel {
                 channel.update(cx, ChannelView::open_at_newest);
@@ -2844,11 +2840,7 @@ impl Shell {
     /// Opens a message's chat ([`Shell::open_chat`]) at the message: the chat view reads back to it, shows it and
     /// selects it ([`ChatView::reveal`]); a channel's opens at the message's thread ([`ChannelView::reveal`]).
     pub fn open_message(&mut self, target: HitTarget, window: &mut Window, cx: &mut Context<Self>) {
-        if teams_proto::is_team_thread_id(&target.conversation) {
-            self.open_channel_id(target.conversation.clone(), window, cx);
-        } else {
-            self.open_chat(target.conversation.clone(), window, cx);
-        }
+        self.open_conversation(target.conversation.clone(), window, cx);
         if self.main == Main::Channel(target.conversation.clone()) {
             if let Some((channel, _)) = &self.channel {
                 let thread = target.thread.unwrap_or_else(|| target.message.clone());
@@ -2863,6 +2855,15 @@ impl Shell {
         }
         if let Some(chat) = &self.chat {
             chat.update(cx, |chat, cx| chat.reveal(target.arrival_time, target.message, cx));
+        }
+    }
+
+    /// Opens channel `id` ([`Shell::open_channel_id`]) or chat `id` ([`Shell::open_chat`]).
+    fn open_conversation(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if teams_proto::is_team_thread_id(&id) {
+            self.open_channel_id(id, window, cx);
+        } else {
+            self.open_chat(id, window, cx);
         }
     }
 

@@ -1257,7 +1257,8 @@ pub struct ChatView {
     bar_hovered: Option<String>,
     placed: Placed,
     selected: Option<String>,
-    /// The message a link selected ([`ChatView::reveal`]): Teams shows no hover bar on it until the selection moves.
+    /// The message a link, a search hit or an activity item opened the view at ([`ChatView::reveal`]): Teams shows no
+    /// hover bar on it until the selection moves.
     linked: Option<String>,
     focus: ListFocus,
     traced: Option<Vec<Traced>>,
@@ -2187,11 +2188,7 @@ impl ChatView {
         self.linked = Some(message.clone());
         self.list.pause_following_tail();
         // in the middle of the view, as a quote's click puts its message: the pill at the foot never covers it
-        self.list.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(0.0),
-        });
-        self.quote.centring = Some((index, false));
+        self.scroll_to_centre(index);
         self.trace.record(
             &TraceLine::new(self.trace_view(), "revealed")
                 .conversation(&self.conversation)
@@ -2255,11 +2252,7 @@ impl ChatView {
     fn flash(&mut self, index: usize, id: String, cx: &mut Context<Self>) {
         self.quote.going_to = None;
         self.quote.flashes += 1;
-        self.list.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(0.0),
-        });
-        self.quote.centring = Some((index, false));
+        self.scroll_to_centre(index);
         self.trace.record(
             &TraceLine::new(self.trace_view(), "quoted shown")
                 .conversation(&self.conversation)
@@ -2285,6 +2278,15 @@ impl ChatView {
                     .messages([id.as_str()]),
             );
         }
+    }
+
+    /// Puts row `index` at the top, to be centred once a frame lays it out there ([`ChatView::centre`]).
+    fn scroll_to_centre(&mut self, index: usize) {
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.0),
+        });
+        self.quote.centring = Some((index, false));
     }
 
     /// Once a frame has laid out the row a quote's click or a revealed message put at the top, scrolls it to the middle of the view (as far

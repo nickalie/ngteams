@@ -845,6 +845,17 @@ fn scrolled_up_the_pill_shows_and_takes_the_list_back_to_the_newest() {
 }
 
 #[test]
+fn the_newest_row_in_the_lists_bottom_padding_is_not_shown_whole() {
+    let rig = rig_with(many(100));
+    let (view, cx) = chat_window(&rig, Arc::new(ViewTrace::off()));
+    // less than the list's 12 px bottom padding: the row still ends above the list's bottom edge
+    scroll_up(cx, 6.0);
+    draw(cx);
+    assert!(cx.update(|_, cx| view.read(cx).scrolled_up()));
+    assert!(cx.debug_bounds("jump-to-newest").is_some());
+}
+
+#[test]
 fn the_wheel_scrolls_an_active_chat_that_sends_read_receipts() {
     // the list's scroll handler runs while the list holds its own state: a receipt's check of the list waits for it
     let rig = rig_with(many(100));
