@@ -9,6 +9,9 @@
 //! - A channel's link opens the channel. A post's link opens the channel at the post. A reply's opens its thread.
 //! - A chat's link and a channel's link that the account does not see: the launch fails with Teams' words, and the
 //!   window shows them in a dialog, in Teams Light and Dark. Enter closes the dialog, and what was shown stays.
+//! - The `msteams://teams.microsoft.com/l/…` form opens its chat. Two links handed one right after the other end
+//!   on the second. A malformed link only shows the window. A link of a tenant that no account has fails, and the
+//!   window says so in the dialog, in Teams Light and Dark.
 //!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1046-*.png`; `QA_OL_EVIDENCE` names a
 //! directory that gets a copy of each and the notes. Without weston 15, niri or `dbus-daemon` it says so and passes,
@@ -330,7 +333,8 @@ fn flows(user: &mut User<'_>, linked: &str) -> SandboxResult {
     user.shot("1-started-with-group-chat")?;
     chats(user, linked)?;
     channel(user)?;
-    not_seen(user)
+    not_seen(user)?;
+    forms_and_bad_input(user)
 }
 
 fn chats(user: &mut User<'_>, linked: &str) -> SandboxResult {
@@ -364,8 +368,10 @@ fn channel(user: &mut User<'_>) -> SandboxResult {
     note(&format!("post link: thread {}", state["channel"]["thread"]));
     user.shot("5-post")?;
     user.opens(&post_link(REPLY, POST))?;
-    user.until("the reply's link opened its thread", |state| {
-        state["channel"]["id"] == TEAM_CHANNEL && state["channel"]["thread"] == POST
+    user.until("the reply's link opened its thread at the reply", |state| {
+        state["channel"]["id"] == TEAM_CHANNEL
+            && state["channel"]["thread"] == POST
+            && state["channel"]["thread_selected"] == REPLY
     })?;
     user.shot("6-reply-in-thread")?;
     Ok(())
@@ -399,6 +405,68 @@ fn not_seen(user: &mut User<'_>) -> SandboxResult {
             format!("what was shown changed: {state}")
         })?;
         user.shot(name)?;
+        user.keys(&["enter"])?;
+        user.until("Enter closed the notice", |state| state["notice"].is_null())?;
+    }
+    user.ask("theme light")?;
+    Ok(())
+}
+
+/// A tenant that no account here has.
+const OTHER_TENANT: &str = "00000000-0000-4000-8000-0000000000f9";
+
+fn forms_and_bad_input(user: &mut User<'_>) -> SandboxResult {
+    let slashes = format!("msteams://teams.microsoft.com/l/chat/{}/0", encoded(AB_CHAT));
+    user.opens(&slashes)?;
+    user.until("the msteams:// link opened its chat", |state| state["chat"] == AB_CHAT)?;
+    user.shot("9-msteams-slashes-chat")?;
+    let first = user.hand(&chat_link(ABC_CHAT));
+    let second = user.hand(&channel_link(TEAM_CHANNEL));
+    note(&format!("back to back: {first:?}, then {second:?}"));
+    ensure(
+        first == HandOff::Done { note: None } && second == HandOff::Done { note: None },
+        || format!("back to back: {first:?}, {second:?}"),
+    )?;
+    user.until("the second link of two won", |state| {
+        state["channel"]["id"] == TEAM_CHANNEL && state["main"].as_str().is_some_and(|main| main.starts_with("Channel"))
+    })?;
+    user.shot("10-back-to-back")?;
+    let malformed = format!("https://teams.microsoft.com/l/message/{AB_CHAT}/not-a-message-id");
+    let handed = user.hand(&malformed);
+    note(&format!("malformed link: {handed:?}"));
+    let HandOff::Done { note: Some(said) } = handed else {
+        return Err(format!("malformed link: {handed:?}").into());
+    };
+    ensure(said.contains("window is shown"), || format!("malformed link: {said}"))?;
+    let state = user.state()?;
+    ensure(
+        state["channel"]["id"] == TEAM_CHANNEL && state["notice"].is_null(),
+        || format!("a malformed link changed the window: {state}"),
+    )?;
+    user.shot("11-malformed")?;
+    other_tenant(user)
+}
+
+fn other_tenant(user: &mut User<'_>) -> SandboxResult {
+    let link = channel_link(TEAM_CHANNEL).replace(TENANT, OTHER_TENANT);
+    for theme in ["light", "dark"] {
+        user.ask(&format!("theme {theme}"))?;
+        let HandOff::Failed(why) = user.hand(&link) else {
+            return Err(format!("{link}: opened in an account of another tenant").into());
+        };
+        note(&format!("other tenant: the launch says {why:?}"));
+        ensure(why.contains("no account here is signed in to"), || {
+            format!("{why}: unclear")
+        })?;
+        let state = user.until("the window's notice", |state| {
+            state["notice"]
+                .as_str()
+                .is_some_and(|notice| notice.contains("no account here is signed in to"))
+        })?;
+        ensure(state["channel"]["id"] == TEAM_CHANNEL, || {
+            format!("what was shown changed: {state}")
+        })?;
+        user.shot(&format!("12-other-tenant-{theme}"))?;
         user.keys(&["enter"])?;
         user.until("Enter closed the notice", |state| state["notice"].is_null())?;
     }

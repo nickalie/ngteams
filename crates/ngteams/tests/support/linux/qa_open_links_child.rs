@@ -221,6 +221,7 @@ fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         json!({
             "id": channel.channel(),
             "thread": channel.thread().map(|(id, _)| id.to_owned()),
+            "thread_selected": channel.thread().and_then(|(_, thread)| thread.read(cx).selected().map(str::to_owned)),
         })
     });
     let notice = shell

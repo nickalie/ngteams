@@ -842,6 +842,80 @@ fn a_link_naming_a_tenant_opens_only_in_that_tenants_accounts() {
 }
 
 #[test]
+fn a_chat_or_channel_link_opens_behind_a_meeting_pre_join_and_leaves_it_alone() {
+    let running = Running::start(true);
+    assert!(matches!(running.ask(Request::Sync), Ok(Response::Synced(_))));
+    assert_eq!(
+        running.handed(Request::OpenLink { url: msteams_link() }),
+        HandOff::Done { note: None }
+    );
+    let before = running.prejoin().expect("the meeting's pre-join");
+    for (link, view, opened) in [
+        (format!("msteams:/l/chat/{}/0", encoded(AB_CHAT)), View::Chat, AB_CHAT),
+        (
+            format!(
+                "msteams://teams.microsoft.com/l/channel/{}/Made%20up",
+                encoded(TEAM_CHANNEL)
+            ),
+            View::Channel,
+            TEAM_CHANNEL,
+        ),
+    ] {
+        assert_eq!(
+            running.handed(Request::OpenLink { url: link.clone() }),
+            HandOff::Done { note: None },
+            "{link}"
+        );
+        let ui = running.ui();
+        assert_eq!((ui.view, ui.chat.as_deref()), (view, Some(opened)), "{link}");
+        let after = running
+            .prejoin()
+            .unwrap_or_else(|| panic!("{link}: the pre-join closed"));
+        assert_eq!(after.to_join.chat(), before.to_join.chat(), "{link}");
+        assert!(!after.joining, "{link}: nothing is joined");
+    }
+}
+
+#[test]
+fn two_links_handed_at_once_both_answer_and_one_of_them_shows() {
+    let running = Running::start(false);
+    assert!(matches!(running.ask(Request::Sync), Ok(Response::Synced(_))));
+    let socket = running.socket.clone();
+    let (first, second) = pumped_advancing(&running.cx, Duration::from_millis(10), move || {
+        let other = std::thread::spawn({
+            let socket = socket.clone();
+            move || {
+                handoff::hand_off(
+                    &socket,
+                    Request::OpenLink {
+                        url: chat_link(AC_CHAT),
+                    },
+                    handoff::TIMEOUTS,
+                )
+            }
+        });
+        let first = handoff::hand_off(
+            &socket,
+            Request::OpenLink {
+                url: channel_link(teams_mock::TENANT),
+            },
+            handoff::TIMEOUTS,
+        );
+        (first, other.join().unwrap())
+    });
+    assert_eq!(first, HandOff::Done { note: None });
+    assert_eq!(second, HandOff::Done { note: None });
+    let ui = running.ui();
+    assert!(
+        matches!(
+            (ui.view, ui.chat.as_deref()),
+            (View::Channel, Some(TEAM_CHANNEL)) | (View::Chat, Some(AC_CHAT))
+        ),
+        "{ui:?}"
+    );
+}
+
+#[test]
 fn the_desktop_entry_hands_links_over_and_the_installer_keeps_that() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = std::fs::read_to_string(root.join("packaging/com.nickalie.ngteams.desktop")).unwrap();
