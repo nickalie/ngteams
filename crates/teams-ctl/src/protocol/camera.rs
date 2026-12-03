@@ -43,3 +43,48 @@ pub struct ThreadCpuRow {
     /// The share of one core, in percent.
     pub percent: u32,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(cpu: Vec<ThreadCpuRow>) -> CameraStats {
+        CameraStats {
+            window_ms: 10_000,
+            age_ms: 2_500,
+            frames: 300,
+            dropped: 1,
+            adapted: 99,
+            stages: vec![StageRow {
+                stage: "refine".to_owned(),
+                count: 300,
+                mean_us: 4_250,
+                p95_us: 6_000,
+                max_us: 9_000,
+            }],
+            cpu,
+        }
+    }
+
+    #[test]
+    fn a_window_with_cpu_rows_crosses_the_wire() -> Result<(), serde_json::Error> {
+        let stats = window(vec![ThreadCpuRow {
+            threads: "camera".to_owned(),
+            percent: 74,
+        }]);
+        let json = serde_json::to_value(&stats)?;
+        assert_eq!(json["stages"][0]["p95_us"], 6_000);
+        assert_eq!(json["cpu"][0]["threads"], "camera");
+        assert_eq!(serde_json::from_value::<CameraStats>(json)?, stats);
+        Ok(())
+    }
+
+    #[test]
+    fn a_window_without_cpu_rows_leaves_them_out() -> Result<(), serde_json::Error> {
+        let stats = window(Vec::new());
+        let line = serde_json::to_string(&stats)?;
+        assert!(!line.contains("cpu"));
+        assert_eq!(serde_json::from_str::<CameraStats>(&line)?, stats);
+        Ok(())
+    }
+}
