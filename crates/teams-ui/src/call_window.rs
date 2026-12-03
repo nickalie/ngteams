@@ -7,7 +7,8 @@
 //!   far end hung up, it dropped or never connected) keeps its window on how it ended ([`CallStage`]: who it was
 //!   with, why it ended in plain words, how long it lasted, Call back or Rejoin, Close) until it is closed, by Close,
 //!   the window's own close or by itself a few seconds later; a test call's window stays on its results until it is
-//!   closed, as Teams' test call does. A new call takes the window of the last call's end.
+//!   closed, as Teams' test call does. A new call takes the window of the last call's end, so the keyboard stays on
+//!   it.
 //! - **Closing it while the call is up leaves the call** (one hang-up, as the window's Leave asks), as closing Teams'
 //!   call window does, without asking. It isn't opened again for that call by itself; the main window's "Return to
 //!   call" ([`raise`]) brings it back while the call is still up (its leave refused, say), and else brings the open
@@ -307,15 +308,25 @@ impl CallWindows {
         {
             return;
         }
-        self.close(cx);
-        if self.closed.as_ref() != Some(&(key.clone(), call)) {
-            self.open_for(&key, call, cx);
+        if self.closed.as_ref() == Some(&(key.clone(), call)) {
+            self.close(cx);
+            return;
         }
+        // the open window takes the new call: a new window leaves the keyboard on the main window until it maps
+        let last = self.open.take().map(|open| {
+            self.trace_closed(&open, false);
+            open.window
+        });
+        self.open_for(&key, call, last, cx);
     }
 
-    /// Opens the window of account `key`'s call `call`, the keyboard on it.
-    fn open_for(&mut self, key: &str, call: CallId, cx: &mut Context<Self>) {
+    /// Opens the window of account `key`'s call `call`, the keyboard on it: window `last` while it is open.
+    fn open_for(&mut self, key: &str, call: CallId, last: Option<WindowHandle<KitRoot>>, cx: &mut Context<Self>) {
         let Some(account) = self.accounts.iter().find(|account| account.key == key) else {
+            if let Some(last) = last {
+                remove(last, cx);
+                cx.emit(CallWindowsEvent::Closed);
+            }
             return;
         };
         let parts = account.parts.clone();
@@ -343,21 +354,8 @@ impl CallWindows {
                 .collect(),
             shell: Some(parts.clone()),
         };
-        let windows = cx.weak_entity();
-        let mut made: Option<Entity<CallStage>> = None;
-        let options = self.options(cx);
-        let opened = cx.open_window(options, |window, cx| {
-            let stage = cx.new(|cx| CallStage::new(stage_parts, call, cx));
-            stage.read(cx).focus_handle().focus(window, cx);
-            window.on_window_should_close(cx, move |_, cx| {
-                // the window's own close leaves the call, as Teams' does; the platform takes the window away
-                let _ = windows.update(cx, |this, cx| this.closed_by_user(false, cx));
-                true
-            });
-            made = Some(stage.clone());
-            cx.new(|cx| KitRoot::new(stage, window, cx))
-        });
-        let (Ok(window), Some(stage)) = (opened, made) else {
+        let stage = cx.new(|cx| CallStage::new(stage_parts, call, cx));
+        let Some(window) = self.window_for(&stage, last, cx) else {
             return;
         };
         let key = key.to_owned();
@@ -376,6 +374,36 @@ impl CallWindows {
             _events: events,
         });
         cx.notify();
+    }
+
+    /// The window that shows `stage`, the keyboard on it: window `last` while it is open, else a new one.
+    fn window_for(
+        &self,
+        stage: &Entity<CallStage>,
+        last: Option<WindowHandle<KitRoot>>,
+        cx: &mut Context<Self>,
+    ) -> Option<WindowHandle<KitRoot>> {
+        if let Some(last) = last {
+            let shown = last.update(cx, |_, window, cx| {
+                stage.read(cx).focus_handle().focus(window, cx);
+                window.replace_root(cx, |window, cx| KitRoot::new(stage.clone(), window, cx));
+            });
+            if shown.is_ok() {
+                return Some(last);
+            }
+        }
+        let windows = cx.weak_entity();
+        let options = self.options(cx);
+        cx.open_window(options, |window, cx| {
+            stage.read(cx).focus_handle().focus(window, cx);
+            window.on_window_should_close(cx, move |_, cx| {
+                // the window's own close leaves the call, as Teams' does; the platform takes the window away
+                let _ = windows.update(cx, |this, cx| this.closed_by_user(false, cx));
+                true
+            });
+            cx.new(|cx| KitRoot::new(stage.clone(), window, cx))
+        })
+        .ok()
     }
 
     /// How the window opens: centred, Teams' call window's size, the app's app id.

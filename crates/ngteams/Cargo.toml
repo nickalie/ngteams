@@ -333,6 +333,11 @@ name = "qa_blur_call_window"
 harness = false
 
 [[test]]
+# A second test call's window keeps the keyboard after the first one's window closes, in the UI sandbox on the mock
+name = "second_test_call_window"
+harness = false
+
+[[test]]
 # QA of task 575: one message translated from its More options menu, over the mock and an own server, in the UI sandbox
 name = "qa_translate_message_window"
 harness = false

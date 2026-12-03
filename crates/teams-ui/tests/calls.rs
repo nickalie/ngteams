@@ -2654,6 +2654,47 @@ fn a_call_the_far_end_hung_up_keeps_its_window_on_who_ended_it_with_call_back() 
 }
 
 #[test]
+fn a_new_call_takes_the_window_of_the_last_call_s_end_with_the_keyboard() {
+    let rig = calling();
+    let (trace, written) = trace();
+    let (shell, cx) = shell_window(&rig, Some(AB), Arc::clone(&trace));
+    let (windows, asked) = call_windows(&rig, &shell, &trace);
+    registered(&rig);
+    click(cx, "chat-call");
+    status(&rig, 1, CallStatus::Placing);
+    status(&rig, 1, CallStatus::Connected);
+    let first = rig
+        .cx
+        .read(|cx| windows.read(cx).window())
+        .map(|window| window.window_id());
+    status(&rig, 1, CallStatus::Ended(hung_up_by(LAB_B, "Lab Bee")));
+    click(stage(&rig, &windows), "call-end-call-back");
+    status(&rig, 2, CallStatus::Placing);
+    status(&rig, 2, CallStatus::Connected);
+    let now = rig
+        .cx
+        .read(|cx| windows.read(cx).window())
+        .map(|window| window.window_id());
+    assert_eq!(now, first, "no new window: the keyboard stays on the call's");
+    let window = stage(&rig, &windows);
+    assert!(drawn(window, "call-hang-up") && !drawn(window, "call-end"));
+    window.simulate_keystrokes("ctrl-shift-m");
+    window.run_until_parked();
+    assert_eq!(
+        actions(&rig).last(),
+        Some(&CallAction::Mute {
+            call: call(2),
+            muted: true
+        })
+    );
+    let closed = lines(&written, "call-window", "closed");
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0]["call"], 1);
+    assert_eq!(lines(&written, "call-window", "opened").len(), 2);
+    assert!(asked.lock().unwrap().is_empty(), "the app is told of no closed window");
+}
+
+#[test]
 fn a_ring_that_failed_before_it_had_a_window_says_call_failed_in_the_main_window() {
     let rig = calling();
     let (trace, written) = trace();
