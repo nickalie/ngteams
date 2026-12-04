@@ -423,8 +423,11 @@ async fn add_to_team(State(app): State<Arc<App>>, me: Me, Path(team): Path<Strin
 }
 
 /// `DELETE beta/teams/<team>/apps/entitlements/<app>`: the app taken off a team; its bot is told, then leaves the
-/// team's channels.
+/// team's channels. An outgoing webhook of the team goes as [`crate::outgoing::remove`] says.
 async fn remove_from_team(State(app): State<Arc<App>>, me: Me, Path((team, id)): Path<(String, String)>) -> Answer {
+    if let Some(answer) = crate::outgoing::remove(&app, &me.id, &team, &id).await {
+        return Ok(answer);
+    }
     let place = team_place(&app, &me, &team, false).await?;
     let record = super::repo::get(&app.db, &id).await?.ok_or(Refusal::MISSING)?;
     let by = account(&app, &me).await?;

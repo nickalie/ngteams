@@ -1,6 +1,7 @@
 //! AMS under `/ams/`: the objects pictures pasted into messages live in (`docs/protocol/chat.md`, "Pictures sent").
 //! An object is made for chats its maker is in, filled by its maker alone, and read by whoever is a member of one of
-//! those chats when the read arrives.
+//! those chats when the read arrives. An outgoing webhook's picture is an object made for its team's thread, with no
+//! file name.
 
 use std::sync::Arc;
 
@@ -29,6 +30,8 @@ const PICTURE: &str = "pish/image";
 const VIEWS: [&str; 3] = ["imgo", "imgpsh_fullsize", "imgpsh_fullsize_anim"];
 /// Days the media service says an object lives, as Teams' does. Nothing is dropped after them yet.
 const EXPIRY_DAYS: i64 = 25;
+/// The sharing mode of an outgoing webhook's picture, as browser Teams makes it.
+const WEBHOOK_SHARING: &str = "Unknown";
 
 pub(super) fn router(app: &App) -> Router<Arc<App>> {
     let picture = usize::try_from(app.config.media.max_picture_bytes).unwrap_or(usize::MAX);
@@ -55,10 +58,7 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Jso
     if body["type"].as_str() != Some(PICTURE) {
         return Err(Error::Invalid("Only pictures (pish/image) are stored."));
     }
-    let filename = body["filename"]
-        .as_str()
-        .filter(|name| (1..=255).contains(&name.len()) && !name.chars().any(char::is_control))
-        .ok_or(Error::Invalid("The object needs a file name."))?;
+    let filename = filename(&body)?;
     let permissions = body["permissions"]
         .as_object()
         .filter(|chats| (1..=MAX_CHATS).contains(&chats.len()))
@@ -82,6 +82,29 @@ async fn create(State(app): State<Arc<App>>, headers: HeaderMap, Json(body): Jso
     };
     repo::create_object(&app.db, &object, &chats).await?;
     Ok((StatusCode::CREATED, Json(json!({"id": object.id}))).into_response())
+}
+
+/// The object's file name; none for an outgoing webhook's picture, which Teams makes with the sharing mode `Unknown`.
+fn filename(body: &Value) -> Result<&str, Error> {
+    if body.get("filename").is_none() && body["sharingMode"].as_str() == Some(WEBHOOK_SHARING) {
+        return Ok("");
+    }
+    body["filename"]
+        .as_str()
+        .filter(|name| (1..=255).contains(&name.len()) && !name.chars().any(char::is_control))
+        .ok_or(Error::Invalid("The object needs a file name."))
+}
+
+/// An outgoing webhook's picture as a team's owner may set it: the object `id` that `owner` made for `team`. Its
+/// media type and its size; `None` for another object, or one with no bytes yet.
+pub(crate) async fn team_picture(db: &Db, owner: &str, team: &str, id: &str) -> Result<Option<(String, i64)>, DbError> {
+    let Some(object) = repo::object(db, id).await? else {
+        return Ok(None);
+    };
+    if object.owner_id != owner || !repo::object_chats(db, id).await?.iter().any(|chat| chat == team) {
+        return Ok(None);
+    }
+    Ok(object.content_type.map(|content_type| (content_type, object.size)))
 }
 
 async fn fill(

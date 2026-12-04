@@ -42,37 +42,41 @@ impl Fixture {
     }
 
     fn path(&self) -> String {
-        format!("{{MT}}/teams/{}/outgoingWebhooks", self.team)
+        format!("{{MT}}/teams/{}/apps/definitions", self.team)
     }
 
     async fn call(&self, who: usize, method: &str, suffix: &str, body: Option<Value>) -> (u16, Value) {
         call(&self.rig.seats[who], method, &format!("{}{suffix}", self.path()), body).await
     }
 
+    /// `who`'s removal of the webhook `hook`: its entitlement on the team.
+    async fn remove(&self, who: usize, hook: &str) -> u16 {
+        let path = format!("{{MT}}/teams/{}/apps/entitlements/{hook}", self.team);
+        call(&self.rig.seats[who], "DELETE", &path, None).await.0
+    }
+
+    /// The team's webhook definitions as `who` reads the team's apps.
+    async fn hooks(&self, who: usize) -> Vec<Value> {
+        let path = "{MT}/teams/apps/aggregatedEntitlements?appbarview=userpinned";
+        let (status, answer) = call(&self.rig.seats[who], "POST", path, Some(json!([self.team]))).await;
+        assert_eq!(status, 200, "{answer}");
+        let value = &answer["value"];
+        value["teamsEntitlements"][&self.team]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entitlement| value["definitions"].get(entitlement["id"].as_str()?))
+            .filter(|definition| definition.get("customBots").is_some())
+            .cloned()
+            .collect()
+    }
+
     async fn create(&self, receiver: &Receiver) -> (String, String) {
         let (status, made) = self.call(0, "POST", "", Some(form(&receiver.url))).await;
         assert_eq!(status, 201, "the owner can create the webhook");
-        let token = made["value"]["securityToken"].as_str().unwrap().to_owned();
+        let token = made["customBots"][0]["secret"].as_str().unwrap().to_owned();
         receiver.trust(base64::engine::general_purpose::STANDARD.decode(&token).unwrap());
-        (made["value"]["id"].as_str().unwrap().to_owned(), token)
-    }
-
-    async fn members_manage(&self, permitted: bool) {
-        let owner = &self.rig.seats[0];
-        let raw = owner.engine().team_settings(&self.team).await.unwrap().unwrap();
-        let mut settings: Value = serde_json::from_str(&raw).unwrap();
-        settings["userSettings"]["uploadCustomApp"] = json!(permitted);
-        owner
-            .engine()
-            .team_write(
-                teams_proto::TeamWrite::Settings {
-                    team: self.team.clone(),
-                    settings: settings.to_string(),
-                },
-                None,
-            )
-            .await
-            .unwrap();
+        (made["id"].as_str().unwrap().to_owned(), token)
     }
 
     async fn stop(self, secrets: &[String]) {
@@ -89,8 +93,20 @@ impl Fixture {
     }
 }
 
+/// A webhook's manifest as browser Teams sends it; `id` and `secret` empty for a new one.
+fn manifest(id: &str, url: &str, secret: &str) -> Value {
+    json!({
+        "manifestVersion": "0.4", "id": id, "accentColor": "#ffffff", "version": "1",
+        "developerName": "Microsoft", "developerUrl": "https://microsoft.com",
+        "privacyUrl": "https://microsoft.com", "termsOfUseUrl": "https://microsoft.com",
+        "name": "QA Echo", "shortDescription": "Synthetic QA receiver", "longDescription": "Synthetic QA receiver",
+        "smallImageUrl": "", "largeImageUrl": "",
+        "customBots": [{"endpointUrl": url, "secret": secret}],
+    })
+}
+
 fn form(url: &str) -> Value {
-    json!({"name": "QA Echo", "description": "Synthetic QA receiver", "callbackUrl": url})
+    manifest("", url, "")
 }
 
 async fn call(seat: &Seat, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {

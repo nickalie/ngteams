@@ -7,10 +7,11 @@
 //! as a child in the sandbox. Before its window opens, the user makes a team with a member and
 //! a channel through the app's own engine.
 //!
-//! The walk: Manage team > Apps > "Create an outgoing webhook"; the user types the name, the HTTPS address and the
-//! description with the keyboard (Tab between the fields), picks a wrong picture, then a right one, and creates it.
-//! The token shows once; Copy puts it on the clipboard, and the service trusts that copy. The list shows the webhook;
-//! a name the team has and an `http://` address get their words. Edit changes the description. In the channel, the
+//! The walk: Manage team > Apps > "Upload an app" > "Create an outgoing webhook"; the user types the name, the HTTPS
+//! address and the description with the keyboard (Tab between the fields), picks a wrong picture, then a right one,
+//! and creates it. The token shows once; Copy puts it on the clipboard, and the service trusts that copy. The list
+//! shows the webhook; an `http://` address says "Not a valid URL", and a name the team has, which the server refuses,
+//! says "Error submitting webhook!". Edit changes the description. In the channel, the
 //! user types `@Ech` in the box, picks the webhook from the picker and posts; the service gets the signed post and
 //! answers in text, and a second post gets a card. The thread shows both replies under the webhook's name with the
 //! App mark. Remove asks, then takes the webhook off the list.
@@ -53,7 +54,7 @@ use teams_ui::rich_text::Block;
 use teams_ui::shell::Shell;
 use teams_ui::tray::{MENU_PATH, MENU_QUIT};
 use teams_ui::view::Root;
-use teams_ui::webhook_dialog::{NAME_TAKEN, NOT_HTTPS, WebhookDialog};
+use teams_ui::webhook_dialog::{NOT_A_VALID_URL, PICTURE_NOT_PNG, SUBMIT_FAILED, WebhookDialog};
 use teams_ui::window::KitRoot;
 use ui_sandbox::input::{VirtualInput, keys};
 use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResult, sandbox_or_skip, wait_until};
@@ -336,8 +337,13 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// "Create an outgoing webhook": the fields typed, a wrong picture refused, a right one taken, then Create.
+    /// "Upload an app"'s menu, then its "Create an outgoing webhook": the fields typed, a wrong picture refused, a right
+    /// one taken, then Create.
     fn create(&mut self) -> SandboxResult {
+        self.run.act("menu")?;
+        self.until_page("the Upload an app menu", |page| page["upload_menu"] == true)?;
+        self.shots("menu")?;
+        self.run.act("menu")?;
         self.run.act("create")?;
         self.until_dialog("the create dialog", |dialog| dialog["open"] == true)?;
         thread::sleep(SETTLE);
@@ -353,14 +359,13 @@ impl Walk<'_> {
         let gif = self.picture_file("face.gif", b"GIF89a made-up")?;
         self.run.act(&format!("choose {gif}"))?;
         let dialog = self.run.state_in("dialog")?;
-        expect(
-            dialog["problem"] == "That file can't be used. Choose a .png, .jpg or .jpeg picture.",
-            || format!("a GIF picture is not refused with words: {dialog}"),
-        );
+        expect(dialog["picture_problem"] == PICTURE_NOT_PNG, || {
+            format!("a GIF picture is not refused with words: {dialog}")
+        });
         let png = self.picture_file("face.png", &made_up_png()?)?;
         self.run.act(&format!("choose {png}"))?;
         let dialog = self.run.state_in("dialog")?;
-        expect(dialog["problem"].is_null(), || {
+        expect(dialog["picture_problem"].is_null(), || {
             format!("a PNG picture is not taken: {dialog}")
         });
         self.shots("create")?;
@@ -418,7 +423,8 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// A name the team has, in other letters, and an `http://` address: their words, and nothing made.
+    /// An `http://` address: "Not a valid URL" and Create off; then a name the team has, in other letters, which the
+    /// server refuses: "Error submitting webhook!", the fields kept, and nothing made.
     fn refusals(&mut self) -> SandboxResult {
         self.run.act("create")?;
         self.until_dialog("the create dialog again", |dialog| {
@@ -429,21 +435,27 @@ impl Walk<'_> {
         self.key(keys::TAB)?;
         self.type_text("http://127.0.0.1:9/hook")?;
         self.until_typed(["ECHO BOT", "http://127.0.0.1:9/hook", ""])?;
-        self.run.act("send")?;
         let dialog = self.run.state_in("dialog")?;
-        expect(dialog["problem"] == NOT_HTTPS, || {
-            format!("an http:// address is not refused with words: {dialog}")
-        });
+        expect(
+            dialog["url_problem"] == NOT_A_VALID_URL && dialog["can_send"] == false,
+            || format!("an http:// address is not refused with words: {dialog}"),
+        );
+        self.shots("http")?;
         // the address again, now HTTPS
         for _ in 0.."http://127.0.0.1:9/hook".len() {
             self.run.input.key(keys::BACKSPACE)?;
         }
         self.type_text(&self.service.url.clone())?;
-        self.until_typed(["ECHO BOT", &self.service.url.clone(), ""])?;
+        self.key(keys::TAB)?;
+        self.type_text(DESCRIPTION)?;
+        self.until_typed(["ECHO BOT", &self.service.url.clone(), DESCRIPTION])?;
         self.run.act("send")?;
         let dialog = self.until_dialog("the name's conflict", |dialog| !dialog["problem"].is_null())?;
-        expect(dialog["problem"] == NAME_TAKEN, || {
-            format!("a name the team has is not told in Teams' words: {dialog}")
+        expect(dialog["problem"] == SUBMIT_FAILED, || {
+            format!("a refused create is not told in Teams' words: {dialog}")
+        });
+        expect(dialog["values"][0] == "ECHO BOT", || {
+            format!("a refused create lost the fields: {dialog}")
         });
         self.shots("conflict")?;
         self.run.act("close")?;
@@ -1252,6 +1264,7 @@ fn act(
         "manage" => shell.update(cx, |shell, cx| {
             shell.open_manage_team(places.team.clone(), ManageTab::Apps, window, cx);
         }),
+        "menu" => page(shell, cx)?.update(cx, |page, cx| page.toggle_upload_menu(window, cx)),
         "create" => {
             let team = team()?;
             shell.update(cx, |shell, cx| shell.open_webhook(team, None, window, cx));
@@ -1263,7 +1276,10 @@ fn act(
         }
         "choose" => {
             let bytes = fs::read(argument).map_err(|error| error.to_string())?;
-            dialog(shell, cx)?.update(cx, |dialog, cx| dialog.choose(bytes, cx));
+            let name = Path::new(argument)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            dialog(shell, cx)?.update(cx, |dialog, cx| dialog.choose(bytes, name, cx));
         }
         "send" => dialog(shell, cx)?.update(cx, WebhookDialog::send),
         "copy" => dialog(shell, cx)?.update(cx, WebhookDialog::copy_token),
@@ -1334,6 +1350,8 @@ fn dialog_state(shell: &Entity<Shell>, cx: &mut App) -> Value {
             "can_send": dialog.can_send(cx),
             "values": dialog.values(cx),
             "problem": dialog.problem(),
+            "picture_problem": dialog.picture_problem(),
+            "url_problem": dialog.url_problem(cx),
             "token_shown": dialog.token().is_some(),
         })
     })
@@ -1355,7 +1373,7 @@ fn page_state(shell: &Entity<Shell>, cx: &App) -> Value {
             })
         })
         .collect();
-    json!({"open": true, "hooks": hooks})
+    json!({"open": true, "hooks": hooks, "upload_menu": page.upload_menu_open()})
 }
 
 /// The channel's posts: the box's bounds and what its picker offers.

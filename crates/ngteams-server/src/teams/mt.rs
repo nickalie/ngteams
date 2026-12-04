@@ -208,10 +208,21 @@ pub(super) async fn put_member(app: &App, team: &str, user: &str, owner: bool, b
     Ok(())
 }
 
+/// With `allowBotsInChannel=true`, the one bot an owner may add this way: the interceptor bot of outgoing webhooks.
+async fn add_bot(app: &App, seat: &Seat, named: &str, by: &str) -> Answer<()> {
+    if !crate::outgoing::is_interceptor(named) || !app.config.outgoing_webhooks.enabled {
+        return Err(Error::BAD_REQUEST);
+    }
+    seat.owner()?;
+    crate::outgoing::intercept(app, &seat.team.id, by).await?;
+    Ok(())
+}
+
 async fn add_members(
     State(app): State<Arc<App>>,
     actor: Me,
     Path(id): Path<String>,
+    Query(query): Query<Params>,
     input: Result<Json<Value>, JsonRejection>,
 ) -> Answer<Json<Value>> {
     let seat = Seat::of(&app.db, &actor.id, &id).await?;
@@ -224,9 +235,15 @@ async fn add_members(
         return Err(Error::BAD_REQUEST);
     }
     let people = repo::roster(&app.db, &id).await?;
+    let bots = query.get("allowBotsInChannel").is_some_and(|allow| allow == "true");
     let (mut added, mut failed) = (Vec::new(), Vec::new());
     for user in input["users"].as_array().ok_or(Error::BAD_REQUEST)? {
         let named = user["mri"].as_str().ok_or(Error::BAD_REQUEST)?;
+        if bots && named.starts_with("28:") {
+            add_bot(&app, &seat, named, &actor.id).await?;
+            added.push(json!({"mri": named}));
+            continue;
+        }
         let owner = match user["role"].as_u64() {
             Some(0) => false,
             Some(1) => true,

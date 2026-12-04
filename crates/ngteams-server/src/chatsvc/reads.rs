@@ -59,6 +59,28 @@ pub(super) async fn members(
     })))
 }
 
+/// `GET v1/threads/<chat>/members/<mri>`: one member of a thread the caller is in, and on a team's thread the
+/// interceptor bot of outgoing webhooks once an owner put it there; else `404`.
+pub(super) async fn member(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+    Path(path): Path<Params>,
+) -> Result<Json<Value>, Error> {
+    let id = target(&path)?;
+    streams::no_thread(id)?;
+    let named = path.get("member").ok_or(Error::BadRequest)?;
+    let (chat, members) = member_of(&app, &caller, id).await?;
+    if let Some(member) = members.iter().find(|member| member.mri().eq_ignore_ascii_case(named)) {
+        return Ok(Json(wire::member(&app, member, false)));
+    }
+    if crate::outgoing::is_interceptor(named) && crate::outgoing::intercepted(&app, &chat.id).await? {
+        return Ok(Json(json!({
+            "id": crate::outgoing::INTERCEPTOR, "role": "Admin", "type": "ThreadMember", "hidden": true,
+        })));
+    }
+    Err(Error::Missing)
+}
+
 /// `GET v1/threads/<chat>/consumptionhorizons`: each member's own read horizon, as each member set it. The answer
 /// seen live held no entry, so the form of an entry (`id`, `consumptionhorizon`) is not verified
 /// (`docs/protocol/chat.md`, "Read horizons").

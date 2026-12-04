@@ -65,6 +65,8 @@ pub(crate) async fn transport(
     .for_account(Mri::new(format!("8:orgid:{id}")))
     .with_middle_tier(&base(MIDDLE_TIER_GTM))
     .unwrap()
+    .with_ams(&base(teams_core::account::AMS_GTM))
+    .unwrap()
     .with_csa(&base(CSA_GTM))
     .unwrap()
     .with_provisioning(&base(PROVISIONING_GTM))

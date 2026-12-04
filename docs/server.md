@@ -164,7 +164,7 @@ takes a double underscore: `NGTEAMS_SERVER_TLS__CERT`, `NGTEAMS_SERVER_TOKENS__A
 | `bots.token_key` | none | 32 bytes in base64 (`openssl rand -base64 32`): the key the people's tokens from a bot's OAuth connections and those connections' client secrets are sealed with (AES-256-GCM). Without it no connection is made and no one signs in to a bot ([Sign-in cards](#sign-in-cards)); every node needs the same key |
 | `outgoing_webhooks.enabled` | `true` | whether the server serves a team's outgoing webhooks ([below](#outgoing-webhooks)): their routes, their mentions and authz's `outgoingWebhookService` |
 | `outgoing_webhooks.timeout_ms` | `5000` | milliseconds a webhook has for its answer, from connecting to its end: Teams' 5 seconds |
-| `outgoing_webhooks.max_picture_bytes` | `1048576` | the largest picture (PNG or JPEG) a webhook may have |
+| `outgoing_webhooks.max_picture_bytes` | `30720` | the largest picture (PNG only) a webhook may have, as in Teams' dialog |
 | `[[rooms]]` | none | the meeting rooms the room finder lists, each `name`, `address` (its mailbox) and optionally `list` (its building), `capacity`, `floor`, `street`, `audio_device`, `video_device`, `display_device`, `wheelchair` |
 
 ## Operations
@@ -1080,17 +1080,46 @@ A team's outgoing webhook works as in Teams ([`docs/protocol/bots.md`](protocol/
 message in one of the team's standard channels that @mentions it goes to its callback URL, and the answer is the
 webhook's reply in the post's thread. It needs no app registration and no administrator.
 
-**Registration** is on the middle tier, `beta/teams/<team>/outgoingWebhooks` (the routes are in the protocol note).
-The team's owners make, change and remove its webhooks; so do its members while the team's settings let them add
-custom apps (`uploadCustomApp`), and the server's administrators for any team. The team's people list them and read
-their pictures, and only those who may change a webhook see its callback URL. A name is one per team in any letter
-case. The callback URL must be one the server sends to (the address guard of [bot delivery](#bot-chats-and-delivery),
-with `bots.allow_http_endpoints` and `bots.allowed_networks`); an address written in the URL is checked at once, a
-name when the server sends. Each webhook is an app account (`users.kind` `app`, `28:<id>`, which signs in nowhere and
-is in no chat). Its token is 32 random bytes, shown in base64 once, in the answer that made it. The server keeps it
-in the database as it keeps its other signing keys, because it signs with it. A removed webhook's account stays,
+**Registration** follows browser Teams' wire, as the capture shows it
+([`docs/protocol/bots.md`](protocol/bots.md#the-registration-captured)). A webhook is a custom app definition of one
+team, with `customBots`. These routes serve it:
+
+- The chat service's `GET v1/threads/<team>/members/<mri>` gives one member of a thread that the caller is in. For
+  `28:<interceptor bot>` it gives the bot after an owner added it, and 404 before that.
+- The middle tier's `PUT beta/teams/<team>/bulkUpdateRoledMembers?allowBotsInChannel=true` adds the interceptor bot.
+  Only an owner of an active team may add it. With this flag, any other bot gets 400. The server keeps the bot only
+  as a mark on the team (`outgoing_webhook_interceptors`): the bot is in no chat and gets no message. The answer is
+  the same as for people (`addedMembers`, `failedMembers`).
+- AMS takes the webhook's picture: `POST v1/objects/` with the team as the reader, `sharingMode` `Unknown` and no
+  file name, then the PNG bytes. The team's people read its `imgo` view.
+- `POST beta/teams/<team>/apps/definitions` makes a webhook from the manifest. The server makes its id and its token
+  and answers 201 with the definition. The token is `customBots[0].secret`: 32 random bytes in base64. It shows in
+  the answer and later only to the team's owners.
+- `PUT beta/teams/<team>/apps/definitions/<id>` takes the whole manifest again, with the current token as `secret`.
+  It changes the name, the description, the picture and the callback URL. The token stays.
+- `POST beta/teams/apps/aggregatedEntitlements` lists each webhook as an installed entitlement of its team, with its
+  definition. An owner gets `customBots[0].endpointUrl` and `.secret`; a member gets `customBots: [{}]`. With
+  `apps.enabled = false`, the server serves this route with the webhooks alone.
+- `DELETE beta/teams/<team>/apps/entitlements/<id>` removes the webhook and drops its unsent mentions. With
+  `apps.enabled = false`, the server serves this route for webhooks alone.
+
+Only a team's owners make, change and remove its webhooks, and only while the team is not archived. The team's
+people see them in the list. Someone who is not on the team gets 404. The manifest must have a name and a description
+(`longDescription`, else `shortDescription`); else 400. The callback URL must be HTTPS and one that the server sends
+to (the address guard of [bot delivery](#bot-chats-and-delivery), with `bots.allowed_networks`); else 400. Plain HTTP
+passes only while `bots.allow_http_endpoints` is on, for development. An address written in the URL is checked at
+once, a name when the server sends. A picture must be the `imgo` view of a PNG object of this server's AMS that the
+caller made for the team, at most `outgoing_webhooks.max_picture_bytes` (30 KB, as in Teams); else 400. Each webhook
+is an app account (`users.kind` `app`, `28:<id>`, which signs in nowhere and is in no chat). The server keeps the
+token in the database as it keeps its other signing keys, because it signs with it. A removed webhook's account stays,
 deleted, for the replies it posted. While `outgoing_webhooks.enabled`, authz names `outgoingWebhookService` (the
 middle tier's base), so the client shows webhooks for the account.
+
+The capture settled the routes, the manifest and the interceptor bot. These parts are own design: a name is one per
+team in any letter case, and a second one gets 409 (`OutgoingWebhookNameAlreadyExists`; the client shows "Error
+submitting webhook!"); a change with a wrong `secret` gets 403; a change that another change overtook gets 409
+(`OutgoingWebhookChanged`); the envelopes of the answers (the definition at the top level, as the client reads it)
+and the interceptor bot's member entry.
 
 **A mention** in a standard channel of the webhook's team (a post, or a reply in a post's thread) by a person makes
 a row of the outbox (`outgoing_webhook_deliveries`) in the message's own transaction. A chat, a private channel, a
@@ -1152,7 +1181,7 @@ hands out its GTM where it has one.
 | A bot's token endpoint and metadata | (the bot's authority) | `/<tenant>/oauth2/v2.0/token`, `/<tenant>/v2.0/.well-known/`, `/adfs/` | while `apps.enabled` |
 | The keys bots check activities with | (the bot's settings) | `/bot/v1/.well-known/`, `/<tenant>/discovery/v2.0/keys` | while `apps.enabled` |
 | A bot's token service | (the bot's `OAuthUrl`) | `/api/usertoken/`, `/api/botsignin/`; the browser's `/api/oauth/signin`, `/api/oauth/callback` | while `apps.enabled` |
-| A team's outgoing webhooks | `outgoingWebhookService` (the middle tier's base) | `/api/mt/part/<partition>/beta/teams/<team>/outgoingWebhooks` | while `outgoing_webhooks.enabled` |
+| A team's outgoing webhooks | `outgoingWebhookService` (the middle tier's base) | `/api/mt/part/<partition>/beta/teams/<team>/apps/definitions`, with the team apps routes | while `outgoing_webhooks.enabled` |
 
 ## Optional services
 
@@ -1299,8 +1328,8 @@ limits the whole of each request, a download too: none is set by default. These 
 Keys in the bucket: `ams/<object>/<version>` (pictures: each upload of an object's bytes gets a key of its own, and
 the database names the one the object reads from), `drive/<item>` (files), `drive-thumbnails/<item>/…` (thumbnails),
 `profile-pictures/<account>/<upload>` (an account's picture), and `outgoing-webhooks/<webhook>/pictures/<upload>`
-(a webhook's picture, with its etag as the upload name). Each upload of a webhook's picture gets its own key.
-Old webhook pictures use `outgoing-webhooks/<webhook>/picture` until a manager replaces or removes them.
+(a webhook's picture from before the app definitions; a new picture is an AMS object). The server drops such a
+picture when an owner changes or removes its webhook.
 
 ## Pictures, files and link previews
 

@@ -50,7 +50,7 @@ pub(super) fn router() -> Router<Arc<App>> {
         )
         .route(
             "/api/chatsvc/{region}/v1/threads/{chat}/members/{member}",
-            put(channels::set_interest).delete(members::remove),
+            get(reads::member).put(channels::set_interest).delete(members::remove),
         )
         .route(
             "/api/chatsvc/{region}/v1/threads/{chat}/properties",

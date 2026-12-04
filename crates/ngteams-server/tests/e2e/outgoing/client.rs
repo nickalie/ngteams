@@ -1,36 +1,42 @@
-//! The client's own requests for outgoing webhooks against the server: Manage team's create, list, picture, change and
-//! remove through the engine (`TeamWrite`, `outgoing_webhooks`), and a channel post the composer makes with the
-//! webhook's bot mention (`MessageText::new_with_bots`), whose replies the engine syncs. It is the QA test of task 412.
-//! Teams, people, webhooks and messages are synthetic.
+//! The client's own requests for outgoing webhooks against the server, as browser Teams sends them: Manage team's
+//! create (the interceptor bot, the picture, the definition), list (the team's apps read), change and remove through
+//! the engine (`TeamWrite`, `outgoing_webhooks`), and a channel post the composer makes with the webhook's bot mention
+//! (`MessageText::new_with_bots`), whose replies the engine syncs. Teams, people, webhooks and messages are synthetic.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use reqwest::Method;
 use serde_json::json;
 use teams_core::EngineError;
 use teams_core::engine::Action;
 use teams_proto::chat::{Marks, MessageText, Node, RichText};
-use teams_proto::{Mri, OutgoingWebhook, TeamWrite, WebhookForm, WebhookPicture, reply_chain_id};
+use teams_proto::{
+    INTERCEPTOR_BOT, Mri, OutgoingWebhook, TeamWrite, WEBHOOK_PICTURE_REFUSED, WebhookForm, WebhookPicture,
+    reply_chain_id,
+};
 use teams_store::OutboxState;
 
 use super::receiver::{Receiver, Reply, hmac};
 use super::{Crew, key_of};
+use crate::bots::png;
 use crate::support::backends;
-use crate::teams::Seat;
-
-/// A made-up PNG: the server reads only its first bytes.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic picture";
-/// A made-up JPEG.
-const JPEG: &[u8] = b"\xff\xd8\xff\xe0synthetic picture";
-/// The server's default picture limit, the one the dialog applies.
-const PICTURE_LIMIT: usize = 1024 * 1024;
+use crate::teams::{ORIGIN, Seat};
 
 fn form(name: &str, url: &str, picture: WebhookPicture) -> WebhookForm {
     WebhookForm {
-        name: Some(name.to_owned()),
-        callback_url: Some(url.to_owned()),
-        description: Some(format!("{name} answers")),
+        name: name.to_owned(),
+        callback_url: url.to_owned(),
+        description: format!("{name} answers"),
         picture,
+    }
+}
+
+fn create(crew: &Crew, form: WebhookForm) -> TeamWrite {
+    TeamWrite::CreateOutgoingWebhook {
+        team: crew.team.clone(),
+        group: crew.group.clone(),
+        form,
     }
 }
 
@@ -38,7 +44,7 @@ async fn write(seat: &Seat, write: TeamWrite) -> Result<teams_core::TeamWritten,
     seat.engine.team_write(write, None).await
 }
 
-/// The refusal code of a team write the server refused.
+/// The refusal code of a team write the server or the engine refused.
 fn refusal(result: Result<teams_core::TeamWritten, EngineError>) -> Option<String> {
     match result {
         Err(EngineError::TeamNotChanged { code }) => code,
@@ -55,13 +61,13 @@ fn only(hooks: &[OutgoingWebhook]) -> &OutgoingWebhook {
     &hooks[0]
 }
 
-async fn picture(seat: &Seat, hook: &OutgoingWebhook) -> Option<Vec<u8>> {
-    let read = hook
-        .app()
-        .definition
-        .outgoing_webhook()
-        .expect("a webhook's app names its picture");
-    seat.engine.outgoing_webhook_picture(read).await.unwrap()
+/// The webhook's picture as `upn` reads it from AMS.
+async fn picture(crew: &Crew, upn: &str, hook: &OutgoingWebhook) -> Option<Vec<u8>> {
+    let url = hook.picture_url.as_deref()?;
+    let (status, bytes) = crew
+        .ams(upn, Method::GET, url.strip_prefix(ORIGIN).unwrap(), None)
+        .await;
+    (status == 200).then_some(bytes)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -70,18 +76,17 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
         let crew = Crew::open(backend).await;
         let team = crew.team.clone();
         assert!(listed(&crew.ada, &team).await.is_empty());
-
-        // create: the answer alone carries the token, a key the receiver can sign with
+        let first = png(16, 16);
         let made = write(
             &crew.ada,
-            TeamWrite::CreateOutgoingWebhook {
-                team: team.clone(),
-                form: form(
+            create(
+                &crew,
+                form(
                     "Build bot",
                     "https://hooks.example.test/build",
-                    WebhookPicture::Set(PNG.to_vec()),
+                    WebhookPicture::Set(first.clone()),
                 ),
-            },
+            ),
         )
         .await
         .unwrap();
@@ -89,6 +94,17 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
         assert_eq!(created.webhook.name, "Build bot");
         assert_eq!(key_of(created.token.as_str()).len(), 32);
         let id = created.webhook.id.clone();
+        let interceptor = crew
+            .ada
+            .client
+            .read(&teams_proto::InterceptorMember { team: team.clone() })
+            .await
+            .unwrap();
+        assert_eq!(
+            interceptor.status(),
+            200,
+            "the create put {INTERCEPTOR_BOT} on the team"
+        );
 
         let hooks = listed(&crew.ada, &team).await;
         let hook = only(&hooks);
@@ -97,50 +113,41 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
         assert_eq!(hook.description, "Build bot answers");
         assert!(hook.can_manage);
         assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-        assert_eq!(picture(&crew.ada, hook).await.as_deref(), Some(PNG));
+        assert_eq!(hook.token.as_ref(), Some(&created.token));
+        assert_eq!(picture(&crew, "ada@own.test", hook).await, Some(first));
         let mentionable = hook.app().definition.mentionable_bot(true);
         assert_eq!(mentionable, Some(Mri::new(&hook.mri)));
 
-        refusals(&crew, &team, &id).await;
+        refusals(&crew).await;
 
-        // Edit sends only the changed fields: the rest stays
+        let second = png(20, 20);
         let change = TeamWrite::ChangeOutgoingWebhook {
             team: team.clone(),
-            webhook: id.clone(),
+            webhook: Box::new(hook.clone()),
             form: WebhookForm {
-                description: Some("Builds and their tests".to_owned()),
-                picture: WebhookPicture::Set(JPEG.to_vec()),
-                ..WebhookForm::default()
+                description: "Builds and their tests".to_owned(),
+                picture: WebhookPicture::Set(second.clone()),
+                ..form("Build bot", "https://hooks.example.test/build", WebhookPicture::Keep)
             },
         };
         write(&crew.ada, change).await.unwrap();
         let hooks = listed(&crew.ada, &team).await;
-        let hook = only(&hooks);
-        assert_eq!(
-            (hook.name.as_str(), hook.description.as_str()),
-            ("Build bot", "Builds and their tests")
-        );
-        assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-        assert_eq!(picture(&crew.ada, hook).await.as_deref(), Some(JPEG));
+        let hook = only(&hooks).clone();
+        assert_eq!(hook.description, "Builds and their tests");
+        assert_eq!(picture(&crew, "ada@own.test", &hook).await, Some(second.clone()));
 
-        member_view(&crew, &team, &id).await;
+        member_view(&crew, &team, &second).await;
 
-        // the picture removed, then the webhook
         let change = TeamWrite::ChangeOutgoingWebhook {
             team: team.clone(),
-            webhook: id.clone(),
-            form: WebhookForm {
-                picture: WebhookPicture::Remove,
-                ..WebhookForm::default()
-            },
+            webhook: Box::new(hook.clone()),
+            form: form("Build bot", "https://hooks.example.test/build", WebhookPicture::Remove),
         };
         write(&crew.ada, change).await.unwrap();
-        let hooks = listed(&crew.ada, &team).await;
-        assert_eq!(only(&hooks).picture_url, None);
-        assert_eq!(picture(&crew.ada, only(&hooks)).await, None);
-        let removed = TeamWrite::RemoveOutgoingWebhook {
+        assert_eq!(only(&listed(&crew.ada, &team).await).picture_url, None);
+        let removed = TeamWrite::RemoveApp {
             team: team.clone(),
-            webhook: id.clone(),
+            app: id.clone(),
         };
         write(&crew.ada, removed).await.unwrap();
         assert!(listed(&crew.ada, &team).await.is_empty());
@@ -149,75 +156,48 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
     }
 }
 
-/// A name the team has, in other letters, and pictures the dialog refuses: the server refuses them, and the picture
-/// stays.
-async fn refusals(crew: &Crew, team: &str, id: &str) {
-    let team = team.to_owned();
-    let id = id.to_owned();
-    // a second webhook with the same name in other letters: Teams' conflict code, which the dialog words
+/// A name the team has, in other letters, and a picture the client refuses before any request.
+async fn refusals(crew: &Crew) {
     let taken = write(
         &crew.ada,
-        TeamWrite::CreateOutgoingWebhook {
-            team: team.clone(),
-            form: form("BUILD BOT", "https://hooks.example.test/other", WebhookPicture::Keep),
-        },
+        create(
+            crew,
+            form("BUILD BOT", "https://hooks.example.test/other", WebhookPicture::Keep),
+        ),
     )
     .await;
     assert_eq!(refusal(taken).as_deref(), Some("OutgoingWebhookNameAlreadyExists"));
-
-    // pictures the dialog refuses, the server refuses too
-    for wrong in [b"GIF89a synthetic".to_vec(), [PNG, &vec![0; PICTURE_LIMIT]].concat()] {
-        let change = TeamWrite::ChangeOutgoingWebhook {
-            team: team.clone(),
-            webhook: id.clone(),
-            form: WebhookForm {
-                picture: WebhookPicture::Set(wrong),
-                ..WebhookForm::default()
-            },
-        };
-        assert_eq!(refusal(write(&crew.ada, change).await).as_deref(), Some("BadRequest"));
-    }
-    assert_eq!(
-        picture(&crew.ada, only(&listed(&crew.ada, &team).await))
-            .await
-            .as_deref(),
-        Some(PNG)
+    let gif = form(
+        "Gif bot",
+        "https://hooks.example.test/gif",
+        WebhookPicture::Set(b"GIF89a synthetic".to_vec()),
     );
+    assert_eq!(
+        refusal(write(&crew.ada, create(crew, gif)).await).as_deref(),
+        Some(WEBHOOK_PICTURE_REFUSED)
+    );
+    assert_eq!(listed(&crew.ada, &crew.team).await.len(), 1);
 }
 
-/// What the member sees and may do.
-async fn member_view(crew: &Crew, team: &str, id: &str) {
-    let team = team.to_owned();
-    let id = id.to_owned();
-    // the member: the team's default lets members manage apps, so the server offers Edit and Remove
-    let seen = listed(&crew.bert, &team).await;
-    assert_eq!(only(&seen).name, "Build bot");
-    assert!(only(&seen).can_manage);
-    // closed to members: no address, no Edit, and the server refuses the member's writes
-    crew.close_to_members().await;
-    let seen = listed(&crew.bert, &team).await;
+/// What the member sees and may do: the webhook and its picture, no address, no token, no write.
+async fn member_view(crew: &Crew, team: &str, current: &[u8]) {
+    let seen = listed(&crew.bert, team).await;
     let hook = only(&seen);
     assert!(!hook.can_manage);
     assert_eq!(hook.callback_url, None);
-    assert_eq!(picture(&crew.bert, hook).await.as_deref(), Some(JPEG));
-    member_refused(crew, &team, &id).await;
-}
-
-/// The member's Remove and Create, which the server refuses.
-async fn member_refused(crew: &Crew, team: &str, id: &str) {
-    let team = team.to_owned();
-    let removed = TeamWrite::RemoveOutgoingWebhook {
-        team: team.clone(),
-        webhook: id.to_owned(),
+    assert_eq!(hook.token, None);
+    assert_eq!(picture(crew, "bert@own.test", hook).await.as_deref(), Some(current));
+    let removed = TeamWrite::RemoveApp {
+        team: team.to_owned(),
+        app: hook.id.clone(),
     };
     assert_eq!(refusal(write(&crew.bert, removed).await).as_deref(), Some("Forbidden"));
-    let made = TeamWrite::CreateOutgoingWebhook {
-        team: team.clone(),
-        form: form("Member bot", "https://hooks.example.test/member", WebhookPicture::Keep),
-    };
+    let made = create(
+        crew,
+        form("Member bot", "https://hooks.example.test/member", WebhookPicture::Keep),
+    );
     assert_eq!(refusal(write(&crew.bert, made).await).as_deref(), Some("Forbidden"));
-    // someone on no team: the list is nothing
-    assert!(listed(&crew.cora, &team).await.is_empty());
+    assert!(listed(&crew.cora, team).await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -226,26 +206,15 @@ async fn an_archived_team_takes_no_new_webhook_but_still_lists_its_own() {
         let crew = Crew::open(backend).await;
         let team = crew.team.clone();
         let made = form("Kept bot", "https://hooks.example.test/kept", WebhookPicture::Keep);
-        write(
-            &crew.ada,
-            TeamWrite::CreateOutgoingWebhook {
-                team: team.clone(),
-                form: made,
-            },
-        )
-        .await
-        .unwrap();
+        write(&crew.ada, create(&crew, made)).await.unwrap();
         let archive = TeamWrite::Archive {
             group: crew.group.clone(),
             site_read_only: false,
         };
         write(&crew.ada, archive).await.unwrap();
-        let again = TeamWrite::CreateOutgoingWebhook {
-            team: team.clone(),
-            form: form("Late bot", "https://hooks.example.test/late", WebhookPicture::Keep),
-        };
+        let again = form("Late bot", "https://hooks.example.test/late", WebhookPicture::Keep);
         assert_eq!(
-            refusal(write(&crew.ada, again).await).as_deref(),
+            refusal(write(&crew.ada, create(&crew, again)).await).as_deref(),
             Some("OperationNotAllowedOnArchivedTeam")
         );
         assert_eq!(only(&listed(&crew.ada, &team).await).name, "Kept bot");
@@ -292,10 +261,7 @@ async fn a_post_the_composer_makes_reaches_the_webhook_and_its_replies_show_unde
         let receiver = Receiver::start().await;
         let made = write(
             &crew.ada,
-            TeamWrite::CreateOutgoingWebhook {
-                team: crew.team.clone(),
-                form: form("Echo bot", &receiver.url, WebhookPicture::Set(PNG.to_vec())),
-            },
+            create(&crew, form("Echo bot", &receiver.url, WebhookPicture::Set(png(8, 8)))),
         )
         .await
         .unwrap()
@@ -346,9 +312,9 @@ async fn a_post_the_composer_makes_reaches_the_webhook_and_its_replies_show_unde
         // the webhook removed: a mention reaches nothing more
         write(
             &crew.ada,
-            TeamWrite::RemoveOutgoingWebhook {
+            TeamWrite::RemoveApp {
                 team: crew.team.clone(),
-                webhook: hook.id.clone(),
+                app: hook.id.clone(),
             },
         )
         .await

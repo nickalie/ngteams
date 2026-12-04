@@ -10,7 +10,7 @@ use teams_proto::reply_chain_id;
 use teams_store::Message;
 
 use super::receiver::{Receiver, Reply};
-use super::{Crew, key_of, loopback};
+use super::{Crew, key_of, loopback, manifest, new_manifest, secret_of};
 use crate::chatsvc::activity::{RawPost, send};
 use crate::support::{TestServer, backends, redis_url};
 use crate::teams::Seat;
@@ -23,7 +23,7 @@ const APOLOGY: &str = "Sorry, there was a problem encountered with your request"
 async fn hooked(crew: &Crew) -> (Receiver, String) {
     let receiver = Receiver::start().await;
     let made = crew.create(HOOK, &receiver.url).await;
-    receiver.trust(key_of(made["securityToken"].as_str().unwrap()));
+    receiver.trust(key_of(&secret_of(&made)));
     (receiver, made["id"].as_str().unwrap().to_owned())
 }
 
@@ -183,16 +183,9 @@ async fn a_mention_in_a_channel_reaches_the_webhook_signed_and_its_answer_is_the
         let crew = Crew::open(backend).await;
         let (receiver, hook) = hooked(&crew).await;
         let renamed = "Renamed hook (synthetic)";
-        let path = format!("{}/{hook}", super::hooks_path(&crew.team));
-        let (status, _) = crew
-            .mt(
-                "ada@own.test",
-                reqwest::Method::PUT,
-                &path,
-                Some(json!({"name": renamed})),
-            )
-            .await;
-        assert_eq!(status, 200);
+        let token = secret_of(&crew.hooks("ada@own.test").await[0]);
+        let change = manifest(&hook, renamed, &receiver.url, &token, "");
+        assert_eq!(crew.change("ada@own.test", &hook, change).await.0, 200);
         receiver.answer(Reply::json(&json!({"type": "message", "text": "**Pong** for you"})));
         let post = mention(&crew.ada, &crew.channel, &hook, renamed, "status please").await;
 
@@ -386,8 +379,8 @@ async fn a_private_or_loopback_address_is_refused_unless_the_server_allows_its_n
     for backend in backends() {
         let crew = Crew::open_with(backend, |config| config.bots.allowed_networks.clear()).await;
         let receiver = Receiver::start().await;
-        let path = super::hooks_path(&crew.team);
-        let literal = json!({"name": "Literal (synthetic)", "callbackUrl": receiver.url});
+        let path = super::defs_path(&crew.team);
+        let literal = new_manifest("Literal (synthetic)", &receiver.url);
         let (status, answer) = crew
             .mt("ada@own.test", reqwest::Method::POST, &path, Some(literal))
             .await;

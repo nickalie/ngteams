@@ -1,8 +1,11 @@
 //! Outgoing webhooks (`docs/server.md` "Outgoing webhooks"): a team's app that its people @mention in its standard
 //! channels, served as Teams serves it.
 //!
-//! - **Registration.** The middle tier's `beta/teams/<team>/outgoingWebhooks` ([`registry`]). Each webhook is an app
-//!   account (`users.kind` `app`, `28:<id>`) that is in no chat; its token, an HMAC key, shows once.
+//! - **Registration.** As browser Teams makes it ([`definitions`]): the interceptor bot put on the team (the chat
+//!   service's member read, the middle tier's `bulkUpdateRoledMembers?allowBotsInChannel=true`), the picture an AMS
+//!   object of the team, and a custom app definition of the team with `customBots`, listed with the team's apps. Each
+//!   webhook is an app account (`users.kind` `app`, `28:<id>`) that is in no chat ([`registry`]); its token, an HMAC
+//!   key, shows once.
 //! - **Delivery.** A channel message that mentions a webhook of its team puts a row in the outbox in the message's own
 //!   transaction ([`enqueue!`]). Any API node sends a row, once ([`delivery`]): it posts the activity signed with
 //!   HMAC-SHA256 of the exact body, through the address guard ([`crate::outbound`]), with Teams' 5 s limit, and posts
@@ -10,6 +13,7 @@
 //!   No token goes to a webhook, and a webhook can't call the server: Teams' webhooks send nothing proactive.
 
 mod activity;
+mod definitions;
 mod delivery;
 mod registry;
 pub(crate) mod schema;
@@ -22,11 +26,16 @@ use serde::{Deserialize, Serialize};
 use crate::app::App;
 
 pub(crate) use activity::{Author, Mention, mentioned, text as mention_text};
+pub(crate) use definitions::{list_into, remove};
 pub use delivery::Senders;
 pub(crate) use delivery::wake;
 
 /// The GTM authz names while the server serves outgoing webhooks: the middle tier, where they are registered.
 pub const GTM: &str = "outgoingWebhookService";
+
+/// The interceptor bot that browser Teams puts on a team before the team's first webhook: one Microsoft bot for all
+/// of production, which the server keeps only as a mark on the team.
+pub const INTERCEPTOR: &str = "28:22e50a9b-80cc-4eab-a092-ce64796d28d7";
 
 /// `[outgoing_webhooks]`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +45,7 @@ pub struct OutgoingConfig {
     pub enabled: bool,
     /// Milliseconds a webhook has for its answer, from connecting to its end: Teams gives 5 seconds.
     pub timeout_ms: u64,
-    /// The largest picture a webhook may have, in bytes.
+    /// The largest picture (PNG) a webhook may have, in bytes: Teams' dialog says 30 KB.
     pub max_picture_bytes: usize,
 }
 
@@ -45,7 +54,7 @@ impl Default for OutgoingConfig {
         Self {
             enabled: true,
             timeout_ms: 5_000,
-            max_picture_bytes: 1024 * 1024,
+            max_picture_bytes: 30 * 1024,
         }
     }
 }
@@ -55,7 +64,25 @@ pub(crate) fn router(config: &crate::config::Config) -> Router<Arc<App>> {
     if !config.outgoing_webhooks.enabled {
         return Router::new();
     }
-    registry::routes(config)
+    definitions::routes(config)
+}
+
+/// Whether `mri` names the interceptor bot.
+pub(crate) fn is_interceptor(mri: &str) -> bool {
+    mri.eq_ignore_ascii_case(INTERCEPTOR)
+}
+
+/// Whether the interceptor bot is on `team` while the server serves webhooks.
+pub(crate) async fn intercepted(app: &App, team: &str) -> Result<bool, crate::db::DbError> {
+    if !app.config.outgoing_webhooks.enabled {
+        return Ok(false);
+    }
+    registry::intercepted(&app.db, team).await
+}
+
+/// The interceptor bot put on `team` by `by`.
+pub(crate) async fn intercept(app: &App, team: &str, by: &str) -> Result<(), crate::db::DbError> {
+    registry::intercept(&app.db, team, by, crate::chatsvc::now()).await
 }
 
 /// In a message write's transaction (`$conn`): a row for each webhook of its team that a new message `$id` (body

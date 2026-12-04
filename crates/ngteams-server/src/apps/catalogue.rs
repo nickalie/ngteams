@@ -276,19 +276,23 @@ async fn user_entitlements(State(app): State<Arc<App>>, me: Me, body: Bytes) -> 
     });
     if !teams.is_empty() {
         answer["teamsEntitlements"] = teams_of(&app, &me.id, &teams, &records).await?;
+        crate::outgoing::list_into(&app, &me.id, &teams, &mut answer).await?;
     }
     Ok(Json(json!({ "value": answer })))
 }
 
-/// `POST beta/teams/apps/aggregatedEntitlements`: for each team of the body the account is on, the apps added to it.
+/// `POST beta/teams/apps/aggregatedEntitlements`: for each team of the body the account is on, the apps added to it
+/// and its outgoing webhooks.
 async fn team_entitlements(State(app): State<Arc<App>>, me: Me, body: Bytes) -> Answer<Json<Value>> {
     let teams: Vec<String> = serde_json::from_slice(&body).map_err(|_| Refusal::BAD)?;
     let records = usable_apps(&app.db, &me.id).await?;
     let entitled = teams_of(&app, &me.id, &teams, &records).await?;
-    Ok(Json(json!({"value": {
+    let mut answer = json!({
         "teamsEntitlements": entitled,
         "definitions": defined(&app.config, &records),
-    }})))
+    });
+    crate::outgoing::list_into(&app, &me.id, &teams, &mut answer).await?;
+    Ok(Json(json!({ "value": answer })))
 }
 
 async fn teams_of(app: &App, user: &str, teams: &[String], records: &[Record]) -> Result<Value, DbError> {

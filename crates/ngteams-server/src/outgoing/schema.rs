@@ -11,6 +11,15 @@ diesel::table! {
         created_by -> Text,
         created_at -> BigInt,
         updated_at -> BigInt,
+        picture_url -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    outgoing_webhook_interceptors (team_id) {
+        team_id -> Text,
+        added_by -> Text,
+        added_at -> BigInt,
     }
 }
 
@@ -31,4 +40,8 @@ diesel::table! {
 }
 
 diesel::joinable!(outgoing_webhook_deliveries -> outgoing_webhooks (webhook_id));
-diesel::allow_tables_to_appear_in_same_query!(outgoing_webhooks, outgoing_webhook_deliveries);
+diesel::allow_tables_to_appear_in_same_query!(
+    outgoing_webhooks,
+    outgoing_webhook_deliveries,
+    outgoing_webhook_interceptors
+);

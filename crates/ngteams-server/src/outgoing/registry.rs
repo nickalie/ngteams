@@ -1,93 +1,13 @@
-//! A team's webhooks on the middle tier (`beta/teams/<team>/outgoingWebhooks`, `docs/protocol/bots.md`
-//! "Outgoing webhooks"): listed for the team's people, made, changed and removed by those who may add apps to it
-//! (its owners, its members while the team's `uploadCustomApp` setting lets them, and the server's administrators).
-//! The token shows once, in the answer that made it.
+//! The kept webhooks and the teams the interceptor bot is on. Each webhook is an app account (`users.kind` `app`,
+//! `28:<id>`) that signs in nowhere and is in no chat; its row holds its definition's fields and its HMAC key.
 
-use std::sync::Arc;
-
-use axum::body::Bytes;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Path, State};
-use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
-use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
-use axum::{Json, Router};
 use base64::Engine as _;
 use diesel::prelude::*;
 use diesel_async::{AsyncConnection as _, RunQueryDsl};
-use serde_json::{Value, json};
 
-use super::schema::outgoing_webhooks;
-use crate::app::App;
-use crate::auth::extract::Spaces;
+use super::schema::{outgoing_webhook_interceptors, outgoing_webhooks};
 use crate::db::schema::users;
 use crate::db::{Db, DbError, with_conn};
-use crate::teams::Actor;
-use crate::teams::repo::{self, Team};
-
-/// The longest name: Teams' own limit isn't documented.
-const NAME_LIMIT: usize = 100;
-const DESCRIPTION_LIMIT: usize = 1024;
-/// The largest JSON body: a picture's base64 and the rest.
-const BODY_LIMIT: usize = 4 * 1024 * 1024;
-
-type Me = Actor<Spaces>;
-
-pub(super) fn routes(config: &crate::config::Config) -> Router<Arc<App>> {
-    let base = format!(
-        "{}/beta/teams/{{team}}/outgoingWebhooks",
-        crate::services::middle_tier_prefix(config)
-    );
-    Router::new()
-        .route(&base, get(list).post(create))
-        .route(&format!("{base}/{{id}}"), put(change).delete(remove))
-        .route(&format!("{base}/{{id}}/picture"), get(picture))
-        .layer(DefaultBodyLimit::max(BODY_LIMIT))
-}
-
-/// A refusal, in the shape of the middle tier's.
-#[derive(Debug)]
-pub(super) enum Refusal {
-    Code(StatusCode, &'static str),
-    Database(DbError),
-    Storage(String),
-}
-
-impl Refusal {
-    const BAD: Self = Self::Code(StatusCode::BAD_REQUEST, "BadRequest");
-    const FORBIDDEN: Self = Self::Code(StatusCode::FORBIDDEN, "Forbidden");
-    const MISSING: Self = Self::Code(StatusCode::NOT_FOUND, "NotFound");
-    const ARCHIVED: Self = Self::Code(StatusCode::FORBIDDEN, "OperationNotAllowedOnArchivedTeam");
-    const TAKEN: Self = Self::Code(StatusCode::CONFLICT, "OutgoingWebhookNameAlreadyExists");
-    const CHANGED: Self = Self::Code(StatusCode::CONFLICT, "OutgoingWebhookChanged");
-}
-
-impl From<DbError> for Refusal {
-    fn from(error: DbError) -> Self {
-        match error {
-            DbError::Conflict => Self::TAKEN,
-            error => Self::Database(error),
-        }
-    }
-}
-
-impl IntoResponse for Refusal {
-    fn into_response(self) -> Response {
-        match self {
-            Self::Code(status, code) => (status, Json(json!({"errorCode": code, "message": code}))).into_response(),
-            Self::Database(error) => unavailable("database", &error),
-            Self::Storage(error) => unavailable("picture storage", &error),
-        }
-    }
-}
-
-fn unavailable(what: &str, error: &dyn std::fmt::Display) -> Response {
-    tracing::error!(%error, what, "outgoing webhook failure");
-    StatusCode::SERVICE_UNAVAILABLE.into_response()
-}
-
-type Answer<T = Response> = Result<T, Refusal>;
 
 /// A registered webhook.
 #[derive(Clone, Queryable, Selectable, Insertable)]
@@ -100,10 +20,13 @@ pub(crate) struct Hook {
     pub description: String,
     pub callback_url: String,
     pub security_key: String,
+    /// A picture of the registration that came before the app definitions, kept in the store.
     pub picture_etag: Option<String>,
     pub created_by: String,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Its picture: an AMS image URL of this server.
+    pub picture_url: Option<String>,
 }
 
 impl std::fmt::Debug for Hook {
@@ -124,6 +47,17 @@ impl Hook {
             .decode(&self.security_key)
             .unwrap_or_default()
     }
+
+    /// The store key of a picture from before the app definitions.
+    pub(crate) fn old_picture_key(&self) -> Option<String> {
+        self.picture_etag.as_ref().map(|etag| {
+            if uuid::Uuid::parse_str(etag).is_ok() {
+                format!("outgoing-webhooks/{}/pictures/{etag}", self.id)
+            } else {
+                format!("outgoing-webhooks/{}/picture", self.id)
+            }
+        })
+    }
 }
 
 /// Webhook `id`, when one is registered.
@@ -136,220 +70,18 @@ pub(crate) async fn hook(db: &Db, id: &str) -> Result<Option<Hook>, DbError> {
         .optional()?))
 }
 
-/// The caller's access to a team: whether they may change its webhooks.
-struct Access {
-    team: Team,
-    manage: bool,
-}
-
-/// What `user` may do with `team`'s webhooks; someone on neither the team nor the server's administrators learns
-/// only that it isn't there for them.
-async fn access(db: &Db, user: &str, team: &str) -> Answer<Access> {
-    let team = repo::team(db, team).await?.ok_or(Refusal::MISSING)?;
-    let admin = crate::db::users::by_id(db, user)
-        .await?
-        .is_some_and(|account| account.is_admin);
-    let member = repo::membership(db, &team.id, user).await?;
-    let manage = match &member {
-        None if !admin => return Err(Refusal::MISSING),
-        None => true,
-        Some(member) => admin || member.owner || crate::teams::wire::members_may(&team, "uploadCustomApp", true),
-    };
-    Ok(Access { team, manage })
-}
-
-impl Access {
-    fn manager(self) -> Answer<Team> {
-        if !self.manage {
-            return Err(Refusal::FORBIDDEN);
-        }
-        if self.team.archived {
-            return Err(Refusal::ARCHIVED);
-        }
-        Ok(self.team)
-    }
-}
-
-/// A webhook as the middle tier shows it; its address only to those who may change it.
-fn shown(app: &App, hook: &Hook, manage: bool) -> Value {
-    let mut value = json!({
-        "id": hook.id, "mri": format!("28:{}", hook.id), "teamId": hook.team_id,
-        "name": hook.name, "description": hook.description, "canManage": manage,
-        "createdBy": format!("8:orgid:{}", hook.created_by),
-        "createdTime": crate::chatsvc::iso(hook.created_at),
-    });
-    if manage {
-        value["callbackUrl"] = hook.callback_url.clone().into();
-    }
-    if let Some(etag) = &hook.picture_etag {
-        value["pictureUrl"] = format!(
-            "{}{}/beta/teams/{}/outgoingWebhooks/{}/picture?v={etag}",
-            app.config.origin(),
-            crate::services::middle_tier_prefix(&app.config),
-            hook.team_id,
-            hook.id
-        )
-        .into();
-    }
-    value
-}
-
-async fn team_hooks(db: &Db, team: &str) -> Result<Vec<Hook>, DbError> {
+/// The webhooks of `teams`, by name.
+pub(crate) async fn of_teams(db: &Db, teams: &[String]) -> Result<Vec<Hook>, DbError> {
     with_conn!(db, |conn| Ok(outgoing_webhooks::table
-        .filter(outgoing_webhooks::team_id.eq(team))
+        .filter(outgoing_webhooks::team_id.eq_any(teams))
         .order((outgoing_webhooks::name_key.asc(), outgoing_webhooks::id.asc()))
         .select(Hook::as_select())
         .load(conn)
         .await?))
 }
 
-async fn list(State(app): State<Arc<App>>, actor: Me, Path(team): Path<String>) -> Answer<Json<Value>> {
-    let access = access(&app.db, &actor.id, &team).await?;
-    let hooks = team_hooks(&app.db, &access.team.id).await?;
-    let shown: Vec<Value> = hooks.iter().map(|hook| shown(&app, hook, access.manage)).collect();
-    Ok(Json(json!({ "value": shown })))
-}
-
-/// The fields a create or a change sends, checked; `None` where it sent none.
-#[derive(Default)]
-struct Form {
-    name: Option<String>,
-    callback_url: Option<String>,
-    description: Option<String>,
-    picture: Picture,
-}
-
-/// What a create or a change does with the picture.
-#[derive(Default)]
-enum Picture {
-    #[default]
-    Keep,
-    Remove,
-    Set(Bytes),
-}
-
-fn form(app: &App, input: Result<Json<Value>, JsonRejection>) -> Answer<Form> {
-    let Json(input) = input.map_err(|_| Refusal::BAD)?;
-    if !input.is_object() {
-        return Err(Refusal::BAD);
-    }
-    let text = |key: &str, max: usize, empty: bool| -> Answer<Option<String>> {
-        match input.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(text)) => {
-                let text = text.trim();
-                let length = text.chars().count();
-                if length > max || (!empty && length == 0) {
-                    return Err(Refusal::BAD);
-                }
-                Ok(Some(text.to_owned()))
-            }
-            Some(_) => Err(Refusal::BAD),
-        }
-    };
-    let name = text("name", NAME_LIMIT, false)?;
-    let description = text("description", DESCRIPTION_LIMIT, true)?;
-    let callback_url = text("callbackUrl", 2048, false)?
-        .map(|url| address(app, &url))
-        .transpose()?;
-    let picture = match input.get("picture") {
-        None => Picture::Keep,
-        Some(Value::Null) => Picture::Remove,
-        Some(Value::String(encoded)) => Picture::Set(picture_of(app, encoded)?),
-        Some(_) => return Err(Refusal::BAD),
-    };
-    Ok(Form {
-        name,
-        callback_url,
-        description,
-        picture,
-    })
-}
-
-/// A callback address the server may send to, as the address guard reads it now.
-fn address(app: &App, url: &str) -> Answer<String> {
-    let parsed = url::Url::parse(url).map_err(|_| Refusal::BAD)?;
-    app.outbound.check(&parsed).map_err(|_| Refusal::BAD)?;
-    Ok(parsed.to_string())
-}
-
-/// A PNG or JPEG picture in base64, within the configured size.
-fn picture_of(app: &App, encoded: &str) -> Answer<Bytes> {
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
-        .map_err(|_| Refusal::BAD)?;
-    if bytes.len() > app.config.outgoing_webhooks.max_picture_bytes || picture_type(&bytes).is_none() {
-        return Err(Refusal::BAD);
-    }
-    Ok(Bytes::from(bytes))
-}
-
-fn picture_type(bytes: &[u8]) -> Option<&'static str> {
-    match bytes {
-        [0xff, 0xd8, ..] => Some("image/jpeg"),
-        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
-        _ => None,
-    }
-}
-
-fn picture_key(hook: &Hook) -> String {
-    match &hook.picture_etag {
-        Some(etag) if uuid::Uuid::parse_str(etag).is_ok() => format!("outgoing-webhooks/{}/pictures/{etag}", hook.id),
-        _ => format!("outgoing-webhooks/{}/picture", hook.id),
-    }
-}
-
-/// A new HMAC key, as the token shows it: 32 random bytes in base64.
-fn new_key() -> Answer<String> {
-    let mut bytes = [0_u8; 32];
-    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| Refusal::Storage("no random bytes".to_owned()))?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
-}
-
-async fn create(
-    State(app): State<Arc<App>>,
-    actor: Me,
-    Path(team): Path<String>,
-    input: Result<Json<Value>, JsonRejection>,
-) -> Answer<(StatusCode, Json<Value>)> {
-    let team = access(&app.db, &actor.id, &team).await?.manager()?;
-    let form = form(&app, input)?;
-    let (Some(name), Some(callback_url)) = (form.name, form.callback_url) else {
-        return Err(Refusal::BAD);
-    };
-    let id = uuid::Uuid::new_v4().to_string();
-    let at = crate::chatsvc::now();
-    let picture = match form.picture {
-        Picture::Set(bytes) => Some(bytes),
-        Picture::Keep | Picture::Remove => None,
-    };
-    let hook = Hook {
-        name_key: name.to_lowercase(),
-        name,
-        id,
-        team_id: team.id,
-        description: form.description.unwrap_or_default(),
-        callback_url,
-        security_key: new_key()?,
-        picture_etag: picture.as_ref().map(|_| uuid::Uuid::new_v4().to_string()),
-        created_by: actor.id,
-        created_at: at,
-        updated_at: at,
-    };
-    if let Some(bytes) = picture {
-        store_picture(&app, &hook, bytes).await?;
-    }
-    if let Err(error) = insert(&app.db, &hook).await {
-        drop_picture(&app, &hook).await;
-        return Err(error.into());
-    }
-    let mut made = shown(&app, &hook, true);
-    made["securityToken"] = hook.security_key.clone().into();
-    Ok((StatusCode::CREATED, Json(json!({ "value": made }))))
-}
-
 /// Keeps `hook` and its account (`28:<id>`, an app's, which signs in nowhere) in one transaction.
-async fn insert(db: &Db, hook: &Hook) -> Result<(), DbError> {
+pub(crate) async fn insert(db: &Db, hook: &Hook) -> Result<(), DbError> {
     with_conn!(db, |conn| conn
         .transaction::<_, DbError, _>(async |conn| {
             diesel::insert_into(users::table)
@@ -375,77 +107,9 @@ async fn insert(db: &Db, hook: &Hook) -> Result<(), DbError> {
         .await)
 }
 
-async fn store_picture(app: &App, hook: &Hook, bytes: Bytes) -> Answer<()> {
-    app.storage
-        .put(&picture_key(hook), bytes)
-        .await
-        .map_err(|error| Refusal::Storage(error.to_string()))
-}
-
-async fn drop_picture(app: &App, hook: &Hook) {
-    if let Err(error) = app.storage.delete(&picture_key(hook)).await {
-        tracing::warn!(%error, "an outgoing webhook's picture wasn't dropped");
-    }
-}
-
-/// The team's webhook `id`.
-async fn of_team(db: &Db, team: &str, id: &str) -> Answer<Hook> {
-    hook(db, id)
-        .await?
-        .filter(|hook| hook.team_id == team)
-        .ok_or(Refusal::MISSING)
-}
-
-async fn change(
-    State(app): State<Arc<App>>,
-    actor: Me,
-    Path((team, id)): Path<(String, String)>,
-    input: Result<Json<Value>, JsonRejection>,
-) -> Answer<Json<Value>> {
-    let team = access(&app.db, &actor.id, &team).await?.manager()?;
-    let mut hook = of_team(&app.db, &team.id, &id).await?;
-    let form = form(&app, input)?;
-    let previous = hook.clone();
-    let at = crate::chatsvc::now();
-    if let Some(name) = form.name {
-        hook.name_key = name.to_lowercase();
-        hook.name = name;
-    }
-    if let Some(url) = form.callback_url {
-        hook.callback_url = url;
-    }
-    if let Some(description) = form.description {
-        hook.description = description;
-    }
-    change_picture(&app, &mut hook, form.picture).await?;
-    hook.updated_at = at;
-    let updated = update(&app.db, &hook, &previous).await;
-    if !matches!(updated, Ok(true)) {
-        if hook.picture_etag != previous.picture_etag && hook.picture_etag.is_some() {
-            drop_picture(&app, &hook).await;
-        }
-        updated?;
-        return Err(Refusal::CHANGED);
-    }
-    if hook.picture_etag != previous.picture_etag && previous.picture_etag.is_some() {
-        drop_picture(&app, &previous).await;
-    }
-    Ok(Json(json!({ "value": shown(&app, &hook, true) })))
-}
-
-async fn change_picture(app: &App, hook: &mut Hook, picture: Picture) -> Answer<()> {
-    match picture {
-        Picture::Set(bytes) => {
-            hook.picture_etag = Some(uuid::Uuid::new_v4().to_string());
-            store_picture(app, hook, bytes).await?;
-        }
-        Picture::Remove => hook.picture_etag = None,
-        Picture::Keep => {}
-    }
-    Ok(())
-}
-
-async fn update(db: &Db, hook: &Hook, previous: &Hook) -> Result<bool, DbError> {
+/// Changes the webhook to `hook` only while its row still is `previous`, and its account's name with it; whether it
+/// did.
+pub(crate) async fn update(db: &Db, hook: &Hook, previous: &Hook) -> Result<bool, DbError> {
     with_conn!(db, |conn| conn
         .transaction::<_, DbError, _>(async |conn| {
             let changed = diesel::update(
@@ -454,14 +118,7 @@ async fn update(db: &Db, hook: &Hook, previous: &Hook) -> Result<bool, DbError> 
                     .filter(outgoing_webhooks::name.eq(&previous.name))
                     .filter(outgoing_webhooks::description.eq(&previous.description))
                     .filter(outgoing_webhooks::callback_url.eq(&previous.callback_url))
-                    .filter(outgoing_webhooks::updated_at.eq(previous.updated_at))
-                    .filter(
-                        outgoing_webhooks::picture_etag.eq(previous.picture_etag.as_deref()).or(
-                            outgoing_webhooks::picture_etag
-                                .is_null()
-                                .and(previous.picture_etag.is_none().into_sql::<diesel::sql_types::Bool>()),
-                        ),
-                    ),
+                    .filter(outgoing_webhooks::updated_at.eq(previous.updated_at)),
             )
             .set((
                 outgoing_webhooks::name.eq(&hook.name),
@@ -469,6 +126,7 @@ async fn update(db: &Db, hook: &Hook, previous: &Hook) -> Result<bool, DbError> 
                 outgoing_webhooks::description.eq(&hook.description),
                 outgoing_webhooks::callback_url.eq(&hook.callback_url),
                 outgoing_webhooks::picture_etag.eq(&hook.picture_etag),
+                outgoing_webhooks::picture_url.eq(&hook.picture_url),
                 outgoing_webhooks::updated_at.eq(hook.updated_at),
             ))
             .execute(conn)
@@ -489,39 +147,20 @@ async fn update(db: &Db, hook: &Hook, previous: &Hook) -> Result<bool, DbError> 
         .await)
 }
 
-async fn remove(
-    State(app): State<Arc<App>>,
-    actor: Me,
-    Path((team, id)): Path<(String, String)>,
-) -> Answer<StatusCode> {
-    let team = access(&app.db, &actor.id, &team).await?.manager()?;
-    let hook = of_team(&app.db, &team.id, &id).await?;
-    let at = crate::chatsvc::now();
-    if !delete(&app.db, &hook, at).await? {
-        return Err(Refusal::CHANGED);
-    }
-    if hook.picture_etag.is_some() {
-        drop_picture(&app, &hook).await;
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// Deletes `hook` only if its stored picture etag still matches, then marks its account deleted but keeps it for replies.
-/// Returns `Ok(false)` without changes if the row is absent or its picture etag changed.
-async fn delete(db: &Db, hook: &Hook, at: i64) -> Result<bool, DbError> {
+/// Deletes `hook` with its outbox rows, then marks its account deleted but keeps it for its replies; whether it was
+/// there.
+pub(crate) async fn delete(db: &Db, hook: &Hook, at: i64) -> Result<bool, DbError> {
     with_conn!(db, |conn| conn
         .transaction::<_, DbError, _>(async |conn| {
-            let changed = diesel::delete(
-                outgoing_webhooks::table.find(&hook.id).filter(
-                    outgoing_webhooks::picture_etag.eq(hook.picture_etag.as_deref()).or(
-                        outgoing_webhooks::picture_etag
-                            .is_null()
-                            .and(hook.picture_etag.is_none().into_sql::<diesel::sql_types::Bool>()),
-                    ),
-                ),
+            diesel::delete(
+                super::schema::outgoing_webhook_deliveries::table
+                    .filter(super::schema::outgoing_webhook_deliveries::webhook_id.eq(&hook.id)),
             )
             .execute(conn)
             .await?;
+            let changed = diesel::delete(outgoing_webhooks::table.find(&hook.id))
+                .execute(conn)
+                .await?;
             if changed == 0 {
                 return Ok(false);
             }
@@ -534,18 +173,31 @@ async fn delete(db: &Db, hook: &Hook, at: i64) -> Result<bool, DbError> {
         .await)
 }
 
-async fn picture(State(app): State<Arc<App>>, actor: Me, Path((team, id)): Path<(String, String)>) -> Answer {
-    let access = access(&app.db, &actor.id, &team).await?;
-    let hook = of_team(&app.db, &access.team.id, &id).await?;
-    if hook.picture_etag.is_none() {
-        return Err(Refusal::MISSING);
-    }
-    let stored = app.storage.get(&picture_key(&hook)).await;
-    let bytes = stored
-        .map_err(|error| Refusal::Storage(error.to_string()))?
-        .ok_or(Refusal::MISSING)?;
-    let kind = picture_type(&bytes).unwrap_or("application/octet-stream");
-    Ok(([(CONTENT_TYPE, kind)], bytes).into_response())
+/// Whether the interceptor bot is on `team`.
+pub(crate) async fn intercepted(db: &Db, team: &str) -> Result<bool, DbError> {
+    with_conn!(db, |conn| Ok(outgoing_webhook_interceptors::table
+        .find(team)
+        .select(outgoing_webhook_interceptors::team_id)
+        .first::<String>(conn)
+        .await
+        .optional()?
+        .is_some()))
+}
+
+/// The interceptor bot put on `team` by `by`; once.
+pub(crate) async fn intercept(db: &Db, team: &str, by: &str, at: i64) -> Result<(), DbError> {
+    with_conn!(db, |conn| {
+        diesel::insert_into(outgoing_webhook_interceptors::table)
+            .values((
+                outgoing_webhook_interceptors::team_id.eq(team),
+                outgoing_webhook_interceptors::added_by.eq(by),
+                outgoing_webhook_interceptors::added_at.eq(at),
+            ))
+            .on_conflict_do_nothing()
+            .execute(conn)
+            .await?;
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -565,7 +217,16 @@ mod tests {
             created_by: "author".to_owned(),
             created_at: 0,
             updated_at: 0,
+            picture_url: None,
         }
+    }
+
+    async fn db() -> Result<(tempfile::TempDir, Db), Box<dyn std::error::Error>> {
+        use diesel_async::SimpleAsyncConnection as _;
+        let dir = tempfile::tempdir()?;
+        let db = Db::connect(&format!("sqlite://{}", dir.path().join("server.sqlite").display()), 1).await?;
+        with_conn!(&db, |conn| conn.batch_execute("PRAGMA foreign_keys = OFF").await?);
+        Ok((dir, db))
     }
 
     #[test]
@@ -577,42 +238,29 @@ mod tests {
         assert!(!text.contains(&hook.callback_url));
     }
 
-    #[tokio::test]
-    async fn a_stale_update_cannot_restore_a_previous_picture() -> Result<(), Box<dyn std::error::Error>> {
-        use diesel_async::SimpleAsyncConnection as _;
-        let dir = tempfile::tempdir()?;
-        let db = Db::connect(&format!("sqlite://{}", dir.path().join("server.sqlite").display()), 1).await?;
-        with_conn!(&db, |conn| conn.batch_execute("PRAGMA foreign_keys = OFF").await?);
-        let mut current = synthetic_hook();
-        insert(&db, &current).await?;
-        for picture in [Some("first"), Some("second"), None] {
-            let previous = current.clone();
-            let mut stale = previous.clone();
-            current.picture_etag = picture.map(str::to_owned);
-            assert!(update(&db, &current, &previous).await?);
-            stale.name = "Stale name".to_owned();
-            stale.description = "Stale description".to_owned();
-            assert!(!update(&db, &stale, &previous).await?);
-            let kept = hook(&db, &current.id).await?.unwrap();
-            assert_eq!(kept.picture_etag, current.picture_etag);
-            assert_eq!(kept.description, current.description);
-            assert_eq!(
-                crate::db::users::by_id(&db, &current.id).await?.unwrap().display_name,
-                current.name
-            );
-        }
-        Ok(())
+    #[test]
+    fn an_old_picture_has_the_key_of_its_layout() {
+        let mut hook = synthetic_hook();
+        assert_eq!(hook.old_picture_key(), None);
+        hook.picture_etag = Some("legacy".to_owned());
+        assert_eq!(
+            hook.old_picture_key().as_deref(),
+            Some("outgoing-webhooks/hook/picture")
+        );
+        let etag = uuid::Uuid::nil().to_string();
+        hook.picture_etag = Some(etag.clone());
+        assert_eq!(
+            hook.old_picture_key(),
+            Some(format!("outgoing-webhooks/hook/pictures/{etag}"))
+        );
     }
 
     #[tokio::test]
     async fn a_stale_update_cannot_restore_other_webhook_fields() -> Result<(), Box<dyn std::error::Error>> {
-        use diesel_async::SimpleAsyncConnection as _;
-        let dir = tempfile::tempdir()?;
-        let db = Db::connect(&format!("sqlite://{}", dir.path().join("server.sqlite").display()), 1).await?;
-        with_conn!(&db, |conn| conn.batch_execute("PRAGMA foreign_keys = OFF").await?);
+        let (_dir, db) = db().await?;
         let mut current = synthetic_hook();
         insert(&db, &current).await?;
-        for field in ["name", "description", "callback_url"] {
+        for field in ["name", "description", "callback_url", "picture_url"] {
             let previous = current.clone();
             let mut stale = previous.clone();
             match field {
@@ -621,7 +269,11 @@ mod tests {
                     current.name_key = current.name.to_lowercase();
                 }
                 "description" => current.description = "Current description".to_owned(),
-                _ => current.callback_url = "https://example.test/current".to_owned(),
+                "callback_url" => current.callback_url = "https://example.test/current".to_owned(),
+                _ => {
+                    current.picture_url = Some("https://example.test/ams/v1/objects/0-x/views/imgo".to_owned());
+                    current.updated_at = 1;
+                }
             }
             assert!(update(&db, &current, &previous).await?);
             stale.description = "Stale description".to_owned();
@@ -630,6 +282,7 @@ mod tests {
             assert_eq!(kept.name, current.name);
             assert_eq!(kept.description, current.description);
             assert_eq!(kept.callback_url, current.callback_url);
+            assert_eq!(kept.picture_url, current.picture_url);
             assert_eq!(
                 crate::db::users::by_id(&db, &current.id).await?.unwrap().display_name,
                 current.name
@@ -639,25 +292,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stale_delete_keeps_the_current_picture_and_account() -> Result<(), Box<dyn std::error::Error>> {
-        use diesel_async::SimpleAsyncConnection as _;
-        let dir = tempfile::tempdir()?;
-        let db = Db::connect(&format!("sqlite://{}", dir.path().join("server.sqlite").display()), 1).await?;
-        with_conn!(&db, |conn| conn.batch_execute("PRAGMA foreign_keys = OFF").await?);
-        let mut current = synthetic_hook();
+    async fn a_delete_keeps_the_account_and_happens_once() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, db) = db().await?;
+        let current = synthetic_hook();
         insert(&db, &current).await?;
-        for picture in [Some("first"), Some("second"), None] {
-            let previous = current.clone();
-            current.picture_etag = picture.map(str::to_owned);
-            assert!(update(&db, &current, &previous).await?);
-            assert!(!delete(&db, &previous, 1).await?);
-            let kept = hook(&db, &current.id).await?.unwrap();
-            assert_eq!(kept.picture_etag, current.picture_etag);
-            assert_eq!(
-                crate::db::users::by_id(&db, &current.id).await?.unwrap().deleted_at,
-                None
-            );
-        }
         assert!(delete(&db, &current, 2).await?);
         assert!(hook(&db, &current.id).await?.is_none());
         assert_eq!(
@@ -669,6 +307,17 @@ mod tests {
             crate::db::users::by_id(&db, &current.id).await?.unwrap().deleted_at,
             Some(2)
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_interceptor_is_put_on_a_team_once() -> Result<(), Box<dyn std::error::Error>> {
+        let (_dir, db) = db().await?;
+        assert!(!intercepted(&db, "team").await?);
+        intercept(&db, "team", "author", 1).await?;
+        intercept(&db, "team", "author", 2).await?;
+        assert!(intercepted(&db, "team").await?);
+        assert!(!intercepted(&db, "other").await?);
         Ok(())
     }
 }

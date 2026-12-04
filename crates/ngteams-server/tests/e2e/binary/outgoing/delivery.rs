@@ -6,7 +6,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 use super::receiver::{Receiver, Reply};
-use super::{APOLOGY, Edit, Fixture, OPEN, RawPost, mention, mention_body, receiver, replies, thread};
+use super::{APOLOGY, Edit, Fixture, OPEN, RawPost, manifest, mention, mention_body, receiver, replies, thread};
 use crate::support::backends;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -75,7 +75,7 @@ async fn two_members_get_signed_replies_and_unrelated_posts_send_nothing() {
         ignored(&fixture, &hook, &post).await;
         assert!(!receiver.gets_within(Duration::from_secs(3)).await);
         assert!(!current.gets_within(Duration::from_secs(1)).await);
-        assert_eq!(fixture.call(0, "DELETE", &format!("/{hook}"), None).await.0, 204);
+        assert_eq!(fixture.remove(0, &hook).await, 200);
         let removed_post = mention(owner, &fixture.channel, &hook, "removed webhook").await;
         assert!(!receiver.gets_within(Duration::from_secs(2)).await);
         assert!(!current.gets_within(Duration::from_secs(1)).await);
@@ -87,12 +87,10 @@ async fn two_members_get_signed_replies_and_unrelated_posts_send_nothing() {
 async fn changed_callback(fixture: &Fixture, hook: &str, token: &str) -> Receiver {
     let receiver = Receiver::start().await;
     receiver.trust(base64::engine::general_purpose::STANDARD.decode(token).unwrap());
-    let (status, answer) = fixture
-        .call(0, "PUT", &format!("/{hook}"), Some(json!({"callbackUrl":receiver.url})))
-        .await;
+    let change = manifest(hook, &receiver.url, token);
+    let (status, _) = fixture.call(0, "PUT", &format!("/{hook}"), Some(change)).await;
     assert_eq!(status, 200);
-    assert!(answer["value"].get("securityToken").is_none());
-    assert!(!answer.to_string().contains(token));
+    assert!(!fixture.hooks(1).await[0].to_string().contains(token));
     let post = mention(&fixture.rig.seats[1], &fixture.channel, hook, "changed callback").await;
     assert!(receiver.next().await.signed);
     assert_eq!(
