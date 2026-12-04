@@ -10,8 +10,8 @@
 //! The walk: Manage team > Apps > "Upload an app" > "Create an outgoing webhook"; the user types the name, the HTTPS
 //! address and the description with the keyboard (Tab between the fields), picks a wrong picture, then a right one,
 //! and creates it. The token shows once; Copy puts it on the clipboard, and the service trusts that copy. The list
-//! shows the webhook; an `http://` address says "Not a valid URL", and a name the team has, which the server refuses,
-//! says "Error submitting webhook!". Edit changes the description. In the channel, the
+//! shows the webhook, but not as an app; an `http://` address says "Not a valid URL", and a name the team has, which
+//! the server refuses, says "Error submitting webhook!". Edit changes the description. In the channel, the
 //! user types `@Ech` in the box, picks the webhook from the picker and posts; the service gets the signed post and
 //! answers in text, and a second post gets a card. The thread shows both replies under the webhook's name with the
 //! App mark. Remove asks, then takes the webhook off the list.
@@ -397,7 +397,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// The Apps tab lists the webhook with its description, its address and its picture.
+    /// The Apps tab lists the webhook with its description, its address and its picture, and not as an app.
     fn listed(&mut self) -> SandboxResult {
         let page = self.until_page("the new webhook in the list", |page| {
             page["hooks"].as_array().is_some_and(|hooks| hooks.len() == 1)
@@ -418,8 +418,17 @@ impl Walk<'_> {
         expect(hook["picture"] == true, || {
             "the listed webhook has no picture".to_owned()
         });
+        let apps = &page["apps"];
+        expect(
+            apps.as_array().is_some_and(|apps| {
+                !apps
+                    .iter()
+                    .any(|app| app.as_str().is_some_and(|name| name.eq_ignore_ascii_case(HOOK)))
+            }),
+            || format!("the Apps tab lists the webhook as an app too: {apps}"),
+        );
         self.shots("list")?;
-        step("the Apps tab lists the webhook");
+        step("the Apps tab lists the webhook, and not as an app");
         Ok(())
     }
 
@@ -1373,7 +1382,8 @@ fn page_state(shell: &Entity<Shell>, cx: &App) -> Value {
             })
         })
         .collect();
-    json!({"open": true, "hooks": hooks, "upload_menu": page.upload_menu_open()})
+    let apps: Vec<String> = page.apps_shown().into_iter().map(|app| app.name).collect();
+    json!({"open": true, "hooks": hooks, "apps": apps, "upload_menu": page.upload_menu_open()})
 }
 
 /// The channel's posts: the box's bounds and what its picker offers.

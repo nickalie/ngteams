@@ -92,3 +92,52 @@ async fn authz_and_the_address_guard_follow_the_server_settings() {
         off.stop(&[]).await;
     }
 }
+
+/// QA of task 1000: the store keeps the webhook and the interceptor bot, so both stay after a restart of the nodes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_keeps_the_webhook_its_token_and_its_delivery() {
+    for backend in backends() {
+        let mut fixture = Fixture::new(backend, "owh-restart", OPEN).await;
+        let receiver = Receiver::start().await;
+        let add = format!(
+            "{{MT}}/teams/{}/bulkUpdateRoledMembers?allowBotsInChannel=true",
+            fixture.team
+        );
+        let body = json!({"users": [{"mri": teams_proto::INTERCEPTOR_BOT, "role": 1}], "groupId": fixture.group});
+        assert_eq!(call(&fixture.rig.seats[0], "PUT", &add, Some(body)).await.0, 200);
+        let (hook, token) = fixture.create(&receiver).await;
+        let before = fixture.hooks(0).await;
+        assert_eq!(before.len(), 1);
+
+        fixture.rig.restart_nodes().await;
+
+        let after = fixture.hooks(0).await;
+        assert_eq!(after, before, "the same definition after the restart");
+        assert_eq!(after[0]["id"], hook.as_str());
+        assert_eq!(after[0]["customBots"][0]["secret"], token.as_str());
+        assert_eq!(fixture.hooks(1).await.len(), 1, "the member still sees it");
+        let interceptor = format!(
+            "{{CHAT}}/threads/{}/members/{}",
+            fixture.team,
+            teams_proto::INTERCEPTOR_BOT
+        );
+        assert_eq!(
+            call(&fixture.rig.seats[0], "GET", &interceptor, None).await.0,
+            200,
+            "the interceptor bot stays on the team"
+        );
+
+        receiver.answer(super::receiver::Reply::json(
+            &json!({"type": "message", "text": "QA after restart"}),
+        ));
+        let [_, member, _] = &fixture.rig.seats;
+        let post = super::mention(member, &fixture.channel, &hook, "still there?").await;
+        let got = receiver.next().await;
+        assert!(got.signed, "the token from before the restart signs it");
+        assert_eq!(got.activity["id"], post);
+        let reply = super::replies(member, &fixture.channel, &post, &hook, 1).await;
+        assert_eq!(reply.len(), 1);
+        assert!(reply[0].content.contains("QA after restart"));
+        fixture.stop(&[token]).await;
+    }
+}
