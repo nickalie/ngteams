@@ -261,6 +261,9 @@ where
         };
         self.captions.view.spoken_language.clone_from(&service.spoken_language);
         self.captions.spoken.note(&service.spoken_language);
+        if !self.switch_is_current() {
+            self.captions.view.switched = None;
+        }
         if service.state == "Active" {
             self.captions.view.phase = CaptionPhase::On;
             self.captions.view.error = None;
@@ -327,8 +330,8 @@ where
                     Some("The meeting spoken language could not follow the language heard.".into());
             }
             Some(Switching::Undo(switch)) if success => self.captions.view.spoken_language = switch.from,
-            // the notice comes back with a new serial, so that Undo can be done again
-            Some(Switching::Undo(switch)) => {
+            // back with a new serial for one more Undo, unless the roster already names another language
+            Some(Switching::Undo(switch)) if switch.to.eq_ignore_ascii_case(&self.captions.view.spoken_language) => {
                 self.captions.view.error = Some(LANGUAGE_FAILED.into());
                 self.caption_switched(switch.from, switch.to);
             }
@@ -339,9 +342,17 @@ where
                 self.captions.view.switched = None;
             }
             Some(Switching::Chosen(_)) => self.captions.view.error = Some(LANGUAGE_FAILED.into()),
-            None => {}
+            Some(Switching::Undo(_)) | None => {}
         }
         self.caption_emit();
+    }
+
+    fn switch_is_current(&self) -> bool {
+        self.captions
+            .view
+            .switched
+            .as_ref()
+            .is_none_or(|switch| switch.to.eq_ignore_ascii_case(&self.captions.view.spoken_language))
     }
 
     fn caption_switched(&mut self, from: String, to: String) {

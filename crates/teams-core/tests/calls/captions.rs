@@ -72,10 +72,14 @@ pub(super) async fn callback(lab: &Lab, name: &str) -> String {
 }
 
 pub(super) async fn service(lab: &Lab, state: &str, version: u64) {
+    service_hears(lab, state, version, "en-us").await;
+}
+
+pub(super) async fn service_hears(lab: &Lab, state: &str, version: u64, spoken: &str) {
     let path = callback(lab, "rosterUpdate").await;
     let body = json!({"participants": {CAPTION_SERVICE_MRI: {
         "state": "active", "version": version, "endpoints": {"synthetic-recorder": {"endpointMetadata": {
-            "commandUrl": COMMAND, "spokenLanguage": "en-us", "processingModes": {"closedCaptions": {"state": state}}
+            "commandUrl": COMMAND, "spokenLanguage": spoken, "processingModes": {"closedCaptions": {"state": state}}
         }}}
     }}});
     let _ = lab.trouter.deliver_call(LAB_A, &path, &body);

@@ -163,7 +163,8 @@ while its captions are on, for every call. It takes the first locale of the code
 the call already used: the language when captions started, each language it changed to, and each language that
 someone set. An Undo sets the old language back, and the undone language thus does not come back. A report about
 another `currentLanguage` than the call's is old and is ignored. The used languages are kept until the call ends
-(`crates/teams-core/src/calling/captions.rs`). A failed Undo shows the card again, so that Undo can be done again. A
+(`crates/teams-core/src/calling/captions.rs`). A failed Undo shows the card again, so that Undo can be done again. The
+roster's `spokenLanguage` is the truth: when it names another language than the card's, the card goes. A
 failed automatic change shows an error that does not ask for a retry, because the client does not try that language
 again.
 Future translated-caption support should preserve audio timestamp, track language and speaker when identifying utterances.

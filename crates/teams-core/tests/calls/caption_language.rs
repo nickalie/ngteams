@@ -7,7 +7,7 @@ use teams_core::{CallAction, CallCaptions, CallId, CaptionPhase, End, Event, Lan
 use teams_media::mcp::{MIXER_RECIPIENT, Packetizer};
 use teams_mock::LAB_A;
 
-use super::captions::{COMMAND_END, connected, enable, language, phase};
+use super::captions::{COMMAND_END, connected, enable, language, phase, service_hears};
 use super::support::{Account, Lab};
 
 const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
@@ -280,6 +280,50 @@ async fn a_chosen_language_is_used_at_once_and_a_report_about_the_old_one_is_sta
     heard(&lab, &mut packets, "fr-fr", "fr");
     barrier(&lab, &mut a, call, &mut packets, "Chosen").await;
     assert_eq!(languages_sent(&lab).await, ["fr-fr"]);
+
+    a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
+    assert_eq!(a.ended(call).await, End::HungUp);
+}
+
+/// The roster is the truth about the spoken language: a notice whose language the roster no longer names goes away,
+/// and an Undo that fails after the roster changed does not bring back an out-of-date notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_goes_when_the_roster_names_another_language() {
+    let (lab, mut a, call) = connected().await;
+    enable(&lab, &mut a, call).await;
+    let mut packets = Packetizer::new(3);
+    let undo = CallAction::CaptionLanguageUndo { call };
+
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(&lab, &mut packets, "en-us", "de");
+    switched(&mut a, call, 1).await;
+    service_hears(&lab, "Active", 3, "de-de").await;
+    let kept = barrier(&lab, &mut a, call, &mut packets, "Kept").await;
+    assert_eq!(kept.switched.as_ref().map(|switch| switch.serial), Some(1));
+
+    // the service applied the Undo, but its answer is an error that comes after the roster
+    lab.mock
+        .refuse_next_after("POST", COMMAND_END, 403, std::time::Duration::from_millis(500))
+        .await;
+    a.handle.requests().call(undo.clone()).await.unwrap();
+    lab.wait_attempts(COMMAND_ID, 3).await;
+    service_hears(&lab, "Active", 4, "en-us").await;
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let undone = barrier(&lab, &mut a, call, &mut packets, "Undone").await;
+    assert_eq!(undone.spoken_language, "en-us");
+    assert!(undone.switched.is_none() && undone.error.is_none());
+    assert!(a.handle.requests().call(undo.clone()).await.is_err());
+
+    // another participant picks a third language: the notice and its Undo are out of date
+    lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
+    heard(&lab, &mut packets, "en-us", "fr");
+    switched(&mut a, call, 2).await;
+    service_hears(&lab, "Active", 5, "it-it").await;
+    let other = barrier(&lab, &mut a, call, &mut packets, "Other").await;
+    assert_eq!(other.spoken_language, "it-it");
+    assert!(other.switched.is_none());
+    assert!(a.handle.requests().call(undo).await.is_err());
+    assert_eq!(languages_sent(&lab).await, ["de-de", "en-us", "fr-fr"]);
 
     a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
     assert_eq!(a.ended(call).await, End::HungUp);
