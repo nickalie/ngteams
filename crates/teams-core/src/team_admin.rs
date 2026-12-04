@@ -659,29 +659,29 @@ where
     T: Transport<Error = HttpError>,
     R: Request + Clone + Send,
 {
-    send_as(outbox, write, Lane::Team).await
+    send_as(outbox, write, WriteKind::Team).await
 }
 
-/// The outbox path of a team's write, which names it in the log.
+/// The `Outbox::try_*` method of a team's write, which names it in the log. It has no ordering effect.
 #[derive(Clone, Copy)]
-pub(crate) enum Lane {
+pub(crate) enum WriteKind {
     /// A team's own write ([`Outbox::try_channel`]).
     Team,
     /// A picture's object or bytes ([`Outbox::try_picture`]).
     Picture,
 }
 
-/// [`send`] through `lane`.
-pub(crate) async fn send_as<T, R>(outbox: &Outbox<T>, write: &R, lane: Lane) -> Result<Vec<u8>, EngineError>
+/// [`send`] as a write of `kind`.
+pub(crate) async fn send_as<T, R>(outbox: &Outbox<T>, write: &R, kind: WriteKind) -> Result<Vec<u8>, EngineError>
 where
     T: Transport<Error = HttpError>,
     R: Request + Clone + Send,
 {
     let mut retries = CallRetries::default();
     loop {
-        let tried = match lane {
-            Lane::Team => outbox.try_channel(write.clone()).await,
-            Lane::Picture => outbox.try_picture(write.clone()).await,
+        let tried = match kind {
+            WriteKind::Team => outbox.try_channel(write.clone()).await,
+            WriteKind::Picture => outbox.try_picture(write.clone()).await,
         };
         if let Some(wait) = retries.again(&tried) {
             tokio::time::sleep(wait).await;

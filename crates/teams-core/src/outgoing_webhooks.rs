@@ -18,7 +18,7 @@ use teams_proto::{
 
 use crate::engine::EngineError;
 use crate::outbox::Outbox;
-use crate::team_admin::{Lane, TeamWritten, send, send_as};
+use crate::team_admin::{TeamWritten, WriteKind, send, send_as};
 
 fn not_changed() -> EngineError {
     EngineError::TeamNotChanged { code: None }
@@ -160,7 +160,7 @@ where
     T: Transport<Error = HttpError>,
 {
     let create = CreateWebhookPicture::new(team).ok_or_else(not_changed)?;
-    let answer = send_as(outbox, &create, Lane::Picture).await?;
+    let answer = send_as(outbox, &create, WriteKind::Picture).await?;
     let object = CreatePicture::read_answer(&answer).ok_or_else(|| {
         log::info!("the picture service's answer named no object");
         not_changed()
@@ -170,6 +170,6 @@ where
         bytes: bytes.to_vec(),
     };
     let upload = UploadPicture::new(&object, &picture).ok_or_else(not_changed)?;
-    send_as(outbox, &upload, Lane::Picture).await?;
+    send_as(outbox, &upload, WriteKind::Picture).await?;
     webhook_picture_url(client.transport().cloud(), &object).ok_or_else(not_changed)
 }

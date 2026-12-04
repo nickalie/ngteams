@@ -1,6 +1,7 @@
 //! What an account's cloud serves of the services the views offer beside chats, teams, calls and people.
 //!
-//! Microsoft's cloud serves them all. An own server serves each only when its authz names the service's GTM
+//! Microsoft's cloud serves them all, but the views do not offer webhook mentions there (no capture gives a webhook's
+//! bot MRI). An own server serves each only when its authz names the service's GTM
 //! (`docs/server.md`, "Optional services"): the views hide what it does not serve rather than offer something that
 //! fails.
 
@@ -23,7 +24,10 @@ pub const COPILOT_GTM: &str = "copilotService";
 
 /// The optional services an account's cloud serves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools, reason = "one flag per optional service")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one flag per optional service or view feature"
+)]
 pub struct Capabilities {
     /// Workflows and Power Automate.
     pub workflows: bool,
@@ -39,14 +43,15 @@ pub struct Capabilities {
     pub copilot: bool,
     /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook" and their list.
     pub outgoing_webhooks: bool,
-    /// An outgoing webhook in the mention picker: only where its bot MRI is known (an own server's `28:<id>`).
+    /// An outgoing webhook in the mention picker: a view feature, on only where its bot MRI is known (an own server's
+    /// `28:<id>`).
     pub webhook_mentions: bool,
     /// Teams' own sticker packs in the picker: Microsoft's, which no own server serves.
     pub teams_stickers: bool,
 }
 
 impl Capabilities {
-    /// Every service, as Microsoft's cloud serves them and an own server may announce them all ([`Self::of`]).
+    /// Every service, as an own server may announce them all. Not Microsoft's value: see [`Self::of`].
     pub const ALL: Self = Self {
         workflows: true,
         recap: true,
@@ -94,7 +99,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn microsoft_serves_every_service_and_an_own_server_what_it_names() {
+    fn microsoft_serves_every_service_but_webhook_mentions_and_an_own_server_what_it_names() {
         let microsoft = Capabilities::of(&Cloud::Microsoft, |_| false);
         assert_eq!(
             microsoft,
