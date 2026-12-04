@@ -156,7 +156,7 @@ sha256 = "8380efcb34313a9e0bf7cfa14d69f24b349092a48734b0f7cc70102c0b42853e"
 reason = "module declarations, re-exports and documentation only; no executable items"
 
 [unmapped_sources."crates/ngteams/src/lib.rs"]
-sha256 = "c59a6dd3facbd9bcd33878a9cd5b3c083bf7cb855ca3827c39205478f3083e26"
+sha256 = "9fee4d6e23d7eb6e4c883cea6a923b6e12d38fd6d09b8c26cf6f73b8cd9dbb16"
 reason = "module declarations, re-exports, documentation and a string constant only; no executable bodies"
 
 [unmapped_sources."crates/proto-lab/src/bundles.rs"]
