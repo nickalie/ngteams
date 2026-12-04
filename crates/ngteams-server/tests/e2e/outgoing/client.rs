@@ -138,13 +138,6 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
 
         member_view(&crew, &team, &second).await;
 
-        let change = TeamWrite::ChangeOutgoingWebhook {
-            team: team.clone(),
-            webhook: Box::new(hook.clone()),
-            form: form("Build bot", "https://hooks.example.test/build", WebhookPicture::Remove),
-        };
-        write(&crew.ada, change).await.unwrap();
-        assert_eq!(only(&listed(&crew.ada, &team).await).picture_url, None);
         let removed = TeamWrite::RemoveApp {
             team: team.clone(),
             app: id.clone(),

@@ -548,7 +548,6 @@ impl WebhookDialog {
         match &self.picture {
             WebhookPicture::Set(bytes) => Some(bytes),
             WebhookPicture::Keep => self.current.as_ref(),
-            WebhookPicture::Remove => None,
         }
     }
 

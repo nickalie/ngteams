@@ -80,7 +80,7 @@ where
     }
     let picture_url = match &form.picture {
         WebhookPicture::Set(bytes) => upload(client, outbox, team, bytes).await?,
-        WebhookPicture::Keep | WebhookPicture::Remove => String::new(),
+        WebhookPicture::Keep => String::new(),
     };
     let manifest = WebhookManifest::new_webhook(form, &picture_url);
     let definition = TeamWrite::WebhookDefinition {
@@ -118,7 +118,6 @@ where
     let picture_url = match &form.picture {
         WebhookPicture::Set(bytes) => upload(client, outbox, team, bytes).await?,
         WebhookPicture::Keep => hook.picture_url.clone().unwrap_or_default(),
-        WebhookPicture::Remove => String::new(),
     };
     let manifest = WebhookManifest::changed(hook, form, &picture_url).ok_or_else(not_changed)?;
     send(

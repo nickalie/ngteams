@@ -43,68 +43,50 @@ pub fn binary() -> TestResult<Option<PathBuf>> {
         return Ok(None);
     };
     let built = std::fs::metadata(&beside)?.modified()?;
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    if let Some(newer) = newest_source(&workspace)?.filter(|(changed, _)| *changed > built) {
+    if let Some(newer) = newest_source(&beside.with_extension("d"))?.filter(|(changed, _)| *changed > built) {
         return Err(format!(
             "{} is older than {}: run cargo build -p ngteams-server, or set {BIN_ENV}",
             beside.display(),
-            newer.1.strip_prefix(&workspace).unwrap_or(&newer.1).display(),
+            newer.1.display(),
         )
         .into());
     }
     Ok(Some(beside))
 }
 
-/// The newest file `ngteams-server` builds from: `Cargo.lock`, and each workspace crate it depends on.
-fn newest_source(workspace: &Path) -> TestResult<Option<(SystemTime, PathBuf)>> {
-    let mut newest = newest_in(&workspace.join("Cargo.lock"))?;
-    let mut crates = vec!["ngteams-server".to_owned()];
-    let mut seen = Vec::new();
-    while let Some(name) = crates.pop() {
-        let dir = workspace.join("crates").join(&name);
-        if seen.contains(&name) || !dir.is_dir() {
-            continue;
-        }
-        let manifest = std::fs::read_to_string(dir.join("Cargo.toml"))?;
-        crates.extend(dependencies(&manifest));
-        for part in ["Cargo.toml", "build.rs", "src", "migrations"] {
-            newest = newest.max(newest_in(&dir.join(part))?);
-        }
-        seen.push(name);
-    }
-    Ok(newest)
-}
-
-/// The names under `[dependencies]` and `[build-dependencies]` of a manifest.
-fn dependencies(manifest: &str) -> Vec<String> {
-    let mut wanted = false;
-    let mut names = Vec::new();
-    for line in manifest.lines().map(str::trim) {
-        if line.starts_with('[') {
-            wanted = line == "[dependencies]" || line == "[build-dependencies]";
-        } else if wanted
-            && !line.starts_with('#')
-            && let Some((name, _)) = line.split_once(['=', '.'])
-        {
-            names.push(name.trim().to_owned());
-        }
-    }
-    names
-}
-
-/// The newest file at or under `path`, if there is one.
-fn newest_in(path: &Path) -> TestResult<Option<(SystemTime, PathBuf)>> {
-    let Ok(metadata) = std::fs::metadata(path) else {
+/// The newest file cargo's dep-info names for the binary: exactly the files whose change makes cargo rebuild it.
+fn newest_source(dep_info: &Path) -> TestResult<Option<(SystemTime, PathBuf)>> {
+    let Ok(text) = std::fs::read_to_string(dep_info) else {
         return Ok(None);
     };
-    if !metadata.is_dir() {
-        return Ok(Some((metadata.modified()?, path.to_owned())));
-    }
     let mut newest = None;
-    for entry in std::fs::read_dir(path)? {
-        newest = newest.max(newest_in(&entry?.path())?);
+    for source in dep_info_sources(&text) {
+        if let Ok(metadata) = std::fs::metadata(&source) {
+            newest = newest.max(Some((metadata.modified()?, source)));
+        }
     }
     Ok(newest)
+}
+
+/// The prerequisites of each rule in a Makefile-style dep-info file (`\ ` is a space in a path).
+fn dep_info_sources(text: &str) -> Vec<PathBuf> {
+    let mut sources = Vec::new();
+    for line in text.lines() {
+        let Some((_, prerequisites)) = line.split_once(": ") else {
+            continue;
+        };
+        let mut path = String::new();
+        let mut chars = prerequisites.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\\' if chars.peek() == Some(&' ') => path.push(chars.next().unwrap_or(' ')),
+                ' ' => sources.extend((!path.is_empty()).then(|| PathBuf::from(std::mem::take(&mut path)))),
+                c => path.push(c),
+            }
+        }
+        sources.extend((!path.is_empty()).then(|| PathBuf::from(path)));
+    }
+    sources
 }
 
 /// A running server process; killed when dropped.

@@ -1846,18 +1846,6 @@ async fn an_edit_puts_the_whole_definition_with_the_token_and_a_remove_takes_the
     let changed = requests.outgoing_webhooks(TEAM).await.unwrap().remove(0);
     assert_eq!(changed.name, "Builds");
 
-    let removed = TeamWrite::ChangeOutgoingWebhook {
-        team: TEAM.to_owned(),
-        webhook: Box::new(changed.clone()),
-        form: webhook_form("Builds", teams_proto::WebhookPicture::Remove),
-    };
-    hook_write(&rig, removed).await.unwrap();
-    assert_eq!(
-        requests.outgoing_webhooks(TEAM).await.unwrap()[0].picture_url,
-        None,
-        "empty image URLs"
-    );
-
     let new_picture = TeamWrite::ChangeOutgoingWebhook {
         team: TEAM.to_owned(),
         webhook: Box::new(changed),

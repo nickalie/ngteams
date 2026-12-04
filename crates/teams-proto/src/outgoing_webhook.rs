@@ -214,7 +214,6 @@ pub struct CreatedWebhook {
 pub enum WebhookPicture {
     #[default]
     Keep,
-    Remove,
     /// A PNG of at most [`WEBHOOK_PICTURE_LIMIT`] bytes ([`webhook_picture_fits`]).
     Set(Vec<u8>),
 }
@@ -232,7 +231,6 @@ impl std::fmt::Debug for WebhookForm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let picture = match self.picture {
             WebhookPicture::Keep => "keep",
-            WebhookPicture::Remove => "remove",
             WebhookPicture::Set(_) => "set",
         };
         f.debug_struct("WebhookForm")
@@ -248,7 +246,7 @@ impl WebhookForm {
     pub fn picture_fits(&self) -> bool {
         match &self.picture {
             WebhookPicture::Set(bytes) => webhook_picture_fits(bytes),
-            WebhookPicture::Keep | WebhookPicture::Remove => true,
+            WebhookPicture::Keep => true,
         }
     }
 }
