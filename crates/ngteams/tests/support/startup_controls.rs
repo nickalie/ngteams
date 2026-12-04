@@ -166,6 +166,7 @@ fn read_window(setup: &Setup) {
         seen.iter().filter(|call| call.starts_with("ctl-")).collect::<Vec<_>>(),
         [&format!("ctl-bound:{}", ctl.display())]
     );
+    assert!(seen.contains(&super::END_SIGNALS_ON.to_owned()), "{seen:?}");
     assert!(!ctl.exists(), "the quit removes the socket");
     serving.join().unwrap();
     let account = ngteams::accounts_file::PersonalAccount::find(&paths, "signed@example.test")
@@ -234,6 +235,8 @@ fn read_errors(case: &str, setup: &Setup) {
         "accounts"
     };
     assert!(error.contains(expected), "{case}: {error}");
+    let seen = super::calls().lock().unwrap();
+    assert!(!seen.contains(&super::END_SIGNALS_ON.to_owned()), "{case}: {seen:?}");
 }
 
 pub(super) fn invalid_environment() {

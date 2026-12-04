@@ -35,6 +35,9 @@ pub(crate) fn calls() -> &'static Mutex<Vec<String>> {
     CALLS.get_or_init(Mutex::default)
 }
 
+/// The record of `main`'s call that turns the end signals' handler on.
+pub(crate) const END_SIGNALS_ON: &str = "end-signals:on";
+
 fn record(kind: &str, upn: &str) {
     calls().lock().unwrap().push(format!("{kind}:{upn}"));
 }
@@ -218,8 +221,10 @@ pub(super) mod app {
         Ok(launched)
     }
 
-    /// No handler: the test process must keep its own end signals.
-    pub(crate) fn quit_on_end_signals(_: &mut gpui::App) {}
+    /// No handler: the test process must keep its own end signals; only the call is recorded.
+    pub(crate) fn quit_on_end_signals(_: &mut gpui::App) {
+        super::record("end-signals", "on");
+    }
 }
 
 pub(super) mod prompt {
@@ -812,6 +817,9 @@ fn seen_after(case: &str) {
         assert!(seen.contains(&format!("ctl-bound:{}", personal.display())), "{seen:?}");
         assert!(!personal.exists(), "the quit removes the socket");
     }
+    // only a launched app turns the end signals' handler on
+    let launched = seen.iter().any(|call| call.starts_with("ctl-"));
+    assert_eq!(seen.contains(&END_SIGNALS_ON.to_owned()), launched, "{case}: {seen:?}");
     seen_own(case, &seen);
     seen_files(case, &seen);
     if case == "many" {

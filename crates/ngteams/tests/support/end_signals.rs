@@ -36,8 +36,10 @@ fn hang_up(caught: &async_channel::Receiver<libc::c_int>) {
 // One test: the handler is installed once in the process, and the lib's tests that launch the app do not install it.
 #[test]
 fn the_first_end_signal_is_sent_to_the_app_a_second_one_ends_the_process_and_sighup_stays_caught() {
-    // as `nohup` or a background job starts the app
+    // as `nohup` or a background job starts the app; the other two as a plain start, whatever the test process got
     assert!(set_action(libc::SIGINT, libc::SIG_IGN));
+    assert!(set_action(libc::SIGTERM, libc::SIG_DFL));
+    assert!(set_action(libc::SIGHUP, libc::SIG_DFL));
     let caught = listen().expect("the handler");
     assert_eq!(disposition(libc::SIGINT), libc::SIG_IGN);
     assert!(handler_is_installed(libc::SIGTERM));

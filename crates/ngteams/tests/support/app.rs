@@ -267,3 +267,23 @@ fn account_video_and_device_settings_follow_the_shared_model_after_an_account_is
     cx.update(quit);
     cx.run_until_parked();
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_quit_that_does_not_end_ends_the_run_at_the_limit() {
+    thread_local! {
+        static ENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    fn end(_: &mut App) {
+        ENDS.with(|ends| ends.set(ends.get() + 1));
+    }
+    let cx = TestAppContext::single();
+    cx.update(|cx| end_after(SHUTDOWN_LIMIT, end, cx));
+    let tick = Duration::from_millis(1);
+    cx.executor().advance_clock(SHUTDOWN_LIMIT.checked_sub(tick).unwrap());
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 0);
+    cx.executor().advance_clock(tick);
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 1);
+}

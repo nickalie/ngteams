@@ -1,7 +1,7 @@
 //! The end signals quit the app as the tray's Quit does: SIGTERM (a logout, a session end, `kill`), SIGINT (Ctrl+C in
 //! a terminal) and SIGHUP (the terminal or the session closes). The app then shuts every engine down, `main` calls
 //! `effects::before_exit` and the process exits with status 0. When the shutdown does not end within
-//! [`SHUTDOWN_LIMIT`], the run ends without it.
+//! [`crate::app::SHUTDOWN_LIMIT`], the run ends without it.
 //!
 //! The handler is async-signal-safe: it only writes the signal's number to a pipe and puts SIGTERM and SIGINT back to
 //! their default action. A thread reads the pipe and sends the number to the app's foreground, which quits. Because
@@ -13,7 +13,6 @@ use std::io::{self, Read as _};
 use std::os::fd::{FromRawFd as _, OwnedFd, RawFd};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::time::Duration;
 
 use gpui::{App, AsyncApp};
 
@@ -21,8 +20,6 @@ use gpui::{App, AsyncApp};
 pub const END_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
 /// The end signals that, after the first one, end the process at once.
 const SECOND_ENDS: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGINT];
-/// The longest time from an end signal to the end of the run: an engine that does not stop must not keep the process.
-pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
 /// The pipe's write end, for the handler; -1 before [`listen`] makes it.
 static WRITE_END: AtomicI32 = AtomicI32::new(-1);
@@ -31,8 +28,7 @@ static HANDLED: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false
 /// The signals caught, from the pipe's thread; `None` when the handler could not be installed.
 static CAUGHT: OnceLock<Option<async_channel::Receiver<libc::c_int>>> = OnceLock::new();
 
-/// The app quits as the system asks it ([`crate::app::quit_as_asked`]) at the first end signal, and its run ends
-/// [`SHUTDOWN_LIMIT`] later if the quit has not ended it.
+/// The app quits as the system asks it ([`crate::app::quit_as_asked`]) at the first end signal.
 pub fn quit_on_signal(cx: &mut App) {
     let Some(caught) = listen() else {
         return;
@@ -43,9 +39,6 @@ pub fn quit_on_signal(cx: &mut App) {
         };
         log::info!("the app quits: signal {signal}");
         cx.update(crate::app::quit_as_asked);
-        cx.background_executor().timer(SHUTDOWN_LIMIT).await;
-        log::warn!("the shutdown did not end within {SHUTDOWN_LIMIT:?}: the run ends without it");
-        cx.update(crate::run_end::end);
     })
     .detach();
 }

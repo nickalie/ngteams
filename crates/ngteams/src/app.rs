@@ -1021,15 +1021,33 @@ pub fn quit(cx: &mut App) {
     }
 }
 
+/// The longest time from a quit that the system asks to the end of the run: an engine that does not stop must not keep
+/// the process.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The quit that the system asks (an end signal; on macOS also the menu, ⌘Q, the Dock, a logout): the desktop's quit,
-/// which withdraws this run's notifications and stops every account's presence before the engines shut down
-/// ([`quit`]); before the launch, the app's quit at once.
+/// which stops every account's presence (on macOS also withdraws this run's notifications) before the engines shut
+/// down ([`quit`]); before the launch, the app's quit at once. The run ends [`SHUTDOWN_LIMIT`] later if the quit has
+/// not ended it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn quit_as_asked(cx: &mut App) {
     match desktop(cx) {
         Some(desktop) => desktop.update(cx, Desktop::quit),
         None => quit(cx),
     }
+    end_after(SHUTDOWN_LIMIT, crate::run_end::end, cx);
+}
+
+/// Does `end` after `limit`, unless the run ended before.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn end_after(limit: std::time::Duration, end: fn(&mut App), cx: &mut App) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        cx.background_executor().timer(limit).await;
+        log::warn!("the shutdown did not end within {limit:?}: the run ends without it");
+        cx.update(end);
+    })
+    .detach();
 }
 
 /// Quits the app once `stopped` (the engine's shutdown) has ended.
