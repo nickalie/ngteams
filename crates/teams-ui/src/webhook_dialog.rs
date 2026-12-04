@@ -470,7 +470,7 @@ fn check_mark(check: &Check, selector: &'static str) -> Option<AnyElement> {
     let (glyph, colour, state) = match check {
         Check::Unknown => return None,
         Check::Valid => (Glyph::CIRCLE_CHECK, theme::SUCCESS, "valid"),
-        Check::Problem(_) => (Glyph::CIRCLE_ALERT, theme::DANGER, "invalid"),
+        Check::Problem(_) => (Glyph::CIRCLE_ALERT_FILLED, theme::DANGER, "invalid"),
     };
     Some(
         div()

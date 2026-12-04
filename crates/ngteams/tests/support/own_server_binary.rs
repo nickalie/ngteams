@@ -1,14 +1,14 @@
 //! The real `ngteams-server` binary on loopback, run as an operator runs it: a configuration file, `serve` as a
 //! process of its own, users made with `user add` (the password on standard input). TLS with a certificate a made-up
 //! certificate authority signed (the CA's PEM is what an account's `ca_file` names), SQLite in a temporary directory.
-//! Nothing leaves loopback.
+//! Nothing leaves loopback. A binary older than its sources fails the test, so a test never runs stale server code.
 
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 
@@ -24,7 +24,7 @@ const READY: Duration = Duration::from_secs(60);
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 /// The binary to run: [`BIN_ENV`]'s, which must exist, else the one `cargo build -p ngteams-server` left beside this
-/// test's target directory, if it is there.
+/// test's target directory, if it is there and not older than its sources.
 pub fn binary() -> TestResult<Option<PathBuf>> {
     if let Some(named) = std::env::var_os(BIN_ENV) {
         let named = PathBuf::from(named);
@@ -39,7 +39,72 @@ pub fn binary() -> TestResult<Option<PathBuf>> {
         .parent()
         .and_then(Path::parent)
         .map(|profile| profile.join("ngteams-server"));
-    Ok(beside.filter(|path| path.is_file()))
+    let Some(beside) = beside.filter(|path| path.is_file()) else {
+        return Ok(None);
+    };
+    let built = std::fs::metadata(&beside)?.modified()?;
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    if let Some(newer) = newest_source(&workspace)?.filter(|(changed, _)| *changed > built) {
+        return Err(format!(
+            "{} is older than {}: run cargo build -p ngteams-server, or set {BIN_ENV}",
+            beside.display(),
+            newer.1.strip_prefix(&workspace).unwrap_or(&newer.1).display(),
+        )
+        .into());
+    }
+    Ok(Some(beside))
+}
+
+/// The newest file `ngteams-server` builds from: `Cargo.lock`, and each workspace crate it depends on.
+fn newest_source(workspace: &Path) -> TestResult<Option<(SystemTime, PathBuf)>> {
+    let mut newest = newest_in(&workspace.join("Cargo.lock"))?;
+    let mut crates = vec!["ngteams-server".to_owned()];
+    let mut seen = Vec::new();
+    while let Some(name) = crates.pop() {
+        let dir = workspace.join("crates").join(&name);
+        if seen.contains(&name) || !dir.is_dir() {
+            continue;
+        }
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml"))?;
+        crates.extend(dependencies(&manifest));
+        for part in ["Cargo.toml", "build.rs", "src", "migrations"] {
+            newest = newest.max(newest_in(&dir.join(part))?);
+        }
+        seen.push(name);
+    }
+    Ok(newest)
+}
+
+/// The names under `[dependencies]` and `[build-dependencies]` of a manifest.
+fn dependencies(manifest: &str) -> Vec<String> {
+    let mut wanted = false;
+    let mut names = Vec::new();
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            wanted = line == "[dependencies]" || line == "[build-dependencies]";
+        } else if wanted
+            && !line.starts_with('#')
+            && let Some((name, _)) = line.split_once(['=', '.'])
+        {
+            names.push(name.trim().to_owned());
+        }
+    }
+    names
+}
+
+/// The newest file at or under `path`, if there is one.
+fn newest_in(path: &Path) -> TestResult<Option<(SystemTime, PathBuf)>> {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return Ok(None);
+    };
+    if !metadata.is_dir() {
+        return Ok(Some((metadata.modified()?, path.to_owned())));
+    }
+    let mut newest = None;
+    for entry in std::fs::read_dir(path)? {
+        newest = newest.max(newest_in(&entry?.path())?);
+    }
+    Ok(newest)
 }
 
 /// A running server process; killed when dropped.

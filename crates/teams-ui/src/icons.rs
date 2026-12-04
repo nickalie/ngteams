@@ -116,6 +116,8 @@ impl Glyph {
     pub const CHEVRON_UP: Self = Self(include_bytes!("../assets/icons/chevron-up.svg"));
     pub const CIRCLE: Self = Self(include_bytes!("../assets/icons/circle.svg"));
     pub const CIRCLE_ALERT: Self = Self(include_bytes!("../assets/icons/circle-alert.svg"));
+    /// A filled circle, its "!" cut out (our own drawing, not Lucide's): a field's error mark, as Teams draws it.
+    pub const CIRCLE_ALERT_FILLED: Self = Self(include_bytes!("../assets/icons/circle-alert-filled.svg"));
     pub const CIRCLE_CHECK: Self = Self(include_bytes!("../assets/icons/circle-check.svg"));
     pub const CIRCLE_MINUS: Self = Self(include_bytes!("../assets/icons/circle-minus.svg"));
     pub const RECORD: Self = Self(include_bytes!("../assets/icons/circle-dot.svg"));
