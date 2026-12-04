@@ -17,8 +17,9 @@
 //! a SIGHUP soon after a SIGTERM (a session's end) does not stop the clean quit.
 //!
 //! The chat test (`end_signals_chat_window`, task 1342) needs no call: in the chat view, SIGINT, SIGHUP and SIGTERM
-//! each quit a new app on one store, with status 0, no core dump and no child process left. After the three quits,
-//! one more app opens the same store and connects.
+//! each quit a new app on one store, with status 0, no core dump and no process of the app left. The test is the
+//! subreaper of the app, so it also gets a grandchild or a detached process that the app leaves. After the three
+//! quits, one more app opens the same store and connects.
 //!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
 //!
@@ -151,11 +152,12 @@ enum When {
 pub(super) fn main(test: Test) -> ExitCode {
     let outcome = if std::env::var_os(CHILD_ENV).is_some() {
         child()
-    } else if matches!(test, Test::ChatSignals) {
-        with_mock(chat_signals)
     } else {
-        let plan = plan(test);
-        with_mock(|sandbox, lab, mock| quits_in_the_setup(sandbox, lab, mock, &plan))
+        match test {
+            Test::ChatSignals => with_mock(chat_signals),
+            Test::TrayQuit => with_mock(|sandbox, lab, mock| quits_in_the_setup(sandbox, lab, mock, &tray_quits())),
+            Test::Sigterm => with_mock(|sandbox, lab, mock| quits_in_the_setup(sandbox, lab, mock, &SIGTERMS)),
+        }
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -174,23 +176,22 @@ fn say(line: &str) {
 
 // --- the parent ---
 
-/// The quits of the test, one app for each.
-fn plan(test: Test) -> Vec<(Ask, When)> {
-    match test {
-        Test::TrayQuit => DELAYS_MS
-            .into_iter()
-            .map(|delay| (Ask::Tray, When::InSetup(delay)))
-            .collect(),
-        Test::Sigterm => vec![
-            (Ask::Signal, When::InSetup(0)),
-            (Ask::Signal, When::InSetup(400)),
-            (Ask::Signal, When::AfterSetup),
-            (Ask::TwoSignals, When::InSetup(0)),
-            (Ask::SignalAndHangUp, When::InSetup(0)),
-        ],
-        Test::ChatSignals => Vec::new(),
-    }
+/// The tray quits of [`Test::TrayQuit`], one app for each.
+fn tray_quits() -> Vec<(Ask, When)> {
+    DELAYS_MS
+        .into_iter()
+        .map(|delay| (Ask::Tray, When::InSetup(delay)))
+        .collect()
 }
+
+/// The quits of [`Test::Sigterm`], one app for each.
+const SIGTERMS: [(Ask, When); 5] = [
+    (Ask::Signal, When::InSetup(0)),
+    (Ask::Signal, When::InSetup(400)),
+    (Ask::Signal, When::AfterSetup),
+    (Ask::TwoSignals, When::InSetup(0)),
+    (Ask::SignalAndHangUp, When::InSetup(0)),
+];
 
 /// The sandbox, the mock and its services for `test`, which gives the evidence's file name and its lines.
 fn with_mock(
@@ -282,70 +283,90 @@ const CHAT_SIGNALS: [(libc::c_int, &str); 3] = [
 ];
 
 /// In the chat view, each of [`CHAT_SIGNALS`] quits a new app on the same store: status 0 within
-/// [`EXIT_AFTER_SETUP`], no core dump and no child process left. Then one more app opens that store and connects.
+/// [`EXIT_AFTER_SETUP`], no core dump and no process of the app left. Then one more app opens that store and connects.
 fn chat_signals(
     sandbox: &Sandbox,
     lab: &MockLab,
     mock: &ChatServiceMock,
 ) -> SandboxResult<(&'static str, Vec<String>)> {
+    become_subreaper()?;
     let mut notes = Vec::new();
     for (signal, name) in CHAT_SIGNALS {
-        let mut a = AppUnderTest::start(sandbox, lab, mock, 0)?;
-        let quit = quit_in_the_chat(&mut a, signal).map_err(|error| {
-            format!(
-                "{name} in the chat view: {error}\n--- a: {}\n--- sandbox{}",
-                a.running.fail(&"killed"),
-                sandbox.logs()
-            )
-        })?;
-        let (status, stderr) = a.running.finish(EXIT)?;
-        let line = quit.exited(name, status, &stderr)?;
-        say(&line);
-        notes.push(line);
+        notes.push(one_chat_quit(
+            sandbox,
+            lab,
+            mock,
+            signal,
+            &format!("{name} in the chat view"),
+        )?);
     }
-    let mut again = AppUnderTest::start(sandbox, lab, mock, 0)?;
-    let quit = quit_in_the_chat(&mut again, libc::SIGTERM).map_err(|error| {
-        format!(
-            "the app after the last end signal: {error}\n--- a: {}\n--- sandbox{}",
-            again.running.fail(&"killed"),
-            sandbox.logs()
-        )
-    })?;
-    let (status, stderr) = again.running.finish(EXIT)?;
-    quit.exited("SIGTERM", status, &stderr)?;
+    one_chat_quit(
+        sandbox,
+        lab,
+        mock,
+        libc::SIGTERM,
+        "SIGTERM to the app after the last end signal",
+    )?;
     let line = "the app after the last end signal opened the same store and connected".to_owned();
     say(&line);
     notes.push(line);
     Ok(("qa1342-chat-signals.txt", notes))
 }
 
-/// An end signal sent in the chat view: when, and the app's child processes before it.
+/// A new app on the store, quit in the chat view by `signal`; its timing line. Each error starts with `label`.
+fn one_chat_quit(
+    sandbox: &Sandbox,
+    lab: &MockLab,
+    mock: &ChatServiceMock,
+    signal: libc::c_int,
+    label: &str,
+) -> SandboxResult<String> {
+    let ours = own_children();
+    let mut a = AppUnderTest::start(sandbox, lab, mock, 0)?;
+    let quit = quit_in_the_chat(&mut a, signal).map_err(|error| {
+        format!(
+            "{label}: {error}\n--- a: {}\n--- sandbox{}",
+            a.running.fail(&"killed"),
+            sandbox.logs()
+        )
+    })?;
+    let (status, stderr) = a.running.finish(EXIT)?;
+    let line = quit.exited(label, &ours, status, &stderr)?;
+    say(&line);
+    Ok(line)
+}
+
+/// An end signal sent in the chat view: when, and the app's descendants just before its exit.
 struct ChatQuit {
     sent: Instant,
-    children: Vec<String>,
+    /// The descendants of the app at its quit line, after `before_exit`.
+    descendants: Descendants,
 }
 
 impl ChatQuit {
     /// The timing line, or the error when the app did not exit with status 0 within [`EXIT_AFTER_SETUP`], made a core
-    /// dump or left a child process.
-    fn exited(&self, name: &str, status: ExitStatus, stderr: &str) -> SandboxResult<String> {
+    /// dump or left a process. `ours` are this process's children before the app started: as the subreaper, this
+    /// process gets each process that the app leaves, also a grandchild or a detached one.
+    fn exited(&self, label: &str, ours: &[u32], status: ExitStatus, stderr: &str) -> SandboxResult<String> {
         let took = self.sent.elapsed();
         if status.core_dumped() || !status.success() {
-            return Err(format!("{name} in the chat view: exited {status}: {stderr}").into());
+            return Err(format!("{label}: exited {status}: {stderr}").into());
         }
         if took > EXIT_AFTER_SETUP {
-            return Err(format!(
-                "{name} in the chat view: exited {took:?} after the signal, not within {EXIT_AFTER_SETUP:?}"
-            )
-            .into());
+            return Err(format!("{label}: exited {took:?} after the signal, not within {EXIT_AFTER_SETUP:?}").into());
         }
-        let left: Vec<_> = self.children.iter().filter(|child| alive(child)).collect();
+        let new: Vec<u32> = own_children().into_iter().filter(|pid| !ours.contains(pid)).collect();
+        let left: Vec<u32> = new.iter().copied().filter(|&pid| alive(pid)).collect();
         if !left.is_empty() {
-            return Err(format!("{name} in the chat view: child processes left: {left:?}").into());
+            return Err(format!("{label}: processes of the app left: {left:?}").into());
         }
+        let ended = new.len();
+        reap(&new);
         Ok(format!(
-            "{name} in the chat view: {status}, gone {took:?} after the signal, {} child processes before, none left",
-            self.children.len()
+            "{label}: {status}, gone {took:?} after the signal; at its quit line {} descendants ({} children files \
+             not read); after its exit none left, {ended} ended orphans reaped",
+            self.descendants.pids.len(),
+            self.descendants.unread
         ))
     }
 }
@@ -361,27 +382,79 @@ fn opened_in_the_chat(a: &mut AppUnderTest) -> SandboxResult {
 fn quit_in_the_chat(a: &mut AppUnderTest, signal: libc::c_int) -> SandboxResult<ChatQuit> {
     opened_in_the_chat(a)?;
     let pid = a.running.pid();
-    let children = children(pid);
     let sent = send(pid, signal)?;
     a.running
         .line_where(EXIT, |line| line == "quit")
         .map_err(|error| format!("no quit line: {error:?}"))?;
-    Ok(ChatQuit { sent, children })
+    let descendants = descendants(pid);
+    Ok(ChatQuit { sent, descendants })
 }
 
-/// The PIDs of the child processes of each thread of process `pid`.
-fn children(pid: u32) -> Vec<String> {
-    fs::read_dir(format!("/proc/{pid}/task"))
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
-        .flat_map(|pids| pids.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
-        .collect()
+/// This process gets the processes that its descendants leave when they end (`PR_SET_CHILD_SUBREAPER`).
+fn become_subreaper() -> SandboxResult {
+    // SAFETY: prctl(2) with PR_SET_CHILD_SUBREAPER only sets a flag of this process
+    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(())
+}
+
+/// The descendants of a process, and how many of their `children` files could not be read.
+struct Descendants {
+    pids: Vec<u32>,
+    unread: usize,
+}
+
+/// All descendants of process `pid`, from the `children` file of each of their threads.
+fn descendants(pid: u32) -> Descendants {
+    let mut found = Descendants {
+        pids: Vec::new(),
+        unread: 0,
+    };
+    let mut next = vec![pid];
+    while let Some(parent) = next.pop() {
+        let (children, unread) = children(parent);
+        found.unread += unread;
+        next.extend(&children);
+        found.pids.extend(children);
+    }
+    found
+}
+
+/// The child processes of each thread of process `pid`, and how many `children` files could not be read.
+fn children(pid: u32) -> (Vec<u32>, usize) {
+    let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+        return (Vec::new(), 1);
+    };
+    let mut pids = Vec::new();
+    let mut unread = 0;
+    for task in tasks {
+        match task.and_then(|task| fs::read_to_string(task.path().join("children"))) {
+            Ok(text) => pids.extend(text.split_whitespace().filter_map(|pid| pid.parse::<u32>().ok())),
+            Err(_) => unread += 1,
+        }
+    }
+    (pids, unread)
+}
+
+/// The child processes of this process.
+fn own_children() -> Vec<u32> {
+    children(std::process::id()).0
+}
+
+/// Waits for each of `pids`, the ended orphans that this process got as the subreaper.
+fn reap(pids: &[u32]) {
+    for &pid in pids {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            continue;
+        };
+        // SAFETY: waitpid(2) with WNOHANG only collects the status of a child of this process that has ended
+        unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+    }
 }
 
 /// Process `pid` runs: it is there and not a zombie.
-fn alive(pid: &str) -> bool {
+fn alive(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat"))
         .is_ok_and(|stat| stat.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')))
 }
