@@ -480,6 +480,11 @@ name = "qa_chat_find_window"
 harness = false
 
 [[test]]
+# QA of task 1255: Settings > Notifications and activity on the real engine over the mock, across restarts
+name = "qa_notification_settings_window"
+harness = false
+
+[[test]]
 # QA of task 1046: chat, channel and message links handed to the app (and one it starts with) open what they name
 name = "qa_open_links_window"
 harness = false
