@@ -21,7 +21,8 @@
 //! - **No abort at exit**: an exit while the setup runs tears down the drivers that its thread uses (the Vulkan
 //!   loader, the driver's EGL, Mesa, LLVM), and the thread crashes in them. Before the process exits, [`stop_setup`]
 //!   stops the setup at its next step and waits for it, at most [`EXIT_GRACE`]. An `atexit` handler is too late:
-//!   the exit runs the handlers that the drivers registered during the setup before it.
+//!   the exit runs the handlers that the drivers registered during the setup before it. The app calls it when its
+//!   run ends and, on macOS, before it lets `AppKit` end the process (a Dock Quit, a logout).
 //!
 //! The runtimes' own configuration files (`cubecl.toml`, `burn.toml` in the working directory or above) are never
 //! read: their defaults are set first, so nothing on disk changes how the app runs and nothing is cached to disk.
@@ -122,7 +123,11 @@ static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// The longest time an exit waits for the setup to stop. Its longest step, the first run, compiles the kernels: about
 /// 1 s in a release build, 4 s or more in a debug build on a loaded host.
-const EXIT_GRACE: Duration = Duration::from_secs(10);
+#[cfg(not(test))]
+pub(super) const EXIT_GRACE: Duration = Duration::from_secs(10);
+/// ... and in this crate's tests longer: CI has only the software adapter, where the first run can take minutes.
+#[cfg(test)]
+pub(super) const EXIT_GRACE: Duration = Duration::from_secs(300);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -135,10 +140,15 @@ pub(super) fn ready() -> Option<Arc<Gpu>> {
     match &*state {
         State::Ready(gpu) => Some(Arc::clone(gpu)),
         State::Preparing | State::Off => None,
+        State::Idle if QUITTING.load(Ordering::SeqCst) => {
+            *state = State::Off;
+            None
+        }
         State::Idle => {
+            // a panic outside `caught` also settles, so that an exit does not wait for the full grace
             let started = thread::Builder::new()
                 .name("teams-media-gpu".into())
-                .spawn(|| settle(prepare(KINDS)));
+                .spawn(|| settle(caught(|| prepare(KINDS)).and_then(std::convert::identity)));
             *state = match started {
                 Ok(_) => State::Preparing,
                 Err(error) => {
@@ -187,6 +197,7 @@ pub(super) fn stop_setup() {
     while matches!(*state, State::Preparing) {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
+            log::warn!("the GPU's setup didn't stop within {EXIT_GRACE:?}; the process exits anyway");
             return;
         }
         state = SETTLED
@@ -218,7 +229,11 @@ pub(super) fn prepare(kinds: &[WgpuDeviceKind]) -> Result<Gpu, String> {
         name,
     };
     let input = sample_input();
-    go_on()?;
+    if let Err(stop) = go_on() {
+        // the weights' uploads are only queued: the channel's thread is still in the driver until they are done
+        let _ = caught(|| gpu.device.sync());
+        return Err(stop);
+    }
     let gpu_mask = gpu.segment(&input)?;
     let cpu_mask = super::segment::plan().and_then(|plan| plan.segment(&input))?;
     let apart = farthest(&gpu_mask, &cpu_mask);

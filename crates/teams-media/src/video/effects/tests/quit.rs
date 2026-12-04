@@ -1,5 +1,5 @@
-//! QA of task 1330: a process that exits while the GPU's setup runs on its thread exits cleanly, and soon, when it
-//! calls `before_exit` first, as the app does.
+//! QA of task 1330: a process that exits while the GPU's setup runs on its thread exits cleanly when it calls
+//! `before_exit` first, as the app does: the setup stops at its next step, not at the end of the exit's grace.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -30,8 +30,10 @@ fn an_exit_during_the_gpu_setup_does_not_crash() {
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains(" 1 passed"), "the child test didn't run: {stdout}");
         assert!(
-            started.elapsed() < Duration::from_secs(30),
+            started.elapsed() < gpu::EXIT_GRACE + Duration::from_secs(60),
             "an exit {delay} ms after the setup started took {:?}",
             started.elapsed()
         );
@@ -48,5 +50,12 @@ fn exit_during_the_gpu_setup() {
         .unwrap_or(0);
     let _ = gpu::ready();
     std::thread::sleep(Duration::from_millis(delay));
+    let exiting = Instant::now();
     super::super::before_exit();
+    let waited = exiting.elapsed();
+    assert!(!gpu::preparing(), "the setup didn't stop within the exit's grace");
+    assert!(
+        waited < gpu::EXIT_GRACE,
+        "the exit waited the full grace ({waited:?}), not the setup's step"
+    );
 }

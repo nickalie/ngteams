@@ -230,6 +230,8 @@ pub(crate) fn answer_terminate(cx: &mut App) -> bool {
     }
     // answered outside the app's update: GPUI's own quit, which `AppKit`'s terminate calls, takes the app
     cx.spawn(async move |_: &mut AsyncApp| {
+        // `AppKit` ends the process inside it: `main` never gets to its own call
+        teams_media::video::effects::before_exit();
         if let Some(main_thread) = MainThreadMarker::new() {
             NSApplication::sharedApplication(main_thread).replyToApplicationShouldTerminate(true);
         }
