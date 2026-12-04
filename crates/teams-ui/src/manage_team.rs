@@ -355,6 +355,8 @@ pub struct ManageTeam {
     // The team's outgoing webhooks, each with its face
     webhooks: Option<Vec<webhooks::ShownWebhook>>,
     webhook_menu: Option<String>,
+    /// "Upload an app"'s menu is open.
+    upload_menu: bool,
     removing_webhook: Option<teams_proto::OutgoingWebhook>,
     // Analytics of one channel
     analytics_channel: Option<(String, String)>,
@@ -420,6 +422,7 @@ impl ManageTeam {
             removing_app: None,
             webhooks: None,
             webhook_menu: None,
+            upload_menu: false,
             removing_webhook: None,
             analytics_channel: None,
             channel_menu_open: false,
@@ -848,6 +851,7 @@ impl ManageTeam {
         self.role_menu = None;
         self.period_open = false;
         self.app_menu = None;
+        self.upload_menu = false;
         self.channel_menu_open = false;
         self.giphy_open = false;
         self.popup.closed(window, cx);

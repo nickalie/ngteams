@@ -1,36 +1,81 @@
-//! A team's outgoing webhooks on the middle tier, `beta/teams/<team>/outgoingWebhooks` (`docs/protocol/bots.md`,
-//! "Outgoing webhooks"): the list, a webhook's picture, and the create answer that shows the security token once.
-//! The writes are [`crate::TeamWrite`]'s `CreateOutgoingWebhook`, `ChangeOutgoingWebhook` and
-//! `RemoveOutgoingWebhook`; their body is a [`WebhookForm`].
+//! A team's outgoing webhooks as browser Teams keeps them (`docs/protocol/bots.md`, "Outgoing webhooks"): a webhook is
+//! a custom app of the team, an app definition with `customBots`, on the middle tier's team app routes.
 //!
-//! The routes are the own server's design: no capture of Teams' own form exists, because a webhook made in the lab
-//! tenant sends lab channel content to an outside address. A capture changes the client and the server together.
+//! - **The list** is the team's apps read ([`crate::TeamApps`]): each installed app whose definition has `customBots`
+//!   ([`OutgoingWebhook::team_apps_answer`]).
+//! - **A create** ([`crate::TeamWrite::CreateOutgoingWebhook`]) is four steps: the interceptor bot's membership read
+//!   ([`InterceptorMember`]), its add when it is not on the team ([`crate::TeamWrite::AddWebhookInterceptor`]), the
+//!   picture's AMS object and bytes ([`crate::CreateWebhookPicture`], [`crate::UploadPicture`]), and the definition
+//!   ([`crate::TeamWrite::WebhookDefinition`] with an empty id). The answer gives the id and the security token once.
+//! - **An edit** ([`crate::TeamWrite::ChangeOutgoingWebhook`]) puts the whole definition again, with the current token.
+//! - **A remove** is the team app's removal ([`crate::TeamWrite::RemoveApp`]).
+//!
+//! The create answer's envelope is not captured: [`WebhookManifest::created`] reads the definition at the top level or
+//! under `value`.
 
-use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 use crate::endpoint::{Endpoint, Service};
 use crate::read::Read;
-use crate::{AppDefinition, InstalledApp, StoreApp};
+use crate::{AppDefinition, InstalledApp, PastedFormat, StoreApp};
 
-/// A team's outgoing webhook as the list shows it. `Debug` leaves out its address.
+/// The interceptor bot that web Teams puts on a team before it makes the team's first outgoing webhook: one Microsoft
+/// bot for all of production, from the web client's settings.
+pub const INTERCEPTOR_BOT: &str = "28:22e50a9b-80cc-4eab-a092-ce64796d28d7";
+
+/// The largest picture a webhook takes, in bytes: Teams' dialog says "30kb max, png only".
+pub const WEBHOOK_PICTURE_LIMIT: usize = 30 * 1024;
+
+/// The code of the refusal of a picture that is not a PNG or is larger than [`WEBHOOK_PICTURE_LIMIT`].
+pub const WEBHOOK_PICTURE_REFUSED: &str = "WebhookPictureRefused";
+
+/// Whether `bytes` are a picture a webhook takes: a PNG of at most [`WEBHOOK_PICTURE_LIMIT`] bytes.
+#[must_use]
+pub fn webhook_picture_fits(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.len() <= WEBHOOK_PICTURE_LIMIT && PastedFormat::sniff(bytes) == Some(PastedFormat::Png)
+}
+
+/// The picture URL of a webhook whose picture is in the AMS `object`: the object's inline view (`views/imgo`), as a
+/// sent picture's ([`crate::sent_picture_in`]). `None` for an id that is not an object's.
+#[must_use]
+pub fn webhook_picture_url(cloud: &crate::Cloud, object: &str) -> Option<String> {
+    crate::sent_picture_in(cloud, object, (1, 1)).map(|image| image.src)
+}
+
+/// Who the apps list names as an outgoing webhook's maker.
+pub const OUTGOING_WEBHOOK_MAKER: &str = "Outgoing webhook";
+
+fn text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+/// The first of a definition's `customBots`, when it has a non-empty list of them.
+pub(crate) fn custom_bot(definition: &Value) -> Option<&Value> {
+    definition.get("customBots")?.as_array()?.first()
+}
+
+/// A team's outgoing webhook as the team's apps read gives it. `Debug` leaves out its address and its token.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OutgoingWebhook {
     pub id: String,
-    /// `28:<id>`: who its replies come from and who a mention of it names.
+    /// `28:<id>`: who its replies come from and who a mention of it names. Not captured.
     pub mri: String,
     /// The team's thread.
     pub team: String,
     pub name: String,
     pub description: String,
-    /// Whether the account may change or remove it.
+    /// Whether the account may change it: the read gave its address and its token.
     pub can_manage: bool,
-    /// Who made it.
-    pub created_by: String,
-    /// Its address, only for those who may change it.
+    /// Its address (`customBots[0].endpointUrl`), when the read gave it.
     pub callback_url: Option<String>,
-    /// Where its picture is read, when it has one.
+    /// Its picture, an AMS image URL (`largeImageUrl`), when it has one.
     pub picture_url: Option<String>,
+    /// Its security token (`customBots[0].secret`), when the read gave it: an edit sends it back.
+    pub token: Option<SecurityToken>,
 }
 
 impl std::fmt::Debug for OutgoingWebhook {
@@ -42,56 +87,72 @@ impl std::fmt::Debug for OutgoingWebhook {
     }
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
 impl OutgoingWebhook {
-    fn of(value: &Value) -> Option<Self> {
-        let id = text(value, "id").filter(|id| !id.is_empty())?;
-        let name = text(value, "name").filter(|name| !name.is_empty())?;
+    /// The webhook of `team` that `definition` stands for; `None` without an id, a name or `customBots`.
+    #[must_use]
+    pub fn of_definition(team: &str, definition: &Value) -> Option<Self> {
+        let bot = custom_bot(definition)?;
+        let id = text(definition, "id")?;
+        let name = text(definition, "name")?;
+        let callback_url = text(bot, "endpointUrl");
+        let token = text(bot, "secret").map(SecurityToken);
         Some(Self {
-            mri: text(value, "mri").unwrap_or_else(|| format!("28:{id}")),
-            team: text(value, "teamId").unwrap_or_default(),
-            description: text(value, "description").unwrap_or_default(),
-            can_manage: value.get("canManage").and_then(Value::as_bool).unwrap_or(false),
-            created_by: text(value, "createdBy").unwrap_or_default(),
-            callback_url: text(value, "callbackUrl"),
-            picture_url: text(value, "pictureUrl"),
+            mri: format!("28:{id}"),
+            team: team.to_owned(),
+            description: text(definition, "longDescription")
+                .or_else(|| text(definition, "shortDescription"))
+                .unwrap_or_default(),
+            can_manage: callback_url.is_some() && token.is_some(),
+            picture_url: text(definition, "largeImageUrl").or_else(|| text(definition, "smallImageUrl")),
+            callback_url,
+            token,
             id,
             name,
         })
     }
 
-    /// The webhooks the list's answer `body` gives, in its order; an entry with no id or no name is left out.
+    /// The webhooks of `team` in its apps read's answer `body` ([`crate::TeamApps`]): each app installed on it whose
+    /// definition has `customBots`, by name.
     #[must_use]
-    pub fn list_answer(body: &[u8]) -> Vec<Self> {
-        serde_json::from_slice::<Value>(body)
-            .ok()
-            .as_ref()
-            .and_then(|answer| answer.get("value"))
+    pub fn team_apps_answer(team: &str, body: &[u8]) -> Vec<Self> {
+        let Ok(answer) = serde_json::from_slice::<Value>(body) else {
+            return Vec::new();
+        };
+        let value = answer.get("value").unwrap_or(&answer);
+        let definitions = value.get("definitions");
+        let mut hooks: Vec<Self> = value
+            .pointer("/teamsEntitlements")
+            .and_then(|teams| teams.get(team))
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(Self::of)
-            .collect()
+            .filter(|entitlement| entitlement.get("state").and_then(Value::as_str) == Some("Installed"))
+            .filter_map(|entitlement| {
+                let id = entitlement.get("id")?.as_str()?;
+                Self::of_definition(team, definitions?.get(id)?)
+            })
+            .collect();
+        hooks.sort_by_key(|hook| hook.name.to_lowercase());
+        hooks
     }
 
-    /// It as an app whose bot (`28:<id>`) the team's people mention in its channels, as Teams lists it with the team's
-    /// apps; its definition names the webhook ([`AppDefinition::outgoing_webhook`]) for its picture.
+    /// It as an app whose bot (`28:<id>`) the team's people mention in its channels; its definition keeps
+    /// `customBots` without the address or the token ([`AppDefinition::is_outgoing_webhook`]) and its picture.
     #[must_use]
     pub fn app(&self) -> StoreApp {
         let mut definition = Map::new();
         definition.insert("id".to_owned(), json!(self.id));
         definition.insert("name".to_owned(), json!(self.name));
         definition.insert("shortDescription".to_owned(), json!(self.description));
+        definition.insert("longDescription".to_owned(), json!(self.description));
         definition.insert("developerName".to_owned(), json!(OUTGOING_WEBHOOK_MAKER));
+        if let Some(url) = &self.picture_url {
+            definition.insert("smallImageUrl".to_owned(), json!(url));
+            definition.insert("largeImageUrl".to_owned(), json!(url));
+        }
         let bot = self.mri.strip_prefix("28:").unwrap_or(&self.id);
         definition.insert("bots".to_owned(), json!([{"id": bot, "scopes": ["team"]}]));
-        definition.insert(
-            WEBHOOK_KEY.to_owned(),
-            json!({"team": self.team, "picture": self.picture_version()}),
-        );
+        definition.insert("customBots".to_owned(), json!([{}]));
         StoreApp {
             app: InstalledApp {
                 id: self.id.clone(),
@@ -104,41 +165,30 @@ impl OutgoingWebhook {
             has_bot: true,
         }
     }
-
-    /// The version its picture's address names (`v`), which changes with the picture.
-    #[must_use]
-    pub fn picture_version(&self) -> Option<&str> {
-        let url = self.picture_url.as_deref()?;
-        let (_, query) = url.split_once('?')?;
-        query.split('&').find_map(|pair| pair.strip_prefix("v="))
-    }
 }
-
-/// Who the apps list names as an outgoing webhook's maker.
-pub const OUTGOING_WEBHOOK_MAKER: &str = "Outgoing webhook";
-
-/// The key of [`OutgoingWebhook::app`]'s definition that names the webhook: not a catalogue field.
-const WEBHOOK_KEY: &str = "ngteamsOutgoingWebhook";
 
 impl AppDefinition {
-    /// The picture read of the outgoing webhook this definition stands for ([`OutgoingWebhook::app`]); `None` for a
-    /// catalogue app.
+    /// Whether it is an outgoing webhook's: it has a non-empty `customBots`. Its picture is an AMS image
+    /// ([`AppDefinition::large_image_url`]).
     #[must_use]
-    pub fn outgoing_webhook(&self) -> Option<OutgoingWebhookPicture> {
-        let webhook = self.field(WEBHOOK_KEY)?;
-        Some(OutgoingWebhookPicture {
-            team: text(webhook, "team")?,
-            webhook: self.id().to_owned(),
-            version: text(webhook, "picture"),
-        })
+    pub fn is_outgoing_webhook(&self) -> bool {
+        self.field("customBots")
+            .and_then(Value::as_array)
+            .is_some_and(|bots| !bots.is_empty())
     }
 }
 
-/// A webhook's security token: its HMAC key in base64, which the create answer alone shows. `Debug` leaves it out.
+/// A webhook's security token: its HMAC key in base64. `Debug` leaves it out.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecurityToken(String);
 
 impl SecurityToken {
+    /// A token as a read gave it.
+    #[must_use]
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+
     /// The token's text, for the dialog that shows it and its Copy.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -159,37 +209,22 @@ pub struct CreatedWebhook {
     pub token: SecurityToken,
 }
 
-impl CreatedWebhook {
-    /// The webhook and its token in the create's answer `body`; `None` without either.
-    #[must_use]
-    pub fn read_answer(body: &[u8]) -> Option<Self> {
-        let answer = serde_json::from_slice::<Value>(body).ok()?;
-        let value = answer.get("value")?;
-        let token = text(value, "securityToken").filter(|token| !token.is_empty())?;
-        Some(Self {
-            webhook: OutgoingWebhook::of(value)?,
-            token: SecurityToken(token),
-        })
-    }
-}
-
-/// What a create or a change does with the picture.
+/// What a create or an edit does with the picture.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub enum WebhookPicture {
     #[default]
     Keep,
     Remove,
-    /// A PNG or a JPEG.
+    /// A PNG of at most [`WEBHOOK_PICTURE_LIMIT`] bytes ([`webhook_picture_fits`]).
     Set(Vec<u8>),
 }
 
-/// The fields a create or a change sends; a field left `None` is not sent (a change keeps it). `Debug` leaves out the
-/// address and the picture.
+/// What the dialog gives a create or an edit: every field, each time. `Debug` leaves out the address and the picture.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct WebhookForm {
-    pub name: Option<String>,
-    pub callback_url: Option<String>,
-    pub description: Option<String>,
+    pub name: String,
+    pub callback_url: String,
+    pub description: String,
     pub picture: WebhookPicture,
 }
 
@@ -208,76 +243,130 @@ impl std::fmt::Debug for WebhookForm {
 }
 
 impl WebhookForm {
-    /// The body of a create or a change: the picture in base64, `null` to remove it.
+    /// Whether its picture is one a webhook takes: none, or [`webhook_picture_fits`].
+    #[must_use]
+    pub fn picture_fits(&self) -> bool {
+        match &self.picture {
+            WebhookPicture::Set(bytes) => webhook_picture_fits(bytes),
+            WebhookPicture::Keep | WebhookPicture::Remove => true,
+        }
+    }
+}
+
+/// A webhook's app definition as the create and the edit send it: the whole manifest each time. An empty `id` and an
+/// empty `secret` make a new webhook; the service makes both. `Debug` leaves out the address and the token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WebhookManifest {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    /// The picture's AMS image URL, or empty.
+    pub picture_url: String,
+    pub callback_url: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for WebhookManifest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WebhookManifest")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl WebhookManifest {
+    /// The manifest of a new webhook from `form`, its picture at `picture_url` (empty for none).
+    #[must_use]
+    pub fn new_webhook(form: &WebhookForm, picture_url: &str) -> Self {
+        Self {
+            id: String::new(),
+            name: form.name.clone(),
+            description: form.description.clone(),
+            picture_url: picture_url.to_owned(),
+            callback_url: form.callback_url.clone(),
+            secret: String::new(),
+        }
+    }
+
+    /// The manifest of `hook` changed to `form`, its picture at `picture_url` (empty for none); `None` when the read
+    /// gave no token, which the edit sends back.
+    #[must_use]
+    pub fn changed(hook: &OutgoingWebhook, form: &WebhookForm, picture_url: &str) -> Option<Self> {
+        let token = hook.token.as_ref()?;
+        Some(Self {
+            id: hook.id.clone(),
+            secret: token.as_str().to_owned(),
+            ..Self::new_webhook(form, picture_url)
+        })
+    }
+
+    /// The body, as the web client sends it.
     #[must_use]
     pub fn body(&self) -> Value {
-        let mut body = Map::new();
-        for (key, field) in [
-            ("name", &self.name),
-            ("callbackUrl", &self.callback_url),
-            ("description", &self.description),
-        ] {
-            if let Some(field) = field {
-                body.insert(key.to_owned(), json!(field));
-            }
-        }
-        match &self.picture {
-            WebhookPicture::Keep => {}
-            WebhookPicture::Remove => {
-                body.insert("picture".to_owned(), Value::Null);
-            }
-            WebhookPicture::Set(bytes) => {
-                body.insert(
-                    "picture".to_owned(),
-                    json!(base64::engine::general_purpose::STANDARD.encode(bytes)),
-                );
-            }
-        }
-        Value::Object(body)
+        json!({
+            "manifestVersion": "0.4",
+            "id": self.id,
+            "accentColor": "#ffffff",
+            "version": "1",
+            "developerName": "Microsoft",
+            "developerUrl": "https://microsoft.com",
+            "privacyUrl": "https://microsoft.com",
+            "termsOfUseUrl": "https://microsoft.com",
+            "name": self.name,
+            "shortDescription": self.description,
+            "longDescription": self.description,
+            "smallImageUrl": self.picture_url,
+            "largeImageUrl": self.picture_url,
+            "customBots": [{"endpointUrl": self.callback_url, "secret": self.secret}],
+        })
+    }
+
+    /// The webhook of `team` that the create's answer `body` makes, with its token: the answer's definition at the top
+    /// level or under `value`, a field it leaves out taken from this manifest. `None` without an id or a token.
+    #[must_use]
+    pub fn created(&self, team: &str, body: &[u8]) -> Option<CreatedWebhook> {
+        let answer = serde_json::from_slice::<Value>(body).ok()?;
+        let definition = match answer.get("value") {
+            Some(value) if value.is_object() => value,
+            _ => &answer,
+        };
+        let id = text(definition, "id")?;
+        let bot = custom_bot(definition);
+        let token = SecurityToken(bot.and_then(|bot| text(bot, "secret"))?);
+        let callback_url = bot
+            .and_then(|bot| text(bot, "endpointUrl"))
+            .unwrap_or_else(|| self.callback_url.clone());
+        let picture_url = text(definition, "largeImageUrl")
+            .or_else(|| (!self.picture_url.is_empty()).then(|| self.picture_url.clone()));
+        let webhook = OutgoingWebhook {
+            mri: format!("28:{id}"),
+            team: team.to_owned(),
+            name: text(definition, "name").unwrap_or_else(|| self.name.clone()),
+            description: text(definition, "longDescription").unwrap_or_else(|| self.description.clone()),
+            can_manage: true,
+            callback_url: Some(callback_url),
+            picture_url,
+            token: Some(token.clone()),
+            id,
+        };
+        Some(CreatedWebhook { webhook, token })
     }
 }
 
-/// A team's webhooks: `GET beta/teams/<team>/outgoingWebhooks`, answered as [`OutgoingWebhook::list_answer`] reads.
+/// Whether the interceptor bot ([`INTERCEPTOR_BOT`]) is on a team: `GET v1/threads/<team>/members/<bot>` on the chat
+/// service. A `404` says that it is not.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutgoingWebhooks {
+pub struct InterceptorMember {
     pub team: String,
 }
 
-impl Read for OutgoingWebhooks {
+impl Read for InterceptorMember {
     fn service(&self) -> Service {
-        Service::MiddleTier
+        Service::ChatService
     }
 
     fn endpoint(&self) -> Endpoint {
-        Endpoint::new(["beta", "teams", self.team.as_str(), "outgoingWebhooks"])
-    }
-}
-
-/// A webhook's picture: `GET …/outgoingWebhooks/<id>/picture`, with the version its list entry named.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OutgoingWebhookPicture {
-    pub team: String,
-    pub webhook: String,
-    pub version: Option<String>,
-}
-
-impl Read for OutgoingWebhookPicture {
-    fn service(&self) -> Service {
-        Service::MiddleTier
-    }
-
-    fn endpoint(&self) -> Endpoint {
-        let endpoint = Endpoint::new([
-            "beta",
-            "teams",
-            self.team.as_str(),
-            "outgoingWebhooks",
-            self.webhook.as_str(),
-            "picture",
-        ]);
-        match &self.version {
-            Some(version) => endpoint.with_query("v", version),
-            None => endpoint,
-        }
+        Endpoint::new(["v1", "threads", self.team.as_str(), "members", INTERCEPTOR_BOT])
     }
 }

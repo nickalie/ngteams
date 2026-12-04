@@ -55,6 +55,7 @@ pub mod engine;
 pub mod file_content;
 pub mod notification_settings;
 pub mod outbox;
+mod outgoing_webhooks;
 pub mod own_presence;
 pub mod pictures;
 pub mod presence;

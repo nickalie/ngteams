@@ -190,10 +190,10 @@ fn handle(state: &mut State, request: &Request) -> ResponseTemplate {
     if let Some(answer) = crate::csa::teams(state, request) {
         return answer;
     }
-    if let Some(answer) = crate::apps::serve(state, request) {
+    if let Some(answer) = crate::outgoing_webhooks::serve(state, request) {
         return answer;
     }
-    if let Some(answer) = crate::outgoing_webhooks::serve(state, request) {
+    if let Some(answer) = crate::apps::serve(state, request) {
         return answer;
     }
     if let Some(answer) = crate::contacts::serve(state, request) {

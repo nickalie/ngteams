@@ -146,6 +146,8 @@ impl Glyph {
     pub const HEADPHONES: Self = Self(include_bytes!("../assets/icons/headphones.svg"));
     pub const INFO: Self = Self(include_bytes!("../assets/icons/info.svg"));
     pub const LINK: Self = Self(include_bytes!("../assets/icons/link.svg"));
+    pub const WEBHOOK: Self = Self(include_bytes!("../assets/icons/webhook.svg"));
+    pub const UPLOAD_APP: Self = Self(include_bytes!("../assets/icons/arrow-up-to-line.svg"));
     pub const LOADING: Self = Self(include_bytes!("../assets/icons/loader-circle.svg"));
     pub const LOG_OUT: Self = Self(include_bytes!("../assets/icons/log-out.svg"));
     pub const MAP_PIN: Self = Self(include_bytes!("../assets/icons/map-pin.svg"));

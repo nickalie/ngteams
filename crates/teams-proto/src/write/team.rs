@@ -149,16 +149,27 @@ pub enum TeamWrite {
         group: String,
         picture: RawBody,
     },
-    /// An outgoing webhook made on a team; the answer alone shows its security token.
-    CreateOutgoingWebhook { team: String, form: crate::WebhookForm },
-    /// A team's outgoing webhook changed: only the fields the form gives.
-    ChangeOutgoingWebhook {
+    /// An outgoing webhook made on a team (`crate::outgoing_webhook`): not sent as it is, but as its steps; the answer
+    /// alone shows its security token. `group` is for the interceptor bot's add.
+    CreateOutgoingWebhook {
         team: String,
-        webhook: String,
+        group: String,
         form: crate::WebhookForm,
     },
-    /// A team's outgoing webhook removed.
-    RemoveOutgoingWebhook { team: String, webhook: String },
+    /// A team's outgoing webhook changed to the form (`crate::outgoing_webhook`): not sent as it is, but as a new
+    /// picture's upload and the whole definition with the webhook's current token.
+    ChangeOutgoingWebhook {
+        team: String,
+        webhook: Box<crate::OutgoingWebhook>,
+        form: crate::WebhookForm,
+    },
+    /// The interceptor bot ([`crate::INTERCEPTOR_BOT`]) added to a team as an owner, before its first outgoing webhook.
+    AddWebhookInterceptor { team: String, group: String },
+    /// An outgoing webhook's definition: a new one with an empty id, else the webhook's whole definition again.
+    WebhookDefinition {
+        team: String,
+        manifest: crate::WebhookManifest,
+    },
     /// An app taken off a team, by its app id.
     RemoveApp { team: String, app: String },
     /// An app added to a team: its definition as the app catalogue gave it.
@@ -386,21 +397,6 @@ impl TeamWrite {
                 headers: Vec::new(),
                 body: None,
             },
-            Self::CreateOutgoingWebhook { team, form } => middle_tier(
-                Method::Post,
-                ["beta", "teams", team.as_str(), "outgoingWebhooks"],
-                Some(form.body()),
-            ),
-            Self::ChangeOutgoingWebhook { team, webhook, form } => middle_tier(
-                Method::Put,
-                ["beta", "teams", team.as_str(), "outgoingWebhooks", webhook.as_str()],
-                Some(form.body()),
-            ),
-            Self::RemoveOutgoingWebhook { team, webhook } => middle_tier(
-                Method::Delete,
-                ["beta", "teams", team.as_str(), "outgoingWebhooks", webhook.as_str()],
-                None,
-            ),
             Self::RemoveApp { team, app } => middle_tier(
                 Method::Delete,
                 ["beta", "teams", team.as_str(), "apps", "entitlements", app.as_str()],
@@ -448,6 +444,42 @@ impl TeamWrite {
                     "includeTabs": copy.tabs,
                 }),
             ),
+            _ => return None,
+        })
+    }
+
+    /// The wire of an outgoing webhook's steps.
+    fn webhook_wire(&self) -> Option<Wire> {
+        Some(match self {
+            Self::WebhookDefinition { team, manifest } if manifest.id.is_empty() => middle_tier(
+                Method::Post,
+                ["beta", "teams", team.as_str(), "apps", "definitions"],
+                Some(manifest.body()),
+            ),
+            Self::WebhookDefinition { team, manifest } => middle_tier(
+                Method::Put,
+                [
+                    "beta",
+                    "teams",
+                    team.as_str(),
+                    "apps",
+                    "definitions",
+                    manifest.id.as_str(),
+                ],
+                Some(manifest.body()),
+            ),
+            Self::AddWebhookInterceptor { team, group } => Wire {
+                raw: None,
+                service: Service::MiddleTier,
+                method: Method::Put,
+                endpoint: Endpoint::new(["beta", "teams", team.as_str(), "bulkUpdateRoledMembers"])
+                    .with_query("allowBotsInChannel", "true"),
+                headers: Vec::new(),
+                body: Some(json!({
+                    "users": [{ "mri": crate::INTERCEPTOR_BOT, "role": TeamRole::Owner.wire() }],
+                    "groupId": group,
+                })),
+            },
             _ => return None,
         })
     }
@@ -576,6 +608,7 @@ impl Prepared for TeamWrite {
             .or_else(|| self.tags_wire())
             .or_else(|| self.people_wire())
             .or_else(|| self.more_wire())
+            .or_else(|| self.webhook_wire())
     }
 }
 

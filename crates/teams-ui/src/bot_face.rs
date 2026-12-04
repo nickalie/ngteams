@@ -80,16 +80,16 @@ pub async fn known_bot_app(core: &dyn Core, id: &str) -> Option<BotApp> {
     Some(with_picture(core, app).await)
 }
 
-/// `app` with its icon, read by the engine (once a run); an outgoing webhook's picture from its team's middle tier.
+/// `app` with its icon, read by the engine (once a run); an outgoing webhook's picture is an AMS image.
 pub async fn with_picture(core: &dyn Core, app: StoreApp) -> BotApp {
-    if let Some(read) = app.definition.outgoing_webhook() {
-        let picture = match read.version {
-            Some(_) => core
-                .outgoing_webhook_picture(read)
+    if app.definition.is_outgoing_webhook() {
+        let picture = match app.definition.large_image_url() {
+            Some(url) => core
+                .message_picture(url.to_owned())
                 .await
                 .ok()
                 .flatten()
-                .and_then(|bytes| people::sniffed_image(&bytes)),
+                .and_then(|picture| people::sniffed_image(&picture.bytes)),
             None => None,
         };
         return BotApp { app, picture };

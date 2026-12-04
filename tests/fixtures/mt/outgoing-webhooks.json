@@ -1,29 +1,67 @@
 {
-  "_synthetic": "made up: a team's outgoing webhooks in the own design of docs/protocol/bots.md (no capture: lab accounts deleted, NEED_USER N17)",
-  "value": [
-    {
-      "id": "made-up-hook-1",
-      "mri": "28:made-up-hook-1",
-      "teamId": "19:synthetic-team@thread.tacv2",
-      "name": "Build bot",
-      "description": "Tells the team the state of a build.",
-      "canManage": true,
-      "createdBy": "8:orgid:made-up-a",
-      "createdTime": "2026-11-27T10:00:00.000Z",
-      "callbackUrl": "https://hooks.example.test/build",
-      "pictureUrl": "https://own.example.test/api/mt/part/own/beta/teams/19:synthetic-team@thread.tacv2/outgoingWebhooks/made-up-hook-1/picture?v=made-up-picture-1"
+  "_synthetic": "made up, shaped like the team apps read (POST beta/teams/apps/aggregatedEntitlements) of a team with outgoing webhooks: each a team app definition with customBots; every id, name, URL and token is made up",
+  "value": {
+    "teamsEntitlements": {
+      "19:synthetic-team@thread.tacv2": [
+        {"id": "made-up-hook-1", "state": "Installed"},
+        {"id": "made-up-hook-2", "state": "Installed"},
+        {"id": "made-up-app-1", "state": "Installed"},
+        {"id": "made-up-hook-4", "state": "NotInstalled"},
+        {"id": "made-up-hook-5", "state": "Installed"}
+      ],
+      "19:synthetic-other@thread.tacv2": [
+        {"id": "made-up-hook-6", "state": "Installed"}
+      ]
     },
-    {
-      "id": "made-up-hook-2",
-      "mri": "28:made-up-hook-2",
-      "teamId": "19:synthetic-team@thread.tacv2",
-      "name": "Lunch",
-      "description": "",
-      "canManage": false,
-      "createdBy": "8:orgid:made-up-b",
-      "createdTime": "2026-11-26T09:30:00.000Z"
-    },
-    {"id": "no name, left out"},
-    {"name": "no id, left out"}
-  ]
+    "definitions": {
+      "made-up-hook-1": {
+        "manifestVersion": "0.4",
+        "id": "made-up-hook-1",
+        "accentColor": "#ffffff",
+        "version": "1",
+        "developerName": "Microsoft",
+        "developerUrl": "https://microsoft.com",
+        "privacyUrl": "https://microsoft.com",
+        "termsOfUseUrl": "https://microsoft.com",
+        "name": "Build bot",
+        "shortDescription": "Tells the team the state of a build.",
+        "longDescription": "Tells the team the state of a build.",
+        "smallImageUrl": "https://us-api.asm.skype.com/v1/objects/0-wus-d1-made-up-picture-1/views/imgo",
+        "largeImageUrl": "https://us-api.asm.skype.com/v1/objects/0-wus-d1-made-up-picture-1/views/imgo",
+        "customBots": [{"endpointUrl": "https://hooks.example.test/build", "secret": "made-up-token-1"}]
+      },
+      "made-up-hook-2": {
+        "manifestVersion": "0.4",
+        "id": "made-up-hook-2",
+        "developerName": "Microsoft",
+        "name": "Lunch",
+        "shortDescription": "",
+        "longDescription": "",
+        "smallImageUrl": "",
+        "largeImageUrl": "",
+        "customBots": [{}]
+      },
+      "made-up-app-1": {
+        "id": "made-up-app-1",
+        "name": "Made-up app",
+        "developerName": "Made-up maker",
+        "bots": [{"id": "made-up-app-1", "scopes": ["team"]}]
+      },
+      "made-up-hook-4": {
+        "id": "made-up-hook-4",
+        "name": "Not installed",
+        "customBots": [{"endpointUrl": "https://hooks.example.test/off", "secret": "made-up-token-4"}]
+      },
+      "made-up-hook-5": {
+        "id": "made-up-hook-5",
+        "name": "",
+        "customBots": [{"endpointUrl": "https://hooks.example.test/nameless", "secret": "made-up-token-5"}]
+      },
+      "made-up-hook-6": {
+        "id": "made-up-hook-6",
+        "name": "Another team's",
+        "customBots": [{"endpointUrl": "https://hooks.example.test/other", "secret": "made-up-token-6"}]
+      }
+    }
+  }
 }

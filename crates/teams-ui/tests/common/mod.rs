@@ -826,11 +826,6 @@ impl Core for FakeCore {
         Reply::ready(Ok(hooks))
     }
 
-    fn outgoing_webhook_picture(&self, picture: teams_proto::OutgoingWebhookPicture) -> Reply<Option<Vec<u8>>> {
-        locked(&self.webhook_pictures_asked).push(picture.webhook.clone());
-        Reply::ready(Ok(locked(&self.webhook_pictures).get(&picture.webhook).cloned()))
-    }
-
     fn all_teams_analytics(&self, period: teams_proto::AnalyticsPeriod) -> Reply<Vec<teams_proto::TeamAnalytics>> {
         locked(&self.all_analytics_asked).push(period);
         Reply::ready(Ok(locked(&self.all_analytics).clone()))
@@ -1313,6 +1308,18 @@ impl Core for FakeCore {
     }
 
     fn message_picture(&self, src: String) -> Reply<Option<PictureBytes>> {
+        let webhook = locked(&self.webhook_pictures)
+            .iter()
+            .find(|(id, _)| src.contains(id.as_str()))
+            .map(|(id, bytes)| (id.clone(), bytes.clone()));
+        if let Some((id, bytes)) = webhook {
+            locked(&self.webhook_pictures_asked).push(id);
+            let picture = teams_proto::PastedPicture {
+                format: teams_proto::PastedFormat::Png,
+                bytes,
+            };
+            return Reply::ready(Ok(Some(Arc::new(picture))));
+        }
         if *locked(&self.hold_pictures) {
             locked(&self.asked).push("message_picture");
             let (answer, reply) = Reply::later();

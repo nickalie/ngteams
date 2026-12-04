@@ -54,7 +54,8 @@ fn colour(value: &str) -> Option<u32> {
 }
 
 impl TeamApps {
-    /// The apps installed on the team, by name, as its answer `body` lists them.
+    /// The apps installed on the team, by name, as its answer `body` lists them; an outgoing webhook (a definition with
+    /// `customBots`) is left out, as [`crate::OutgoingWebhook::team_apps_answer`] lists it.
     #[must_use]
     pub fn read_answer(&self, body: &[u8]) -> Vec<InstalledApp> {
         let Ok(answer) = serde_json::from_slice::<Value>(body) else {
@@ -72,6 +73,9 @@ impl TeamApps {
             .filter_map(|entitlement| {
                 let id = text(entitlement, "id")?;
                 let definition = definitions.and_then(|definitions| definitions.get(&id))?;
+                if crate::outgoing_webhook::custom_bot(definition).is_some() {
+                    return None;
+                }
                 Some(InstalledApp {
                     name: text(definition, "name")?,
                     developer: text(definition, "developerName").unwrap_or_default(),
@@ -86,7 +90,7 @@ impl TeamApps {
     }
 
     /// The apps installed on the team with their definitions, by name, as its answer `body` lists them; one whose
-    /// definition [`crate::AppDefinition`] doesn't take is left out.
+    /// definition [`crate::AppDefinition`] doesn't take is left out, and so is an outgoing webhook.
     #[must_use]
     pub fn read_defined(&self, body: &[u8]) -> Vec<StoreApp> {
         let Ok(answer) = serde_json::from_slice::<Value>(body) else {
@@ -103,7 +107,11 @@ impl TeamApps {
             .filter(|entitlement| entitlement.get("state").and_then(Value::as_str) == Some("Installed"))
             .filter_map(|entitlement| {
                 let id = entitlement.get("id")?.as_str()?;
-                store_app(definitions?.get(id)?)
+                let definition = definitions?.get(id)?;
+                if crate::outgoing_webhook::custom_bot(definition).is_some() {
+                    return None;
+                }
+                store_app(definition)
             })
             .collect();
         apps.sort_by_key(|app| app.app.name.to_lowercase());
@@ -505,6 +513,37 @@ mod tests {
                 .read_defined(body.to_string().as_bytes())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn an_outgoing_webhook_is_not_listed_as_an_app() {
+        let team = "19:t@thread.tacv2";
+        let body = json!({"value": {
+            "teamsEntitlements": {team: [
+                {"id": "a", "state": "Installed"},
+                {"id": "w", "state": "Installed"},
+            ]},
+            "definitions": {
+                "a": {"id": "a", "name": "Alpha"},
+                "w": {"id": "w", "name": "Build bot", "customBots": [{"endpointUrl": "https://hooks.example.test/build"}]},
+            },
+        }});
+        let read = TeamApps { team: team.to_owned() };
+        let body = body.to_string();
+        let listed: Vec<_> = read
+            .read_answer(body.as_bytes())
+            .into_iter()
+            .map(|app| app.id)
+            .collect();
+        assert_eq!(listed, ["a"]);
+        let defined: Vec<_> = read
+            .read_defined(body.as_bytes())
+            .into_iter()
+            .map(|app| app.app.id)
+            .collect();
+        assert_eq!(defined, ["a"]);
+        let hooks = crate::OutgoingWebhook::team_apps_answer(team, body.as_bytes());
+        assert_eq!(hooks.len(), 1, "the webhook is listed once, as a webhook");
     }
 
     #[test]

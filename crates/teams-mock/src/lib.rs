@@ -731,6 +731,8 @@ impl ChatServiceMock {
         let prefix = if self.lock().cloud.is_microsoft() { "" } else { "/ams" };
         Mock::given(method("POST"))
             .and(wiremock::matchers::path(format!("{prefix}/v1/objects/")))
+            // a webhook's picture keeps its own object (`outgoing_webhooks.rs`)
+            .and(|request: &Request| !outgoing_webhooks::is_webhook_picture(&request.body))
             .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({ "id": object })))
             .with_priority(1)
             .mount(&self.server)
@@ -1247,9 +1249,19 @@ impl ChatServiceMock {
         outgoing_webhooks::add(&mut self.lock().outgoing_webhooks, team, name, can_manage)
     }
 
-    /// The webhook `id`'s picture (`outgoing_webhooks.rs`).
+    /// Whether the next webhook creates are refused with `400` (`outgoing_webhooks.rs`).
+    pub fn refuse_webhook_creates(&self, on: bool) {
+        self.lock().outgoing_webhooks.refuse_creates = on;
+    }
+
+    /// The webhook `id`'s picture, in a new AMS object (`outgoing_webhooks.rs`).
     pub fn set_outgoing_webhook_picture(&self, id: &str, picture: Vec<u8>) {
         outgoing_webhooks::set_picture(&mut self.lock().outgoing_webhooks, id, picture);
+    }
+
+    /// The interceptor bot put on `team`, as an earlier webhook's create did (`outgoing_webhooks.rs`).
+    pub fn add_webhook_interceptor(&self, team: &str) {
+        outgoing_webhooks::intercept(&mut self.lock().outgoing_webhooks, team);
     }
 
     /// Adds the app `id` at `place`, as the add write does (`apps.rs`).

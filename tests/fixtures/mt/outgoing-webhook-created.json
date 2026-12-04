@@ -1,15 +1,17 @@
 {
-  "_synthetic": "made up: the create answer of an outgoing webhook in the own design of docs/protocol/bots.md; the token is not a real key",
-  "value": {
-    "id": "made-up-hook-3",
-    "mri": "28:made-up-hook-3",
-    "teamId": "19:synthetic-team@thread.tacv2",
-    "name": "Release notes",
-    "description": "Answers with the notes of a release.",
-    "canManage": true,
-    "createdBy": "8:orgid:made-up-a",
-    "createdTime": "2026-11-27T11:00:00.000Z",
-    "callbackUrl": "https://hooks.example.test/notes",
-    "securityToken": "U3ludGhldGljVG9rZW5Ob3RBUmVhbEtleQ=="
-  }
+  "_synthetic": "made up, shaped like the app definition that the create of an outgoing webhook (POST beta/teams/<team>/apps/definitions) gives; the envelope is not captured, so this one is at the top level; every id, URL and token is made up",
+  "manifestVersion": "0.4",
+  "id": "made-up-hook-3",
+  "accentColor": "#ffffff",
+  "version": "1",
+  "developerName": "Microsoft",
+  "developerUrl": "https://microsoft.com",
+  "privacyUrl": "https://microsoft.com",
+  "termsOfUseUrl": "https://microsoft.com",
+  "name": "Release notes",
+  "shortDescription": "Answers with the notes of a release.",
+  "longDescription": "Answers with the notes of a release.",
+  "smallImageUrl": "",
+  "largeImageUrl": "",
+  "customBots": [{"endpointUrl": "https://hooks.example.test/notes", "secret": "made-up-token-3"}]
 }

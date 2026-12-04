@@ -80,6 +80,45 @@ impl Prepared for CreatePicture {
     }
 }
 
+/// How an outgoing webhook's picture is shared, as the web client's create sent it.
+const WEBHOOK_SHARING: &str = "Unknown";
+
+/// `POST v1/objects/` on the async gateway: an object for an outgoing webhook's picture that `team` may read, as the
+/// web client sends it (`{"type": "pish/image", "permissions": {"<team>": ["read"]}, "sharingMode": "Unknown"}`, no
+/// file name, no sharing header). Its answer names the object ([`CreatePicture::read_answer`]); the bytes then go in
+/// with [`UploadPicture`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreateWebhookPicture {
+    team: String,
+}
+
+impl CreateWebhookPicture {
+    /// The object for a picture of the webhook of `team`; `None` for an empty team id.
+    #[must_use]
+    pub fn new(team: &str) -> Option<Self> {
+        (!team.is_empty() && !team.chars().any(char::is_control)).then(|| Self { team: team.to_owned() })
+    }
+}
+
+impl Prepared for CreateWebhookPicture {
+    fn wire(&self) -> Option<Wire> {
+        let mut permissions = serde_json::Map::new();
+        permissions.insert(self.team.clone(), json!(["read"]));
+        Some(Wire {
+            raw: None,
+            service: Service::Ams,
+            method: Method::Post,
+            endpoint: Endpoint::new(["v1", "objects"]),
+            headers: Vec::new(),
+            body: Some(json!({
+                "type": "pish/image",
+                "permissions": permissions,
+                "sharingMode": WEBHOOK_SHARING,
+            })),
+        })
+    }
+}
+
 /// `PUT v1/objects/<id>/content/imgpsh` on the async gateway: the picture's bytes, `application/octet-stream`, into the
 /// object [`CreatePicture`] made, as the web client sent them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +209,27 @@ mod tests {
         ] {
             assert_eq!(CreatePicture::read_answer(body), None);
         }
+    }
+
+    #[test]
+    fn a_webhook_s_picture_object_is_shared_with_its_team_alone() {
+        let wire = CreateWebhookPicture::new("19:made-up@thread.tacv2")
+            .unwrap()
+            .wire()
+            .unwrap();
+        assert_eq!(wire.service(), Service::Ams);
+        assert_eq!(wire.method(), Method::Post);
+        assert_eq!(wire.endpoint().segments(), ["v1", "objects"]);
+        assert!(wire.headers().is_empty());
+        assert_eq!(
+            wire.body(),
+            Some(&json!({
+                "type": "pish/image",
+                "permissions": {"19:made-up@thread.tacv2": ["read"]},
+                "sharingMode": "Unknown",
+            }))
+        );
+        assert!(CreateWebhookPicture::new("").is_none());
     }
 
     #[test]

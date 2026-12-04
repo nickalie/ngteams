@@ -735,7 +735,7 @@ impl NameMark {
     /// The mark of a message whose sender is the bot of `app`: the App mark on an outgoing webhook's.
     #[must_use]
     pub fn of(app: Option<&teams_proto::StoreApp>) -> Self {
-        if app.is_some_and(|app| app.definition.outgoing_webhook().is_some()) {
+        if app.is_some_and(|app| app.definition.is_outgoing_webhook()) {
             Self::App
         } else {
             Self::Plain

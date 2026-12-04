@@ -1,12 +1,13 @@
 //! The Apps tab's outgoing webhooks (`docs/protocol/bots.md`, "Outgoing webhooks"), while the account's cloud serves
-//! them ([`teams_core::Capabilities::outgoing_webhooks`]): "Create an outgoing webhook" for an owner, and a row per webhook of the team ([`Core::outgoing_webhooks`]) with its
-//! picture, its name and "Outgoing webhook". For an owner, a webhook the server lets the account manage has a "..."
-//! with Edit and Remove; Remove asks first.
+//! them ([`teams_core::Capabilities::outgoing_webhooks`]): "Upload an app"'s menu with "Create an outgoing webhook" for
+//! an owner, and a row per webhook of the team ([`Core::outgoing_webhooks`]) with its picture, its name and "Outgoing
+//! webhook". For an owner, a webhook the server lets the account manage has a "..." with Edit and Remove; Remove asks
+//! first.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AsyncApp, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -77,23 +78,80 @@ impl ManageTeam {
             .collect()
     }
 
-    /// "Create an outgoing webhook", for an owner of a team that isn't archived.
-    pub(super) fn create_webhook_button(&self, team: &Team, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Whether "Upload an app"'s menu is open.
+    #[must_use]
+    pub fn upload_menu_open(&self) -> bool {
+        self.upload_menu
+    }
+
+    /// Opens or closes "Upload an app"'s menu.
+    pub fn toggle_upload_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.upload_menu = !self.upload_menu;
+        self.popup_toggled(self.upload_menu, window, cx);
+        cx.notify();
+    }
+
+    /// "Upload an app" with its menu, as Teams' Apps tab has it, for an owner of a team that isn't archived: its
+    /// "Create an outgoing webhook" opens the dialog. ngteams has no upload of an app to a team, so that row is off.
+    pub(super) fn upload_button(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let can = self.webhooks_on() && team.owner && !team.archived && !self.core.read_only();
-        let team = team.clone();
-        can.then(|| {
-            selected_by(
-                "manage-create-webhook",
-                Button::new("manage-create-webhook")
-                    .outline()
-                    .icon(Glyph::LINK.icon())
-                    .label("Create an outgoing webhook")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(ManageTeamEvent::Webhook(team.clone(), None));
-                    })),
+        if !can {
+            return None;
+        }
+        let menu = self.upload_menu.then(|| self.upload_menu_of(team, palette, cx));
+        let face = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_color(rgb(palette.brand))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child("Upload an app")
+            .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)));
+        Some(
+            with_popup(
+                selected_by(
+                    "manage-upload-app",
+                    Button::new("manage-upload-app")
+                        .ghost()
+                        .child(face)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_upload_menu(window, cx))),
+                ),
+                menu,
             )
-            .into_any_element()
-        })
+            .into_any_element(),
+        )
+    }
+
+    fn upload_menu_of(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> crate::teams_page::PopupMenu {
+        let team = team.clone();
+        popup_menu(
+            palette,
+            cx.listener(|this, _, _, cx| {
+                this.upload_menu = false;
+                cx.notify();
+            }),
+        )
+        .keyed(self.popup.root(), self.popup_keys(cx))
+        .row(
+            "manage-upload-app-file",
+            menu_row("manage-upload-app-file", palette)
+                .cursor_default()
+                .opacity(0.5)
+                .child(Glyph::UPLOAD_APP.icon().size(px(14.0)))
+                .child("Upload an app"),
+            palette,
+        )
+        .row(
+            "manage-create-webhook",
+            menu_row("manage-create-webhook", palette)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close_popups(window, cx);
+                    cx.emit(ManageTeamEvent::Webhook(team.clone(), None));
+                }))
+                .child(Glyph::WEBHOOK.icon().size(px(14.0)))
+                .child("Create an outgoing webhook"),
+            palette,
+        )
     }
 
     /// A webhook's Remove: asks first.
@@ -112,9 +170,9 @@ impl ManageTeam {
             listed.retain(|shown| shown.hook.id != hook.id);
         }
         self.write(
-            TeamWrite::RemoveOutgoingWebhook {
+            TeamWrite::RemoveApp {
                 team: self.team.clone(),
-                webhook: hook.id,
+                app: hook.id,
             },
             "We couldn't remove the outgoing webhook. Please try again.",
             cx,

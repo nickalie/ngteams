@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 389 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
+const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -3170,34 +3170,85 @@ const STEPS: [Step; 5 + 389 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
             shell.open_chat_apps(AB_CHAT.to_owned(), window, cx);
         });
     }),
-    // Manage team > Apps' "Create an outgoing webhook", filled in, in Teams Light and Dark
-    ("webhook-create", |shell, window, cx| {
+    // Manage team > Apps: "Upload an app"'s menu with "Create an outgoing webhook", in Teams Light and Dark
+    ("webhook-menu", |shell, window, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
         shell.update(cx, Shell::close_team_dialog);
         shell.update(cx, |shell, cx| {
             shell.open_manage_team(TEAM.to_owned(), teams_ui::manage_team::ManageTab::Apps, window, cx);
-            let team = shell.teams().read(cx).teams().and_then(|teams| teams.first().cloned());
-            if let Some(team) = team {
-                shell.open_webhook(team, None, window, cx);
-            }
         });
-        with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(shell, cx, |dialog, cx| {
-            dialog.fill(
-                (
-                    "Release notes",
-                    "https://hooks.example.test/notes",
-                    "Answers with the notes of a release.",
-                ),
-                window,
-                cx,
-            );
-        });
+        if let Some(page) = shell.read(cx).manage_team().cloned() {
+            page.update(cx, |page, cx| page.toggle_upload_menu(window, cx));
+        }
     }),
-    ("webhook-create-dark", |shell, _, cx| {
+    ("webhook-menu-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
-    // Create sent to the mock: the token shown once, with Copy
+    // the menu's "Create an outgoing webhook": the empty dialog, Create off
+    ("webhook-create-empty-dark", |shell, window, cx| {
+        if let Some(page) = shell.read(cx).manage_team().cloned() {
+            page.update(cx, |page, cx| page.toggle_upload_menu(window, cx));
+        }
+        open_webhook_dialog(shell, window, cx);
+    }),
+    ("webhook-create-empty", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+    }),
+    // an http callback URL: "Not a valid URL", its field red
+    ("webhook-http", |shell, window, cx| {
+        fill_webhook(
+            shell,
+            (
+                "Release notes",
+                "http://hooks.example.test/notes",
+                "Answers with the notes of a release.",
+            ),
+            window,
+            cx,
+        );
+    }),
+    ("webhook-http-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // every field filled and a PNG chosen: its preview and its name, the checks green, Create on
+    ("webhook-create-dark", |shell, window, cx| {
+        fill_webhook(
+            shell,
+            (
+                "Release notes",
+                "https://hooks.example.test/notes",
+                "Answers with the notes of a release.",
+            ),
+            window,
+            cx,
+        );
+        let picture = webhook_face_png();
+        with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(shell, cx, |dialog, cx| {
+            dialog.choose(picture, Some("synthetic-hook.png".to_owned()), cx);
+        });
+    }),
+    ("webhook-create", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+    }),
+    // a create the mock refuses: "Error submitting webhook!", the fields kept
+    ("webhook-error", |shell, _, cx| {
+        if let Some(live) = LIVE.get() {
+            live.mock.refuse_webhook_creates(true);
+        }
+        with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(
+            shell,
+            cx,
+            teams_ui::webhook_dialog::WebhookDialog::send,
+        );
+    }),
+    ("webhook-error-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // Create again, taken: the token shown once, with "Copy to clipboard"
     ("webhook-token-dark", |shell, _, cx| {
+        if let Some(live) = LIVE.get() {
+            live.mock.refuse_webhook_creates(false);
+        }
         with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(
             shell,
             cx,
@@ -3218,9 +3269,8 @@ const STEPS: [Step; 5 + 389 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("webhook-list-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
-    // a webhook's Edit: its fields filled in, its picture with Remove
-    ("webhook-edit", |shell, window, cx| {
-        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+    // a webhook's Edit: its fields filled in and its picture
+    ("webhook-edit-dark", |shell, window, cx| {
         let hook = shell.read(cx).manage_team().and_then(|page| {
             page.read(cx)
                 .webhooks()
@@ -3233,6 +3283,9 @@ const STEPS: [Step; 5 + 389 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
                 shell.open_webhook(team, Some(hook), window, cx);
             }
         });
+    }),
+    ("webhook-edit", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
     // the team's channel: the webhook's face among those who replied to the post (`seed_webhooks`)
     ("webhook-channel", |shell, _, cx| {
@@ -6782,6 +6835,38 @@ fn write_made_up_sticker(out: &mut Vec<u8>) -> SandboxResult {
         encoder.encode_frame(image::Frame::from_parts(frame, 0, 0, delay))?;
     }
     Ok(())
+}
+
+/// Opens "Create an outgoing webhook" on the mock's team.
+fn open_webhook_dialog(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+    shell.update(cx, |shell, cx| {
+        let team = shell.teams().read(cx).teams().and_then(|teams| teams.first().cloned());
+        if let Some(team) = team {
+            shell.open_webhook(team, None, window, cx);
+        }
+    });
+}
+
+/// Types the name, the callback URL and the description into the open webhook dialog.
+fn fill_webhook(shell: &Entity<Shell>, words: (&str, &str, &str), window: &mut Window, cx: &mut App) {
+    with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(shell, cx, |dialog, cx| {
+        dialog.fill(words, window, cx);
+    });
+}
+
+/// A made-up 48 px PNG for the webhook dialog's picture, well under its 30 KB limit: a white dot on teal.
+fn webhook_face_png() -> Vec<u8> {
+    let face = image::RgbaImage::from_fn(48, 48, |x, y| {
+        let (dx, dy) = (i64::from(x) - 24, i64::from(y) - 24);
+        if dx * dx + dy * dy < 100 {
+            image::Rgba([255, 255, 255, 255])
+        } else {
+            image::Rgba([0, 120, 112, 255])
+        }
+    });
+    let mut png = Vec::new();
+    let _ = image::DynamicImage::ImageRgba8(face).write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png);
+    png
 }
 
 /// A webhook of the team (made up, with a picture) and its replies in `CHANNEL_POST`'s thread: a text and a card, as

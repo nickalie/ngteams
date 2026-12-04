@@ -337,7 +337,7 @@ impl ManageTeam {
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ManageTeamEvent::AddApp(added.clone())))),
                 ))
             })
-            .children(self.create_webhook_button(team, cx))
+            .children(self.upload_button(team, palette, cx))
             .child(div().flex_1())
             .child(
                 div()

@@ -581,10 +581,6 @@ pub trait Core: Send + Sync + 'static {
     fn outgoing_webhooks(&self, _team: String) -> Reply<Vec<teams_proto::OutgoingWebhook>> {
         Reply::ready(Ok(Vec::new()))
     }
-    /// An outgoing webhook's picture. A fake core has none.
-    fn outgoing_webhook_picture(&self, _picture: teams_proto::OutgoingWebhookPicture) -> Reply<Option<Vec<u8>>> {
-        Reply::ready(Ok(None))
-    }
     /// How a team's channel did. A fake core doesn't know.
     fn channel_analytics(
         &self,
@@ -917,10 +913,6 @@ impl Core for EngineRequests {
 
     fn outgoing_webhooks(&self, team: String) -> Reply<Vec<teams_proto::OutgoingWebhook>> {
         EngineRequests::outgoing_webhooks(self, team)
-    }
-
-    fn outgoing_webhook_picture(&self, picture: teams_proto::OutgoingWebhookPicture) -> Reply<Option<Vec<u8>>> {
-        EngineRequests::outgoing_webhook_picture(self, picture)
     }
 
     fn channel_analytics(

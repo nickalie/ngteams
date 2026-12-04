@@ -1,7 +1,7 @@
 //! A team's outgoing webhooks in Manage team's Apps tab, over a fake core (`docs/protocol/bots.md`, "Outgoing
-//! webhooks"): "Create an outgoing webhook" for an owner while the cloud serves webhooks; the
-//! create dialog, its checks and the token shown once with Copy; a webhook's row with its picture, its Edit that sends
-//! only what changed, and its Remove that asks first. Every id, name and token is made up.
+//! webhooks"): "Upload an app"'s menu with "Create an outgoing webhook" for an owner while the cloud serves webhooks;
+//! the create dialog, its checks and the token shown once with "Copy to clipboard"; a webhook's row with its picture,
+//! its Edit that sends the whole form, and its Remove that asks first. Every id, name and token is made up.
 
 #![cfg(test)]
 
@@ -16,13 +16,13 @@ use std::sync::Arc;
 use common::Rig;
 use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 use teams_core::TeamWritten;
-use teams_proto::{CreatedWebhook, OutgoingWebhook, TeamWrite, WebhookForm, WebhookPicture};
+use teams_proto::{OutgoingWebhook, TeamWrite, WebhookForm, WebhookManifest, WebhookPicture};
 use teams_store::{ChannelKind, Team, TeamChannel};
 use teams_ui::ViewTrace;
 use teams_ui::manage_team::ManageTab;
 use teams_ui::settings::{Settings, SettingsModel};
 use teams_ui::shell::{Shell, ShellParts};
-use teams_ui::webhook_dialog::{NAME_TAKEN, NOT_HTTPS, WebhookDialog};
+use teams_ui::webhook_dialog::{NOT_A_VALID_URL, PICTURE_NOT_PNG, PICTURE_TOO_BIG, SUBMIT_FAILED, WebhookDialog};
 
 const TEAM: &str = "19:team0001@thread.tacv2";
 const PRIVATE: &str = "19:private0001@thread.tacv2";
@@ -60,12 +60,24 @@ fn team(owner: bool) -> Team {
 }
 
 fn hook(name: &str, can_manage: bool, picture: bool) -> OutgoingWebhook {
-    let body = serde_json::json!({"value": [{
-        "id": HOOK, "teamId": TEAM, "name": name, "description": "Tells the state of a build.",
-        "canManage": can_manage, "callbackUrl": "https://hooks.example.test/build",
-        "pictureUrl": picture.then(|| format!("https://mt.example.test/beta/teams/{TEAM}/outgoingWebhooks/{HOOK}/picture?v=1")),
-    }]});
-    OutgoingWebhook::list_answer(body.to_string().as_bytes()).remove(0)
+    let bot = if can_manage {
+        serde_json::json!({"endpointUrl": "https://hooks.example.test/build", "secret": TOKEN})
+    } else {
+        serde_json::json!({})
+    };
+    let url = picture.then(|| format!("https://us-api.asm.skype.com/v1/objects/{HOOK}/views/imgo"));
+    let definition = serde_json::json!({
+        "id": HOOK, "name": name, "longDescription": "Tells the state of a build.",
+        "largeImageUrl": url.unwrap_or_default(), "customBots": [bot],
+    });
+    OutgoingWebhook::of_definition(TEAM, &definition).unwrap()
+}
+
+/// The create's answer for "Build bot", with its token.
+fn created_webhook() -> Option<teams_proto::CreatedWebhook> {
+    let manifest = WebhookManifest::new_webhook(&WebhookForm::default(), "");
+    let answer = serde_json::json!({"id": HOOK, "name": "Build bot", "customBots": [{"secret": TOKEN}]});
+    manifest.created(TEAM, answer.to_string().as_bytes())
 }
 
 /// The shell, with Manage team's Apps tab open.
@@ -109,6 +121,21 @@ fn dialog(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<Entity<We
 fn problem(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'static str> {
     let dialog = dialog(shell, cx)?;
     cx.update(|_, cx| dialog.read(cx).problem())
+}
+
+fn picture_problem(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    let dialog = dialog(shell, cx)?;
+    cx.update(|_, cx| dialog.read(cx).picture_problem())
+}
+
+fn can_send(dialog: &Entity<WebhookDialog>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.can_send(cx)))
+}
+
+/// "Upload an app"'s menu, then its "Create an outgoing webhook".
+fn open_create(cx: &mut VisualTestContext) {
+    click(cx, "manage-upload-app");
+    click(cx, "manage-create-webhook");
 }
 
 fn pictures_asked(rig: &Rig) -> Vec<String> {
@@ -155,11 +182,16 @@ fn writes(rig: &Rig) -> Vec<TeamWrite> {
 fn an_owner_is_offered_create_only_while_the_cloud_serves_webhooks() {
     let rig = Rig::start();
     let (_shell, cx) = window(&rig, true);
+    assert!(bounds(cx, "manage-create-webhook").is_none(), "in the menu");
+    click(cx, "manage-upload-app");
+    assert!(bounds(cx, "manage-upload-app-file").is_some(), "the menu's first row");
     assert!(bounds(cx, "manage-create-webhook").is_some());
+    click(cx, "manage-upload-app-file");
+    assert!(bounds(cx, "webhook-dialog").is_none(), "no upload of an app to a team");
 
     let rig = Rig::start();
     let (_shell, cx) = window(&rig, false);
-    assert!(bounds(cx, "manage-create-webhook").is_none(), "a member makes none");
+    assert!(bounds(cx, "manage-upload-app").is_none(), "a member makes none");
 
     let rig = Rig::start();
     *rig.core.capabilities.lock().unwrap() = Some(teams_core::Capabilities {
@@ -168,7 +200,7 @@ fn an_owner_is_offered_create_only_while_the_cloud_serves_webhooks() {
     });
     let (_shell, cx) = window(&rig, true);
     assert!(
-        bounds(cx, "manage-create-webhook").is_none(),
+        bounds(cx, "manage-upload-app").is_none(),
         "an own server that doesn't serve them"
     );
 
@@ -182,33 +214,50 @@ fn an_owner_is_offered_create_only_while_the_cloud_serves_webhooks() {
         .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
     let (_shell, cx) = window(&rig, true);
     assert!(bounds(cx, "manage-tab-apps").is_some());
-    assert!(bounds(cx, "manage-create-webhook").is_some());
+    assert!(bounds(cx, "manage-upload-app").is_some());
     assert!(bounds(cx, "manage-get-apps").is_none(), "no store to get apps from");
     assert!(bounds(cx, "manage-webhook-0").is_some());
 }
 
 #[test]
-fn create_sends_the_form_then_shows_the_token_once_with_copy() {
+fn an_http_address_is_not_a_valid_url_and_is_not_sent() {
     let rig = Rig::start();
     let (shell, cx) = window(&rig, true);
-    click(cx, "manage-create-webhook");
-    assert!(bounds(cx, "webhook-dialog").is_some());
-    assert!(bounds(cx, "webhook-send").is_some());
+    open_create(cx);
     type_in(cx, "webhook-name", "Build bot");
     type_in(cx, "webhook-url", "http://hooks.example.test/build");
+    type_in(cx, "webhook-description", "Builds");
     click(cx, "webhook-send");
     assert!(writes(&rig).is_empty(), "an address that isn't HTTPS is not sent");
-    assert!(bounds(cx, "webhook-problem").is_some());
-    assert_eq!(problem(&shell, cx), Some(NOT_HTTPS));
-
+    assert!(bounds(cx, "webhook-url-problem").is_some(), "its words");
+    assert!(bounds(cx, "webhook-url-invalid").is_some(), "its red mark");
+    let dialog = dialog(&shell, cx).expect("the dialog");
+    let url_problem = cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.url_problem(cx)));
+    assert_eq!(url_problem, Some(NOT_A_VALID_URL));
+    assert!(!can_send(&dialog, cx));
+    assert_eq!(problem(&shell, cx), None, "no submit was tried");
     click(cx, "webhook-url");
     cx.simulate_keystrokes("ctrl-a backspace");
     cx.simulate_input("https://hooks.example.test/build");
+    assert!(bounds(cx, "webhook-url-valid").is_some());
+    assert!(can_send(&dialog, cx));
+}
+
+#[test]
+fn create_sends_the_form_then_shows_the_token_once_with_copy() {
+    let rig = Rig::start();
+    let (_shell, cx) = window(&rig, true);
+    open_create(cx);
+    assert!(bounds(cx, "webhook-dialog").is_some());
+    assert!(bounds(cx, "webhook-intro").is_some());
+    assert!(bounds(cx, "webhook-send").is_some());
+    type_in(cx, "webhook-name", "Build bot");
+    assert!(bounds(cx, "webhook-name-valid").is_some(), "a green check");
+    type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    assert!(bounds(cx, "webhook-url-valid").is_some());
     type_in(cx, "webhook-description", "Builds");
-    let created = serde_json::json!({"value": {"id": HOOK, "teamId": TEAM, "name": "Build bot", "canManage": true,
-        "securityToken": TOKEN}});
     *rig.core.team_written.lock().unwrap() = Some(TeamWritten {
-        created_webhook: CreatedWebhook::read_answer(created.to_string().as_bytes()),
+        created_webhook: created_webhook(),
         ..TeamWritten::default()
     });
     click(cx, "webhook-send");
@@ -216,15 +265,17 @@ fn create_sends_the_form_then_shows_the_token_once_with_copy() {
         writes(&rig),
         [TeamWrite::CreateOutgoingWebhook {
             team: TEAM.to_owned(),
+            group: "00000000-0000-4000-8000-0000000000aa".to_owned(),
             form: WebhookForm {
-                name: Some("Build bot".to_owned()),
-                callback_url: Some("https://hooks.example.test/build".to_owned()),
-                description: Some("Builds".to_owned()),
+                name: "Build bot".to_owned(),
+                callback_url: "https://hooks.example.test/build".to_owned(),
+                description: "Builds".to_owned(),
                 picture: WebhookPicture::Keep,
             },
         }]
     );
     assert!(bounds(cx, "webhook-token").is_some(), "the token shows");
+    assert!(bounds(cx, "webhook-token-title").is_some());
     click(cx, "webhook-token-copy");
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
     assert_eq!(copied.as_deref(), Some(TOKEN));
@@ -240,18 +291,44 @@ fn create_sends_the_form_then_shows_the_token_once_with_copy() {
 }
 
 #[test]
-fn a_name_the_team_has_is_told_in_teams_words() {
+fn any_refusal_says_teams_words_and_keeps_the_fields() {
     let rig = Rig::start();
-    *rig.core.team_refusal.lock().unwrap() = Some("OutgoingWebhookNameAlreadyExists".to_owned());
+    *rig.core.team_refusal.lock().unwrap() = Some("Conflict".to_owned());
     let (shell, cx) = window(&rig, true);
-    click(cx, "manage-create-webhook");
+    open_create(cx);
     type_in(cx, "webhook-name", "Build bot");
     type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    type_in(cx, "webhook-description", "Builds");
     click(cx, "webhook-send");
     assert_eq!(writes(&rig).len(), 1);
     assert!(bounds(cx, "webhook-problem").is_some());
-    assert_eq!(problem(&shell, cx), Some(NAME_TAKEN));
+    assert_eq!(problem(&shell, cx), Some(SUBMIT_FAILED));
     assert!(bounds(cx, "webhook-token").is_none());
+    let dialog = dialog(&shell, cx).expect("the dialog stays");
+    let values = cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.values(cx)));
+    assert_eq!(values.0, "Build bot");
+    type_in(cx, "webhook-name", "s");
+    assert_eq!(problem(&shell, cx), None, "a change clears it");
+}
+
+#[test]
+fn every_field_is_required_and_an_emptied_one_says_so() {
+    let rig = Rig::start();
+    let (shell, cx) = window(&rig, true);
+    open_create(cx);
+    assert!(bounds(cx, "webhook-name-problem").is_none(), "nothing typed yet");
+    type_in(cx, "webhook-name", "B");
+    cx.simulate_keystrokes("backspace");
+    assert!(bounds(cx, "webhook-name-problem").is_some(), "Required");
+    let dialog = dialog(&shell, cx).expect("the dialog");
+    type_in(cx, "webhook-name", "Build bot");
+    type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    assert!(!can_send(&dialog, cx), "no description");
+    type_in(cx, "webhook-description", "B");
+    assert!(can_send(&dialog, cx));
+    cx.simulate_keystrokes("backspace");
+    assert!(bounds(cx, "webhook-description-problem").is_some(), "Required");
+    assert!(!can_send(&dialog, cx));
 }
 
 #[test]
@@ -259,9 +336,10 @@ fn the_dialog_stays_until_the_create_is_answered_so_the_token_is_not_lost() {
     let rig = Rig::start();
     *rig.core.hold_team_writes.lock().unwrap() = true;
     let (shell, cx) = window(&rig, true);
-    click(cx, "manage-create-webhook");
+    open_create(cx);
     type_in(cx, "webhook-name", "Build bot");
     type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    type_in(cx, "webhook-description", "Builds");
     click(cx, "webhook-send");
     assert_eq!(writes(&rig).len(), 1);
     click(cx, "webhook-cancel");
@@ -273,10 +351,8 @@ fn the_dialog_stays_until_the_create_is_answered_so_the_token_is_not_lost() {
     cx.update(|_, cx| dialog.update(cx, WebhookDialog::close));
     assert!(bounds(cx, "webhook-dialog").is_some(), "a close by the code waits too");
 
-    let created = serde_json::json!({"value": {"id": HOOK, "teamId": TEAM, "name": "Build bot", "canManage": true,
-        "securityToken": TOKEN}});
     let written = TeamWritten {
-        created_webhook: CreatedWebhook::read_answer(created.to_string().as_bytes()),
+        created_webhook: created_webhook(),
         ..TeamWritten::default()
     };
     rig.core.held_team_writes.lock().unwrap().remove(0).send(Ok(written));
@@ -286,7 +362,7 @@ fn the_dialog_stays_until_the_create_is_answered_so_the_token_is_not_lost() {
 }
 
 #[test]
-fn a_webhooks_row_shows_its_picture_edit_sends_what_changed_and_remove_asks_first() {
+fn a_webhooks_row_shows_its_picture_edit_sends_the_whole_form_and_remove_asks_first() {
     let rig = Rig::start();
     rig.core
         .outgoing_webhooks
@@ -307,22 +383,26 @@ fn a_webhooks_row_shows_its_picture_edit_sends_what_changed_and_remove_asks_firs
     click(cx, "manage-webhook-edit");
     assert!(bounds(cx, "webhook-dialog").is_some());
     assert_eq!(pictures_asked(&rig), [HOOK, HOOK], "the dialog's picture");
-    assert!(bounds(cx, "webhook-picture-remove").is_some(), "it has a picture");
+    assert!(bounds(cx, "webhook-picture").is_some(), "its picture's preview");
+    assert!(
+        bounds(cx, "webhook-picture-remove").is_none(),
+        "Teams' Edit has no Remove of the picture"
+    );
     type_in(cx, "webhook-name", "s");
-    click(cx, "webhook-picture-remove");
     click(cx, "webhook-send");
     assert_eq!(
         writes(&rig),
         [TeamWrite::ChangeOutgoingWebhook {
             team: TEAM.to_owned(),
-            webhook: HOOK.to_owned(),
+            webhook: Box::new(hook("Build bot", true, true)),
             form: WebhookForm {
-                name: Some("Build bots".to_owned()),
-                picture: WebhookPicture::Remove,
-                ..WebhookForm::default()
+                name: "Build bots".to_owned(),
+                callback_url: "https://hooks.example.test/build".to_owned(),
+                description: "Tells the state of a build.".to_owned(),
+                picture: WebhookPicture::Keep,
             },
         }],
-        "only what changed"
+        "the whole form"
     );
     assert!(bounds(cx, "webhook-dialog").is_none(), "Save closes it");
 
@@ -334,9 +414,9 @@ fn a_webhooks_row_shows_its_picture_edit_sends_what_changed_and_remove_asks_firs
     click(cx, "manage-webhook-remove-confirm");
     assert_eq!(
         writes(&rig),
-        [TeamWrite::RemoveOutgoingWebhook {
+        [TeamWrite::RemoveApp {
             team: TEAM.to_owned(),
-            webhook: HOOK.to_owned(),
+            app: HOOK.to_owned(),
         }]
     );
     assert!(bounds(cx, "manage-webhook-0").is_none());
@@ -377,7 +457,7 @@ fn a_webhook_others_manage_has_no_menu_and_the_read_only_mode_offers_nothing() {
     let (_shell, cx) = window(&rig, true);
     assert!(bounds(cx, "manage-webhook-0").is_some());
     assert!(bounds(cx, "manage-webhook-more-0").is_none());
-    assert!(bounds(cx, "manage-create-webhook").is_none());
+    assert!(bounds(cx, "manage-upload-app").is_none());
 }
 
 #[test]
@@ -410,11 +490,12 @@ fn save_waits_for_the_picked_picture_and_then_sends_it() {
         writes(&rig),
         [TeamWrite::ChangeOutgoingWebhook {
             team: TEAM.to_owned(),
-            webhook: HOOK.to_owned(),
+            webhook: Box::new(hook("Build bot", true, false)),
             form: WebhookForm {
-                name: Some("Build bots".to_owned()),
+                name: "Build bots".to_owned(),
+                callback_url: "https://hooks.example.test/build".to_owned(),
+                description: "Tells the state of a build.".to_owned(),
                 picture: WebhookPicture::Set(PNG.to_vec()),
-                ..WebhookForm::default()
             },
         }]
     );
@@ -440,7 +521,7 @@ fn an_archived_team_offers_no_create_and_no_edit_or_remove() {
         });
     });
     assert!(bounds(cx, "manage-webhook-0").is_some(), "the webhook is still listed");
-    assert!(bounds(cx, "manage-create-webhook").is_none());
+    assert!(bounds(cx, "manage-upload-app").is_none());
     assert!(bounds(cx, "manage-webhook-more-0").is_none());
 }
 
@@ -453,32 +534,42 @@ fn upload(cx: &mut VisualTestContext, file: &std::path::Path) {
     cx.run_until_parked();
 }
 
-// QA 412: a picture that is not PNG or JPEG, or one over 1 MB, is told and never sent.
+// QA 412: a picture that is not a PNG, or one over 30 KB, is refused when chosen and never sent.
 #[test]
 fn a_wrong_or_too_big_picture_is_refused_with_words_and_not_sent() {
     let directory = tempfile::tempdir().unwrap();
     let gif = directory.path().join("synthetic.gif");
     std::fs::write(&gif, b"GIF89a made-up").unwrap();
+    let jpeg = directory.path().join("synthetic.jpg");
+    std::fs::write(&jpeg, b"\xff\xd8\xff\xe0 made-up").unwrap();
     let big = directory.path().join("big.png");
-    std::fs::write(&big, [PNG, &vec![0; 1024 * 1024]].concat()).unwrap();
+    std::fs::write(&big, [PNG, &vec![0; 30 * 1024]].concat()).unwrap();
+    let small = directory.path().join("synthetic.png");
+    std::fs::write(&small, PNG).unwrap();
     let rig = Rig::start();
     *rig.core.team_written.lock().unwrap() = Some(TeamWritten::default());
     let (shell, cx) = window(&rig, true);
-    click(cx, "manage-create-webhook");
+    open_create(cx);
     type_in(cx, "webhook-name", "Build bot");
     type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    type_in(cx, "webhook-description", "Builds");
 
     upload(cx, &gif);
-    assert_eq!(
-        problem(&shell, cx),
-        Some("That file can't be used. Choose a .png, .jpg or .jpeg picture.")
-    );
-    assert!(bounds(cx, "webhook-problem").is_some());
+    assert_eq!(picture_problem(&shell, cx), Some(PICTURE_NOT_PNG));
+    assert!(bounds(cx, "webhook-picture-problem").is_some());
+    upload(cx, &jpeg);
+    assert_eq!(picture_problem(&shell, cx), Some(PICTURE_NOT_PNG), "a JPEG too");
     upload(cx, &big);
-    assert_eq!(
-        problem(&shell, cx),
-        Some("The picture is too large. Choose one under 1 MB.")
+    assert_eq!(picture_problem(&shell, cx), Some(PICTURE_TOO_BIG));
+    assert!(
+        bounds(cx, "webhook-picture").is_none(),
+        "no preview of a refused picture"
     );
+    upload(cx, &small);
+    assert_eq!(picture_problem(&shell, cx), None);
+    assert!(bounds(cx, "webhook-picture").is_some(), "the chosen picture's preview");
+    assert!(bounds(cx, "webhook-file-name").is_some());
+    upload(cx, &big);
 
     click(cx, "webhook-send");
     let sent = writes(&rig);
@@ -486,7 +577,10 @@ fn a_wrong_or_too_big_picture_is_refused_with_words_and_not_sent() {
     let TeamWrite::CreateOutgoingWebhook { form, .. } = &sent[0] else {
         panic!("not a create: {sent:?}");
     };
-    assert!(form.picture == WebhookPicture::Keep, "a refused picture is not sent");
+    assert!(
+        form.picture == WebhookPicture::Set(PNG.to_vec()),
+        "a refused picture is not sent; the one taken before it is"
+    );
 }
 
 fn message(id: i64, sender: &str, name: &str) -> teams_store::Message {

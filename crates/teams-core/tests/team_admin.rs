@@ -17,7 +17,8 @@ use teams_auth::token::TokenError;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Event, Parts};
 use teams_core::{EngineError, Outbox, TeamChange};
 use teams_mock::{
-    CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MIDDLE_TIER_BASE, PROVISIONING_BASE, USER_PROFILE_BASE,
+    AMS_BASE, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MIDDLE_TIER_BASE, PROVISIONING_BASE,
+    USER_PROFILE_BASE,
 };
 use teams_proto::Mri;
 use teams_proto::{
@@ -64,6 +65,8 @@ async fn setup() -> Rig {
             .with_middle_tier(MIDDLE_TIER_BASE)
             .unwrap()
             .with_provisioning(PROVISIONING_BASE)
+            .unwrap()
+            .with_ams(AMS_BASE)
             .unwrap()
     };
     let transport = Arc::new(http().with_csa(CSA_BASE).unwrap());
@@ -1631,23 +1634,47 @@ async fn a_channel_whose_sections_can_t_be_read_isn_t_listed_hidden() {
 /// A made-up PNG's first bytes: what the mock takes as a picture.
 const WEBHOOK_PNG: &[u8] = b"\x89PNG\r\n\x1a\nmade-up";
 
-fn webhook_form(name: &str) -> teams_proto::WebhookForm {
+fn webhook_form(name: &str, picture: teams_proto::WebhookPicture) -> teams_proto::WebhookForm {
     teams_proto::WebhookForm {
-        name: Some(name.to_owned()),
-        callback_url: Some("https://hooks.example.test/build".to_owned()),
-        description: Some("Tells the state of a build.".to_owned()),
-        picture: teams_proto::WebhookPicture::Set(WEBHOOK_PNG.to_vec()),
+        name: name.to_owned(),
+        callback_url: "https://hooks.example.test/build".to_owned(),
+        description: "Tells the state of a build.".to_owned(),
+        picture,
     }
 }
 
-/// The webhook writes the mock took, by method and path below the middle tier.
-async fn webhook_writes(rig: &Rig) -> Vec<(String, String)> {
-    rig.sent(|path| path.contains("/outgoingWebhooks"))
+/// The webhook steps the mock took, by method, path below its service and query: the interceptor's read and add, the
+/// pictures' objects, and the definitions' and entitlements' writes.
+async fn webhook_steps(rig: &Rig) -> Vec<(String, String, String)> {
+    rig.sent(|path| {
+        path.contains(teams_proto::INTERCEPTOR_BOT)
+            || path.contains("bulkUpdateRoledMembers")
+            || path.contains("/apps/definitions")
+            || path.contains("/apps/entitlements")
+            || (path.contains("/v1/objects") && !path.ends_with("/views/imgo"))
+    })
+    .await
+    .into_iter()
+    .map(|(method, path, query)| {
+        let below = path
+            .trim_start_matches(MT_PATH)
+            .trim_start_matches("/api/chatsvc/amer/v1/threads");
+        (method, below.to_owned(), query)
+    })
+    .collect()
+}
+
+/// The body of the one request the mock took with `method` on a path that ends with `end`.
+async fn sent_body(rig: &Rig, method: &str, end: &str) -> serde_json::Value {
+    let taken: Vec<_> = rig
+        .mock
+        .received_requests()
         .await
         .into_iter()
-        .filter(|(method, _, _)| method != "GET")
-        .map(|(method, path, _)| (method, path.trim_start_matches(MT_PATH).to_owned()))
-        .collect()
+        .filter(|request| request.method.as_str() == method && request.url.path().ends_with(end))
+        .collect();
+    assert_eq!(taken.len(), 1, "{method} …{end}");
+    serde_json::from_slice(&taken[0].body).unwrap()
 }
 
 /// A webhook write through the engine.
@@ -1655,121 +1682,252 @@ async fn hook_write(rig: &Rig, write: TeamWrite) -> Result<teams_core::TeamWritt
     rig.handle.requests().team_write(write, None).await
 }
 
-/// "Build bot" made on the team: its token shown, the list giving it with its address, known as a bot from then on,
-/// its picture read.
-async fn made_with_its_token(rig: &Rig) -> teams_proto::OutgoingWebhook {
-    let requests = rig.handle.requests();
-    let written = hook_write(
-        rig,
-        TeamWrite::CreateOutgoingWebhook {
-            team: TEAM.to_owned(),
-            form: webhook_form("Build bot"),
-        },
-    )
-    .await
-    .unwrap();
-    let created = written.created_webhook.expect("the create answer's webhook and token");
-    assert_eq!(created.webhook.name, "Build bot");
-    assert!(!created.token.as_str().is_empty());
-    let listed = requests.outgoing_webhooks(TEAM).await.unwrap();
-    assert_eq!(listed.len(), 1);
-    let hook = &listed[0];
-    assert_eq!((hook.name.as_str(), hook.can_manage), ("Build bot", true));
-    assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-    assert_eq!(hook.mri, format!("28:{}", created.webhook.id));
+async fn create(
+    rig: &Rig,
+    name: &str,
+    picture: teams_proto::WebhookPicture,
+) -> Result<teams_core::TeamWritten, EngineError> {
+    let write = TeamWrite::CreateOutgoingWebhook {
+        team: TEAM.to_owned(),
+        group: GROUP.to_owned(),
+        form: webhook_form(name, picture),
+    };
+    hook_write(rig, write).await
+}
 
-    // the list makes it known as a bot, so its replies and the mention picker show its name
-    let known = requests.known_bot_app(hook.mri.clone()).await.unwrap();
-    assert_eq!(known.map(|app| app.app.name), Some("Build bot".to_owned()));
-    let picture = hook.app().definition.outgoing_webhook().expect("a webhook's app");
-    assert_eq!(
-        requests.outgoing_webhook_picture(picture).await.unwrap().as_deref(),
-        Some(WEBHOOK_PNG)
-    );
-    hook.clone()
+fn interceptor_read() -> (String, String, String) {
+    let path = format!("/{TEAM}/members/{}", teams_proto::INTERCEPTOR_BOT);
+    ("GET".to_owned(), path, String::new())
+}
+
+fn interceptor_add() -> (String, String, String) {
+    let path = format!("/beta/teams/{TEAM}/bulkUpdateRoledMembers");
+    ("PUT".to_owned(), path, "allowBotsInChannel=true".to_owned())
+}
+
+fn definitions_post() -> (String, String, String) {
+    let path = format!("/beta/teams/{TEAM}/apps/definitions");
+    ("POST".to_owned(), path, String::new())
 }
 
 #[tokio::test]
-async fn an_outgoing_webhook_is_made_with_its_token_shown_once_then_changed_and_removed() {
+async fn a_create_adds_the_interceptor_first_uploads_the_picture_and_shows_the_token_once() {
     let rig = setup().await;
     let requests = rig.handle.requests();
     assert!(requests.outgoing_webhooks(TEAM).await.unwrap().is_empty());
 
-    let hook = &made_with_its_token(&rig).await;
+    let picture = teams_proto::WebhookPicture::Set(WEBHOOK_PNG.to_vec());
+    let written = create(&rig, "Build bot", picture).await.unwrap();
+    let created = written.created_webhook.expect("the create answer's webhook and token");
+    assert_eq!(created.webhook.name, "Build bot");
+    assert_eq!(created.token.as_str(), teams_mock::MADE_UP_TOKEN);
 
-    let form = teams_proto::WebhookForm {
-        name: Some("Builds".to_owned()),
-        picture: teams_proto::WebhookPicture::Remove,
-        ..teams_proto::WebhookForm::default()
-    };
-    let webhook = hook.id.clone();
-    hook_write(
-        &rig,
-        TeamWrite::ChangeOutgoingWebhook {
-            team: TEAM.to_owned(),
-            webhook,
-            form,
-        },
-    )
-    .await
-    .unwrap();
-    let changed = requests.outgoing_webhooks(TEAM).await.unwrap();
-    assert_eq!(changed[0].name, "Builds");
-    assert_eq!(changed[0].picture_url, None);
-    assert_eq!(
-        changed[0].description, "Tells the state of a build.",
-        "a field not sent stays"
-    );
-
-    // a name the team has, in any case, is refused with Teams' code
-    let form = webhook_form("BUILDS");
-    let twice = hook_write(
-        &rig,
-        TeamWrite::CreateOutgoingWebhook {
-            team: TEAM.to_owned(),
-            form,
-        },
-    )
-    .await;
+    let objects = ("POST".to_owned(), "/v1/objects/".to_owned(), String::new());
+    let steps = webhook_steps(&rig).await;
+    assert_eq!(steps.len(), 5, "{steps:?}");
+    assert_eq!(steps[..3], [interceptor_read(), interceptor_add(), objects]);
     assert!(
-        matches!(&twice, Err(EngineError::TeamNotChanged { code: Some(code) }) if code == "OutgoingWebhookNameAlreadyExists"),
-        "{twice:?}"
+        steps[3].0 == "PUT" && steps[3].1.ends_with("/content/imgpsh"),
+        "{steps:?}"
+    );
+    assert_eq!(steps[4], definitions_post());
+    let add = sent_body(&rig, "PUT", "bulkUpdateRoledMembers").await;
+    assert_eq!(
+        add,
+        json!({"users": [{"mri": teams_proto::INTERCEPTOR_BOT, "role": 1}], "groupId": GROUP})
+    );
+    let object = sent_body(&rig, "POST", "/v1/objects/").await;
+    assert_eq!(object["sharingMode"], "Unknown");
+    assert_eq!(object["permissions"], json!({TEAM: ["read"]}));
+    let manifest = sent_body(&rig, "POST", "/apps/definitions").await;
+    assert_eq!(
+        (manifest["id"].as_str(), manifest["customBots"][0]["secret"].as_str()),
+        (Some(""), Some(""))
+    );
+    let url = manifest["largeImageUrl"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        url.starts_with("https://us-api.asm.skype.com/v1/objects/") && url.ends_with("/views/imgo"),
+        "{url}"
     );
 
-    let webhook = hook.id.clone();
-    hook_write(
-        &rig,
-        TeamWrite::RemoveOutgoingWebhook {
-            team: TEAM.to_owned(),
-            webhook,
-        },
-    )
-    .await
-    .unwrap();
-    assert!(requests.outgoing_webhooks(TEAM).await.unwrap().is_empty());
+    let listed = requests.outgoing_webhooks(TEAM).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    let hook = &listed[0];
+    assert_eq!((hook.name.as_str(), hook.can_manage), ("Build bot", true));
+    assert_eq!(hook.id, created.webhook.id);
+    assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
+    assert_eq!(hook.picture_url.as_deref(), Some(url.as_str()));
+    let known = requests.known_bot_app(hook.mri.clone()).await.unwrap();
+    assert_eq!(known.map(|app| app.app.name), Some("Build bot".to_owned()));
+    let read = requests.message_picture(url).await.unwrap().expect("the picture");
+    assert_eq!(read.bytes, WEBHOOK_PNG);
+}
 
-    let hooks = format!("/beta/teams/{TEAM}/outgoingWebhooks");
-    let one = format!("{hooks}/{}", hook.id);
+#[tokio::test]
+async fn a_create_on_a_team_with_the_interceptor_sends_only_the_definition() {
+    let rig = setup().await;
+    rig.mock.add_webhook_interceptor(TEAM);
+    create(&rig, "Build bot", teams_proto::WebhookPicture::Keep)
+        .await
+        .unwrap();
+    assert_eq!(webhook_steps(&rig).await, [interceptor_read(), definitions_post()]);
+    let manifest = sent_body(&rig, "POST", "/apps/definitions").await;
     assert_eq!(
-        webhook_writes(&rig).await,
-        [
-            ("POST".to_owned(), hooks.clone()),
-            ("PUT".to_owned(), one.clone()),
-            ("POST".to_owned(), hooks),
-            ("DELETE".to_owned(), one),
-        ]
+        (manifest["smallImageUrl"].as_str(), manifest["largeImageUrl"].as_str()),
+        (Some(""), Some(""))
     );
 }
 
 #[tokio::test]
-async fn a_webhook_list_the_service_refuses_is_nothing_and_a_member_sees_no_address() {
+async fn a_wrong_picture_a_failed_membership_read_or_an_answer_without_a_token_makes_nothing() {
+    let rig = setup().await;
+    for picture in [b"GIF89a made-up".to_vec(), [WEBHOOK_PNG, &vec![0; 30 * 1024]].concat()] {
+        let refused = create(&rig, "Build bot", teams_proto::WebhookPicture::Set(picture)).await;
+        assert!(
+            matches!(&refused, Err(EngineError::TeamNotChanged { code: Some(code) }) if code == teams_proto::WEBHOOK_PICTURE_REFUSED),
+            "{refused:?}"
+        );
+    }
+    assert!(webhook_steps(&rig).await.is_empty(), "refused before any request");
+
+    rig.mock.refuse_next("GET", teams_proto::INTERCEPTOR_BOT, 500).await;
+    let refused = create(&rig, "Build bot", teams_proto::WebhookPicture::Keep).await;
+    assert!(
+        matches!(refused, Err(EngineError::TeamNotChanged { code: None })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        webhook_steps(&rig).await,
+        [interceptor_read()],
+        "no write after a failed read"
+    );
+
+    rig.mock.add_webhook_interceptor(TEAM);
+    rig.mock
+        .answer_next(
+            "POST",
+            "/apps/definitions",
+            201,
+            &json!({"id": "made-up-hook-9", "customBots": [{}]}),
+        )
+        .await;
+    let tokenless = create(&rig, "Build bot", teams_proto::WebhookPicture::Keep).await;
+    assert!(
+        matches!(tokenless, Err(EngineError::TeamNotChanged { code: None })),
+        "{tokenless:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_edit_puts_the_whole_definition_with_the_token_and_a_remove_takes_the_app_off() {
+    let rig = setup().await;
+    let requests = rig.handle.requests();
+    let id = rig.mock.add_outgoing_webhook(TEAM, "Build bot", true);
+    rig.mock.set_outgoing_webhook_picture(&id, WEBHOOK_PNG.to_vec());
+    let hook = requests.outgoing_webhooks(TEAM).await.unwrap().remove(0);
+    assert!(hook.picture_url.is_some());
+
+    let kept = TeamWrite::ChangeOutgoingWebhook {
+        team: TEAM.to_owned(),
+        webhook: Box::new(hook.clone()),
+        form: webhook_form("Builds", teams_proto::WebhookPicture::Keep),
+    };
+    hook_write(&rig, kept).await.unwrap();
+    let put = sent_body(&rig, "PUT", &format!("/apps/definitions/{id}")).await;
+    assert_eq!(put["id"], id.as_str());
+    assert_eq!(put["customBots"][0]["secret"], teams_mock::MADE_UP_TOKEN);
+    assert_eq!(put["customBots"][0]["endpointUrl"], "https://hooks.example.test/build");
+    assert_eq!(
+        put["largeImageUrl"].as_str(),
+        hook.picture_url.as_deref(),
+        "a kept picture is sent again"
+    );
+    assert_eq!(put["longDescription"], "Tells the state of a build.");
+    let changed = requests.outgoing_webhooks(TEAM).await.unwrap().remove(0);
+    assert_eq!(changed.name, "Builds");
+
+    let removed = TeamWrite::ChangeOutgoingWebhook {
+        team: TEAM.to_owned(),
+        webhook: Box::new(changed.clone()),
+        form: webhook_form("Builds", teams_proto::WebhookPicture::Remove),
+    };
+    hook_write(&rig, removed).await.unwrap();
+    assert_eq!(
+        requests.outgoing_webhooks(TEAM).await.unwrap()[0].picture_url,
+        None,
+        "empty image URLs"
+    );
+
+    let new_picture = TeamWrite::ChangeOutgoingWebhook {
+        team: TEAM.to_owned(),
+        webhook: Box::new(changed),
+        form: webhook_form("Builds", teams_proto::WebhookPicture::Set(WEBHOOK_PNG.to_vec())),
+    };
+    hook_write(&rig, new_picture).await.unwrap();
+    let pictured = requests.outgoing_webhooks(TEAM).await.unwrap().remove(0);
+    let url = pictured.picture_url.expect("the new picture");
+    assert_eq!(
+        requests
+            .message_picture(url)
+            .await
+            .unwrap()
+            .map(|read| read.bytes.clone()),
+        Some(WEBHOOK_PNG.to_vec())
+    );
+
+    let remove = TeamWrite::RemoveApp {
+        team: TEAM.to_owned(),
+        app: id.clone(),
+    };
+    hook_write(&rig, remove).await.unwrap();
+    assert!(requests.outgoing_webhooks(TEAM).await.unwrap().is_empty());
+    let writes: Vec<_> = webhook_steps(&rig)
+        .await
+        .into_iter()
+        .filter(|(method, path, _)| method != "GET" && path.starts_with("/beta"))
+        .map(|(method, path, _)| (method, path))
+        .collect();
+    let one = format!("/beta/teams/{TEAM}/apps/definitions/{id}");
+    assert_eq!(
+        writes,
+        [
+            ("PUT".to_owned(), one.clone()),
+            ("PUT".to_owned(), one.clone()),
+            ("PUT".to_owned(), one),
+            (
+                "DELETE".to_owned(),
+                format!("/beta/teams/{TEAM}/apps/entitlements/{id}")
+            ),
+        ],
+        "no interceptor step on an edit"
+    );
+}
+
+#[tokio::test]
+async fn a_member_sees_a_webhook_without_its_address_or_token_and_can_t_change_it() {
     let rig = setup().await;
     let requests = rig.handle.requests();
     let _ = rig.mock.add_outgoing_webhook(TEAM, "Lunch", false);
     let listed = requests.outgoing_webhooks(TEAM).await.unwrap();
     assert_eq!(listed.len(), 1);
-    assert!(!listed[0].can_manage);
-    assert_eq!(listed[0].callback_url, None);
-    rig.mock.refuse_next("GET", "outgoingWebhooks", 500).await;
-    assert!(requests.outgoing_webhooks(TEAM).await.unwrap().is_empty());
+    let lunch = &listed[0];
+    assert!(!lunch.can_manage);
+    assert_eq!((lunch.callback_url.as_ref(), lunch.token.as_ref()), (None, None));
+    let edit = TeamWrite::ChangeOutgoingWebhook {
+        team: TEAM.to_owned(),
+        webhook: Box::new(lunch.clone()),
+        form: webhook_form("Lunch", teams_proto::WebhookPicture::Keep),
+    };
+    let refused = hook_write(&rig, edit).await;
+    assert!(
+        matches!(refused, Err(EngineError::TeamNotChanged { code: None })),
+        "{refused:?}"
+    );
+    assert!(webhook_steps(&rig).await.is_empty(), "no edit without the token");
+
+    rig.mock.refuse_next("POST", "aggregatedEntitlements", 500).await;
+    assert!(
+        requests.outgoing_webhooks(TEAM).await.unwrap().is_empty(),
+        "an unreadable list is none"
+    );
 }

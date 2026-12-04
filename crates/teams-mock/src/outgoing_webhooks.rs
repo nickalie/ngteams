@@ -1,9 +1,16 @@
-//! A team's outgoing webhooks on the middle tier, made up and kept (`docs/protocol/bots.md`, "Outgoing webhooks"):
-//! `GET`/`POST beta/teams/<team>/outgoingWebhooks`, `PUT`/`DELETE …/<id>` and `GET …/<id>/picture`, in the shapes the
-//! own server answers. The account manages every webhook it made and those a test adds as manageable; the address
-//! shows only to a manager. A name the team has, in any letter case, is refused with `409`.
+//! A team's outgoing webhooks as browser Teams keeps them, made up and kept (`docs/protocol/bots.md`, "Outgoing
+//! webhooks"): each is a custom app of its team, an app definition with `customBots`, which the team's apps read lists
+//! (`apps.rs`). The routes:
+//!
+//! - `GET v1/threads/<team>/members/<interceptor bot>` on the chat service: `404` until the add below.
+//! - `PUT beta/teams/<team>/bulkUpdateRoledMembers?allowBotsInChannel=true` with the interceptor bot: its add.
+//! - `POST beta/teams/<team>/apps/definitions`: a new id and [`MADE_UP_TOKEN`], the definition at the top level.
+//! - `PUT beta/teams/<team>/apps/definitions/<id>`: the definition as sent.
+//! - `DELETE beta/teams/<team>/apps/entitlements/<id>` of a webhook: its removal.
+//! - An AMS object made with the sharing mode `Unknown`, its bytes and its `imgo` view: a webhook's picture.
+//!
+//! Only a webhook the account manages lists its address and its token; another lists `customBots` without them.
 
-use base64::Engine as _;
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 use wiremock::{Request, ResponseTemplate};
@@ -11,29 +18,41 @@ use wiremock::{Request, ResponseTemplate};
 use crate::chatsvc::json;
 use crate::world::State;
 
-/// One webhook as the mock keeps it.
+/// The interceptor bot that the client puts on a team before its first webhook.
+const INTERCEPTOR: &str = "28:22e50a9b-80cc-4eab-a092-ce64796d28d7";
+
+/// The host of the AMS image URL a webhook's picture has.
+const PICTURE_BASE: &str = "https://us-api.asm.skype.com/v1/objects";
+
+/// One webhook as the mock keeps it: its team, its definition as last sent, and whether the account manages it.
 #[derive(Clone, Debug)]
 pub(crate) struct Hook {
-    id: String,
     team: String,
-    name: String,
-    description: String,
-    callback_url: String,
+    definition: Value,
     can_manage: bool,
-    picture: Option<(Vec<u8>, u64)>,
 }
 
-/// The webhooks of every team, in the order they were made, and how many were made.
+impl Hook {
+    fn id(&self) -> &str {
+        self.definition.get("id").and_then(Value::as_str).unwrap_or_default()
+    }
+}
+
+/// The webhooks of every team in the order they were made, the teams the interceptor bot is on, the pictures' AMS
+/// objects, how many ids were made, and whether a create is refused.
 #[derive(Debug, Default)]
 pub(crate) struct Hooks {
     listed: Vec<Hook>,
+    intercepted: Vec<String>,
+    pictures: Vec<(String, Option<Vec<u8>>)>,
     made: u64,
+    pub(crate) refuse_creates: bool,
 }
 
 /// The made-up token every created webhook shows: base64, and no real key.
 pub const MADE_UP_TOKEN: &str = "TWFkZVVwV2ViaG9va1Rva2VuTm90QVJlYWxLZXk=";
 
-/// The answer to `request` when it is one of these; `None` for any other path.
+/// The answer to `request` when it is one of these; `None` for any other.
 pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemplate> {
     let segments: Vec<String> = request
         .url
@@ -43,11 +62,19 @@ pub(crate) fn serve(state: &mut State, request: &Request) -> Option<ResponseTemp
     let segments: Vec<&str> = segments.iter().map(String::as_str).collect();
     let hooks = &mut state.outgoing_webhooks;
     match (request.method.as_str(), segments.as_slice()) {
-        ("GET", [.., "teams", team, "outgoingWebhooks"]) => Some(json(200, &list(hooks, team))),
-        ("POST", [.., "teams", team, "outgoingWebhooks"]) => Some(create(hooks, team, &request.body)),
-        ("PUT", [.., "teams", team, "outgoingWebhooks", id]) => Some(change(hooks, team, id, &request.body)),
-        ("DELETE", [.., "teams", team, "outgoingWebhooks", id]) => Some(remove(hooks, team, id)),
-        ("GET", [.., "teams", team, "outgoingWebhooks", id, "picture"]) => Some(picture(hooks, team, id)),
+        ("GET", [.., "threads", team, "members", INTERCEPTOR]) => Some(interceptor(hooks, team)),
+        ("PUT", [.., "teams", team, "bulkUpdateRoledMembers"]) if adds_interceptor(request) => {
+            intercept(hooks, team);
+            Some(json(200, &json!({})))
+        }
+        ("POST", [.., "teams", team, "apps", "definitions"]) => Some(create(hooks, team, &request.body)),
+        ("PUT", [.., "teams", team, "apps", "definitions", id]) => Some(change(hooks, team, id, &request.body)),
+        ("DELETE", [.., "teams", team, "apps", "entitlements", id]) => remove(hooks, team, id),
+        ("POST", [.., "v1", "objects"] | [.., "v1", "objects", ""]) if is_webhook_picture(&request.body) => {
+            Some(new_object(hooks))
+        }
+        ("PUT", [.., "v1", "objects", object, "content", "imgpsh"]) => fill_object(hooks, object, &request.body),
+        ("GET", [.., "v1", "objects", object, "views", "imgo"]) => object_view(hooks, object),
         _ => None,
     }
 }
@@ -56,182 +83,190 @@ fn refusal(status: u16, code: &str) -> ResponseTemplate {
     json(status, &json!({"errorCode": code, "message": code}))
 }
 
-fn shown(hook: &Hook) -> Value {
-    let mut value = json!({
-        "id": hook.id, "mri": format!("28:{}", hook.id), "teamId": hook.team, "name": hook.name,
-        "description": hook.description, "canManage": hook.can_manage,
-        "createdBy": crate::LAB_A, "createdTime": "2026-11-27T10:00:00.000Z",
-    });
-    if hook.can_manage {
-        value["callbackUrl"] = json!(hook.callback_url);
-    }
-    if let Some((_, version)) = &hook.picture {
-        value["pictureUrl"] = json!(format!(
-            "{}/beta/teams/{}/outgoingWebhooks/{}/picture?v={version}",
-            crate::MIDDLE_TIER_BASE,
-            hook.team,
-            hook.id
-        ));
-    }
-    value
-}
-
-fn list(hooks: &Hooks, team: &str) -> Value {
-    let mut listed: Vec<&Hook> = hooks.listed.iter().filter(|hook| hook.team == team).collect();
-    listed.sort_by_key(|hook| hook.name.to_lowercase());
-    json!({"value": listed.into_iter().map(shown).collect::<Vec<_>>()})
-}
-
-/// What a body's picture asks.
-enum Picture {
-    Keep,
-    Remove,
-    Set(Vec<u8>),
-}
-
-fn picture_of(body: &Value) -> Result<Picture, ()> {
-    match body.get("picture") {
-        None => Ok(Picture::Keep),
-        Some(Value::Null) => Ok(Picture::Remove),
-        Some(Value::String(encoded)) => base64::engine::general_purpose::STANDARD
-            .decode(encoded)
-            .map(Picture::Set)
-            .map_err(|_| ()),
-        Some(_) => Err(()),
+fn interceptor(hooks: &Hooks, team: &str) -> ResponseTemplate {
+    if hooks.intercepted.iter().any(|known| known == team) {
+        json(200, &json!({"id": INTERCEPTOR, "role": "Admin"}))
+    } else {
+        refusal(404, "NotFound")
     }
 }
 
-fn text(body: &Value, key: &str) -> Option<String> {
-    body.get(key).and_then(Value::as_str).map(|text| text.trim().to_owned())
-}
-
-fn name_taken(hooks: &Hooks, team: &str, name: &str, other_than: Option<&str>) -> bool {
-    hooks
-        .listed
-        .iter()
-        .any(|hook| hook.team == team && Some(hook.id.as_str()) != other_than && hook.name.eq_ignore_ascii_case(name))
-}
-
-fn create(hooks: &mut Hooks, team: &str, body: &[u8]) -> ResponseTemplate {
-    let Ok(body) = serde_json::from_slice::<Value>(body) else {
-        return refusal(400, "BadRequest");
-    };
-    let (Some(name), Some(callback_url), Ok(picture)) = (
-        text(&body, "name").filter(|name| !name.is_empty()),
-        text(&body, "callbackUrl").filter(|url| url.starts_with("https://")),
-        picture_of(&body),
-    ) else {
-        return refusal(400, "BadRequest");
-    };
-    if name_taken(hooks, team, &name, None) {
-        return refusal(409, "OutgoingWebhookNameAlreadyExists");
+/// The interceptor bot put on `team`.
+pub(crate) fn intercept(hooks: &mut Hooks, team: &str) {
+    if !hooks.intercepted.iter().any(|known| known == team) {
+        hooks.intercepted.push(team.to_owned());
     }
+}
+
+fn adds_interceptor(request: &Request) -> bool {
+    let allowed = request
+        .url
+        .query_pairs()
+        .any(|(key, value)| key == "allowBotsInChannel" && value == "true");
+    let body = serde_json::from_slice::<Value>(&request.body).unwrap_or_default();
+    let named = body
+        .get("users")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|user| user.get("mri").and_then(Value::as_str) == Some(INTERCEPTOR));
+    allowed && named
+}
+
+pub(crate) fn is_webhook_picture(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .is_ok_and(|body| body.get("sharingMode").and_then(Value::as_str) == Some("Unknown"))
+}
+
+fn made_id(hooks: &mut Hooks) -> String {
     hooks.made += 1;
-    let hook = Hook {
-        id: format!("00000000-0000-4000-8000-0000000b{:04x}", hooks.made),
-        team: team.to_owned(),
-        name,
-        description: text(&body, "description").unwrap_or_default(),
-        callback_url,
-        can_manage: true,
-        picture: match picture {
-            Picture::Set(bytes) => Some((bytes, hooks.made)),
-            Picture::Keep | Picture::Remove => None,
-        },
-    };
-    let mut made = shown(&hook);
-    made["securityToken"] = json!(MADE_UP_TOKEN);
-    hooks.listed.push(hook);
-    json(201, &json!({"value": made}))
+    format!("00000000-0000-4000-8000-0000000b{:04x}", hooks.made)
 }
 
-fn change(hooks: &mut Hooks, team: &str, id: &str, body: &[u8]) -> ResponseTemplate {
-    let Ok(body) = serde_json::from_slice::<Value>(body) else {
-        return refusal(400, "BadRequest");
-    };
-    let Ok(picture) = picture_of(&body) else {
-        return refusal(400, "BadRequest");
-    };
-    let name = text(&body, "name");
-    if name
-        .as_deref()
-        .is_some_and(|name| name_taken(hooks, team, name, Some(id)))
-    {
-        return refusal(409, "OutgoingWebhookNameAlreadyExists");
-    }
+fn new_object(hooks: &mut Hooks) -> ResponseTemplate {
     hooks.made += 1;
-    let version = hooks.made;
-    let Some(hook) = hooks
-        .listed
-        .iter_mut()
-        .find(|hook| hook.team == team && hook.id == id && hook.can_manage)
-    else {
-        return refusal(404, "NotFound");
-    };
-    if let Some(name) = name.filter(|name| !name.is_empty()) {
-        hook.name = name;
-    }
-    if let Some(description) = text(&body, "description") {
-        hook.description = description;
-    }
-    if let Some(url) = text(&body, "callbackUrl") {
-        hook.callback_url = url;
-    }
-    match picture {
-        Picture::Keep => {}
-        Picture::Remove => hook.picture = None,
-        Picture::Set(bytes) => hook.picture = Some((bytes, version)),
-    }
-    json(200, &json!({"value": shown(hook)}))
+    let object = format!("0-wus-d1-made-up-webhook-picture-{}", hooks.made);
+    hooks.pictures.push((object.clone(), None));
+    json(201, &json!({"id": object}))
 }
 
-fn remove(hooks: &mut Hooks, team: &str, id: &str) -> ResponseTemplate {
-    let before = hooks.listed.len();
-    hooks
-        .listed
-        .retain(|hook| !(hook.team == team && hook.id == id && hook.can_manage));
-    if hooks.listed.len() == before {
-        return refusal(404, "NotFound");
-    }
-    ResponseTemplate::new(204)
+fn fill_object(hooks: &mut Hooks, object: &str, body: &[u8]) -> Option<ResponseTemplate> {
+    let (_, bytes) = hooks.pictures.iter_mut().find(|(known, _)| known == object)?;
+    *bytes = Some(body.to_vec());
+    Some(ResponseTemplate::new(201))
 }
 
-fn picture(hooks: &Hooks, team: &str, id: &str) -> ResponseTemplate {
-    match hooks
-        .listed
-        .iter()
-        .find(|hook| hook.team == team && hook.id == id)
-        .and_then(|hook| hook.picture.as_ref())
-    {
-        Some((bytes, _)) => ResponseTemplate::new(200)
+fn object_view(hooks: &Hooks, object: &str) -> Option<ResponseTemplate> {
+    let (_, bytes) = hooks.pictures.iter().find(|(known, _)| known == object)?;
+    Some(match bytes {
+        Some(bytes) => ResponseTemplate::new(200)
             .insert_header("content-type", "image/png")
             .set_body_bytes(bytes.clone()),
         None => refusal(404, "NotFound"),
+    })
+}
+
+/// A definition `body` that names a callback and a name, with `id` and `secret` put in.
+fn definition_of(body: &[u8], id: &str, secret: &str) -> Option<Value> {
+    let mut definition = serde_json::from_slice::<Value>(body).ok()?;
+    let named = definition
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| !name.trim().is_empty());
+    let bot = definition.pointer_mut("/customBots/0")?;
+    let https = bot
+        .get("endpointUrl")
+        .and_then(Value::as_str)
+        .is_some_and(|url| url.starts_with("https://"));
+    if !(named && https) {
+        return None;
     }
+    bot["secret"] = json!(secret);
+    definition["id"] = json!(id);
+    Some(definition)
+}
+
+fn create(hooks: &mut Hooks, team: &str, body: &[u8]) -> ResponseTemplate {
+    if hooks.refuse_creates {
+        return refusal(400, "BadRequest");
+    }
+    let id = made_id(hooks);
+    let Some(definition) = definition_of(body, &id, MADE_UP_TOKEN) else {
+        return refusal(400, "BadRequest");
+    };
+    hooks.listed.push(Hook {
+        team: team.to_owned(),
+        definition: definition.clone(),
+        can_manage: true,
+    });
+    json(201, &definition)
+}
+
+fn change(hooks: &mut Hooks, team: &str, id: &str, body: &[u8]) -> ResponseTemplate {
+    let Some(hook) = hooks
+        .listed
+        .iter_mut()
+        .find(|hook| hook.team == team && hook.id() == id && hook.can_manage)
+    else {
+        return refusal(404, "NotFound");
+    };
+    let secret = hook
+        .definition
+        .pointer("/customBots/0/secret")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let Some(definition) = definition_of(body, id, &secret) else {
+        return refusal(400, "BadRequest");
+    };
+    hook.definition = definition.clone();
+    json(200, &definition)
+}
+
+fn remove(hooks: &mut Hooks, team: &str, id: &str) -> Option<ResponseTemplate> {
+    let at = hooks
+        .listed
+        .iter()
+        .position(|hook| hook.team == team && hook.id() == id)?;
+    if !hooks.listed[at].can_manage {
+        return Some(refusal(403, "Forbidden"));
+    }
+    hooks.listed.remove(at);
+    Some(ResponseTemplate::new(200))
+}
+
+/// The entitlements of the webhooks of `team`, for the team's apps read.
+pub(crate) fn entitlements(hooks: &Hooks, team: &str) -> Vec<Value> {
+    hooks
+        .listed
+        .iter()
+        .filter(|hook| hook.team == team)
+        .map(|hook| json!({"id": hook.id(), "state": "Installed"}))
+        .collect()
+}
+
+/// Every webhook's definition by its id, as the account sees it: one it does not manage without its address and token.
+pub(crate) fn definitions(hooks: &Hooks) -> Vec<(String, Value)> {
+    hooks
+        .listed
+        .iter()
+        .map(|hook| {
+            let mut definition = hook.definition.clone();
+            if !hook.can_manage {
+                definition["customBots"] = json!([{}]);
+            }
+            (hook.id().to_owned(), definition)
+        })
+        .collect()
 }
 
 /// A webhook on `team` named `name` that someone else made, which the account may change only when `can_manage`;
 /// its id.
 pub(crate) fn add(hooks: &mut Hooks, team: &str, name: &str, can_manage: bool) -> String {
-    hooks.made += 1;
-    let id = format!("00000000-0000-4000-8000-0000000b{:04x}", hooks.made);
+    let id = made_id(hooks);
     hooks.listed.push(Hook {
-        id: id.clone(),
         team: team.to_owned(),
-        name: name.to_owned(),
-        description: String::new(),
-        callback_url: "https://hooks.example.test/added".to_owned(),
+        definition: json!({
+            "manifestVersion": "0.4", "id": id, "accentColor": "#ffffff", "version": "1",
+            "developerName": "Microsoft", "developerUrl": "https://microsoft.com",
+            "privacyUrl": "https://microsoft.com", "termsOfUseUrl": "https://microsoft.com",
+            "name": name, "shortDescription": "A made-up webhook.", "longDescription": "A made-up webhook.",
+            "smallImageUrl": "", "largeImageUrl": "",
+            "customBots": [{"endpointUrl": "https://hooks.example.test/added", "secret": MADE_UP_TOKEN}],
+        }),
         can_manage,
-        picture: None,
     });
     id
 }
 
-/// The webhook `id`'s picture set to `picture`, under a new version.
+/// The webhook `id`'s picture set to `picture`, in a new AMS object.
 pub(crate) fn set_picture(hooks: &mut Hooks, id: &str, picture: Vec<u8>) {
     hooks.made += 1;
-    let version = hooks.made;
-    if let Some(hook) = hooks.listed.iter_mut().find(|hook| hook.id == id) {
-        hook.picture = Some((picture, version));
+    let object = format!("0-wus-d1-made-up-webhook-picture-{}", hooks.made);
+    let url = format!("{PICTURE_BASE}/{object}/views/imgo");
+    hooks.pictures.push((object, Some(picture)));
+    if let Some(hook) = hooks.listed.iter_mut().find(|hook| hook.id() == id) {
+        hook.definition["smallImageUrl"] = json!(url);
+        hook.definition["largeImageUrl"] = json!(url);
     }
 }

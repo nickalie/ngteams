@@ -1,12 +1,14 @@
-//! Manage team's outgoing webhook dialog (`docs/protocol/bots.md`, "Outgoing webhooks"), as Microsoft's documentation
-//! describes Teams' own:
+//! Manage team's outgoing webhook dialog (`docs/protocol/bots.md`, "Outgoing webhooks"), as browser Teams draws it:
 //!
-//! - **Create an outgoing webhook**: Name, Callback URL (HTTPS), Description and a profile picture (Upload, a PNG or
-//!   JPEG), then Create. Teams then shows the security token once, with Copy; Close tells the page to read the list
-//!   again.
-//! - **Edit**: the same form on a webhook, with Remove for its picture; Save sends only what changed.
+//! - **Create an outgoing webhook**: the intro with "Click to learn more", then Name, Callback URL and Description (all
+//!   required) and "Profile picture (optional) - 30kb max, png only" with Choose File. A valid field shows a green
+//!   check; a URL that is not HTTPS says "Not a valid URL"; an empty field that was touched says "Required". Create
+//!   goes only when all three are filled. Teams then shows the security token once, with "Copy to clipboard"; Close
+//!   tells the page to read the list again.
+//! - **Edit an outgoing webhook**: the same form on a webhook; Save sends the whole form again.
 //!
-//! Nothing is sent but through [`Core::team_write`], and only on Create or Save.
+//! Any failure says "Error submitting webhook!" and keeps the fields. A picture that is not a PNG of at most 30 KB is
+//! refused when it is chosen. Nothing is sent but through [`Core::team_write`], and only on Create or Save.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,42 +16,86 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, AsyncApp, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Image,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathPromptOptions, Render, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, px, rgb,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, PathPromptOptions, Render, SharedString,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::input::{Input, InputEvent, InputState};
-use gpui_component::{Disableable as _, FocusTrapElement as _};
+use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_component::{Disableable as _, FocusTrapElement as _, Sizable as _};
 use teams_core::EngineError;
-use teams_proto::{OutgoingWebhook, SecurityToken, TeamWrite, WebhookForm, WebhookPicture};
+use teams_proto::{
+    OutgoingWebhook, SecurityToken, TeamWrite, WEBHOOK_PICTURE_LIMIT, WebhookForm, WebhookPicture, webhook_picture_fits,
+};
 use teams_store::Team;
 
 use crate::bridge::Core;
-use crate::icons::{Glyph, selected_by};
+use crate::icons::{Glyph, Spinning as _, selected_by};
 use crate::team_app_dialogs::picture_format;
-use crate::team_dialogs::{TeamDialogEvent, buttons, label, problem, selected_by_full, surface, title};
+use crate::team_dialogs::{TeamDialogEvent, buttons, selected_by_full, surface, title};
 use crate::theme::{self, Palette};
 
-/// The largest picture a webhook takes, as the own server's default (`outgoing_webhooks.max_picture_bytes`).
-pub const WEBHOOK_PICTURE_LIMIT: usize = 1024 * 1024;
+/// What Teams' dialog says before its fields; its last words are the link.
+pub const INTRO: &str = "Outgoing webhooks allow you to send commands to services that respond with messages and rich \
+                         cards. While you control whether data is sent to or received from third parties, Microsoft \
+                         recommends that you only integrate with trusted systems. ";
 
-/// The longest name a webhook takes, as the own server's limit: Teams' own limit isn't documented.
-pub const WEBHOOK_NAME_LIMIT: usize = 100;
+/// The intro's link words and what follows them.
+const LEARN_MORE: (&str, &str) = ("Click to learn more", " about outgoing webhooks.");
+
+/// Where "Click to learn more" leads: Microsoft's page on outgoing webhooks.
+pub const LEARN_MORE_URL: &str =
+    "https://learn.microsoft.com/microsoftteams/platform/webhooks-and-connectors/how-to/add-outgoing-webhook";
+
+/// What any failed Create or Save says, as Teams says it.
+pub const SUBMIT_FAILED: &str = "Error submitting webhook!";
+
+/// What a callback URL that is not HTTPS gets.
+pub const NOT_A_VALID_URL: &str = "Not a valid URL";
+
+/// What an empty required field that was touched gets.
+pub const REQUIRED: &str = "Required";
+
+/// What a picture that is not a PNG gets.
+pub const PICTURE_NOT_PNG: &str = "Choose a PNG picture";
+
+/// What a picture over [`WEBHOOK_PICTURE_LIMIT`] gets.
+pub const PICTURE_TOO_BIG: &str = "Choose a picture of 30 KB or less";
+
+/// What a picture that cannot be read gets.
+pub const PICTURE_UNREADABLE: &str = "That file can't be read";
+
+/// The token step's first line.
+pub const TOKEN_TITLE: &str = "Congratulations! Your new webhook is nearly ready.";
 
 /// What the token step says about the token.
-pub const TOKEN_WORDS: &str = "Use this security token to check that the requests to your service come from Teams. \
-                               Copy it now: Teams doesn't show it again.";
+pub const TOKEN_WORDS: &str = "Use this token to securely communicate with Microsoft Teams. Save this in a secure \
+                               location as it will not be shown again.";
 
-/// What a webhook whose name the team has gets.
-pub const NAME_TAKEN: &str = "This team already has an outgoing webhook with this name. Choose another name.";
+/// Whether `url` is a callback URL Teams takes: `https://` and a host.
+#[must_use]
+pub fn valid_callback_url(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|url| url.scheme() == "https" && url.host_str().is_some_and(|host| !host.is_empty()))
+}
 
-/// What a callback URL that isn't HTTPS gets.
-pub const NOT_HTTPS: &str = "Enter a callback URL that starts with https://.";
-
-/// The dialog's form, or its token once a create was answered.
+/// The dialog's form, or its token once a create was answered, and whether it was copied.
 enum Step {
     Form,
-    Token(SecurityToken),
+    Token { token: SecurityToken, copied: bool },
+}
+
+/// Which fields were typed in, so an empty one says "Required" only after that.
+#[derive(Clone, Copy, Default)]
+struct Touched {
+    name: bool,
+    url: bool,
+    description: bool,
+}
+
+/// A field's state as its mark and its words show it.
+enum Check {
+    Unknown,
+    Valid,
+    Problem(&'static str),
 }
 
 /// The outgoing webhook dialog (see the module docs).
@@ -60,16 +106,19 @@ pub struct WebhookDialog {
     editing: Option<OutgoingWebhook>,
     name: Entity<InputState>,
     url: Entity<InputState>,
-    description: Entity<InputState>,
+    description: Entity<TextareaState>,
+    touched: Touched,
     picture: WebhookPicture,
+    /// The chosen file's name, while one is chosen.
+    file_name: Option<String>,
+    picture_problem: Option<&'static str>,
     /// The picture the edited webhook has, once read.
     current: Option<Vec<u8>>,
     step: Step,
-    copied: bool,
     saving: bool,
-    /// An Upload's file picker or read is under way.
+    /// A picture's file picker or read is under way.
     uploading: bool,
-    problem: Option<&'static str>,
+    failed: bool,
     _reading: Option<Task<()>>,
     upload: Option<Task<()>>,
     working: Option<Task<()>>,
@@ -88,52 +137,36 @@ impl WebhookDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = |value: &str, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            let value = value.to_owned();
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .default_value(value)
-            })
-        };
         let hook = editing.as_ref();
-        let name = field(hook.map_or("", |hook| &hook.name), "Enter a name", window, cx);
+        let field = |value: String, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| InputState::new(window, cx).default_value(value))
+        };
+        let name = field(hook.map(|hook| hook.name.clone()).unwrap_or_default(), window, cx);
         let url = field(
-            hook.and_then(|hook| hook.callback_url.as_deref()).unwrap_or_default(),
-            "https://",
+            hook.and_then(|hook| hook.callback_url.clone()).unwrap_or_default(),
             window,
             cx,
         );
-        let description = field(
-            hook.map_or("", |hook| &hook.description),
-            "Describe what it does",
-            window,
-            cx,
-        );
-        let typed = [&name, &url, &description]
-            .into_iter()
-            .map(|input| {
-                cx.subscribe(input, |this: &mut Self, _, _: &InputEvent, cx| {
-                    this.problem = None;
+        let described = hook.map(|hook| hook.description.clone()).unwrap_or_default();
+        let description = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .default_value(described)
+                .soft_wrap(true)
+                .auto_grow(3, 3)
+        });
+        let typed = vec![
+            Self::touch(cx, &name, |touched| touched.name = true),
+            Self::touch(cx, &url, |touched| touched.url = true),
+            cx.subscribe(&description, |this: &mut Self, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.touched.description = true;
+                    this.failed = false;
                     cx.notify();
-                })
-            })
-            .collect();
+                }
+            }),
+        ];
         name.update(cx, |name, cx| name.focus(window, cx));
-        let reading = editing
-            .as_ref()
-            .and_then(|hook| hook.app().definition.outgoing_webhook())
-            .filter(|read| read.version.is_some())
-            .map(|read| {
-                let reply = core.outgoing_webhook_picture(read);
-                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                    let current = reply.await.ok().flatten();
-                    let _ = this.update(cx, |this, cx| {
-                        this.current = current;
-                        cx.notify();
-                    });
-                })
-            });
+        let reading = Self::read_current(core.as_ref(), editing.as_ref(), cx);
         Self {
             core,
             team,
@@ -141,13 +174,15 @@ impl WebhookDialog {
             name,
             url,
             description,
+            touched: Touched::default(),
             picture: WebhookPicture::Keep,
+            file_name: None,
+            picture_problem: None,
             current: None,
             step: Step::Form,
-            copied: false,
             saving: false,
             uploading: false,
-            problem: None,
+            failed: false,
             _reading: reading,
             upload: None,
             working: None,
@@ -156,12 +191,42 @@ impl WebhookDialog {
         }
     }
 
+    fn touch(cx: &mut Context<Self>, input: &Entity<InputState>, mark: fn(&mut Touched)) -> Subscription {
+        cx.subscribe(input, move |this: &mut Self, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                mark(&mut this.touched);
+                this.failed = false;
+                cx.notify();
+            }
+        })
+    }
+
+    fn read_current(core: &dyn Core, editing: Option<&OutgoingWebhook>, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let url = editing?.picture_url.clone()?;
+        let reply = core.message_picture(url);
+        Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let current = reply.await.ok().flatten().map(|picture| picture.bytes.clone());
+            let _ = this.update(cx, |this, cx| {
+                this.current = current;
+                cx.notify();
+            });
+        }))
+    }
+
     /// The form's fields set to these words, as typed.
     pub fn fill(&mut self, (name, url, description): (&str, &str, &str), window: &mut Window, cx: &mut Context<Self>) {
-        for (input, text) in [(&self.name, name), (&self.url, url), (&self.description, description)] {
+        for (input, text) in [(&self.name, name), (&self.url, url)] {
             let text = text.to_owned();
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        self.touched = Touched {
+            name: self.touched.name || !name.is_empty(),
+            url: self.touched.url || !url.is_empty(),
+            description: self.touched.description || !description.is_empty(),
+        };
+        let description = description.to_owned();
+        self.description
+            .update(cx, |input, cx| input.set_value(description, window, cx));
         cx.notify();
     }
 
@@ -169,65 +234,94 @@ impl WebhookDialog {
     #[must_use]
     pub fn values(&self, cx: &Context<Self>) -> (String, String, String) {
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
-        (text(&self.name), text(&self.url), text(&self.description))
+        (
+            text(&self.name),
+            text(&self.url),
+            self.description.read(cx).value().trim().to_owned(),
+        )
     }
 
-    /// Whether Create or Save may go: a name and a callback URL, nothing under way.
+    /// Whether Create or Save may go: a name, an HTTPS callback URL and a description, nothing under way.
     #[must_use]
     pub fn can_send(&self, cx: &Context<Self>) -> bool {
-        let (name, url, _) = self.values(cx);
-        !self.saving
-            && !self.uploading
-            && !name.is_empty()
-            && !url.is_empty()
-            && name.chars().count() <= WEBHOOK_NAME_LIMIT
+        let (name, url, description) = self.values(cx);
+        !self.saving && !self.uploading && !name.is_empty() && valid_callback_url(&url) && !description.is_empty()
     }
 
-    /// What the form says is wrong, while it says it.
+    /// "Error submitting webhook!" while the dialog says it.
     #[must_use]
     pub fn problem(&self) -> Option<&'static str> {
-        self.problem
+        self.failed.then_some(SUBMIT_FAILED)
+    }
+
+    /// Why the chosen picture was refused, while the dialog says it.
+    #[must_use]
+    pub fn picture_problem(&self) -> Option<&'static str> {
+        self.picture_problem
+    }
+
+    /// What the callback URL field says: [`NOT_A_VALID_URL`], [`REQUIRED`], or nothing.
+    #[must_use]
+    pub fn url_problem(&self, cx: &Context<Self>) -> Option<&'static str> {
+        match self.url_check(cx) {
+            Check::Problem(words) => Some(words),
+            Check::Unknown | Check::Valid => None,
+        }
     }
 
     /// The token the create's answer showed, while the dialog shows it.
     #[must_use]
     pub fn token(&self) -> Option<&str> {
         match &self.step {
-            Step::Token(token) => Some(token.as_str()),
+            Step::Token { token, .. } => Some(token.as_str()),
             Step::Form => None,
         }
     }
 
-    /// A picture's bytes chosen: taken when PNG or JPEG and not too large, else said why not.
-    pub fn choose(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        if bytes.len() > WEBHOOK_PICTURE_LIMIT {
-            self.problem = Some("The picture is too large. Choose one under 1 MB.");
-        } else if picture_format(&bytes).is_none() {
-            self.problem = Some("That file can't be used. Choose a .png, .jpg or .jpeg picture.");
+    fn text_check(value: &str, touched: bool) -> Check {
+        if !value.is_empty() {
+            Check::Valid
+        } else if touched {
+            Check::Problem(REQUIRED)
         } else {
-            self.problem = None;
+            Check::Unknown
+        }
+    }
+
+    fn url_check(&self, cx: &Context<Self>) -> Check {
+        let (_, url, _) = self.values(cx);
+        if url.is_empty() {
+            Self::text_check(&url, self.touched.url)
+        } else if valid_callback_url(&url) {
+            Check::Valid
+        } else {
+            Check::Problem(NOT_A_VALID_URL)
+        }
+    }
+
+    /// A picture's bytes chosen as `file_name`: taken when [`webhook_picture_fits`], else refused with why.
+    pub fn choose(&mut self, bytes: Vec<u8>, file_name: Option<String>, cx: &mut Context<Self>) {
+        if webhook_picture_fits(&bytes) {
+            self.picture_problem = None;
             self.picture = WebhookPicture::Set(bytes);
+            self.file_name = file_name;
+        } else {
+            self.picture_problem = Some(if bytes.len() > WEBHOOK_PICTURE_LIMIT {
+                PICTURE_TOO_BIG
+            } else {
+                PICTURE_NOT_PNG
+            });
         }
         cx.notify();
     }
 
-    /// The picture's Remove: the webhook keeps none.
-    pub fn remove_picture(&mut self, cx: &mut Context<Self>) {
-        self.picture = if self.editing.as_ref().is_some_and(|hook| hook.picture_url.is_some()) {
-            WebhookPicture::Remove
-        } else {
-            WebhookPicture::Keep
-        };
-        cx.notify();
-    }
-
-    /// Upload: a picture picked from the disk.
+    /// Choose File: a picture picked from the disk.
     pub fn upload(&mut self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Upload".into()),
+            prompt: Some("Choose".into()),
             ..PathPromptOptions::default()
         });
         self.uploading = true;
@@ -240,16 +334,20 @@ impl WebhookDialog {
                 .flatten()
                 .and_then(|paths| paths.into_iter().next());
             let read = match path {
-                Some(path) => Some(cx.background_spawn(async move { std::fs::read(path) }).await),
+                Some(path) => {
+                    let file_name = path.file_name().map(|name| name.to_string_lossy().into_owned());
+                    let bytes = cx.background_spawn(async move { std::fs::read(path) }).await;
+                    Some((bytes, file_name))
+                }
                 None => None,
             };
             let _ = this.update(cx, |this, cx| {
                 this.uploading = false;
                 match read {
-                    Some(Ok(bytes)) => this.choose(bytes, cx),
-                    Some(Err(error)) => {
+                    Some((Ok(bytes), file_name)) => this.choose(bytes, file_name, cx),
+                    Some((Err(error), _)) => {
                         log::info!("a webhook's picture couldn't be read: {error}");
-                        this.problem = Some("That file can't be read.");
+                        this.picture_problem = Some(PICTURE_UNREADABLE);
                     }
                     None => {}
                 }
@@ -258,15 +356,13 @@ impl WebhookDialog {
         }));
     }
 
-    /// The form as the write sends it: all of it for a create, only what changed for an edit.
+    /// The form as the write sends it: all of it, each time.
     fn form(&self, cx: &Context<Self>) -> WebhookForm {
-        let (name, url, description) = self.values(cx);
-        let changed = |now: String, was: Option<&str>| (was != Some(now.as_str())).then_some(now);
-        let hook = self.editing.as_ref();
+        let (name, callback_url, description) = self.values(cx);
         WebhookForm {
-            name: changed(name, hook.map(|hook| hook.name.as_str())),
-            callback_url: changed(url, hook.and_then(|hook| hook.callback_url.as_deref())),
-            description: changed(description, hook.map(|hook| hook.description.as_str())),
+            name,
+            callback_url,
+            description,
             picture: self.picture.clone(),
         }
     }
@@ -276,24 +372,22 @@ impl WebhookDialog {
         if !self.can_send(cx) {
             return;
         }
-        let (_, url, _) = self.values(cx);
-        if !url.to_ascii_lowercase().starts_with("https://") {
-            self.problem = Some(NOT_HTTPS);
-            cx.notify();
-            return;
-        }
         let team = self.team.id.clone();
         let form = self.form(cx);
         let write = match &self.editing {
             Some(hook) => TeamWrite::ChangeOutgoingWebhook {
                 team,
-                webhook: hook.id.clone(),
+                webhook: Box::new(hook.clone()),
                 form,
             },
-            None => TeamWrite::CreateOutgoingWebhook { team, form },
+            None => TeamWrite::CreateOutgoingWebhook {
+                team,
+                group: self.team.group_id.clone().unwrap_or_default(),
+                form,
+            },
         };
         self.saving = true;
-        self.problem = None;
+        self.failed = false;
         cx.notify();
         let reply = self.core.team_write(write, None);
         self.working = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -306,17 +400,16 @@ impl WebhookDialog {
         self.saving = false;
         match answer {
             Ok(written) if self.editing.is_none() => match written.created_webhook {
-                Some(created) => self.step = Step::Token(created.token),
+                Some(created) => {
+                    self.step = Step::Token {
+                        token: created.token,
+                        copied: false,
+                    };
+                }
                 None => self.closed_changed("Outgoing webhook created", cx),
             },
             Ok(_) => self.closed_changed("Outgoing webhook updated", cx),
-            Err(EngineError::TeamNotChanged { code: Some(code) }) if code == "OutgoingWebhookNameAlreadyExists" => {
-                self.problem = Some(NAME_TAKEN);
-            }
-            Err(_) if self.editing.is_some() => {
-                self.problem = Some("We couldn't update the outgoing webhook. Please try again.");
-            }
-            Err(_) => self.problem = Some("We couldn't create the outgoing webhook. Please try again."),
+            Err(_) => self.failed = true,
         }
         cx.notify();
     }
@@ -328,11 +421,11 @@ impl WebhookDialog {
         });
     }
 
-    /// The token step's Copy.
+    /// The token step's "Copy to clipboard".
     pub fn copy_token(&mut self, cx: &mut Context<Self>) {
-        if let Step::Token(token) = &self.step {
+        if let Step::Token { token, copied } = &mut self.step {
             cx.write_to_clipboard(ClipboardItem::new_string(token.as_str().to_owned()));
-            self.copied = true;
+            *copied = true;
             cx.notify();
         }
     }
@@ -344,153 +437,282 @@ impl WebhookDialog {
             return;
         }
         match self.step {
-            Step::Token(_) => self.closed_changed("Outgoing webhook created", cx),
+            Step::Token { .. } => self.closed_changed("Outgoing webhook created", cx),
             Step::Form => cx.emit(TeamDialogEvent::Closed),
         }
     }
+}
 
-    fn picture_row(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let face = div()
-            .debug_selector(|| "webhook-picture".to_owned())
-            .size(px(48.0))
+/// A field's label, muted as Teams draws it, with the red mark when it is required.
+fn field_label(words: &'static str, required: bool, palette: Palette) -> gpui::Div {
+    div()
+        .flex()
+        .gap_1()
+        .text_xs()
+        .text_color(rgb(palette.muted_foreground))
+        .child(words)
+        .when(required, |label| {
+            label.child(div().text_color(rgb(theme::DANGER)).child("*"))
+        })
+}
+
+/// A field's words under it, red.
+fn field_problem(selector: String, words: &'static str) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.clone())
+        .text_sm()
+        .text_color(rgb(theme::DANGER))
+        .child(words)
+}
+
+/// The mark at a field's right end: a green check, or a red alert.
+fn check_mark(check: &Check, selector: &'static str) -> Option<AnyElement> {
+    let (glyph, colour, state) = match check {
+        Check::Unknown => return None,
+        Check::Valid => (Glyph::CIRCLE_CHECK, theme::SUCCESS, "valid"),
+        Check::Problem(_) => (Glyph::CIRCLE_ALERT, theme::DANGER, "invalid"),
+    };
+    Some(
+        div()
+            .debug_selector(move || format!("{selector}-{state}"))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_md()
-            .overflow_hidden()
-            .border_1()
-            .border_color(rgb(palette.border));
-        let shown = match &self.picture {
+            .text_color(rgb(colour))
+            .child(glyph.icon().size(px(16.0)))
+            .into_any_element(),
+    )
+}
+
+/// The intro, its "Click to learn more" a link to Microsoft's page.
+fn intro(palette: Palette) -> AnyElement {
+    let (link, after) = LEARN_MORE;
+    let range = INTRO.len()..INTRO.len() + link.len();
+    let style = gpui::HighlightStyle {
+        color: Some(rgb(palette.brand).into()),
+        ..gpui::HighlightStyle::default()
+    };
+    div()
+        .debug_selector(|| "webhook-intro".to_owned())
+        .text_sm()
+        .child(
+            gpui::InteractiveText::new(
+                "webhook-intro",
+                gpui::StyledText::new(format!("{INTRO}{link}{after}")).with_highlights([(range.clone(), style)]),
+            )
+            .on_click(vec![range], |_, _, cx| cx.open_url(LEARN_MORE_URL)),
+        )
+        .into_any_element()
+}
+
+/// A field's column: its label, its box and its words.
+fn field_column() -> gpui::Div {
+    div().flex().flex_col().gap_1()
+}
+
+impl WebhookDialog {
+    fn line_field(
+        (selector, words): (&'static str, &'static str),
+        input: &Entity<InputState>,
+        check: &Check,
+        palette: Palette,
+    ) -> gpui::Div {
+        let mut field = Input::new(input).suffix(div().flex_none().children(check_mark(check, selector)));
+        if matches!(check, Check::Problem(_)) {
+            field = field.focus_bordered(false).border_color(rgb(theme::DANGER));
+        }
+        field_column()
+            .child(field_label(words, true, palette))
+            .child(selected_by_full(selector, field))
+            .children(match check {
+                Check::Problem(problem) => Some(field_problem(format!("{selector}-problem"), problem)),
+                Check::Unknown | Check::Valid => None,
+            })
+    }
+
+    fn description_field(&self, palette: Palette, cx: &Context<Self>) -> gpui::Div {
+        let (_, _, description) = self.values(cx);
+        let check = Self::text_check(&description, self.touched.description);
+        let mut field = Textarea::new(&self.description).h(px(80.0));
+        if matches!(check, Check::Problem(_)) {
+            field = field.border_color(rgb(theme::DANGER));
+        }
+        field_column()
+            .child(field_label("Description", true, palette))
+            .child(selected_by_full("webhook-description", field))
+            .children(match check {
+                Check::Problem(problem) => Some(field_problem("webhook-description-problem".to_owned(), problem)),
+                Check::Unknown | Check::Valid => None,
+            })
+    }
+
+    fn shown_picture(&self) -> Option<&Vec<u8>> {
+        match &self.picture {
             WebhookPicture::Set(bytes) => Some(bytes),
             WebhookPicture::Keep => self.current.as_ref(),
             WebhookPicture::Remove => None,
-        };
-        let face: AnyElement = match shown {
-            Some(bytes) => match picture_format(bytes) {
-                Some(format) => face
-                    .child(gpui::img(Arc::new(Image::from_bytes(format, bytes.clone()))).size_full())
-                    .into_any_element(),
-                None => face.into_any_element(),
-            },
-            None => face
-                .bg(rgb(palette.hover))
-                .text_color(rgb(palette.muted_foreground))
-                .child(Glyph::BOT.icon().size(px(24.0)))
+        }
+    }
+
+    fn preview(&self) -> Option<AnyElement> {
+        let bytes = self.shown_picture()?;
+        let format = picture_format(bytes)?;
+        Some(
+            div()
+                .debug_selector(|| "webhook-picture".to_owned())
+                .size(px(48.0))
+                .flex_none()
+                .overflow_hidden()
+                .child(gpui::img(Arc::new(Image::from_bytes(format, bytes.clone()))).size_full())
                 .into_any_element(),
+        )
+    }
+
+    fn picture_field(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let chosen: SharedString = match (&self.file_name, &self.picture) {
+            (Some(name), WebhookPicture::Set(_)) => name.clone().into(),
+            _ => "No file chosen".into(),
         };
-        let has_picture = matches!(self.picture, WebhookPicture::Set(_))
-            || (matches!(self.picture, WebhookPicture::Keep)
-                && self.editing.as_ref().is_some_and(|hook| hook.picture_url.is_some()));
-        div()
+        let chooser = div()
             .flex()
             .items_center()
             .gap_3()
-            .child(face)
+            .children(self.preview())
             .child(selected_by(
                 "webhook-upload",
                 Button::new("webhook-upload")
                     .outline()
-                    .icon(Glyph::UPLOAD.icon())
-                    .label("Upload an image")
+                    .small()
+                    .label("Choose File")
                     .disabled(self.saving || self.uploading)
                     .on_click(cx.listener(|this, _, _, cx| this.upload(cx))),
             ))
-            .when(has_picture, |row| {
-                row.child(selected_by(
-                    "webhook-picture-remove",
-                    Button::new("webhook-picture-remove")
-                        .ghost()
-                        .icon(Glyph::TRASH.icon())
-                        .label("Remove")
-                        .disabled(self.saving)
-                        .on_click(cx.listener(|this, _, _, cx| this.remove_picture(cx))),
-                ))
-            })
-    }
-
-    fn form_step(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let editing = self.editing.is_some();
-        let (send, sending) = if editing {
-            ("Save", "Saving…")
-        } else {
-            ("Create", "Creating…")
-        };
+            .child(
+                div()
+                    .debug_selector(|| "webhook-file-name".to_owned())
+                    .text_sm()
+                    .truncate()
+                    .child(chosen),
+            );
         div()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(title(if editing {
-                "Edit outgoing webhook"
-            } else {
-                "Create an outgoing webhook"
-            }))
-            .child(label("Name", true, palette))
-            .child(selected_by_full("webhook-name", Input::new(&self.name)))
-            .child(label("Callback URL", true, palette))
-            .child(selected_by_full("webhook-url", Input::new(&self.url)))
-            .child(label("Description", false, palette))
-            .child(selected_by_full("webhook-description", Input::new(&self.description)))
-            .child(label("Profile picture", false, palette))
-            .child(self.picture_row(palette, cx))
-            .children(self.problem.map(|words| problem("webhook-problem", words)))
-            .child(
-                buttons()
-                    .child(selected_by(
-                        "webhook-cancel",
-                        Button::new("webhook-cancel")
-                            .outline()
-                            .label("Cancel")
-                            .disabled(self.saving)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                    ))
-                    .child(selected_by(
-                        "webhook-send",
-                        Button::new("webhook-send")
-                            .primary()
-                            .label(if self.saving { sending } else { send })
-                            .disabled(!self.can_send(cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
-                    )),
+            .gap_1()
+            .child(field_label(
+                "Profile picture (optional) - 30kb max, png only",
+                false,
+                palette,
+            ))
+            .child(chooser)
+            .children(
+                self.picture_problem
+                    .map(|words| field_problem("webhook-picture-problem".to_owned(), words)),
             )
     }
 
-    fn token_step(&self, token: &str, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+    fn footer(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let (send, sending) = if self.editing.is_some() {
+            ("Save", "Saving...")
+        } else {
+            ("Create", "Creating...")
+        };
+        buttons()
+            .child(selected_by(
+                "webhook-cancel",
+                Button::new("webhook-cancel")
+                    .outline()
+                    .label("Cancel")
+                    .disabled(self.saving)
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            ))
+            .child(selected_by(
+                "webhook-send",
+                Button::new("webhook-send")
+                    .primary()
+                    .label(if self.saving { sending } else { send })
+                    .spinning(self.saving)
+                    .disabled(!self.can_send(cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
+            ))
+    }
+
+    fn form_step(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let (name, _, _) = self.values(cx);
+        let name_check = Self::text_check(&name, self.touched.name);
+        let url_check = self.url_check(cx);
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(title("Outgoing webhook created"))
-            .child(div().text_sm().child(TOKEN_WORDS))
-            .child(label("Security token", false, palette))
+            .child(title(if self.editing.is_some() {
+                "Edit an outgoing webhook"
+            } else {
+                "Create an outgoing webhook"
+            }))
+            .child(intro(palette))
+            .child(div().h(px(4.0)))
+            .child(Self::line_field(
+                ("webhook-name", "Name"),
+                &self.name,
+                &name_check,
+                palette,
+            ))
+            .child(Self::line_field(
+                ("webhook-url", "Callback URL"),
+                &self.url,
+                &url_check,
+                palette,
+            ))
+            .child(self.description_field(palette, cx))
+            .child(self.picture_field(palette, cx))
+            .children(self.problem().map(|words| {
+                div()
+                    .debug_selector(|| "webhook-problem".to_owned())
+                    .text_sm()
+                    .text_color(rgb(theme::DANGER))
+                    .child(words)
+            }))
+            .child(self.footer(cx))
+    }
+
+    fn token_step((token, copied): (&str, bool), palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(title("Create an outgoing webhook"))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(|| "webhook-token".to_owned())
-                            .flex_1()
-                            .min_w_0()
-                            .px_3()
-                            .py_1p5()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(rgb(palette.border))
-                            .bg(rgb(palette.background))
-                            .font_family("monospace")
-                            .truncate()
-                            .child(token.to_owned()),
-                    )
-                    .child(selected_by(
-                        "webhook-token-copy",
-                        Button::new("webhook-token-copy")
-                            .outline()
-                            .icon((if self.copied { Glyph::CHECK } else { Glyph::COPY }).icon())
-                            .label(if self.copied { "Copied" } else { "Copy" })
-                            .on_click(cx.listener(|this, _, _, cx| this.copy_token(cx))),
-                    )),
+                    .debug_selector(|| "webhook-token-title".to_owned())
+                    .child(TOKEN_TITLE),
+            )
+            .child(field_label("Security token", false, palette))
+            .child(
+                div()
+                    .debug_selector(|| "webhook-token".to_owned())
+                    .px_3()
+                    .py_1p5()
+                    .rounded_md()
+                    .bg(rgb(palette.background))
+                    .font_family("monospace")
+                    .text_sm()
+                    .truncate()
+                    .child(token.to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(TOKEN_WORDS),
+            )
+            .child(
+                div().flex().child(selected_by(
+                    "webhook-token-copy",
+                    Button::new("webhook-token-copy")
+                        .ghost()
+                        .small()
+                        .icon((if copied { Glyph::CHECK } else { Glyph::COPY }).icon())
+                        .label(if copied { "Copied!" } else { "Copy to clipboard" })
+                        .on_click(cx.listener(|this, _, _, cx| this.copy_token(cx))),
+                )),
             )
             .child(
                 buttons().child(selected_by(
@@ -509,9 +731,9 @@ impl Render for WebhookDialog {
         let palette = theme::current(cx);
         let body = match &self.step {
             Step::Form => self.form_step(palette, cx),
-            Step::Token(token) => {
-                let token = token.as_str().to_owned();
-                self.token_step(&token, palette, cx)
+            Step::Token { token, copied } => {
+                let (token, copied) = (token.as_str().to_owned(), *copied);
+                Self::token_step((&token, copied), palette, cx)
             }
         };
         surface("webhook-dialog", palette, window)

@@ -19,7 +19,7 @@ mod meeting_options;
 mod notifications;
 pub use notifications::{FollowStatus, SetUserPersonalSettings, UnfollowStatus};
 mod picture;
-pub use picture::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
+pub use picture::{CreatePicture, CreateWebhookPicture, MAX_SENT_PICTURE, UploadPicture};
 mod team;
 
 pub use activity::{ACTIVITY_FEED, MarkFeedRead, SetActivityRead, SetUserGraphSettings};

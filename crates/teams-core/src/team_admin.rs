@@ -459,24 +459,11 @@ where
         let outbox = Arc::clone(&self.outbox);
         let client = Arc::clone(&self.client);
         self.running.spawn_local(async move {
-            let sent = if let TeamWrite::Channel(channel) = &write {
-                match crate::channel_admin::context(&client, channel).await {
-                    Ok(crate::channel_admin::Decision::Send) => send(&outbox, &write).await,
-                    Ok(crate::channel_admin::Decision::AlreadyApplied) => Ok(Vec::new()),
-                    Err(error) => Err(error),
-                }
+            let answer = if crate::outgoing_webhooks::is_webhook_write(&write) {
+                crate::outgoing_webhooks::write(&client, &outbox, &write).await
             } else {
-                send(&outbox, &write).await
+                plain_write(&client, &outbox, &write).await
             };
-            let answer = sent.and_then(|body| {
-                if matches!(write, TeamWrite::Channel(_)) && channel_partial_failure(&body) {
-                    Err(EngineError::TeamNotChanged {
-                        code: Some("MemberChangeRejected".to_owned()),
-                    })
-                } else {
-                    Ok(written(&write, &body))
-                }
-            });
             let change = change_of(answer.as_ref().ok(), change);
             Finished {
                 created: None,
@@ -529,6 +516,36 @@ where
             }
         });
     }
+}
+
+/// A write sent as it is (a channel's after its context read), its answer read.
+async fn plain_write<C, T>(
+    client: &Client<HttpTransport<C>>,
+    outbox: &Outbox<T>,
+    write: &TeamWrite,
+) -> Result<TeamWritten, EngineError>
+where
+    C: Credentials + 'static,
+    T: Transport<Error = HttpError>,
+{
+    let sent = if let TeamWrite::Channel(channel) = write {
+        match crate::channel_admin::context(client, channel).await {
+            Ok(crate::channel_admin::Decision::Send) => send(outbox, write).await,
+            Ok(crate::channel_admin::Decision::AlreadyApplied) => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
+    } else {
+        send(outbox, write).await
+    };
+    sent.and_then(|body| {
+        if matches!(write, TeamWrite::Channel(_)) && channel_partial_failure(&body) {
+            Err(EngineError::TeamNotChanged {
+                code: Some("MemberChangeRejected".to_owned()),
+            })
+        } else {
+            Ok(written(write, &body))
+        }
+    })
 }
 
 async fn section_change<C: Credentials + 'static>(
@@ -587,10 +604,6 @@ fn written(write: &TeamWrite, body: &[u8]) -> TeamWritten {
             not_added: not_added(body),
             ..TeamWritten::default()
         },
-        TeamWrite::CreateOutgoingWebhook { .. } => TeamWritten {
-            created_webhook: teams_proto::CreatedWebhook::read_answer(body),
-            ..TeamWritten::default()
-        },
         _ => TeamWritten::default(),
     }
 }
@@ -641,7 +654,7 @@ fn not_added(body: &[u8]) -> Vec<String> {
 }
 
 /// One write, again only as [`CallRetries`] says: its answer's body on a 2xx.
-async fn send<T, R>(outbox: &Outbox<T>, write: &R) -> Result<Vec<u8>, EngineError>
+pub(crate) async fn send<T, R>(outbox: &Outbox<T>, write: &R) -> Result<Vec<u8>, EngineError>
 where
     T: Transport<Error = HttpError>,
     R: Request + Clone + Send,

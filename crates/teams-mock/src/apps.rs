@@ -194,19 +194,22 @@ fn chat_entitlements(state: &State, chat: &str) -> Value {
     json!({ "value": { "entitlements": listed, "definitions": definitions } })
 }
 
-/// The apps of each team the read's `body` names, with every made-up definition.
+/// The apps of each team the read's `body` names, its outgoing webhooks too (`outgoing_webhooks.rs`), with every
+/// made-up definition.
 fn team_entitlements(state: &State, body: &[u8]) -> Value {
     let teams: Vec<String> = serde_json::from_slice(body).unwrap_or_default();
     let listed: serde_json::Map<String, Value> = teams
         .into_iter()
         .map(|team| {
-            let listed = entitlements(state, &AppPlace::Team(team.clone()));
+            let mut listed = entitlements(state, &AppPlace::Team(team.clone()));
+            listed.extend(crate::outgoing_webhooks::entitlements(&state.outgoing_webhooks, &team));
             (team, Value::Array(listed))
         })
         .collect();
-    let definitions: serde_json::Map<String, Value> = definitions(state)
+    let mut definitions: serde_json::Map<String, Value> = definitions(state)
         .into_iter()
         .filter_map(|definition| Some((definition.get("id")?.as_str()?.to_owned(), definition)))
         .collect();
+    definitions.extend(crate::outgoing_webhooks::definitions(&state.outgoing_webhooks));
     json!({ "value": { "teamsEntitlements": listed, "definitions": definitions } })
 }

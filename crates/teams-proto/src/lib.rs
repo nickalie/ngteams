@@ -25,7 +25,7 @@ mod channel_sections;
 pub use channel_own::ChannelOwn;
 pub use channel_sections::{ChannelSection, ChannelSectionAction, ChannelSectionWrite, ChannelSections};
 pub use write::{ChannelChange, ChannelData, ChannelEmail, ChannelRead, ChannelTarget, ChannelWrite, EmailSenders};
-pub use write::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
+pub use write::{CreatePicture, CreateWebhookPicture, MAX_SENT_PICTURE, UploadPicture};
 mod activity_settings;
 mod notification_settings;
 mod status_contacts;
@@ -122,8 +122,9 @@ pub use loki::{
 };
 pub use meeting::{MeetingCode, MeetingDetails, MeetingThread};
 pub use outgoing_webhook::{
-    CreatedWebhook, OUTGOING_WEBHOOK_MAKER, OutgoingWebhook, OutgoingWebhookPicture, OutgoingWebhooks, SecurityToken,
-    WebhookForm, WebhookPicture,
+    CreatedWebhook, INTERCEPTOR_BOT, InterceptorMember, OUTGOING_WEBHOOK_MAKER, OutgoingWebhook, SecurityToken,
+    WEBHOOK_PICTURE_LIMIT, WEBHOOK_PICTURE_REFUSED, WebhookForm, WebhookManifest, WebhookPicture, webhook_picture_fits,
+    webhook_picture_url,
 };
 #[cfg(feature = "test-support")]
 pub use own::ProbeOwnState;
