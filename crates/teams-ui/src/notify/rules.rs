@@ -42,7 +42,6 @@ pub struct NotificationRules {
     settings: NotificationSettings,
     read: bool,
     asked: bool,
-    follows: u64,
 }
 
 impl NotificationRules {
@@ -58,17 +57,6 @@ impl NotificationRules {
         let changed = self.settings != settings;
         self.settings = settings;
         changed
-    }
-
-    /// How many times the account changed its status follows here ([`Self::follows_changed`]).
-    #[must_use]
-    pub fn follows(&self) -> u64 {
-        self.follows
-    }
-
-    /// The account followed or unfollowed a person's status: the notifier reads the follows again.
-    pub fn follows_changed(&mut self) {
-        self.follows += 1;
     }
 
     /// Asks the engine for its copy once per account; a copy told before the answer comes is kept.

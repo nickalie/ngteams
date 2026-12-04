@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, EventEmitter, SharedString};
 use teams_core::{Event, MessageChange, OwnStatus, READING_TEAMS, RegistrationReport, Source, TransientSent};
-use teams_store::{Applied, Message, OutboxEntry};
+use teams_store::{Applied, Message, OutboxEntry, OutboxKind, OutboxState};
 
 use crate::calls::Calls;
 use crate::notify::rules::NotificationRules;
@@ -228,6 +228,8 @@ pub enum FeedEvent {
     NotificationSettings(Box<teams_proto::NotificationSettings>),
     /// The settings' "Test notification" was pressed: the notifier shows one.
     TestNotification,
+    /// A follow or an unfollow of a person's status was sent: the notifier reads the follows again.
+    FollowsChanged,
 }
 
 /// The engine's events that single things act on, told one by one ([`FeedEvent`]); it holds nothing.
@@ -403,6 +405,12 @@ impl Models {
             Event::PushStopped(_) => FeedEvent::PushStopped,
             Event::MeetingStarted(start) => FeedEvent::MeetingPushed(start.clone()),
             Event::NotificationSettings(settings) => FeedEvent::NotificationSettings(settings.clone()),
+            Event::Outbox(row)
+                if matches!(row.kind, OutboxKind::StatusFollow | OutboxKind::StatusUnfollow)
+                    && row.state == OutboxState::Sent =>
+            {
+                FeedEvent::FollowsChanged
+            }
             Event::Transient(transient, sent) => match transient.own_status() {
                 Some(status) => FeedEvent::OwnReport {
                     status,

@@ -327,6 +327,7 @@ impl Notifier {
             FeedEvent::Read { conversation } | FeedEvent::Changed { conversation } => this.read(conversation, cx),
             FeedEvent::Down { heard } => this.went_down(*heard),
             FeedEvent::TestNotification => this.test_notice(cx),
+            FeedEvent::FollowsChanged => this.read_follows(cx),
             // the account's own presence's and a meeting's own banner's ([`crate::meeting_alert`]): nothing to notify
             FeedEvent::Registered
             | FeedEvent::PushStopped
@@ -337,7 +338,7 @@ impl Notifier {
         let previews = Previews::of(&core, &settings, cx);
         NotificationRules::ask(&models.notifications, &core, cx);
         let status = status::StatusWatch::new(models, cx);
-        let notifier = Self {
+        let mut notifier = Self {
             core,
             settings,
             trace,

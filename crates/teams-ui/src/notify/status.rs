@@ -1,9 +1,8 @@
 //! Status notifications: a banner when a person the account follows (Teams' "Manage status notifications",
 //! `Core::status_follows`) becomes available ([`available_line`]) or goes offline ([`offline_line`]).
 //!
-//! The follows are read as the notifier starts, after each catch-up and after each follow or unfollow on the settings
-//! page ([`super::rules::NotificationRules::follows_changed`]), and the engine is asked to watch their
-//! presence. Each change comes from the presence model ([`crate::presence::Presences`]). A person's first known
+//! The follows are read as the notifier starts, after each catch-up and after each follow or unfollow that was sent
+//! ([`crate::models::FeedEvent::FollowsChanged`]), and the engine is asked to watch their presence. Each change comes from the presence model ([`crate::presence::Presences`]). A person's first known
 //! presence (at the start, or after the engine stopped watching them) shows nothing: only a change from a known
 //! presence does. The banners follow the options as a message's do ([`super::rules::banners_now`]).
 
@@ -57,11 +56,10 @@ pub(super) struct StatusWatch {
     followed: HashMap<String, Availability>,
     /// The number of catch-ups when the follows were last read.
     catch_ups: u64,
-    /// The number of follow changes on the settings page when the follows were last read.
-    changes: u64,
+    /// The number of reads of the follows started: only the newest one's answer is kept.
+    reads: u64,
     _presence: Subscription,
     _status: Subscription,
-    _changes: Subscription,
 }
 
 impl StatusWatch {
@@ -74,34 +72,31 @@ impl StatusWatch {
                 this.read_follows(cx);
             }
         });
-        let changes = cx.observe(&models.notifications, |this: &mut Notifier, rules, cx| {
-            let changes = rules.read(cx).follows();
-            if changes != this.status.changes {
-                this.status.changes = changes;
-                this.read_follows(cx);
-            }
-        });
         Self {
             followed: HashMap::new(),
             catch_ups: models.status.read(cx).catch_ups,
-            changes: models.notifications.read(cx).follows(),
+            reads: 0,
             _presence: presence,
             _status: status,
-            _changes: changes,
         }
     }
 }
 
 impl Notifier {
     /// Reads the follows again, and asks the engine to watch the presence of each.
-    pub(super) fn read_follows(&self, cx: &mut Context<Self>) {
+    pub(super) fn read_follows(&mut self, cx: &mut Context<Self>) {
+        self.status.reads += 1;
+        let read = self.status.reads;
         let core = Arc::clone(&self.core);
         let follows = core.status_follows();
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             let Ok(follows) = follows.await else { return };
             let mris: Vec<String> = follows.into_iter().map(|follow| follow.mri).collect();
-            presence::watch(&*core, &mris);
             let _ = this.update(cx, |this, cx| {
+                if this.status.reads != read {
+                    return;
+                }
+                presence::watch(&*core, &mris);
                 let presences = this.presences.read(cx);
                 let mut followed = HashMap::with_capacity(mris.len());
                 for mri in mris {

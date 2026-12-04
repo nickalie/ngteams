@@ -211,7 +211,8 @@ impl OwnPresence {
             | FeedEvent::Down { .. }
             | FeedEvent::MeetingPushed(_)
             | FeedEvent::NotificationSettings(_)
-            | FeedEvent::TestNotification => {
+            | FeedEvent::TestNotification
+            | FeedEvent::FollowsChanged => {
                 return;
             }
         }

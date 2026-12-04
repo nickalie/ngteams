@@ -391,9 +391,11 @@ first):
 
 Reopened, the dialog shows what was saved. Teams' dialog writes no `alerts` property and no `tag` or `channelTeam`
 keys; the classic client's `alerts` `false` (a muted channel) still keeps the desktop notifier quiet. The native
-dialog keeps keys of `channelNotificationSettings` it doesn't know. The notifier shows a post that doesn't mention the
-account only for "Show in Activity and banner", and such a reply only when replies are included or new threads are
-followed. A failed read leaves the dialog unable to save, so a default never overwrites unread settings.
+dialog keeps keys of `channelNotificationSettings` it doesn't know. For a post that doesn't mention the account, the
+channel's own saved choice (`allNewPosts`) decides whether the notifier shows a banner: only "Show in Activity and
+banner" shows one, and a reply only when replies are included. A channel without its own choice follows the account's
+"Posts in all shown channels" and "Include replies" ([notification-settings.md](notification-settings.md)). A reply in
+a thread the account follows also shows by "Replies to followed threads and posts". A failed read leaves the dialog unable to save, so a default never overwrites unread settings.
 
 ### A channel's email address
 

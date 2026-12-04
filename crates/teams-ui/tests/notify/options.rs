@@ -4,6 +4,7 @@
 
 use teams_core::{Availability, EventResponse, StatusFollow};
 use teams_proto::{AlertSound, MeetingChat};
+use teams_store::{OutboxKind, OutboxState};
 use teams_ui::notify::rules::HIDDEN_PREVIEW;
 use teams_ui::settings::{DismissAfter, ManualStatus, attach_sounds};
 use teams_ui::sounds::SoundEvent;
@@ -444,7 +445,7 @@ fn a_named_alert_sound_obeys_the_app_s_own_sound_switch() {
 }
 
 #[test]
-fn a_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner() {
+fn a_sent_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner() {
     let n = Notifying::start(Settings::default());
     n.rig.cx.run_until_parked();
     let presence = |mri: &str, availability| {
@@ -454,13 +455,8 @@ fn a_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner() {
         });
         n.rig.cx.run_until_parked();
     };
-    let follows_changed = || {
-        n.rig.cx.update(|cx| {
-            n.rig.models.notifications.update(cx, |rules, cx| {
-                rules.follows_changed();
-                cx.notify();
-            });
-        });
+    let settled = |kind, state| {
+        n.rig.send(Event::Outbox(common::outbox_row(7, kind, state)));
         n.rig.cx.run_until_parked();
     };
     presence(LAB_B, Availability::Away);
@@ -469,12 +465,18 @@ fn a_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner() {
         contact: "made-up-contact".to_owned(),
         email: None,
     }];
-    follows_changed();
+    settled(OutboxKind::StatusFollow, OutboxState::Pending);
+    settled(OutboxKind::StatusFollow, OutboxState::Failed);
+    assert!(
+        !n.rig.core.presence_asked.lock().unwrap().contains(&LAB_B.to_owned()),
+        "a follow not sent yet reads nothing"
+    );
+    settled(OutboxKind::StatusFollow, OutboxState::Sent);
     assert!(n.rig.core.presence_asked.lock().unwrap().contains(&LAB_B.to_owned()));
     presence(LAB_B, Availability::Available);
     assert_eq!(n.server.shown().len(), 1, "followed after the start");
     n.rig.core.status_follows.lock().unwrap().clear();
-    follows_changed();
+    settled(OutboxKind::StatusUnfollow, OutboxState::Sent);
     presence(LAB_B, Availability::Offline);
     assert_eq!(n.server.shown().len(), 1, "unfollowed");
 }
