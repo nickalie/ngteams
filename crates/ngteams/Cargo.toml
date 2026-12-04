@@ -338,6 +338,12 @@ name = "qa_blur_call_window"
 harness = false
 
 [[test]]
+# QA of task 1330: the app quits through its tray while the camera blur sets up the GPU, in a call, in the UI
+# sandbox on the mock
+name = "qa_quit_gpu_setup_window"
+harness = false
+
+[[test]]
 # A second test call takes the first one's results window and gets the keyboard, in the UI sandbox on the mock
 name = "second_test_call_window"
 harness = false
