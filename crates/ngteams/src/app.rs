@@ -1032,14 +1032,20 @@ pub const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(1
 /// not ended it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn quit_as_asked(cx: &mut App) {
+    quit_as_asked_ending(crate::run_end::end, cx);
+}
+
+/// [`quit_as_asked`] with the run's end at the limit given as `end`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn quit_as_asked_ending(end: fn(&mut App), cx: &mut App) {
     match desktop(cx) {
         Some(desktop) => desktop.update(cx, Desktop::quit),
         None => quit(cx),
     }
-    end_after(SHUTDOWN_LIMIT, crate::run_end::end, cx);
+    end_after(SHUTDOWN_LIMIT, end, cx);
 }
 
-/// Does `end` after `limit`, unless the run ended before.
+/// Does `end` after `limit`. A run that ended before has exited the process, so the timer does not fire.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn end_after(limit: std::time::Duration, end: fn(&mut App), cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {

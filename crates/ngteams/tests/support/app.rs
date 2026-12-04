@@ -269,21 +269,41 @@ fn account_video_and_device_settings_follow_the_shared_model_after_an_account_is
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn a_quit_that_does_not_end_ends_the_run_at_the_limit() {
-    thread_local! {
-        static ENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    }
-    fn end(_: &mut App) {
-        ENDS.with(|ends| ends.set(ends.get() + 1));
-    }
-    let cx = TestAppContext::single();
-    cx.update(|cx| end_after(SHUTDOWN_LIMIT, end, cx));
+thread_local! {
+    static ENDS_AT_LIMIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn count_end(_: &mut App) {
+    ENDS_AT_LIMIT.with(|ends| ends.set(ends.get() + 1));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn assert_ends_only_at_the_limit(cx: &TestAppContext) {
     let tick = Duration::from_millis(1);
     cx.executor().advance_clock(SHUTDOWN_LIMIT.checked_sub(tick).unwrap());
     cx.run_until_parked();
-    assert_eq!(ENDS.with(std::cell::Cell::get), 0);
+    assert_eq!(ENDS_AT_LIMIT.with(std::cell::Cell::get), 0);
     cx.executor().advance_clock(tick);
     cx.run_until_parked();
-    assert_eq!(ENDS.with(std::cell::Cell::get), 1);
+    assert_eq!(ENDS_AT_LIMIT.with(std::cell::Cell::get), 1);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_quit_asked_before_the_launch_ends_the_run_at_the_limit() {
+    let cx = TestAppContext::single();
+    cx.update(|cx| quit_as_asked_ending(count_end, cx));
+    assert_ends_only_at_the_limit(&cx);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_quit_asked_after_the_launch_ends_the_run_at_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (setup, account) = setup(dir.path(), 1);
+    let cx = TestAppContext::single();
+    open(&cx, &setup, account);
+    cx.update(|cx| quit_as_asked_ending(count_end, cx));
+    assert_ends_only_at_the_limit(&cx);
 }
