@@ -1,10 +1,10 @@
-//! The model input against its plain form, a forgotten segmenter, a camera that changes its size, and a timer of the
-//! segment hand-off on the camera thread (`Segmenter::mask`) at 720p.
+//! The model input against its plain form, the smoothed 8-bit mask against its plain form, a forgotten segmenter, a
+//! camera that changes its size, and a timer of the segment hand-off on the camera thread (`Segmenter::mask`) at 720p.
 
 use std::time::{Duration, Instant};
 
 use super::super::gpu;
-use super::super::segment::{self, MODEL_HEIGHT, MODEL_PIXELS, MODEL_WIDTH, Segmenter};
+use super::super::segment::{self, MODEL_HEIGHT, MODEL_PIXELS, MODEL_WIDTH, Segmenter, Smoothed};
 use super::super::to_usize;
 use super::blur::timed;
 use super::ramp;
@@ -36,8 +36,8 @@ fn sized_frame_at(noise: &mut Noise, (width, height): (u32, u32), middle: usize)
     frame
 }
 
-/// What the segment hand-off costs the camera thread per 720p frame at 30 frames a second with the real model, and
-/// how many new masks it gets a second, in a release build (`cargo test --release -p teams-media segment_hand_off --
+/// What the segment hand-off costs the camera thread per 720p frame at 30 frames a second with the real model, what
+/// the smoothed mask costs the model thread, and how many new masks the camera thread gets a second, in a release build (`cargo test --release -p teams-media segment_hand_off --
 /// --ignored --nocapture`).
 #[test]
 #[ignore = "a timing: run in a release build"]
@@ -51,6 +51,13 @@ fn the_segment_hand_off_of_a_720p_frame() {
         segment::model_input(&frames[turn % frames.len()]);
     });
     println!("model_input at 720p: fastest, median {input:?}");
+    let mut noise = Noise::new(23);
+    let confidence: Vec<f32> = (0..MODEL_PIXELS)
+        .map(|_| f32::midpoint(noise.next_sample(), 1.0))
+        .collect();
+    let (mut smoothed, mut mask) = (Smoothed::default(), Vec::new());
+    let smoothing = timed(|| smoothed.take(confidence.clone(), &mut mask));
+    println!("the smoothed 8-bit mask (on the model thread): fastest, median {smoothing:?}");
     let mut segmenter = Segmenter::default();
     segmenter.settle(&frames[0], Duration::from_secs(10));
     let first = segmenter.taken();
@@ -186,4 +193,83 @@ fn the_mean_through_a_reciprocal_is_the_division_for_every_sum_and_count() {
     }
     assert_eq!(segment::mean_of(100, 0), 0);
     assert_eq!(segment::reciprocals(), segment::RECIPROCALS);
+}
+
+/// The 8-bit value as the camera thread first made it.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to [0, 255] first"
+)]
+fn plain_unit_to_u8(value: f32) -> u8 {
+    (value * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+#[test]
+fn the_8_bit_value_is_its_plain_form() {
+    let mut values: Vec<f32> = (0..=1.01_f32.to_bits()).step_by(97).map(f32::from_bits).collect();
+    for step in 0..=255_u8 {
+        let tie = (f32::from(step) + 0.5) / 255.0;
+        values.extend([tie.next_down(), tie, tie.next_up()]);
+    }
+    values.extend([
+        -1.0,
+        -0.001,
+        -0.0,
+        1.001,
+        2.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        0.5 / 255.0,
+    ]);
+    for value in values {
+        assert_eq!(segment::unit_to_u8(value), plain_unit_to_u8(value), "{value:e}");
+    }
+}
+
+/// The smoothed masks as the camera thread first made them from each new confidence.
+#[derive(Default)]
+struct PlainSmoothed {
+    confidence: Vec<f32>,
+}
+
+impl PlainSmoothed {
+    fn take(&mut self, confidence: Vec<f32>) -> Vec<u8> {
+        if self.confidence.len() == MODEL_PIXELS {
+            for (kept, &new) in self.confidence.iter_mut().zip(&confidence) {
+                *kept = segment::follow(*kept, new);
+            }
+        } else {
+            self.confidence = confidence;
+        }
+        if self.confidence.len() == MODEL_PIXELS {
+            self.confidence.iter().map(|&value| plain_unit_to_u8(value)).collect()
+        } else {
+            vec![0; MODEL_PIXELS]
+        }
+    }
+}
+
+#[test]
+fn the_smoothed_mask_is_its_plain_form() {
+    let mut noise = Noise::new(19);
+    let mut confidences = vec![vec![0.5; 7]];
+    for still in [0.0, 0.0, 0.05, 0.05, 0.3, 1.0, 1.0] {
+        let base: Vec<f32> = (0..MODEL_PIXELS)
+            .map(|_| f32::midpoint(noise.next_sample(), 1.0))
+            .collect();
+        confidences.push(base.clone());
+        confidences.push(
+            base.iter()
+                .map(|&value| (value + still * noise.next_sample()).clamp(0.0, 1.0))
+                .collect(),
+        );
+    }
+    let (mut smoothed, mut plain) = (Smoothed::default(), PlainSmoothed::default());
+    let mut mask = vec![9; 3];
+    for (index, confidence) in confidences.into_iter().enumerate() {
+        smoothed.take(confidence.clone(), &mut mask);
+        assert_eq!(mask, plain.take(confidence), "mask {index}");
+    }
 }

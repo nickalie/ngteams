@@ -4,8 +4,8 @@
 //!
 //! The model runs on a thread of its own (`teams-media-seg`), so the camera's thread never waits for it: each frame
 //! hands it a copy of the frame (the newest one replaces one it hasn't started), and takes the newest mask it made.
-//! The model's thread scales only the frame it takes to the model's size, so a frame that the next one replaces
-//! costs only its copy. The mask so trails the picture by about one run of the model, which the smoothing hides.
+//! The model's thread scales only the frame it takes to the model's size, and smooths each new mask into the 8-bit
+//! mask, so a frame costs the camera's thread only its copy and a swap of buffers. The mask so trails the picture by about one run of the model, which the smoothing hides.
 //! Until the first mask comes (the model loading, a fraction of a second) the whole picture is the background, never
 //! the camera's picture as it is.
 //!
@@ -127,8 +127,10 @@ struct ExchangeState {
     frame: Option<VideoFrame>,
     /// A frame the model is done with, for the camera's thread to copy the next frame into.
     spare: Option<VideoFrame>,
-    /// The newest mask's confidence and its count (from 1).
-    output: Option<(u64, Vec<f32>)>,
+    /// The newest mask and its count (from 1).
+    output: Option<(u64, Vec<u8>)>,
+    /// A mask the camera's thread is done with, for the model's thread to write the next mask into.
+    spare_mask: Option<Vec<u8>>,
     stop: bool,
 }
 
@@ -195,39 +197,72 @@ fn segment_loop(exchange: &Exchange) {
     let mut count = 0_u64;
     let mut said = false;
     let mut input = Vec::new();
+    let mut smoothed = Smoothed::default();
     while let Some(frame) = next_frame(exchange) {
         if gpu.is_none() {
             gpu = super::gpu::ready().map(|ready| ready as Shared);
         }
-        let (confidence, gpu_failed) = timings::time(Stage::Model, || {
+        let (mask, gpu_failed) = timings::time(Stage::Model, || {
             model_input_into(&frame, &mut input);
             exchange.lock().spare = Some(frame);
-            run_once(&mut gpu, &plan, &input)
+            let (confidence, gpu_failed) = run_once(&mut gpu, &plan, &input);
+            let mut mask = exchange.lock().spare_mask.take().unwrap_or_default();
+            smoothed.take(confidence_or_background(confidence, &mut said), &mut mask);
+            (mask, gpu_failed)
         });
         if let Some(error) = gpu_failed {
             super::gpu::disable(&error);
         }
-        let confidence = match confidence {
-            Ok(confidence) => confidence,
-            Err(error) => {
-                if !said {
-                    log::warn!("the person segmentation can't run, the whole picture is the background: {error}");
-                    said = true;
-                }
-                vec![0.0; MODEL_PIXELS]
-            }
-        };
         count += 1;
-        exchange.lock().output = Some((count, confidence));
+        let mut state = exchange.lock();
+        if let Some((_, untaken)) = state.output.replace((count, mask)) {
+            state.spare_mask = Some(untaken);
+        }
     }
 }
 
-/// The segmenter of one camera thread: the model's thread (started on the first frame), and the masks so far.
+/// The model's `confidence`, or no person where it failed (said once, with `said`).
+fn confidence_or_background(confidence: Result<Vec<f32>, String>, said: &mut bool) -> Vec<f32> {
+    confidence.unwrap_or_else(|error| {
+        if !*said {
+            log::warn!("the person segmentation can't run, the whole picture is the background: {error}");
+            *said = true;
+        }
+        vec![0.0; MODEL_PIXELS]
+    })
+}
+
+/// The masks so far, smoothed over frames ([`follow`]), on the model's thread.
+#[derive(Default)]
+pub(super) struct Smoothed {
+    /// Empty before the first mask.
+    confidence: Vec<f32>,
+}
+
+impl Smoothed {
+    /// Takes a new mask's confidence into the ones so far, and writes them into `mask` as 0..=255: all background
+    /// for a confidence that is not model-sized.
+    pub(super) fn take(&mut self, confidence: Vec<f32>, mask: &mut Vec<u8>) {
+        if self.confidence.len() == MODEL_PIXELS {
+            for (kept, &new) in self.confidence.iter_mut().zip(&confidence) {
+                *kept = follow(*kept, new);
+            }
+        } else {
+            self.confidence = confidence;
+        }
+        mask.clear();
+        if self.confidence.len() == MODEL_PIXELS {
+            mask.extend(self.confidence.iter().map(|&value| unit_to_u8(value)));
+        } else {
+            mask.resize(MODEL_PIXELS, 0);
+        }
+    }
+}
+
+/// The segmenter of one camera thread: the model's thread (started on the first frame), and the newest mask taken.
 #[derive(Default)]
 pub(super) struct Segmenter {
     worker: Option<Worker>,
-    /// The masks so far, smoothed; empty before the first.
-    confidence: Vec<f32>,
     /// The count of the newest mask taken.
     taken: u64,
     /// The mask handed out last.
@@ -240,7 +275,6 @@ impl Segmenter {
     /// Forgets the masks so far and stops the model's thread (the effects were turned off).
     pub(super) fn forget(&mut self) {
         self.worker = None;
-        self.confidence.clear();
         self.mask.clear();
         self.taken = 0;
     }
@@ -262,35 +296,18 @@ impl Segmenter {
             copy_frame(frame, &mut copy);
             let mut state = worker.exchange.lock();
             self.spare = state.frame.replace(copy).or_else(|| state.spare.take());
-            let newest = state.output.take_if(|(count, _)| *count > self.taken);
+            if let Some((count, mask)) = state.output.take() {
+                self.taken = count;
+                state.spare_mask = Some(std::mem::replace(&mut self.mask, mask));
+            }
             drop(state);
             worker.exchange.wake.notify_one();
-            if let Some((count, confidence)) = newest {
-                self.taken = count;
-                self.blend(confidence);
-                self.mask.clear();
-            }
         }
         if self.mask.len() != MODEL_PIXELS {
             self.mask.clear();
-            if self.confidence.len() == MODEL_PIXELS {
-                self.mask.extend(self.confidence.iter().map(|&value| unit_to_u8(value)));
-            } else {
-                self.mask.resize(MODEL_PIXELS, 0);
-            }
+            self.mask.resize(MODEL_PIXELS, 0);
         }
         &self.mask
-    }
-
-    /// Takes a new mask's confidence into the ones so far.
-    fn blend(&mut self, confidence: Vec<f32>) {
-        if self.confidence.len() == MODEL_PIXELS {
-            for (kept, &new) in self.confidence.iter_mut().zip(&confidence) {
-                *kept = follow(*kept, new);
-            }
-        } else {
-            self.confidence = confidence;
-        }
     }
 
     /// The count of the newest mask taken.
@@ -299,11 +316,10 @@ impl Segmenter {
         self.taken
     }
 
-    /// Whether the mask comes from the model's confidence, not the all-background fill of a confidence that isn't
-    /// model-sized.
+    /// Whether the mask comes from the model, not the all-background fill before its first mask.
     #[cfg(test)]
     pub(super) fn holds_a_model_mask(&self) -> bool {
-        self.confidence.len() == MODEL_PIXELS
+        self.taken > 0
     }
 
     /// Waits up to `timeout` for the model to have made a mask of `frame` (a test's frame, the same each time).
@@ -446,14 +462,17 @@ fn span(index: usize, count: usize, size: usize) -> (usize, usize) {
     (start, end.min(start + 4))
 }
 
-/// A value in `[0, 1]` as 0..=255.
+/// A value in `[0, 1]` as 0..=255, rounded half away from zero; NaN is 0.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "clamped to [0, 255] first"
 )]
-fn unit_to_u8(value: f32) -> u8 {
-    (value * 255.0).round().clamp(0.0, 255.0) as u8
+pub(super) fn unit_to_u8(value: f32) -> u8 {
+    let scaled = (value * 255.0).clamp(0.0, 255.0);
+    let whole = scaled as u8;
+    // Not `round()`: without SSE4.1 it is a call per value. The fraction is exact, so the result is the same.
+    whole + u8::from(scaled - f32::from(whole) >= 0.5)
 }
 
 fn to_usize(value: u32) -> usize {

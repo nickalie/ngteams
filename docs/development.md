@@ -903,8 +903,8 @@ ngteamsctl wait <kind> [--match REGEX] [--timeout SECONDS] [--chat C] [--from WH
   shows the newest window: the frames, the `dropped` frames (they did not convert), the `adapted` frames (libwebrtc's
   source did not take them: usually its adapter held them back to keep the target frame rate, which falls when CPU or
   bandwidth is low; also when no sink wants them yet, before the answer gives the call a send stream), and the count, mean, p95 and maximum
-  of each stage of a frame. The stages are `decode` (MJPEG), `to_i420`, `segment` (the hand-off to the segmentation: a copy of the frame), `model` (on
-  the model thread: the frame scaled for the model and one run of it), `refine` (the edge), `compose`, `self_view` and `send` (the hand-off to libwebrtc). A stage does
+  of each stage of a frame. The stages are `decode` (MJPEG), `to_i420`, `segment` (the hand-off to the segmentation: a copy of the frame and a swap of the mask buffers), `model` (on
+  the model thread: the frame scaled for the model, one run of it and the smoothed 8-bit mask), `refine` (the edge), `compose`, `self_view` and `send` (the hand-off to libwebrtc). A stage does
   not include the stages inside it. On Linux it also shows the CPU time of the `camera`, `segmentation` and `gpu`
   (`DSU-*` and `DSD-*`) threads, as a share of one core. The app's `debug` log has the same window as one line,
   `camera timings over …`. The window stays after the camera or the call stops, and `camera-stats` shows its age;
