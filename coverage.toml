@@ -108,7 +108,7 @@ context = { "crates/teams-media/src/video/effects.rs" = "ecaddc3f3777c691bda975e
 [unmapped_sources."crates/teams-media/src/video/timings/tests.rs"]
 sha256 = "1a35cffd593fca1ae6fc1a9c698ab7663d3ffcc583e5d07a7f835aa0ee3dee96"
 reason = "unit-test module (the stage clocks, the windows of the meter, the CPU shares and the log line) included only by timings.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-media/src/video/timings.rs" = "759fec00adb855b8ce65c3fa8f85e7588f798e727e34b49dcda09f36ea3848a5" }
+context = { "crates/teams-media/src/video/timings.rs" = "20b7e205e81115e3bf042aaf15b141ff10a1c3f2489ccd1ff1d5b8d0c395fd02" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/blur.rs"]
 sha256 = "26f1046f5a1ce7842ff4f1a4caca522956c7a594c0622ad1b5686e2e3bed790f"
@@ -116,8 +116,8 @@ reason = "unit-test module (the blurred background against its plain f64 form, t
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/handoff.rs"]
-sha256 = "ae09f350ae086fa023a2f4e2d13aa02ebdd5742abff8005f189b5bcaa3b5baa9"
-reason = "unit-test module (the model input against its plain form, the mean through a reciprocal, a forgotten segmenter, a camera that changes its size, and the timer of the segment hand-off) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
+sha256 = "5d0a8e56be2575084f08f92065847793f91de84ebca03328ad2266fa860c94b0"
+reason = "unit-test module (the model input against its plain form, the mean through a reciprocal, the smoothed 8-bit mask against its plain form, a forgotten segmenter, a camera that changes its size, and the timer of the segment hand-off) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/model_run.rs"]
