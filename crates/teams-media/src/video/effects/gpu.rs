@@ -148,7 +148,7 @@ pub(super) fn ready() -> Option<Arc<Gpu>> {
             // a panic outside `caught` also settles, so that an exit does not wait for the full grace
             let started = thread::Builder::new()
                 .name("teams-media-gpu".into())
-                .spawn(|| settle(caught(|| prepare(KINDS)).and_then(std::convert::identity)));
+                .spawn(|| settle(caught(|| prepare(KINDS)).flatten()));
             *state = match started {
                 Ok(_) => State::Preparing,
                 Err(error) => {
@@ -171,6 +171,12 @@ pub(super) fn disable(error: &str) {
 #[cfg(test)]
 pub(super) fn preparing() -> bool {
     matches!(*state(), State::Idle | State::Preparing)
+}
+
+/// Whether the setup settled without a GPU (tests check that a stop at once ends it so).
+#[cfg(test)]
+pub(super) fn off() -> bool {
+    matches!(*state(), State::Off)
 }
 
 /// Keeps what [`prepare`] made of the GPU.

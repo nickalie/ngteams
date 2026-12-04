@@ -1,5 +1,6 @@
 //! QA of task 1330: a process that exits while the GPU's setup runs on its thread exits cleanly when it calls
-//! `before_exit` first, as the app does: the setup stops at its next step, not at the end of the exit's grace.
+//! `before_exit` first, as the app does: the setup stops at its next step, not at the end of the exit's grace. A stop
+//! at once ends it without a GPU; later, a fast adapter can be ready first.
 
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -58,4 +59,7 @@ fn exit_during_the_gpu_setup() {
         waited < gpu::EXIT_GRACE,
         "the exit waited the full grace ({waited:?}), not the setup's step"
     );
+    if delay == 0 {
+        assert!(gpu::off(), "a stop at once let the setup go on to its end");
+    }
 }
