@@ -230,6 +230,7 @@ class TargetTests(unittest.TestCase):
             weights = Path(directory) / "test-times.json"
             weights.write_text(json.dumps({"seconds": {}}))
             with patch.object(TARGETS, "WEIGHTS", weights), patch.object(TARGETS, "download"), \
+                    patch.object(TARGETS, "LARGE_SOURCE", str(ROOT / TARGETS.LARGE_SOURCE)), \
                     patch.object(TARGETS, "measured_weights", return_value={"x/test/one": 5}), \
                     self.assertRaisesRegex(ValueError, "large-call scenes changed"):
                 TARGETS.refresh([1])
