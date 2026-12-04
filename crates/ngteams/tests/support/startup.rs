@@ -217,6 +217,9 @@ pub(super) mod app {
         }
         Ok(launched)
     }
+
+    /// No handler: the test process must keep its own end signals.
+    pub(crate) fn quit_on_end_signals(_: &mut gpui::App) {}
 }
 
 pub(super) mod prompt {

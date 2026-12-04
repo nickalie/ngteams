@@ -3,9 +3,9 @@
 //! - **The menu bar** has the app's menu (Hide ngteams ⌘H, Hide Others ⌥⌘H, Show All, Quit ngteams ⌘Q) and a Window
 //!   menu (Minimize ⌘M, Close Window ⌘W). Close and Minimize act on the key window as its own buttons do, so a call's
 //!   window asks before it closes as it does when its close button is clicked.
-//! - **Quit, from anywhere, is the app's quit** ([`quit`]: the desktop's, as the tray's Quit is elsewhere, so this
-//!   run's notifications are withdrawn and every account's engine shut down first): ⌘Q and the menu's Quit ask it
-//!   directly; the Dock's Quit and a logout or shutdown, which `AppKit` asks of the app's
+//! - **Quit, from anywhere, is the app's quit** ([`crate::app::quit_as_asked`]: the desktop's, as the tray's Quit
+//!   is elsewhere, so this run's notifications are withdrawn and every account's engine shut down first): ⌘Q and the
+//!   menu's Quit ask it directly; the Dock's Quit and a logout or shutdown, which `AppKit` asks of the app's
 //!   delegate (`applicationShouldTerminate:`), are answered "later" and the app's quit begins; once it has ended,
 //!   [`crate::run_end::end`] lets `AppKit` terminate the process ([`answer_terminate`]).
 //! - **The bundle's `GStreamer`** ([`bundled_gstreamer`]): `ngteams.app` carries `GStreamer`'s runtime in
@@ -51,7 +51,7 @@ pub fn install(cx: &mut App) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
     ]);
-    cx.on_action(|_: &Quit, cx| quit(cx));
+    cx.on_action(|_: &Quit, cx| crate::app::quit_as_asked(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -112,16 +112,6 @@ pub fn bundled_gstreamer() {
     }
 }
 
-/// The app's quit asked from macOS's own places (the menu, ⌘Q, the Dock, a logout): the desktop's quit, which
-/// withdraws this run's notifications and stops every account's presence before the engines shut down
-/// ([`crate::app::quit`]); before the launch, the app's quit at once.
-fn quit(cx: &mut App) {
-    match crate::app::desktop(cx) {
-        Some(desktop) => desktop.update(cx, teams_ui::desktop::Desktop::quit),
-        None => crate::app::quit(cx),
-    }
-}
-
 /// The Dock's icon was clicked with no window open: the main window is shown again (opened over the same models).
 pub fn reopened(cx: &mut App) {
     if let Some(desktop) = crate::app::desktop(cx) {
@@ -177,7 +167,7 @@ fn route_terminate(cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         while asked.recv().await.is_ok() {
             log::info!("the app quits: macOS asked it to (the Dock's Quit, a logout)");
-            cx.update(quit);
+            cx.update(crate::app::quit_as_asked);
         }
     })
     .detach();

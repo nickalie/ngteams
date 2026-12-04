@@ -747,7 +747,7 @@ sha256 = "8d50f8b9a2b361fcc27de00212d8004df53a514369801df3bbbc7c172b645c0f"
 reason = "macOS-only notifications (posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
 
 [unmapped_sources."crates/ngteams/src/mac_app.rs"]
-sha256 = "bce49587773b034a594f206ef7a6ac6025dc7bdf4bc4d56ee201a7ac3145060e"
+sha256 = "ca7205193019c311cc07aed95f99fbf38cbac54419c2f7616bad215e85fcc82f"
 reason = "macOS-only menu bar, Dock reopen and AppKit terminate routing; no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]

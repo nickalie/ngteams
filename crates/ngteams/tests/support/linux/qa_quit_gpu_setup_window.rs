@@ -13,7 +13,8 @@
 //!
 //! The SIGTERM test (`sigterm_quit_window`, task 1342) runs the same flow, but the parent sends SIGTERM to the app in
 //! place of the click: 0 and 400 ms into the setup, and after the setup ended. Each exit has status 0, no core dump
-//! and comes within its time. Then a second SIGTERM soon after the first one ends the app at once by the signal.
+//! and comes within its time. Then a second SIGTERM soon after the first one ends the app at once by the signal, and
+//! a SIGHUP soon after a SIGTERM (a session's end) does not stop the clean quit.
 //!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
 //!
@@ -118,6 +119,18 @@ enum Ask {
     Signal,
     /// SIGTERM to the app, and again after [`SECOND_SIGNAL`].
     TwoSignals,
+    /// SIGTERM to the app, and SIGHUP after [`SECOND_SIGNAL`].
+    SignalAndHangUp,
+}
+
+/// The test that runs.
+#[derive(Clone, Copy)]
+#[expect(dead_code, reason = "each of the two test binaries constructs one variant")]
+pub(super) enum Test {
+    /// The tray's Quit of task 1330.
+    TrayQuit,
+    /// The end signals of task 1342.
+    Sigterm,
 }
 
 /// When the quit is asked.
@@ -129,12 +142,11 @@ enum When {
     AfterSetup,
 }
 
-/// With `signals`, the SIGTERM test; else the tray test of task 1330.
-pub(super) fn main(signals: bool) -> ExitCode {
+pub(super) fn main(test: Test) -> ExitCode {
     let outcome = if std::env::var_os(CHILD_ENV).is_some() {
         child()
     } else {
-        parent(&plan(signals))
+        parent(&plan(test))
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -154,19 +166,20 @@ fn say(line: &str) {
 // --- the parent ---
 
 /// The quits of the test, one app for each.
-fn plan(signals: bool) -> Vec<(Ask, When)> {
-    if !signals {
-        return DELAYS_MS
+fn plan(test: Test) -> Vec<(Ask, When)> {
+    match test {
+        Test::TrayQuit => DELAYS_MS
             .into_iter()
             .map(|delay| (Ask::Tray, When::InSetup(delay)))
-            .collect();
+            .collect(),
+        Test::Sigterm => vec![
+            (Ask::Signal, When::InSetup(0)),
+            (Ask::Signal, When::InSetup(400)),
+            (Ask::Signal, When::AfterSetup),
+            (Ask::TwoSignals, When::InSetup(0)),
+            (Ask::SignalAndHangUp, When::InSetup(0)),
+        ],
     }
-    vec![
-        (Ask::Signal, When::InSetup(0)),
-        (Ask::Signal, When::InSetup(400)),
-        (Ask::Signal, When::AfterSetup),
-        (Ask::TwoSignals, When::InSetup(0)),
-    ]
 }
 
 fn parent(plan: &[(Ask, When)]) -> SandboxResult {
@@ -245,6 +258,7 @@ fn quit_name(ask: Ask, when: When) -> String {
         Ask::Tray => "tray Quit",
         Ask::Signal => "SIGTERM",
         Ask::TwoSignals => "two SIGTERMs",
+        Ask::SignalAndHangUp => "SIGTERM and SIGHUP",
     };
     match when {
         When::InSetup(delay) => format!("{ask} {delay} ms into the GPU setup"),
@@ -349,11 +363,17 @@ fn quit_during_the_setup(
             menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
             clicked
         }
-        Ask::Signal => terminate(pid)?,
+        Ask::Signal => send(pid, libc::SIGTERM)?,
         Ask::TwoSignals => {
-            terminate(pid)?;
+            send(pid, libc::SIGTERM)?;
             thread::sleep(SECOND_SIGNAL);
-            terminate(pid)?
+            send(pid, libc::SIGTERM)?
+        }
+        Ask::SignalAndHangUp => {
+            let sent = send(pid, libc::SIGTERM)?;
+            thread::sleep(SECOND_SIGNAL);
+            send(pid, libc::SIGHUP)?;
+            sent
         }
     };
     if ask == Ask::TwoSignals {
@@ -402,12 +422,12 @@ fn wait_until(when: When, setup: Option<&Path>) -> SandboxResult {
     Ok(())
 }
 
-/// SIGTERM to the app; when it was sent.
-fn terminate(pid: u32) -> SandboxResult<Instant> {
+/// `signal` to the app; when it was sent.
+fn send(pid: u32, signal: libc::c_int) -> SandboxResult<Instant> {
     let pid = libc::pid_t::try_from(pid)?;
     let sent = Instant::now();
     // SAFETY: kill(2) only sends a signal to the app that this test started and has not waited for
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+    if unsafe { libc::kill(pid, signal) } != 0 {
         return Err(io::Error::last_os_error().into());
     }
     Ok(sent)
@@ -786,6 +806,8 @@ fn child() -> SandboxResult {
         );
         match launched {
             Ok(launched) => {
+                // as the app's `main` does after the launch
+                app::quit_on_end_signals(cx);
                 settings_when_asked(launched.desktop, cx);
                 say("ready");
             }

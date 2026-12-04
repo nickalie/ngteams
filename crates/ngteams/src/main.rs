@@ -465,6 +465,7 @@ fn run_setup(
         let Some(launched) = launched_or_said(launch, &failed_in_app, cx) else {
             return;
         };
+        app::quit_on_end_signals(cx);
         if let Some(updater) = updater {
             start_updates(updater, &launched, update_in_app, cx);
         }
@@ -726,10 +727,13 @@ fn run_read_only(mode: &ReadOnlyMode) -> Result<Outcome, String> {
             // the control socket only where its runner says (its state dir), never the personal one
             ctl,
         };
-        if let Err(failure) = app::launch(cx, launch) {
-            eprintln!("teams: the window can't be opened: {}", failure.error);
-            failed_in_app.set(true);
-            app::quit_after(failure.stopped, cx);
+        match app::launch(cx, launch) {
+            Ok(_) => app::quit_on_end_signals(cx),
+            Err(failure) => {
+                eprintln!("teams: the window can't be opened: {}", failure.error);
+                failed_in_app.set(true);
+                app::quit_after(failure.stopped, cx);
+            }
         }
     });
     if failed.get() {

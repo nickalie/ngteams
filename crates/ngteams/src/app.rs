@@ -5,7 +5,7 @@
 //! session bus, the calls when the engines have their calling ([`PersonalCalls`]: a call button and "Make a test call", an
 //! incoming call's ringtone, notification and banner, the in-call view, the video switch and the devices in the
 //! settings; one call at a time across the accounts), the sign-out and the quit (the tray's, or an end signal:
-//! `end_signals` on Linux and macOS).
+//! `end_signals` on Linux and macOS, which `main` turns on after the launch).
 //!
 //! **Adding an account** (the rail's "+"): the window asking for the account opens (the first sign-in's), the account
 //! is signed in through the sign-in window off GPUI's foreground ([`crate::accounts::add`]), and once that goes through
@@ -299,20 +299,20 @@ pub fn launch<S: SecretStore + 'static>(cx: &mut App, launch: Launch<S>) -> Resu
     hold(&running, ctl.as_deref(), cx);
     follow_desktop(&desktop, running, cx);
     connect(&desktop, bus, cx);
-    quit_from_the_system(&desktop, cx);
+    #[cfg(target_os = "macos")]
+    crate::mac_app::install(cx);
     Ok(Launched { window, desktop })
 }
 
-/// The quits that the system asks: an end signal, and on macOS its menu bar, Dock and logout.
+/// From now on, an end signal quits the app as the system asks it ([`quit_as_asked`]). `main` calls it after the
+/// launch, so that the lib's tests that launch the app install no process-wide handler.
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "macos")),
-    expect(unused_variables, reason = "Windows asks no quit here")
+    expect(unused_variables, reason = "Windows gets no end signal")
 )]
-fn quit_from_the_system(desktop: &Entity<Desktop>, cx: &mut App) {
+pub fn quit_on_end_signals(cx: &mut App) {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    crate::end_signals::quit_on_signal(desktop, cx);
-    #[cfg(target_os = "macos")]
-    crate::mac_app::install(cx);
+    crate::end_signals::quit_on_signal(cx);
 }
 
 /// Where an account is: the own server's origin it is on (none for Microsoft 365), the tenant its sign-in named.
@@ -1006,7 +1006,7 @@ pub fn open_link(url: String, cx: &mut App) {
 }
 
 /// The running app's desktop; none before the launch.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn desktop(cx: &App) -> Option<Entity<Desktop>> {
     cx.try_global::<Held>()
         .map(|held| held.running.read(cx).desktop.clone())
@@ -1018,6 +1018,17 @@ pub fn quit(cx: &mut App) {
     match cx.try_global::<Held>().map(|held| held.running.clone()) {
         Some(running) => running.update(cx, Running::quit),
         None => crate::run_end::end(cx),
+    }
+}
+
+/// The quit that the system asks (an end signal; on macOS also the menu, ⌘Q, the Dock, a logout): the desktop's quit,
+/// which withdraws this run's notifications and stops every account's presence before the engines shut down
+/// ([`quit`]); before the launch, the app's quit at once.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn quit_as_asked(cx: &mut App) {
+    match desktop(cx) {
+        Some(desktop) => desktop.update(cx, Desktop::quit),
+        None => quit(cx),
     }
 }
 
