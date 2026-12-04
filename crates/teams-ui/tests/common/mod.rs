@@ -207,6 +207,9 @@ pub struct FakeCore {
     pub status_follows: Mutex<Vec<teams_core::StatusFollow>>,
     /// The status follows can't be read while set.
     pub status_follows_unread: Mutex<bool>,
+    /// While set, a read of the status follows is held in `held_status_follows` for the test to answer.
+    pub hold_status_follows: Mutex<bool>,
+    pub held_status_follows: Mutex<Vec<Answer<Vec<teams_core::StatusFollow>>>>,
     /// Every search asked for, its query, in order.
     pub searches: Mutex<Vec<String>>,
     /// What the service's search answers, whatever is asked.
@@ -1056,6 +1059,11 @@ impl Core for FakeCore {
 
     fn status_follows(&self) -> Reply<Vec<teams_core::StatusFollow>> {
         locked(&self.asked).push("status_follows");
+        if *locked(&self.hold_status_follows) {
+            let (answer, reply) = Reply::later();
+            locked(&self.held_status_follows).push(answer);
+            return reply;
+        }
         if *locked(&self.status_follows_unread) {
             return Reply::ready(Err(EngineError::StatusFollowsUnread));
         }

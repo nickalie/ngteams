@@ -2,7 +2,7 @@
 //! levels, channel posts and followed replies, meeting chats, the sounds, the dismiss time, the test notification and
 //! the status notifications. Every id and name is made up.
 
-use teams_core::{Availability, EventResponse, StatusFollow};
+use teams_core::{Availability, EngineError, EventResponse, StatusFollow};
 use teams_proto::{AlertSound, MeetingChat};
 use teams_store::{OutboxKind, OutboxState};
 use teams_ui::notify::rules::HIDDEN_PREVIEW;
@@ -479,4 +479,87 @@ fn a_sent_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner()
     settled(OutboxKind::StatusUnfollow, OutboxState::Sent);
     presence(LAB_B, Availability::Offline);
     assert_eq!(n.server.shown().len(), 1, "unfollowed");
+}
+
+#[test]
+fn an_older_read_of_the_follows_that_ends_later_does_not_replace_a_newer_one() {
+    let n = Notifying::start(Settings::default());
+    n.rig.cx.run_until_parked();
+    let follow = |mri: &str| StatusFollow {
+        mri: mri.to_owned(),
+        contact: "made-up-contact".to_owned(),
+        email: None,
+    };
+    let sent_follow = || {
+        n.rig.send(Event::Outbox(common::outbox_row(
+            7,
+            OutboxKind::StatusFollow,
+            OutboxState::Sent,
+        )));
+        n.rig.cx.run_until_parked();
+    };
+    let presence = |mri: &str, availability| {
+        n.rig.send(Event::Presence {
+            mri: mri.to_owned(),
+            availability,
+        });
+        n.rig.cx.run_until_parked();
+    };
+    presence(LAB_B, Availability::Away);
+    presence(LAB_C, Availability::Away);
+    *n.rig.core.hold_status_follows.lock().unwrap() = true;
+    sent_follow();
+    sent_follow();
+    let mut held = std::mem::take(&mut *n.rig.core.held_status_follows.lock().unwrap());
+    assert_eq!(held.len(), 2);
+    let newer = held.pop().unwrap();
+    let older = held.pop().unwrap();
+    newer.send(Ok(vec![follow(LAB_C)]));
+    n.rig.cx.run_until_parked();
+    older.send(Ok(vec![follow(LAB_B)]));
+    n.rig.cx.run_until_parked();
+    let asked = n.rig.core.presence_asked.lock().unwrap().clone();
+    assert!(asked.contains(&LAB_C.to_owned()));
+    assert!(!asked.contains(&LAB_B.to_owned()), "the older answer is dropped");
+    presence(LAB_B, Availability::Available);
+    assert_eq!(n.server.shown().len(), 0, "not followed by the newer read");
+    presence(LAB_C, Availability::Available);
+    assert_eq!(n.server.shown().len(), 1);
+}
+
+#[test]
+fn a_failed_newer_read_of_the_follows_keeps_an_older_answer() {
+    let n = Notifying::start(Settings::default());
+    n.rig.cx.run_until_parked();
+    let presence = |availability| {
+        n.rig.send(Event::Presence {
+            mri: LAB_B.to_owned(),
+            availability,
+        });
+        n.rig.cx.run_until_parked();
+    };
+    presence(Availability::Away);
+    *n.rig.core.hold_status_follows.lock().unwrap() = true;
+    for _ in 0..2 {
+        n.rig.send(Event::Outbox(common::outbox_row(
+            7,
+            OutboxKind::StatusFollow,
+            OutboxState::Sent,
+        )));
+        n.rig.cx.run_until_parked();
+    }
+    let mut held = std::mem::take(&mut *n.rig.core.held_status_follows.lock().unwrap());
+    let newer = held.pop().unwrap();
+    let older = held.pop().unwrap();
+    newer.send(Err(EngineError::StatusFollowsUnread));
+    n.rig.cx.run_until_parked();
+    older.send(Ok(vec![StatusFollow {
+        mri: LAB_B.to_owned(),
+        contact: "made-up-contact".to_owned(),
+        email: None,
+    }]));
+    n.rig.cx.run_until_parked();
+    assert!(n.rig.core.presence_asked.lock().unwrap().contains(&LAB_B.to_owned()));
+    presence(Availability::Available);
+    assert_eq!(n.server.shown().len(), 1);
 }

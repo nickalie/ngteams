@@ -394,8 +394,10 @@ keys; the classic client's `alerts` `false` (a muted channel) still keeps the de
 dialog keeps keys of `channelNotificationSettings` it doesn't know. For a post that doesn't mention the account, the
 channel's own saved choice (`allNewPosts`) decides whether the notifier shows a banner: only "Show in Activity and
 banner" shows one, and a reply only when replies are included. A channel without its own choice follows the account's
-"Posts in all shown channels" and "Include replies" ([notification-settings.md](notification-settings.md)). A reply in
-a thread the account follows also shows by "Replies to followed threads and posts". A failed read leaves the dialog unable to save, so a default never overwrites unread settings.
+"Posts in all shown channels" and "Include replies" ([notification-settings.md](notification-settings.md)). With or
+without its own choice, the channel's "Follow all new threads" (`followAllRc`) also shows a banner for each reply. A
+reply in a thread the account follows also shows by "Replies to followed threads and posts". A failed read leaves the
+dialog unable to save, so a default never overwrites unread settings.
 
 ### A channel's email address
 

@@ -2,9 +2,10 @@
 //! `Core::status_follows`) becomes available ([`available_line`]) or goes offline ([`offline_line`]).
 //!
 //! The follows are read as the notifier starts, after each catch-up and after each follow or unfollow that was sent
-//! ([`crate::models::FeedEvent::FollowsChanged`]), and the engine is asked to watch their presence. Each change comes from the presence model ([`crate::presence::Presences`]). A person's first known
-//! presence (at the start, or after the engine stopped watching them) shows nothing: only a change from a known
-//! presence does. The banners follow the options as a message's do ([`super::rules::banners_now`]).
+//! ([`crate::models::FeedEvent::FollowsChanged`]), and the engine is asked to watch their presence. Each change
+//! comes from the presence model ([`crate::presence::Presences`]). A person's first known presence (at the start,
+//! or after the engine stopped watching them) shows nothing: only a change from a known presence does. The banners
+//! follow the options as a message's do ([`super::rules::banners_now`]).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -56,8 +57,10 @@ pub(super) struct StatusWatch {
     followed: HashMap<String, Availability>,
     /// The number of catch-ups when the follows were last read.
     catch_ups: u64,
-    /// The number of reads of the follows started: only the newest one's answer is kept.
+    /// The number of reads of the follows started.
     reads: u64,
+    /// The newest read whose answer was kept: an older read's answer that ends later is dropped.
+    applied: u64,
     _presence: Subscription,
     _status: Subscription,
 }
@@ -76,6 +79,7 @@ impl StatusWatch {
             followed: HashMap::new(),
             catch_ups: models.status.read(cx).catch_ups,
             reads: 0,
+            applied: 0,
             _presence: presence,
             _status: status,
         }
@@ -93,9 +97,10 @@ impl Notifier {
             let Ok(follows) = follows.await else { return };
             let mris: Vec<String> = follows.into_iter().map(|follow| follow.mri).collect();
             let _ = this.update(cx, |this, cx| {
-                if this.status.reads != read {
+                if read <= this.status.applied {
                     return;
                 }
+                this.status.applied = read;
                 presence::watch(&*core, &mris);
                 let presences = this.presences.read(cx);
                 let mut followed = HashMap::with_capacity(mris.len());
