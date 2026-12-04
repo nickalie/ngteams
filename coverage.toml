@@ -168,7 +168,7 @@ sha256 = "eac1126557b554aae9c187daa89a44640a3a08fae132c60468def9156fd01f70"
 reason = "module declarations and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-core/src/lib.rs"]
-sha256 = "9dd7f2d54242e1905a39acfc25add1288fb92525a37c9dab6ac48f15ca54a887"
+sha256 = "f6973c5654fa93753b0f0f3fa5b9afe2030fe051f0035ca3dcbf53b7764a6ed0"
 reason = "module declarations, re-exports and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-media/src/lib.rs"]
