@@ -16,6 +16,10 @@
 //! and comes within its time. Then a second SIGTERM soon after the first one ends the app at once by the signal, and
 //! a SIGHUP soon after a SIGTERM (a session's end) does not stop the clean quit.
 //!
+//! The chat test (`end_signals_chat_window`, task 1342) needs no call: in the chat view, SIGINT, SIGHUP and SIGTERM
+//! each quit a new app on one store, with status 0, no core dump and no child process left. After the three quits,
+//! one more app opens the same store and connects.
+//!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
 //!
 //! Without weston 15, niri, `dbus-daemon`, PipeWire or WirePlumber it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
@@ -125,12 +129,14 @@ enum Ask {
 
 /// The test that runs.
 #[derive(Clone, Copy)]
-#[expect(dead_code, reason = "each of the two test binaries constructs one variant")]
+#[expect(dead_code, reason = "each test binary constructs one variant")]
 pub(super) enum Test {
     /// The tray's Quit of task 1330.
     TrayQuit,
     /// The end signals of task 1342.
     Sigterm,
+    /// The end signals of task 1342 in the chat view, each app on the same store.
+    ChatSignals,
 }
 
 /// When the quit is asked.
@@ -145,8 +151,11 @@ enum When {
 pub(super) fn main(test: Test) -> ExitCode {
     let outcome = if std::env::var_os(CHILD_ENV).is_some() {
         child()
+    } else if matches!(test, Test::ChatSignals) {
+        with_mock(chat_signals)
     } else {
-        parent(&plan(test))
+        let plan = plan(test);
+        with_mock(|sandbox, lab, mock| quits_in_the_setup(sandbox, lab, mock, &plan))
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -179,10 +188,14 @@ fn plan(test: Test) -> Vec<(Ask, When)> {
             (Ask::TwoSignals, When::InSetup(0)),
             (Ask::SignalAndHangUp, When::InSetup(0)),
         ],
+        Test::ChatSignals => Vec::new(),
     }
 }
 
-fn parent(plan: &[(Ask, When)]) -> SandboxResult {
+/// The sandbox, the mock and its services for `test`, which gives the evidence's file name and its lines.
+fn with_mock(
+    test: impl FnOnce(&Sandbox, &MockLab, &ChatServiceMock) -> SandboxResult<(&'static str, Vec<String>)>,
+) -> SandboxResult {
     let options = SandboxOptions {
         width: SCREEN.0,
         height: SCREEN.1,
@@ -219,12 +232,29 @@ fn parent(plan: &[(Ask, When)]) -> SandboxResult {
         relay: relay.to_string(),
         dir: dir.path().to_owned(),
     };
+    let (evidence_file, notes) = test(&sandbox, &lab, &mock)?;
+    if let Some(evidence) = std::env::var_os(EVIDENCE_ENV) {
+        fs::create_dir_all(&evidence)?;
+        fs::write(Path::new(&evidence).join(evidence_file), notes.join("\n") + "\n")?;
+    }
+    drop(trouter);
+    say("qa quit gpu setup window: ok");
+    Ok(())
+}
+
+/// Each quit of `plan` in the test call's GPU setup, a new app for each.
+fn quits_in_the_setup(
+    sandbox: &Sandbox,
+    lab: &MockLab,
+    mock: &ChatServiceMock,
+    plan: &[(Ask, When)],
+) -> SandboxResult<(&'static str, Vec<String>)> {
     let mut keys = sandbox.input()?;
     let mut notes = Vec::new();
     let mut setup_start = SETUP_START;
     for (run, &(ask, when)) in plan.iter().enumerate() {
-        let mut a = AppUnderTest::start(&sandbox, &lab, &mock, run)?;
-        let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, (ask, when), setup_start);
+        let mut a = AppUnderTest::start(sandbox, lab, mock, run)?;
+        let outcome = quit_during_the_setup(sandbox, &mut keys, &mut a, (ask, when), setup_start);
         let quit = outcome.map_err(|error| {
             format!(
                 "{}: {error}\n--- a: {}\n--- sandbox{}",
@@ -241,16 +271,119 @@ fn parent(plan: &[(Ask, When)]) -> SandboxResult {
         }
         notes.push(line);
     }
-    if let Some(evidence) = std::env::var_os(EVIDENCE_ENV) {
-        fs::create_dir_all(&evidence)?;
-        fs::write(
-            Path::new(&evidence).join("qa1330-quit-timings.txt"),
-            notes.join("\n") + "\n",
-        )?;
+    Ok(("qa1330-quit-timings.txt", notes))
+}
+
+/// The end signals of [`Test::ChatSignals`], in their order.
+const CHAT_SIGNALS: [(libc::c_int, &str); 3] = [
+    (libc::SIGINT, "SIGINT"),
+    (libc::SIGHUP, "SIGHUP"),
+    (libc::SIGTERM, "SIGTERM"),
+];
+
+/// In the chat view, each of [`CHAT_SIGNALS`] quits a new app on the same store: status 0 within
+/// [`EXIT_AFTER_SETUP`], no core dump and no child process left. Then one more app opens that store and connects.
+fn chat_signals(
+    sandbox: &Sandbox,
+    lab: &MockLab,
+    mock: &ChatServiceMock,
+) -> SandboxResult<(&'static str, Vec<String>)> {
+    let mut notes = Vec::new();
+    for (signal, name) in CHAT_SIGNALS {
+        let mut a = AppUnderTest::start(sandbox, lab, mock, 0)?;
+        let quit = quit_in_the_chat(&mut a, signal).map_err(|error| {
+            format!(
+                "{name} in the chat view: {error}\n--- a: {}\n--- sandbox{}",
+                a.running.fail(&"killed"),
+                sandbox.logs()
+            )
+        })?;
+        let (status, stderr) = a.running.finish(EXIT)?;
+        let line = quit.exited(name, status, &stderr)?;
+        say(&line);
+        notes.push(line);
     }
-    drop(trouter);
-    say("qa quit gpu setup window: ok");
+    let mut again = AppUnderTest::start(sandbox, lab, mock, 0)?;
+    let quit = quit_in_the_chat(&mut again, libc::SIGTERM).map_err(|error| {
+        format!(
+            "the app after the last end signal: {error}\n--- a: {}\n--- sandbox{}",
+            again.running.fail(&"killed"),
+            sandbox.logs()
+        )
+    })?;
+    let (status, stderr) = again.running.finish(EXIT)?;
+    quit.exited("SIGTERM", status, &stderr)?;
+    let line = "the app after the last end signal opened the same store and connected".to_owned();
+    say(&line);
+    notes.push(line);
+    Ok(("qa1342-chat-signals.txt", notes))
+}
+
+/// An end signal sent in the chat view: when, and the app's child processes before it.
+struct ChatQuit {
+    sent: Instant,
+    children: Vec<String>,
+}
+
+impl ChatQuit {
+    /// The timing line, or the error when the app did not exit with status 0 within [`EXIT_AFTER_SETUP`], made a core
+    /// dump or left a child process.
+    fn exited(&self, name: &str, status: ExitStatus, stderr: &str) -> SandboxResult<String> {
+        let took = self.sent.elapsed();
+        if status.core_dumped() || !status.success() {
+            return Err(format!("{name} in the chat view: exited {status}: {stderr}").into());
+        }
+        if took > EXIT_AFTER_SETUP {
+            return Err(format!(
+                "{name} in the chat view: exited {took:?} after the signal, not within {EXIT_AFTER_SETUP:?}"
+            )
+            .into());
+        }
+        let left: Vec<_> = self.children.iter().filter(|child| alive(child)).collect();
+        if !left.is_empty() {
+            return Err(format!("{name} in the chat view: child processes left: {left:?}").into());
+        }
+        Ok(format!(
+            "{name} in the chat view: {status}, gone {took:?} after the signal, {} child processes before, none left",
+            self.children.len()
+        ))
+    }
+}
+
+/// The app connected, with the chat open.
+fn opened_in_the_chat(a: &mut AppUnderTest) -> SandboxResult {
+    a.trace.wait_for("status", "connected")?;
+    a.trace.wait_for("chat", "opened")?;
     Ok(())
+}
+
+/// `signal` to the app in the chat view, and its quit line.
+fn quit_in_the_chat(a: &mut AppUnderTest, signal: libc::c_int) -> SandboxResult<ChatQuit> {
+    opened_in_the_chat(a)?;
+    let pid = a.running.pid();
+    let children = children(pid);
+    let sent = send(pid, signal)?;
+    a.running
+        .line_where(EXIT, |line| line == "quit")
+        .map_err(|error| format!("no quit line: {error:?}"))?;
+    Ok(ChatQuit { sent, children })
+}
+
+/// The PIDs of the child processes of each thread of process `pid`.
+fn children(pid: u32) -> Vec<String> {
+    fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+        .flat_map(|pids| pids.split_whitespace().map(str::to_owned).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Process `pid` runs: it is there and not a zombie.
+fn alive(pid: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|stat| stat.rsplit_once(") ").is_some_and(|(_, rest)| !rest.starts_with('Z')))
 }
 
 fn quit_name(ask: Ask, when: When) -> String {

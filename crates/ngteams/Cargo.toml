@@ -350,6 +350,12 @@ name = "sigterm_quit_window"
 harness = false
 
 [[test]]
+# SIGINT, SIGHUP and SIGTERM quit the app in the chat view, and the next app opens the same store, in the UI sandbox
+# on the mock
+name = "end_signals_chat_window"
+harness = false
+
+[[test]]
 # A second test call takes the first one's results window and gets the keyboard, in the UI sandbox on the mock
 name = "second_test_call_window"
 harness = false
