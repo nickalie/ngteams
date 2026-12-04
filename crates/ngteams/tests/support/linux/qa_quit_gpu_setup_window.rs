@@ -7,8 +7,8 @@
 //! For each delay: a new app places the test call from the settings' Calls page and turns its camera on with
 //! Ctrl+Shift+O. The self view comes, and the GPU setup starts its thread (`teams-media-gpu`) with the model's first
 //! frame. After the delay from that start, the user clicks the tray menu's "Quit". The app exits with status 0 (no
-//! crash in the GPU's driver), within [`EXIT`]. The timings record if the setup's thread was still there at the
-//! click. With no such thread within [`SETUP_START`], or none left at the first quit, the quit stops nothing, so the
+//! crash in the GPU's driver), within [`EXIT`]. The timings record if the setup's thread was still there when the
+//! quit came to `before_exit`. With no such thread within [`SETUP_START`], or none left at the first quit, the quit stops nothing, so the
 //! test fails, unless `QA_QUIT_SKIP_GPU=1` (a host with no GPU, as CI): then it records the skip.
 //!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
@@ -74,6 +74,8 @@ const EVIDENCE_ENV: &str = "QA_QUIT_EVIDENCE";
 const SKIP_GPU_ENV: &str = "QA_QUIT_SKIP_GPU";
 /// The name of the thread that sets the GPU up (`teams_media::video::effects::gpu`).
 const SETUP_THREAD: &str = "teams-media-gpu";
+/// The child's line just before `before_exit`, with the TIDs of its [`SETUP_THREAD`] threads after it.
+const SETUP_AT_EXIT: &str = "gpu-threads-at-exit";
 /// The file in the sandbox dir the parent writes to have the child show the settings or make the test call.
 const SETTINGS_TRIGGER: &str = "settings";
 /// The quit's delays after the setup's thread started, in ms: the setup takes seconds, and its driver loads come first.
@@ -217,7 +219,7 @@ struct Quit {
     clicked: Instant,
     /// The setup's thread started; `false` only with [`SKIP_GPU_ENV`].
     started: bool,
-    /// The setup's thread was still there just before the click.
+    /// The setup's thread was still there when the quit came to `before_exit`.
     running: bool,
 }
 
@@ -225,8 +227,8 @@ impl Quit {
     fn when(&self) -> String {
         match (self.started, self.running) {
             (false, _) => format!("after the self view came (no {SETUP_THREAD} thread, {SKIP_GPU_ENV}=1)"),
-            (true, true) => "after the GPU setup started (it still ran at the click)".to_owned(),
-            (true, false) => "after the GPU setup started (it had ended at the click)".to_owned(),
+            (true, true) => "after the GPU setup started (it still ran at before_exit)".to_owned(),
+            (true, false) => "after the GPU setup started (it had ended at before_exit)".to_owned(),
         }
     }
 }
@@ -263,9 +265,16 @@ fn quit_during_the_setup(
         .into());
     }
     thread::sleep(Duration::from_millis(delay));
-    let running = setup.is_some_and(|task| is_thread(&task, SETUP_THREAD));
     let clicked = Instant::now();
     menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
+    let at_exit = a
+        .running
+        .line_where(EXIT, |line| line.starts_with(SETUP_AT_EXIT))
+        .map_err(|error| format!("no {SETUP_AT_EXIT} line: {error:?}"))?;
+    let running = setup.is_some_and(|task| {
+        let tid = task.file_name().and_then(|tid| tid.to_str()).unwrap_or_default();
+        at_exit.split_whitespace().skip(1).any(|left| left == tid)
+    });
     a.running
         .line_where(EXIT, |line| line == "quit")
         .map_err(|error| format!("no quit line: {error:?}"))?;
@@ -303,6 +312,18 @@ fn find_thread(pid: u32, name: &str) -> Option<PathBuf> {
         .filter_map(Result::ok)
         .map(|task| task.path())
         .find(|task| is_thread(task, name))
+}
+
+/// The TIDs of this process's threads named `name`.
+fn own_threads(name: &str) -> Vec<String> {
+    fs::read_dir("/proc/self/task")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|task| task.path())
+        .filter(|task| is_thread(task, name))
+        .filter_map(|task| task.file_name()?.to_str().map(str::to_owned))
+        .collect()
 }
 
 fn is_thread(task: &Path, name: &str) -> bool {
@@ -646,6 +667,7 @@ fn child() -> SandboxResult {
             }
         }
     });
+    say(&format!("{SETUP_AT_EXIT} {}", own_threads(SETUP_THREAD).join(" ")));
     // as the app's `main` does when its run ends
     teams_media::video::effects::before_exit();
     if let Some(error) = failed.lock().unwrap_or_else(PoisonError::into_inner).take() {
