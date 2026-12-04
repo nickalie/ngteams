@@ -37,8 +37,10 @@ pub struct Capabilities {
     pub apps: bool,
     /// Copilot: the AI workflows.
     pub copilot: bool,
-    /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook" and their mentions.
+    /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook" and their list.
     pub outgoing_webhooks: bool,
+    /// An outgoing webhook in the mention picker: only where its bot MRI is known (an own server's `28:<id>`).
+    pub webhook_mentions: bool,
     /// Teams' own sticker packs in the picker: Microsoft's, which no own server serves.
     pub teams_stickers: bool,
 }
@@ -53,14 +55,19 @@ impl Capabilities {
         apps: true,
         copilot: true,
         outgoing_webhooks: true,
+        webhook_mentions: true,
         teams_stickers: true,
     };
 
-    /// The services `cloud` serves: on Microsoft's all, on an own server those whose GTM `names` holds.
+    /// The services `cloud` serves: on Microsoft's all but the webhooks' mentions (no capture gives a webhook's bot
+    /// MRI there), on an own server those whose GTM `names` holds.
     #[must_use]
     pub fn of(cloud: &Cloud, names: impl Fn(&str) -> bool) -> Self {
         if cloud.is_microsoft() {
-            return Self::ALL;
+            return Self {
+                webhook_mentions: false,
+                ..Self::ALL
+            };
         }
         Self {
             workflows: names(WORKFLOWS_GTM),
@@ -70,6 +77,7 @@ impl Capabilities {
             apps: names(APPS_GTM),
             copilot: names(COPILOT_GTM),
             outgoing_webhooks: names(OUTGOING_WEBHOOKS_GTM),
+            webhook_mentions: names(OUTGOING_WEBHOOKS_GTM),
             teams_stickers: false,
         }
     }
@@ -87,7 +95,14 @@ mod tests {
 
     #[test]
     fn microsoft_serves_every_service_and_an_own_server_what_it_names() {
-        assert_eq!(Capabilities::of(&Cloud::Microsoft, |_| false), Capabilities::ALL);
+        let microsoft = Capabilities::of(&Cloud::Microsoft, |_| false);
+        assert_eq!(
+            microsoft,
+            Capabilities {
+                webhook_mentions: false,
+                ..Capabilities::ALL
+            }
+        );
         let own = Cloud::own("https://own.example.test").unwrap();
         let none = Capabilities::of(&own, |_| false);
         assert_eq!(
@@ -100,6 +115,7 @@ mod tests {
                 apps: false,
                 copilot: false,
                 outgoing_webhooks: false,
+                webhook_mentions: false,
                 teams_stickers: false,
             }
         );
@@ -111,7 +127,7 @@ mod tests {
         assert!(Capabilities::of(&own, |gtm| gtm == RECORDING_GTM).recording);
         assert!(Capabilities::of(&own, |gtm| gtm == COPILOT_GTM).copilot);
         let hooks = Capabilities::of(&own, |gtm| gtm == OUTGOING_WEBHOOKS_GTM);
-        assert!(hooks.outgoing_webhooks && !hooks.apps);
+        assert!(hooks.outgoing_webhooks && hooks.webhook_mentions && !hooks.apps);
         assert!(
             !Capabilities::of(&own, |_| true).teams_stickers,
             "no own server serves Teams' stickers"

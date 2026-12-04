@@ -675,6 +675,17 @@ fn a_private_channels_picker_offers_no_webhook() {
 }
 
 #[test]
+fn the_channels_picker_offers_no_webhook_where_its_bot_mri_is_unknown() {
+    let unknown = teams_core::Capabilities {
+        webhook_mentions: false,
+        ..teams_core::Capabilities::ALL
+    };
+    let (_rig, shell, cx) = in_channel(unknown, TEAM);
+    let (_, offered) = offered(&shell, cx);
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+#[test]
 fn the_channels_picker_offers_the_teams_webhook_without_the_app_catalogue() {
     let (_rig, shell, cx) = in_channel(APPS_OFF, TEAM);
     let (_, offered) = offered(&shell, cx);

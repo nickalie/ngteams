@@ -288,13 +288,15 @@ the post. The web client lists a webhook in the @mention suggestions of a standa
 ### The client
 
 ngteams shows webhooks for an account whose cloud serves them (`teams_core::Capabilities::of`: Microsoft's cloud, and
-an own server while its authz names `outgoingWebhookService`), behind `NGTEAMS_BOTS=1`. Manage team > Apps has
+an own server while its authz names `outgoingWebhookService`). Manage team > Apps has
 "Upload an app" with a menu, and its row "Create an outgoing webhook" opens Teams' dialog (captured): the intro text,
 Name, Callback URL (HTTPS only, else "Not a valid URL") and Description, all three required, and an optional picture
 (PNG only, at most 30 KB). Create stays off until the three fields are good. After a create, the token shows once,
 with "Copy to clipboard". The tab lists the team's webhooks after its apps. For an owner, a webhook has Edit ("Edit an
 outgoing webhook", Save) and Remove, which asks first (own design: not captured). A list read makes each webhook a
 known bot for the run, so the mention picker of the team's standard channels offers it (not of its private or shared
-channels). A mention of it is a bot's mention (`mentionType` `bot`) with the webhook's id as `appId` (own design). Its
+channels), only on an own server: on Microsoft's cloud, the webhook's bot MRI is not captured
+(`teams_core::Capabilities::webhook_mentions`). A create whose answer gives no id or token still closes the dialog, and
+the list read that follows shows the webhook. A mention of it is a bot's mention (`mentionType` `bot`) with the webhook's id as `appId` (own design). Its
 replies show its name, its picture and an "App" mark. A card in a reply shows as any bot's card.
 

@@ -1779,7 +1779,7 @@ async fn a_create_on_a_team_with_the_interceptor_sends_only_the_definition() {
 }
 
 #[tokio::test]
-async fn a_wrong_picture_a_failed_membership_read_or_an_answer_without_a_token_makes_nothing() {
+async fn a_wrong_picture_or_a_failed_membership_read_makes_nothing_and_a_tokenless_answer_shows_no_token() {
     let rig = setup().await;
     for picture in [b"GIF89a made-up".to_vec(), [WEBHOOK_PNG, &vec![0; 30 * 1024]].concat()] {
         let refused = create(&rig, "Build bot", teams_proto::WebhookPicture::Set(picture)).await;
@@ -1813,8 +1813,8 @@ async fn a_wrong_picture_a_failed_membership_read_or_an_answer_without_a_token_m
         .await;
     let tokenless = create(&rig, "Build bot", teams_proto::WebhookPicture::Keep).await;
     assert!(
-        matches!(tokenless, Err(EngineError::TeamNotChanged { code: None })),
-        "{tokenless:?}"
+        matches!(&tokenless, Ok(written) if written.created_webhook.is_none()),
+        "a create the service took is not a failure: {tokenless:?}"
     );
 }
 

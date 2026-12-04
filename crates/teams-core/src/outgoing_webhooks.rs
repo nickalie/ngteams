@@ -5,8 +5,9 @@
 //!   picture, its AMS object and bytes; then the new definition. The answer's id and token are the result.
 //! - **Edit**: a new picture's object and bytes first; then the whole definition with the webhook's current token.
 //!
-//! Each write is a one-attempt team write through the outbox ([`crate::team_admin`]); the read goes through the
-//! client's read path. A picture that is not a PNG of at most 30 KB is refused before any request, and so is an edit
+//! Each write is a one-attempt team write through the outbox ([`crate::team_admin`]), the picture's as a picture
+//! write; the read goes through the client's read path. A create that the service took but whose answer gives no id
+//! or token still succeeds, with no webhook to show. A picture that is not a PNG of at most 30 KB is refused before any request, and so is an edit
 //! of a webhook whose token the list did not give. A failed step stops the steps after it.
 
 use teams_proto::{
@@ -17,7 +18,7 @@ use teams_proto::{
 
 use crate::engine::EngineError;
 use crate::outbox::Outbox;
-use crate::team_admin::{TeamWritten, send};
+use crate::team_admin::{Lane, TeamWritten, send, send_as};
 
 fn not_changed() -> EngineError {
     EngineError::TeamNotChanged { code: None }
@@ -87,12 +88,13 @@ where
         manifest: manifest.clone(),
     };
     let body = send(outbox, &definition).await?;
-    let Some(created) = manifest.created(team, &body) else {
+    let created = manifest.created(team, &body);
+    if created.is_none() {
+        // The service made the webhook: a failure here would let a second Create make a second one.
         log::info!("an outgoing webhook's create answer gave no id or no token");
-        return Err(not_changed());
-    };
+    }
     Ok(TeamWritten {
-        created_webhook: Some(created),
+        created_webhook: created,
         ..TeamWritten::default()
     })
 }
@@ -158,7 +160,7 @@ where
     T: Transport<Error = HttpError>,
 {
     let create = CreateWebhookPicture::new(team).ok_or_else(not_changed)?;
-    let answer = send(outbox, &create).await?;
+    let answer = send_as(outbox, &create, Lane::Picture).await?;
     let object = CreatePicture::read_answer(&answer).ok_or_else(|| {
         log::info!("the picture service's answer named no object");
         not_changed()
@@ -168,6 +170,6 @@ where
         bytes: bytes.to_vec(),
     };
     let upload = UploadPicture::new(&object, &picture).ok_or_else(not_changed)?;
-    send(outbox, &upload).await?;
+    send_as(outbox, &upload, Lane::Picture).await?;
     webhook_picture_url(client.transport().cloud(), &object).ok_or_else(not_changed)
 }

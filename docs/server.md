@@ -1329,7 +1329,8 @@ Keys in the bucket: `ams/<object>/<version>` (pictures: each upload of an object
 the database names the one the object reads from), `drive/<item>` (files), `drive-thumbnails/<item>/…` (thumbnails),
 `profile-pictures/<account>/<upload>` (an account's picture), and `outgoing-webhooks/<webhook>/pictures/<upload>`
 (a webhook's picture from before the app definitions; a new picture is an AMS object). The server drops such a
-picture when an owner changes or removes its webhook.
+picture when an owner changes or removes its webhook. Such a picture no longer shows after the upgrade; the webhook's
+owner sets a new one with Edit.
 
 ## Pictures, files and link previews
 
