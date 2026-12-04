@@ -53,6 +53,12 @@ pub enum OutboxKind {
     ActivityRestoreApp,
     /// A conversation marked unread from a message on, or that mark ended.
     UnreadMark,
+    /// One notification option of the account changed.
+    NotificationSetting,
+    /// A person's status followed.
+    StatusFollow,
+    /// A person's status no longer followed.
+    StatusUnfollow,
 }
 
 /// Where a row stands.
@@ -114,6 +120,9 @@ text_enum!(OutboxKind {
     ActivityTurnOffApp => "activity_turn_off_app",
     ActivityRestoreApp => "activity_restore_app",
     UnreadMark => "unread_mark",
+    NotificationSetting => "notification_setting",
+    StatusFollow => "status_follow",
+    StatusUnfollow => "status_unfollow",
 });
 
 text_enum!(OutboxState {

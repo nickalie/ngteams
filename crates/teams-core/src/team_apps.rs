@@ -31,6 +31,14 @@ pub(crate) enum TeamAppsAsk {
     NotificationSettings {
         reply: Responder<Option<teams_proto::UserGraphSettings>>,
     },
+    /// The account's notification settings ([`crate::notification_settings`]).
+    Notifications {
+        reply: Responder<teams_proto::NotificationSettings>,
+    },
+    /// The people whose status the account follows.
+    StatusFollows {
+        reply: Responder<Vec<crate::notification_settings::StatusFollow>>,
+    },
     Definition {
         id: String,
         reply: Responder<Option<teams_proto::AppDefinition>>,
@@ -120,6 +128,7 @@ where
             client: Arc::clone(&self.client),
             app_definitions: Arc::clone(&self.app_definitions),
             bots: Arc::clone(&self.bots),
+            notifications: Arc::clone(&self.notifications),
         }
     }
 }
@@ -131,6 +140,7 @@ pub(crate) struct AppReads<C> {
     client: Arc<teams_proto::Client<teams_proto::HttpTransport<C>>>,
     app_definitions: Arc<AppDefinitionsCache>,
     bots: Arc<BotIndex>,
+    notifications: Arc<crate::notification_settings::NotificationCache>,
 }
 
 impl<C: Credentials + 'static> AppReads<C> {
@@ -164,10 +174,41 @@ impl<C: Credentials + 'static> AppReads<C> {
         }
     }
 
+    /// Answers the team creation's reads: the templates, a template, the owned groups and a default picture.
+    fn answer_team_creation(&self, ask: TeamAppsAsk) {
+        match ask {
+            TeamAppsAsk::Templates { reply } => self.spawn_read(reply, async move |client| {
+                read_body(client, &TeamTemplates)
+                    .await
+                    .map_or_else(Vec::new, |body| TeamTemplates::read_answer(&body))
+            }),
+            TeamAppsAsk::Template { id, reply } => self.spawn_read(reply, async move |client| {
+                read_body(client, &TeamTemplateRead { id })
+                    .await
+                    .and_then(|body| TeamTemplateRead::read_answer(&body))
+            }),
+            TeamAppsAsk::OwnedGroups { reply } => self.spawn_read(reply, async move |client| {
+                read_body(client, &OwnedGroups)
+                    .await
+                    .and_then(|body| OwnedGroups::read_answer(&body))
+            }),
+            TeamAppsAsk::DefaultPicture { name, reply } => self.spawn_read(reply, async move |client| {
+                read_body(client, &DefaultTeamPicture { name })
+                    .await
+                    .filter(|bytes| !bytes.is_empty())
+            }),
+            _ => {}
+        }
+    }
+
     /// Answers `ask`.
     pub(crate) fn answer(&self, ask: TeamAppsAsk) {
         match ask {
             TeamAppsAsk::NotificationSettings { reply } => self.spawn_read(reply, notification_settings),
+            TeamAppsAsk::Notifications { reply } => {
+                crate::notification_settings::answer(&self.client, &self.notifications, reply);
+            }
+            TeamAppsAsk::StatusFollows { reply } => crate::notification_settings::status_follows(&self.client, reply),
             TeamAppsAsk::Definition { id, reply } => {
                 let cache = Arc::clone(&self.app_definitions);
                 let bots = Arc::clone(&self.bots);
@@ -222,26 +263,10 @@ impl<C: Credentials + 'static> AppReads<C> {
                     .await
                     .and_then(|body| ChannelAnalyticsRead::read_answer(&body))
             }),
-            TeamAppsAsk::Templates { reply } => self.spawn_read(reply, async move |client| {
-                read_body(client, &TeamTemplates)
-                    .await
-                    .map_or_else(Vec::new, |body| TeamTemplates::read_answer(&body))
-            }),
-            TeamAppsAsk::Template { id, reply } => self.spawn_read(reply, async move |client| {
-                read_body(client, &TeamTemplateRead { id })
-                    .await
-                    .and_then(|body| TeamTemplateRead::read_answer(&body))
-            }),
-            TeamAppsAsk::OwnedGroups { reply } => self.spawn_read(reply, async move |client| {
-                read_body(client, &OwnedGroups)
-                    .await
-                    .and_then(|body| OwnedGroups::read_answer(&body))
-            }),
-            TeamAppsAsk::DefaultPicture { name, reply } => self.spawn_read(reply, async move |client| {
-                read_body(client, &DefaultTeamPicture { name })
-                    .await
-                    .filter(|bytes| !bytes.is_empty())
-            }),
+            ask @ (TeamAppsAsk::Templates { .. }
+            | TeamAppsAsk::Template { .. }
+            | TeamAppsAsk::OwnedGroups { .. }
+            | TeamAppsAsk::DefaultPicture { .. }) => self.answer_team_creation(ask),
             ask @ (TeamAppsAsk::OutgoingWebhooks { .. } | TeamAppsAsk::OutgoingWebhookPicture { .. }) => {
                 self.answer_webhooks(ask);
             }

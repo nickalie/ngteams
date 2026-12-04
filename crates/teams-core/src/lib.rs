@@ -53,6 +53,7 @@ pub mod channels;
 pub mod emoticons;
 pub mod engine;
 pub mod file_content;
+pub mod notification_settings;
 pub mod outbox;
 pub mod own_presence;
 pub mod pictures;
@@ -86,6 +87,7 @@ pub use engine::{
     OwnStatus, Parts, Push, Reply, Source, TranscriptWrite,
 };
 pub use file_content::FileStream;
+pub use notification_settings::StatusFollow;
 pub use outbox::{
     Arrival, CHECK_RETRY_WAIT, CallRetries, CallTried, Clock, Command, ConversationSync, DueFailed, Holds, Lane,
     MAX_ATTEMPTS, MAX_FAILED_CHECKS, MAX_TRANSIENT_WAIT, Outbox, OutboxError, RESEND_MAX_WAIT, RESEND_WAIT, Received,

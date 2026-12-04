@@ -515,6 +515,16 @@ pub trait Core: Send + Sync + 'static {
     fn app_notification_settings(&self) -> Reply<Option<teams_proto::UserGraphSettings>> {
         Reply::ready(Ok(None))
     }
+    /// The account's notification settings: the engine's copy, or a read now. Each change goes through
+    /// [`Core::write`] as `Action::NotificationSetting`. A fake core can't read them.
+    fn notification_settings(&self) -> Reply<teams_proto::NotificationSettings> {
+        Reply::ready(Err(teams_core::EngineError::NotificationSettingsUnread))
+    }
+    /// The people whose status the account follows, read now. A follow and its end go through [`Core::write`] as
+    /// `Action::StatusFollow` and `Action::StatusUnfollow`. A fake core follows nobody.
+    fn status_follows(&self) -> Reply<Vec<teams_core::StatusFollow>> {
+        Reply::ready(Ok(Vec::new()))
+    }
     /// The account's cached app definition, shared with Activity notification writes. A fake core has none.
     fn app_definition(&self, _id: String) -> Reply<Option<teams_proto::AppDefinition>> {
         Reply::ready(Ok(None))
@@ -855,6 +865,14 @@ impl Core for EngineRequests {
 
     fn app_notification_settings(&self) -> Reply<Option<teams_proto::UserGraphSettings>> {
         EngineRequests::app_notification_settings(self)
+    }
+
+    fn notification_settings(&self) -> Reply<teams_proto::NotificationSettings> {
+        EngineRequests::notification_settings(self)
+    }
+
+    fn status_follows(&self) -> Reply<Vec<teams_core::StatusFollow>> {
+        EngineRequests::status_follows(self)
     }
 
     fn app_definition(&self, id: String) -> Reply<Option<teams_proto::AppDefinition>> {

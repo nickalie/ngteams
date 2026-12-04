@@ -143,6 +143,57 @@ impl UserGraphSettings {
         }
     }
 
+    /// The Calendar level of the activity types `types`, read from the first, and whether its form is known. No entry
+    /// is "Show in Activity"; the generation `false` is Off and the toast `true` is a banner.
+    #[must_use]
+    pub fn calendar_level(&self, types: &[&str]) -> (crate::Level, bool) {
+        let Some(key) = types.first() else {
+            return (crate::Level::Activity, true);
+        };
+        let Some(setting) = self.0.get(crate::CALENDAR_APP) else {
+            return (crate::Level::Activity, true);
+        };
+        let value = |category: &str| setting.get(category).and_then(|category| category.get(*key));
+        match (value("activityGenerationSettings"), value("toastSettings")) {
+            (Some(Value::Bool(false)), _) => (crate::Level::Off, true),
+            (None | Some(Value::Bool(true)), Some(Value::Bool(true))) => (crate::Level::Banner, true),
+            (None | Some(Value::Bool(true)), None | Some(Value::Bool(false))) => (crate::Level::Activity, true),
+            _ => (crate::Level::Activity, false),
+        }
+    }
+
+    /// Sets the Calendar activity types `types` to `level`: the generation and the toast `true` for a banner, the
+    /// toast `false` for "Show in Activity", both `false` for Off. Every other preference stays, and on an error
+    /// nothing changes.
+    ///
+    /// # Errors
+    /// Returns [`UserGraphSettingsError`] if the Calendar entry or a category has an unknown shape.
+    pub fn set_calendar(&mut self, types: &[&str], level: crate::Level) -> Result<(), UserGraphSettingsError> {
+        let (generation, toast) = match level {
+            crate::Level::Banner => (true, true),
+            crate::Level::Activity => (true, false),
+            crate::Level::Off => (false, false),
+        };
+        let mut changed = self.0.clone();
+        let setting = changed
+            .entry(crate::CALENDAR_APP)
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+            .ok_or(UserGraphSettingsError)?;
+        for (key, on) in [("activityGenerationSettings", generation), ("toastSettings", toast)] {
+            let category = setting
+                .entry(key)
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .ok_or(UserGraphSettingsError)?;
+            for kind in types {
+                category.insert((*kind).to_owned(), Value::Bool(on));
+            }
+        }
+        self.0 = changed;
+        Ok(())
+    }
+
     /// The complete setting, as the write's JSON string value.
     #[must_use]
     pub fn json_text(&self) -> String {

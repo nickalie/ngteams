@@ -196,6 +196,9 @@ fn handle(state: &mut State, request: &Request) -> ResponseTemplate {
     if let Some(answer) = crate::outgoing_webhooks::serve(state, request) {
         return answer;
     }
+    if let Some(answer) = crate::contacts::serve(state, request) {
+        return answer;
+    }
     if let Some(answer) = crate::team_pages::serve(request) {
         return answer;
     }
@@ -286,31 +289,36 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
 
 fn user_properties(state: &mut State, call: &Call<'_>, write: bool) -> ResponseTemplate {
     if !write {
-        return state.user_graph_settings.get(&call.caller).map_or_else(
+        return state.user_properties.get(&call.caller).map_or_else(
             || {
                 json(
                     404,
                     &serde_json::json!({"errorCode": 404, "standardizedError": {"errorCode": 404, "errorSubCode": 1}}),
                 )
             },
-            |settings| json(200, &serde_json::json!({"userGraphSettings": settings})),
+            |properties| json(200, &Value::Object(properties.clone())),
         );
     }
     let Some(body) = call.object().filter(|body| body.len() == 1) else {
         return status(400);
     };
-    if call.query("name") != Some("userGraphSettings") {
+    let Some(name) = call
+        .query("name")
+        .filter(|name| matches!(*name, "userGraphSettings" | "userPersonalSettings"))
+    else {
         return status(400);
-    }
-    let Some(settings) = body.get("userGraphSettings").and_then(Value::as_str) else {
+    };
+    let Some(settings) = body.get(name).and_then(Value::as_str) else {
         return status(400);
     };
     if serde_json::from_str::<serde_json::Map<String, Value>>(settings).is_err() {
         return status(400);
     }
     state
-        .user_graph_settings
-        .insert(call.caller.clone(), settings.to_owned());
+        .user_properties
+        .entry(call.caller.clone())
+        .or_default()
+        .insert(name.to_owned(), Value::from(settings));
     status(200)
 }
 

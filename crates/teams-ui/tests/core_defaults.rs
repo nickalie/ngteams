@@ -431,6 +431,11 @@ fn team_directories_and_apps_are_empty() {
         ("team_picture", none(core.team_picture(picture))),
         ("team_apps", empty(core.team_apps("team".into()))),
         ("app_store", empty(core.app_store())),
+        (
+            "notification_settings",
+            refused(core.notification_settings(), "NotificationSettingsUnread"),
+        ),
+        ("status_follows", empty(core.status_follows())),
         ("app_definition", none(core.app_definition("app".into()))),
         (
             "app_picture",

@@ -807,3 +807,89 @@ async fn a_directory_that_cant_be_read_answers_unavailable_and_a_token_from_befo
     assert_eq!(post(short_profiles, &middle_tier, json!([])).await, 401);
     office.server.stop().await;
 }
+
+/// Waits until `seat`'s engine tells of notification settings that `wanted` accepts.
+async fn settings_told(seat: &mut Seat, wanted: impl Fn(&teams_proto::NotificationSettings) -> bool) {
+    let wait = async {
+        while let Some(event) = seat.engine.next_event().await {
+            if matches!(&event, Event::NotificationSettings(settings) if wanted(settings)) {
+                return true;
+            }
+        }
+        false
+    };
+    assert_eq!(tokio::time::timeout(WAIT, wait).await, Ok(true), "no settings came");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_follow_and_a_notification_setting_reach_only_their_account() {
+    use teams_proto::{EmailDelay, NotificationChange};
+    use teams_store::OutboxState;
+
+    for backend in backends() {
+        let office = Office::open(backend).await;
+        let mut ada = Seat::start(&office.server, &office.server, "ada@own.test", &office.a).await;
+        let mut other = Seat::start(&office.server, &office.server, "ada@own.test", &office.a).await;
+        let bert = Seat::start(&office.server, &office.server, "bert@own.test", &office.b).await;
+        assert!(ada.engine.status_follows().await.unwrap().is_empty());
+
+        let row = ada
+            .engine
+            .write(Action::StatusFollow {
+                mri: Mri::new(mri(&office.b)),
+            })
+            .await
+            .unwrap();
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+        let follows = ada.engine.status_follows().await.unwrap();
+        assert_eq!(follows.len(), 1);
+        assert_eq!(follows[0].mri, mri(&office.b));
+        assert_eq!(Some(follows[0].contact.clone()), row.message_id);
+        assert_eq!(follows[0].email.as_deref(), Some("bert@own.test"));
+        assert!(bert.engine.status_follows().await.unwrap().is_empty());
+        let again = ada
+            .engine
+            .write(Action::StatusFollow {
+                mri: Mri::new(mri(&office.b)),
+            })
+            .await
+            .unwrap();
+        assert_eq!(again.message_id, row.message_id, "one contact for each person");
+        let stranger = Action::StatusFollow {
+            mri: Mri::new(mri(&uuid::Uuid::new_v4().to_string())),
+        };
+        assert_eq!(ada.engine.write(stranger).await.unwrap().state, OutboxState::Failed);
+        let row = ada
+            .engine
+            .write(Action::StatusUnfollow {
+                follow: follows[0].clone(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+        assert!(ada.engine.status_follows().await.unwrap().is_empty());
+
+        // the account's other client hears of the change and reads it; another account keeps its defaults
+        other.engine.notification_settings().await.unwrap();
+        let row = ada
+            .engine
+            .write(Action::NotificationSetting {
+                change: NotificationChange::MissedActivityEmails(EmailDelay::Daily),
+            })
+            .await
+            .unwrap();
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+        let daily = |settings: &teams_proto::NotificationSettings| settings.missed_activity_emails == EmailDelay::Daily;
+        settings_told(&mut ada, daily).await;
+        settings_told(&mut other, daily).await;
+        assert!(daily(&other.engine.notification_settings().await.unwrap()));
+        assert_eq!(
+            bert.engine.notification_settings().await.unwrap(),
+            teams_proto::NotificationSettings::default()
+        );
+        for seat in [ada, other, bert] {
+            seat.engine.shutdown();
+        }
+        office.server.stop().await;
+    }
+}

@@ -47,6 +47,9 @@ pub(super) fn action(action: &Action) -> String {
         Action::ActivityUndoTurnOffApp { row } => format!("activity app setting restored from row {row}"),
         Action::ActivityTurnOffApp { item } => format!("activity app turned off for item {item}"),
         Action::ActivityAllRead => "all activity marked read".to_owned(),
+        Action::NotificationSetting { change } => format!("notification setting {change:?}"),
+        Action::StatusFollow { mri } => format!("status of {mri} followed"),
+        Action::StatusUnfollow { follow } => format!("status of {} no longer followed", follow.mri),
         Action::MarkUnread {
             conversation,
             message_id: Some(message_id),
@@ -174,6 +177,7 @@ fn plain(event: &Event) -> String {
         Event::Profile { mri } => format!("profile of {mri} changed"),
         Event::Presence { mri, availability } => format!("presence of {mri}: {availability:?}"),
         Event::Teams => "the teams changed".to_owned(),
+        Event::NotificationSettings(_) => "the notification settings changed".to_owned(),
         Event::Indexed { messages } => format!("search backfill over: {messages} message(s) indexed"),
         Event::IncomingCall(incoming) => format!(
             "incoming call {} from {}{}",

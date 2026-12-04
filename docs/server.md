@@ -1848,6 +1848,22 @@ The reads, each for any account that can sign in:
     on) and no working hours are named.
   - `api/v1/oofstatus`: `outOfOfficeState` `Disabled`, or `AlwaysEnabled` while automatic replies are on.
 
+Each account also has contacts on the middle tier (`status_contacts`), which "Manage status notifications" uses
+(`docs/protocol/notification-settings.md`). They reach only their owner:
+
+- `GET <middle tier>/beta/contactsv3/` lists the contacts: `{"value": [contact], "deltaToken"}`. A contact has
+  `id`, `mri`, `names` (empty), `defaultEmail` and `displayName` (the person's address and name), and `systemTags`:
+  `[{"displayName": "Tagged"}]` while the owner follows the person's status, else empty. The server does not read a
+  `deltaToken`: each read lists every contact.
+- `POST <middle tier>/beta/contactsv3/` with the person's `mri` and the tag `Tagged` follows the person: a new
+  contact (201), or the owner's contact of the person tagged again (200). A person who is not an account of the
+  server, or who is disabled, is 404.
+- `PATCH <middle tier>/beta/contactsv3/<id>?isConcatenatedId=false` with the contact's `id` and the tag
+  `{"displayName": "Tagged", "action": "Delete"}` ends the follow (200 and the contact; 404 for a contact the caller
+  does not have).
+
+The server sends no status notification itself: the client watches the presence of the people it follows.
+
 The team pickers' people searches are in [Teams and channels](#teams-and-channels).
 
 ## Search
@@ -1917,7 +1933,8 @@ horizon update, which must never mark another member's conversation read. A conv
 `consumptionHorizonBookmark` ("Mark as unread" and its end) is kept the same way, per `(chat, account)`: its listing
 and its own endpoints only, and other members are told nothing.
 
-Own user properties persist `userGraphSettings` as its native JSON text and `appConsumptionHorizon` as JSON text
+Own user properties persist `userGraphSettings` and `userPersonalSettings` (the notification settings,
+`docs/protocol/notification-settings.md`) as their native JSON text, and `appConsumptionHorizon` as JSON text
 or an object. Mark-all-read may be reset, as in Teams. Writes retain the account's other properties and publish
 `CustomUserProperties` only to that account. An account with no own properties receives the native 404/subcode-1
 shape that the client treats as empty preferences.

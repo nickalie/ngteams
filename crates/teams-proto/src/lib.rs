@@ -27,6 +27,14 @@ pub use channel_sections::{ChannelSection, ChannelSectionAction, ChannelSectionW
 pub use write::{ChannelChange, ChannelData, ChannelEmail, ChannelRead, ChannelTarget, ChannelWrite, EmailSenders};
 pub use write::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
 mod activity_settings;
+mod notification_settings;
+mod status_contacts;
+pub use notification_settings::{
+    AlertSound, CALENDAR_APP, CALENDAR_FORWARD_TYPES, CALENDAR_INVITE_TYPES, EmailDelay, Level, MeetingChat,
+    NotificationChange, NotificationSettings, PersonalSettings, PersonalSettingsError, UrgentSound,
+};
+pub use status_contacts::{CONTACTS_PAGE, StatusContact, StatusContactsError, StatusContactsRead, TAGGED};
+pub use write::{FollowStatus, SetUserPersonalSettings, UnfollowStatus};
 mod app_picture;
 mod apps;
 pub use app_picture::{APP_PICTURES_HOST, APP_PICTURES_PATH, AppPicture, STATIC_APP_PICTURES_HOST};

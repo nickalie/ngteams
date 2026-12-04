@@ -363,7 +363,12 @@ impl Models {
             // how the push channel's registration went and a waiting transient's send (told on the feed, for the own
             // presence's policy), the search backfill over: nothing a view shows
             // a meeting's start the calling service pushed: told on the feed only
-            Event::Registration(_) | Event::Transient(..) | Event::Indexed { .. } | Event::MeetingStarted(_) => {}
+            // a settings view asks for the notification settings itself
+            Event::Registration(_)
+            | Event::Transient(..)
+            | Event::Indexed { .. }
+            | Event::MeetingStarted(_)
+            | Event::NotificationSettings(_) => {}
         }
     }
 

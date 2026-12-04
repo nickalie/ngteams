@@ -244,12 +244,15 @@ fn the_captured_chat_updates_read_as_a_chat_update_and_the_read_horizon() {
 }
 
 #[test]
-fn the_accounts_own_properties_are_read_only_for_its_mark_all_read_horizon() {
+fn the_accounts_own_properties_are_read_for_its_mark_all_read_horizon_and_its_settings() {
     let body = |resource: Value| json!({"resourceType": "CustomUserProperties", "resource": resource}).to_string();
     assert_eq!(
         ChatEvent::from_body(&body(json!({"appConsumptionHorizon": "{\"chat\":5,\"channel\":7}"}))),
         ChatEvent::AppReadHorizon(AppConsumptionHorizon { chat: 5, channel: 7 })
     );
+    for name in ["userPersonalSettings", "userGraphSettings"] {
+        assert_eq!(ChatEvent::from_body(&body(json!({name: "{}"}))), ChatEvent::OwnSettings);
+    }
     assert_eq!(
         ChatEvent::from_body(&body(json!({"recentReactions": "[]", "inQuarantine": false}))),
         ChatEvent::Unknown {

@@ -116,6 +116,9 @@ const REPLACED: &str = "replaced by a newer mark of the chat, so it isn't sent";
 /// How many fresh `clientmessageid`s a command is tried with when one is taken already.
 const CLIENT_MESSAGE_ID_TRIES: usize = 3;
 
+/// What a settings row says when the fresh read before its write failed.
+const UNREAD_SETTINGS: &str = "notification settings could not be read; nothing was changed";
+
 /// What a row's `last_error` says when an attempt may have arrived.
 const OUTCOME_UNKNOWN: &str = "whether it arrived is unknown";
 
@@ -196,6 +199,18 @@ pub enum Command {
         app: String,
         preference: teams_proto::AppNotificationPreference,
     },
+    /// Sets one notification option, merged with a fresh own-properties read on each attempt: a Calendar option into
+    /// `userGraphSettings`, any other into `userPersonalSettings`.
+    NotificationSetting { change: teams_proto::NotificationChange },
+    /// Follows the status of the person `mri`, a directory user of the tenant `tenant`.
+    StatusFollow { mri: String, tenant: String },
+    /// Stops the follow of the person `mri`: the tag of the account's contact `contact` deleted.
+    StatusUnfollow {
+        mri: String,
+        contact: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+    },
     /// Marks the conversation unread from `message_id` (sent with `client_message_id`) on, or ends its mark when both
     /// are absent ([`UnreadMark`]).
     UnreadMark {
@@ -212,8 +227,10 @@ pub enum Command {
 /// its take-back, an older edit over a newer one, the read horizon moving back).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane<'a> {
-    /// The complete account app notification setting.
+    /// The account's notification settings: the complete `userGraphSettings` and `userPersonalSettings`.
     ActivitySettings,
+    /// The follow of one person's status.
+    StatusFollow { mri: &'a str },
     /// A message's edits, its delete, and the account's reactions on it.
     Message { conversation: &'a str, message_id: &'a str },
     /// The account's read horizon in a conversation.
@@ -290,6 +307,9 @@ impl Command {
             Self::ActivityTurnOffApp { .. } => OutboxKind::ActivityTurnOffApp,
             Self::ActivityRestoreApp { .. } => OutboxKind::ActivityRestoreApp,
             Self::UnreadMark { .. } => OutboxKind::UnreadMark,
+            Self::NotificationSetting { .. } => OutboxKind::NotificationSetting,
+            Self::StatusFollow { .. } => OutboxKind::StatusFollow,
+            Self::StatusUnfollow { .. } => OutboxKind::StatusUnfollow,
         }
     }
 
@@ -306,7 +326,12 @@ impl Command {
             | Self::AddMembers { conversation, .. }
             | Self::RenameChat { conversation, .. } => Some(conversation),
             Self::ActivityRead { .. } | Self::FeedRead => Some(ACTIVITY_FEED),
-            Self::CreateChat { .. } | Self::ActivityTurnOffApp { .. } | Self::ActivityRestoreApp { .. } => None,
+            Self::CreateChat { .. }
+            | Self::ActivityTurnOffApp { .. }
+            | Self::ActivityRestoreApp { .. }
+            | Self::NotificationSetting { .. }
+            | Self::StatusFollow { .. }
+            | Self::StatusUnfollow { .. } => None,
         }
     }
 
@@ -341,7 +366,10 @@ impl Command {
                 conversation: ACTIVITY_FEED,
                 message_id: item,
             }),
-            Self::ActivityTurnOffApp { .. } | Self::ActivityRestoreApp { .. } => Some(Lane::ActivitySettings),
+            Self::ActivityTurnOffApp { .. } | Self::ActivityRestoreApp { .. } | Self::NotificationSetting { .. } => {
+                Some(Lane::ActivitySettings)
+            }
+            Self::StatusFollow { mri, .. } | Self::StatusUnfollow { mri, .. } => Some(Lane::StatusFollow { mri }),
             Self::FeedRead => Some(Lane::ReadHorizon {
                 conversation: ACTIVITY_FEED,
             }),
@@ -365,7 +393,10 @@ impl Command {
             | Self::FeedRead
             | Self::ActivityTurnOffApp { .. }
             | Self::ActivityRestoreApp { .. }
-            | Self::UnreadMark { .. } => None,
+            | Self::UnreadMark { .. }
+            | Self::NotificationSetting { .. }
+            | Self::StatusFollow { .. }
+            | Self::StatusUnfollow { .. } => None,
         }
     }
 }
@@ -1174,13 +1205,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 Some(request) => self.deliver(request).await,
                 None => Tried::NotSent("the chat's members don't make a chat".to_owned()),
             },
-            command @ (Command::AddMembers { .. }
-            | Command::UnreadMark { .. }
-            | Command::RenameChat { .. }
-            | Command::ActivityRead { .. }
-            | Command::FeedRead
-            | Command::ActivityTurnOffApp { .. }
-            | Command::ActivityRestoreApp { .. }) => self.attempt_more(command, at, row.id).await,
+            command => self.attempt_more(command, at, row.id).await,
         }
     }
 
@@ -1218,6 +1243,13 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 None => Tried::NotSent("the message's id isn't an arrival number".to_owned()),
             },
             Command::ActivityTurnOffApp { app, activity_types } => self.turn_off_app(row, &app, &activity_types).await,
+            command => self.attempt_settings(command).await,
+        }
+    }
+
+    /// [`Outbox::attempt`]'s setting writes: an app's feed setting put back, a notification option and a status follow.
+    async fn attempt_settings(&self, command: Command) -> Tried {
+        match command {
             Command::ActivityRestoreApp { app, preference } => {
                 let mut settings = match self.app_settings().await {
                     Ok(settings) => settings,
@@ -1225,6 +1257,17 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 };
                 settings.restore_app(&app, &preference);
                 self.deliver(teams_proto::SetUserGraphSettings(settings)).await
+            }
+            Command::NotificationSetting { change } => self.notification_setting(change).await,
+            Command::StatusFollow { mri, tenant } => match teams_proto::FollowStatus::new(&mri, &tenant) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the person is not a directory user".to_owned()),
+            },
+            Command::StatusUnfollow { mri, contact, email } => {
+                match teams_proto::UnfollowStatus::new(&contact, &mri, email.as_deref()) {
+                    Some(request) => self.deliver(request).await,
+                    None => Tried::NotSent("the contact is not known".to_owned()),
+                }
             }
             _ => Tried::NotSent("not a command of this kind".to_owned()),
         }
@@ -1257,6 +1300,42 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
             .entry(row)
             .or_insert_with(|| (app.to_owned(), original));
         self.deliver(teams_proto::SetUserGraphSettings(settings)).await
+    }
+
+    /// Puts the setting back with `change` in it, read fresh: a Calendar option into `userGraphSettings`, any other into
+    /// `userPersonalSettings`.
+    async fn notification_setting(&self, change: teams_proto::NotificationChange) -> Tried {
+        if let Some((types, level)) = change.calendar() {
+            let mut settings = match self.app_settings().await {
+                Ok(settings) => settings,
+                Err(error) => return Tried::NotSent(error),
+            };
+            if let Err(error) = settings.set_calendar(types, level) {
+                return Tried::NotSent(error.to_string());
+            }
+            return self.deliver(teams_proto::SetUserGraphSettings(settings)).await;
+        }
+        let mut settings = match self.personal_settings().await {
+            Ok(settings) => settings,
+            Err(error) => return Tried::NotSent(error),
+        };
+        if let Err(error) = settings.apply(change) {
+            return Tried::NotSent(error.to_string());
+        }
+        self.deliver(teams_proto::SetUserPersonalSettings(settings)).await
+    }
+
+    async fn personal_settings(&self) -> Result<teams_proto::PersonalSettings, String> {
+        if self.is_read_only() {
+            return Err("notification settings are read-only".to_owned());
+        }
+        let answer = match self.transport.read(&teams_proto::UserGraphSettingsRead).await {
+            Ok(answer) => answer,
+            Err(HttpError::Status(answer)) => *answer,
+            Err(_) => return Err(UNREAD_SETTINGS.to_owned()),
+        };
+        teams_proto::PersonalSettings::settings_of(answer.status(), answer.body())
+            .map_err(|_| UNREAD_SETTINGS.to_owned())
     }
 
     async fn app_settings(&self) -> Result<teams_proto::UserGraphSettings, String> {
@@ -1496,13 +1575,18 @@ fn token_service_down(error: &TokenError) -> bool {
 fn answered_id(row: &OutboxEntry, answer: &Response) -> Option<String> {
     match row.kind {
         OutboxKind::Send | OutboxKind::CreateChat => message_id(answer),
+        OutboxKind::StatusFollow => teams_proto::StatusContact::created_answer(answer.body())
+            .ok()
+            .map(|contact| contact.id),
         OutboxKind::ReadReceipt
         | OutboxKind::AddMembers
         | OutboxKind::RenameChat
         | OutboxKind::FeedRead
         | OutboxKind::ActivityTurnOffApp
         | OutboxKind::ActivityRestoreApp
-        | OutboxKind::UnreadMark => None,
+        | OutboxKind::UnreadMark
+        | OutboxKind::NotificationSetting
+        | OutboxKind::StatusUnfollow => None,
         OutboxKind::Edit
         | OutboxKind::Delete
         | OutboxKind::AddReaction

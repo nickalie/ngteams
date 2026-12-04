@@ -16,6 +16,8 @@ pub use channel_admin::{
 };
 mod chat;
 mod meeting_options;
+mod notifications;
+pub use notifications::{FollowStatus, SetUserPersonalSettings, UnfollowStatus};
 mod picture;
 pub use picture::{CreatePicture, MAX_SENT_PICTURE, UploadPicture};
 mod team;

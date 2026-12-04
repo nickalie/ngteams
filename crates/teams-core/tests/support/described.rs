@@ -385,6 +385,10 @@ fn the_plain_events_name_ids_and_counts() {
             "search backfill over: 3 message(s) indexed".to_owned(),
         ),
         (Event::Teams, "the teams changed".to_owned()),
+        (
+            Event::NotificationSettings(Box::default()),
+            "the notification settings changed".to_owned(),
+        ),
     ] {
         assert_eq!(logged(&event, LevelFilter::Info).unwrap().1, expected);
     }

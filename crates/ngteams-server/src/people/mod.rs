@@ -1,7 +1,8 @@
 //! People: what the directory knows of each account beside its sign-in (`repo`), and the reads the client names and
 //! draws people from: the middle tier's short profiles, Graph's users and pictures (`crate::routes::graph`) and
-//! Loki's person card.
+//! Loki's person card. The account's contacts (`contacts`) keep whose status it follows.
 
+mod contacts;
 mod edit;
 mod loki;
 mod picture;
@@ -16,7 +17,7 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, patch, post};
 
 pub use edit::{ProfileChanges, ProfileError, account, update_profile};
 pub(crate) use picture::picture;
@@ -67,14 +68,18 @@ impl<A: Audience> FromRequestParts<Arc<App>> for Caller<A> {
 /// The largest body of a read by POST.
 const BODY_LIMIT: usize = 64 * 1024;
 
-/// The people reads: the middle tier's short profiles, Graph's users and pictures, Loki's person card.
+/// The people reads: the middle tier's short profiles and the account's contacts, Graph's users and pictures, Loki's
+/// person card.
 pub(crate) fn router(app: &App) -> Router<Arc<App>> {
     let short_profiles = format!(
         "{}/beta/users/fetchShortProfile",
         crate::services::middle_tier_prefix(&app.config)
     );
+    let contacts = format!("{}/beta/contactsv3", crate::services::middle_tier_prefix(&app.config));
     Router::new()
         .route(&short_profiles, post(short::short_profiles))
+        .route(&format!("{contacts}/"), get(contacts::list).post(contacts::follow))
+        .route(&format!("{contacts}/{{id}}"), patch(contacts::unfollow))
         .merge(crate::routes::graph::router())
         .merge(loki::router())
         .layer(DefaultBodyLimit::max(BODY_LIMIT))

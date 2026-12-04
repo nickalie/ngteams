@@ -105,6 +105,7 @@ mod calling;
 mod channel_files;
 mod channels;
 mod chatsvc;
+mod contacts;
 mod csa;
 mod drive;
 mod fixtures;

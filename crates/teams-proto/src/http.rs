@@ -900,7 +900,7 @@ impl<C: Credentials> HttpTransport<C> {
             let mut segments = url.path_segments_mut().map_err(|()| refused(Refusal::NotAllowed))?;
             segments.pop_if_empty().extend(endpoint.segments());
             if trailing_slash(service, endpoint) {
-                // UPS's paths end in a slash, as every captured one did (but a subscription's), and MCPS's
+                // UPS's paths end in a slash (but a subscription's), as do MCPS's and the contact list's
                 segments.push("");
             }
         }
@@ -1996,13 +1996,14 @@ fn on_base(service: Service, base: &Url, url: &Url, endpoint: &Endpoint) -> bool
         && service_rule
 }
 
-/// Whether `endpoint`'s path on `service` ends in a slash: UPS's ([`ups_slash`]), MCPS's, and AMS's object creation
-/// (`v1/objects/`, as the web client's was captured).
+/// Whether `endpoint`'s path on `service` ends in a slash: UPS's ([`ups_slash`]), MCPS's, AMS's object creation
+/// (`v1/objects/`, as the web client's was captured) and the middle tier's contact list (`beta/contactsv3/`).
 fn trailing_slash(service: Service, endpoint: &Endpoint) -> bool {
     match service {
         Service::Presence => ups_slash(endpoint),
         Service::Mcps => true,
         Service::Ams => endpoint.segments() == ["v1", "objects"],
+        Service::MiddleTier => endpoint.segments() == ["beta", "contactsv3"],
         _ => false,
     }
 }

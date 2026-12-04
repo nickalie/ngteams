@@ -315,6 +315,14 @@ pub enum Action {
     ActivityTurnOffApp { item: String },
     /// Undo a confirmed app notification change from this run.
     ActivityUndoTurnOffApp { row: i64 },
+    /// One notification option set to a new value (Settings, "Notifications and activity").
+    NotificationSetting { change: teams_proto::NotificationChange },
+    /// The status of the person `mri` followed ("Manage status notifications", "Add people").
+    StatusFollow { mri: Mri },
+    /// The follow of a person's status ended ("Turn off notifications for <name>").
+    StatusUnfollow {
+        follow: crate::notification_settings::StatusFollow,
+    },
 }
 
 /// How much of a group chat's history people added to it see, as Teams' "Add" offers it.
@@ -455,6 +463,9 @@ pub enum Event {
     /// The stored teams changed (a read in the background stored a list that differs): a view that shows them asks
     /// for them again ([`EngineRequests::teams`]).
     Teams,
+    /// The account's notification settings changed, as a read in the background now gave them
+    /// ([`crate::notification_settings`]): a view that shows them can use these.
+    NotificationSettings(Box<teams_proto::NotificationSettings>),
     /// Something the engine did on its own failed: what, and why.
     Failed { during: &'static str, error: EngineError },
     /// The search backfill is over: every message the store held when the engine started (or that a run before left
@@ -674,6 +685,16 @@ pub enum EngineError {
     /// A call action was refused: nothing was sent.
     #[error(transparent)]
     Call(CallActionError),
+    /// The notification settings could not be read, or their answer had a shape no capture showed
+    /// ([`crate::notification_settings`]).
+    #[error("the notification settings couldn't be read")]
+    NotificationSettingsUnread,
+    /// The account's contact list could not be read, or its answer had a shape no capture showed.
+    #[error("the status notifications couldn't be read")]
+    StatusFollowsUnread,
+    /// A status follow names the person's tenant, and the account's token does not name one: nothing was sent.
+    #[error("the account's tenant can't be read from its token, so the status can't be followed")]
+    TenantUnknown,
 }
 
 impl EngineError {
@@ -719,6 +740,9 @@ impl EngineError {
             Self::SearchFailed => "search failed",
             Self::BotNotReached { .. } => "bot not reached",
             Self::Call(_) => "call",
+            Self::NotificationSettingsUnread => "notification settings unread",
+            Self::StatusFollowsUnread => "status follows unread",
+            Self::TenantUnknown => "tenant unknown",
         }
     }
 }
@@ -1723,6 +1747,18 @@ impl EngineRequests {
         self.ask(|reply| Request::TeamApps(Box::new(TeamAppsAsk::NotificationSettings { reply })))
     }
 
+    /// The account's notification settings ([`crate::notification_settings`]): the engine's copy, or a read now when it
+    /// has none; [`EngineError::NotificationSettingsUnread`] when the read failed.
+    pub fn notification_settings(&self) -> Reply<teams_proto::NotificationSettings> {
+        self.ask(|reply| Request::TeamApps(Box::new(TeamAppsAsk::Notifications { reply })))
+    }
+
+    /// The people whose status the account follows, read now; [`EngineError::StatusFollowsUnread`] when the read
+    /// failed.
+    pub fn status_follows(&self) -> Reply<Vec<crate::notification_settings::StatusFollow>> {
+        self.ask(|reply| Request::TeamApps(Box::new(TeamAppsAsk::StatusFollows { reply })))
+    }
+
     /// An app definition, cached for this account by `teamsAppId` and shared with Activity writes.
     pub fn app_definition(&self, id: String) -> Reply<Option<teams_proto::AppDefinition>> {
         self.ask(|reply| Request::TeamApps(Box::new(TeamAppsAsk::Definition { id, reply })))
@@ -2487,6 +2523,7 @@ where
 
     async fn run(mut self) {
         let mut push = self.push.take().map(Push::spawn);
+        self.refresh_notification_settings();
         self.start_polling(push.is_some());
         self.start_calling();
         let mut tick = tokio::time::interval(self.options.tick);
@@ -3039,10 +3076,10 @@ where
         if is_read_state(&action) {
             return on_heap(|| self.read_write(action)).await;
         }
-        let command = if let Action::ActivityTurnOffApp { item } = action {
-            on_heap(|| self.activity_app_command(&item)).await?
-        } else {
-            self.command(action)?
+        let command = match action {
+            Action::ActivityTurnOffApp { item } => on_heap(|| self.activity_app_command(&item)).await?,
+            Action::StatusFollow { mri } => on_heap(|| self.status_follow_command(&mri)).await?,
+            action => self.command(action)?,
         }
         .for_cloud(self.outbox.cloud())
         .map_err(|error| EngineError::Attachment { why: error.to_string() })?;
@@ -3249,6 +3286,12 @@ where
             } => self.add_members(conversation, &members, history)?,
             Action::RenameChat { conversation, topic } => self.rename_chat(conversation, &topic)?,
             Action::ActivityUndoTurnOffApp { row } => self.activity_undo_command(row)?,
+            Action::NotificationSetting { change } => Command::NotificationSetting { change },
+            Action::StatusUnfollow { follow } => Command::StatusUnfollow {
+                mri: follow.mri,
+                contact: follow.contact,
+                email: follow.email,
+            },
             Action::ActivityRead { item, read } => {
                 self.standing(activity::FEED, &item)?;
                 Command::ActivityRead { item, read }
@@ -3256,6 +3299,7 @@ where
             other @ (Action::ActivitySeen
             | Action::ActivityAllRead
             | Action::ActivityTurnOffApp { .. }
+            | Action::StatusFollow { .. }
             | Action::MarkUnread { .. }
             | Action::MarkRead { .. }
             | Action::EndUnreadMark { .. }) => return Err(not_generic(&other)),
@@ -3273,6 +3317,26 @@ where
         self.outbox
             .activity_app_undo(row)
             .ok_or(EngineError::ActivityAppUnavailable)
+    }
+
+    /// The follow of `mri`'s status, with the account's tenant from its token: Teams names the person as a user of it.
+    async fn status_follow_command(&mut self, mri: &Mri) -> Result<Command, EngineError> {
+        let client = Arc::clone(&self.channels.client);
+        let mut reading = std::pin::pin!(client.transport().account_tenant());
+        let tenant = tokio::select! {
+            tenant = &mut reading => tenant,
+            () = self.inbox.serve(&mut self.store) => reading.await,
+        }
+        .ok_or(EngineError::TenantUnknown)?;
+        Ok(Command::StatusFollow {
+            mri: mri.as_str().to_owned(),
+            tenant,
+        })
+    }
+
+    /// Reads the notification settings again beside the loop ([`crate::notification_settings`]).
+    fn refresh_notification_settings(&self) {
+        crate::notification_settings::refresh(&self.channels.client, &self.channels.notifications, &self.events);
     }
 
     async fn activity_app_command(&mut self, item: &str) -> Result<Command, EngineError> {
@@ -3548,6 +3612,10 @@ where
         if let Err(error) = self.activity_sent(row) {
             self.missed("storing a confirmed activity horizon", error);
         }
+        // a sent write changed the settings, and a fresh read tells whether one with an unknown outcome did
+        if row.kind == OutboxKind::NotificationSetting && row.state != OutboxState::Pending {
+            self.refresh_notification_settings();
+        }
         let conversation = match row.kind {
             _ if row.state != OutboxState::Sent => None,
             OutboxKind::ReadReceipt | OutboxKind::FeedRead | OutboxKind::UnreadMark => None,
@@ -3697,6 +3765,7 @@ where
         let result = result?;
         match &result {
             Ok(report) if report.caught_up() => {
+                self.refresh_notification_settings();
                 self.retry_at = None;
                 for loss in self.losses.drain(..) {
                     loss.caught_up();
@@ -3800,6 +3869,7 @@ where
                 typing: false,
             }),
             ChatEvent::ReadHorizon { conversation, horizon } => self.on_horizon(conversation, &horizon),
+            ChatEvent::OwnSettings => self.refresh_notification_settings(),
             ChatEvent::AppReadHorizon(horizon) => match self.catch_up.receive_app_horizon(&mut self.store, horizon) {
                 Ok(()) => self.brought(source),
                 Err(error) => self.missed("storing the account's mark-all-read horizon", error),

@@ -501,7 +501,12 @@ fn conversation_of(action: &Action) -> Option<String> {
         Action::ActivityRead { .. } | Action::ActivitySeen | Action::ActivityAllRead => {
             Some(teams_core::activity::FEED.to_owned())
         }
-        Action::CreateChat { .. } | Action::ActivityTurnOffApp { .. } | Action::ActivityUndoTurnOffApp { .. } => None,
+        Action::CreateChat { .. }
+        | Action::ActivityTurnOffApp { .. }
+        | Action::ActivityUndoTurnOffApp { .. }
+        | Action::NotificationSetting { .. }
+        | Action::StatusFollow { .. }
+        | Action::StatusUnfollow { .. } => None,
     }
 }
 

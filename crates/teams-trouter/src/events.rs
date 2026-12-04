@@ -13,7 +13,8 @@
 //!   `consumptionHorizonBookmark` stays a `ConversationUpdate` so the engine stores both properties. The engine
 //!   stores a carried bookmark even when `propertiesUpdated` does not name the horizon.
 //! - `CustomUserProperties`: the account's own properties that changed; its mark-all-read horizon when they name one
-//!   ([`ChatEvent::AppReadHorizon`], `docs/protocol/chat.md`), else [`ChatEvent::Unknown`].
+//!   ([`ChatEvent::AppReadHorizon`], `docs/protocol/chat.md`), else its notification settings when they name
+//!   `userPersonalSettings` or `userGraphSettings` ([`ChatEvent::OwnSettings`]), else [`ChatEvent::Unknown`].
 //! - `ThreadUpdate`: a thread changed (a chat's people, a team's or a channel's name, people or state, a thread made
 //!   or deleted), its `resource` the thread as a thread read gives it ([`ChatEvent::ThreadUpdate`]: its `id`, its
 //!   `version` and `rosterVersion` when it carries them, and its `properties.topic`, which a renamed group chat's
@@ -65,6 +66,8 @@ pub enum ChatEvent {
     },
     /// The account marked everything read in Teams, or took that back.
     AppReadHorizon(AppConsumptionHorizon),
+    /// The account's notification settings changed (`docs/protocol/notification-settings.md`): read them again.
+    OwnSettings,
     /// The chat changed (its last message, its thread properties, …).
     ConversationUpdate { conversation: Box<Conversation> },
     /// A thread changed: its id, the thread's `version` and `rosterVersion` the delivery carries, when it carries them,
@@ -132,11 +135,22 @@ impl ChatEvent {
             "MessageUpdate" => message_update(resource),
             "ConversationUpdate" => conversation_update(resource),
             "ThreadUpdate" => thread_update(resource),
-            "CustomUserProperties" => AppConsumptionHorizon::from_properties(resource).map(ChatEvent::AppReadHorizon),
+            "CustomUserProperties" => own_properties(resource),
             _ => None,
         };
         event.unwrap_or_else(|| unknown(resource_type))
     }
+}
+
+fn own_properties(resource: &Value) -> Option<ChatEvent> {
+    AppConsumptionHorizon::from_properties(resource)
+        .map(ChatEvent::AppReadHorizon)
+        .or_else(|| {
+            ["userPersonalSettings", "userGraphSettings"]
+                .iter()
+                .any(|name| resource.get(name).is_some())
+                .then_some(ChatEvent::OwnSettings)
+        })
 }
 
 fn unknown(resource_type: &str) -> ChatEvent {

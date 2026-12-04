@@ -113,6 +113,9 @@ fn request_errors_are_named_without_message_ids_or_failure_text() {
             "event outcome unknown",
         ),
         (EngineError::SearchFailed, "search failed"),
+        (EngineError::NotificationSettingsUnread, "notification settings unread"),
+        (EngineError::StatusFollowsUnread, "status follows unread"),
+        (EngineError::TenantUnknown, "tenant unknown"),
     ] {
         assert_eq!(error.kind(), kind);
         assert!(!error.kind().contains(PRIVATE));

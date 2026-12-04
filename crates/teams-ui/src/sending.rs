@@ -199,7 +199,10 @@ impl Note {
             | OutboxKind::FeedRead
             | OutboxKind::ActivityTurnOffApp
             | OutboxKind::ActivityRestoreApp
-            | OutboxKind::UnreadMark => {
+            | OutboxKind::UnreadMark
+            | OutboxKind::NotificationSetting
+            | OutboxKind::StatusFollow
+            | OutboxKind::StatusUnfollow => {
                 return self.state.label().to_owned();
             }
         };

@@ -1,0 +1,58 @@
+{
+  "_synthetic": "Made up, in the shape of the account's own properties (GET v1/users/ME/properties) that browser Teams reads its notification settings from (task 1255 capture, 2026-12-02): userPersonalSettings and userGraphSettings are JSON text in the answer, kept here as objects. Every option holds a value other than its default; futureSetting is a made-up key that a write must keep.",
+  "userPersonalSettings": {
+    "toastSettings": {
+      "muteGenericNotifications": "On",
+      "allowUrgentNotifications": "Off",
+      "alertSoundType": "Ping",
+      "PlayNotificationSoundsForUrgentAndPriority": "Off",
+      "alertUrgentSoundType": "Alarm",
+      "PlayNotificationSoundsWhenBusyOrInMeetings": "Off",
+      "ShowPreviewInToasts": "Off",
+      "MuteNotificationsDuringMeetings": "On",
+      "MeetingWentLiveNotification": false,
+      "liveMeetingStatusBanner": false,
+      "HuddleStartedNotification": true,
+      "Chat": true,
+      "Mention_Team": false,
+      "Visible_ChannelMention_v2": false,
+      "MentionInChat_Everyone": true,
+      "Mention_Person": false,
+      "MentionInChat_Person_v2": false,
+      "Like": false,
+      "LikeInChat_v2": false,
+      "Visible_ChannelNewMessage_v2": true,
+      "Visible_ChannelReplyMessage_v2": true
+    },
+    "soundsSettings": {"alertSound": "Off", "incomingCallsAndMeetingStartSound": "Off"},
+    "emailSettings": {"EmailNotificationDelay": "Daily", "Mention_Team": false, "Mention_Person": false},
+    "chatSettings": {
+      "meetingChatNotificationForAcceptedMeetings": "MeetingsManuallyUnmuted",
+      "meetingChatNotificationForTentativeMeetings": "MeetingsUserIsInvitedTo"
+    },
+    "activityGenerationSettings": {
+      "Chat": false,
+      "Global_Mention": false,
+      "Mention_Team": true,
+      "Visible_ChannelMention_v2": true,
+      "Mention_Tag": false,
+      "MentionInChat_Everyone": true,
+      "Mention_Person": true,
+      "MentionInChat_Person_v2": true,
+      "Reply": false,
+      "ReplyToReply": false,
+      "Like": true,
+      "LikeInChat_v2": true,
+      "Visible_ChannelNewMessage_v2": true,
+      "Visible_ChannelReplyMessage_v2": true
+    },
+    "futureSetting": {"madeUp": [1, 2]}
+  },
+  "userGraphSettings": {
+    "ef56c0de-36fc-4ef8-b417-3d82ba9d073c": {
+      "activityGenerationSettings": {"privateMeetingCreated": true, "privateMeetingForwardedNotification": false},
+      "toastSettings": {"privateMeetingCreated": true, "privateMeetingForwardedNotification": false}
+    },
+    "made-up-app": {"toastSettings": {"systemDefault": false}}
+  }
+}

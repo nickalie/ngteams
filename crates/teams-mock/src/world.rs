@@ -117,9 +117,11 @@ pub(crate) struct State {
     /// The account's own conversation properties it set, by (account MRI, conversation): a channel's
     /// `channelNotificationSettings` and `followAllRc` (`docs/protocol/channels.md`).
     pub(crate) own_properties: BTreeMap<(String, String), serde_json::Map<String, Value>>,
-    /// Each account's `userGraphSettings` JSON text, by account MRI
-    /// (`PUT v1/users/ME/properties?name=userGraphSettings`).
-    pub(crate) user_graph_settings: BTreeMap<String, String>,
+    /// Each account's own properties, by account MRI: `userGraphSettings` and `userPersonalSettings`, each JSON text
+    /// (`PUT v1/users/ME/properties?name=<name>`).
+    pub(crate) user_properties: BTreeMap<String, serde_json::Map<String, Value>>,
+    /// Each account's contacts on the middle tier, by account MRI (`contacts.rs`).
+    pub(crate) contacts: crate::contacts::Contacts,
     /// The conversation list's page size, once a test asked for pages (`startup.rs`).
     pub(crate) list_page: Option<usize>,
     /// The requests a test holds (`startup.rs`).
@@ -274,7 +276,8 @@ impl State {
             peers: crate::peers::Peers::default(),
             changes: watch::Sender::new(0),
             own_properties: BTreeMap::new(),
-            user_graph_settings: BTreeMap::new(),
+            user_properties: BTreeMap::new(),
+            contacts: crate::contacts::Contacts::default(),
             list_page: None,
             holds: Vec::new(),
             bots: crate::bots::Bots::default(),

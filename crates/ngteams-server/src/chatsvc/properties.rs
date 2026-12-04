@@ -121,7 +121,7 @@ pub(super) async fn set_user(
         .ok_or(Error::BadRequest)?;
     let value = object.get(name).ok_or(Error::BadRequest)?;
     match name.as_str() {
-        "userGraphSettings" => {
+        "userGraphSettings" | "userPersonalSettings" => {
             let settings = value.as_str().ok_or(Error::BadRequest)?;
             let _: serde_json::Map<String, Value> = serde_json::from_str(settings).map_err(|_| Error::BadRequest)?;
         }

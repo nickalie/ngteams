@@ -1,0 +1,13 @@
+{
+  "_synthetic": "Made up, in the shape of the middle tier's contact list (GET beta/contactsv3/?pageSize=200: {\"value\": [...], \"deltaToken\": ...}) and of the contact that a follow (POST beta/contactsv3/) gives back (task 1255 capture, 2026-12-02). A contact tagged Tagged is followed; the second is not; the third has no MRI; the last has no id.",
+  "list": {
+    "value": [
+      {"id": "made-up-contact-1", "mri": "8:orgid:<guid:c1>", "defaultEmail": "first@example.com", "names": [], "systemTags": [{"displayName": "Tagged"}]},
+      {"id": "made-up-contact-2", "mri": "8:orgid:<guid:c2>", "defaultEmail": "second@example.com", "systemTags": []},
+      {"id": "made-up-contact-3", "systemTags": [{"displayName": "Tagged"}]},
+      {"mri": "8:orgid:<guid:c4>", "systemTags": [{"displayName": "Tagged"}]}
+    ],
+    "deltaToken": "made-up-delta-token"
+  },
+  "created": {"id": "made-up-contact-5", "mri": "8:orgid:<guid:c5>", "defaultEmail": "fifth@example.com", "systemTags": [{"displayName": "Tagged"}]}
+}
