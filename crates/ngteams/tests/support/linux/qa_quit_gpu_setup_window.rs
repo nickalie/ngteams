@@ -11,12 +11,17 @@
 //! quit came to `before_exit`. With no such thread within [`SETUP_START`], or none left at the first quit, the quit stops nothing, so the
 //! test fails, unless `QA_QUIT_SKIP_GPU=1` (a host with no GPU, as CI): then it records the skip.
 //!
+//! The SIGTERM test (`sigterm_quit_window`, task 1342) runs the same flow, but the parent sends SIGTERM to the app in
+//! place of the click: 0 and 400 ms into the setup, and after the setup ended. Each exit has status 0, no core dump
+//! and comes within its time. Then a second SIGTERM soon after the first one ends the app at once by the signal.
+//!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
 //!
 //! Without weston 15, niri, `dbus-daemon`, PipeWire or WirePlumber it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _};
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, ExitStatus};
 use std::sync::mpsc;
@@ -82,11 +87,19 @@ const SETTINGS_TRIGGER: &str = "settings";
 const DELAYS_MS: [u64; 4] = [0, 100, 400, 1000];
 /// The longest time from the self view to the setup's thread: the model's thread loads the CPU's model first.
 const SETUP_START: Duration = Duration::from_secs(30);
+/// The longest time the GPU setup takes: in a debug build, its kernel compile alone takes about 6 s.
+const SETUP_END: Duration = Duration::from_secs(60);
 const STARTUP: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(60);
 /// The longest time from the tray's "Quit" to the exit: the exit waits for the setup's current step, which takes
 /// seconds in a debug build on a loaded host.
 const EXIT: Duration = Duration::from_secs(15);
+/// The longest time from SIGTERM to the exit after the setup ended.
+const EXIT_AFTER_SETUP: Duration = Duration::from_secs(5);
+/// The longest time from the second SIGTERM to the end of the process.
+const KILLED: Duration = Duration::from_secs(2);
+/// The time between the two signals of [`Ask::TwoSignals`]: two signals that come together count as one.
+const SECOND_SIGNAL: Duration = Duration::from_millis(100);
 /// The app traces a key's call action when it handles the key, so no trace in this time means no window got the key.
 const KEY_HANDLED: Duration = Duration::from_secs(5);
 const KEY_TRIES: usize = 3;
@@ -96,11 +109,32 @@ const TRIGGER_READ: Duration = Duration::from_secs(10);
 const SCREEN: (u32, u32) = (2048, 800);
 const SIDE_BY_SIDE: &str = "layout {\n    gaps 0\n    default-column-width { proportion 0.5; }\n    focus-ring {\n        off\n    }\n    border {\n        off\n    }\n}\n";
 
-pub(super) fn main() -> ExitCode {
+/// How the quit is asked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ask {
+    /// The tray menu's "Quit".
+    Tray,
+    /// SIGTERM to the app.
+    Signal,
+    /// SIGTERM to the app, and again after [`SECOND_SIGNAL`].
+    TwoSignals,
+}
+
+/// When the quit is asked.
+#[derive(Clone, Copy)]
+enum When {
+    /// This many ms after the GPU setup's thread started.
+    InSetup(u64),
+    /// After the GPU setup's thread ended.
+    AfterSetup,
+}
+
+/// With `signals`, the SIGTERM test; else the tray test of task 1330.
+pub(super) fn main(signals: bool) -> ExitCode {
     let outcome = if std::env::var_os(CHILD_ENV).is_some() {
         child()
     } else {
-        parent()
+        parent(&plan(signals))
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
@@ -119,7 +153,23 @@ fn say(line: &str) {
 
 // --- the parent ---
 
-fn parent() -> SandboxResult {
+/// The quits of the test, one app for each.
+fn plan(signals: bool) -> Vec<(Ask, When)> {
+    if !signals {
+        return DELAYS_MS
+            .into_iter()
+            .map(|delay| (Ask::Tray, When::InSetup(delay)))
+            .collect();
+    }
+    vec![
+        (Ask::Signal, When::InSetup(0)),
+        (Ask::Signal, When::InSetup(400)),
+        (Ask::Signal, When::AfterSetup),
+        (Ask::TwoSignals, When::InSetup(0)),
+    ]
+}
+
+fn parent(plan: &[(Ask, When)]) -> SandboxResult {
     let options = SandboxOptions {
         width: SCREEN.0,
         height: SCREEN.1,
@@ -159,18 +209,19 @@ fn parent() -> SandboxResult {
     let mut keys = sandbox.input()?;
     let mut notes = Vec::new();
     let mut setup_start = SETUP_START;
-    for (run, delay) in DELAYS_MS.into_iter().enumerate() {
+    for (run, &(ask, when)) in plan.iter().enumerate() {
         let mut a = AppUnderTest::start(&sandbox, &lab, &mock, run)?;
-        let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, delay, setup_start);
+        let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, (ask, when), setup_start);
         let quit = outcome.map_err(|error| {
             format!(
-                "a quit {delay} ms into the GPU setup: {error}\n--- a: {}\n--- sandbox{}",
+                "{}: {error}\n--- a: {}\n--- sandbox{}",
+                quit_name(ask, when),
                 a.running.fail(&"killed"),
                 sandbox.logs()
             )
         })?;
         let (status, stderr) = a.running.finish(EXIT)?;
-        let line = exited(run, delay, &quit, status, &stderr)?;
+        let line = exited(run, &quit, status, &stderr)?;
         if !quit.started {
             // No GPU on this host: the next runs do not wait for a setup thread that does not come.
             setup_start = Duration::ZERO;
@@ -189,24 +240,38 @@ fn parent() -> SandboxResult {
     Ok(())
 }
 
-/// The timing line of a quit, or the error when the app did not exit with status 0 within [`EXIT`] of the click,
-/// or when the first quit came after the setup had ended.
-fn exited(run: usize, delay: u64, quit: &Quit, status: ExitStatus, stderr: &str) -> SandboxResult<String> {
+fn quit_name(ask: Ask, when: When) -> String {
+    let ask = match ask {
+        Ask::Tray => "tray Quit",
+        Ask::Signal => "SIGTERM",
+        Ask::TwoSignals => "two SIGTERMs",
+    };
+    match when {
+        When::InSetup(delay) => format!("{ask} {delay} ms into the GPU setup"),
+        When::AfterSetup => format!("{ask} after the GPU setup"),
+    }
+}
+
+/// The timing line of a quit, or the error when the app did not exit as [`expected`] says, or when the first quit
+/// came after the setup had ended.
+fn exited(run: usize, quit: &Quit, status: ExitStatus, stderr: &str) -> SandboxResult<String> {
     let took = quit.clicked.elapsed();
-    if !status.success() {
-        return Err(format!("a quit {delay} ms into the GPU setup: exited {status}: {stderr}").into());
+    let name = quit_name(quit.ask, quit.at);
+    if status.core_dumped() {
+        return Err(format!("{name}: a core dump, {status}: {stderr}").into());
     }
-    if took > EXIT {
-        return Err(format!("a quit {delay} ms into the GPU setup: exited {took:?} after the click").into());
+    let (ends, within) = expected(quit.ask, quit.at);
+    if !ends(status) {
+        return Err(format!("{name}: exited {status}: {stderr}").into());
     }
-    let line = format!(
-        "tray Quit {delay} ms {}: {status}, gone {took:?} after the click",
-        quit.when()
-    );
+    if took > within {
+        return Err(format!("{name}: exited {took:?} after the quit was asked, not within {within:?}").into());
+    }
+    let line = format!("{name} {}: {status}, gone {took:?} after it was asked", quit.when());
     say(&line);
     if run == 0 && quit.started && !quit.running && !skip_gpu() {
         return Err(format!(
-            "the GPU setup had ended at the quit {delay} ms after it started: the quit stopped no setup \
+            "{name}: the GPU setup had ended at the quit: the quit stopped no setup \
              (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
         )
         .into());
@@ -214,8 +279,20 @@ fn exited(run: usize, delay: u64, quit: &Quit, status: ExitStatus, stderr: &str)
     Ok(line)
 }
 
-/// When the tray's "Quit" was clicked, in the GPU setup.
+/// The exit status a quit must give, and the longest time to it.
+fn expected(ask: Ask, when: When) -> (fn(ExitStatus) -> bool, Duration) {
+    match (ask, when) {
+        (Ask::TwoSignals, _) => (|status| status.signal() == Some(libc::SIGTERM), KILLED),
+        (_, When::AfterSetup) => (|status| status.success(), EXIT_AFTER_SETUP),
+        (_, When::InSetup(_)) => (|status| status.success(), EXIT),
+    }
+}
+
+/// When the quit was asked, in the GPU setup.
 struct Quit {
+    ask: Ask,
+    at: When,
+    /// The click, the signal, or the second signal of [`Ask::TwoSignals`].
     clicked: Instant,
     /// The setup's thread started; `false` only with [`SKIP_GPU_ENV`].
     started: bool,
@@ -226,6 +303,7 @@ struct Quit {
 impl Quit {
     fn when(&self) -> String {
         match (self.started, self.running) {
+            _ if self.ask == Ask::TwoSignals => "(the second signal ends the app before before_exit)".to_owned(),
             (false, _) => format!("after the self view came (no {SETUP_THREAD} thread, {SKIP_GPU_ENV}=1)"),
             (true, true) => "after the GPU setup started (it still ran at before_exit)".to_owned(),
             (true, false) => "after the GPU setup started (it had ended at before_exit)".to_owned(),
@@ -233,13 +311,13 @@ impl Quit {
     }
 }
 
-/// a in the test call with its camera on and blur; `delay` ms after the GPU setup's thread started (it waits
-/// `setup_start` for it), the tray's "Quit".
+/// a in the test call with its camera on and blur; at `when` of the GPU setup (it waits `setup_start` for its
+/// thread), the quit that `ask` says.
 fn quit_during_the_setup(
     sandbox: &Sandbox,
     keys: &mut VirtualInput,
     a: &mut AppUnderTest,
-    delay: u64,
+    (ask, when): (Ask, When),
     setup_start: Duration,
 ) -> SandboxResult<Quit> {
     a.trace.wait_for("status", "connected")?;
@@ -264,9 +342,29 @@ fn quit_during_the_setup(
         )
         .into());
     }
-    thread::sleep(Duration::from_millis(delay));
-    let clicked = Instant::now();
-    menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
+    wait_until(when, setup.as_deref())?;
+    let clicked = match ask {
+        Ask::Tray => {
+            let clicked = Instant::now();
+            menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
+            clicked
+        }
+        Ask::Signal => terminate(pid)?,
+        Ask::TwoSignals => {
+            terminate(pid)?;
+            thread::sleep(SECOND_SIGNAL);
+            terminate(pid)?
+        }
+    };
+    if ask == Ask::TwoSignals {
+        return Ok(Quit {
+            ask,
+            at: when,
+            clicked,
+            started,
+            running: started,
+        });
+    }
     let at_exit = a
         .running
         .line_where(EXIT, |line| line.starts_with(SETUP_AT_EXIT))
@@ -279,10 +377,40 @@ fn quit_during_the_setup(
         .line_where(EXIT, |line| line == "quit")
         .map_err(|error| format!("no quit line: {error:?}"))?;
     Ok(Quit {
+        ask,
+        at: when,
         clicked,
         started,
         running,
     })
+}
+
+/// Waits for `when` of the setup, whose thread is `setup`.
+fn wait_until(when: When, setup: Option<&Path>) -> SandboxResult {
+    match when {
+        When::InSetup(delay) => thread::sleep(Duration::from_millis(delay)),
+        When::AfterSetup => {
+            let start = Instant::now();
+            while setup.is_some_and(Path::exists) {
+                if start.elapsed() > SETUP_END {
+                    return Err(format!("the GPU setup did not end within {SETUP_END:?}").into());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// SIGTERM to the app; when it was sent.
+fn terminate(pid: u32) -> SandboxResult<Instant> {
+    let pid = libc::pid_t::try_from(pid)?;
+    let sent = Instant::now();
+    // SAFETY: kill(2) only sends a signal to the app that this test started and has not waited for
+    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    Ok(sent)
 }
 
 fn skip_gpu() -> bool {

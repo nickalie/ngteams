@@ -6,7 +6,7 @@ mod linux;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
-    linux::main()
+    linux::main(false)
 }
 
 #[cfg(not(target_os = "linux"))]

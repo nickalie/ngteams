@@ -22,6 +22,8 @@ pub mod calling;
 pub mod cli;
 pub mod ctl;
 pub mod descriptors;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod end_signals;
 pub mod engine;
 pub mod forget;
 pub mod handoff;

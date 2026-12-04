@@ -4,7 +4,8 @@
 //! screen of the writes that happen on their own, [`settings`]), the notifications and the tray on the desktop's
 //! session bus, the calls when the engines have their calling ([`PersonalCalls`]: a call button and "Make a test call", an
 //! incoming call's ringtone, notification and banner, the in-call view, the video switch and the devices in the
-//! settings; one call at a time across the accounts), the sign-out and the quit.
+//! settings; one call at a time across the accounts), the sign-out and the quit (the tray's, or an end signal:
+//! `end_signals` on Linux and macOS).
 //!
 //! **Adding an account** (the rail's "+"): the window asking for the account opens (the first sign-in's), the account
 //! is signed in through the sign-in window off GPUI's foreground ([`crate::accounts::add`]), and once that goes through
@@ -298,9 +299,20 @@ pub fn launch<S: SecretStore + 'static>(cx: &mut App, launch: Launch<S>) -> Resu
     hold(&running, ctl.as_deref(), cx);
     follow_desktop(&desktop, running, cx);
     connect(&desktop, bus, cx);
+    quit_from_the_system(&desktop, cx);
+    Ok(Launched { window, desktop })
+}
+
+/// The quits that the system asks: an end signal, and on macOS its menu bar, Dock and logout.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos")),
+    expect(unused_variables, reason = "Windows asks no quit here")
+)]
+fn quit_from_the_system(desktop: &Entity<Desktop>, cx: &mut App) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    crate::end_signals::quit_on_signal(desktop, cx);
     #[cfg(target_os = "macos")]
     crate::mac_app::install(cx);
-    Ok(Launched { window, desktop })
 }
 
 /// Where an account is: the own server's origin it is on (none for Microsoft 365), the tenant its sign-in named.
