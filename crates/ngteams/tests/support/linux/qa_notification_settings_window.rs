@@ -3,8 +3,9 @@
 //! parent's mock chat service, which keeps each account's own properties. The parent reads what the page shows and
 //! what the app sent to the mock.
 //!
-//! - **Defaults and look**: an account that never saved a setting shows Teams' defaults. The page in Teams Light and
-//!   Dark, scrolled part by part.
+//! - **Defaults and look**: a's saved properties hold only the seeded keys that the client does not know, so the page
+//!   shows Teams' defaults. The page in Teams Light and Dark, scrolled part by part. b's page in **Two accounts** is
+//!   the account that never saved a setting.
 //! - **Each server option**: the change of each option (the `NotificationChange` that its control sends, given to the
 //!   page; `crates/teams-ui/tests/notification_settings.rs` tests the controls) sends one PUT of its property. The
 //!   PUT holds the documented value at each key of that option (`docs/protocol/notification-settings.md`), changes no
@@ -29,7 +30,7 @@ use std::{fs, thread};
 
 use serde_json::{Value, json};
 use teams_mock::{AB_CHAT, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B};
-use teams_proto::{CALENDAR_APP, CALENDAR_FORWARD_TYPES, CALENDAR_INVITE_TYPES, NotificationSettings};
+use teams_proto::NotificationSettings;
 use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResult, sandbox_or_skip};
 
 #[path = "qa_notification_settings_child.rs"]
@@ -477,7 +478,7 @@ fn defaults() -> Value {
 
 // --- the flows ---
 
-/// The page of an account that never saved a setting: Teams' defaults; the page in Light and Dark.
+/// a's page, with only the seeded unknown keys saved: Teams' defaults; the page in Light and Dark.
 fn defaults_and_look(user: &mut User<'_>) -> SandboxResult {
     let shown = user.page()?;
     note(&format!("first read: {shown}"));
@@ -561,6 +562,29 @@ fn level(option: &'static str, value: &str, types: &[&str]) -> Case {
     personal(option, json!(value), level_writes(types, value))
 }
 
+/// Written out from `docs/protocol/notification-settings.md`, so that a slip in the client's lists fails here.
+const CALENDAR_APP: &str = "ef56c0de-36fc-4ef8-b417-3d82ba9d073c";
+const CALENDAR_INVITE_TYPES: &[&str] = &[
+    "privateMeetingCreated",
+    "privateMeetingUpdated",
+    "privateMeetingCanceled",
+    "channelMeetingCreated",
+    "channelMeetingUpdated",
+    "channelMeetingCanceled",
+    "delegateMeetingCreated",
+    "delegateMeetingUpdated",
+    "delegateMeetingCanceled",
+    "privateMeetingForwarded",
+    "channelMeetingForwarded",
+    "channelMeetingForwardedWithoutOrganizer",
+];
+const CALENDAR_FORWARD_TYPES: &[&str] = &[
+    "privateMeetingForwardedNotification",
+    "privateMeetingForwardedNotificationWithAttendee",
+    "privateMeetingForwardedNotificationWithTwoAttendee",
+    "privateMeetingForwardedNotificationWithAttendeeAndTotal",
+];
+
 /// A Calendar option: the generation and toast of each of its types under the Calendar app.
 fn calendar(option: &'static str, value: &str, types: &[&str]) -> Case {
     let (generation, toast) = match value {
@@ -583,7 +607,8 @@ fn calendar(option: &'static str, value: &str, types: &[&str]) -> Case {
     }
 }
 
-/// Each server option, set away from its default, in the order of the page.
+/// Each server option, set away from its default, section by section; `meeting_cases` ends with the switches that
+/// change more than one key.
 fn cases() -> Vec<Case> {
     let mut cases = general_cases();
     cases.extend(chat_cases());
