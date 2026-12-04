@@ -17,6 +17,7 @@ SHARDS = 12
 WEIGHTS = Path(".github/ci/test-times.json")
 LARGE_TARGET = "ngteams/test/large_call_window"
 LARGE_SEQUENCE = ("leave", "one-to-one")
+LARGE_SOURCE = "crates/ngteams/tests/support/linux/large_call_window.rs"
 # Their tests keep each deployment apart (own database, Redis namespace, locked ports), so they run in parallel.
 THREADS = {"ngteams-server/test/e2e": 4}
 
@@ -96,7 +97,7 @@ def inventory(source, destination):
     _, crates = reporter.configuration()
     packages = {str(path / "Cargo.toml"): name for name, path in crates.items()}
     weights = json.loads(WEIGHTS.read_text())["seconds"]
-    validate_large_steps(Path("crates/ngteams/tests/support/linux/large_call_window.rs").read_text(), weights)
+    validate_large_steps(Path(LARGE_SOURCE).read_text(), weights)
     messages = [json.loads(line) for line in source.read_text().splitlines()]
     shards = partition(messages, packages, weights)
     destination.write_text(json.dumps(shards, indent=2) + "\n")
@@ -111,7 +112,12 @@ def measured_weights(directories, previous):
         manifest = json.loads((directory / "test-shards.json").read_text())
         results = {}
         for index in range(len(manifest)):
-            for result in json.loads((directory / f"shard-{index}.json").read_text()):
+            path = directory / f"shard-{index}.json"
+            if not path.exists():
+                raise ValueError(f"{directory}: no {path.name}, the shard did not complete")
+            for result in json.loads(path.read_text()):
+                if result["status"] != 0:
+                    raise ValueError(f"{directory}: {result['id']} failed with exit {result['status']}")
                 results[result["id"]] = result["seconds"]
         expected = {test["id"] for shard in manifest for test in shard}
         if missing := expected - results.keys():
@@ -144,6 +150,7 @@ def refresh(runs):
             download(run, directory)
             directories.append(directory)
         seconds = measured_weights(directories, previous)
+    validate_large_steps(Path(LARGE_SOURCE).read_text(), seconds)
     WEIGHTS.write_text(json.dumps({"source_runs": runs, "seconds": seconds}, indent=2) + "\n")
     print(f"{len(seconds)} weights, {sum(seconds.values())} seconds in total, from runs {runs}")
 

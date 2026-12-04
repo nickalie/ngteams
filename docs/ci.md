@@ -41,8 +41,9 @@ python3 -B .github/ci/targets.py refresh RUN_ID [RUN_ID ...]
 ```
 
 The command downloads the `coverage-summary` artifact of each run with `gh`. It keeps the slowest time of each target
-and writes `test-times.json`. A run that has no time for one of its targets stops the command. If the weights are
-correct and the estimate of a shard is more than approximately 37 minutes, increase `SHARDS`. Add the matrix entry
+and writes `test-times.json`. A missing shard result, a failed target or a target with no time stops the command. The
+command also stops if the large-call scenes of the weights do not agree with `large_call_window.rs`. If the weights
+are correct and the estimate of a shard is more than approximately 37 minutes, increase `SHARDS`. Add the matrix entry
 and the artifact upload of each new shard in `coverage.yml`. The script tests check that the workflow agrees with
 `SHARDS`.
 

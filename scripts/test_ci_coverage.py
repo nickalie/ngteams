@@ -208,8 +208,9 @@ class TargetTests(unittest.TestCase):
                 (run / "test-shards.json").write_text(json.dumps(
                     [[{"id": "x/test/one"}, {"id": combined}], [{"id": "x/test/two"}]]))
                 (run / "shard-0.json").write_text(json.dumps(
-                    [{"id": "x/test/one", "seconds": first}, {"id": combined, "seconds": scene}]))
-                (run / "shard-1.json").write_text(json.dumps([{"id": "x/test/two", "seconds": second}]))
+                    [{"id": "x/test/one", "seconds": first, "status": 0},
+                     {"id": combined, "seconds": scene, "status": 0}]))
+                (run / "shard-1.json").write_text(json.dumps([{"id": "x/test/two", "seconds": second, "status": 0}]))
                 runs.append(run)
             self.assertEqual(TARGETS.measured_weights(runs, previous), {
                 f"{TARGETS.LARGE_TARGET}/leave": 60, f"{TARGETS.LARGE_TARGET}/one-to-one": 20,
@@ -217,6 +218,22 @@ class TargetTests(unittest.TestCase):
             (runs[1] / "shard-1.json").write_text("[]")
             with self.assertRaisesRegex(ValueError, "no time for"):
                 TARGETS.measured_weights(runs, previous)
+            (runs[1] / "shard-1.json").write_text(json.dumps([{"id": "x/test/two", "seconds": 0.2, "status": 101}]))
+            with self.assertRaisesRegex(ValueError, "x/test/two failed with exit 101"):
+                TARGETS.measured_weights(runs, previous)
+            (runs[1] / "shard-1.json").unlink()
+            with self.assertRaisesRegex(ValueError, "no shard-1.json"):
+                TARGETS.measured_weights(runs, previous)
+
+    def test_refresh_stops_before_it_writes_weights_without_the_declared_large_call_scenes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            weights = Path(directory) / "test-times.json"
+            weights.write_text(json.dumps({"seconds": {}}))
+            with patch.object(TARGETS, "WEIGHTS", weights), patch.object(TARGETS, "download"), \
+                    patch.object(TARGETS, "measured_weights", return_value={"x/test/one": 5}), \
+                    self.assertRaisesRegex(ValueError, "large-call scenes changed"):
+                TARGETS.refresh([1])
+            self.assertEqual(json.loads(weights.read_text()), {"seconds": {}})
 
     def test_runner_preserves_failure_and_runs_remaining_targets(self):
         with tempfile.TemporaryDirectory() as directory:

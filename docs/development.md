@@ -1152,7 +1152,7 @@ as tests improve; never lower them or exclude runnable code to pass. Baselines a
 selected alone. Some standalone floors remain below 90%; the full workspace also exercises libraries through their consumers' integration suites and can cover more code.
 `--require-target` always enforces 90% for every selected crate, independently of those baseline floors.
 The [Coverage CI workflow](ci.md) requires the 90% target on pull requests and `main`, using hosted CPU runners
-and software graphics. CI builds once, distributes test targets across eight jobs, then merges LLVM profiles before
+and software graphics. CI builds once, distributes test targets across `SHARDS` jobs (`.github/ci/targets.py`), then merges LLVM profiles before
 applying the unchanged per-crate gates; only the hardware DMA test is excluded there. Running the script without
 `-p` selects all crates with runtime code, including the lab and test-support tooling. Generated WPE bindings and
 the standalone video spike are excluded. Retained typed-construction compile checks run in `teams-proto` and
