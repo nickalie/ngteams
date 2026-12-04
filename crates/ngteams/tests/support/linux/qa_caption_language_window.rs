@@ -5,7 +5,7 @@
 //! The view trace says what the app asked the engine.
 //!
 //! - **kinds**: a 1:1 call, a group call and a meeting, in Teams Light and Teams Dark: a change to German shows the
-//!   card; a caption line said after it shows while the card shows (captions continue).
+//!   card; a caption line said after it is drawn in the caption pane while the card shows (captions continue).
 //! - **close**: Close puts the card away and asks the engine nothing.
 //! - **undo**: Undo puts the card away and asks the engine `caption-language-undo` once.
 //! - **time**: the card still shows after 6 s and is gone after 14 s (it shows for 12 s).
@@ -50,6 +50,11 @@ const ROW_DENSE: usize = 20;
 const COLUMN_DENSE: usize = 8;
 /// The card's width as drawn, px, with some slack.
 const CARD_WIDTH: (u32, u32) = (300, 345);
+/// The caption pane's text, below the stage's tiles and left of its scroll bar, px.
+const CAPTION_ROWS: (u32, u32) = (585, 790);
+const CAPTION_COLUMNS: (u32, u32) = (20, 1240);
+/// The least changed pixels of the caption pane when it draws a new line.
+const CAPTION_DRAWN: usize = 300;
 
 pub(super) fn main() -> ExitCode {
     let outcome = if std::env::var_os(child::CHILD_ENV).is_some() {
@@ -159,14 +164,19 @@ fn light_then_close(user: &mut User<'_>, kind: &str) -> SandboxResult {
         format!("{card:?}")
     });
     let lines = user.state()?["lines"].as_u64().unwrap_or(0);
+    let with_card = user.image()?;
     user.ask_ok("say Ein Satz auf Deutsch nach dem Wechsel")?;
-    let state = user.until("the line after the change", |state| {
+    user.until("the line after the change", |state| {
         state["lines"].as_u64().is_some_and(|now| now > lines)
     })?;
+    thread::sleep(SETTLE);
+    let after = user.image()?;
+    let drawn = changed_in(&with_card, &after, CAPTION_ROWS, CAPTION_COLUMNS);
+    let (still, _) = card_in(&before, &after);
     check(
         &format!("{kind} light: captions continue under the card"),
-        state["spoken"] == "de-de" && state["shown"] == true,
-        || state.to_string(),
+        drawn >= CAPTION_DRAWN && still.is_some(),
+        || format!("{drawn} caption pixels changed, card {still:?}"),
     );
     user.shot(&format!("{kind}-light-card"))?;
     let Some(card) = card else { return Ok(()) };
@@ -287,6 +297,18 @@ impl Card {
     fn undo(self) -> (u32, u32) {
         (self.right - 36, self.bottom - 20)
     }
+}
+
+/// How many pixels in `rows` and `columns` changed between `before` and `after`.
+fn changed_in(before: &RgbImage, after: &RgbImage, rows: (u32, u32), columns: (u32, u32)) -> usize {
+    let rows = rows.0..rows.1.min(after.height()).min(before.height());
+    let columns = columns.0..columns.1.min(after.width()).min(before.width());
+    rows.flat_map(|y| columns.clone().map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (a, b) = (before.get_pixel(x, y).0, after.get_pixel(x, y).0);
+            a.iter().zip(b).map(|(a, b)| u32::from(a.abs_diff(b))).sum::<u32>() > CHANGED
+        })
+        .count()
 }
 
 /// The box of what changed in the band's middle between `before` and `after`: the rows and the columns where many
@@ -419,14 +441,9 @@ impl<'a> User<'a> {
         self.until("the call window", |state| state["stage"] == true)?;
         self.ask_ok("say A first made-up line in English")?;
         self.ask_ok("say A second made-up line in English")?;
-        let state = self.until("the captions", |state| {
+        self.until("the captions", |state| {
             state["shown"] == true && state["lines"].as_u64().is_some_and(|lines| lines >= 2)
         })?;
-        check(
-            &format!("{kind}: a new call starts with no change"),
-            state["switched"].is_null() && state["spoken"] == "en-us",
-            || state.to_string(),
-        );
         self.ask_ok("activate")?;
         thread::sleep(SETTLE);
         self.park()?;

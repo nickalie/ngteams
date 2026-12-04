@@ -2,82 +2,22 @@
 //! with a clear loop guard. The real loopback engine, HTTP transport and mixer data channel. Every code, MRI and line
 //! here is synthetic.
 
-use serde_json::{Value, json};
+use serde_json::json;
 use teams_core::{CallAction, CallId, CallStatus, CaptionPhase, End, Event, LanguageSwitch};
 use teams_media::mcp::Packetizer;
 use teams_mock::{ABC_CHAT, LAB_A, LAB_C};
-use teams_proto::captions::CAPTION_SERVICE_MRI;
 
 use super::caption_language::{COMMAND_ID, barrier, heard, languages_sent, switched};
-use super::captions::{COMMAND, COMMAND_END, phase};
-use super::support::{A_TONE, Account, Lab, jwt, wait_until};
+use super::captions::{COMMAND_END, account_on, mixer_up, newest_callback, phase, service_hears_at};
+use super::support::{Account, Lab};
 
 const MEETING_CHAT: &str = "19:meeting_SyntheticCaptionLanguage01@thread.v2";
 
 /// The mock with group video, and a's engine with the tokens that the caption service needs.
 async fn lab_with_a() -> (Lab, Account) {
     let lab = Lab::start_group_video().await;
-    let oid = LAB_A.strip_prefix("8:orgid:").unwrap();
-    assert!(
-        lab.mock
-            .set_token(LAB_A, jwt(&json!({"aud": teams_proto::IC3_AUDIENCE, "oid": oid})))
-    );
-    assert!(
-        lab.mock
-            .set_skypetoken(LAB_A, jwt(&json!({"skypeid": format!("orgid:{oid}")})))
-    );
-    let a = lab.account(LAB_A, A_TONE).await;
+    let a = account_on(&lab).await;
     (lab, a)
-}
-
-async fn mixer_up(lab: &Lab) {
-    let id = lab.last_call();
-    wait_until(|| {
-        lab.mock
-            .mixer_stats(&id, LAB_A)
-            .is_some_and(|stats| stats.handshakes > 0)
-    })
-    .await;
-}
-
-/// The path of the newest `rosterUpdate` callback that a's requests gave: the one of the newest call.
-async fn newest_roster_path(lab: &Lab) -> String {
-    fn find(value: &Value) -> Option<String> {
-        match value {
-            Value::Object(fields) => fields.iter().find_map(|(key, value)| {
-                if key == "rosterUpdate" {
-                    value.as_str().map(str::to_owned)
-                } else {
-                    find(value)
-                }
-            }),
-            Value::Array(values) => values.iter().find_map(find),
-            _ => None,
-        }
-    }
-    let url = lab
-        .mock
-        .received_requests()
-        .await
-        .iter()
-        .rev()
-        .find_map(|request| {
-            serde_json::from_slice::<Value>(&request.body)
-                .ok()
-                .and_then(|body| find(&body))
-        })
-        .expect("a request carries the roster callback");
-    let suffix = url.split_once("/v4/f/").unwrap().1;
-    suffix.split_once('/').unwrap().1.to_owned()
-}
-
-fn roster(lab: &Lab, path: &str, state: &str, version: u64, spoken: &str) {
-    let body = json!({"participants": {CAPTION_SERVICE_MRI: {
-        "state": "active", "version": version, "endpoints": {"synthetic-recorder": {"endpointMetadata": {
-            "commandUrl": COMMAND, "spokenLanguage": spoken, "processingModes": {"closedCaptions": {"state": state}}
-        }}}
-    }}});
-    let _ = lab.trouter.deliver_call(LAB_A, path, &body);
 }
 
 /// Turns captions on in a's newest call, as the service answers it. The roster callback of that call.
@@ -93,10 +33,10 @@ async fn captions_on(lab: &Lab, a: &mut Account, call: CallId) -> String {
         .unwrap();
     phase(a, call, CaptionPhase::Starting).await;
     lab.wait_attempts("addParticipant", adds + 1).await;
-    let path = newest_roster_path(lab).await;
-    roster(lab, &path, "Inactive", 1, "en-us");
+    let path = newest_callback(lab, "rosterUpdate").await;
+    service_hears_at(lab, &path, "Inactive", 1, "en-us");
     lab.wait_attempts(COMMAND_ID, commands + 1).await;
-    roster(lab, &path, "Active", 2, "en-us");
+    service_hears_at(lab, &path, "Active", 2, "en-us");
     let on = phase(a, call, CaptionPhase::On).await;
     assert_eq!(on.spoken_language, "en-us");
     assert!(on.switched.is_none());

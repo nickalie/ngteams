@@ -180,8 +180,11 @@ fn on_app(kit: &KitRoot, desktop: &Entity<Desktop>, verb: &str, cx: &mut App) ->
             let Ok(number) = number.parse() else {
                 return "bad call".to_owned();
             };
+            // the app has no call engine here; a later call must find the model as the earlier call left it
             models.calls.update(cx, |calls, _| {
-                *calls = teams_ui::Calls::shown(Some(Mri::new(teams_mock::ECHO)));
+                if !calls.shows() {
+                    *calls = teams_ui::Calls::shown(Some(Mri::new(teams_mock::ECHO)));
+                }
             });
             call(&models, kind, number, cx);
             *TOLD.lock().unwrap_or_else(PoisonError::into_inner) = Some(Told {

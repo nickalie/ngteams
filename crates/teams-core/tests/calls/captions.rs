@@ -18,6 +18,20 @@ pub(super) async fn connected() -> (Lab, Account, CallId) {
 }
 
 pub(super) async fn connected_on(lab: Lab) -> (Lab, Account, CallId) {
+    let mut a = account_on(&lab).await;
+    let call = a
+        .handle
+        .requests()
+        .call(CallAction::Call { chat: ABC_CHAT.into() })
+        .await
+        .unwrap();
+    a.status(call, &CallStatus::Connected).await;
+    mixer_up(&lab).await;
+    (lab, a, call)
+}
+
+/// a's engine, with the tokens that the caption service needs.
+pub(super) async fn account_on(lab: &Lab) -> Account {
     let oid = LAB_A.strip_prefix("8:orgid:").unwrap();
     assert!(
         lab.mock
@@ -27,14 +41,11 @@ pub(super) async fn connected_on(lab: Lab) -> (Lab, Account, CallId) {
         lab.mock
             .set_skypetoken(LAB_A, jwt(&json!({"skypeid": format!("orgid:{oid}")})))
     );
-    let mut a = lab.account(LAB_A, A_TONE).await;
-    let call = a
-        .handle
-        .requests()
-        .call(CallAction::Call { chat: ABC_CHAT.into() })
-        .await
-        .unwrap();
-    a.status(call, &CallStatus::Connected).await;
+    lab.account(LAB_A, A_TONE).await
+}
+
+/// The mixer's data channel of a's newest call is up.
+pub(super) async fn mixer_up(lab: &Lab) {
     let id = lab.last_call();
     wait_until(|| {
         lab.mock
@@ -42,10 +53,30 @@ pub(super) async fn connected_on(lab: Lab) -> (Lab, Account, CallId) {
             .is_some_and(|stats| stats.handshakes > 0)
     })
     .await;
-    (lab, a, call)
 }
 
+/// The path of the first callback `name` that a's requests gave.
 pub(super) async fn callback(lab: &Lab, name: &str) -> String {
+    let requests = lab.mock.received_requests().await;
+    let url = requests
+        .iter()
+        .find_map(|request| callback_in(&request.body, name))
+        .expect("the actual call request carries the callback");
+    callback_path(&url)
+}
+
+/// The path of the newest callback `name` that a's requests gave: the one of the newest call.
+pub(super) async fn newest_callback(lab: &Lab, name: &str) -> String {
+    let requests = lab.mock.received_requests().await;
+    let url = requests
+        .iter()
+        .rev()
+        .find_map(|request| callback_in(&request.body, name))
+        .expect("a request carries the callback");
+    callback_path(&url)
+}
+
+fn callback_in(body: &[u8], name: &str) -> Option<String> {
     fn find(value: &Value, name: &str) -> Option<String> {
         match value {
             Value::Object(fields) => fields.iter().find_map(|(key, value)| {
@@ -59,17 +90,12 @@ pub(super) async fn callback(lab: &Lab, name: &str) -> String {
             _ => None,
         }
     }
-    let url = lab
-        .mock
-        .received_requests()
-        .await
-        .iter()
-        .find_map(|request| {
-            serde_json::from_slice::<Value>(&request.body)
-                .ok()
-                .and_then(|value| find(&value, name))
-        })
-        .expect("the actual call request carries the callback");
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|value| find(&value, name))
+}
+
+fn callback_path(url: &str) -> String {
     let suffix = url.split_once("/v4/f/").unwrap().1;
     suffix.split_once('/').unwrap().1.to_owned()
 }
@@ -80,12 +106,17 @@ pub(super) async fn service(lab: &Lab, state: &str, version: u64) {
 
 pub(super) async fn service_hears(lab: &Lab, state: &str, version: u64, spoken: &str) {
     let path = callback(lab, "rosterUpdate").await;
+    service_hears_at(lab, &path, state, version, spoken);
+}
+
+/// The caption service in the roster that `path` takes, with its captions in `state` and its spoken language.
+pub(super) fn service_hears_at(lab: &Lab, path: &str, state: &str, version: u64, spoken: &str) {
     let body = json!({"participants": {CAPTION_SERVICE_MRI: {
         "state": "active", "version": version, "endpoints": {"synthetic-recorder": {"endpointMetadata": {
             "commandUrl": COMMAND, "spokenLanguage": spoken, "processingModes": {"closedCaptions": {"state": state}}
         }}}
     }}});
-    let _ = lab.trouter.deliver_call(LAB_A, &path, &body);
+    let _ = lab.trouter.deliver_call(LAB_A, path, &body);
 }
 
 pub(super) async fn phase(account: &mut Account, call: CallId, wanted: CaptionPhase) -> CallCaptions {
