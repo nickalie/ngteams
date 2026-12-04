@@ -373,6 +373,34 @@ fn the_test_notification_follows_the_previews_the_sound_and_the_dismiss_time() {
 }
 
 #[test]
+fn the_settings_and_the_follows_are_read_only_once_the_engine_reached_the_service() {
+    let n = Notifying::start_unreached(Settings::default(), |_| {});
+    let reads = || {
+        let mut reads = n.rig.core.asked();
+        reads.retain(|ask| matches!(*ask, "notification_settings" | "status_follows"));
+        reads.sort_unstable();
+        reads
+    };
+    assert_eq!(
+        reads(),
+        Vec::<&str>::new(),
+        "an engine that never connected is asked for no token"
+    );
+    n.rig.send(Event::Connected {
+        endpoint: "made-up-endpoint".to_owned(),
+    });
+    assert_eq!(reads(), ["notification_settings", "status_follows"]);
+    n.rig.send(Event::Connected {
+        endpoint: "made-up-endpoint".to_owned(),
+    });
+    assert_eq!(
+        reads(),
+        ["notification_settings", "status_follows"],
+        "each is read once"
+    );
+}
+
+#[test]
 fn a_followed_person_becoming_available_or_going_offline_shows_a_banner_never_the_first_read() {
     let rig_follows = vec![StatusFollow {
         mri: LAB_B.to_owned(),

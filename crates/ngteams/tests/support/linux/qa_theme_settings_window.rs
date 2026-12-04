@@ -7,8 +7,8 @@
 //! file hold.
 //!
 //! - **A file of an earlier release** (synthetic, [`OLD_FILE`]): it loads with no problem and is not written at
-//!   start. Each theme tile applies its theme and writes it to the file. A save keeps every key of the file and every
-//!   other value.
+//!   start. Each theme tile applies its theme and writes it to the file. A save keeps every key of the file but the
+//!   retired ones (`teams_app::settings::keys::RETIRED`), and every other value.
 //! - **A restart** over the saved file: the last theme, and every other value, come back. "Match the system" on and
 //!   off again.
 //! - **A damaged file**: the defaults, one problem, and the file is never written over.
@@ -122,6 +122,9 @@ compose_shown_tools = ["translate"]
 sound_pack = "builtin/default"
 sounds_while_busy = false
 sounds_volume = 40
+notification_dismiss = "15s"
+notification_position = "top-left"
+notification_size = "compact"
 
 [accounts."8:orgid:00000000-0000-4000-8000-00000000929b"]
 selected_chat = "19:qa929-other@thread.v2"
@@ -405,7 +408,8 @@ fn old_file_and_each_theme(sandbox: &Sandbox, home: &Path, evidence: Option<&Pat
     let settings = text(&state, "settings");
     run.keep("saved-after-nord.toml", &file)?;
     run.keep("saved-after-nord-settings.txt", &settings)?;
-    let (old_keys, new_keys) = (file_keys(OLD_FILE)?, file_keys(&file)?);
+    let (mut old_keys, new_keys) = (file_keys(OLD_FILE)?, file_keys(&file)?);
+    old_keys.retain(|key| !teams_app::settings::keys::RETIRED.contains(&key.as_str()));
     ensure(old_keys == new_keys, || {
         format!(
             "the save changed the keys: lost {:?}, added {:?}",

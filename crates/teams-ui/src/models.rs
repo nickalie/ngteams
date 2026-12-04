@@ -64,6 +64,16 @@ pub struct Status {
     pub last_failure: Option<&'static str>,
 }
 
+impl Status {
+    /// Whether the engine reached the service since it started: its push channel connected, or a catch-up ran. The
+    /// alerts read the account's settings from the service only then, so an engine that never connects asks for no
+    /// token.
+    #[must_use]
+    pub fn reached(&self) -> bool {
+        self.link == Link::Connected || self.catch_ups > 0
+    }
+}
+
 impl Default for Status {
     fn default() -> Self {
         Self {

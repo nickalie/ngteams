@@ -253,6 +253,10 @@ impl World {
                 format!("no meeting chat {chat}")
             })?;
         }
+        // Teams leaves "Meet now start notifications" off; the Meet now checks need it on
+        let mut personal = teams_proto::PersonalSettings::default();
+        personal.apply(teams_proto::NotificationChange::MeetNowStart(true))?;
+        mock.set_user_property(LAB_A, "userPersonalSettings", personal.json_text());
         if let Some(events) = calendar {
             let answer = json!({"type": "Microsoft.SkypeSpaces.MiddleTier.Models.CalendarEvent", "value": events});
             for _ in 0..CALENDAR_READS {

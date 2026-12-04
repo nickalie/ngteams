@@ -1,8 +1,9 @@
 //! Status notifications: a banner when a person the account follows (Teams' "Manage status notifications",
 //! `Core::status_follows`) becomes available ([`available_line`]) or goes offline ([`offline_line`]).
 //!
-//! The follows are read as the notifier starts, after each catch-up and after each follow or unfollow that was sent
-//! ([`crate::models::FeedEvent::FollowsChanged`]), and the engine is asked to watch their presence. Each change
+//! The follows are read once the engine reached the service ([`crate::models::Status::reached`]: as the notifier
+//! starts, or when the push channel first connects), after each catch-up and after each follow or unfollow that was
+//! sent ([`crate::models::FeedEvent::FollowsChanged`]), and the engine is asked to watch their presence. Each change
 //! comes from the presence model ([`crate::presence::Presences`]). A person's first known presence (at the start,
 //! or after the engine stopped watching them) shows nothing: only a change from a known presence does. The banners
 //! follow the options as a message's do ([`super::rules::banners_now`]).
@@ -69,8 +70,8 @@ impl StatusWatch {
     pub(super) fn new(models: &Models, cx: &mut Context<Notifier>) -> Self {
         let presence = cx.observe(&models.presence, |this: &mut Notifier, _, cx| this.presence_moved(cx));
         let status = cx.observe(&models.status, |this: &mut Notifier, status, cx| {
-            let catch_ups = status.read(cx).catch_ups;
-            if catch_ups != this.status.catch_ups {
+            let (catch_ups, reached) = (status.read(cx).catch_ups, status.read(cx).reached());
+            if catch_ups != this.status.catch_ups || (reached && this.status.reads == 0) {
                 this.status.catch_ups = catch_ups;
                 this.read_follows(cx);
             }

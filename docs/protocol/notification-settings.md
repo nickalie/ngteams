@@ -132,6 +132,8 @@ from the profile lookups, not from the contact.
   catch-up, after each settings write settles, and when a `CustomUserProperties` push names `userPersonalSettings` or
   `userGraphSettings`. An engine that nobody asked sends no settings read. A read that changes the copy is told as
   `Event::NotificationSettings`.
+- The app's alerts ask for the settings, and read the status follows, only after the engine reached the service
+  (its push channel connected, or a catch-up ran). An engine that never connects asks for no token.
 - Each change is an outbox row (`Command::NotificationSetting`), one lane with the other settings writes. A write
   whose outcome is unknown is not sent again. The read after it shows whether it arrived.
 - Read-only mode refuses each of these writes before the read.

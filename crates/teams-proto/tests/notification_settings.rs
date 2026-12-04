@@ -293,11 +293,10 @@ fn the_three_level_rule_sets_each_key_of_an_option() {
         let generation = value["activityGenerationSettings"].as_object().unwrap();
         let mut keys = keys.to_vec();
         keys.sort_unstable();
-        assert_eq!(
-            generation.keys().map(String::as_str).collect::<Vec<_>>(),
-            keys,
-            "{change:?}"
-        );
+        // serde_json keeps the insertion order when another crate of the build turns on `preserve_order`
+        let mut written_keys = generation.keys().map(String::as_str).collect::<Vec<_>>();
+        written_keys.sort_unstable();
+        assert_eq!(written_keys, keys, "{change:?}");
     }
 }
 

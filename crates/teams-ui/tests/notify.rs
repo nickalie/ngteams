@@ -74,8 +74,18 @@ impl Notifying {
         Self::start_with(settings, |_| {})
     }
 
-    /// The notifier over a rig `setup` prepared before it starts.
+    /// The notifier over a rig `setup` prepared before it starts, its engine then connected: the notifier reads the
+    /// account's settings and follows.
     fn start_with(settings: Settings, setup: impl FnOnce(&Rig)) -> Self {
+        let n = Self::start_unreached(settings, setup);
+        n.rig.send(Event::Connected {
+            endpoint: "made-up-endpoint".to_owned(),
+        });
+        n
+    }
+
+    /// [`Self::start_with`] over an engine that never reached the service.
+    fn start_unreached(settings: Settings, setup: impl FnOnce(&Rig)) -> Self {
         let rig = Rig::start();
         setup(&rig);
         rig.core.conversations.lock().unwrap().extend([

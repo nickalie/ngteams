@@ -188,6 +188,10 @@ fn parent() -> SandboxResult {
         .build()?;
     let mock = runtime.block_on(ChatServiceMock::start())?;
     let trouter = mock.start_trouter()?;
+    // Teams leaves "Meet now start notifications" off; the Meet now runs need it on
+    let mut personal = teams_proto::PersonalSettings::default();
+    personal.apply(teams_proto::NotificationChange::MeetNowStart(true))?;
+    mock.set_user_property(LAB_A, "userPersonalSettings", personal.json_text());
     let dir = tempfile::tempdir()?;
     let relay = mock.start_group_video(dir.path(), PEER_TONE)?;
     runtime.block_on(mock.serve_bytes(&b_picture_path(), "image/png", b_picture()?));

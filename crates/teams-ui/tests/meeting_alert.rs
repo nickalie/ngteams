@@ -212,6 +212,10 @@ impl Alerting {
     fn start_on(settings: Settings, gate: Option<Arc<Gate>>, stored: Vec<Message>, late: bool) -> Self {
         let rig = Rig::start_with(|cx| Models::with_calls(None, cx));
         *rig.core.notification_settings.lock().unwrap() = meet_now_on();
+        // connected before the alert starts: it asks for the settings at once
+        rig.send(Event::Connected {
+            endpoint: "made-up-endpoint".to_owned(),
+        });
         rig.core.conversations.lock().unwrap().extend([
             chat(AB, ConversationKind::OneToOne, None),
             chat(TRIO, ConversationKind::Group, Some("Lab trio")),

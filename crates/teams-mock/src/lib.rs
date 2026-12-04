@@ -340,6 +340,16 @@ impl ChatServiceMock {
         self.lock().set_token(mri, token.into())
     }
 
+    /// Stores `text` as the own property `name` of `mri` (`userGraphSettings` or `userPersonalSettings`), as the
+    /// account's `PUT v1/users/ME/properties?name=<name>` stores it.
+    pub fn set_user_property(&self, mri: &str, name: &str, text: impl Into<String>) {
+        self.lock()
+            .user_properties
+            .entry(mri.to_owned())
+            .or_default()
+            .insert(name.to_owned(), serde_json::Value::String(text.into()));
+    }
+
     /// Starts the mock's Trouter over this mock's world, on a free loopback port of its own: it delivers the events
     /// queued here to the sockets of registered endpoints (see [`TrouterMock`]), and the registrar it needs is served
     /// on this mock's own origin.

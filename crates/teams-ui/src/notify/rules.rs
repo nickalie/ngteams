@@ -28,6 +28,7 @@ use teams_proto::{AlertSound, Level, MeetingChat, NotificationSettings};
 use teams_store::Message;
 
 use crate::bridge::Core;
+use crate::models::Status;
 use crate::rich_text::read_mentions;
 use crate::sounds::SoundEvent;
 pub use crate::sounds::busy;
@@ -59,8 +60,23 @@ impl NotificationRules {
         changed
     }
 
-    /// Asks the engine for its copy once per account; a copy told before the answer comes is kept.
-    pub fn ask(rules: &Entity<Self>, core: &Arc<dyn Core>, cx: &mut App) {
+    /// Asks the engine for its copy once per account, when the engine reached the service ([`Status::reached`]); a copy
+    /// told before the answer comes is kept.
+    pub fn ask(rules: &Entity<Self>, core: &Arc<dyn Core>, status: &Entity<Status>, cx: &mut App) {
+        if status.read(cx).reached() {
+            Self::ask_now(rules, core, cx);
+            return;
+        }
+        let (rules, core) = (rules.downgrade(), Arc::clone(core));
+        cx.observe(status, move |status, cx| {
+            if let Some(rules) = rules.upgrade().filter(|_| status.read(cx).reached()) {
+                Self::ask_now(&rules, &core, cx);
+            }
+        })
+        .detach();
+    }
+
+    fn ask_now(rules: &Entity<Self>, core: &Arc<dyn Core>, cx: &mut App) {
         let asked = rules.update(cx, |rules, _| std::mem::replace(&mut rules.asked, true));
         if asked {
             return;

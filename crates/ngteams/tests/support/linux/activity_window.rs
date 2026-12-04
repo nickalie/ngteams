@@ -2208,7 +2208,7 @@ fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         "main": main_name(shell),
         "chat": chat.map(teams_ui::chat_view::ChatView::conversation),
         "revealed": chat.and_then(teams_ui::chat_view::ChatView::selected),
-        "settings_page": format!("{:?}", shell.settings_view().read(cx).page()),
+        "settings_page": shell.settings_view().read(cx).page().title(),
         "toast": shell.toast().map(ToString::to_string),
         "calendar_day": calendar.anchor().to_string(),
         "calendar_card": calendar.card().map(|shown| shown.event.subject.clone()),

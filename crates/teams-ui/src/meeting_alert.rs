@@ -360,7 +360,7 @@ impl MeetingAlert {
             _ => {}
         });
         let calls = cx.observe(&models.calls, |this: &mut Self, _, cx| this.close_joined(cx));
-        NotificationRules::ask(&models.notifications, &core, cx);
+        NotificationRules::ask(&models.notifications, &core, &models.status, cx);
         let this = Self {
             core,
             settings,

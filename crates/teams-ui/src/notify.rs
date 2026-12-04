@@ -336,7 +336,7 @@ impl Notifier {
             | FeedEvent::NotificationSettings(_) => {}
         });
         let previews = Previews::of(&core, &settings, cx);
-        NotificationRules::ask(&models.notifications, &core, cx);
+        NotificationRules::ask(&models.notifications, &core, &models.status, cx);
         let status = status::StatusWatch::new(models, cx);
         let mut notifier = Self {
             core,
@@ -360,7 +360,9 @@ impl Notifier {
             previews,
             _feed: feed,
         };
-        notifier.read_follows(cx);
+        if models.status.read(cx).reached() {
+            notifier.read_follows(cx);
+        }
         notifier
     }
 

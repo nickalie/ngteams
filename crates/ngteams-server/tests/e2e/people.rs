@@ -869,7 +869,9 @@ async fn a_status_follow_and_a_notification_setting_reach_only_their_account() {
         assert_eq!(row.state, OutboxState::Sent, "{row:?}");
         assert!(ada.engine.status_follows().await.unwrap().is_empty());
 
-        // the account's other client hears of the change and reads it; another account keeps its defaults
+        // the account's other client hears of the change and reads it; another account keeps its defaults. An engine
+        // reads the settings again only after a first ask, as the settings page makes one before a change.
+        ada.engine.notification_settings().await.unwrap();
         other.engine.notification_settings().await.unwrap();
         let row = ada
             .engine
