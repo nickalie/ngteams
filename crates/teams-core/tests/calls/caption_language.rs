@@ -27,18 +27,10 @@ fn mismatch(packets: &mut Packetizer, current: &str, detected: &str) -> Vec<u8> 
 
 /// Sends a caption line after what went before and waits for it: everything sent earlier was handled then.
 async fn barrier(lab: &Lab, account: &mut Account, call: CallId, packets: &mut Packetizer, text: &str) -> CallCaptions {
-    let line = packets.packetize(
-        127,
-        &[MIXER_RECIPIENT],
-        json!({"version": "1.1", "recognitionResults": [{
-            "id": format!("synthetic/{text}"), "userId": LAB_A, "displayName": "Synthetic speaker", "text": text,
-            "isFinal": true, "spokenLanguage": "en-us", "trackLanguage": "en-us",
-            "timestampAudioSent": text.len(), "duration": 100
-        }]})
-        .to_string()
-        .as_bytes(),
+    assert!(
+        lab.mock
+            .send_call_data(&lab.last_call(), LAB_A, caption_line(packets, text))
     );
-    assert!(lab.mock.send_call_data(&lab.last_call(), LAB_A, line));
     account
         .next(|event| match event {
             Event::CallCaptions { call: of, captions }
@@ -49,6 +41,20 @@ async fn barrier(lab: &Lab, account: &mut Account, call: CallId, packets: &mut P
             _ => None,
         })
         .await
+}
+
+fn caption_line(packets: &mut Packetizer, text: &str) -> Vec<u8> {
+    packets.packetize(
+        127,
+        &[MIXER_RECIPIENT],
+        json!({"version": "1.1", "recognitionResults": [{
+            "id": format!("synthetic/{text}"), "userId": LAB_A, "displayName": "Synthetic speaker", "text": text,
+            "isFinal": true, "spokenLanguage": "en-us", "trackLanguage": "en-us",
+            "timestampAudioSent": text.len(), "duration": 100
+        }]})
+        .to_string()
+        .as_bytes(),
+    )
 }
 
 async fn switched(account: &mut Account, call: CallId, serial: u64) -> CallCaptions {
@@ -308,16 +314,12 @@ async fn a_notice_goes_when_the_roster_names_another_language() {
     a.handle.requests().call(undo.clone()).await.unwrap();
     lab.wait_attempts(COMMAND_ID, 3).await;
     service_hears(&lab, "Active", 4, "en-us").await;
-    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-    let undone = barrier(&lab, &mut a, call, &mut packets, "Undone").await;
-    assert_eq!(undone.spoken_language, "en-us");
-    assert!(undone.switched.is_none() && undone.error.is_none());
+    roster_before_refusal(&mut a, call).await;
     assert!(a.handle.requests().call(undo.clone()).await.is_err());
 
     // another participant picks a third language: the notice and its Undo are out of date
     lab.mock.answer_next("POST", COMMAND_END, 200, &json!({})).await;
-    heard(&lab, &mut packets, "en-us", "fr");
-    switched(&mut a, call, 2).await;
+    assert_eq!(follow_after_refusal(&lab, &mut a, call, &mut packets).await.serial, 2);
     service_hears(&lab, "Active", 5, "it-it").await;
     let other = barrier(&lab, &mut a, call, &mut packets, "Other").await;
     assert_eq!(other.spoken_language, "it-it");
@@ -327,4 +329,68 @@ async fn a_notice_goes_when_the_roster_names_another_language() {
 
     a.handle.requests().call(CallAction::HangUp { call }).await.unwrap();
     assert_eq!(a.ended(call).await, End::HungUp);
+}
+
+/// Waits until the roster names `en-us`; fails at once if the refused Undo came first and showed its notice again.
+async fn roster_before_refusal(account: &mut Account, call: CallId) {
+    let undone = account
+        .next(|event| match event {
+            Event::CallCaptions { call: of, captions } if *of == call => {
+                assert!(captions.switched.is_none(), "the refused Undo came before the roster");
+                (captions.spoken_language == "en-us").then(|| captions.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(undone.error.is_none());
+}
+
+/// Reports `fr` until the engine follows it, which it does only after the refused Undo is done: until then, and
+/// after that Undo, no notice and no error show.
+async fn follow_after_refusal(
+    lab: &Lab,
+    account: &mut Account,
+    call: CallId,
+    packets: &mut Packetizer,
+) -> LanguageSwitch {
+    for attempt in 0..250 {
+        heard(lab, packets, "en-us", "fr");
+        // a length of its own: the line's audio timestamp is the text's length
+        let text = format!("Waiting{}", ".".repeat(attempt));
+        assert!(
+            lab.mock
+                .send_call_data(&lab.last_call(), LAB_A, caption_line(packets, &text))
+        );
+        let followed = account
+            .next(|event| match event {
+                Event::CallCaptions { call: of, captions } if *of == call => {
+                    if let Some(switch) = captions.switched.as_ref().filter(|switch| switch.to == "fr-fr") {
+                        return Some(Some(switch.clone()));
+                    }
+                    let waited = captions.lines.last().is_some_and(|line| line.text == text);
+                    if waited {
+                        assert_eq!(captions.spoken_language, "en-us");
+                        assert!(captions.switched.is_none() && captions.error.is_none());
+                    }
+                    waited.then_some(None)
+                }
+                _ => None,
+            })
+            .await;
+        if let Some(switch) = followed {
+            return switch;
+        }
+        if languages_sent(lab).await.contains(&"fr-fr".to_owned()) {
+            return account
+                .next(|event| match event {
+                    Event::CallCaptions { call: of, captions } if *of == call => {
+                        captions.switched.clone().filter(|switch| switch.to == "fr-fr")
+                    }
+                    _ => None,
+                })
+                .await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the engine never followed fr after the refused Undo");
 }
