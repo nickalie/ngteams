@@ -2,7 +2,7 @@
 //! levels, channel posts and followed replies, meeting chats, the sounds, the dismiss time, the test notification and
 //! the status notifications. Every id and name is made up.
 
-use teams_core::{Availability, EngineError, EventResponse, StatusFollow};
+use teams_core::{Availability, CatchUpReport, Cause, EngineError, EventResponse, StatusFollow};
 use teams_proto::{AlertSound, MeetingChat};
 use teams_store::{OutboxKind, OutboxState};
 use teams_ui::notify::rules::HIDDEN_PREVIEW;
@@ -390,13 +390,38 @@ fn the_settings_and_the_follows_are_read_only_once_the_engine_reached_the_servic
         endpoint: "made-up-endpoint".to_owned(),
     });
     assert_eq!(reads(), ["notification_settings", "status_follows"]);
+    n.rig.send(Event::Disconnected {
+        down: Down::Closed,
+        heard: None,
+    });
     n.rig.send(Event::Connected {
         endpoint: "made-up-endpoint".to_owned(),
     });
     assert_eq!(
         reads(),
         ["notification_settings", "status_follows"],
-        "each is read once"
+        "each is read once, also after a reconnect"
+    );
+}
+
+#[test]
+fn an_engine_without_a_push_channel_reads_the_settings_after_its_first_catch_up() {
+    let n = Notifying::start_unreached(Settings::default(), |_| {});
+    let asked = |what: &str| n.rig.core.asked().into_iter().filter(|ask| *ask == what).count();
+    let caught_up = || {
+        n.rig.send(Event::CaughtUp {
+            cause: Cause::Connected,
+            report: CatchUpReport::default(),
+        });
+    };
+    assert_eq!(asked("notification_settings"), 0);
+    caught_up();
+    assert_eq!((asked("notification_settings"), asked("status_follows")), (1, 1));
+    caught_up();
+    assert_eq!(
+        (asked("notification_settings"), asked("status_follows")),
+        (1, 2),
+        "the settings are read once, the follows after each catch-up"
     );
 }
 
