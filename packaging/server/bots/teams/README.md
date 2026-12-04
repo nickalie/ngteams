@@ -9,7 +9,8 @@ gives the bot with `PUT /api/admin/v1/apps/<app id>/connections/synthetic-idp`).
 `submitted from teams-sdk: <data>`. Its message extension has a search command `search` (two results with the query in
 their titles) and an action command `order` (a dialog with an `item` input; its submit answers a result card `ordered
 <item> from teams-sdk`). In a group chat or a channel, where a bot gets only the messages that @mention it, it answers
-`mentioned in <groupChat|channel> from teams-sdk: <text>`. Every name in it is synthetic.
+`mentioned in <groupChat|channel> from teams-sdk: <text>`. A message with only an app card and no
+text gets no answer. Every name in it is synthetic.
 
 Pinned: `@microsoft/teams.apps` and `@microsoft/teams.api` 2.2.1, `@azure/msal-node` 7.2.2 (`package-lock.json`), Node
 22.

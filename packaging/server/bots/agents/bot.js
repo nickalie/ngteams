@@ -141,6 +141,8 @@ app.onActivity('message', async (context) => {
     await context.sendActivity(`submitted from ${name}: ${sorted(activity.value)}`);
     return;
   }
+  // a message with only an app card has no words for the bot
+  if (!text) return;
   switch (text) {
     case 'card':
       await context.sendActivity({

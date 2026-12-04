@@ -1,7 +1,7 @@
 //! A chat's system messages, read from their `messagetype` and content into what Teams draws for them ([`ChatEvent`]):
 //! a call's start and end (`Event/Call`), a meeting recording's state (`RichText/Media_CallRecording`), a transcript
 //! (`RichText/Media_CallTranscript`), and the thread's own events that name people or the chat (`ThreadActivity/…`:
-//! members joined, left or removed, the topic, the meeting chat's policy). The shapes are the ones the lab's calls and
+//! members joined, left or removed, the topic, the meeting chat's policy, an app added to the chat). The shapes are the ones the lab's calls and
 //! the personal build's stores showed (`docs/protocol/chat.md`, "System messages").
 //!
 //! A shape no capture showed is no event ([`chat_event`] gives `None`): the view keeps its placeholder for it and never
@@ -45,6 +45,19 @@ pub enum ChatEvent {
     TopicUpdated(TopicUpdate),
     /// `ThreadActivity/MeetingPolicyUpdated`: who may chat in a meeting's chat.
     MeetingChatPolicy(ChatPolicy),
+    /// `ThreadActivity/AddCustomApp`: someone added an app to the chat.
+    AppAdded(AppAdded),
+}
+
+/// An app added to a chat (seen 2026-12-04: Workflows added to a group chat by a lab account).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppAdded {
+    /// Who added it (`<initiator>`, an MRI).
+    pub initiator: String,
+    /// The app's id (`<target>`).
+    pub app: Option<String>,
+    /// The app's name (`<targetName>`).
+    pub name: String,
 }
 
 /// A call's start.
@@ -214,6 +227,7 @@ pub fn chat_event(message_type: &str, content: &str) -> Option<ChatEvent> {
         "ThreadActivity/DeleteMember" => removed(content).map(ChatEvent::MembersRemoved),
         "ThreadActivity/TopicUpdate" => topic(content).map(ChatEvent::TopicUpdated),
         "ThreadActivity/MeetingPolicyUpdated" => policy(content).map(ChatEvent::MeetingChatPolicy),
+        "ThreadActivity/AddCustomApp" => app_added(content).map(ChatEvent::AppAdded),
         _ => None,
     }
 }
@@ -490,6 +504,15 @@ fn topic(content: &str) -> Option<TopicUpdate> {
     Some(TopicUpdate {
         initiator: first_text(&html, "initiator")?,
         topic: first_text(&html, "value"),
+    })
+}
+
+fn app_added(content: &str) -> Option<AppAdded> {
+    let html = Html::parse_fragment(bounded(content).0);
+    Some(AppAdded {
+        initiator: first_text(&html, "initiator")?,
+        app: first_text(&html, "target"),
+        name: first_text(&html, "targetname")?,
     })
 }
 

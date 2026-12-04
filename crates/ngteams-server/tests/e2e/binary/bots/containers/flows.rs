@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 use teams_core::engine::Action;
-use teams_proto::chat::{Marks, MessageText, Node, RichText};
+use teams_proto::chat::{AppCard, Marks, MessageText, Node, RichText};
 use teams_proto::{CardInvoke, CommandContext, InvokeAnswer, InvokeKind, Mri, TeamWrite};
 use teams_store::OutboxState;
 
@@ -131,6 +131,50 @@ async fn extensions(run: &Running, sdk: &Sdk) {
     };
     let ordered = invoke(run, submit).await;
     assert_eq!(titles(&ordered, run), [format!("ordered pears from {name}")]);
+    card_only(run, sdk, &ordered).await;
+}
+
+/// The result's card sent alone: the bot answers nothing, and its next answer is to the next word.
+async fn card_only(run: &Running, sdk: &Sdk, ordered: &InvokeAnswer) {
+    let name = sdk.name;
+    let InvokeAnswer::Results { attachments, .. } = ordered else {
+        panic!("{ordered:?}");
+    };
+    let card = AppCard::new(
+        run.app.clone(),
+        name.into(),
+        None,
+        attachments[0]["contentType"].as_str().unwrap_or_default().into(),
+        attachments[0]["content"].clone(),
+    );
+    let text = MessageText::plain("").unwrap().with_cards(vec![card]);
+    run.ada
+        .write(Action::Send {
+            conversation: run.chat.clone(),
+            text,
+        })
+        .await;
+    let got = ask(run, "markdown", &format!("<strong>bold</strong> from {name}")).await;
+    let empty = format!("echo from {name}:");
+    assert!(
+        !got.iter().any(|message| plain_text(&message.content).trim() == empty),
+        "{:#?}",
+        got.iter().map(|message| &message.content).collect::<Vec<_>>()
+    );
+}
+
+fn plain_text(html: &str) -> String {
+    let mut text = String::new();
+    let mut tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => tag = true,
+            '>' => tag = false,
+            c if !tag => text.push(c),
+            _ => {}
+        }
+    }
+    text
 }
 
 /// The bot's approval card: its `Action.Execute` pressed, and the card that takes its place.

@@ -84,6 +84,8 @@ const SETTLE: Duration = Duration::from_millis(900);
 const TEAM: &str = "19:channel0001@thread.tacv2";
 /// The mock's organization app: a personal bot and a page.
 const HELPER: &str = "00000000-0000-4000-8000-00000000a004";
+/// Made-up Helper's bot (`teams-mock`'s team apps).
+const HELPER_BOT: &str = "00000000-0000-4000-8000-00000000b004";
 /// The mock's chats-and-teams app.
 const POLLS: &str = "00000000-0000-4000-8000-00000000a005";
 /// The mock's tab app, on the team before the run.
@@ -105,7 +107,6 @@ const SEARCH_BOX: (u32, u32) = (674, 247);
 const ORG_TILE: (u32, u32) = (230, 410);
 const POLLS_TILE: (u32, u32) = (480, 550);
 const DETAILS_ADD: (u32, u32) = (350, 143);
-const DETAILS_CLOSE: (u32, u32) = (1013, 76);
 const GEAR: (u32, u32) = (1243, 71);
 const STORE_MIDDLE: (u32, u32) = (674, 560);
 const AWAY: (u32, u32) = (1200, 760);
@@ -489,16 +490,24 @@ fn details_and_add(qa: &mut Qa<'_>) -> SandboxResult {
     qa.shots("details")?;
     qa.click(DETAILS_ADD)?;
     qa.added_until("personal", "Add for me", |held| held.iter().any(|id| id == HELPER))?;
-    qa.state_until("the details saying added", |state| state["dialog"]["added"] == true)?;
-    qa.shots("details-added")?;
-    qa.click(DETAILS_CLOSE)?;
-    let state = qa.state_until("the details closed and the store read again", |state| {
-        state["dialog"]["kind"].is_null() && state["store"]["added"][HELPER] == true
+    // as in Teams, Add opens the bot's chat at once
+    let state = qa.state_until("the bot's chat open and the store read again", |state| {
+        state["dialog"]["kind"].is_null() && state["store"]["added"][HELPER] == true && in_bot_chat(state)
     })?;
     ensure(state["toast"] == "App added", || {
         format!("the toast: {}", state["toast"])
     })?;
+    qa.hover(AWAY)?;
+    qa.shots("bot-chat-added")?;
+    qa.plain_store()?;
     qa.shot("store-added").map(|_| ())
+}
+
+/// Whether the window shows Made-up Helper's bot's 1:1 chat.
+fn in_bot_chat(state: &Value) -> bool {
+    state["chat"]
+        .as_str()
+        .is_some_and(|chat| chat.contains(HELPER_BOT) && chat.ends_with("@unq.gbl.spaces"))
 }
 
 fn manage_lists_it(qa: &mut Qa<'_>) -> SandboxResult {
@@ -533,7 +542,10 @@ fn add_to_a_chat(qa: &mut Qa<'_>) -> SandboxResult {
     qa.added_until(&format!("chat {AB_CHAT}"), "Add to the a-b chat", |held| {
         held.iter().any(|id| id == POLLS)
     })?;
-    let state = qa.state_until("the picker closed", |state| state["dialog"]["kind"].is_null())?;
+    // as in Teams, Go opens the chat
+    let state = qa.state_until("the picker closed and the chat open", |state| {
+        state["dialog"]["kind"].is_null() && state["chat"] == AB_CHAT
+    })?;
     ensure(state["toast"] == "App added to the chat", || {
         format!("the toast: {}", state["toast"])
     })?;
@@ -670,8 +682,9 @@ fn refused_add(qa: &mut Qa<'_>) -> SandboxResult {
     // Add again: it goes through
     qa.click(DETAILS_ADD)?;
     qa.added_until("personal", "the second Add", |held| held.iter().any(|id| id == HELPER))?;
-    qa.state_until("the details saying added", |state| state["dialog"]["added"] == true)?;
-    qa.click(DETAILS_CLOSE)?;
+    qa.state_until("the bot's chat open", |state| {
+        state["dialog"]["kind"].is_null() && in_bot_chat(state)
+    })?;
     Ok(())
 }
 
@@ -1261,8 +1274,13 @@ pub(super) fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         let ids: Vec<String> = page.read(cx).apps_shown().into_iter().map(|app| app.id).collect();
         json!({"apps": ids})
     });
+    let chat = match shell_read.main() {
+        teams_ui::shell::Main::Chat(chat) => Some(chat.clone()),
+        _ => None,
+    };
     json!({
         "main": main,
+        "chat": chat,
         "toast": shell_read.toast().map(ToString::to_string),
         "store": store,
         "dialog": dialog_state(shell, cx),

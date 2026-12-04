@@ -730,3 +730,38 @@ fn the_list_line_passes_over_a_call_s_record_to_the_text_before_it() {
     ];
     assert_eq!(chat_list::preview(&page, ME).as_ref(), "see you there");
 }
+
+/// An app added to a group chat (seen 2026-12-04): who added it, the app's name in bold, and Teams' hint; the bot it
+/// brings in (`AddMember` of a `28:` id) shows nothing.
+#[test]
+fn an_app_added_to_a_chat_says_who_added_it() {
+    let app = |who: &str| {
+        format!(
+            "<AddCustomApp><eventtime>1</eventtime><initiator>{who}</initiator><target>a1</target>\
+             <targetName>Made-up Flows</targetName><initiatorType>User</initiatorType></AddCustomApp>"
+        )
+    };
+    let kind = "ThreadActivity/AddCustomApp";
+    let line = shown_line(kind, &app(BEN), GROUP);
+    assert_eq!(line.icon, EventIcon::App);
+    assert_eq!(
+        line.spans,
+        [
+            Span::Text("Ben Bee added ".to_owned()),
+            Span::Strong("Made-up Flows".to_owned()),
+            Span::Text(" here. Try an action below to see how it works.".to_owned()),
+        ]
+    );
+    assert_eq!(
+        shown(kind, &app(ME), GROUP, Some(GROUP), &Names),
+        Some(Said::Line(
+            "You added Made-up Flows here. Try an action below to see how it works.".to_owned()
+        ))
+    );
+    assert_eq!(people(kind, &app(BEN)), [BEN]);
+    let bot = format!("<addmember><initiator>{BEN}</initiator><target>{BOT}</target></addmember>");
+    assert_eq!(
+        shown("ThreadActivity/AddMember", &bot, GROUP, Some(GROUP), &Names),
+        Some(Said::Nothing)
+    );
+}

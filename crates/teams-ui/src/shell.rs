@@ -2319,6 +2319,10 @@ impl Shell {
                         }
                     }
                     TeamDialogEvent::AppsChanged { words } => this.apps_changed(words, cx),
+                    TeamDialogEvent::AppAdded { words, then } => {
+                        this.apps_changed(words, cx);
+                        this.open_added(then, window, cx);
+                    }
                     TeamDialogEvent::AddAppTo { app, team, changed } => {
                         if *changed {
                             this.apps_changed("App added", cx);
@@ -2326,6 +2330,7 @@ impl Shell {
                         this.open_add_app_to(app.as_ref().clone(), *team, window, cx);
                     }
                     TeamDialogEvent::OpenChat(chat) => this.open_chat(chat.clone(), window, cx),
+                    TeamDialogEvent::OpenAdded(then) => this.open_added(then, window, cx),
                     TeamDialogEvent::ShowStore => this.open_apps(window, cx),
                     TeamDialogEvent::AppCard { conversation, card } => {
                         this.app_card_to_compose(conversation, card.as_ref().clone(), window, cx);

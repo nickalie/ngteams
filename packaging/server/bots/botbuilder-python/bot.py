@@ -94,6 +94,9 @@ class SampleBot(TeamsActivityHandler):
         if isinstance(activity.value, dict) and not text:
             await turn_context.send_activity(f"submitted from {NAME}: {sorted_pairs(activity.value)}")
             return
+        # a message with only an app card has no words for the bot
+        if not text:
+            return
         await self._word(turn_context, text)
 
     async def _word(self, turn_context: TurnContext, text: str):

@@ -73,6 +73,8 @@ pub enum EventIcon {
     RecordingStopped,
     /// A recording saved to OneDrive.
     RecordingSaved,
+    /// An app added to the chat.
+    App,
 }
 
 impl EventIcon {
@@ -92,6 +94,7 @@ impl EventIcon {
             Self::RecordingStarted => "recording-started",
             Self::RecordingStopped => "recording-stopped",
             Self::RecordingSaved => "recording-saved",
+            Self::App => "app",
         }
     }
 }
@@ -242,6 +245,7 @@ pub fn people(message_type: &str, content: &str) -> Vec<String> {
         }
         Some(ChatEvent::MembersRemoved(removed)) => std::iter::once(removed.initiator).chain(removed.targets).collect(),
         Some(ChatEvent::TopicUpdated(update)) => vec![update.initiator],
+        Some(ChatEvent::AppAdded(added)) => vec![added.initiator],
         _ => Vec::new(),
     }
 }
@@ -292,6 +296,14 @@ pub fn shown(
             Shown::Line(EventLine::plain(EventIcon::Named, topic_line(&update, meeting, names)))
         }
         ChatEvent::MeetingChatPolicy(policy) => Shown::Line(EventLine::plain(EventIcon::Info, policy_line(policy))),
+        ChatEvent::AppAdded(added) => Shown::Line(EventLine {
+            icon: EventIcon::App,
+            spans: vec![
+                Span::Text(format!("{} added ", actor(names, &added.initiator))),
+                Span::Strong(added.name),
+                Span::Text(" here. Try an action below to see how it works.".to_owned()),
+            ],
+        }),
     })
 }
 

@@ -8,7 +8,8 @@ A bot for an own ngteams server (`ngteams-server`) on the Bot Framework SDK for 
 message extension has a search command `search` (two results with the query in their titles) and an action command
 `order` (a dialog with an `item` input; its submit answers a result card `ordered <item> from botbuilder-python`). In a
 group chat or a channel, where a bot gets only the messages that @mention it, it answers `mentioned in
-<groupChat|channel> from botbuilder-python: <text>`. Every name in it is synthetic.
+<groupChat|channel> from botbuilder-python: <text>`. A message with only an app card and no
+text gets no answer. Every name in it is synthetic.
 
 Pinned: `botbuilder-core` and `botbuilder-integration-aiohttp` 4.16.2 and every package under them (`requirements.txt`),
 Python 3.12. Not 4.17.1: its aiohttp adapter serializes an invoke's answer a second time and answers every Teams invoke

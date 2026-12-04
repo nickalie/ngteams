@@ -931,3 +931,49 @@ fn a_read_again_keeps_the_people_shown_and_add_lit_until_it_ends() {
     assert_eq!(shown_people(&view, cx), [LAB_B]);
     assert!(lit(cx));
 }
+
+/// A bot in the a–b–c chat (seen 2026-12-04 in browser Teams): not in the chat's name nor its count of people; the
+/// flyout lists it under "Agents (1)" by its app's name, after the people.
+#[test]
+fn a_group_chat_s_bot_is_an_agent_not_one_of_its_people() {
+    const BOT: &str = "28:00000000-0000-4000-8000-0000000000b7";
+    let rig = seeded();
+    rig.core
+        .members
+        .lock()
+        .unwrap()
+        .get_mut(TALK)
+        .unwrap()
+        .push(Member::new(BOT, None));
+    let helper = teams_proto::AppDefinitions::read_answer(
+        serde_json::json!([{"id": "00000000-0000-4000-8000-00000000a0b7", "name": "Made-up Flows",
+            "developerName": "Made-up Maker", "version": "1.0.0",
+            "bots": [{"id": "00000000-0000-4000-8000-0000000000b7", "scopes": ["groupChat"]}]}])
+        .to_string()
+        .as_bytes(),
+    )
+    .remove(0);
+    rig.core
+        .bot_apps
+        .lock()
+        .unwrap()
+        .insert("00000000-0000-4000-8000-0000000000b7".to_owned(), helper);
+    let (shell, cx) = shell_window(&rig);
+    let row = cx
+        .update(|_, cx| shell.read(cx).list().read(cx).row(TALK).cloned())
+        .expect("the a–b–c chat is listed");
+    assert_eq!((row.name.as_ref(), row.members), ("Lab and Lab", 3));
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    let view = people(&shell, cx);
+    assert_eq!(shown_people(&view, cx), [LAB_B, LAB_C]);
+    let agents: Vec<(String, String)> = cx.update(|_, cx| {
+        view.read(cx)
+            .agents()
+            .iter()
+            .map(|agent| (agent.mri.clone(), agent.name().to_string()))
+            .collect()
+    });
+    assert_eq!(agents, [(BOT.to_owned(), "Made-up Flows".to_owned())]);
+    assert!(cx.debug_bounds("chat-people-agent-0").is_some());
+}

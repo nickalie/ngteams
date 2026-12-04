@@ -138,6 +138,8 @@ app.on('message', async (ctx) => {
     await send(`submitted from ${name}: ${sorted(activity.value as Record<string, unknown>)}`);
     return;
   }
+  // a message with only an app card has no words for the bot
+  if (!text) return;
   switch (text) {
     case 'card':
       await send({

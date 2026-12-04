@@ -4,8 +4,8 @@
 
 use teams_proto::chat::Field;
 use teams_proto::chat::{
-    CallEnd, CallStart, ChatEvent, ChatPolicy, Member, Members, RecordingContents, RecordingItem, RecordingStatus,
-    Removed, TopicUpdate, chat_event, meeting_times, thread_activity,
+    AppAdded, CallEnd, CallStart, ChatEvent, ChatPolicy, Member, Members, RecordingContents, RecordingItem,
+    RecordingStatus, Removed, TopicUpdate, chat_event, meeting_times, thread_activity,
 };
 
 const ANN: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
@@ -384,6 +384,20 @@ fn the_threads_xml_events_are_read() {
         chat_event("ThreadActivity/MeetingPolicyUpdated", &policy),
         Some(ChatEvent::MeetingChatPolicy(ChatPolicy::Enabled))
     );
+    let app = format!(
+        "<AddCustomApp><eventtime>1</eventtime><initiator>{ANN}</initiator><target>00000000-0000-4000-8000-0000000000a1</target>\
+         <DeprecatedTargetName></DeprecatedTargetName><targetName>Made-up Flows</targetName><initiatorType>User</initiatorType></AddCustomApp>"
+    );
+    assert_eq!(
+        chat_event("ThreadActivity/AddCustomApp", &app),
+        Some(ChatEvent::AppAdded(AppAdded {
+            initiator: ANN.to_owned(),
+            app: Some("00000000-0000-4000-8000-0000000000a1".to_owned()),
+            name: "Made-up Flows".to_owned(),
+        }))
+    );
+    let nameless = format!("<AddCustomApp><initiator>{ANN}</initiator><targetName></targetName></AddCustomApp>");
+    assert_eq!(chat_event("ThreadActivity/AddCustomApp", &nameless), None);
     let unknown = "<meetingpolicyupdated><initiator>x</initiator><value>SomethingNew</value></meetingpolicyupdated>";
     assert_eq!(chat_event("ThreadActivity/MeetingPolicyUpdated", unknown), None);
     // a type no capture showed

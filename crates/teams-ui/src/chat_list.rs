@@ -31,7 +31,7 @@
 //!   the stored teams is left out.
 //! - **Names** (M2 Task 12): a 1:1 chat by the other member's name as the engine has it ([`Core::person`]: their
 //!   profile's, else their newest message's, else one the binary knew); a group or meeting chat by its topic, else its
-//!   other members' first names as Teams joins them ("Evgenia and Sean"). Someone without a name is never shown by
+//!   other people's first names as Teams joins them ("Evgenia and Sean"), its bots left out. Someone without a name is never shown by
 //!   MRI: "Unknown user", a bot "Bot" (the test call's echo service "Test call"). A 1:1 chat with a bot
 //!   ([`ChatRow::bot`]) is named by the bot's app, as the engine finds it ([`crate::bot_face`]); its id names the bot by
 //!   its bare id, as a person's names them (`19:<account>_<bot>@unq.gbl.spaces`), so the other one is a bot when it is a
@@ -187,8 +187,8 @@ pub struct ChatRow {
     pub bot: Option<Box<ChatBot>>,
     /// A group chat's two members its avatar shows, half each (none for any other chat, or a group of one other).
     pub faces: Vec<HalfFace>,
-    /// How many people the store lists in the chat, the account among them (0 when it lists none: a channel, the
-    /// account's notes); a group chat's header counts them.
+    /// How many people the store lists in the chat, the account among them and its bots not (0 when it lists none: a
+    /// channel, the account's notes); a group chat's header counts them.
     pub members: usize,
     /// A group chat without a topic: its other members' first names as Teams' Activity says where an item happened
     /// ("Chat with Dmitry, Nikita"); none for any other chat.
@@ -489,7 +489,11 @@ async fn name_of(
         .filter(|topic| !topic.is_empty())
         .filter(|_| conversation.kind != ConversationKind::OneToOne);
     let bot = chat_bot(core, conversation, members, page, apps).await;
-    let others = others(conversation, members, core.me(), bot.as_deref());
+    let mut others = others(conversation, members, core.me(), bot.as_deref());
+    // Teams names a group chat by its people; its bots show under Agents
+    if conversation.kind != ConversationKind::OneToOne {
+        others.retain(|mri| !crate::bot_face::is_bot(mri));
+    }
     let kind = RowKind::of(&conversation.kind);
     // a meeting's chat shows its calendar, never its people: only its topic is read
     if let Some(topic) = topic
@@ -822,7 +826,10 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
         partner,
         bot,
         faces,
-        members: members.len(),
+        members: members
+            .iter()
+            .filter(|member| !crate::bot_face::is_bot(&member.mri))
+            .count(),
         chat_with,
         team: None,
         preview,

@@ -8,7 +8,8 @@ A bot for an own ngteams server (`ngteams-server`) on the Bot Framework SDK for 
 message extension has a search command `search` (two results with the query in their titles) and an action command
 `order` (a dialog with an `item` input; its submit answers a result card `ordered <item> from botbuilder-dotnet`). In a
 group chat or a channel, where a bot gets only the messages that @mention it, it answers `mentioned in
-<groupChat|channel> from botbuilder-dotnet: <text>`. Every name in it is synthetic.
+<groupChat|channel> from botbuilder-dotnet: <text>`. A message with only an app card and no
+text gets no answer. Every name in it is synthetic.
 
 Pinned: `Microsoft.Bot.Builder.Integration.AspNet.Core` 4.23.1 (`packages.lock.json`, restored in locked mode), .NET 8.
 

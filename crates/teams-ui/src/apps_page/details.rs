@@ -1,7 +1,8 @@
 //! An app's details, as Teams' store dialog shows them: its picture, name and maker; Add (for the account itself),
-//! or Open once added when its bot's chat is listed; "Add to a chat" and "Add to a team" when its definition allows
-//! them; its rating; what it is; "Capabilities in Teams"; "Permissions overview"; its details; and "By using <app>,
-//! you agree to the privacy policy, terms of use, and permissions." with its links.
+//! which then opens its bot's chat as Teams does, or Open once added when it has a bot (its chat, as after Add); "Add
+//! to a chat" and "Add to a team" when its definition allows them; its rating; what it is; "Capabilities in Teams";
+//! "Permissions overview"; its details; and "By using <app>, you agree to the privacy policy, terms of use, and
+//! permissions." with its links.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use teams_proto::{AppCapability, Rating, StoreApp, TeamWrite};
 use super::{app_picture, ratings_count, stars};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::team_dialogs::{TeamDialogEvent, problem};
+use crate::team_dialogs::{AddedTo, TeamDialogEvent, problem};
 use crate::theme::{self, Palette};
 
 /// What the dialog knows of the app beyond its definition.
@@ -125,8 +126,7 @@ impl AppDetailsDialog {
             let _ = this.update(cx, |this, cx| {
                 this.adding = false;
                 if answer.is_ok() {
-                    this.known.added = true;
-                    this.changed = true;
+                    this.added_now(cx);
                 } else {
                     this.failed = true;
                 }
@@ -135,10 +135,24 @@ impl AppDetailsDialog {
         }));
     }
 
+    fn added_now(&mut self, cx: &mut Context<Self>) {
+        self.known.added = true;
+        self.changed = true;
+        // Teams opens the bot's chat at once after Add
+        if let Some(bot) = self.store.definition.personal_bot() {
+            cx.emit(TeamDialogEvent::AppAdded {
+                words: "App added",
+                then: AddedTo::BotChat(bot),
+            });
+        }
+    }
+
     /// Open: the chat with its bot.
     pub fn open(&mut self, cx: &mut Context<Self>) {
         if let Some(chat) = self.known.bot_chat.clone() {
             cx.emit(TeamDialogEvent::OpenChat(chat));
+        } else if let Some(bot) = self.store.definition.personal_bot() {
+            cx.emit(TeamDialogEvent::OpenAdded(AddedTo::BotChat(bot)));
         }
     }
 
@@ -172,7 +186,8 @@ impl AppDetailsDialog {
         let places = self.store.definition.places();
         let read_only = self.core.read_only();
         let mut actions = div().flex().items_center().gap_2();
-        if self.known.added && self.known.bot_chat.is_some() {
+        let opens = self.known.bot_chat.is_some() || self.store.definition.personal_bot().is_some();
+        if self.known.added && opens {
             actions = actions.child(selected_by(
                 "app-details-open",
                 Button::new("app-details-open")

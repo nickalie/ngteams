@@ -8,7 +8,7 @@ tests (`binary::bots::containers`) run. It answers, in its 1:1 chat: any text wi
 search command `search` (two results with the query in their titles) and an action command `order` (a dialog with an
 `item` input; its submit answers a result card `ordered <item> from agents-sdk`). In a group chat or a channel, where a
 bot gets only the messages that @mention it, it answers `mentioned in <groupChat|channel> from agents-sdk: <text>`.
-Every name in it is synthetic.
+A message with only an app card and no text gets no answer. Every name in it is synthetic.
 
 Pinned: `@microsoft/agents-hosting` and `@microsoft/agents-hosting-express` 1.10.1, `@azure/msal-node` 5.6.0
 (`package-lock.json`), Node 22.

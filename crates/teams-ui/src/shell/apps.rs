@@ -6,6 +6,7 @@ use crate::apps_page::chat_apps::ChatAppsDialog;
 use crate::apps_page::details::{AppDetailsDialog, DetailsContext};
 use crate::apps_page::place::{AddToPlaceDialog, Place};
 use crate::apps_page::{AppsPage, AppsPageEvent, AppsView};
+use crate::team_dialogs::AddedTo;
 
 /// The rail's Store item: Lucide's square-plus (ISC), as Teams' own plus in a square.
 pub(super) const STORE: RailItem = RailItem {
@@ -114,6 +115,34 @@ impl Shell {
         }
         self.teams.update(cx, TeamsList::reload);
         self.show_toast(words, cx);
+    }
+
+    /// Opens where an app was just added, as Teams does after Add: the chat it went to, or its bot's chat.
+    pub(super) fn open_added(&mut self, then: &AddedTo, window: &mut Window, cx: &mut Context<Self>) {
+        match then {
+            AddedTo::Chat(chat) => self.open_chat(chat.clone(), window, cx),
+            AddedTo::BotChat(bot) => self.open_bot_chat(bot.as_str(), window, cx),
+        }
+    }
+
+    /// Opens the 1:1 chat with `bot`: the list's, else the one the service has (an own server makes it on Add, with
+    /// the two ids in order), else Teams' id for it, which the first message makes.
+    fn open_bot_chat(&mut self, bot: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(chat) = self.list.read(cx).one_to_one_with(bot).map(str::to_owned) {
+            return self.open_chat(chat, window, cx);
+        }
+        let Some([teams, ordered]) = bot_chat_ids(self.core.me(), bot) else {
+            return;
+        };
+        if teams == ordered {
+            return self.open_chat(teams, window, cx);
+        }
+        let synced = self.core.sync_conversation(ordered.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let chat = if synced.await.is_ok() { ordered } else { teams };
+            let _ = this.update_in(cx, |this, window, cx| this.open_chat(chat, window, cx));
+        })
+        .detach();
     }
 
     /// The 1:1 chat with the bot of `store` that a person chats with, when the chat list has it.
@@ -250,4 +279,19 @@ impl Shell {
             .into_any_element(),
         )
     }
+}
+
+/// The two ids a 1:1 chat of `me` with `bot` (`28:<id>`) can have: Teams' (`19:<me>_<bot>@unq.gbl.spaces`) and an own
+/// server's (the two ids in order).
+#[must_use]
+pub fn bot_chat_ids(me: &str, bot: &str) -> Option<[String; 2]> {
+    let me = me.strip_prefix("8:")?;
+    let me = me.strip_prefix("orgid:").unwrap_or(me);
+    let bot = bot.strip_prefix("28:")?;
+    let mut ordered = [me, bot];
+    ordered.sort_unstable();
+    Some([
+        format!("19:{me}_{bot}@unq.gbl.spaces"),
+        format!("19:{}_{}@unq.gbl.spaces", ordered[0], ordered[1]),
+    ])
 }

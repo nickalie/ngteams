@@ -173,6 +173,11 @@ action and no `refresh`, and stayed "Requesting" for the approver after a reload
 tenant's Approvals never offered Approve or Reject on it. A test bot of our own in the lab tenant is the way to see
 it (`docs/backlog/bot-invokes-and-message-extensions.md`).
 
+The runs of 2026-12-04 (lab account a, headless browser Teams) saw no more of it. A message's "More actions" sent no
+`fetchCommands` (the account had no flows: its list was Teams' own, the store's offers and "Create workflows").
+Workflows' "Follow up on a message" made its Power Automate connections but did not save the flow, and the Approvals
+dialog took no approver, so it sent no request.
+
 An answer of another shape is kept as it came (`InvokeAnswer::Unknown`), never guessed at.
 
 ## The native client

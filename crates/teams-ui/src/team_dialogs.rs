@@ -50,6 +50,15 @@ const PAUSE: Duration = Duration::from_millis(250);
 /// How many people the box lists.
 const MOST: usize = 8;
 
+/// Where an added app opens, as Teams opens it after Add.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddedTo {
+    /// The 1:1 chat with the app's bot, `28:<id>`.
+    BotChat(teams_proto::Mri),
+    /// The chat the app was added to.
+    Chat(String),
+}
+
 /// What a dialog tells the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TeamDialogEvent {
@@ -76,6 +85,8 @@ pub enum TeamDialogEvent {
     },
     /// An app was added or removed: the store reads the account's apps again; `words` go in a toast.
     AppsChanged { words: &'static str },
+    /// An app was added and Teams goes to where it was added: [`Self::AppsChanged`], then `then` opens.
+    AppAdded { words: &'static str, then: AddedTo },
     /// An app's "Add to a chat" (`team` false) or "Add to a team": the place's picker opens in the dialog's place;
     /// `changed` when the details' Add went through first, so the store reads the account's apps again.
     AddAppTo {
@@ -85,6 +96,8 @@ pub enum TeamDialogEvent {
     },
     /// A chat opens (an app's Open: its bot's chat).
     OpenChat(String),
+    /// An added app's Open while the chat list has no chat with its bot: the bot's chat, found as after Add.
+    OpenAdded(AddedTo),
     /// "Get more apps": the store opens.
     ShowStore,
     /// An app's dialog gave a result: its card goes into the compose box of `conversation`, as Teams puts it there.

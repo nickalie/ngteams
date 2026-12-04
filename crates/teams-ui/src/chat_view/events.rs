@@ -75,6 +75,7 @@ fn line_icon(icon: EventIcon, palette: Palette) -> AnyElement {
         EventIcon::RecordingStarted => Glyph::RECORD,
         EventIcon::RecordingStopped => Glyph::RECORD_STOP,
         EventIcon::RecordingSaved => Glyph::CLOUD_UPLOAD,
+        EventIcon::App => Glyph::GALLERY,
     };
     let colour = if icon == EventIcon::RecordingStarted {
         palette.brand

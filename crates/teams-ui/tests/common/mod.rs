@@ -302,6 +302,8 @@ pub struct FakeCore {
     pub roots: Mutex<HashMap<String, Vec<(String, String)>>>,
     /// Every conversation a sync was asked for, in order.
     pub synced: Mutex<Vec<String>>,
+    /// Conversations whose sync the service refuses, as it does a chat it doesn't have.
+    pub sync_refused: Mutex<HashSet<String>>,
     /// Everyone whose presence was asked about, in order.
     pub presence_asked: Mutex<Vec<String>>,
     /// Presence as the engine would answer it, by MRI; unknown for anyone else.
@@ -1679,7 +1681,11 @@ impl Core for FakeCore {
         if locked(&self.settled_by_sync).contains(&conversation) {
             locked(&self.unsynced).remove(&conversation);
         }
+        let refused = locked(&self.sync_refused).contains(&conversation);
         locked(&self.synced).push(conversation);
+        if refused {
+            return Reply::ready(Err(EngineError::Stopped));
+        }
         self.answer("sync_conversation", Synced::default)
     }
 

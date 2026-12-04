@@ -1,7 +1,7 @@
 //! The rail's Store on GPUI's test context, over a fake core (`teams_ui::apps_page`): it shows only while the cloud
-//! serves apps; its sections and search; an app's details and Add, which adds it for the account; "Add to a chat"
-//! and its picker's Go; "Manage your apps" and a chat's apps, whose Remove asks first; nothing offered that writes in
-//! the read-only mode. A bot's chat with the bot its id names, by its app's name and tile, its intro, About and typing
+//! serves apps; its sections and search; an app's details and Add, which adds it for the account and opens its bot's
+//! chat; "Add to a chat" and its picker's Go, which opens the chat; "Manage your apps" and a chat's apps, whose Remove
+//! asks first; nothing offered that writes in the read-only mode. A bot's chat with the bot its id names, by its app's name and tile, its intro, About and typing
 //! line; a group chat's picker offering its apps' bots and the bot's mention it sends.
 //!
 //! Every app, chat and id here is made up.
@@ -281,19 +281,96 @@ fn an_app_s_details_add_it_for_the_account_with_its_definition() {
         bounds(cx, "app-details-add-chat").is_none(),
         "a personal app goes nowhere else"
     );
+    *rig.core.user_apps.lock().unwrap() = vec![app(HELPER)];
     click(cx, "app-details-add");
     assert!(
         matches!(writes(&rig).as_slice(), [TeamWrite::AddPersonalApp { app }] if app.id() == HELPER),
         "{:?}",
         writes(&rig)
     );
-    assert!(bounds(cx, "app-details-added").is_some(), "the app is added");
-    *rig.core.user_apps.lock().unwrap() = vec![app(HELPER)];
-    click(cx, "app-details-close");
+    // as in Teams, Add opens the bot's chat at once: the ids in order are Teams' own here
     assert!(cx.update(|_, cx| shell.read(cx).team_dialog().is_none()));
+    assert_eq!(selected(&shell, cx), Some(format!("19:{ME_ID}_b4@unq.gbl.spaces")));
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).toast().map(ToString::to_string)),
+        Some("App added".to_owned())
+    );
+    let page = cx.update(|_, cx| shell.read(cx).apps().cloned()).expect("the page");
     assert!(
-        bounds(cx, "apps-added-check").is_some(),
+        cx.update(|_, cx| page.read(cx).added(HELPER)),
         "the store reads the account's apps again"
+    );
+}
+
+/// The account's object id, as a 1:1 chat's id names it.
+const ME_ID: &str = "00000000-0000-4000-8000-00000000000a";
+/// A bot whose id comes before the account's: an own server names their chat with it first.
+const EARLY_BOT: &str = "00000000-0000-4000-8000-000000000001";
+
+fn early_bot_app() -> StoreApp {
+    teams_proto::AppDefinitions::read_answer(
+        json!([{"id": "00000000-0000-4000-8000-00000000a009", "name": "Made-up Early", "developerName": "Made-up Maker",
+                "version": "1.0.0", "bots": [{"id": EARLY_BOT, "scopes": ["personal"]}]}])
+        .to_string()
+        .as_bytes(),
+    )
+    .remove(0)
+}
+
+fn selected(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| shell.read(cx).list().read(cx).selected().map(str::to_owned))
+}
+
+/// Adds the early bot's app from its details.
+fn add_early_bot(rig: &Rig) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    let (shell, cx) = shell_window(rig, true);
+    open_store(&shell, cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_app_details(early_bot_app(), window, cx)));
+    cx.run_until_parked();
+    click(cx, "app-details-add");
+    (shell, cx)
+}
+
+#[test]
+fn an_added_bot_s_chat_is_the_one_the_service_made() {
+    let rig = Rig::start();
+    let (shell, cx) = add_early_bot(&rig);
+    let ordered = format!("19:{EARLY_BOT}_{ME_ID}@unq.gbl.spaces");
+    assert!(
+        rig.core.synced.lock().unwrap().contains(&ordered),
+        "an own server's id asked first"
+    );
+    assert_eq!(selected(&shell, cx), Some(ordered));
+}
+
+#[test]
+fn an_added_bot_s_chat_is_teams_own_while_the_service_has_none() {
+    let rig = Rig::start();
+    let ordered = format!("19:{EARLY_BOT}_{ME_ID}@unq.gbl.spaces");
+    rig.core.sync_refused.lock().unwrap().insert(ordered);
+    let (shell, cx) = add_early_bot(&rig);
+    // Teams' own id: the first message makes the chat
+    assert_eq!(
+        selected(&shell, cx),
+        Some(format!("19:{ME_ID}_{EARLY_BOT}@unq.gbl.spaces"))
+    );
+}
+
+/// An app added on another device, its bot's chat not made yet: Open, as in Teams, which finds the chat as Add does.
+#[test]
+fn an_added_bot_app_with_no_chat_yet_still_opens() {
+    let rig = Rig::start();
+    *rig.core.user_apps.lock().unwrap() = vec![early_bot_app()];
+    let (shell, cx) = shell_window(&rig, true);
+    open_store(&shell, cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_app_details(early_bot_app(), window, cx)));
+    cx.run_until_parked();
+    assert!(bounds(cx, "app-details-added").is_none());
+    click(cx, "app-details-open");
+    assert!(cx.update(|_, cx| shell.read(cx).team_dialog().is_none()));
+    assert_eq!(
+        selected(&shell, cx),
+        Some(format!("19:{EARLY_BOT}_{ME_ID}@unq.gbl.spaces"))
     );
 }
 
@@ -344,28 +421,6 @@ fn an_added_bot_app_s_details_open_the_chat_with_its_bot() {
 }
 
 #[test]
-fn an_add_before_add_to_a_chat_shows_the_app_added_in_the_store() {
-    let rig = Rig::start();
-    let (shell, cx) = shell_window(&rig, true);
-    open_store(&shell, cx);
-    click(cx, "apps-org-0");
-    click(cx, "app-details-add");
-    assert!(bounds(cx, "app-details-added").is_some());
-    *rig.core.user_apps.lock().unwrap() = vec![app(HELPER)];
-    let dialog = cx
-        .update(|_, cx| shell.read(cx).team_dialog().cloned())
-        .and_then(|dialog| dialog.downcast::<AppDetailsDialog>().ok())
-        .expect("the details");
-    cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.add_to(false, cx)));
-    cx.run_until_parked();
-    let page = cx.update(|_, cx| shell.read(cx).apps().cloned()).expect("the page");
-    assert!(
-        cx.update(|_, cx| page.read(cx).added(HELPER)),
-        "the store reads the account's apps again"
-    );
-}
-
-#[test]
 fn add_to_a_chat_waits_for_an_add_in_flight() {
     let rig = Rig::start();
     let (shell, cx) = shell_window(&rig, true);
@@ -390,7 +445,7 @@ fn add_to_a_chat_waits_for_an_add_in_flight() {
 }
 
 #[test]
-fn the_details_stay_open_while_an_add_runs() {
+fn a_close_while_an_add_runs_waits_for_its_answer() {
     let rig = Rig::start();
     let (shell, cx) = shell_window(&rig, true);
     open_store(&shell, cx);
@@ -406,18 +461,10 @@ fn the_details_stay_open_while_an_add_runs() {
         });
     });
     cx.run_until_parked();
-    assert!(
-        cx.update(|_, cx| shell.read(cx).team_dialog().is_some()),
-        "the details stay while Add runs"
-    );
+    // the close while Add ran did nothing: Add's answer then opened the bot's chat
     assert!(cx.update(|_, cx| dialog.read(cx).added()));
-    *rig.core.user_apps.lock().unwrap() = vec![app(HELPER)];
-    click(cx, "app-details-close");
     assert!(cx.update(|_, cx| shell.read(cx).team_dialog().is_none()));
-    assert!(
-        bounds(cx, "apps-added-check").is_some(),
-        "the store reads the account's apps again"
-    );
+    assert_eq!(selected(&shell, cx), Some(format!("19:{ME_ID}_b4@unq.gbl.spaces")));
 }
 
 #[test]
@@ -442,6 +489,11 @@ fn add_to_a_chat_picks_a_chat_and_go_adds_the_app_there() {
     assert!(
         cx.update(|_, cx| shell.read(cx).team_dialog().is_none()),
         "the picker closes"
+    );
+    assert_eq!(
+        selected(&shell, cx),
+        Some(GROUP_CHAT.to_owned()),
+        "Go opens the chat, as in Teams"
     );
 }
 

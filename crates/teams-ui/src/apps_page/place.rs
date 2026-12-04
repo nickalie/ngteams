@@ -17,7 +17,7 @@ use teams_proto::{StoreApp, TeamWrite};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, selected_by};
-use crate::team_dialogs::{TeamDialogEvent, buttons, problem, surface, title};
+use crate::team_dialogs::{AddedTo, TeamDialogEvent, buttons, problem, surface, title};
 use crate::theme::{self, Palette};
 
 /// A place an app can go: its id (a chat's or a team's thread) and its name.
@@ -106,10 +106,16 @@ impl AddToPlaceDialog {
         self.failed = false;
         cx.notify();
         let app = self.store.definition.clone();
-        let write = if self.team {
-            TeamWrite::AddApp { team: place, app }
+        let (write, place) = if self.team {
+            (TeamWrite::AddApp { team: place, app }, None)
         } else {
-            TeamWrite::AddChatApp { chat: place, app }
+            (
+                TeamWrite::AddChatApp {
+                    chat: place.clone(),
+                    app,
+                },
+                Some(place),
+            )
         };
         let words = if self.team {
             "App added to the team"
@@ -122,7 +128,14 @@ impl AddToPlaceDialog {
             let _ = this.update(cx, |this, cx| {
                 this.adding = false;
                 if answer.is_ok() {
-                    cx.emit(TeamDialogEvent::AppsChanged { words });
+                    // Teams opens the chat after Go; a team stays where it was
+                    cx.emit(match place {
+                        Some(chat) => TeamDialogEvent::AppAdded {
+                            words,
+                            then: AddedTo::Chat(chat),
+                        },
+                        None => TeamDialogEvent::AppsChanged { words },
+                    });
                 } else {
                     this.failed = true;
                 }

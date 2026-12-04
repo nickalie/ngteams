@@ -1,8 +1,8 @@
 # The store and the account's apps
 
-Status: 2026-11-16. From `proto-lab run team-manage` with lab account a, every add and remove held in the browser by
+Status: 2026-12-04. From `proto-lab run team-manage` with lab account a, every add and remove held in the browser by
 step holds (`POST`/`DELETE` on `/users/apps/entitlements` and `/chats/…/apps/entitlements`), so the shapes are seen and
-nothing was changed. The chat add (201) was seen live on 2026-11-16 by part 1's Approvals run in the a–b chat. The
+nothing was changed. The chat add (201) was seen live on 2026-11-16 by part 1's Approvals run in the a–b chat; the account's add and a chat's add of Workflows on 2026-12-04. The
 native client: reads in `crates/teams-proto/src/apps.rs` and `team_apps.rs`, writes in `write/team.rs`
 (`TeamWrite`), the engine's part in `teams-core`'s `team_apps`, the views in `teams-ui`'s `apps_page`. A team's apps and Manage team's Apps tab are in [teams.md](teams.md#manage-team).
 
@@ -49,10 +49,24 @@ activities alone), not a field.
 
 **Add** sends `POST beta/users/apps/entitlements` with the app's definition as the body, as given by the catalogue
 (201, `{"value": {"id", "state": "Installed", …}}`, seen earlier). Held, the dialog said "App wasn't added because you're
-offline" / "Check your connection, then try adding the app again." with Close. An added app's details show a "Let's go"
-step with Open. Where the definition's scopes allow a chat or a team, Teams then asks for the place ("Choose a place to
-use the app", seen from Manage team, [teams.md](teams.md#manage-team)); the native dialog offers "Add to a chat" and
-"Add to a team" beside Add, which open that picker.
+offline" / "Check your connection, then try adding the app again." with Close.
+
+What Add then does (seen live 2026-12-04, lab account a, the Workflows app):
+
+- **The "Let's go" step**: "How would you like to use this app today?" with **Open**, then "Or choose a place to use
+  the app" (a search box, filters Channels, Chats and Meetings, and Go). Open sends the `POST` above (201) and opens the
+  app at once, its tabs (Workflows: Home, Templates, Chat) in the main view and the app on the rail. Teams sends no
+  message for this: the bot's chat (`19:<account>_<bot id>@unq.gbl.spaces`, the account's id first, the two not sorted)
+  is made by its first message. Its Chat tab said "You're starting a new conversation" / "Type your first message
+  below." until then.
+- **A place and Go**: a chat sends `POST beta/chats/<chat>/apps/entitlements` (201) and opens that chat at once, its
+  new line "<name> added <app> here. Try an action below to see how it works." with a Search button; Teams put a
+  mention of the app in the compose box (not sent). A team's channel is as in [teams.md](teams.md#manage-team).
+
+The native dialog offers "Add to a chat" and "Add to a team" beside Add, which open the place picker. After Add, the
+native client opens the bot's chat, as Teams opens the app: the chat its list has with the bot, else the one the
+service has (an own server's names the two ids sorted, `crates/ngteams-server`), else Teams' form, which the first
+message makes. After Go to a chat, it opens that chat; a team stays where it was.
 
 ## Manage your apps
 
@@ -86,6 +100,11 @@ apps", Sort, "Find by name", and a row per app with a "..." of Copy link and **R
 - **Add**: `POST beta/chats/<chat>/apps/entitlements` with the definition as the body, 201, `{"value": {"id", "state":
   "Installed", "installedVersion", "createdTime", "installedBy", "installerIdentity", "botMetadata"}}`. The chat then
   showed "<name> added <app> here. Try an action below to see how it works."
+- **Its bots in the chat's people** (seen 2026-12-04, Workflows in the lab's a–b–c chat with no topic): a bot app puts
+  its bot in the chat, but Teams leaves it out of the chat's name ("Cue and Cue" in the list, "Cue, Cue" in the header)
+  and out of the header's count (3). The people flyout shows "People (3)" (each person; the account's own row says
+  "You"), then "Agents (1)" with the app's tile and name, then "Add people", "Add agents" and "Leave". The native client
+  names and counts a group chat's people the same way and lists its bots under "Agents" (no "Add agents" yet).
 
 ## A bot's app
 

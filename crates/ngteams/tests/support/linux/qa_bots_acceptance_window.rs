@@ -536,7 +536,8 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// `srv-b` adds the app in the Store, opens its chat from the details, writes and reads the bot's answer.
+    /// `srv-b` adds the app in the Store, which opens its bot's chat at once, as Teams does; writes and reads the bot's
+    /// answer; then the details offer Open for the chat.
     fn add_and_chat(&mut self, sample: &Sample) -> SandboxResult {
         let b = &mut self.b;
         b.act("store")?;
@@ -547,11 +548,12 @@ impl<'a> Walk<'a> {
         b.act(&format!("details {}", sample.app))?;
         b.until("the app's details", |state| state["dialog"]["kind"] == "details")?;
         b.shots(&format!("details-{}", sample.name))?;
-        b.act("add")?;
-        b.until("the app added", |state| state["dialog"]["added"] == true)?;
-        b.shots(&format!("details-added-{}", sample.name))?;
         let chat = personal_chat(&b.mri_id(), sample.bot);
-        b.act("close")?;
+        b.act("add")?;
+        b.until("the bot's chat open at once", |state| {
+            state["dialog"].is_null() && state["chat"]["conversation"] == chat.as_str()
+        })?;
+        b.shots(&format!("bot-chat-added-{}", sample.name))?;
         // the details offer Open once the chat list has the bot's chat
         let start = Instant::now();
         loop {

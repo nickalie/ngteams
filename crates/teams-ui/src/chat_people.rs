@@ -2,7 +2,9 @@
 //! "View and add participants" button opens a flyout listing the chat's people, and from it people are added.
 //!
 //! - **The flyout**: "People" over a 1:1 chat's two, "People (<n>)" over a group chat's; each with their picture or
-//!   initials, their presence on its corner and the account's own marked "You" under its name. Under a rule, a 1:1
+//!   initials, their presence on its corner and the account's own marked "You" under its name. A group chat's bots
+//!   are not among its people: "Agents (<n>)" lists them under, each by its app's name and tile (seen 2026-12-04).
+//!   Under a rule, a 1:1
 //!   chat offers "Start a group chat", a group chat (and a new group chat not made yet) "Add people". The read-only
 //!   mode offers neither: it writes nothing.
 //! - **The picker** ("Start a group chat", or "Add" for a group chat): "Enter a name, email, or tag" finds the people
@@ -44,6 +46,7 @@ use teams_core::{Action, ChatHistory, SearchScope};
 use teams_proto::Mri;
 use teams_store::OutboxState;
 
+use crate::bot_face::{self, BotApp};
 use crate::bridge::Core;
 use crate::chat_list::{self, ChatList, ChatRow, RowKind};
 use crate::icons::{Glyph, selected_by};
@@ -152,6 +155,34 @@ impl Person {
     }
 }
 
+/// A group chat's bot in the flyout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Agent {
+    pub mri: String,
+    pub app: Option<BotApp>,
+}
+
+impl Agent {
+    /// The app's name, else what a bot without one is called.
+    #[must_use]
+    pub fn name(&self) -> SharedString {
+        self.app.as_ref().map_or_else(
+            || chat_list::unnamed(&self.mri).into(),
+            |app| app.name().to_owned().into(),
+        )
+    }
+}
+
+/// Takes the bots out of `mris`, with their apps.
+async fn agents_out_of(core: &dyn Core, mris: &mut Vec<String>) -> Vec<Agent> {
+    let mut agents = Vec::new();
+    for bot in mris.extract_if(.., |mri| bot_face::is_bot(mri)).collect::<Vec<_>>() {
+        let app = bot_face::bot_app(core, &bot).await;
+        agents.push(Agent { mri: bot, app });
+    }
+    agents
+}
+
 /// One taken in the picker, or offered: a person, or a group chat standing for its people.
 #[derive(Clone, Debug)]
 pub enum Picked {
@@ -193,6 +224,8 @@ pub struct ChatPeople {
     of: PeopleOf,
     /// The account first, then the others as the store lists them (a 1:1 chat's partner when it lists nobody else).
     members: Vec<Person>,
+    /// A group chat's bots, with their apps as the engine finds them.
+    agents: Vec<Agent>,
     /// The chat's change ([`Chats::changed_at`]) its people were last read at: a later one reads them again, so the
     /// open flyout follows people added or gone as Teams' does.
     read_at: u64,
@@ -325,6 +358,7 @@ impl ChatPeople {
             chat,
             of,
             members: Vec::new(),
+            agents: Vec::new(),
             read_at,
             partner,
             picking: false,
@@ -384,6 +418,11 @@ impl ChatPeople {
                     .collect()
             };
             mris.retain(|mri| *mri != me);
+            let agents = if of == PeopleOf::Group {
+                agents_out_of(core.as_ref(), &mut mris).await
+            } else {
+                Vec::new()
+            };
             if let Some(partner) = partner.filter(|_| mris.is_empty()) {
                 mris.push(partner.mri.clone());
                 draft.push(partner);
@@ -416,6 +455,7 @@ impl ChatPeople {
             crate::presence::watch(core.as_ref(), mris.iter().skip(1).filter(|mri| !watched.contains(mri)));
             let _ = this.update(cx, |this, cx| {
                 this.members = members;
+                this.agents = agents;
                 this.loading = None;
                 this.read = true;
                 this.refresh_suggestions(cx);
@@ -434,6 +474,12 @@ impl ChatPeople {
     #[must_use]
     pub fn members(&self) -> &[Person] {
         &self.members
+    }
+
+    /// A group chat's bots as read.
+    #[must_use]
+    pub fn agents(&self) -> &[Agent] {
+        &self.agents
     }
 
     /// Whose people these are.
@@ -914,6 +960,41 @@ impl ChatPeople {
             .into_any_element()
     }
 
+    fn agents_section(&self, palette: Palette) -> Option<AnyElement> {
+        if self.agents.is_empty() {
+            return None;
+        }
+        let rows = self.agents.iter().enumerate().map(|(at, agent)| {
+            div()
+                .debug_selector(move || format!("chat-people-agent-{at}"))
+                .w_full()
+                .min_h(px(48.0))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(bot_face::tile(agent.app.as_ref(), FACE, palette).flex_none())
+                .child(div().flex_1().min_w_0().text_sm().truncate().child(agent.name()))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .px_2()
+                        .pt_2()
+                        .pb_1()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Agents ({})", self.agents.len())),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
     fn action_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.core.read_only() {
             return None;
@@ -944,6 +1025,7 @@ impl ChatPeople {
             .enumerate()
             .map(|(at, person)| self.member_row(at, person, palette, cx))
             .collect();
+        let agents = self.agents_section(palette);
         let action = self.action_row(palette, cx);
         div()
             .id("chat-people")
@@ -971,6 +1053,7 @@ impl ChatPeople {
                     .child(title),
             )
             .children(rows)
+            .children(agents)
             .when_some(action, |flyout, action| {
                 flyout
                     .child(div().mx_2().my_1().h(px(1.0)).bg(rgb(palette.border)))

@@ -86,6 +86,11 @@ public class SampleBot(CloudAdapter adapter, IConfiguration configuration, ILogg
             await turnContext.SendActivityAsync($"submitted from {Name}: {string.Join(' ', pairs)}", cancellationToken: cancellationToken);
             return;
         }
+        // a message with only an app card has no words for the bot
+        if (text.Length == 0)
+        {
+            return;
+        }
         await WordAsync(turnContext, text, cancellationToken);
     }
 
