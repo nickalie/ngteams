@@ -101,6 +101,8 @@ measures all runtime crates and keeps the DMA code in the denominator.
 
 `QA_MODEL_RUN_SKIP_GPU=1` lets `qa_model_run_call_window` pass after its first call when the app starts no GPU
 thread, because CI has no hardware GPU. Local runs leave it unset, so a GPU that does not start fails the test.
+`QA_QUIT_SKIP_GPU=1` does the same for `qa_quit_gpu_setup_window`: it records a quit with no GPU setup thread, and
+does not fail. Local runs leave it unset.
 
 CI selects `WGPU_BACKEND=vulkan` so GPUI uses Mesa's Lavapipe software adapter without probing unavailable GLES
 devices. The sandbox forwards this graphics setting alongside its existing small environment allowlist.

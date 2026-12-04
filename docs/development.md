@@ -1219,6 +1219,7 @@ user-keyring test is ignored by default.
 | `GPUI_SMOKE_REQUIRE=1` | missing Weston/niri/private bus/PipeWire dependencies fail instead of skipping |
 | `TEAMS_WPE_TEST_SKIP_DMA=1` | CPU CI omits only native WPE's real DMA subcase; runtime source remains counted; unset locally |
 | `QA_MODEL_RUN_SKIP_GPU=1` | CPU CI: `qa_model_run_call_window` passes after call 1 when no GPU thread starts; unset locally, so a GPU that does not start fails |
+| `QA_QUIT_SKIP_GPU=1` | CPU CI: `qa_quit_gpu_setup_window` records a quit with no GPU setup thread, not a failure; unset locally |
 | `WGPU_BACKEND=vulkan` | CPU CI uses Mesa Lavapipe; sandbox forwards this graphics setting |
 | `--features live` and `PROTO_LAB_LIVE=1` | explicitly enable proto-lab's optional auth live test; use the live lock and outer timeout |
 | `TEAMS_APP_LOG=<level>` | diagnostic level for a client run; debug logs remain private |

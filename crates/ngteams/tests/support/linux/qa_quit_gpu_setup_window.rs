@@ -18,7 +18,7 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{ExitCode, ExitStatus};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -156,9 +156,10 @@ fn parent() -> SandboxResult {
     };
     let mut keys = sandbox.input()?;
     let mut notes = Vec::new();
+    let mut setup_start = SETUP_START;
     for (run, delay) in DELAYS_MS.into_iter().enumerate() {
         let mut a = AppUnderTest::start(&sandbox, &lab, &mock, run)?;
-        let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, delay);
+        let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, delay, setup_start);
         let quit = outcome.map_err(|error| {
             format!(
                 "a quit {delay} ms into the GPU setup: {error}\n--- a: {}\n--- sandbox{}",
@@ -167,23 +168,12 @@ fn parent() -> SandboxResult {
             )
         })?;
         let (status, stderr) = a.running.finish(EXIT)?;
-        let took = quit.clicked.elapsed();
-        if !status.success() {
-            return Err(format!("a quit {delay} ms into the GPU setup: exited {status}: {stderr}").into());
+        let line = exited(run, delay, &quit, status, &stderr)?;
+        if !quit.started {
+            // No GPU on this host: the next runs do not wait for a setup thread that does not come.
+            setup_start = Duration::ZERO;
         }
-        let line = format!(
-            "tray Quit {delay} ms {}: {status}, gone {took:?} after the click",
-            quit.when()
-        );
-        say(&line);
         notes.push(line);
-        if run == 0 && quit.started && !quit.running && !skip_gpu() {
-            return Err(format!(
-                "the GPU setup had ended at the quit {delay} ms after it started: the quit stopped no setup \
-                 (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
-            )
-            .into());
-        }
     }
     if let Some(evidence) = std::env::var_os(EVIDENCE_ENV) {
         fs::create_dir_all(&evidence)?;
@@ -195,6 +185,31 @@ fn parent() -> SandboxResult {
     drop(trouter);
     say("qa quit gpu setup window: ok");
     Ok(())
+}
+
+/// The timing line of a quit, or the error when the app did not exit with status 0 within [`EXIT`] of the click,
+/// or when the first quit came after the setup had ended.
+fn exited(run: usize, delay: u64, quit: &Quit, status: ExitStatus, stderr: &str) -> SandboxResult<String> {
+    let took = quit.clicked.elapsed();
+    if !status.success() {
+        return Err(format!("a quit {delay} ms into the GPU setup: exited {status}: {stderr}").into());
+    }
+    if took > EXIT {
+        return Err(format!("a quit {delay} ms into the GPU setup: exited {took:?} after the click").into());
+    }
+    let line = format!(
+        "tray Quit {delay} ms {}: {status}, gone {took:?} after the click",
+        quit.when()
+    );
+    say(&line);
+    if run == 0 && quit.started && !quit.running && !skip_gpu() {
+        return Err(format!(
+            "the GPU setup had ended at the quit {delay} ms after it started: the quit stopped no setup \
+             (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
+        )
+        .into());
+    }
+    Ok(line)
 }
 
 /// When the tray's "Quit" was clicked, in the GPU setup.
@@ -216,13 +231,14 @@ impl Quit {
     }
 }
 
-/// a in the test call with its camera on and blur; `delay` ms after the GPU setup's thread started, the tray's
-/// "Quit".
+/// a in the test call with its camera on and blur; `delay` ms after the GPU setup's thread started (it waits
+/// `setup_start` for it), the tray's "Quit".
 fn quit_during_the_setup(
     sandbox: &Sandbox,
     keys: &mut VirtualInput,
     a: &mut AppUnderTest,
     delay: u64,
+    setup_start: Duration,
 ) -> SandboxResult<Quit> {
     a.trace.wait_for("status", "connected")?;
     a.trace.wait_for("calling", "registered")?;
@@ -237,16 +253,17 @@ fn quit_during_the_setup(
     let name = format!("org.kde.StatusNotifierItem-{pid}-1");
     let menu = zbus::blocking::Proxy::new(&host, name.as_str(), MENU_PATH, "com.canonical.dbusmenu")?;
     a.self_view("shown")?;
-    let started = thread_starts(pid, SETUP_THREAD, SETUP_START);
+    let setup = thread_starts(pid, SETUP_THREAD, setup_start);
+    let started = setup.is_some();
     if !started && !skip_gpu() {
         return Err(format!(
-            "no {SETUP_THREAD} thread within {SETUP_START:?} of the self view: a quit stops no GPU setup \
+            "no {SETUP_THREAD} thread within {setup_start:?} of the self view: a quit stops no GPU setup \
              (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
         )
         .into());
     }
     thread::sleep(Duration::from_millis(delay));
-    let running = has_thread(pid, SETUP_THREAD);
+    let running = setup.is_some_and(|task| is_thread(&task, SETUP_THREAD));
     let clicked = Instant::now();
     menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
     a.running
@@ -263,25 +280,33 @@ fn skip_gpu() -> bool {
     std::env::var(SKIP_GPU_ENV).is_ok_and(|value| value == "1")
 }
 
-/// Whether process `pid` gets a thread named `name` within `within`.
-fn thread_starts(pid: u32, name: &str, within: Duration) -> bool {
+/// The `/proc` task dir of the first thread named `name` that process `pid` gets within `within`. Later threads
+/// that the setup starts get its name too, so only this task tells if the setup itself still runs.
+fn thread_starts(pid: u32, name: &str, within: Duration) -> Option<PathBuf> {
     let start = Instant::now();
-    while !has_thread(pid, name) {
-        if start.elapsed() > within {
-            return false;
+    loop {
+        if let Some(task) = find_thread(pid, name) {
+            return Some(task);
+        }
+        if start.elapsed() >= within {
+            return None;
         }
         thread::sleep(Duration::from_millis(5));
     }
-    true
 }
 
-/// Whether process `pid` has a thread named `name` (at most 15 bytes, so that `comm` holds all of it).
-fn has_thread(pid: u32, name: &str) -> bool {
+/// The `/proc` task dir of a thread of process `pid` named `name` (at most 15 bytes, so that `comm` holds all of it).
+fn find_thread(pid: u32, name: &str) -> Option<PathBuf> {
     fs::read_dir(format!("/proc/{pid}/task"))
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .any(|task| fs::read_to_string(task.path().join("comm")).is_ok_and(|comm| comm.trim_end() == name))
+        .map(|task| task.path())
+        .find(|task| is_thread(task, name))
+}
+
+fn is_thread(task: &Path, name: &str) -> bool {
+    fs::read_to_string(task.join("comm")).is_ok_and(|comm| comm.trim_end() == name)
 }
 
 fn trigger(sandbox: &Sandbox, name: &str, what: &str) -> SandboxResult {
