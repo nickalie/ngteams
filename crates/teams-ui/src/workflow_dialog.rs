@@ -13,7 +13,7 @@ mod markup;
 mod message;
 mod model;
 mod overview;
-mod owners;
+pub(crate) mod owners;
 mod rows;
 mod run_inputs;
 mod runs;

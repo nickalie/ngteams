@@ -469,7 +469,7 @@ impl Shell {
         let opened = Self::opened(&list, window, cx);
         let (teams, [channel_opened, kept_channel]) = Self::teams_list(&core, &models, &trace, window, cx);
         let (sidebar, new_message_asked) = Self::make_sidebar(&list, &teams, &models, &trace, window, cx);
-        let (settings_view, test_call_asked) = Self::make_settings_view(&core, &settings, &trace, cx);
+        let (settings_view, test_call_asked) = Self::make_settings_view(&core, &models, &settings, &trace, cx);
         let first_run = cx.new(|cx| FirstRun::new(settings.clone(), cx));
         let ai_notice = cx.new(|cx| AiNotice::new(settings.clone(), cx));
         let answered = cx.subscribe_in(&ai_notice, window, |this: &mut Self, _, _: &Answered, window, cx| {
@@ -891,6 +891,7 @@ impl Shell {
     /// ([`Shell::test_call_offer`]), and the subscription that asks for it when the user presses it.
     fn make_settings_view(
         core: &Arc<dyn Core>,
+        models: &Models,
         settings: &Entity<SettingsModel>,
         trace: &Arc<ViewTrace>,
         cx: &mut Context<Self>,
@@ -937,6 +938,7 @@ impl Shell {
                 .with_accounts(accounts)
                 .with_admin(admin, Arc::clone(trace))
                 .with_app_admin(app_admin, Arc::clone(trace))
+                .with_core(Arc::clone(core), models, cx)
         });
         let asked = cx.subscribe(&view, |this: &mut Self, _, event, cx| match event {
             SettingsViewEvent::MakeTestCall => this.ask_call(Ask::TestCall, cx),

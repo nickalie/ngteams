@@ -42,10 +42,12 @@ pub mod captions_height;
 mod message_bar;
 pub mod noise;
 pub mod sounds;
+pub mod toasts;
 mod toolbar;
 
 pub use message_bar::{BarChoice, BarItem};
 use sounds::SoundSettings;
+pub use toasts::{DismissAfter, ToastPosition, ToastSettings, ToastSize};
 pub use toolbar::ComposeTool;
 
 /// The idle times the settings take, in minutes.
@@ -394,6 +396,8 @@ pub struct Settings {
     pub caption_heights: BTreeMap<String, u32>,
     /// Which sound plays for each event, how loud, and the pack they come from ([`sounds`]).
     pub sounds: SoundSettings,
+    /// How long a notification stays, where it shows and how big it is ([`toasts`]).
+    pub toasts: ToastSettings,
 }
 
 /// The language an account reads a chat in, translated on this computer (`chat_translate`).
@@ -703,6 +707,7 @@ impl Default for Settings {
             noise_suppression: BTreeMap::new(),
             caption_heights: BTreeMap::new(),
             sounds: SoundSettings::default(),
+            toasts: ToastSettings::default(),
         }
     }
 }
@@ -778,6 +783,10 @@ pub mod keys {
     pub const SOUNDS_WHILE_BUSY: &str = "sounds_while_busy";
     pub const SOUNDS_VOLUME: &str = "sounds_volume";
     pub const SOUNDS: &str = "sounds";
+    /// How long a notification stays, where it shows and how big it is ([`super::toasts`]).
+    pub const NOTIFICATION_DISMISS: &str = "notification_dismiss";
+    pub const NOTIFICATION_POSITION: &str = "notification_position";
+    pub const NOTIFICATION_SIZE: &str = "notification_size";
 }
 
 /// What went wrong with the settings file: the defaults are used, or the one setting's default.
@@ -815,13 +824,30 @@ pub fn parse(text: &str) -> Result<(Settings, Vec<Problem>), &'static str> {
     Ok((settings, problems))
 }
 
-/// An account's own setting of its calls: its noise suppression or its captions' height.
-fn take_calls(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem> {
-    if key == keys::CAPTION_HEIGHT {
-        captions_height::take(&mut settings.caption_heights, value)
-    } else {
-        noise::take(&mut settings.noise_suppression, value)
+/// The keys of what is kept for this computer alone: each account's noise suppression and captions' height, and how
+/// a notification shows.
+const DEVICE_LOCAL: [&str; 5] = [
+    keys::NOISE_SUPPRESSION,
+    keys::CAPTION_HEIGHT,
+    keys::NOTIFICATION_DISMISS,
+    keys::NOTIFICATION_POSITION,
+    keys::NOTIFICATION_SIZE,
+];
+
+/// One of [`DEVICE_LOCAL`]'s keys.
+fn take_device_local(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem> {
+    match key {
+        keys::CAPTION_HEIGHT => captions_height::take(&mut settings.caption_heights, value),
+        keys::NOISE_SUPPRESSION => noise::take(&mut settings.noise_suppression, value),
+        _ => toasts::take(&mut settings.toasts, key, value),
     }
+}
+
+/// [`DEVICE_LOCAL`]'s settings into the file's table.
+fn render_device_local(settings: &Settings, table: &mut Table) {
+    noise::render(&settings.noise_suppression, table);
+    captions_height::render(&settings.caption_heights, table);
+    toasts::render(settings.toasts, table);
 }
 
 /// Takes one key's value into `settings`.
@@ -897,7 +923,7 @@ fn take(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem
         keys::COMPOSE_HIDDEN => settings.compose_hidden = toolbar::take(keys::COMPOSE_HIDDEN, false, value)?,
         keys::COMPOSE_SHOWN => settings.compose_shown = toolbar::take(keys::COMPOSE_SHOWN, true, value)?,
         keys::MESSAGE_BAR => message_bar::take(&mut settings.message_bar, value)?,
-        keys::NOISE_SUPPRESSION | keys::CAPTION_HEIGHT => take_calls(settings, key, value)?,
+        key if DEVICE_LOCAL.contains(&key) => take_device_local(settings, key, value)?,
         keys::FIRST_ACCOUNT => {
             settings.first_account = Some(chat_id(value).ok_or(bad(keys::FIRST_ACCOUNT, "not an account's MRI"))?);
         }
@@ -1342,8 +1368,7 @@ pub fn render(settings: &Settings) -> String {
     render_chat_translation(settings, &mut table);
     toolbar::render(&settings.compose_hidden, &settings.compose_shown, &mut table);
     message_bar::render(&settings.message_bar, &mut table);
-    noise::render(&settings.noise_suppression, &mut table);
-    captions_height::render(&settings.caption_heights, &mut table);
+    render_device_local(settings, &mut table);
     sounds::render(&settings.sounds, &mut table);
     table.to_string()
 }

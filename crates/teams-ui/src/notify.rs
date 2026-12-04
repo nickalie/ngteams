@@ -99,6 +99,9 @@ pub const JOIN_ACTION: &str = "join";
 /// A meeting reminder's actions ([`crate::meeting_reminder`]): remind again later, stop reminding.
 pub const SNOOZE_ACTION: &str = "snooze";
 pub const DISMISS_ACTION: &str = "dismiss";
+/// What the settings' "Test notification" shows.
+pub const TEST_TITLE: &str = "Test notification";
+pub const TEST_BODY: &str = "This is how your notifications look.";
 /// What a sender without a name is called.
 pub const SOMEONE: &str = "Someone";
 
@@ -296,11 +299,13 @@ impl Notifier {
             } => this.arrived(conversation, message, *source, cx),
             FeedEvent::Read { conversation } | FeedEvent::Changed { conversation } => this.read(conversation, cx),
             FeedEvent::Down { heard } => this.went_down(*heard),
+            FeedEvent::TestNotification => this.test_notice(cx),
             // the account's own presence's and a meeting's own banner's ([`crate::meeting_alert`]): nothing to notify
             FeedEvent::Registered
             | FeedEvent::PushStopped
             | FeedEvent::OwnReport { .. }
-            | FeedEvent::MeetingPushed(_) => {}
+            | FeedEvent::MeetingPushed(_)
+            | FeedEvent::NotificationSettings(_) => {}
         });
         let previews = Previews::of(&core, &settings, cx);
         Self {
@@ -346,6 +351,27 @@ impl Notifier {
     #[must_use]
     pub fn cutoff(&self) -> i64 {
         self.cutoff
+    }
+
+    /// The settings' "Test notification": a notification of no chat, as Teams shows one.
+    fn test_notice(&mut self, cx: &mut Context<Self>) {
+        let Some(server) = self.server.clone() else {
+            return;
+        };
+        let notice = Notice {
+            conversation: String::new(),
+            kind: NoticeKind::Message,
+            summary: TEST_TITLE.to_owned(),
+            body: TEST_BODY.to_owned(),
+            picture: None,
+        };
+        self.trace
+            .record(&TraceLine::new("notification", "test").kind(NoticeKind::Message.name()));
+        cx.background_executor()
+            .spawn(async move {
+                let _ = server.show(&notice, 0).await;
+            })
+            .detach();
     }
 
     /// The push channel went down, last heard at `heard`: the cutoff moves there. One that never connected moves

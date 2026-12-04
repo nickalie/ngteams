@@ -223,6 +223,10 @@ pub enum FeedEvent {
     OwnReport { status: OwnStatus, sent: TransientSent },
     /// The calling service pushed a meeting's start ([`crate::meeting_alert`]).
     MeetingPushed(teams_core::MeetingStartPush),
+    /// The engine's copy of the account's notification settings changed (the settings view shows it).
+    NotificationSettings(Box<teams_proto::NotificationSettings>),
+    /// The settings' "Test notification" was pressed: the notifier shows one.
+    TestNotification,
 }
 
 /// The engine's events that single things act on, told one by one ([`FeedEvent`]); it holds nothing.
@@ -363,7 +367,6 @@ impl Models {
             // how the push channel's registration went and a waiting transient's send (told on the feed, for the own
             // presence's policy), the search backfill over: nothing a view shows
             // a meeting's start the calling service pushed: told on the feed only
-            // a settings view asks for the notification settings itself
             Event::Registration(_)
             | Event::Transient(..)
             | Event::Indexed { .. }
@@ -398,6 +401,7 @@ impl Models {
             Event::Registration(RegistrationReport::Registered) => FeedEvent::Registered,
             Event::PushStopped(_) => FeedEvent::PushStopped,
             Event::MeetingStarted(start) => FeedEvent::MeetingPushed(start.clone()),
+            Event::NotificationSettings(settings) => FeedEvent::NotificationSettings(settings.clone()),
             Event::Transient(transient, sent) => match transient.own_status() {
                 Some(status) => FeedEvent::OwnReport {
                     status,

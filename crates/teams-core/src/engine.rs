@@ -692,8 +692,9 @@ pub enum EngineError {
     /// The account's contact list could not be read, or its answer had a shape no capture showed.
     #[error("the status notifications couldn't be read")]
     StatusFollowsUnread,
-    /// A status follow names the person's tenant, and the account's token does not name one: nothing was sent.
-    #[error("the account's tenant can't be read from its token, so the status can't be followed")]
+    /// A status follow names the person's tenant, and neither the account's token nor its stored teams name one:
+    /// nothing was sent.
+    #[error("the account's tenant isn't known, so the status can't be followed")]
     TenantUnknown,
 }
 
@@ -3319,19 +3320,33 @@ where
             .ok_or(EngineError::ActivityAppUnavailable)
     }
 
-    /// The follow of `mri`'s status, with the account's tenant from its token: Teams names the person as a user of it.
+    /// The follow of `mri`'s status, with the account's tenant: Teams names the person as a user of it. The tenant
+    /// comes from the token, else from a stored team the account is no guest on.
     async fn status_follow_command(&mut self, mri: &Mri) -> Result<Command, EngineError> {
         let client = Arc::clone(&self.channels.client);
         let mut reading = std::pin::pin!(client.transport().account_tenant());
         let tenant = tokio::select! {
             tenant = &mut reading => tenant,
             () = self.inbox.serve(&mut self.store) => reading.await,
-        }
-        .ok_or(EngineError::TenantUnknown)?;
+        };
+        let tenant = match tenant {
+            Some(tenant) => tenant,
+            None => self.home_tenant()?.ok_or(EngineError::TenantUnknown)?,
+        };
         Ok(Command::StatusFollow {
             mri: mri.as_str().to_owned(),
             tenant,
         })
+    }
+
+    /// The tenant of the stored teams the account is no guest on: an opaque token (the mock's) names none.
+    fn home_tenant(&self) -> Result<Option<String>, EngineError> {
+        Ok(self
+            .store
+            .teams()?
+            .into_iter()
+            .find(|team| !team.about.guest && !team.about.tenant.is_empty())
+            .map(|team| team.about.tenant))
     }
 
     /// Reads the notification settings again beside the loop ([`crate::notification_settings`]).

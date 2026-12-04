@@ -479,6 +479,28 @@ fn a_mention_is_marked_and_mentions_only_shows_only_mentions() {
 }
 
 #[test]
+fn test_notification_shows_one_of_no_chat() {
+    let n = Notifying::start(Settings::default());
+    n.rig.cx.update(|cx| {
+        n.rig
+            .models
+            .feed
+            .update(cx, |_, cx| cx.emit(teams_ui::models::FeedEvent::TestNotification));
+    });
+    n.settle();
+    let shown = n.server.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        (
+            shown[0].summary.as_str(),
+            shown[0].body.as_str(),
+            shown[0].conversation.as_str()
+        ),
+        (teams_ui::notify::TEST_TITLE, teams_ui::notify::TEST_BODY, "")
+    );
+}
+
+#[test]
 fn notifications_off_shows_none_and_the_setting_is_read_as_it_now_stands() {
     let n = Notifying::start(Settings {
         notifications: Notifications::Off,

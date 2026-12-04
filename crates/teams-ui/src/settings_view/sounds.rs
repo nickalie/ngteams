@@ -60,7 +60,7 @@ impl SettingsView {
         let notifications = rows(notifications, cx);
         let calls = rows(calls, cx);
         vec![
-            group(Some("Sound"), self.sound_rows(settings, palette, cx), palette),
+            group(Some("Sound pack"), self.sound_rows(settings, palette, cx), palette),
             group(Some("Notification sounds"), notifications, palette),
             group(Some("Call sounds"), calls, palette),
         ]

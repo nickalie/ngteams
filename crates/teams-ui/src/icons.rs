@@ -16,6 +16,12 @@ impl Glyph {
     pub const ACCESSIBILITY: Self = Self(include_bytes!("../assets/icons/accessibility.svg"));
     pub const ALARM: Self = Self(include_bytes!("../assets/icons/alarm-clock.svg"));
     pub const BELL_OFF: Self = Self(include_bytes!("../assets/icons/bell-off.svg"));
+    /// The notification settings' @Mentions.
+    pub const AT_SIGN: Self = Self(include_bytes!("../assets/icons/at-sign.svg"));
+    /// The notification settings' Likes and reactions.
+    pub const THUMBS_UP: Self = Self(include_bytes!("../assets/icons/thumbs-up.svg"));
+    /// The notification settings' Manage status notifications.
+    pub const CONTACT: Self = Self(include_bytes!("../assets/icons/contact.svg"));
     pub const TIMER: Self = Self(include_bytes!("../assets/icons/timer.svg"));
     pub const ACTIVITY: Self = Self(include_bytes!("../assets/icons/activity.svg"));
     pub const ARROW_DOWN: Self = Self(include_bytes!("../assets/icons/arrow-down.svg"));

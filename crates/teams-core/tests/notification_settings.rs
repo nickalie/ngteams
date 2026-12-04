@@ -19,7 +19,7 @@ use teams_proto::{
     Author, Client, Credentials, EmailDelay, Failure, FollowStatus, HttpError, HttpTransport, Level, Mri,
     NotificationChange, NotificationSettings, Read, Request, Response, Transport,
 };
-use teams_store::{OutboxKind, OutboxState, Store};
+use teams_store::{OutboxKind, OutboxState, Store, Team, TeamAbout};
 
 const WAIT: Duration = Duration::from_secs(10);
 const TENANT: &str = "00000000-0000-4000-8000-0000000000aa";
@@ -78,9 +78,14 @@ struct Engine {
 
 fn engine(mock: &ChatServiceMock, read_only: bool) -> Engine {
     let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("store.sqlite")).unwrap();
+    engine_over(mock, read_only, dir, store)
+}
+
+fn engine_over(mock: &ChatServiceMock, read_only: bool, dir: tempfile::TempDir, store: Store) -> Engine {
     let handle = engine::start(Parts {
         calls: None,
-        store: Store::open(&dir.path().join("store.sqlite")).unwrap(),
+        store,
         client: Arc::new(Client::new(transport(mock, read_only))),
         outbox: Outbox::new(
             Arc::new(transport(mock, read_only)),
@@ -275,6 +280,51 @@ async fn the_follow_list_reads_tagged_contacts_and_an_unfollow_ends_one() {
     };
     let row = a.handle.write(Action::StatusUnfollow { follow: gone }).await.unwrap();
     assert_eq!(row.state, OutboxState::Failed);
+}
+
+fn team(id: &str, tenant: &str, guest: bool) -> Team {
+    Team {
+        id: id.to_owned(),
+        name: "Synthetic team".to_owned(),
+        about: TeamAbout {
+            tenant: tenant.to_owned(),
+            guest,
+            ..TeamAbout::default()
+        },
+        ..Team::default()
+    }
+}
+
+#[tokio::test]
+async fn a_follow_takes_the_tenant_of_a_stored_team_when_the_token_names_none() {
+    let mock = ChatServiceMock::start().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("store.sqlite")).unwrap();
+    let teams = [
+        team("19:guest@thread.tacv2", "00000000-0000-4000-8000-0000000000bb", true),
+        team("19:home@thread.tacv2", TENANT, false),
+    ];
+    store.replace_teams(&teams, 1).unwrap();
+    let a = engine_over(&mock, false, dir, store);
+
+    let row = a
+        .handle
+        .write(Action::StatusFollow { mri: Mri::new(LAB_B) })
+        .await
+        .unwrap();
+
+    assert_eq!((row.kind, row.state), (OutboxKind::StatusFollow, OutboxState::Sent));
+    let posted = mock
+        .received_requests()
+        .await
+        .into_iter()
+        .find(|request| request.method.as_str() == "POST" && request.url.path().ends_with("/beta/contactsv3/"))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&posted.body).unwrap(),
+        FollowStatus::new(LAB_B, TENANT).unwrap().body().unwrap()
+    );
+    assert_eq!(a.handle.status_follows().await.unwrap().len(), 1);
 }
 
 /// A sync that has nothing to read: no settings or status row is ever looked for in a conversation.

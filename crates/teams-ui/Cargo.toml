@@ -183,6 +183,13 @@ name = "ai_providers_window"
 harness = false
 
 [[test]]
+# Settings > Notifications and activity and its "Manage status notifications" page, drawn in the UI sandbox over the
+# fake engine, screenshotted in each theme under `target/ui-shots/notification-settings-*.png`: its own `main` (GPUI
+# runs on the main thread), which runs itself again inside the sandbox
+name = "notification_settings_window"
+harness = false
+
+[[test]]
 # the account's own notes opened from "Favorites", drawn in the UI sandbox over the fake engine, screenshotted in each
 # theme under `target/ui-shots/notes-*.png`: its own `main` (GPUI runs on the main thread), which runs itself again
 # inside the sandbox

@@ -14,9 +14,9 @@ use teams_app::ai::providers::Provider;
 use teams_app::ai::{AiChoice, Backend, Model, ToolChoice as TranslatorChoice};
 use teams_app::settings::sounds::SoundSettings;
 use teams_app::settings::{
-    AccountSettings, BarChoice, BarItem, ChatLanguage, ComposeTool, DEFAULT_IDLE_MINUTES, FirstRunState, LogLevel,
-    ManualStatus, Notifications, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat, VideoEffect, parse,
-    render,
+    AccountSettings, BarChoice, BarItem, ChatLanguage, ComposeTool, DEFAULT_IDLE_MINUTES, DismissAfter, FirstRunState,
+    LogLevel, ManualStatus, Notifications, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat, ToastPosition,
+    ToastSettings, ToastSize, VideoEffect, parse, render,
 };
 use teams_media_types::{DeviceKind, NoiseSuppression};
 use teams_theme::{self as theme, Appearance, THEMES};
@@ -89,14 +89,7 @@ fn changed() -> Settings {
             tool: TranslatorChoice::cli(Backend::Claude),
             model: Model::ToolDefault,
         },
-        accounts: [(
-            "8:orgid:00000000-0000-4000-8000-00000000000b".to_owned(),
-            AccountSettings {
-                selected_chat: Some(CHAT.to_owned()),
-                manual_status: ManualStatus::Busy,
-            },
-        )]
-        .into(),
+        accounts: changed_accounts(),
         first_account: None,
         people_calendars: vec![PersonCalendar {
             account: "8:orgid:00000000-0000-4000-8000-00000000000a".to_owned(),
@@ -130,6 +123,26 @@ fn changed() -> Settings {
         message_bar: changed_bar(),
         noise_suppression: changed_noise(),
         caption_heights: [(LAB_ACCOUNT.to_owned(), 420)].into(),
+        toasts: changed_toasts(),
+    }
+}
+
+fn changed_accounts() -> std::collections::BTreeMap<String, AccountSettings> {
+    [(
+        "8:orgid:00000000-0000-4000-8000-00000000000b".to_owned(),
+        AccountSettings {
+            selected_chat: Some(CHAT.to_owned()),
+            manual_status: ManualStatus::Busy,
+        },
+    )]
+    .into()
+}
+
+fn changed_toasts() -> ToastSettings {
+    ToastSettings {
+        dismiss: DismissAfter::OneMinute,
+        position: ToastPosition::TopLeft,
+        size: ToastSize::Compact,
     }
 }
 
@@ -1269,4 +1282,21 @@ fn a_file_that_hid_the_one_ai_button_gets_the_ai_tools_in_plus() {
         assert_eq!(read.compose_hidden, [ComposeTool::Emoji]);
         assert!(!read.shows_compose_tool(ComposeTool::Correct) && !read.shows_compose_tool(ComposeTool::Translate));
     }
+}
+
+#[test]
+fn a_file_without_the_notification_display_keeps_teams_defaults() {
+    let (settings, problems) = parse("send_typing = false\nnotifications = \"mentions\"\n").unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(settings.toasts, ToastSettings::default());
+    let (settings, problems) = parse("notification_position = \"top-right\"\nnotification_size = \"tiny\"\n").unwrap();
+    assert_eq!(settings.toasts.position, ToastPosition::TopRight);
+    assert_eq!(settings.toasts.size, ToastSize::Comfy);
+    assert!(matches!(
+        problems.as_slice(),
+        [Problem::BadValue {
+            key: "notification_size",
+            ..
+        }]
+    ));
 }

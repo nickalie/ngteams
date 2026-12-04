@@ -962,7 +962,7 @@ fn item_menu_notification_settings(qa: &mut Qa<'_>) -> SandboxResult {
     qa.open_row_menu()?;
     qa.click_listed(ITEM_MENU_SETTINGS)?;
     let state = qa.state_until("Settings at Notifications", |state| state["main"] == "Settings")?;
-    ensure(state["settings_page"] == "Notifications", || {
+    ensure(state["settings_page"] == "Notifications and activity", || {
         format!("the page: {state}")
     })?;
     let ui = qa.ctl_json(&["ui", "state"])?;

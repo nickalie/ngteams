@@ -26,8 +26,7 @@ use teams_ui::chat_list::{ChatList, DELETED, RowKind, UNKNOWN_USER, listed, one_
 use teams_ui::clock::{self, HourCycle};
 use teams_ui::local_ai::{AiChoice, Backend, Catalog, Listed, Model, ToolChoice, Tools};
 use teams_ui::settings::{
-    Copied, FirstRunState, LogLevel, ManualStatus, Notifications, Problem, Settings, SettingsModel, TimeFormat,
-    attach_devices,
+    Copied, FirstRunState, LogLevel, ManualStatus, Problem, Settings, SettingsModel, TimeFormat, attach_devices,
 };
 use teams_ui::settings_view::{Page, SettingsView};
 use teams_ui::shell::{LIST_MAX, LIST_MIN, LIST_WIDTH, Main, Shell, ShellParts};
@@ -738,6 +737,7 @@ fn a_fuzzy_match_takes_the_query_s_characters_in_order_and_ranks_word_starts_and
 fn the_settings_view_changes_the_settings() {
     let rig = seeded();
     let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
+    cx.simulate_resize(gpui::size(px(1400.0), px(6000.0)));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
     // each page from the settings' own column; a picker's row once its menu is open
     for selector in [
@@ -752,7 +752,7 @@ fn the_settings_view_changes_the_settings() {
         "status-do-not-disturb",
         "time-format-12-hour",
         "settings-page-notifications",
-        "notifications-mentions",
+        "notifications-size-compact",
         "settings-page-diagnostics",
         "log-level-debug",
     ] {
@@ -765,7 +765,10 @@ fn the_settings_view_changes_the_settings() {
             send_typing: false,
             send_read_receipts: false,
             send_presence: false,
-            notifications: Notifications::Mentions,
+            toasts: teams_ui::settings::ToastSettings {
+                size: teams_ui::settings::ToastSize::Compact,
+                ..teams_ui::settings::ToastSettings::default()
+            },
             idle_minutes: 15,
             manual_status: ManualStatus::DoNotDisturb,
             log_level: LogLevel::Debug,
@@ -1710,6 +1713,12 @@ fn assert_drawn(cx: &mut VisualTestContext, selectors: &[&str], shown: bool) {
     }
 }
 
+/// Opens the notifications page in a window tall enough to draw all of its rows.
+fn open_notifications(cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(px(1400.0), px(6000.0)));
+    click(cx, "settings-page-notifications");
+}
+
 /// A settings model kept in a file of its own, so packs can be imported.
 fn filed_settings() -> (tempfile::TempDir, SettingsModel) {
     let dir = tempfile::tempdir().expect("a temporary directory");
@@ -1723,7 +1732,7 @@ fn every_sound_can_be_turned_off_changed_and_made_quieter() {
     let rig = seeded();
     let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
-    click(cx, "settings-page-notifications");
+    open_notifications(cx);
     for event in SoundEvent::ALL {
         assert!(bounds(cx, event.picker()).is_some(), "{event:?} has its row");
     }
@@ -1761,7 +1770,7 @@ fn an_imported_pack_is_chosen_listed_and_removed() {
     let (_dir, model) = filed_settings();
     let (shell, cx) = shell_window_with(&rig, model, Arc::new(ViewTrace::off()));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
-    click(cx, "settings-page-notifications");
+    open_notifications(cx);
     assert!(bounds(cx, "sound-pack-add-folder").is_some());
     let pack = tempfile::tempdir().expect("a temporary directory");
     std::fs::write(
@@ -1815,7 +1824,7 @@ fn the_own_file_in_the_sound_picker_can_be_chosen_with_the_keyboard() {
     let (_dir, model) = filed_settings();
     let (shell, cx) = shell_window_with(&rig, model, Arc::new(ViewTrace::off()));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
-    click(cx, "settings-page-notifications");
+    open_notifications(cx);
     click(cx, "sound-message");
     let first = bounds(cx, "sound-message-pack").expect("the first sound is drawn");
     // A menu opened above its trigger can select a sound under the pointer.
@@ -1854,7 +1863,19 @@ fn replacing_an_own_file_refreshes_the_playing_sound_without_changing_the_source
         sender.send(()).unwrap();
     }));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
     click(cx, "settings-page-notifications");
+    let page = bounds(cx, "notifications-mute-all").expect("drawn");
+    let row = bounds(cx, "sound-message").expect("drawn");
+    cx.simulate_mouse_move(page.center(), None, Modifiers::none());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: page.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(200.0) - row.top())),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    cx.run_until_parked();
     for value in [0.1_f32, 0.25] {
         let file = dir.path().join("own.wav");
         let mut writer = WavWriter::create(&file).unwrap();
@@ -1903,7 +1924,7 @@ fn another_import_cannot_replace_the_pending_chooser_and_cancel_allows_retry() {
     let (_dir, model) = filed_settings();
     let (shell, cx) = shell_window_with(&rig, model, Arc::new(ViewTrace::off()));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
-    click(cx, "settings-page-notifications");
+    open_notifications(cx);
     click(cx, "sound-pack-add-folder");
     cx.update(|_, cx| {
         shell

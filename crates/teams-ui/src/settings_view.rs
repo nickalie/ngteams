@@ -12,8 +12,9 @@
 //! - **Appearance**: the theme (following the system's light or dark mode with a theme for each, or one theme
 //!   whatever the system says), each a tile drawn in its own colours; the font size with its steps; the font family,
 //!   searchable among the system's.
-//! - **Notifications**: which messages notify, whether a meeting's start does (Meetings), and the sounds ([`sounds`]): the
-//!   pack, then each event's sound.
+//! - **Notifications and activity**: Teams' notification settings, kept on the server, and the display choices kept
+//!   on this computer ([`notifications`]); then the app's own meeting reminders and sounds ([`sounds`]): the pack,
+//!   then each event's sound.
 //! - **Privacy**: sending typing and read receipts.
 //! - **Calls** (where the app has calls, or its calls have video): the calls' microphone, speaker and camera
 //!   ("Follow the system", naming the system's default, then every device there is, a device chosen that isn't there
@@ -61,7 +62,7 @@ use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::local_ai::Work;
 use crate::presence;
-use crate::settings::{LogLevel, ManualStatus, Notifications, Settings, SettingsModel, TimeFormat, noise};
+use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
 use crate::settings_view::ai_picker::AiPicker;
 use crate::settings_view::ai_providers::AiProviders;
 use crate::shell::shown_as;
@@ -73,6 +74,7 @@ mod accounts;
 pub mod ai_picker;
 pub mod ai_providers;
 mod message_box;
+pub mod notifications;
 pub mod sounds;
 
 /// The font picker's first row: the system's UI font (no family named).
@@ -301,7 +303,7 @@ impl Page {
             Self::General => "General",
             Self::Accounts => "Accounts",
             Self::Appearance => "Appearance",
-            Self::Notifications => "Notifications",
+            Self::Notifications => "Notifications and activity",
             Self::Privacy => "Privacy",
             Self::Calls => "Calls and devices",
             Self::Diagnostics => "Diagnostics",
@@ -419,6 +421,8 @@ pub struct SettingsView {
     adding: Option<Task<()>>,
     /// Why the last one couldn't be.
     adding_problem: Option<SharedString>,
+    /// Teams' notification settings, once the shell gave the view its account's engine ([`SettingsView::with_core`]).
+    notifications: Option<notifications::TeamsNotifications>,
     _observing: Subscription,
 }
 
@@ -453,6 +457,7 @@ impl SettingsView {
             scroll: ScrollHandle::new(),
             adding: None,
             adding_problem: None,
+            notifications: None,
             _observing: observing,
         }
     }
@@ -672,6 +677,9 @@ impl SettingsView {
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
+            if let Some(notifications) = self.notifications.as_mut() {
+                notifications.status = None;
+            }
             self.admin_gone = false;
             self.apps_gone = false;
             self.hide_admin_pages(cx);
@@ -711,6 +719,12 @@ impl SettingsView {
         let end = self.scroll.max_offset().y;
         self.scroll
             .set_offset(gpui::point(px(0.0), -(end - px(above)).max(px(0.0))));
+    }
+
+    /// Scrolls the page so that `top` px of it are above the pane, as far as the page goes.
+    pub fn scroll_page_to(&self, top: f32) {
+        let end = self.scroll.max_offset().y;
+        self.scroll.set_offset(gpui::point(px(0.0), -px(top).min(end)));
     }
 
     /// Whether the Calls page offers the video effects: the app's calls have video, or there is a camera to preview.
@@ -1109,59 +1123,6 @@ impl SettingsView {
             _confirmed: subscription,
         });
         select
-    }
-
-    fn notifications(&self, settings: &Settings, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let choices = Notifications::ALL
-            .into_iter()
-            .map(|level| Pick {
-                key: level.key().to_owned(),
-                label: level.label().into(),
-                status: None,
-                chosen: settings.notifications == level,
-                apply: self.changer(move |settings| settings.notifications = level),
-            })
-            .collect();
-        let mut boxes = vec![
-            group(
-                None,
-                vec![row(
-                    "Notify me about",
-                    Some("A desktop notification for every new message, only for those that mention you, or none."),
-                    segmented("notifications", choices, palette),
-                    palette,
-                )],
-                palette,
-            ),
-            group(
-                Some("Meetings"),
-                vec![
-                    row(
-                        "Meeting started notification",
-                        Some(
-                            "A notification with Join when a meeting you're invited to, or one in a group chat, starts.",
-                        ),
-                        self.switch("meeting-started", settings.meeting_started, |settings, on| {
-                            settings.meeting_started = on;
-                        }),
-                        palette,
-                    ),
-                    row(
-                        "Meeting reminders",
-                        Some(
-                            "A reminder with Join before a meeting on your calendar starts, at the meeting's reminder time.",
-                        ),
-                        self.switch("meeting-reminders", settings.meeting_reminders, |settings, on| {
-                            settings.meeting_reminders = on;
-                        }),
-                        palette,
-                    ),
-                ],
-                palette,
-            ),
-        ];
-        boxes.extend(self.sound_groups(settings, palette, cx));
-        boxes
     }
 
     fn privacy(&self, settings: &Settings, palette: Palette) -> Vec<AnyElement> {
@@ -1636,7 +1597,7 @@ impl SettingsView {
                 boxes
             }
             Page::Accounts => self.accounts_page(palette, cx),
-            Page::Notifications => self.notifications(settings, palette, cx),
+            Page::Notifications => self.notifications(settings, palette, window, cx),
             Page::Privacy => self.privacy(settings, palette),
             Page::Calls => self.calls(settings, palette, cx),
             Page::Diagnostics => {
@@ -2048,6 +2009,11 @@ pub fn narrow(window: &Window) -> bool {
 
 /// A page's column in the settings' pane: its title, then its boxes (less padded in a narrow window).
 pub(crate) fn page_column(title: &'static str, window: &Window) -> gpui::Div {
+    page_column_under(title.into_any_element(), window)
+}
+
+/// [`page_column`] under `header` (a sub-page's breadcrumb).
+fn page_column_under(header: AnyElement, window: &Window) -> gpui::Div {
     div()
         .w_full()
         .max_w(px(PAGE_WIDTH))
@@ -2066,7 +2032,7 @@ pub(crate) fn page_column(title: &'static str, window: &Window) -> gpui::Div {
             div()
                 .text_size(px(22.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title),
+                .child(header),
         )
 }
 
@@ -2146,6 +2112,11 @@ impl Render for SettingsView {
         } else {
             let settings = self.model.read(cx).settings().clone();
             let content = self.page_content(&settings, palette, window, cx);
+            let header = if self.page == Page::Notifications && self.shows_status_page() {
+                notifications::status::breadcrumb(palette, cx)
+            } else {
+                self.page.title().into_any_element()
+            };
             // scrolled: a page outgrows the pane at a large font size or in a small window
             div()
                 .id("settings")
@@ -2156,9 +2127,7 @@ impl Render for SettingsView {
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .child(page_in(
-                    page_column(self.page.title(), window)
-                        .children(problems)
-                        .children(content),
+                    page_column_under(header, window).children(problems).children(content),
                     self.page,
                     cx,
                 ))

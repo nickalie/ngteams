@@ -196,6 +196,17 @@ pub struct FakeCore {
     pub earlier: Mutex<Vec<OutboxEntry>>,
     /// The account's app notification preferences; `None`: they can't be read.
     pub app_settings: Mutex<Option<teams_proto::UserGraphSettings>>,
+    /// The account's notification settings `notification_settings` answers.
+    pub notification_settings: Mutex<teams_proto::NotificationSettings>,
+    /// The notification settings can't be read while set.
+    pub notification_settings_unread: Mutex<bool>,
+    /// While set, a read of the notification settings is held in `held_notification_settings`.
+    pub hold_notification_settings: Mutex<bool>,
+    pub held_notification_settings: Mutex<Vec<Answer<teams_proto::NotificationSettings>>>,
+    /// The people whose status the account follows, as `status_follows` answers them.
+    pub status_follows: Mutex<Vec<teams_core::StatusFollow>>,
+    /// The status follows can't be read while set.
+    pub status_follows_unread: Mutex<bool>,
     /// Every search asked for, its query, in order.
     pub searches: Mutex<Vec<String>>,
     /// What the service's search answers, whatever is asked.
@@ -1028,6 +1039,27 @@ impl Core for FakeCore {
         }
         let feed = locked(&self.activity).clone();
         self.answer("activity", || feed)
+    }
+
+    fn notification_settings(&self) -> Reply<teams_proto::NotificationSettings> {
+        locked(&self.asked).push("notification_settings");
+        if *locked(&self.hold_notification_settings) {
+            let (answer, reply) = Reply::later();
+            locked(&self.held_notification_settings).push(answer);
+            return reply;
+        }
+        if *locked(&self.notification_settings_unread) {
+            return Reply::ready(Err(EngineError::NotificationSettingsUnread));
+        }
+        Reply::ready(Ok(locked(&self.notification_settings).clone()))
+    }
+
+    fn status_follows(&self) -> Reply<Vec<teams_core::StatusFollow>> {
+        locked(&self.asked).push("status_follows");
+        if *locked(&self.status_follows_unread) {
+            return Reply::ready(Err(EngineError::StatusFollowsUnread));
+        }
+        Reply::ready(Ok(locked(&self.status_follows).clone()))
     }
 
     fn app_notification_settings(&self) -> Reply<Option<teams_proto::UserGraphSettings>> {
