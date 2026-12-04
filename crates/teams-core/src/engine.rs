@@ -2524,7 +2524,6 @@ where
 
     async fn run(mut self) {
         let mut push = self.push.take().map(Push::spawn);
-        self.refresh_notification_settings();
         self.start_polling(push.is_some());
         self.start_calling();
         let mut tick = tokio::time::interval(self.options.tick);

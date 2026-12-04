@@ -103,7 +103,7 @@ fn engine_over(mock: &ChatServiceMock, read_only: bool, dir: tempfile::TempDir, 
 }
 
 impl Engine {
-    /// The first settings event that `wanted` accepts; the start's own read can come first.
+    /// The first settings event that `wanted` accepts; an earlier read can come first.
     async fn changed(&mut self, wanted: impl Fn(&NotificationSettings) -> bool) -> NotificationSettings {
         tokio::time::timeout(WAIT, async {
             loop {

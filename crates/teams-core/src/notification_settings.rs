@@ -1,8 +1,9 @@
 //! The account's notification settings and its status follows (`docs/protocol/notification-settings.md`).
 //!
 //! - **The settings** ([`NotificationSettings`]) come from one own-properties read. The engine keeps a copy
-//!   ([`NotificationCache`]) and reads again at its start, at each catch-up, after each settings write settles and when
-//!   a `CustomUserProperties` push names a setting. An ask gets the copy, or a read now when there is none. A read
+//!   ([`NotificationCache`]). An ask gets the copy, or a read now when there is none. After the first ask, the engine
+//!   reads again at each catch-up, after each settings write settles and when a `CustomUserProperties` push names a
+//!   setting; an engine that nobody asked sends no settings read. A read
 //!   that changes the copy is told as [`Event::NotificationSettings`]. A read that started earlier never replaces the
 //!   copy of a read that started later.
 //! - **The status follows** ([`StatusFollow`]) come from the account's contact list on the middle tier, read for each
@@ -11,7 +12,7 @@
 //! The writes go through the outbox ([`crate::outbox::Command::NotificationSetting`],
 //! [`crate::outbox::Command::StatusFollow`], [`crate::outbox::Command::StatusUnfollow`]).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_proto::{
@@ -62,6 +63,7 @@ impl StatusFollow {
 pub(crate) struct NotificationCache {
     held: Mutex<Held>,
     started: AtomicU64,
+    asked: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -133,6 +135,7 @@ pub(crate) fn answer<C: Credentials + 'static>(
     cache: &Arc<NotificationCache>,
     reply: Responder<NotificationSettings>,
 ) {
+    cache.asked.store(true, Ordering::Relaxed);
     if let Some(settings) = cache.held() {
         let _ = reply.send(Ok(settings));
         return;
@@ -150,6 +153,9 @@ pub(crate) fn refresh<C: Credentials + 'static>(
     cache: &Arc<NotificationCache>,
     events: &mpsc::UnboundedSender<Event>,
 ) {
+    if !cache.asked.load(Ordering::Relaxed) {
+        return;
+    }
     let client = Arc::clone(client);
     let cache = Arc::clone(cache);
     let events = events.clone();

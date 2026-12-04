@@ -16,7 +16,7 @@ help: the following other types implement trait `teams_proto::frame::sealed::Sea
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
   | impl sealed::Sealed for Ping {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
   | impl sealed::Sealed for MessageLossAck {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`

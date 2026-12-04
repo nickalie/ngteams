@@ -19,7 +19,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -45,7 +45,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -71,7 +71,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -104,7 +104,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -135,7 +135,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -166,7 +166,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -194,7 +194,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -220,7 +220,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -246,7 +246,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -274,7 +274,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -300,7 +300,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`
@@ -326,7 +326,7 @@ help: the following other types implement trait `OwnFrame`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Authenticate`
 ...
    | impl OwnFrame for Ping {
-   | ^^^^^^^^^^^^^^^^^^^^^^ `Ping`
+   | ^^^^^^^^^^^^^^^^^^^^^^ `teams_proto::Ping`
 ...
    | impl OwnFrame for MessageLossAck {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `MessageLossAck`

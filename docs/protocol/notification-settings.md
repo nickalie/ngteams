@@ -128,9 +128,10 @@ from the profile lookups, not from the contact.
 
 ## In the native client
 
-- The engine keeps a copy of the settings. It reads them at its start, at each catch-up, after each settings write
-  settles, and when a `CustomUserProperties` push names `userPersonalSettings` or `userGraphSettings`. A read that
-  changes the copy is told as `Event::NotificationSettings`.
+- The engine keeps a copy of the settings. It reads them at the first ask. After that, it reads them again at each
+  catch-up, after each settings write settles, and when a `CustomUserProperties` push names `userPersonalSettings` or
+  `userGraphSettings`. An engine that nobody asked sends no settings read. A read that changes the copy is told as
+  `Event::NotificationSettings`.
 - Each change is an outbox row (`Command::NotificationSetting`), one lane with the other settings writes. A write
   whose outcome is unknown is not sent again. The read after it shows whether it arrived.
 - Read-only mode refuses each of these writes before the read.
