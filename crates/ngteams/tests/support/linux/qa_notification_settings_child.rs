@@ -3,7 +3,7 @@
 //!
 //! The child answers the parent's questions through a file in the sandbox dir (`<n> <verb>`; the answer is
 //! `re <n> <answer>` on stdout): the state of the window, the Notifications page, a scroll of the page, a change of
-//! one option as its control makes it, a theme, an account to show, quit.
+//! one option (the `NotificationChange` that its control sends, given to the page), a theme, an account to show, quit.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ use teams_auth::session::{AccessToken, Renewal};
 use teams_auth::token::TokenError;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts, Push};
 use teams_core::{CallFloor, Outbox};
-use teams_mock::{CHAT_BASE, LAB_A, LAB_B};
+use teams_mock::{AB_CHAT, CHAT_BASE, LAB_A, LAB_B};
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri, NotificationChange, NotificationSettings};
 use teams_store::Store;
 use teams_trouter::{Options, Trouter, TrouterCredentials};
@@ -295,6 +295,8 @@ fn state_of(desktop: &Entity<Desktop>, shell: &Entity<Shell>, cx: &App) -> Value
         "main": format!("{:?}", shell.main()),
         "page": format!("{:?}", view.page()),
         "shown": view.shown_notification_settings().as_ref().map(settings_json),
+        "rules": settings_json(shell.models().notifications.read(cx).settings()),
+        "chat_changed": shell.models().chats.read(cx).changed_at(AB_CHAT),
     })
 }
 

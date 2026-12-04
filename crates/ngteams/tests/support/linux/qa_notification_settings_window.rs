@@ -5,12 +5,16 @@
 //!
 //! - **Defaults and look**: an account that never saved a setting shows Teams' defaults. The page in Teams Light and
 //!   Dark, scrolled part by part.
-//! - **Each server option**: the page's change of each option (as its control makes it) sends one PUT of its
-//!   property. The PUT changes only the keys of that option (`docs/protocol/notification-settings.md`), and the page
-//!   shows the new value.
-//! - **Restart**: a new app over the same mock shows each value again, read back from the mock.
+//! - **Each server option**: the change of each option (the `NotificationChange` that its control sends, given to the
+//!   page; `crates/teams-ui/tests/notification_settings.rs` tests the controls) sends one PUT of its property. The
+//!   PUT holds the documented value at each key of that option (`docs/protocol/notification-settings.md`), changes no
+//!   other key and keeps the unknown keys seeded before the first run. The page shows the new values.
+//! - **Restart**: a new app over the same mock shows the expected value of each option, read back from the mock.
 //! - **Effects**: a message from b gives a banner or none, as mute all, chat messages and previews say.
 //! - **Two accounts**: a change of b's options does not change a's.
+//!
+//! The status follows (Presence) and the local display options (dismiss time, position, size) are not server
+//! properties of this QA; other tests cover them.
 //!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1255-*.png`; `QA1255_EVIDENCE` names a
 //! directory that gets a copy of each and the notes. Without weston 15, niri or `dbus-daemon` it says so and passes,
@@ -24,8 +28,8 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use serde_json::{Value, json};
-use teams_mock::{AB_CHAT, ChatServiceMock, LAB_A, LAB_B};
-use teams_proto::NotificationSettings;
+use teams_mock::{AB_CHAT, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B};
+use teams_proto::{CALENDAR_APP, CALENDAR_FORWARD_TYPES, CALENDAR_INVITE_TYPES, NotificationSettings};
 use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResult, sandbox_or_skip};
 
 #[path = "qa_notification_settings_child.rs"]
@@ -43,8 +47,6 @@ const HEIGHT: u32 = 900;
 /// How far each shot scrolls past the one before, px.
 const STEP: f32 = 650.0;
 const PARTS: u16 = 7;
-/// The Calendar app's entry in `userGraphSettings`.
-const CALENDAR_APP: &str = "ef56c0de-36fc-4ef8-b417-3d82ba9d073c";
 /// The activity categories of a three-level option.
 const CATEGORIES: [&str; 3] = ["activityGenerationSettings", "toastSettings", "emailSettings"];
 const MENTION_TYPES: [&str; 6] = [
@@ -118,17 +120,19 @@ struct Put {
 }
 
 impl Lab {
-    fn puts(&self) -> Vec<Put> {
+    /// Each PUT of an own property so far; one whose name or body does not parse is an error.
+    fn puts(&self) -> SandboxResult<Vec<Put>> {
         self.runtime
             .block_on(self.mock.received_requests())
             .into_iter()
             .filter(|request| request.method.as_str() == "PUT" && request.url.path().ends_with("/users/ME/properties"))
-            .filter_map(|request| {
+            .map(|request| {
                 let name = request
                     .url
                     .query_pairs()
                     .find(|(key, _)| key == "name")
-                    .map(|(_, value)| value.into_owned())?;
+                    .map(|(_, value)| value.into_owned())
+                    .ok_or("a properties PUT without a name")?;
                 let token = request
                     .headers
                     .get("authorization")
@@ -136,18 +140,47 @@ impl Lab {
                     .and_then(|value| value.split_once(' '))
                     .map(|(_, token)| token.to_owned())
                     .unwrap_or_default();
-                let body: Value = serde_json::from_slice(&request.body).ok()?;
-                let object = serde_json::from_str(body.get(&name)?.as_str()?).ok()?;
-                Some(Put { token, name, object })
+                let object = serde_json::from_slice::<Value>(&request.body)
+                    .ok()
+                    .and_then(|body| serde_json::from_str(body.get(&name)?.as_str()?).ok())
+                    .ok_or_else(|| format!("a PUT of {name} whose body does not parse"))?;
+                Ok(Put { token, name, object })
             })
             .collect()
+    }
+
+    /// Puts `object` as `token`'s `name` property on the mock, as the starting server state, and keeps it.
+    fn seed(&mut self, token: &str, name: &str, object: &Value) -> SandboxResult {
+        let url = format!(
+            "{}{}/v1/users/ME/properties?name={name}",
+            self.mock.origin(),
+            chat_path()
+        );
+        let mut body = serde_json::Map::new();
+        body.insert(name.to_owned(), Value::from(object.to_string()));
+        let status = self.runtime.block_on(async {
+            reqwest::Client::new()
+                .put(url)
+                .bearer_auth(token)
+                .header("content-type", "application/json")
+                .header("x-ms-migration", "True")
+                .header("behavioroverride", "redirectAs404")
+                .body(Value::Object(body).to_string())
+                .send()
+                .await
+                .map(|answer| answer.status())
+        })?;
+        ensure(status.is_success(), || format!("the seed of {name}: HTTP {status}"))?;
+        self.seen = self.puts()?.len();
+        self.kept.insert((token.to_owned(), name.to_owned()), object.clone());
+        Ok(())
     }
 
     /// Waits for the next PUT and gives it with the leaf paths it changed.
     fn next_put(&mut self, what: &str) -> SandboxResult<(Put, BTreeSet<String>)> {
         let start = Instant::now();
         loop {
-            let mut puts = self.puts();
+            let mut puts = self.puts()?;
             if puts.len() > self.seen {
                 ensure(puts.len() == self.seen + 1, || {
                     format!("{what}: {} PUTs came, not one", puts.len() - self.seen)
@@ -169,7 +202,7 @@ impl Lab {
 
     /// No PUT came since the last one read.
     fn no_new_put(&self, what: &str) -> SandboxResult {
-        let count = self.puts().len();
+        let count = self.puts()?.len();
         ensure(count == self.seen, || {
             format!("{what}: {} unexpected PUTs", count - self.seen)
         })
@@ -208,6 +241,25 @@ fn leaves(value: &Value, at: &str, into: &mut BTreeMap<String, Value>) {
     }
 }
 
+/// The path of the mock's chat service, after its origin.
+fn chat_path() -> &'static str {
+    CHAT_BASE.trim_start_matches("https://teams.microsoft.com")
+}
+
+/// The unknown keys a's settings hold before the first run: each write must keep them.
+fn seeded() -> [(&'static str, Value); 2] {
+    [
+        (
+            "userPersonalSettings",
+            json!({"qa1255Unknown": {"kept": "yes"}, "toastSettings": {"qa1255Unknown": 7}}),
+        ),
+        (
+            "userGraphSettings",
+            json!({"qa1255-other-app": {"toastSettings": {"qa1255Kind": true}}}),
+        ),
+    ]
+}
+
 fn parent() -> SandboxResult {
     let options = SandboxOptions {
         width: WIDTH,
@@ -230,6 +282,7 @@ fn parent() -> SandboxResult {
         (child::TROUTER_ENV.to_owned(), trouter.origin().to_owned()),
         (child::TOKEN_A_ENV.to_owned(), mock.token(LAB_A).ok_or("a's token")?),
     ];
+    let token_a = mock.token(LAB_A).ok_or("a's token")?;
     let token_b = mock.token(LAB_B).ok_or("b's token")?;
     let mut lab = Lab {
         runtime,
@@ -237,6 +290,9 @@ fn parent() -> SandboxResult {
         kept: BTreeMap::new(),
         seen: 0,
     };
+    for (name, object) in seeded() {
+        lab.seed(&token_a, name, &object)?;
+    }
     let root = tempfile::tempdir()?;
     let mut failures = Vec::new();
     let mut check = |name: &str, outcome: SandboxResult| match outcome {
@@ -256,7 +312,7 @@ fn parent() -> SandboxResult {
     check("quit", user.quit());
 
     let mut user = User::start(&sandbox, root.path(), &env)?;
-    let outcome = restart(&mut user, before_restart.as_ref());
+    let outcome = restart(&mut user, &expected(), before_restart.as_ref());
     check("restart", outcome);
     let outcome = effects(&mut user, &mut lab);
     let a_last = user.shown().ok();
@@ -438,51 +494,96 @@ fn defaults_and_look(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
-/// One option, the value the page sends, and the keys (leaf paths) its PUT may change.
+/// One option, the value the page sends, the leaf paths (with values) its PUT must hold and may change, and the other
+/// fields of the page that the change also sets.
 struct Case {
     change: Value,
     field: &'static str,
     value: Value,
     property: &'static str,
-    allowed: Vec<String>,
+    writes: Vec<(String, Value)>,
+    also: Vec<(&'static str, Value)>,
 }
 
-fn personal(option: &str, value: Value, field: &'static str, keys: &[&str]) -> Case {
+fn personal(option: &'static str, value: Value, writes: Vec<(String, Value)>) -> Case {
     Case {
         change: json!({"option": option, "value": value}),
-        field,
+        field: option,
         value,
         property: "userPersonalSettings",
-        allowed: keys.iter().map(|key| (*key).to_owned()).collect(),
+        writes,
+        also: Vec::new(),
     }
 }
 
-/// The three categories of each activity type.
-fn typed(types: &[&str]) -> Vec<String> {
+/// An option of one key.
+fn single(option: &'static str, value: Value, path: &str, wire: Value) -> Case {
+    personal(option, value, vec![(path.to_owned(), wire)])
+}
+
+/// The three-level rule: a banner sets the generation, toast and email `true`; Activity sets the generation `true`
+/// and toast and email `false`; Off sets the generation `false` only.
+fn level_writes(types: &[&str], level: &str) -> Vec<(String, Value)> {
+    let (generation, rest) = match level {
+        "banner" => (true, Some(true)),
+        "activity" => (true, Some(false)),
+        _ => (false, None),
+    };
     types
         .iter()
-        .flat_map(|kind| CATEGORIES.iter().map(move |category| format!("{category}.{kind}")))
+        .flat_map(|kind| {
+            let mut writes = vec![(format!("{}.{kind}", CATEGORIES[0]), json!(generation))];
+            if let Some(rest) = rest {
+                writes.extend(
+                    CATEGORIES[1..]
+                        .iter()
+                        .map(|category| (format!("{category}.{kind}"), json!(rest))),
+                );
+            }
+            writes
+        })
         .collect()
 }
 
-fn level(option: &str, value: &str, field: &'static str, types: &[&str]) -> Case {
-    Case {
-        allowed: typed(types),
-        ..personal(option, json!(value), field, &[])
-    }
+/// The three categories of each type, all `on`.
+fn all_writes(types: &[&str], on: bool) -> Vec<(String, Value)> {
+    types
+        .iter()
+        .flat_map(|kind| {
+            CATEGORIES
+                .iter()
+                .map(move |category| (format!("{category}.{kind}"), json!(on)))
+        })
+        .collect()
 }
 
-fn calendar(option: &str, value: &str, field: &'static str) -> Case {
+fn level(option: &'static str, value: &str, types: &[&str]) -> Case {
+    personal(option, json!(value), level_writes(types, value))
+}
+
+/// A Calendar option: the generation and toast of each of its types under the Calendar app.
+fn calendar(option: &'static str, value: &str, types: &[&str]) -> Case {
+    let (generation, toast) = match value {
+        "banner" => (true, true),
+        "activity" => (true, false),
+        _ => (false, false),
+    };
+    let writes = types
+        .iter()
+        .flat_map(|kind| {
+            [
+                (format!("{CALENDAR_APP}.{}.{kind}", CATEGORIES[0]), json!(generation)),
+                (format!("{CALENDAR_APP}.{}.{kind}", CATEGORIES[1]), json!(toast)),
+            ]
+        })
+        .collect();
     Case {
-        change: json!({"option": option, "value": value}),
-        field,
-        value: json!(value),
         property: "userGraphSettings",
-        allowed: Vec::new(),
+        ..personal(option, json!(value), writes)
     }
 }
 
-/// Each server option, set away from its default, in an order where each control is enabled when Teams enables it.
+/// Each server option, set away from its default, in the order of the page.
 fn cases() -> Vec<Case> {
     let mut cases = general_cases();
     cases.extend(chat_cases());
@@ -490,74 +591,86 @@ fn cases() -> Vec<Case> {
     cases
 }
 
+/// What the page shows after all the cases: Teams' defaults, with each case's values (the last one wins).
+fn expected() -> Value {
+    let mut expected = defaults();
+    for case in cases() {
+        apply(&mut expected, &case);
+    }
+    expected
+}
+
+fn apply(shown: &mut Value, case: &Case) {
+    shown[case.field] = case.value.clone();
+    for (field, value) in &case.also {
+        shown[*field] = value.clone();
+    }
+}
+
 /// General, Sound, Display and Missed activity emails.
 fn general_cases() -> Vec<Case> {
     vec![
-        personal(
+        single(
             "missed_activity_emails",
             json!("every_ten_minutes"),
-            "missed_activity_emails",
-            &["emailSettings.EmailNotificationDelay"],
+            "emailSettings.EmailNotificationDelay",
+            json!("Every10Mins"),
         ),
-        personal(
+        single(
             "mute_all",
             json!(true),
-            "mute_all",
-            &["toastSettings.muteGenericNotifications"],
+            "toastSettings.muteGenericNotifications",
+            json!("On"),
         ),
-        personal(
+        single(
             "allow_urgent",
             json!(false),
-            "allow_urgent",
-            &["toastSettings.allowUrgentNotifications"],
+            "toastSettings.allowUrgentNotifications",
+            json!("Off"),
         ),
-        personal(
+        single(
             "alert_sound",
             json!("ping"),
-            "alert_sound",
-            &["toastSettings.alertSoundType"],
+            "toastSettings.alertSoundType",
+            json!("Ping"),
         ),
-        personal(
-            "play_sounds",
-            json!(false),
-            "play_sounds",
-            &["soundsSettings.alertSound"],
-        ),
-        personal(
+        single("play_sounds", json!(false), "soundsSettings.alertSound", json!("Off")),
+        single(
             "urgent_sound",
             json!("alarm"),
-            "urgent_sound",
-            &["toastSettings.alertUrgentSoundType"],
+            "toastSettings.alertUrgentSoundType",
+            json!("Alarm"),
         ),
-        personal(
+        single(
             "urgent_sounds",
             json!(false),
-            "urgent_sounds",
-            &["toastSettings.PlayNotificationSoundsForUrgentAndPriority"],
+            "toastSettings.PlayNotificationSoundsForUrgentAndPriority",
+            json!("Off"),
         ),
-        personal(
+        single(
             "call_sounds",
             json!(false),
-            "call_sounds",
-            &["soundsSettings.incomingCallsAndMeetingStartSound"],
+            "soundsSettings.incomingCallsAndMeetingStartSound",
+            json!("Off"),
         ),
-        personal(
+        single(
             "busy_sounds",
             json!(false),
-            "busy_sounds",
-            &["toastSettings.PlayNotificationSoundsWhenBusyOrInMeetings"],
+            "toastSettings.PlayNotificationSoundsWhenBusyOrInMeetings",
+            json!("Off"),
         ),
-        personal(
+        single(
             "previews",
             json!(false),
-            "previews",
-            &["toastSettings.ShowPreviewInToasts"],
+            "toastSettings.ShowPreviewInToasts",
+            json!("Off"),
         ),
-        personal(
+        // "Show notifications during meetings" off is "mute during meetings" on
+        single(
             "during_meetings",
             json!(false),
-            "during_meetings",
-            &["toastSettings.MuteNotificationsDuringMeetings"],
+            "toastSettings.MuteNotificationsDuringMeetings",
+            json!("On"),
         ),
     ]
 }
@@ -565,141 +678,132 @@ fn general_cases() -> Vec<Case> {
 /// Chats and channels.
 fn chat_cases() -> Vec<Case> {
     vec![
-        level("chat_messages", "off", "chat_messages", &["Chat"]),
+        level("chat_messages", "off", &["Chat"]),
         level(
             "channel_mentions",
             "activity",
-            "channel_mentions",
             &["Mention_Team", "Visible_ChannelMention_v2"],
         ),
-        level("tag_mentions", "off", "tag_mentions", &["Mention_Tag"]),
-        level(
-            "everyone_mentions",
-            "activity",
-            "everyone_mentions",
-            &["MentionInChat_Everyone"],
-        ),
+        level("tag_mentions", "off", &["Mention_Tag"]),
+        level("everyone_mentions", "activity", &["MentionInChat_Everyone"]),
         level(
             "personal_mentions",
             "activity",
-            "personal_mentions",
             &["Mention_Person", "MentionInChat_Person_v2"],
         ),
-        level("replies", "off", "replies", &["Reply", "ReplyToReply"]),
-        level("likes", "activity", "likes", &["Like", "LikeInChat_v2"]),
-        level(
-            "channel_posts",
-            "banner",
-            "channel_posts",
-            &["Visible_ChannelNewMessage_v2"],
+        level("replies", "off", &["Reply", "ReplyToReply"]),
+        level("likes", "activity", &["Like", "LikeInChat_v2"]),
+        level("channel_posts", "banner", &["Visible_ChannelNewMessage_v2"]),
+        // with channel posts in a banner, the replies take the same level
+        personal(
+            "include_replies",
+            json!(true),
+            level_writes(&["Visible_ChannelReplyMessage_v2"], "banner"),
         ),
-        Case {
-            allowed: typed(&["Visible_ChannelReplyMessage_v2"]),
-            ..personal("include_replies", json!(true), "include_replies", &[])
-        },
     ]
 }
 
 /// Meetings and Calendar, then the @Mentions switch and Meeting start notifications on again, which change more
 /// than one key.
 fn meeting_cases() -> Vec<Case> {
-    let mut mentions = typed(&MENTION_TYPES);
-    mentions.push("activityGenerationSettings.Global_Mention".to_owned());
+    let mut mentions_off = all_writes(&MENTION_TYPES, false);
+    mentions_off.push(("activityGenerationSettings.Global_Mention".to_owned(), json!(false)));
     vec![
-        personal(
+        single(
             "meeting_start",
             json!(false),
-            "meeting_start",
-            &["toastSettings.MeetingWentLiveNotification"],
+            "toastSettings.MeetingWentLiveNotification",
+            json!(false),
         ),
-        personal(
+        single(
             "meeting_join_bar",
             json!(false),
-            "meeting_join_bar",
-            &["toastSettings.liveMeetingStatusBanner"],
+            "toastSettings.liveMeetingStatusBanner",
+            json!(false),
         ),
-        personal(
+        single(
             "meet_now_start",
             json!(true),
-            "meet_now_start",
-            &["toastSettings.HuddleStartedNotification"],
+            "toastSettings.HuddleStartedNotification",
+            json!(true),
         ),
-        personal(
+        single(
             "accepted_meeting_chat",
             json!("mute"),
-            "accepted_meeting_chat",
-            &["chatSettings.meetingChatNotificationForAcceptedMeetings"],
+            "chatSettings.meetingChatNotificationForAcceptedMeetings",
+            json!("MeetingsManuallyUnmuted"),
         ),
-        personal(
+        single(
             "tentative_meeting_chat",
             json!("unmute"),
-            "tentative_meeting_chat",
-            &["chatSettings.meetingChatNotificationForTentativeMeetings"],
+            "chatSettings.meetingChatNotificationForTentativeMeetings",
+            json!("MeetingsUserIsInvitedTo"),
         ),
-        calendar("calendar_invites", "off", "calendar_invites"),
-        calendar("calendar_forwards", "banner", "calendar_forwards"),
+        calendar("calendar_invites", "off", CALENDAR_INVITE_TYPES),
+        calendar("calendar_forwards", "banner", CALENDAR_FORWARD_TYPES),
+        // the @Mentions switch off turns each mention type off
         Case {
-            allowed: mentions,
-            ..personal("mentions", json!(false), "mentions", &[])
+            also: [
+                "channel_mentions",
+                "tag_mentions",
+                "everyone_mentions",
+                "personal_mentions",
+            ]
+            .into_iter()
+            .map(|field| (field, json!("off")))
+            .collect(),
+            ..personal("mentions", json!(false), mentions_off)
         },
         personal(
             "meeting_start",
             json!(true),
-            "meeting_start",
-            &[
-                "toastSettings.MeetingWentLiveNotification",
-                "activityGenerationSettings.MeetingWentLiveNotification",
-                "emailSettings.MeetingWentLiveNotification",
-            ],
+            all_writes(&["MeetingWentLiveNotification"], true),
         ),
     ]
 }
 
-/// Whether `path`, a leaf `userGraphSettings` changed, belongs to `field`'s Calendar types.
-fn calendar_path(field: &str, path: &str) -> bool {
-    if !path.contains(CALENDAR_APP) {
-        return false;
+/// What is wrong with `put`, the PUT of `case`, which changed the leaf paths `changed`.
+fn put_faults(case: &Case, put: &Put, changed: &BTreeSet<String>) -> Vec<String> {
+    let what = &case.change;
+    let mut faults = Vec::new();
+    if put.name != case.property {
+        faults.push(format!("{what}: PUT {} not {}", put.name, case.property));
     }
-    let forward = path.contains("ForwardedNotification");
-    let meeting = ["privateMeeting", "channelMeeting", "delegateMeeting"]
+    if changed.is_empty() {
+        faults.push(format!("{what}: the PUT changed no key"));
+    }
+    let mut held = BTreeMap::new();
+    leaves(&put.object, "", &mut held);
+    for (path, value) in &case.writes {
+        if held.get(path) != Some(value) {
+            faults.push(format!(
+                "{what}: the PUT has {path} = {:?}, not {value}",
+                held.get(path)
+            ));
+        }
+    }
+    let stray: Vec<&String> = changed
         .iter()
-        .any(|kind| path.contains(kind));
-    match field {
-        "calendar_forwards" => forward,
-        _ => meeting && !forward,
+        .filter(|path| !case.writes.iter().any(|(written, _)| written == *path))
+        .collect();
+    if !stray.is_empty() {
+        faults.push(format!("{what}: the PUT also changed {stray:?}"));
     }
+    faults
 }
 
 fn each_option(user: &mut User<'_>, lab: &mut Lab) -> SandboxResult {
     let mut wrong = Vec::new();
+    let mut expected = defaults();
     for case in cases() {
         user.change(&case.change)?;
         let what = format!("{}", case.change);
         let (put, changed) = lab.next_put(&what)?;
-        let stray: Vec<&String> = changed
-            .iter()
-            .filter(|path| {
-                if case.property == "userGraphSettings" {
-                    !calendar_path(case.field, path)
-                } else {
-                    !case.allowed.contains(path)
-                }
-            })
-            .collect();
         note(&format!("{what}: PUT {} changed {changed:?}", put.name));
-        if put.name != case.property {
-            wrong.push(format!("{what}: PUT {} not {}", put.name, case.property));
-        }
-        if changed.is_empty() {
-            wrong.push(format!("{what}: the PUT changed no key"));
-        }
-        if !stray.is_empty() {
-            wrong.push(format!("{what}: the PUT also changed {stray:?}"));
-        }
-        let field = case.field;
-        let value = case.value.clone();
-        let state = user.until(&format!("{what} shown"), |state| state["shown"][field] == value)?;
-        note(&format!("{what}: shown {}", state["shown"][field]));
+        wrong.extend(put_faults(&case, &put, &changed));
+        apply(&mut expected, &case);
+        let state = user.until(&format!("{what} shown"), |state| state["shown"] == expected)?;
+        note(&format!("{what}: shown {}", state["shown"][case.field]));
     }
     thread::sleep(SETTLE);
     lab.no_new_put("after the last change")?;
@@ -707,12 +811,15 @@ fn each_option(user: &mut User<'_>, lab: &mut Lab) -> SandboxResult {
     ensure(wrong.is_empty(), || wrong.join("; "))
 }
 
-/// The values of the first run, read back from the mock by a new app.
-fn restart(user: &mut User<'_>, before: Option<&Value>) -> SandboxResult {
+/// The values of the first run, read back from the mock by a new app: the expected values, as the first run showed.
+fn restart(user: &mut User<'_>, expected: &Value, before: Option<&Value>) -> SandboxResult {
     let before = before.ok_or("the first run gave no values")?;
     let shown = user.page()?;
     note(&format!("after the restart: {shown}"));
     user.shot("restart-light-1")?;
+    ensure(&shown == expected, || {
+        format!("the restart shows {shown}; expected {expected}")
+    })?;
     ensure(&shown == before, || {
         format!("the restart shows {shown}; before it {before}")
     })
@@ -741,22 +848,35 @@ fn effects(user: &mut User<'_>, lab: &mut Lab) -> SandboxResult {
     no_banner(user, lab, "qa1255 chats off")
 }
 
-/// Sets `option` (also the page's field) to `value` and waits until its PUT went and the page shows it.
+/// Sets `option` (also the page's field) to `value` and waits until its PUT went, the page shows it and the banner
+/// rules hold it (the engine read it back after the write).
 fn set(user: &mut User<'_>, lab: &mut Lab, option: &str, value: &Value) -> SandboxResult {
     let change = json!({"option": option, "value": value});
     user.change(&change)?;
     lab.next_put(&change.to_string())?;
     user.until(&format!("{change} shown"), |state| state["shown"][option] == *value)?;
+    user.until(&format!("{change} in the banner rules"), |state| {
+        state["rules"][option] == *value
+    })?;
     Ok(())
 }
 
-/// b posts `text` in the 1:1 chat; the banner that comes.
-fn banner_of(user: &mut User<'_>, lab: &Lab, text: &str) -> SandboxResult<ui_sandbox::bus::Notification> {
-    let shown = user.sandbox.bus().notifications().len();
+/// b posts `text` in the 1:1 chat, and the engine tells the app of the change in that chat.
+fn post_from_b(user: &mut User<'_>, lab: &Lab, text: &str) -> SandboxResult {
+    let changed = |state: &Value| state["chat_changed"].as_u64().unwrap_or_default();
+    let before = changed(&user.state()?);
     ensure(
         lab.mock.post_as(LAB_B, AB_CHAT, &format!("<p>{text}</p>")).is_some(),
         || "the mock refused b's message".to_owned(),
     )?;
+    user.until(&format!("{text:?} told to the app"), |state| changed(state) > before)?;
+    Ok(())
+}
+
+/// b posts `text` in the 1:1 chat; the banner that comes after the app was told of it.
+fn banner_of(user: &mut User<'_>, lab: &Lab, text: &str) -> SandboxResult<ui_sandbox::bus::Notification> {
+    let shown = user.sandbox.bus().notifications().len();
+    post_from_b(user, lab, text)?;
     let banner = ui_sandbox::wait_until(WAIT, || user.sandbox.bus().notifications().get(shown).cloned())
         .ok_or_else(|| format!("no banner for {text:?}"))?;
     note(&format!(
@@ -766,13 +886,10 @@ fn banner_of(user: &mut User<'_>, lab: &Lab, text: &str) -> SandboxResult<ui_san
     Ok(banner)
 }
 
-/// b posts `text` in the 1:1 chat; no banner comes.
+/// b posts `text` in the 1:1 chat; after the app was told of it, no banner comes.
 fn no_banner(user: &mut User<'_>, lab: &Lab, text: &str) -> SandboxResult {
     let shown = user.sandbox.bus().notifications().len();
-    ensure(
-        lab.mock.post_as(LAB_B, AB_CHAT, &format!("<p>{text}</p>")).is_some(),
-        || "the mock refused b's message".to_owned(),
-    )?;
+    post_from_b(user, lab, text)?;
     thread::sleep(NO_BANNER);
     let after = user.sandbox.bus().notifications();
     let new: Vec<_> = after
