@@ -52,6 +52,10 @@ impl SoundPlayer for Told {
     }
 
     fn watch_previewing(&self, _: Box<dyn Fn() + Send + Sync>) {}
+
+    fn play_named(&self, _: teams_ui::sounds::synth::NamedSound) {}
+
+    fn preview_named(&self, _: teams_ui::sounds::synth::NamedSound) {}
 }
 
 const ME: &str = "8:orgid:me";

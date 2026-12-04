@@ -10,6 +10,8 @@
 //!   the same event within [`SAME_EVENT`] plays once (a catch-up's messages, a roster's first news).
 //! - **A preview** is one more of those, whatever the event's switch says; pressed again it stops. The settings are told
 //!   when it ends ([`SoundPlayer::watch_previewing`]).
+//! - **A named sound** ([`NamedSound`]: the alert or urgent sound the account chose in Teams' Sound settings) plays
+//!   once on the same worker at the master volume; the caller decided that it may play.
 //!
 //! Opening the speaker can wait on the audio server, and reading a pack's file on the disk, so neither happens on the
 //! caller's thread. A speaker that can't be opened or goes away ends the sound quietly.
@@ -26,6 +28,7 @@ use teams_media::devices::{AudioFrame, AudioSink, Devices, FRAME_DURATION, FRAME
 use super::{MAX_VOLUME, SoundEvent, SoundSource, pack, synth};
 use crate::ringtone::{Ringer, Ringtone};
 use crate::settings::Settings;
+use crate::sounds::synth::NamedSound;
 
 /// How far ahead of real time a sound is queued on the speaker.
 pub const LEAD: Duration = Duration::from_millis(100);
@@ -55,12 +58,17 @@ pub trait SoundPlayer: Send + Sync + 'static {
     fn previewing(&self) -> Option<SoundEvent>;
     /// `tell` is called when a preview starts or ends, on another thread.
     fn watch_previewing(&self, tell: Box<dyn Fn() + Send + Sync>);
+    /// Plays `sound` once at the master volume: the caller decided that it may play now.
+    fn play_named(&self, sound: NamedSound);
+    /// Previews `sound`; one that plays stops first.
+    fn preview_named(&self, sound: NamedSound);
 }
 
 /// What the worker thread is asked.
 enum Job {
     Once(SoundEvent),
     Preview(SoundEvent),
+    Named(NamedSound),
     Stop,
 }
 
@@ -271,6 +279,28 @@ fn play_once(shared: &Shared, event: SoundEvent, preview: bool, jobs: &mpsc::Rec
     job_within(jobs, LEAD + TAIL)
 }
 
+/// Plays named `sound` once at the master volume. A newer job takes its place.
+fn play_named_once(shared: &Shared, sound: NamedSound, jobs: &mpsc::Receiver<Job>) -> Option<Job> {
+    let mut speaker = shared.speaker("sound")?;
+    let master = locked(&shared.state).settings.sounds.volume;
+    let gain = f32::from(master) / f32::from(MAX_VOLUME);
+    let clip = synth::render_named(sound);
+    let (start, mut at, mut played) = (Instant::now(), 0, 0);
+    while at < clip.len() {
+        if let Ok(next) = jobs.try_recv() {
+            return Some(next);
+        }
+        if let Err(error) = speaker.play(&frame_at(&clip, at, gain)) {
+            log::warn!("the sound's speaker went away: {error}");
+            return None;
+        }
+        at += FRAME_SAMPLES;
+        played += 1;
+        pace(start, played);
+    }
+    job_within(jobs, LEAD + TAIL)
+}
+
 /// The worker thread: each job in turn, a newer one in place of one still playing.
 fn run_worker(shared: &Shared, jobs: &mpsc::Receiver<Job>) {
     let mut next = None;
@@ -286,6 +316,7 @@ fn run_worker(shared: &Shared, jobs: &mpsc::Receiver<Job>) {
                     shared.set_previewing(None);
                 }
             }
+            Job::Named(sound) => next = play_named_once(shared, sound, jobs),
             Job::Stop => shared.set_previewing(None),
         }
     }
@@ -297,6 +328,8 @@ pub struct SoundBoard {
     worker: Mutex<Option<mpsc::Sender<Job>>>,
     /// When each event last played once.
     last: Mutex<HashMap<SoundEvent, Instant>>,
+    /// When a named sound last played once.
+    last_named: Mutex<Option<Instant>>,
 }
 
 impl std::fmt::Debug for SoundBoard {
@@ -319,6 +352,7 @@ impl SoundBoard {
             }),
             worker: Mutex::new(None),
             last: Mutex::new(HashMap::new()),
+            last_named: Mutex::new(None),
         }
     }
 
@@ -396,6 +430,21 @@ impl SoundPlayer for SoundBoard {
 
     fn watch_previewing(&self, tell: Box<dyn Fn() + Send + Sync>) {
         *locked(&self.shared.watcher) = Some(tell);
+    }
+
+    fn play_named(&self, sound: NamedSound) {
+        let now = Instant::now();
+        let mut last = locked(&self.last_named);
+        if last.is_some_and(|at| now.duration_since(at) < SAME_EVENT) {
+            return;
+        }
+        *last = Some(now);
+        drop(last);
+        self.send(Job::Named(sound));
+    }
+
+    fn preview_named(&self, sound: NamedSound) {
+        self.send(Job::Named(sound));
     }
 }
 
@@ -562,6 +611,34 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn a_named_sound_plays_whole_at_the_master_volume() {
+        let heard = Arc::new(Heard::default());
+        let board = SoundBoard::new(heard.clone());
+        let mut settings = Settings::default();
+        settings.sounds.volume = 50;
+        board.apply(&settings, None);
+        let sound = NamedSound::Urgent(teams_proto::UrgentSound::Alarm);
+        let (_sender, jobs) = mpsc::channel();
+        assert!(play_named_once(&board.shared, sound, &jobs).is_none());
+        let clip = synth::render_named(sound);
+        let frames = locked(&heard.frames);
+        assert_eq!(frames.len(), clip.len().div_ceil(FRAME_SAMPLES));
+        assert_eq!(frames[2], frame_at(&clip, 2 * FRAME_SAMPLES, 0.5));
+    }
+
+    #[test]
+    fn a_named_sound_at_once_again_is_one_but_its_preview_always_plays() {
+        let heard = Arc::new(Heard::default());
+        let board = SoundBoard::new(heard.clone());
+        let sound = NamedSound::Alert(teams_proto::AlertSound::Tap);
+        board.play_named(sound);
+        board.play_named(sound);
+        assert!(waited_for(|| heard.opens.load(Ordering::Acquire) == 1));
+        board.preview_named(sound);
+        assert!(waited_for(|| heard.opens.load(Ordering::Acquire) == 2));
     }
 
     fn board(recording: PathBuf) -> SoundBoard {

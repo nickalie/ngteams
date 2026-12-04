@@ -99,8 +99,10 @@ impl SettingsView {
                 palette,
             ),
             row(
-                "Play sounds when I'm busy or in a meeting",
-                Some("Off: new messages and the ringtone stay quiet while you are busy or in a call."),
+                "Play the app's sounds when I'm busy or in a call",
+                Some(
+                    "For every account. Off: new messages and the ringtone stay quiet while you are busy or in a call.",
+                ),
                 self.switch("sounds-while-busy", settings.sounds.while_busy, |settings, on| {
                     settings.sounds.while_busy = on;
                 }),

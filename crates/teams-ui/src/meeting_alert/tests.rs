@@ -105,31 +105,53 @@ fn a_start_is_news_when_delivered_or_caught_up_soon_never_from_history() {
 }
 
 #[test]
-fn the_switch_notifications_do_not_disturb_and_a_call_s_mute_hold_banners_back() {
-    let on = Settings::default();
-    assert!(on.meeting_started, "on by default, as Teams' is");
-    assert!(banners_on(&on, ME, false));
-    assert!(!banners_on(&on, ME, true), "a call's Mute notifications");
-    let off = Settings {
-        meeting_started: false,
-        ..Settings::default()
+fn the_meeting_options_do_not_disturb_and_a_call_s_mute_hold_banners_back() {
+    let local = Settings::default();
+    let rules = NotificationSettings::default();
+    let gate = |local, rules, held, in_call| BannerGate {
+        local,
+        rules,
+        held,
+        in_call,
     };
-    assert!(!banners_on(&off, ME, false));
-    let silent = Settings {
-        notifications: Notifications::Off,
-        ..Settings::default()
+    assert!(banners_on(gate(&local, &rules, false, false), ME, false));
+    assert!(
+        !banners_on(gate(&local, &rules, false, false), ME, true),
+        "Meet now off, as Teams' is"
+    );
+    assert!(
+        !banners_on(gate(&local, &rules, true, false), ME, false),
+        "a call's Mute notifications"
+    );
+    assert!(
+        banners_on(gate(&local, &rules, false, true), ME, false),
+        "shown during calls"
+    );
+    let off = NotificationSettings {
+        meeting_start: false,
+        meet_now_start: true,
+        ..NotificationSettings::default()
     };
-    assert!(!banners_on(&silent, ME, false));
-    let mentions = Settings {
-        notifications: Notifications::Mentions,
-        ..Settings::default()
+    assert!(!banners_on(gate(&local, &off, false, false), ME, false));
+    assert!(banners_on(gate(&local, &off, false, false), ME, true));
+    let muted = NotificationSettings {
+        mute_all: true,
+        ..NotificationSettings::default()
     };
-    assert!(banners_on(&mentions, ME, false), "a meeting's start is no message");
+    assert!(
+        banners_on(gate(&local, &muted, false, false), ME, false),
+        "Mute all leaves meetings alone"
+    );
+    let quiet = NotificationSettings {
+        during_meetings: false,
+        ..NotificationSettings::default()
+    };
+    assert!(!banners_on(gate(&local, &quiet, false, true), ME, false));
     let dnd = Settings {
         manual_status: ManualStatus::DoNotDisturb,
         ..Settings::default()
     };
-    assert!(!banners_on(&dnd, ME, false));
+    assert!(!banners_on(gate(&dnd, &rules, false, false), ME, false));
 }
 
 fn at(hour: u8, minute: u8) -> EventTime {

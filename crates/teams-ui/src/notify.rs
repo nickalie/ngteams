@@ -2,8 +2,8 @@
 //!
 //! **Which messages notify.** The [`Notifier`] listens to the models' [`Feed`](crate::models::Feed): a message newly
 //! stored, from someone else, a text message not deleted, in a chat (not one of the account's own streams). Then, as
-//! the "notifications" setting says ([`Notifications`]: all, mentions only, off), and only when the chat isn't the
-//! one shown in a focused window:
+//! the account's Teams notification options say ([`rules`]: Mute all, chat messages, mentions, channel posts and
+//! replies, meeting chats, during calls), and only when the chat isn't the one shown in a focused window:
 //! - one delivered over the push channel notifies; one the store already had (not newly stored), older history
 //!   ([`Source::History`]) and an edit, a delete or a reaction never do;
 //! - one a catch-up brought ([`Source::CatchUp`]), or a replayed delivery ([`Source::Replay`]: the service pushing
@@ -12,13 +12,16 @@
 //!   app's start until the push channel first goes down, then the moment it was last known to deliver before it last
 //!   went down (when its socket last heard from the service, as the engine tells it: a socket gone silent in a suspend
 //!   is noticed only later), less [`CLOCK_SKEW_MS`], since the service's times are compared with this machine's;
-//! - in a team's channel only a mention of the account notifies (channels are the sidebar's teams section's).
+//! - in a team's channel a mention of the account notifies, and a post or a reply by the channel's own choice, by
+//!   "Posts in all shown channels", or in a thread the account follows (channels are the sidebar's teams section's).
 //!
 //! A chat read in another language ([`crate::chat_translate`]) notifies in that language: its message's translation is
 //! waited for at most [`NOTIFY_BUDGET`] (the store's, else the tool's, [`Previews`]); one not ready by then shows as
 //! written, and nothing is notified again when it comes.
 //!
-//! A mention of the account is marked as such ("… mentioned you"). Messages are gathered for [`GATHER`] before they
+//! A mention of the account is marked as such ("… mentioned you") while its kind of mention shows banners. With
+//! previews off a banner says [`rules::HIDDEN_PREVIEW`] in place of the text. Each banner goes after the dismiss time
+//! of the settings ([`crate::settings::DismissAfter`]), and plays the sound the options choose ([`rules::message_sound`]). Messages are gathered for [`GATHER`] before they
 //! are shown, so a catch-up's are seen together: up to [`SINGLES`] of one chat are shown one by one; more than that
 //! collapse into one notification of the chat ("N new messages"), which the ones shown before give way to (closed)
 //! and later ones replace; it says "one or more mentioning you" while any message it stands for (one shown before it
@@ -29,11 +32,14 @@
 //!
 //! **An app's Activity item** (a new item of the account's own feed, `48:notifications`, that carries
 //! `activityContext.teamsAppId`) shows a banner as Teams' does for an app's activity: its title (the app's own, else
-//! the app's name) and the item's preview, while the "notifications" setting is all, and only when the app's
+//! the app's name) and the item's preview, while banners may show ([`rules::banners_now`]), and only when the app's
 //! preferences, read then ([`teams_proto::UserGraphSettings::banner`]), keep its activity type's banner on: an app
 //! with no saved choice shows one, an app turned off (or set to "Show in Activity") none, nor one whose preferences
 //! couldn't be read. A catch-up's or a replayed one notifies only when unread and after the cutoff, as a chat's.
 //! Activating it opens the Activity pane at the item ([`NotifierEvent::OpenActivity`]).
+//!
+//! **Status notifications** ([`status`]): a person the account follows (Settings > Notifications and activity >
+//! Presence) becoming available or going offline shows a banner, never for the first presence read.
 //!
 //! **Pictures** ([`picture`]): a message's or a mention's banner shows its sender's picture, a collapsed one in a 1:1
 //! chat the other person's (a group's or a channel's is about the chat, and shows none), an app item's the app's tile,
@@ -62,8 +68,8 @@ use futures_util::future::BoxFuture;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, SharedString, Subscription, WeakEntity};
 use teams_core::activity::{ActivityFeed, ActivityItem};
 use teams_core::{CLOCK_SKEW_MS, PictureBytes, Source};
-use teams_proto::ACTIVITY_FEED;
-use teams_proto::chat::RichText;
+use teams_proto::chat::{ChatEvent, RichText, chat_event};
+use teams_proto::{ACTIVITY_FEED, EventResponse, NotificationSettings, is_meeting_chat_id};
 use teams_store::{Conversation, ConversationKind, Message, StoredPicture};
 
 use crate::bridge::Core;
@@ -73,14 +79,16 @@ use crate::chat_translate::Previews;
 use crate::chat_translate::previews::NOTIFY_BUDGET;
 use crate::models::{FeedEvent, Models};
 use crate::people::Shown;
-use crate::rich_text::Mentions;
-use crate::settings::{Notifications, SettingsModel};
+use crate::settings::SettingsModel;
 use crate::sounds::SoundEvent;
 use crate::system_message;
 use crate::trace::{TraceLine, ViewTrace};
 
 pub mod picture;
+pub mod rules;
+pub mod status;
 pub use picture::{BannerFiles, BannerPicture, PictureShape};
+use rules::{BannerSound, MeetingAnswer, NotificationRules};
 
 /// How long messages are gathered before they are shown.
 pub const GATHER: Duration = Duration::from_millis(250);
@@ -104,6 +112,11 @@ pub const TEST_TITLE: &str = "Test notification";
 pub const TEST_BODY: &str = "This is how your notifications look.";
 /// What a sender without a name is called.
 pub const SOMEONE: &str = "Someone";
+/// How many of a chat's newest stored messages are looked at for the account's own (a thread it follows, a meeting
+/// chat it took part in).
+pub const OWN_PAGE: usize = 200;
+/// How far around now the stored calendar is looked at for a meeting chat's meeting, in ms.
+const MEETING_WINDOW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// What a notification is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +135,8 @@ pub enum NoticeKind {
     Meeting,
     /// A calendar meeting's reminder, with Join, Snooze and Dismiss ([`crate::meeting_reminder`]).
     Reminder,
+    /// A followed person became available or went offline ([`status`]).
+    Status,
 }
 
 impl NoticeKind {
@@ -136,6 +151,7 @@ impl NoticeKind {
             Self::Activity => "activity",
             Self::Meeting => "meeting",
             Self::Reminder => "reminder",
+            Self::Status => "status",
         }
     }
 }
@@ -149,6 +165,8 @@ pub struct Notice {
     pub body: String,
     /// The person's or the app's picture it shows; `None` shows the app's icon alone.
     pub picture: Option<BannerPicture>,
+    /// How long it shows; `None`: as long as the server's own rule keeps it.
+    pub expire: Option<Duration>,
 }
 
 impl Notice {
@@ -217,7 +235,10 @@ impl ChatNotices {
 /// What one gathering hands its processing: the messages and what decides about them, as they stood when it began.
 struct Batch {
     candidates: Vec<Candidate>,
-    level: Notifications,
+    rules: NotificationSettings,
+    /// Whether the account was in a call when the batch was taken.
+    in_call: bool,
+    dismiss: Duration,
     viewing: Option<String>,
     cutoff: i64,
     /// The notifier's count of forgotten chats when the batch was taken: a chat forgotten after it shows nothing of it.
@@ -252,6 +273,12 @@ pub struct Notifier {
     forgotten: HashMap<String, u64>,
     /// The account's calls: whether a sound counts as "in a call" ([`crate::sounds`]).
     calls: Entity<Calls>,
+    /// The account's Teams notification options.
+    rules: Entity<NotificationRules>,
+    /// The people whose status changes show banners ([`status`]).
+    status: status::StatusWatch,
+    /// Others' presence, as the engine told it.
+    presences: Entity<crate::presence::Presences>,
     /// The account's translations: a translated chat's message is shown in its language when its translation comes
     /// within [`NOTIFY_BUDGET`].
     previews: Entity<Previews>,
@@ -308,7 +335,9 @@ impl Notifier {
             | FeedEvent::NotificationSettings(_) => {}
         });
         let previews = Previews::of(&core, &settings, cx);
-        Self {
+        NotificationRules::ask(&models.notifications, &core, cx);
+        let status = status::StatusWatch::new(models, cx);
+        let notifier = Self {
             core,
             settings,
             trace,
@@ -324,9 +353,14 @@ impl Notifier {
             forgets: 0,
             forgotten: HashMap::new(),
             calls: models.calls.clone(),
+            rules: models.notifications.clone(),
+            status,
+            presences: models.presence.clone(),
             previews,
             _feed: feed,
-        }
+        };
+        notifier.read_follows(cx);
+        notifier
     }
 
     /// From now on, notifications go to `server`.
@@ -353,20 +387,24 @@ impl Notifier {
         self.cutoff
     }
 
-    /// The settings' "Test notification": a notification of no chat, as Teams shows one.
+    /// The settings' "Test notification": a notification of no chat, as Teams shows one, with the preview, the sound
+    /// and the dismiss time the options choose.
     fn test_notice(&mut self, cx: &mut Context<Self>) {
         let Some(server) = self.server.clone() else {
             return;
         };
+        let rules = self.rules.read(cx).settings().clone();
         let notice = Notice {
             conversation: String::new(),
             kind: NoticeKind::Message,
             summary: TEST_TITLE.to_owned(),
-            body: TEST_BODY.to_owned(),
+            body: rules::preview(&rules, TEST_BODY.to_owned()),
             picture: None,
+            expire: Some(self.dismiss(cx)),
         };
         self.trace
             .record(&TraceLine::new("notification", "test").kind(NoticeKind::Message.name()));
+        self.sound(&notice, false, cx);
         cx.background_executor()
             .spawn(async move {
                 let _ = server.show(&notice, 0).await;
@@ -416,10 +454,7 @@ impl Notifier {
             self.app_item_arrived(message, source, cx);
             return;
         }
-        if self.settings.read(cx).settings().notifications == Notifications::Off
-            || muted_in_call(cx)
-            || !may_notify(self.core.me(), conversation, message, source)
-        {
+        if !self.banners_on(cx) || !may_notify(self.core.me(), conversation, message, source) {
             return;
         }
         self.pending.push(Candidate {
@@ -434,10 +469,25 @@ impl Notifier {
         }
     }
 
-    /// Whether an app item's banner may be shown now: notifications on for all messages, not muted in a call, a server.
+    /// Whether the account is in a call now.
+    fn in_call(&self, cx: &App) -> bool {
+        self.calls.read(cx).call().is_some()
+    }
+
+    /// Whether a chat's, a channel's, an app's or a status banner may show now: the options let it, and no call's Mute
+    /// notifications holds it back.
+    fn banners_on(&self, cx: &App) -> bool {
+        rules::banners_now(self.rules.read(cx).settings(), self.in_call(cx)) && !muted_in_call(cx)
+    }
+
+    /// How long a banner shows.
+    fn dismiss(&self, cx: &App) -> Duration {
+        self.settings.read(cx).settings().toasts.dismiss.duration()
+    }
+
+    /// Whether an app item's banner may be shown now, and where.
     fn app_banners_on(&self, cx: &App) -> Option<Arc<dyn NotificationServer>> {
-        let on = self.settings.read(cx).settings().notifications == Notifications::All && !muted_in_call(cx);
-        self.server.clone().filter(|_| on)
+        self.server.clone().filter(|_| self.banners_on(cx))
     }
 
     /// A feed message newly stored: an app's item shows its banner when its app's preferences keep it on (see the
@@ -469,12 +519,16 @@ impl Notifier {
                 read_app_tile(&core, app, cx);
                 None
             };
-            let Ok(Some(server)) = this.update(cx, |this, cx| this.app_banners_on(cx)) else {
+            let Ok(Some((server, rules, dismiss))) = this.update(cx, |this, cx| {
+                let rules = this.rules.read(cx).settings().clone();
+                Some((this.app_banners_on(cx)?, rules, this.dismiss(cx)))
+            }) else {
                 return;
             };
             let notice = Notice {
                 picture,
-                ..app_notice(&item)
+                expire: Some(dismiss),
+                ..app_notice(&item, &rules)
             };
             if let Ok(id) = server.show(&notice, 0).await {
                 let _ = this.update(cx, |this, cx| this.shown_app_item(&notice, id, item.id.clone(), cx));
@@ -546,7 +600,9 @@ impl Notifier {
         let candidates = std::mem::take(&mut self.pending);
         Some(Batch {
             candidates,
-            level: self.settings.read(cx).settings().notifications,
+            rules: self.rules.read(cx).settings().clone(),
+            in_call: self.in_call(cx),
+            dismiss: self.dismiss(cx),
             viewing: (self.viewing)(cx),
             cutoff: self.cutoff,
             taken: self.forgets,
@@ -572,7 +628,7 @@ impl Notifier {
         Self::tell_shown(notice, cx);
     }
 
-    /// Plays the sound of `notice`, a notification just shown.
+    /// Plays the sound of `notice`, a notification just shown, as the options choose it.
     fn sound(&self, notice: &Notice, mentioned: bool, cx: &App) {
         let event = if mentioned {
             SoundEvent::Mention
@@ -581,8 +637,16 @@ impl Notifier {
         } else {
             SoundEvent::Message
         };
-        if let Some(player) = self.settings.read(cx).sound_player() {
-            player.play(event, self.core.me(), self.calls.read(cx).call().is_some());
+        let local = self.settings.read(cx);
+        let Some(player) = local.sound_player() else {
+            return;
+        };
+        let (me, in_call) = (self.core.me(), self.in_call(cx));
+        let busy = rules::busy(local.settings(), me, in_call);
+        match rules::message_sound(self.rules.read(cx).settings(), event, busy) {
+            Some(BannerSound::Pack(event)) => player.play(event, me, in_call),
+            Some(BannerSound::Named(sound)) => player.play_named(sound),
+            None => {}
         }
     }
 
@@ -632,14 +696,17 @@ fn app_item(message: &Message, source: Source, cutoff: i64) -> Option<ActivityIt
     due.then_some(item)
 }
 
-/// What an app item's banner says: its title, then its preview (else where it came from, the app).
-fn app_notice(item: &ActivityItem) -> Notice {
+/// What an app item's banner says: its title, then its preview (else, or with previews off, where it came from, the
+/// app).
+fn app_notice(item: &ActivityItem, rules: &NotificationSettings) -> Notice {
     let summary = item.title();
     let app = item.app_name.clone().unwrap_or_default();
-    let body = if item.preview.is_empty() && app != summary {
+    let body = if (item.preview.is_empty() || !rules.previews) && app != summary {
         app
-    } else {
+    } else if rules.previews {
         item.preview.clone()
+    } else {
+        String::new()
     };
     Notice {
         conversation: ACTIVITY_FEED.to_owned(),
@@ -647,6 +714,7 @@ fn app_notice(item: &ActivityItem) -> Notice {
         summary,
         body,
         picture: None,
+        expire: None,
     }
 }
 
@@ -697,14 +765,16 @@ fn by_chat(candidates: Vec<Candidate>) -> Vec<(String, Vec<Candidate>)> {
 async fn process(this: &WeakEntity<Notifier>, batch: Batch, cx: &mut AsyncApp) {
     let Batch {
         candidates,
-        level,
+        rules,
+        in_call,
+        dismiss,
         viewing,
         cutoff,
         taken,
         core,
         server,
     } = batch;
-    if level == Notifications::Off || candidates.is_empty() {
+    if !rules::banners_now(&rules, in_call) || candidates.is_empty() {
         return;
     }
     let conversations = core.conversations(LIST_LIMIT).await.unwrap_or_default();
@@ -715,13 +785,17 @@ async fn process(this: &WeakEntity<Notifier>, batch: Batch, cx: &mut AsyncApp) {
             continue;
         }
         let stored = conversations.iter().find(|stored| stored.id == conversation);
-        let chosen = choose(&*core, stored, candidates, level, cutoff).await;
+        let chosen = choose(&*core, stored, candidates, &rules, cutoff).await;
         if chosen.is_empty() {
             continue;
         }
         let translated = translations(this, &chosen, cx).await;
         let (chat, notices, pictures) = describe(&*core, &conversation, stored, chosen, translated).await;
-        let notices = with_pictures(notices, pictures, cx).await;
+        let mut notices = with_pictures(notices, pictures, cx).await;
+        for notice in &mut notices {
+            notice.body = rules::preview(&rules, std::mem::take(&mut notice.body));
+            notice.expire = Some(dismiss);
+        }
         // a 1:1 chat's collapsed banner is about the other person; a group's or a channel's about the chat
         let one_to_one = stored.is_none_or(|stored| stored.kind == ConversationKind::OneToOne);
         let collapsed_picture = notices
@@ -742,6 +816,7 @@ async fn process(this: &WeakEntity<Notifier>, batch: Batch, cx: &mut AsyncApp) {
                 conversation: &conversation,
                 name: &chat,
                 picture: collapsed_picture,
+                expire: Some(dismiss),
             };
             show(this, &*server, chat, notices, cx).await;
         }
@@ -758,77 +833,230 @@ fn still_due(this: &mut Notifier, conversation: &str, taken: u64, cx: &mut Conte
     this.forgotten.get(conversation).is_none_or(|at| *at <= taken)
 }
 
-/// The candidates of one chat that notify, each with whether it mentions the account.
+/// The candidates of one chat that notify, each with whether it shows as a mention of the account.
 async fn choose(
     core: &dyn Core,
     stored: Option<&Conversation>,
     candidates: Vec<Candidate>,
-    level: Notifications,
+    rules: &NotificationSettings,
     cutoff: i64,
 ) -> Vec<(Candidate, bool)> {
-    let channel = stored.is_some_and(|stored| stored.kind == ConversationKind::Channel);
-    let channel_preferences = if channel {
-        let id = candidates
-            .first()
-            .map(|candidate| candidate.conversation.clone())
-            .unwrap_or_default();
-        let read = core
-            .channel_data(teams_proto::ChannelRead::Preferences { channel: id })
-            .await;
-        match read {
-            Ok(data) => Some(crate::channel_management::ChannelNotifications::read(&data.0)),
-            // An unverified preference must not produce a banner while the channel may be muted elsewhere.
-            Err(_) => return Vec::new(),
-        }
-    } else {
-        None
-    };
-    if channel_preferences.as_ref().is_some_and(|settings| settings.muted) {
+    let Some(first) = candidates.first() else {
         return Vec::new();
-    }
-    let roots = if channel_preferences
-        .as_ref()
-        .is_some_and(|settings| settings.banners_posts() || settings.banners_replies())
-    {
-        let id = candidates
-            .first()
-            .map(|candidate| candidate.conversation.clone())
-            .unwrap_or_default();
-        core.reply_roots(id).await.unwrap_or_default()
-    } else {
-        Vec::new()
     };
-    let mut horizon = None;
+    let conversation = first.conversation.clone();
+    let Some(chat) = ChatRules::read(core, stored, &conversation, rules).await else {
+        return Vec::new();
+    };
+    let channel = chat.channel.is_some();
+    let mut horizon = Horizon::Unasked;
     let mut chosen = Vec::new();
     for candidate in candidates {
-        let mention = Mentions::of_message(&candidate.message, core.me()).names_me();
-        let is_reply = roots.iter().any(|(id, root)| id == &candidate.message.id && id != root);
-        let channel_all = channel_preferences.as_ref().is_some_and(|settings| {
-            if is_reply {
-                settings.banners_replies()
-            } else {
-                settings.banners_posts()
-            }
-        });
-        if (level == Notifications::Mentions || channel && !channel_all) && !mention {
+        let mention = rules::mention_scope(&candidate.message, core.me(), channel)
+            .is_some_and(|scope| rules::mention_banner(rules, scope));
+        if !mention && !chat.shows(&candidate.message.id) {
             continue;
         }
-        if matches!(candidate.source, Source::CatchUp | Source::Replay) {
-            let arrival = candidate.message.arrival_time;
-            if arrival <= cutoff {
-                continue;
-            }
-            if horizon.is_none() {
-                let read = core.read_horizon(candidate.conversation.clone()).await;
-                horizon = Some(read.ok().flatten().map(|horizon| horizon.last_read_arrival));
-            }
-            if horizon.flatten().is_some_and(|read| arrival <= read) {
-                continue;
-            }
+        if unread_after_cutoff(core, &candidate, cutoff, &mut horizon).await {
+            chosen.push((candidate, mention));
         }
-        chosen.push((candidate, mention));
     }
     chosen
+}
+
+/// Whether `candidate` is still news: one delivered, or a catch-up's or a replayed one that arrived after `cutoff`
+/// and after the chat's read horizon (read once into `horizon`).
+async fn unread_after_cutoff(core: &dyn Core, candidate: &Candidate, cutoff: i64, horizon: &mut Horizon) -> bool {
+    if !matches!(candidate.source, Source::CatchUp | Source::Replay) {
+        return true;
+    }
+    let arrival = candidate.message.arrival_time;
+    if arrival <= cutoff {
+        return false;
+    }
+    let last_read = match *horizon {
+        Horizon::Read(last_read) => last_read,
+        Horizon::Unasked => {
+            let read = core.read_horizon(candidate.conversation.clone()).await;
+            let last_read = read.ok().flatten().map(|horizon| horizon.last_read_arrival);
+            *horizon = Horizon::Read(last_read);
+            last_read
+        }
+    };
+    last_read.is_none_or(|read| arrival > read)
+}
+
+/// A chat's read horizon, read at most once.
+#[derive(Clone, Copy)]
+enum Horizon {
+    Unasked,
+    Read(Option<i64>),
+}
+
+/// What decides whether a chat's message that doesn't mention the account shows a banner.
+struct ChatRules {
+    /// A chat's messages show one.
+    messages: bool,
+    /// A channel's rules, for a channel.
+    channel: Option<ChannelRules>,
+}
+
+impl ChatRules {
+    /// The rules of `conversation` (stored as `stored`); `None` when none of its messages may show a banner: a channel
+    /// muted, or whose preferences could not be read.
+    async fn read(
+        core: &dyn Core,
+        stored: Option<&Conversation>,
+        conversation: &str,
+        rules: &NotificationSettings,
+    ) -> Option<Self> {
+        if stored.is_some_and(|stored| stored.kind == ConversationKind::Channel) {
+            let channel = ChannelRules::read(core, conversation, rules).await?;
+            return Some(Self {
+                messages: false,
+                channel: Some(channel),
+            });
+        }
+        let messages = if is_meeting_chat_id(conversation) {
+            meeting_chat_shows(core, conversation, rules).await
+        } else {
+            rules::chat_banner(rules)
+        };
+        Some(Self {
+            messages,
+            channel: None,
+        })
+    }
+
+    fn shows(&self, message: &str) -> bool {
+        self.channel
+            .as_ref()
+            .map_or(self.messages, |channel| channel.shows(message))
+    }
+}
+
+/// What decides about a channel's post or reply that doesn't mention the account.
+struct ChannelRules {
+    posts: bool,
+    replies: bool,
+    /// The post each stored message belongs to, as (message id, post id); read only when it matters.
+    roots: Vec<(String, String)>,
+    /// The posts whose thread the account posted or replied in, while their replies show banners.
+    followed: HashSet<String>,
+}
+
+impl ChannelRules {
+    /// The rules of `channel`: its own preferences, then the account's options. `None` for a muted channel or one
+    /// whose preferences could not be read: an unverified preference must not produce a banner while the channel may
+    /// be muted elsewhere.
+    async fn read(core: &dyn Core, channel: &str, rules: &NotificationSettings) -> Option<Self> {
+        let read = core
+            .channel_data(teams_proto::ChannelRead::Preferences {
+                channel: channel.to_owned(),
+            })
+            .await
+            .ok()?;
+        let preferences = crate::channel_management::ChannelNotifications::read(&read.0);
+        if preferences.muted {
+            return None;
+        }
+        let posts = preferences.banners_posts() || rules::channel_banner(rules, false);
+        let replies = preferences.banners_replies() || rules::channel_banner(rules, true);
+        let follows = !replies && rules::followed_reply_banner(rules);
+        let roots = if posts || replies || follows {
+            core.reply_roots(channel.to_owned()).await.unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let followed = if follows {
+            followed_threads(core, channel, &roots).await
+        } else {
+            HashSet::new()
+        };
+        Some(Self {
+            posts,
+            replies,
+            roots,
+            followed,
+        })
+    }
+
+    fn shows(&self, message: &str) -> bool {
+        let root = self
+            .roots
+            .iter()
+            .find(|(id, root)| id == message && root != message)
+            .map(|(_, root)| root);
+        match root {
+            Some(root) => self.replies || self.followed.contains(root),
+            None => self.posts,
+        }
+    }
+}
+
+/// The posts of `channel` whose thread the account posted or replied in, among its newest stored messages.
+async fn followed_threads(core: &dyn Core, channel: &str, roots: &[(String, String)]) -> HashSet<String> {
+    let page = core.messages(channel.to_owned(), None, OWN_PAGE).await;
+    let me = core.me();
+    page.map(|page| page.messages)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|message| message.sender.as_deref() == Some(me))
+        .map(|message| {
+            roots
+                .iter()
+                .find(|(id, _)| *id == message.id)
+                .map_or(message.id, |(_, root)| root.clone())
+        })
+        .collect()
+}
+
+/// Whether a meeting chat's message that doesn't mention the account shows a banner, by the meeting chat choice of the
+/// account's answer to its meeting (as the stored calendar has it; not found: the accepted one).
+async fn meeting_chat_shows(core: &dyn Core, chat: &str, rules: &NotificationSettings) -> bool {
+    if !rules::chat_banner(rules) {
+        return false;
+    }
+    let answer = meeting_answer(core, chat).await;
+    let choice = match answer {
+        MeetingAnswer::Accepted => rules.accepted_meeting_chat,
+        MeetingAnswer::Tentative => rules.tentative_meeting_chat,
+    };
+    let participated = choice == teams_proto::MeetingChat::MuteUntilJoin && took_part(core, chat).await;
+    rules::meeting_chat_banner(rules, answer, participated)
+}
+
+/// The account's answer to the meeting of `chat`, as the stored calendar has it around now.
+async fn meeting_answer(core: &dyn Core, chat: &str) -> MeetingAnswer {
+    let now = millis(SystemTime::now());
+    let events = core
+        .stored_calendar(now - MEETING_WINDOW_MS, now + MEETING_WINDOW_MS)
+        .await
+        .unwrap_or_default();
+    let response = events
+        .iter()
+        .find(|event| event.meeting_chat.as_deref() == Some(chat))
+        .map(|event| &event.response);
+    match response {
+        Some(EventResponse::Tentative | EventResponse::NotResponded) => MeetingAnswer::Tentative,
+        _ => MeetingAnswer::Accepted,
+    }
+}
+
+/// Whether the account sent a message in `chat` or was in one of its calls, among its newest stored messages.
+async fn took_part(core: &dyn Core, chat: &str) -> bool {
+    let me = core.me();
+    let page = core.messages(chat.to_owned(), None, OWN_PAGE).await;
+    page.map(|page| page.messages)
+        .unwrap_or_default()
+        .iter()
+        .any(|message| {
+            message.sender.as_deref() == Some(me)
+                || matches!(
+                    chat_event(&message.message_type, &message.content),
+                    Some(ChatEvent::CallEnded(end)) if end.participants.iter().any(|mri| mri == me)
+                )
+        })
 }
 
 /// The chosen messages' text in their chat's language, when it is translated: each waited for at most
@@ -893,6 +1121,7 @@ async fn describe(
                 |text| chat_list::text_line(RichText::clone(&text), &candidate.message),
             ),
             picture: None,
+            expire: None,
         });
     }
     (chat, notices, pictures)
@@ -977,6 +1206,7 @@ struct ChatBanner<'a> {
     conversation: &'a str,
     name: &'a str,
     picture: Option<BannerPicture>,
+    expire: Option<Duration>,
 }
 
 /// Shows one chat's notices: one by one while the chat has at most [`SINGLES`], else collapsed into one.
@@ -1023,6 +1253,7 @@ async fn show(
         summary: chat.name.to_owned(),
         body: collapsed_body(total, mention),
         picture: chat.picture,
+        expire: chat.expire,
     };
     if let Ok(id) = server.show(&notice, collapsed.unwrap_or(0)).await {
         let _ = this.update(cx, |this, cx| {

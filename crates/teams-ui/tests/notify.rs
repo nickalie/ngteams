@@ -1,7 +1,7 @@
 //! The notifications on GPUI's test context, over the fake engine (`common`) and a fake notification server that
 //! records what it is asked: which messages notify (someone else's, delivered, or brought by a catch-up or a replay
 //! after the push channel was last heard before it went down and unread; never the account's own, one the store
-//! already had, history, an edit; the "notifications" setting; a chat shown in a focused window, asked again before
+//! already had, history, an edit; the account's Teams notification options; a chat shown in a focused window, asked again before
 //! its notifications show; channels and own streams), a mention marked, more than three of one chat collapsed into
 //! one (still marked when an earlier one mentioned the account), activating one opening its chat, a chat read (its
 //! horizon moved, or a catch-up changed it) closing its notifications, a chat opened while its messages were looked
@@ -17,6 +17,8 @@ mod common;
 mod fake_translator;
 #[path = "common/notices.rs"]
 mod notices;
+#[path = "notify/options.rs"]
+mod options;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,18 +27,21 @@ use common::{LAB_A, LAB_B, Rig, Written};
 use gpui::{AppContext as _, Entity};
 use notices::{Asked, FakeServer, chat, message};
 use teams_core::{CLOCK_SKEW_MS, Event, MessageChange, Source};
+use teams_proto::{Level, NotificationSettings};
 use teams_store::{Applied, ConversationKind, Member, Message, ReadHorizon};
 use teams_trouter::Down;
 use teams_ui::ViewTrace;
 use teams_ui::local_ai::{Backend, Tools};
 use teams_ui::notify::{GATHER, Notice, NoticeKind, Notifier, NotifierEvent, PictureShape, may_notify};
-use teams_ui::settings::{Notifications, Settings, SettingsModel};
+use teams_ui::settings::{Settings, SettingsModel};
 
 const LAB_C: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const TRIO: &str = "19:0000000000000000000000000000trio@thread.v2";
 const CHANNEL: &str = "19:channel0001@thread.tacv2";
 const NOTES: &str = "48:notes";
+/// Teams' default dismiss time.
+const FIVE_SECONDS: Duration = Duration::from_secs(5);
 
 /// The notifier over a rig, its server, what it opened and the chat a test says is shown in a focused window.
 struct Notifying {
@@ -66,7 +71,13 @@ fn mentioning(mut message: Message, mri: &str) -> Message {
 
 impl Notifying {
     fn start(settings: Settings) -> Self {
+        Self::start_with(settings, |_| {})
+    }
+
+    /// The notifier over a rig `setup` prepared before it starts.
+    fn start_with(settings: Settings, setup: impl FnOnce(&Rig)) -> Self {
         let rig = Rig::start();
+        setup(&rig);
         rig.core.conversations.lock().unwrap().extend([
             chat(AB, ConversationKind::OneToOne, None),
             chat(TRIO, ConversationKind::Group, Some("Lab trio")),
@@ -138,6 +149,11 @@ impl Notifying {
             message: Some(Box::new(message)),
             source,
         });
+    }
+
+    /// The engine tells the account's options `rules`.
+    fn tell(&self, rules: NotificationSettings) {
+        self.rig.send(Event::NotificationSettings(Box::new(rules)));
     }
 
     /// Lets the gathering run its course.
@@ -240,6 +256,7 @@ fn a_delivered_message_from_someone_else_notifies_with_its_name_and_text_on_one_
             summary: "Bee".to_owned(),
             body: "lunch at noon? second line".to_owned(),
             picture: None,
+            expire: Some(FIVE_SECONDS),
         }]
     );
     // a group chat names its sender and the chat
@@ -445,10 +462,11 @@ fn a_call_a_recording_a_transcript_and_a_thread_s_event_never_notify_as_in_teams
 }
 
 #[test]
-fn a_mention_is_marked_and_mentions_only_shows_only_mentions() {
-    let n = Notifying::start(Settings {
-        notifications: Notifications::Mentions,
-        ..Settings::default()
+fn a_mention_is_marked_and_chat_messages_off_shows_only_mentions() {
+    let n = Notifying::start(Settings::default());
+    n.tell(NotificationSettings {
+        chat_messages: Level::Off,
+        ..NotificationSettings::default()
     });
     n.arrive(message(TRIO, "1", LAB_B, "<p>no mention</p>", 5_000), Source::Delivery);
     n.arrive(
@@ -501,10 +519,11 @@ fn test_notification_shows_one_of_no_chat() {
 }
 
 #[test]
-fn notifications_off_shows_none_and_the_setting_is_read_as_it_now_stands() {
-    let n = Notifying::start(Settings {
-        notifications: Notifications::Off,
-        ..Settings::default()
+fn mute_all_shows_none_and_the_options_are_read_as_they_now_stand() {
+    let n = Notifying::start(Settings::default());
+    n.tell(NotificationSettings {
+        mute_all: true,
+        ..NotificationSettings::default()
     });
     n.arrive(
         mentioning(message(AB, "1", LAB_B, "<p>you</p>", 5_000), LAB_A),
@@ -512,11 +531,7 @@ fn notifications_off_shows_none_and_the_setting_is_read_as_it_now_stands() {
     );
     n.settle();
     assert_eq!(n.server.asked(), []);
-    n.rig.cx.update(|cx| {
-        n.settings.update(cx, |settings, cx| {
-            settings.change(|settings| settings.notifications = Notifications::All, cx);
-        });
-    });
+    n.tell(NotificationSettings::default());
     n.arrive(message(AB, "2", LAB_B, "<p>now</p>", 5_001), Source::Delivery);
     n.settle();
     assert_eq!(n.server.shown().len(), 1);
@@ -642,9 +657,8 @@ fn a_catch_up_s_message_notifies_only_if_it_came_after_the_push_channel_was_last
 }
 
 #[test]
-fn more_than_three_in_one_chat_collapse_into_one() {
+fn a_catch_up_of_messages_that_arrived_before_the_start_shows_none_even_five() {
     let n = Notifying::start(Settings::default());
-    // a catch-up of messages that arrived before the app started notifies nothing, even five at once
     for id in 1..=5 {
         n.arrive(
             message(TRIO, &id.to_string(), LAB_C, "<p>burst</p>", 5_000 + id),
@@ -654,7 +668,10 @@ fn more_than_three_in_one_chat_collapse_into_one() {
     n.settle();
     let asked = n.server.asked();
     assert!(asked.is_empty(), "arrived before the start: {asked:?}");
+}
 
+#[test]
+fn more_than_three_in_one_chat_collapse_into_one() {
     // five at once that arrived after the start, unread: straight into one
     let n = Notifying::start(Settings::default());
     let base = now_ms() + 60_000;
@@ -723,6 +740,7 @@ fn more_than_three_in_one_chat_collapse_into_one() {
                 summary: "Bee".to_owned(),
                 body: "5 new messages, one or more mentioning you".to_owned(),
                 picture: None,
+                expire: Some(FIVE_SECONDS),
             },
             replaces: id,
             id,
@@ -981,7 +999,10 @@ fn a_translation_slower_than_the_budget_notifies_as_written_once() {
 }
 
 #[derive(Default)]
-struct SoundNotices(Mutex<Vec<teams_ui::sounds::SoundEvent>>);
+struct SoundNotices(
+    Mutex<Vec<teams_ui::sounds::SoundEvent>>,
+    Mutex<Vec<teams_ui::sounds::synth::NamedSound>>,
+);
 
 impl teams_ui::sounds::SoundPlayer for SoundNotices {
     fn apply(&self, _: &Settings, _: Option<std::path::PathBuf>) {}
@@ -999,6 +1020,12 @@ impl teams_ui::sounds::SoundPlayer for SoundNotices {
         None
     }
     fn watch_previewing(&self, _: Box<dyn Fn() + Send + Sync>) {}
+    fn play_named(&self, sound: teams_ui::sounds::synth::NamedSound) {
+        self.1.lock().unwrap().push(sound);
+    }
+    fn preview_named(&self, _: teams_ui::sounds::synth::NamedSound) {
+        panic!("notifications never preview");
+    }
 }
 
 #[test]
@@ -1086,6 +1113,7 @@ fn an_app_item_shows_its_banner_until_its_app_is_turned_off() {
             summary: "Build finished".to_owned(),
             body: "the made-up build passed".to_owned(),
             picture: None,
+            expire: Some(FIVE_SECONDS),
         }]
     );
     assert_eq!(
@@ -1150,20 +1178,17 @@ fn an_app_item_shows_none_unread_preferences_mentions_only_or_off() {
         serde_json::json!({"activity": {"activityType": "mentionInChat", "activitySubtype": "person"}}).to_string(),
     );
     n.arrive(person, Source::Delivery);
-    // history and the account's settings
+    // history and the account's options
     n.arrive(app_item("3", APP_TYPE, 5_200, false), Source::History);
     n.settle();
     assert_eq!(n.server.asked(), []);
-    for level in [Notifications::Mentions, Notifications::Off] {
-        n.rig.cx.update(|cx| {
-            n.settings.update(cx, |settings, cx| {
-                settings.change(|settings| settings.notifications = level, cx);
-            });
-        });
-        n.arrive(app_item("4", APP_TYPE, 5_300, false), Source::Delivery);
-        n.settle();
-        assert_eq!(n.server.asked(), [], "{level:?}");
-    }
+    n.tell(NotificationSettings {
+        mute_all: true,
+        ..NotificationSettings::default()
+    });
+    n.arrive(app_item("4", APP_TYPE, 5_300, false), Source::Delivery);
+    n.settle();
+    assert_eq!(n.server.asked(), [], "Mute all");
 }
 
 #[test]

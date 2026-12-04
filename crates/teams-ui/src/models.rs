@@ -12,6 +12,7 @@ use teams_core::{Event, MessageChange, OwnStatus, READING_TEAMS, RegistrationRep
 use teams_store::{Applied, Message, OutboxEntry};
 
 use crate::calls::Calls;
+use crate::notify::rules::NotificationRules;
 use crate::presence::Presences;
 
 /// How long someone is shown typing after their last typing signal, unless they stop (`typing: false`) or a message
@@ -248,6 +249,8 @@ pub struct Models {
     pub calls: Entity<Calls>,
     /// The views' asks for a person's profile card ([`crate::profile_card`]), which the shell of their window opens.
     pub cards: Entity<crate::profile_card::CardAsks>,
+    /// The account's Teams notification options as the engine last told them (`Event::NotificationSettings`).
+    pub notifications: Entity<NotificationRules>,
 }
 
 impl Models {
@@ -280,6 +283,7 @@ impl Models {
             presence: cx.new(|_| Presences::default()),
             calls: cx.new(|_| calls),
             cards: cx.new(|_| crate::profile_card::CardAsks),
+            notifications: cx.new(|_| NotificationRules::default()),
         }
     }
 
@@ -367,11 +371,8 @@ impl Models {
             // how the push channel's registration went and a waiting transient's send (told on the feed, for the own
             // presence's policy), the search backfill over: nothing a view shows
             // a meeting's start the calling service pushed: told on the feed only
-            Event::Registration(_)
-            | Event::Transient(..)
-            | Event::Indexed { .. }
-            | Event::MeetingStarted(_)
-            | Event::NotificationSettings(_) => {}
+            Event::Registration(_) | Event::Transient(..) | Event::Indexed { .. } | Event::MeetingStarted(_) => {}
+            Event::NotificationSettings(settings) => self.notification_settings(*settings, cx),
         }
     }
 
@@ -432,6 +433,14 @@ impl Models {
         self.status.update(cx, |status, cx| {
             status.account = Account::SignedOut { hint };
             cx.notify();
+        });
+    }
+
+    fn notification_settings(&self, settings: teams_proto::NotificationSettings, cx: &mut App) {
+        self.notifications.update(cx, |rules, cx| {
+            if rules.told(settings) {
+                cx.notify();
+            }
         });
     }
 

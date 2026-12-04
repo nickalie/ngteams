@@ -13,7 +13,7 @@ use crate::icons::{Glyph, icon_button, selected_by};
 use crate::models::FeedEvent;
 use crate::settings::{DismissAfter, Settings, ToastPosition, ToastSize};
 use crate::settings_view::{Apply, Pick, SettingsView};
-use crate::sounds::SoundEvent;
+use crate::sounds::synth::NamedSound;
 use crate::theme::Palette;
 
 /// What a choice of the page writes.
@@ -279,7 +279,7 @@ impl SettingsView {
                 NotificationChange::AlertSound,
                 change,
             ),
-            (on && shown.play_sounds, SoundEvent::Message),
+            (on && shown.play_sounds, NamedSound::Alert(shown.alert_sound)),
             palette,
             cx,
         );
@@ -292,7 +292,7 @@ impl SettingsView {
                 NotificationChange::UrgentSound,
                 change,
             ),
-            (on && shown.urgent_sounds, SoundEvent::Mention),
+            (on && shown.urgent_sounds, NamedSound::Urgent(shown.urgent_sound)),
             palette,
             cx,
         );
@@ -351,7 +351,7 @@ impl SettingsView {
         &self,
         group: &'static str,
         picks: Vec<Pick>,
-        (enabled, event): (bool, SoundEvent),
+        (enabled, sound): (bool, NamedSound),
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -361,7 +361,11 @@ impl SettingsView {
                 id.to_string(),
                 icon_button(id, Glyph::PLAY, "Play sound")
                     .small()
-                    .on_click(move |_, _, _| player.preview(event)),
+                    .on_click(move |_, _, _| match sound {
+                        // "Default" is the app's own message sound, from its sound pack
+                        NamedSound::Alert(AlertSound::Default) => player.preview(crate::sounds::SoundEvent::Message),
+                        named => player.preview_named(named),
+                    }),
             )
         });
         div()

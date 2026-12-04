@@ -1,5 +1,6 @@
-//! The window's cards of the account's meeting notices, the newest at the bottom: at the bottom right of the open chat's
-//! messages, clear of its header and its compose box, else of the window, over everything else:
+//! The window's cards of the account's meeting notices, the newest at the bottom: in the corner of the open chat's
+//! messages that the settings name ([`ToastPosition`], bottom right by default), clear of its header and its compose
+//! box, else in that corner of the window, over everything else, comfy or compact as the settings say ([`ToastSize`]):
 //! a started meeting's ([`crate::meeting_alert`]: Join, Message but for a channel's, and Dismiss; it goes after
 //! Teams' banner time) and a calendar meeting's reminder ([`crate::meeting_reminder`]: Join, Snooze with its choices,
 //! and Dismiss; it stays until it is acted on, or the meeting moves, ends or is joined). The desktop's notice of each
@@ -14,8 +15,8 @@ use std::rc::Rc;
 
 use gpui::{
     Anchor, AnyElement, App, Bounds, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    anchored, canvas, div, point, px, rgb,
+    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window, anchored,
+    canvas, div, point, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -26,10 +27,13 @@ use crate::icons::{Glyph, icon_button, selected_by};
 use crate::meeting_alert::{MeetingAlert, StartedCard};
 use crate::meeting_reminder::{self, MeetingReminders, ReminderCard, SNOOZE_CHOICES, Stage};
 use crate::notify::{DEFAULT_ACTION, JOIN_ACTION};
+use crate::settings::{ToastPosition, ToastSettings, ToastSize};
 use crate::theme::Palette;
 
 /// How wide a card is, room allowing.
-const CARD_WIDTH: f32 = 360.0;
+pub const CARD_WIDTH: f32 = 360.0;
+/// How wide a compact card is, room allowing.
+pub const COMPACT_CARD_WIDTH: f32 = 300.0;
 /// How narrow a card gets, past the messages' width when they are narrower.
 const MIN_CARD_WIDTH: f32 = 260.0;
 /// The room kept between the cards and the edges of the place they show in.
@@ -126,14 +130,20 @@ impl Shell {
             reminders.truncate(MAX_CARDS - started.len());
         }
         let shown = started.len() + reminders.len();
+        let toasts = self.settings.read(cx).settings().toasts;
+        let compact = toasts.size == ToastSize::Compact;
         let now = meeting_reminder::wall_ms(cx);
         let (alert, reminder_model) = (notices.alert.clone(), notices.reminders.clone());
         let more = more_button(total - shown, notices.all_shown, cx);
         let cards = reminders
             .into_iter()
             .zip(0_u64..)
-            .map(|(card, key)| reminder_card((key, card), &reminder_model, now, palette))
-            .chain(started.into_iter().map(|card| started_card(card, &alert, palette)));
+            .map(|(card, key)| reminder_card((key, card), &reminder_model, now, (palette, compact)))
+            .chain(
+                started
+                    .into_iter()
+                    .map(|card| started_card(card, &alert, (palette, compact))),
+            );
         let drawn = Rc::clone(&notices.drawn);
         let record = move |stack| {
             drawn.set(Some(CardsDrawn {
@@ -157,7 +167,7 @@ impl Shell {
             .children(more)
             .children(cards);
         let follow = follow_area(Rc::clone(&notices.placed_in), area_drawn);
-        vec![Room::of(area, window).place(stack), follow]
+        vec![Room::of(area, window, toasts).place(stack), follow]
     }
 }
 
@@ -182,51 +192,91 @@ fn follow_area(
     .into_any_element()
 }
 
-/// The room the cards have: the corner they stand on (their bottom right), how wide and how tall they may be.
+/// The room the cards have: the corner they stand on, which of their corners that is, how wide and how tall they may
+/// be.
 struct Room {
     corner: gpui::Point<Pixels>,
+    anchor: Anchor,
     width: Pixels,
     height: Pixels,
 }
 
+/// The edges of the place the cards show in, margins taken off, px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Edges {
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+}
+
 impl Room {
-    /// The bottom right of the chat's messages `area`, else of the window below its title bar.
-    fn of(area: Option<Bounds<Pixels>>, window: &Window) -> Self {
+    /// The corner of the chat's messages `area` that `toasts` names, else of the window below its title bar.
+    fn of(area: Option<Bounds<Pixels>>, window: &Window, toasts: ToastSettings) -> Self {
         let viewport = window.viewport_size();
         let (window_w, window_h) = (f32::from(viewport.width), f32::from(viewport.height));
-        let (right, bottom, top, wide) = match area {
-            Some(area) => (
-                f32::from(area.right()) - MARGIN,
-                f32::from(area.bottom()) - MARGIN,
-                f32::from(area.top()) + MARGIN,
-                f32::from(area.size.width) - 2.0 * MARGIN,
-            ),
-            None => (
-                window_w - MARGIN,
-                window_h - MARGIN,
-                super::title_bar::TITLE_HEIGHT + MARGIN,
-                window_w - 2.0 * MARGIN,
-            ),
+        let edges = match area {
+            Some(area) => Edges {
+                left: f32::from(area.left()) + MARGIN,
+                right: f32::from(area.right()) - MARGIN,
+                top: f32::from(area.top()) + MARGIN,
+                bottom: f32::from(area.bottom()) - MARGIN,
+            },
+            None => Edges {
+                left: MARGIN,
+                right: window_w - MARGIN,
+                top: super::title_bar::TITLE_HEIGHT + MARGIN,
+                bottom: window_h - MARGIN,
+            },
         };
-        let width = CARD_WIDTH.min(wide.max(MIN_CARD_WIDTH)).min(window_w - MARGIN);
+        Self::within(edges, window_w, toasts)
+    }
+
+    /// The room within `edges` of a window `window_w` wide, in the corner and of the size that `toasts` names.
+    fn within(edges: Edges, window_w: f32, toasts: ToastSettings) -> Self {
+        let Edges {
+            left,
+            right,
+            top,
+            bottom,
+        } = edges;
+        let card = match toasts.size {
+            ToastSize::Comfy => CARD_WIDTH,
+            ToastSize::Compact => COMPACT_CARD_WIDTH,
+        };
+        let width = card.min((right - left).max(MIN_CARD_WIDTH)).min(window_w - MARGIN);
+        let position = toasts.position;
+        let x = if position.left() { left } else { right };
+        let y = if position.top() { top } else { bottom };
         Self {
-            corner: point(px(right), px(bottom)),
+            corner: point(px(x), px(y)),
+            anchor: anchor_of(position),
             width: px(width.max(0.0)),
             height: px((bottom - top).max(0.0)),
         }
     }
 
-    /// `stack` over everything, its bottom right on the corner, as wide as the room and scrolling past its height.
+    /// `stack` over everything, its corner on the room's, as wide as the room and scrolling past its height.
     fn place(&self, stack: gpui::Stateful<gpui::Div>) -> AnyElement {
         gpui::deferred(
             anchored()
-                .anchor(Anchor::BottomRight)
+                .anchor(self.anchor)
                 .position(self.corner)
                 .snap_to_window_with_margin(px(MARGIN / 2.0))
                 .child(stack.relative().w(self.width).max_h(self.height).overflow_y_scroll()),
         )
         .with_priority(1)
         .into_any_element()
+    }
+}
+
+/// The cards' corner that stands on the room's corner.
+fn anchor_of(position: ToastPosition) -> Anchor {
+    match position {
+        ToastPosition::BottomRight => Anchor::BottomRight,
+        ToastPosition::TopRight => Anchor::TopRight,
+        ToastPosition::BottomLeft => Anchor::BottomLeft,
+        ToastPosition::TopLeft => Anchor::TopLeft,
     }
 }
 
@@ -270,8 +320,9 @@ struct Face {
     close: Button,
 }
 
-/// A card's frame: a raised surface with its mark, its title and its close button over its lines and actions.
-fn frame(face: Face, palette: Palette) -> AnyElement {
+/// A card's frame: a raised surface with its mark, its title and its close button over its lines and actions; tighter
+/// when `compact`.
+fn frame(face: Face, (palette, compact): (Palette, bool)) -> AnyElement {
     let Face {
         selector,
         key,
@@ -283,7 +334,7 @@ fn frame(face: Face, palette: Palette) -> AnyElement {
     } = face;
     let mark = div()
         .flex_none()
-        .size(px(32.0))
+        .size(px(if compact { 24.0 } else { 32.0 }))
         .rounded_full()
         .flex()
         .items_center()
@@ -316,7 +367,8 @@ fn frame(face: Face, palette: Palette) -> AnyElement {
         .debug_selector(move || selector.to_owned())
         .id(gpui::ElementId::NamedInteger(selector.into(), key))
         .occlude()
-        .p_3()
+        .when(compact, Styled::p_2)
+        .when(!compact, Styled::p_3)
         .rounded_lg()
         .border_1()
         .border_color(rgb(palette.border))
@@ -325,7 +377,8 @@ fn frame(face: Face, palette: Palette) -> AnyElement {
         .shadow_lg()
         .flex()
         .flex_col()
-        .gap_3()
+        .when(compact, Styled::gap_2)
+        .when(!compact, Styled::gap_3)
         .child(head)
         .child(div().flex().justify_end().gap_2().children(actions))
         .into_any_element()
@@ -355,7 +408,8 @@ fn join_button(id: &'static str, on_click: impl Fn(&mut App) + 'static) -> AnyEl
 }
 
 /// A started meeting's card.
-fn started_card(card: StartedCard, alert: &Entity<MeetingAlert>, palette: Palette) -> AnyElement {
+fn started_card(card: StartedCard, alert: &Entity<MeetingAlert>, look: (Palette, bool)) -> AnyElement {
+    let palette = look.0;
     let id = card.id;
     let act = |action: &'static str| {
         let alert = alert.clone();
@@ -396,7 +450,7 @@ fn started_card(card: StartedCard, alert: &Entity<MeetingAlert>, palette: Palett
             actions,
             close,
         },
-        palette,
+        look,
     )
 }
 
@@ -405,8 +459,9 @@ fn reminder_card(
     (key, card): (u64, ReminderCard),
     reminders: &Entity<MeetingReminders>,
     now: i64,
-    palette: Palette,
+    look: (Palette, bool),
 ) -> AnyElement {
+    let palette = look.0;
     let occasion = Rc::new(card.occasion.clone());
     let when = if card.stage == Stage::Start {
         meeting_reminder::when_text(card.start, card.start)
@@ -451,7 +506,7 @@ fn reminder_card(
             actions,
             close,
         },
-        palette,
+        look,
     )
 }
 
@@ -491,4 +546,53 @@ fn snooze_button(
             }),
     )
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EDGES: Edges = Edges {
+        left: 100.0,
+        right: 900.0,
+        top: 60.0,
+        bottom: 700.0,
+    };
+
+    #[test]
+    fn the_cards_stand_in_the_corner_the_settings_name() {
+        for (position, x, y, anchor) in [
+            (ToastPosition::BottomRight, 900.0, 700.0, Anchor::BottomRight),
+            (ToastPosition::TopRight, 900.0, 60.0, Anchor::TopRight),
+            (ToastPosition::BottomLeft, 100.0, 700.0, Anchor::BottomLeft),
+            (ToastPosition::TopLeft, 100.0, 60.0, Anchor::TopLeft),
+        ] {
+            let toasts = ToastSettings {
+                position,
+                ..ToastSettings::default()
+            };
+            let room = Room::within(EDGES, 1_000.0, toasts);
+            assert_eq!(room.corner, point(px(x), px(y)), "{position:?}");
+            assert_eq!(room.anchor, anchor, "{position:?}");
+            assert_eq!(room.height, px(640.0));
+        }
+    }
+
+    #[test]
+    fn compact_cards_are_narrower_and_both_give_way_to_a_narrow_room() {
+        let comfy = Room::within(EDGES, 1_000.0, ToastSettings::default());
+        assert_eq!(comfy.width, px(CARD_WIDTH));
+        let compact = ToastSettings {
+            size: ToastSize::Compact,
+            ..ToastSettings::default()
+        };
+        assert_eq!(Room::within(EDGES, 1_000.0, compact).width, px(COMPACT_CARD_WIDTH));
+        let narrow = Edges {
+            left: 0.0,
+            right: 280.0,
+            ..EDGES
+        };
+        assert_eq!(Room::within(narrow, 1_000.0, ToastSettings::default()).width, px(280.0));
+        assert_eq!(Room::within(narrow, 1_000.0, compact).width, px(280.0));
+    }
 }

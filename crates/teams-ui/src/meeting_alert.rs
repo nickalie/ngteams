@@ -18,16 +18,18 @@
 //! came first.
 //!
 //! **The window's card**: each banner shows in the window as well ([`MeetingAlert::cards`], drawn by the shell), for
-//! [`CARD_TIME`], or until it is acted on or closed; without a notification server (or one that refused it) only the
+//! the dismiss time of the settings ([`crate::settings::DismissAfter`]), or until it is acted on or closed; without a notification server (or one that refused it) only the
 //! card shows. A banner shown before the server was handed in (as the app starts) gets its desktop notification once
 //! it is.
 //!
 //! It shows its starter's picture as the engine has it stored, as a message's banner shows its sender's
 //! ([`crate::notify::picture`]); none is waited for from the network.
 //!
-//! A group chat's plain group call and a 1:1 call ring instead ([`crate::call_alert`]). None shows while the "Meeting
-//! started notification" switch is off ([`Settings::meeting_started`]), notifications are off, the account's status
-//! is Do not disturb, a call's Mute notifications holds them back, the channel or the chat is muted (a meeting's
+//! A group chat's plain group call and a 1:1 call ring instead ([`crate::call_alert`]). None shows while the account's
+//! Teams options turn it off ([`rules::meeting_start_on`]: "Meet now start notifications" for a group chat's Meet
+//! now, "Meeting start notifications" for the others; [`rules::meeting_banners_now`]: in a call with "Show
+//! notifications during calls and meetings" off), the account's status is Do not disturb, a call's Mute
+//! notifications holds them back, the channel or the chat is muted (a meeting's
 //! Meeting started switch on its calendar card mutes its chat), or the account is in that
 //! call already; nor where its Join can't go (a build that shows no calls, the read-only mode). Each call shows one
 //! once, and none for a call whose end came first (a catch-up brings a page's messages in no set order).
@@ -55,17 +57,18 @@ use chrono::NaiveDateTime;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, Subscription};
 use teams_core::{CalendarEvent, MeetingStartKind, MeetingStartPush, Source};
 use teams_proto::chat::{ChatEvent, chat_event, meeting_times};
-use teams_proto::{MeetingInfo, is_group_chat_id, is_meeting_chat_id, is_team_thread_id};
+use teams_proto::{MeetingInfo, NotificationSettings, is_group_chat_id, is_meeting_chat_id, is_team_thread_id};
 use teams_store::{Message, StoredPicture};
 
 use crate::bridge::Core;
 use crate::calls::Calls;
 use crate::models::{FeedEvent, Models};
+use crate::notify::rules::{self, NotificationRules};
 use crate::notify::{
     self, BannerPicture, DEFAULT_ACTION, JOIN_ACTION, Notice, NoticeKind, NotificationServer, SOMEONE,
 };
 use crate::people::Shown;
-use crate::settings::{ManualStatus, Notifications, Settings, SettingsModel};
+use crate::settings::{ManualStatus, Settings, SettingsModel};
 use crate::sounds::SoundEvent;
 use crate::trace::{TraceLine, ViewTrace};
 
@@ -76,8 +79,6 @@ pub const EARLY_MS: i64 = 15 * 60 * 1000;
 /// How long after a meeting's scheduled end its start still shows a banner, in ms (Teams'
 /// `meetingStartedNotificationV2Settings.minutesAfter` default).
 pub const LATE_MS: i64 = 5 * 60 * 1000;
-/// How long the window's card of a started meeting shows (Teams' banner time).
-pub const CARD_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// The ids of banners only the window's card shows start here, apart from a notification server's.
 pub const LOCAL_IDS: u32 = 0xF000_0000;
 /// What a meeting without a subject is called.
@@ -147,13 +148,26 @@ pub fn may_show(me: &str, place: StartedIn, starter: Option<&str>) -> bool {
     starter != Some(me) && place != StartedIn::GroupChat { huddle: false }
 }
 
-/// Whether the settings let a meeting's banner show for `me` now (`held`: a call's Mute notifications holds them).
+/// What decides whether a meeting's banner shows now, besides where it started.
+#[derive(Clone, Copy, Debug)]
+pub struct BannerGate<'a> {
+    /// The app's own settings: the account's manual status.
+    pub local: &'a Settings,
+    /// The account's Teams notification options.
+    pub rules: &'a NotificationSettings,
+    /// A call's Mute notifications holds banners back.
+    pub held: bool,
+    /// The account is in a call.
+    pub in_call: bool,
+}
+
+/// Whether the settings let a meeting's banner show for `me` now, a Meet now's (`meet_now`) or a scheduled meeting's.
 #[must_use]
-pub fn banners_on(settings: &Settings, me: &str, held: bool) -> bool {
-    settings.meeting_started
-        && settings.notifications != Notifications::Off
-        && settings.manual_status_of(me) != ManualStatus::DoNotDisturb
-        && !held
+pub fn banners_on(gate: BannerGate<'_>, me: &str, meet_now: bool) -> bool {
+    rules::meeting_start_on(gate.rules, meet_now)
+        && rules::meeting_banners_now(gate.rules, gate.in_call)
+        && gate.local.manual_status_of(me) != ManualStatus::DoNotDisturb
+        && !gate.held
 }
 
 /// The account's calendar event of the meeting in `conversation` (a meeting's chat, or a channel) that runs about
@@ -292,6 +306,8 @@ pub struct MeetingAlert {
     core: Arc<dyn Core>,
     settings: Entity<SettingsModel>,
     calls: Entity<Calls>,
+    /// The account's Teams notification options.
+    rules: Entity<NotificationRules>,
     trace: Arc<ViewTrace>,
     server: Option<Arc<dyn NotificationServer>>,
     /// The banners shown, by the server's id.
@@ -344,10 +360,12 @@ impl MeetingAlert {
             _ => {}
         });
         let calls = cx.observe(&models.calls, |this: &mut Self, _, cx| this.close_joined(cx));
+        NotificationRules::ask(&models.notifications, &core, cx);
         let this = Self {
             core,
             settings,
             calls: models.calls.clone(),
+            rules: models.notifications.clone(),
             trace,
             server: None,
             shown: HashMap::new(),
@@ -480,7 +498,7 @@ impl MeetingAlert {
                         .call
                         .as_ref()
                         .is_none_or(|call| self.started_calls.insert(call.clone()));
-                let on = self.on_now(cx);
+                let on = self.on_now(place == StartedIn::GroupChat { huddle: true }, cx);
                 let in_call = self.in_call(conversation, cx);
                 log::debug!(
                     "meeting banner: a call start in {conversation} ({place:?}, {source:?}): fresh={fresh} \
@@ -519,7 +537,7 @@ impl MeetingAlert {
             call: Some(start.call_id.clone()),
         };
         let due = theirs && !self.ended_since(&pending) && self.started_calls.insert(start.call_id.clone());
-        let on = self.on_now(cx);
+        let on = self.on_now(start.kind == MeetingStartKind::Huddle, cx);
         let in_call = self.in_call(conversation, cx);
         log::debug!(
             "meeting banner: a pushed start in {conversation} ({:?}, call {}): someone_else's={theirs} due={due} \
@@ -603,16 +621,23 @@ impl MeetingAlert {
         .detach();
     }
 
-    /// Whether a banner may show now: its Join works here (a build that shows calls, not the read-only mode) and the
-    /// settings let it.
-    fn on_now(&self, cx: &App) -> bool {
-        let joins = self.calls.read(cx).shows() && !self.core.read_only();
-        joins
-            && banners_on(
-                self.settings.read(cx).settings(),
-                self.core.me(),
-                notify::muted_in_call(cx),
-            )
+    /// Whether a banner may show now, a Meet now's (`meet_now`) or a scheduled meeting's: its Join works here (a build
+    /// that shows calls, not the read-only mode) and the settings let it.
+    fn on_now(&self, meet_now: bool, cx: &App) -> bool {
+        let calls = self.calls.read(cx);
+        let joins = calls.shows() && !self.core.read_only();
+        let gate = BannerGate {
+            local: self.settings.read(cx).settings(),
+            rules: self.rules.read(cx).settings(),
+            held: notify::muted_in_call(cx),
+            in_call: calls.call().is_some(),
+        };
+        joins && banners_on(gate, self.core.me(), meet_now)
+    }
+
+    /// How long a banner shows.
+    fn dismiss_time(&self, cx: &App) -> std::time::Duration {
+        self.settings.read(cx).settings().toasts.dismiss.duration()
     }
 
     /// Whether the account is in the call of `conversation` (or going into it) now.
@@ -651,18 +676,22 @@ impl MeetingAlert {
                 let _ = this.update(cx, |this, _| this.forget_call(&pending));
                 return;
             }
+            let meet_now = place == StartedIn::GroupChat { huddle: true }
+                || matches!(&origin, Origin::Push(start) if start.kind == MeetingStartKind::Huddle);
             let server = this
                 .update(cx, |this, cx| {
-                    let due =
-                        this.on_now(cx) && !this.in_call(&pending.conversation, cx) && !this.ended_since(&pending);
-                    due.then(|| this.server.clone())
+                    let due = this.on_now(meet_now, cx)
+                        && !this.in_call(&pending.conversation, cx)
+                        && !this.ended_since(&pending);
+                    due.then(|| (this.server.clone(), this.dismiss_time(cx)))
                 })
                 .ok()
                 .flatten();
-            let Some(server) = server else {
+            let Some((server, dismiss)) = server else {
                 log::debug!("meeting banner: none for {}: no longer due", pending.conversation);
                 return;
             };
+            banner.notice.expire = Some(dismiss);
             if let Some(picture) = banner.picture.take() {
                 banner.notice.picture = cx
                     .background_executor()
@@ -708,13 +737,7 @@ impl MeetingAlert {
                 .conversation(&conversation)
                 .kind(kind),
         );
-        if let Some(player) = self.settings.read(cx).sound_player() {
-            player.play(
-                SoundEvent::Message,
-                self.core.me(),
-                self.calls.read(cx).call().is_some(),
-            );
-        }
+        self.sound(cx);
         self.next_seq += 1;
         let seq = self.next_seq;
         let unsent = unsent.then(|| banner.notice.clone());
@@ -735,9 +758,10 @@ impl MeetingAlert {
         if self.server.is_some() {
             self.send_late(id, cx);
         }
-        // the window's card goes after Teams' banner time; the desktop's stays as its server keeps it
+        // the window's card goes after the dismiss time; the desktop's stays as its server keeps it
+        let card_time = self.dismiss_time(cx);
         cx.spawn(async move |this, cx: &mut AsyncApp| {
-            cx.background_executor().timer(CARD_TIME).await;
+            cx.background_executor().timer(card_time).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(shown) = this.shown.values_mut().find(|shown| shown.seq == seq) {
                     shown.card = false;
@@ -747,6 +771,22 @@ impl MeetingAlert {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Plays a meeting start's sound, as "Play sounds with incoming calls, requests to join, and meeting start
+    /// notifications" and the busy option let it.
+    fn sound(&self, cx: &App) {
+        let local = self.settings.read(cx);
+        let Some(player) = local.sound_player() else {
+            return;
+        };
+        let (me, in_call) = (self.core.me(), self.calls.read(cx).call().is_some());
+        if rules::call_sound(
+            self.rules.read(cx).settings(),
+            rules::busy(local.settings(), me, in_call),
+        ) {
+            player.play(SoundEvent::Message, me, in_call);
+        }
     }
 
     /// An id for a banner only the window's card shows (no desktop notification): from [`LOCAL_IDS`] up, apart from
@@ -892,6 +932,7 @@ async fn banner(
             summary,
             body,
             picture: None,
+            expire: None,
         },
         join,
         picture,

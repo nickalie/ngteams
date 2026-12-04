@@ -1,7 +1,8 @@
 //! The incoming call on the desktop (M3 Task 17): while an invitation the engine offered rings, its ringtone on the
 //! default output ([`Ringer`]) and a notification with Answer and Decline on the bus the app is given, both gone once
 //! the ring ends (answered, declined, cancelled, answered elsewhere, timed out), the user answers it here, or its Accept
-//! opens its meeting's pre-join (back on the pre-join's Cancel). The
+//! opens its meeting's pre-join (back on the pre-join's Cancel). The ringtone plays only while the account's Teams
+//! options let it ([`rules::call_sound`]: call sounds on, and the busy option while the account is busy). The
 //! notification shows the caller's picture when the engine has it stored ([`crate::notify::picture`]). Answer and Decline on the notification
 //! are the user's asks, as the banner's buttons are ([`calls::ask`]); its body shows the window, where the banner is.
 //!
@@ -17,10 +18,12 @@ use teams_proto::is_meeting_chat_id;
 use crate::bridge::Core;
 use crate::calls::{self, Ask, Calls};
 use crate::meeting_alert::NO_TITLE;
+use crate::notify::rules::{self, NotificationRules};
 use crate::notify::{
     ANSWER_ACTION, BannerPicture, DECLINE_ACTION, DEFAULT_ACTION, Notice, NoticeKind, NotificationServer, SOMEONE,
 };
 use crate::ringtone::{Ringer, Ringtone};
+use crate::settings::SettingsModel;
 use crate::trace::{TraceLine, ViewTrace};
 
 /// What the alert asks of the desktop.
@@ -48,6 +51,8 @@ pub struct CallAlert {
     ringer: Option<Arc<dyn Ringer>>,
     server: Option<Arc<dyn NotificationServer>>,
     alerting: Option<Alerting>,
+    /// The account's Teams notification options and the app's settings, once handed in ([`CallAlert::with_rules`]).
+    rules: Option<(Entity<NotificationRules>, Entity<SettingsModel>)>,
     _observing: Subscription,
 }
 
@@ -66,6 +71,7 @@ pub fn notice_of(incoming: &IncomingCall) -> Notice {
             summary: caller.to_owned(),
             body: meeting_ask_body(NO_TITLE),
             picture: None,
+            expire: None,
         };
     }
     Notice {
@@ -78,6 +84,7 @@ pub fn notice_of(incoming: &IncomingCall) -> Notice {
             "Incoming call".to_owned()
         },
         picture: None,
+        expire: None,
     }
 }
 
@@ -104,10 +111,27 @@ impl CallAlert {
             ringer,
             server: None,
             alerting: None,
+            rules: None,
             _observing: observing,
         };
         alert.follow(cx);
         alert
+    }
+
+    /// The ringtone follows the account's Teams notification options `rules`, the account's status as `settings` has
+    /// it.
+    #[must_use]
+    pub fn with_rules(mut self, rules: Entity<NotificationRules>, settings: Entity<SettingsModel>) -> Self {
+        self.rules = Some((rules, settings));
+        self
+    }
+
+    /// Whether the options let the ringtone play now (none handed in: they do).
+    fn rules_ring(&self, in_call: bool, cx: &gpui::App) -> bool {
+        self.rules.as_ref().is_none_or(|(rules, settings)| {
+            let busy = rules::busy(settings.read(cx).settings(), self.core.me(), in_call);
+            rules::call_sound(rules.read(cx).settings(), busy)
+        })
     }
 
     /// From now on, notifications go to `server`; an invitation already ringing is shown there now.
@@ -147,7 +171,11 @@ impl CallAlert {
         let Some(incoming) = ringing else { return };
         let account = self.core.me().to_owned();
         let in_call = self.calls.read(cx).call().is_some();
-        let audible = self.ringer.as_ref().filter(|ringer| ringer.audible(&account, in_call));
+        let allowed = self.rules_ring(in_call, cx);
+        let audible = self
+            .ringer
+            .as_ref()
+            .filter(|ringer| allowed && ringer.audible(&account, in_call));
         let ringtone = audible.map(|ringer| {
             self.trace
                 .record(&TraceLine::new("ringtone", "started").call(incoming.call.get()));

@@ -87,6 +87,7 @@ impl NotificationServer for BusNotifications {
         let reminder_notice = notice.kind == NoticeKind::Reminder;
         let channel = teams_proto::is_team_thread_id(&notice.conversation);
         let image = notice.picture.as_ref().and_then(image_data);
+        let timed = expire_ms(notice.expire);
         Box::pin(async move {
             // an incoming call's: Answer and Decline, critical, shown until it is closed (its ring ended)
             let (actions, mut hints, expires) = if call_notice {
@@ -97,7 +98,7 @@ impl NotificationServer for BusNotifications {
                 ]);
                 (actions, hints, 0_i32)
             } else if meeting_notice {
-                (meeting_actions(channel), meeting_hints(&desktop_entry), -1_i32)
+                (meeting_actions(channel), meeting_hints(&desktop_entry), timed)
             } else if reminder_notice {
                 // shown until it is acted on or closed (the meeting moved, ended or was joined)
                 (reminder_actions(), meeting_hints(&desktop_entry), 0_i32)
@@ -107,7 +108,7 @@ impl NotificationServer for BusNotifications {
                     ("urgency", Value::U8(1)),
                     ("desktop-entry", Value::from(desktop_entry.as_str())),
                 ]);
-                (vec![DEFAULT_ACTION, "Open"], hints, -1_i32)
+                (vec![DEFAULT_ACTION, "Open"], hints, timed)
             };
             if let Some(image) = image {
                 hints.insert(IMAGE_DATA, image);
@@ -136,6 +137,12 @@ impl NotificationServer for BusNotifications {
             let _ = proxy.call::<_, _, ()>("CloseNotification", &(id,)).await;
         })
     }
+}
+
+/// The `expire_timeout` of a notice that shows for `expire`: in ms, or -1 for the server's own rule. The spec gives no
+/// place on the screen, so the position and size of the settings do not apply here.
+fn expire_ms(expire: Option<Duration>) -> i32 {
+    expire.map_or(-1, |expire| i32::try_from(expire.as_millis()).unwrap_or(i32::MAX))
 }
 
 /// Join and Message (the chat, as Teams labels it); a channel's meeting offers only Join, the unlabeled default keeping
@@ -177,6 +184,13 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use teams_proto::{PastedFormat, PastedPicture};
+
+    #[test]
+    fn a_dismiss_time_is_the_expire_timeout_in_ms() {
+        assert_eq!(expire_ms(None), -1);
+        assert_eq!(expire_ms(Some(Duration::from_secs(7))), 7_000);
+        assert_eq!(expire_ms(Some(Duration::from_secs(300))), 300_000);
+    }
 
     #[test]
     fn a_picture_is_its_pixels_in_the_image_data_hint() {

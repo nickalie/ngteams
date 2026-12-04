@@ -71,6 +71,7 @@ fn notice(kind: NoticeKind, summary: &str, body: &str) -> Notice {
         summary: summary.to_owned(),
         body: body.to_owned(),
         picture: None,
+        expire: None,
     }
 }
 

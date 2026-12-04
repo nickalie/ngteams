@@ -2,8 +2,7 @@
 //! (`teams-ui`'s `settings::SettingsModel`) and the phone app read and write the same file through this module.
 //!
 //! - **What**: the chat shown last ([`Settings::selected_chat`]), whether typing, read receipts and the account's own
-//!   availability are sent, which messages notify ([`Notifications`]) and whether a meeting's start does
-//!   ([`Settings::meeting_started`]), the idle time after which the account's availability stops being reported, the
+//!   availability are sent, the idle time after which the account's availability stops being reported, the
 //!   account's manual status ([`ManualStatus`]), whether calls carry video ([`Settings::video_calls`]), the calls'
 //!   microphone, speaker and camera ([`Settings::microphone`] and the others: a device's name, or the system's default
 //!   when none is named), the camera's background in calls ([`Settings::video_effect`]) and if its edge is refined
@@ -119,45 +118,6 @@ pub fn is_picture_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
-}
-
-/// Which messages notify.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Notifications {
-    /// Every message from someone else in a chat that isn't shown.
-    #[default]
-    All,
-    /// Only the messages that mention the account.
-    Mentions,
-    Off,
-}
-
-impl Notifications {
-    pub const ALL: [Self; 3] = [Self::All, Self::Mentions, Self::Off];
-
-    /// Its name in the file.
-    #[must_use]
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Mentions => "mentions",
-            Self::Off => "off",
-        }
-    }
-
-    /// What the settings view calls it.
-    #[must_use]
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => "All messages",
-            Self::Mentions => "Mentions only",
-            Self::Off => "Off",
-        }
-    }
-
-    fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|level| level.key() == key)
-    }
 }
 
 /// How a time of day is shown (`clock`): on the clock the system's locale uses, or on one the user picks.
@@ -309,10 +269,6 @@ pub struct Settings {
     /// Whether the first run's screen of the writes that happen on their own (typing, read receipts, presence) was
     /// confirmed; read only where the app asks for it (`SettingsModel::requiring_first_run`).
     pub first_run: FirstRunState,
-    pub notifications: Notifications,
-    /// A meeting someone else started where the account is invited, or a group chat's meeting, shows a banner with
-    /// Join (Teams' "Meeting started notification", on by default; `meeting_alert`).
-    pub meeting_started: bool,
     /// A calendar meeting shows a reminder before it starts, at its reminder time, and again as it starts
     /// (`meeting_reminder`); on by default.
     pub meeting_reminders: bool,
@@ -672,8 +628,6 @@ impl Default for Settings {
             send_read_receipts: true,
             send_presence: true,
             first_run: FirstRunState::Waiting,
-            notifications: Notifications::default(),
-            meeting_started: true,
             meeting_reminders: true,
             idle_minutes: DEFAULT_IDLE_MINUTES,
             manual_status: ManualStatus::default(),
@@ -721,8 +675,9 @@ pub mod keys {
     pub const FIRST_RUN: &str = "first_run";
     /// "Use AI features", `true` or `false`; missing: not asked yet.
     pub const AI_FEATURES: &str = "ai_features";
-    pub const NOTIFICATIONS: &str = "notifications";
-    pub const MEETING_STARTED: &str = "meeting_started_notification";
+    /// The keys of settings that the account's Teams notification settings replaced: a file of an earlier build may
+    /// hold them, and they are ignored without a problem.
+    pub const RETIRED: [&str; 2] = ["notifications", "meeting_started_notification"];
     pub const MEETING_REMINDERS: &str = "meeting_reminders";
     pub const IDLE_MINUTES: &str = "idle_minutes";
     pub const MANUAL_STATUS: &str = "manual_status";
@@ -874,12 +829,7 @@ fn take(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem
                 .and_then(FirstRunState::from_key)
                 .ok_or(bad(keys::FIRST_RUN, "not one of waiting, confirmed"))?;
         }
-        keys::NOTIFICATIONS => {
-            settings.notifications = value
-                .as_str()
-                .and_then(Notifications::from_key)
-                .ok_or(bad(keys::NOTIFICATIONS, "not one of all, mentions, off"))?;
-        }
+        key if keys::RETIRED.contains(&key) => {}
         keys::IDLE_MINUTES => {
             settings.idle_minutes = value
                 .as_integer()
@@ -1142,16 +1092,15 @@ fn take_translation(settings: &mut Settings, key: &str, value: &Value) -> Result
 }
 
 /// The settings that [`take_switch`] takes.
-const SWITCHES: [&str; 6] = [
+const SWITCHES: [&str; 5] = [
     keys::VIDEO_CALLS,
     keys::SMOOTH_EDGES,
     keys::SAVE_CALL_CAPTIONS,
-    keys::MEETING_STARTED,
     keys::MEETING_REMINDERS,
     keys::AI_FEATURES,
 ];
 
-/// Takes an on/off switch: video in calls, smoother edges, saving every call's captions, the meeting started notification, the meeting
+/// Takes an on/off switch: video in calls, smoother edges, saving every call's captions, the meeting
 /// reminders, or "Use AI features".
 fn take_switch(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem> {
     if key == keys::AI_FEATURES {
@@ -1165,7 +1114,6 @@ fn take_switch(settings: &mut Settings, key: &str, value: &Value) -> Result<(), 
     let (key, switch) = match key {
         keys::VIDEO_CALLS => (keys::VIDEO_CALLS, &mut settings.video_calls),
         keys::SMOOTH_EDGES => (keys::SMOOTH_EDGES, &mut settings.smooth_edges),
-        keys::MEETING_STARTED => (keys::MEETING_STARTED, &mut settings.meeting_started),
         keys::MEETING_REMINDERS => (keys::MEETING_REMINDERS, &mut settings.meeting_reminders),
         _ => (keys::SAVE_CALL_CAPTIONS, &mut settings.save_call_captions),
     };
@@ -1303,7 +1251,6 @@ pub fn render(settings: &Settings) -> String {
         (keys::VIDEO_CALLS, settings.video_calls),
         (keys::SMOOTH_EDGES, settings.smooth_edges),
         (keys::SAVE_CALL_CAPTIONS, settings.save_call_captions),
-        (keys::MEETING_STARTED, settings.meeting_started),
         (keys::MEETING_REMINDERS, settings.meeting_reminders),
     ] {
         table.insert(key.to_owned(), Value::Boolean(on));
@@ -1315,10 +1262,6 @@ pub fn render(settings: &Settings) -> String {
     if let Some(on) = settings.ai_features {
         table.insert(keys::AI_FEATURES.to_owned(), Value::Boolean(on));
     }
-    table.insert(
-        keys::NOTIFICATIONS.to_owned(),
-        Value::String(settings.notifications.key().to_owned()),
-    );
     table.insert(
         keys::IDLE_MINUTES.to_owned(),
         Value::Integer(i64::from(settings.idle_minutes)),

@@ -1,8 +1,8 @@
 //! A started meeting's banner on GPUI's test context, over the fake engine (`common`) and a fake notification server
 //! that records what it is asked: someone else's Meet now in a group chat, and a meeting's chat's or a channel's
 //! meeting the calendar holds about now, show one with Join; the account's own start, a group call (it rings), a 1:1
-//! call, history, a meeting not on the calendar, a muted channel, the switch off, notifications off and Do not disturb
-//! show none; its Join and its body ask the desktop to go in or to open the chat; the call's end (or an end naming no
+//! call, history, a meeting not on the calendar, a muted channel, the meeting start options off and Do not disturb
+//! show none, "Mute all" still shows one; it and its window card go after the dismiss time; its Join and its body ask the desktop to go in or to open the chat; the call's end (or an end naming no
 //! call) closes it, however late it comes, even while the banner is being shown and when the store held it before a
 //! restart, while another call's end leaves it; the chat's header offers Join as its stored call events say, after a
 //! restart and whatever order a catch-up brings them in. Every id and name is made up.
@@ -19,7 +19,7 @@ mod notices;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{LAB_A, LAB_B, Rig, Written};
 use futures_util::future::BoxFuture;
@@ -29,17 +29,20 @@ use teams_core::{
     CalendarEvent, ChannelEventRef, Event, EventKind, EventResponse, EventTime, MeetingInfo, MessageChange, ShowAs,
     Source,
 };
+use teams_proto::NotificationSettings;
 use teams_store::{Applied, ConversationKind, Member, Message};
 use teams_ui::ViewTrace;
 use teams_ui::meeting_alert::{MeetingAlert, MeetingAlertEvent, MeetingJoin};
 use teams_ui::models::Models;
 use teams_ui::notify::{DEFAULT_ACTION, JOIN_ACTION, Notice, NoticeKind, NotificationServer};
-use teams_ui::settings::{ManualStatus, Notifications, Settings, SettingsModel};
+use teams_ui::settings::{DismissAfter, ManualStatus, Settings, SettingsModel};
 
 const TRIO: &str = "19:0000000000000000000000000000trio@thread.v2";
 const MEETING: &str = "19:meeting_MadeUpWeeklySync01@thread.v2";
 const CHANNEL: &str = "19:0123456789abcdef0123456789abcdef@thread.tacv2";
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
+/// Teams' default dismiss time.
+const FIVE_SECONDS: Duration = Duration::from_secs(5);
 const LINK: &str = "https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv-zz-01-prod-aks.conv.skype.com/conv/SyntheticHuddle?i=10-0-0-2&amp;e=1";
 
 struct Alerting {
@@ -50,6 +53,14 @@ struct Alerting {
     written: Written,
     /// The server not handed in yet (`start_without_server`).
     late: Option<Arc<dyn NotificationServer>>,
+}
+
+/// Teams' defaults with "Meet now start notifications" on, as most tests here need it.
+fn meet_now_on() -> NotificationSettings {
+    NotificationSettings {
+        meet_now_start: true,
+        ..NotificationSettings::default()
+    }
 }
 
 fn now_ms() -> i64 {
@@ -200,6 +211,7 @@ impl Alerting {
 
     fn start_on(settings: Settings, gate: Option<Arc<Gate>>, stored: Vec<Message>, late: bool) -> Self {
         let rig = Rig::start_with(|cx| Models::with_calls(None, cx));
+        *rig.core.notification_settings.lock().unwrap() = meet_now_on();
         rig.core.conversations.lock().unwrap().extend([
             chat(AB, ConversationKind::OneToOne, None),
             chat(TRIO, ConversationKind::Group, Some("Lab trio")),
@@ -298,6 +310,15 @@ impl Alerting {
         self.rig.cx.read(|cx| self.rig.models.calls.read(cx).joinable(chat))
     }
 
+    /// The engine tells the account's options `rules`.
+    fn tell(&self, rules: NotificationSettings) {
+        self.rig
+            .events
+            .send(Event::NotificationSettings(Box::new(rules)))
+            .unwrap();
+        self.rig.cx.run_until_parked();
+    }
+
     fn calendar(&self, event: CalendarEvent) {
         self.rig.core.calendar.lock().unwrap().events.push(event);
     }
@@ -325,6 +346,7 @@ fn someone_else_s_meet_now_in_a_group_chat_shows_a_banner_whose_join_joins_it() 
             summary: "Lab trio".to_owned(),
             body: "Bee started a meeting".to_owned(),
             picture: None,
+            expire: Some(FIVE_SECONDS),
         }]
     );
     // the chat's header offers Join while it runs: the engine joins where its start says
@@ -407,26 +429,47 @@ fn the_account_s_own_start_a_group_call_a_one_to_one_call_and_history_show_none(
 }
 
 #[test]
-fn the_switch_notifications_off_and_do_not_disturb_show_none() {
-    for settings in [
-        Settings {
-            meeting_started: false,
-            ..Settings::default()
-        },
-        Settings {
-            notifications: Notifications::Off,
-            ..Settings::default()
-        },
-        Settings {
-            manual_status: ManualStatus::DoNotDisturb,
-            ..Settings::default()
-        },
+fn the_meet_now_option_off_and_do_not_disturb_show_none() {
+    let dnd = Settings {
+        manual_status: ManualStatus::DoNotDisturb,
+        ..Settings::default()
+    };
+    for (settings, rules) in [
+        (Settings::default(), NotificationSettings::default()),
+        (dnd, meet_now_on()),
     ] {
         let a = Alerting::start(settings);
+        a.tell(rules);
         a.arrive(call_event(TRIO, "1", LAB_B, huddle(LAB_B)), Source::Delivery);
         assert_eq!(a.server.shown(), []);
         assert!(a.joinable(TRIO), "the header's Join doesn't hang on the banner");
     }
+}
+
+#[test]
+fn mute_all_still_shows_a_meeting_s_banner() {
+    let a = Alerting::start(Settings::default());
+    a.tell(NotificationSettings {
+        mute_all: true,
+        ..meet_now_on()
+    });
+    a.arrive(call_event(TRIO, "1", LAB_B, huddle(LAB_B)), Source::Delivery);
+    assert_eq!(a.server.shown().len(), 1);
+}
+
+#[test]
+fn the_banner_and_its_card_go_after_the_dismiss_time_of_the_settings() {
+    let mut settings = Settings::default();
+    settings.toasts.dismiss = DismissAfter::ThirtySeconds;
+    let a = Alerting::start(settings);
+    a.arrive(call_event(TRIO, "1", LAB_B, huddle(LAB_B)), Source::Delivery);
+    assert_eq!(a.server.shown()[0].expire, Some(Duration::from_secs(30)));
+    a.rig.cx.executor().advance_clock(Duration::from_secs(20));
+    a.rig.cx.run_until_parked();
+    assert_eq!(a.cards().len(), 1, "still within the dismiss time");
+    a.rig.cx.executor().advance_clock(Duration::from_secs(10));
+    a.rig.cx.run_until_parked();
+    assert!(a.cards().is_empty());
 }
 
 #[test]
@@ -444,6 +487,7 @@ fn a_meeting_s_chat_shows_a_banner_only_while_the_calendar_holds_its_meeting() {
             summary: "Weekly sync".to_owned(),
             body: "Bee started the meeting".to_owned(),
             picture: None,
+            expire: Some(FIVE_SECONDS),
         }]
     );
     assert!(a.activate(1, DEFAULT_ACTION));
@@ -678,6 +722,7 @@ fn a_pushed_start_of_a_meeting_on_the_calendar_shows_a_banner_whose_join_opens_i
             summary: "Weekly sync".to_owned(),
             body: "Bee started the meeting".to_owned(),
             picture: None,
+            expire: Some(FIVE_SECONDS),
         }]
     );
     // the window shows it as a card too
@@ -729,8 +774,8 @@ fn a_banner_shown_before_the_server_came_goes_to_the_desktop_once_it_comes() {
     // the card takes the server's id
     let cards = a.cards();
     assert_eq!((cards.len(), cards[0].id), (1, 1));
-    // the card goes after Teams' banner time as one sent in time does; the desktop's Join still acts on it
-    a.rig.cx.executor().advance_clock(teams_ui::meeting_alert::CARD_TIME);
+    // the card goes after the dismiss time as one sent in time does; the desktop's Join still acts on it
+    a.rig.cx.executor().advance_clock(FIVE_SECONDS);
     a.rig.cx.run_until_parked();
     assert!(a.cards().is_empty());
     assert!(a.activate(1, JOIN_ACTION));
@@ -768,9 +813,9 @@ fn late_banners_keep_their_order_and_their_card_time_whatever_ids_the_server_giv
         [(9, "Weekly sync".to_owned()), (3, "Lab trio".to_owned())],
         "the oldest first"
     );
-    a.rig.cx.executor().advance_clock(teams_ui::meeting_alert::CARD_TIME);
+    a.rig.cx.executor().advance_clock(FIVE_SECONDS);
     a.rig.cx.run_until_parked();
-    assert!(a.cards().is_empty(), "the cards go after Teams' banner time");
+    assert!(a.cards().is_empty(), "the cards go after the dismiss time");
 }
 
 #[test]
@@ -814,10 +859,11 @@ fn a_pushed_lobby_wait_says_who_waits_and_the_account_s_own_start_shows_none() {
 }
 
 #[test]
-fn a_pushed_start_shows_none_while_the_switch_is_off() {
-    let a = Alerting::start(Settings {
-        meeting_started: false,
-        ..Settings::default()
+fn a_pushed_start_shows_none_while_the_meeting_start_option_is_off() {
+    let a = Alerting::start(Settings::default());
+    a.tell(NotificationSettings {
+        meeting_start: false,
+        ..meet_now_on()
     });
     a.calendar(running_meeting(Some(MEETING), None));
     a.push(pushed(teams_core::MeetingStartKind::Meeting, MEETING, "call-1", LAB_B));

@@ -451,6 +451,7 @@ mod tests {
             summary: "Ada".to_owned(),
             body: "<b>hi</b>".to_owned(),
             picture: None,
+            expire: None,
         }
     }
 

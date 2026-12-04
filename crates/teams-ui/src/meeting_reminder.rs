@@ -20,8 +20,8 @@
 //! service's calendar is read, which keeps what it read in the store: so the reminders work when the calendar view was
 //! never opened. The time is GPUI's wall clock, the system's in the app and the test clock in a test.
 //!
-//! None shows while the "Meeting reminders" switch is off ([`Settings::meeting_reminders`]), notifications are off, or
-//! the account's status is Do not disturb; the card shows still while the account's in that meeting.
+//! None shows while the "Meeting reminders" switch is off ([`Settings::meeting_reminders`]) or the account's status is
+//! Do not disturb ("Mute all" leaves meetings alone); the card shows still while the account's in that meeting.
 //!
 //! What it does is traced (`meeting-reminder shown`/`closed`/`joined`/`snoozed`/`dismissed`, with the meeting's chat),
 //! never a title, and logged at debug level by the event's id only.
@@ -39,7 +39,7 @@ use crate::meeting_alert::{MeetingJoin, NO_TITLE};
 use crate::notify::{
     DEFAULT_ACTION, DISMISS_ACTION, JOIN_ACTION, Notice, NoticeKind, NotificationServer, SNOOZE_ACTION,
 };
-use crate::settings::{ManualStatus, Notifications, Settings, SettingsModel};
+use crate::settings::{ManualStatus, Settings, SettingsModel};
 use crate::sounds::SoundEvent;
 use crate::trace::{TraceLine, ViewTrace};
 
@@ -153,9 +153,7 @@ pub fn snooze_label(minutes: u32) -> String {
 /// Whether the settings let a reminder show for `me` now.
 #[must_use]
 pub fn reminders_on(settings: &Settings, me: &str) -> bool {
-    settings.meeting_reminders
-        && settings.notifications != Notifications::Off
-        && settings.manual_status_of(me) != ManualStatus::DoNotDisturb
+    settings.meeting_reminders && settings.manual_status_of(me) != ManualStatus::DoNotDisturb
 }
 
 /// A reminder the window shows as a card.
@@ -564,6 +562,7 @@ impl MeetingReminders {
             summary: title_of(&kept.event),
             body: notice_body(&kept.event, occasion.start, now, crate::clock::cycle(cx).time_of_day()),
             picture: None,
+            expire: None,
         };
         let replaces = kept.notice.unwrap_or(0);
         let occasion = occasion.clone();

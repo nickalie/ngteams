@@ -62,6 +62,7 @@ async fn contract() {
         summary: "NGTEAMS SYNTHETIC DESKTOP".into(),
         body: "Synthetic message <one> & two".into(),
         picture: None,
+        expire: None,
     };
     // SAFETY: read-only shell availability query; no notification preference is changed.
     println!("synthetic shell notification state={:?}", unsafe {

@@ -10,8 +10,9 @@
 //! - A meeting on the calendar started by b, in its meeting chat and in a channel: a banner titled with its subject,
 //!   "Lab B started the meeting"; Join opens the meeting's pre-join, Message the chat or the channel.
 //! - No banner for a's own Meet now, b's group call or 1:1 call, a channel's Meet now, a meeting chat's meeting not on
-//!   the calendar, with Do not disturb, notifications Off, a call's Mute notifications, a muted channel, or Settings →
-//!   Notifications → "Meeting started notification" off (its page shot in Teams Light and Dark).
+//!   the calendar, with Do not disturb, a call's Mute notifications, a muted channel, or the meeting start options off
+//!   (Settings → Notifications and activity → Meetings, its page shot in Teams Light and Dark). "Mute all" still lets a
+//!   meeting's banner show, as Teams does. a's "Meet now start notifications" is on in the mock's settings.
 //! - A catch-up after the push channel came back, or asked for, shows no banner again.
 //! - A meeting on the calendar 12 minutes from now, its reminder 15 minutes before (#664): its reminder "Starts in 12
 //!   minutes" with Join, Snooze and Dismiss, and the window's card (shot in Teams Light and Dark); Dismiss closes both.
@@ -81,7 +82,7 @@ pub(super) const CHECKS: [Check; 20] = [
     ),
     ("muted_channel_shows_no_banner", muted_channel),
     ("do_not_disturb_shows_no_banner", do_not_disturb),
-    ("notifications_off_shows_no_banner", notifications_off),
+    ("mute_all_still_shows_a_meeting_banner", mute_all),
     ("call_s_mute_notifications_shows_no_banner", muted_in_call),
     ("catch_up_after_a_reconnect_shows_no_banner_again", reconnect),
     ("meeting_started_switch_off_shows_no_banner", switch_off),
@@ -216,7 +217,6 @@ pub(super) fn mock_reply(verb: &str, rest: &str, probe: &Probe) -> Option<Value>
 /// The window's answers to the questions of these checks.
 pub(super) fn window_reply(verb: &str, rest: &str, shell: &Entity<Shell>, cx: &mut App) -> Option<Value> {
     let calls = shell.read(cx).models().calls.clone();
-    let model = shell.read(cx).settings().clone();
     Some(match verb {
         // whether the group chat's header offers Join, and the pre-join open
         "meeting-calls" => {
@@ -251,22 +251,18 @@ pub(super) fn window_reply(verb: &str, rest: &str, shell: &Entity<Shell>, cx: &m
             calls.update(cx, teams_ui::Calls::cancel_prejoin);
             json!({"cancelled": true})
         }
-        // `notifications <off|all>`, as Settings → Notifications sets them
-        "notifications" => {
-            let off = rest == "off";
-            model.update(cx, |model, cx| {
-                model.change(
-                    |settings| {
-                        settings.notifications = if off {
-                            teams_ui::settings::Notifications::Off
-                        } else {
-                            teams_ui::settings::Notifications::All
-                        };
-                    },
-                    cx,
-                );
+        // `mute-all <on|off>`, as the account's options hold "Mute all" once the engine reads them
+        "mute-all" => {
+            let on = rest == "on";
+            let rules = shell.read(cx).models().notifications.clone();
+            rules.update(cx, |rules, _| {
+                let settings = teams_proto::NotificationSettings {
+                    mute_all: on,
+                    ..rules.settings().clone()
+                };
+                rules.told(settings);
             });
-            json!({"off": off})
+            json!({"mute_all": on})
         }
         // `mute-in-call <on|off>`, as the call window's More → Settings → Mute notifications sets it
         "mute-in-call" => {
@@ -657,13 +653,15 @@ fn do_not_disturb(qa: &mut Qa<'_>) -> SandboxResult {
     none
 }
 
-/// Settings → Notifications off: no banner.
-fn notifications_off(qa: &mut Qa<'_>) -> SandboxResult {
-    qa.ask("notifications off")?;
-    let none = none_for(qa, "push-meet-now b 15", "b's Meet now with notifications off");
-    qa.ask("notifications all")?;
+/// "Mute all notifications (except for calls and meetings)" on: the banner still shows.
+fn mute_all(qa: &mut Qa<'_>) -> SandboxResult {
+    qa.ask("mute-all on")?;
+    let shown = qa.sandbox.bus().notifications().len();
+    qa.ask("push-meet-now b 15")?;
+    let banner = banner_after(qa, shown, "b's Meet now with Mute all on");
+    qa.ask("mute-all off")?;
     qa.ask("push-meet-now-end 15")?;
-    none
+    banner.map(|_| ())
 }
 
 /// A call's Mute notifications on: no banner.
@@ -704,7 +702,7 @@ fn reconnect(qa: &mut Qa<'_>) -> SandboxResult {
     })
 }
 
-/// Settings → Notifications → "Meeting started notification" off: b's Meet now shows no banner; on again after.
+/// Settings → Notifications and activity → the meeting start options off: b's Meet now shows no banner; on again after.
 fn switch_off(qa: &mut Qa<'_>) -> SandboxResult {
     qa.ctl_json(&["open", "settings", "notifications"])?;
     qa.shot("meeting-started-setting")?;

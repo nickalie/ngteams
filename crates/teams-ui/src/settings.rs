@@ -2,8 +2,7 @@
 //! (`teams_app::settings`, re-exported here), the GPUI model the views share is this module's.
 //!
 //! - **What**: the chat shown last ([`Settings::selected_chat`]), whether typing, read receipts and the account's own
-//!   availability are sent, which messages notify ([`Notifications`]) and whether a meeting's start does
-//!   ([`Settings::meeting_started`]), the idle time after which the account's
+//!   availability are sent, the idle time after which the account's
 //!   availability stops being reported, the account's manual status ([`ManualStatus`]), whether calls carry
 //!   video ([`Settings::video_calls`], its switch shown only where the app's calls have video), the calls'
 //!   microphone, speaker and camera ([`Settings::microphone`] and the others: a device's name, or the system's default
@@ -53,9 +52,8 @@ pub(crate) use teams_app::settings::write_private;
 pub use teams_app::settings::{
     AccountSettings, BACKGROUNDS_DIR, BarChoice, BarItem, ChatLanguage, ComposeTool, DEFAULT_IDLE_MINUTES,
     DismissAfter, FirstRunState, IDLE_MINUTES, Loaded, LogLevel, MAX_CHAT_ID, MAX_DEVICE_NAME, MAX_FILE,
-    MAX_PICTURE_NAME, ManualStatus, Notifications, PersonCalendar, Problem, SOUND_PACKS_DIR, Settings, SettingsFile,
-    TimeFormat, ToastPosition, ToastSettings, ToastSize, VideoEffect, captions_height, is_picture_name, keys, parse,
-    render,
+    MAX_PICTURE_NAME, ManualStatus, PersonCalendar, Problem, SOUND_PACKS_DIR, Settings, SettingsFile, TimeFormat,
+    ToastPosition, ToastSettings, ToastSize, VideoEffect, captions_height, is_picture_name, keys, parse, render,
 };
 
 use crate::effects::CameraPreview;

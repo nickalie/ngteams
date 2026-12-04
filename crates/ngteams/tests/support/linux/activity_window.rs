@@ -1711,6 +1711,10 @@ impl MockLab {
             let answer = json!({"userGraphSettings": turn_off::seeded_prefs().to_string()}).to_string();
             let settings = teams_proto::UserGraphSettings::read_answer(answer.as_bytes())?;
             runtime.block_on(probe.deliver(teams_proto::SetUserGraphSettings(settings)))?;
+            // Teams leaves "Meet now start notifications" off; the Meet now checks need it on
+            let mut personal = teams_proto::PersonalSettings::default();
+            personal.apply(teams_proto::NotificationChange::MeetNowStart(true))?;
+            runtime.block_on(probe.deliver(teams_proto::SetUserPersonalSettings(personal)))?;
         }
         let transport = Arc::new(if read_only { http()?.read_only() } else { http()? });
         let trouter_client = Trouter::with_mock_origin(Arc::clone(&transport), Arc::clone(&tokens), trouter.origin())?
@@ -2148,11 +2152,17 @@ fn reply_to(question: &str, shell: &Entity<Shell>, cx: &mut App) -> Value {
             });
             json!({"theme": key})
         }
+        // the meeting start options, as the account's options hold them once the engine reads them
         "meeting-started" => {
             let on = rest == "on";
-            let model = shell.read(cx).settings().clone();
-            model.update(cx, |model, cx| {
-                model.change(|settings| settings.meeting_started = on, cx);
+            let rules = shell.read(cx).models().notifications.clone();
+            rules.update(cx, |rules, _| {
+                let settings = teams_proto::NotificationSettings {
+                    meeting_start: on,
+                    meet_now_start: on,
+                    ..rules.settings().clone()
+                };
+                rules.told(settings);
             });
             json!({"meeting_started": on})
         }

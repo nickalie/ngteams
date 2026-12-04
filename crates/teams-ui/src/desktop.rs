@@ -373,6 +373,7 @@ impl Desktop {
                 parts.ringer.clone(),
                 cx,
             )
+            .with_rules(shell.models.notifications.clone(), shell.settings.clone())
         });
         let shown = key.clone();
         let alerted = cx.subscribe(&call_alert, move |this: &mut Self, _, event, cx| match event {

@@ -31,7 +31,7 @@ use teams_proto::{
 };
 use teams_trouter::Stop;
 use teams_ui::own_presence::{self, OwnPresence, POLICY_TICK};
-use teams_ui::settings::{ManualStatus, Notifications, Settings, SettingsModel};
+use teams_ui::settings::{ManualStatus, Settings, SettingsModel};
 use teams_ui::shell::{self, Shell};
 use teams_ui::{ShellParts, ViewTrace};
 
@@ -580,7 +580,7 @@ fn a_failed_manual_status_chosen_again_in_the_account_menu_is_sent_again() {
     let model = cx.update(|_, cx| shell.read(cx).settings().clone());
     cx.update(|_, cx| {
         model.update(cx, |model, cx| {
-            model.change(|settings| settings.notifications = Notifications::ALL[1], cx);
+            model.change(|settings| settings.meeting_reminders = false, cx);
         });
     });
     cx.run_until_parked();

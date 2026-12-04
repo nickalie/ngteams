@@ -381,6 +381,7 @@ mod tests {
             summary: "Weekly sync".to_owned(),
             body: "Ada started the meeting".to_owned(),
             picture: None,
+            expire: None,
         };
         let toast = xml(&notice, "k1", None);
         assert!(toast.contains(r#"<action content="Join" arguments="k1:join" activationType="foreground"/>"#));

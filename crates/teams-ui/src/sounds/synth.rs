@@ -5,10 +5,15 @@
 //! is); a played pack ([`PACKS`], [`Voice::Played`]) plays the motifs on its own timbre, root and tempo, its ringtone
 //! one of [`RINGS`]. A recorded pack ([`Voice::Recorded`]) plays its recordings instead. Every pack has every event, so
 //! the default pack, a played one, can always answer. The default pack's ringtone is the one the app always had.
+//!
+//! A named sound ([`NamedSound`], [`render_named`]) is one of the sounds that Teams' Sound settings name: the alert
+//! sounds and the urgent sounds. Each is the app's own short motif on a timbre of its own; only the names are Teams'.
 
 use std::f32::consts::TAU;
 
 use teams_media::devices::SAMPLE_RATE;
+
+use teams_proto::{AlertSound, UrgentSound};
 
 use super::{SoundEvent, recorded};
 use crate::ringtone::{RING_FRAMES, RingtoneFrames};
@@ -249,13 +254,7 @@ pub fn render(key: &str, event: SoundEvent) -> Vec<f32> {
 
 /// `event`'s sound on `instrument` (see [`render`]).
 fn play(instrument: Instrument, event: SoundEvent) -> Vec<f32> {
-    let Instrument {
-        timbre,
-        root,
-        tempo,
-        ring,
-    } = instrument;
-    let notes = match (event, ring) {
+    let notes = match (event, instrument.ring) {
         (SoundEvent::IncomingCall, None) => {
             return RingtoneFrames::default()
                 .take(RING_FRAMES)
@@ -265,9 +264,17 @@ fn play(instrument: Instrument, event: SoundEvent) -> Vec<f32> {
         (SoundEvent::IncomingCall, Some(ring)) => RINGS[ring],
         _ => motif(event),
     };
+    play_notes(instrument, notes, event.loops())
+}
+
+/// `notes` on `instrument`; a looping sound is one whole cycle, its pause included.
+fn play_notes(instrument: Instrument, notes: &[Note], loops: bool) -> Vec<f32> {
+    let Instrument {
+        timbre, root, tempo, ..
+    } = instrument;
     let scale = |ms: u32| ms * tempo / 100;
     let end = notes.iter().map(|note| scale(note.at + note.ms)).max().unwrap_or(0);
-    let length = if event.loops() { end.max(CYCLE_MS) } else { end };
+    let length = if loops { end.max(CYCLE_MS) } else { end };
     let mut out = vec![0.0; (length * (SAMPLE_RATE / 1_000)) as usize];
     for note in notes {
         let stretched = Note {
@@ -279,6 +286,103 @@ fn play(instrument: Instrument, event: SoundEvent) -> Vec<f32> {
         mix(&mut out, timbre, stretched, hz);
     }
     out
+}
+
+/// A sound that Teams' Sound settings name: an alert sound or an urgent sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NamedSound {
+    Alert(AlertSound),
+    Urgent(UrgentSound),
+}
+
+impl NamedSound {
+    /// Every named sound, the alert sounds first.
+    pub const ALL: [Self; 12] = [
+        Self::Alert(AlertSound::Default),
+        Self::Alert(AlertSound::Vibe),
+        Self::Alert(AlertSound::Nudge),
+        Self::Alert(AlertSound::Tap),
+        Self::Alert(AlertSound::Flick),
+        Self::Alert(AlertSound::Pluck),
+        Self::Alert(AlertSound::Summon),
+        Self::Alert(AlertSound::Ping),
+        Self::Urgent(UrgentSound::Default),
+        Self::Urgent(UrgentSound::Prioritize),
+        Self::Urgent(UrgentSound::Escalate),
+        Self::Urgent(UrgentSound::Alarm),
+    ];
+}
+
+const fn voice(timbre: Timbre, root: f32) -> Instrument {
+    Instrument {
+        timbre,
+        root,
+        tempo: 100,
+        ring: None,
+    }
+}
+
+/// An alert sound's timbre, root and notes.
+fn alert_notes(sound: AlertSound) -> (Instrument, &'static [Note]) {
+    match sound {
+        AlertSound::Default => (voice(Timbre::Sine, 523.25), motif(SoundEvent::Message)),
+        AlertSound::Vibe => (
+            voice(Timbre::Soft, 440.0),
+            const { &[n(0, 120, 0), n(130, 120, 4), n(260, 220, 7)] },
+        ),
+        AlertSound::Nudge => (voice(Timbre::Mallet, 349.23), const { &[n(0, 80, 0), n(110, 80, 0)] }),
+        AlertSound::Tap => (voice(Timbre::Mallet, 783.99), const { &[n(0, 70, 0)] }),
+        AlertSound::Flick => (
+            voice(Timbre::Sine, 659.25),
+            const { &[n(0, 50, 0), n(50, 50, 7), n(100, 90, 12)] },
+        ),
+        AlertSound::Pluck => (voice(Timbre::Bell, 392.0), const { &[n(0, 260, 0), n(0, 260, 12)] }),
+        AlertSound::Summon => (
+            voice(Timbre::Reed, 329.63),
+            const { &[n(0, 150, 0), n(160, 150, 5), n(320, 260, 10)] },
+        ),
+        AlertSound::Ping => (voice(Timbre::Bell, 1_318.5), const { &[n(0, 320, 0)] }),
+    }
+}
+
+/// An urgent sound's timbre, root and notes.
+fn urgent_notes(sound: UrgentSound) -> (Instrument, &'static [Note]) {
+    match sound {
+        UrgentSound::Default => (
+            voice(Timbre::Square, 783.99),
+            const { &[n(0, 120, 0), n(150, 120, 0), n(300, 120, 0)] },
+        ),
+        UrgentSound::Prioritize => (
+            voice(Timbre::Bell, 659.25),
+            const { &[n(0, 140, 0), n(150, 140, 7), n(300, 140, 12), n(450, 240, 16)] },
+        ),
+        UrgentSound::Escalate => (
+            voice(Timbre::Square, 523.25),
+            const {
+                &[
+                    n(0, 100, 0),
+                    n(110, 100, 4),
+                    n(220, 100, 7),
+                    n(330, 100, 12),
+                    n(440, 200, 16),
+                ]
+            },
+        ),
+        UrgentSound::Alarm => (
+            voice(Timbre::Square, 880.0),
+            const { &[n(0, 150, 0), n(160, 150, -5), n(320, 150, 0), n(480, 150, -5)] },
+        ),
+    }
+}
+
+/// `sound`'s samples at the device's rate.
+#[must_use]
+pub fn render_named(sound: NamedSound) -> Vec<f32> {
+    let (instrument, notes) = match sound {
+        NamedSound::Alert(sound) => alert_notes(sound),
+        NamedSound::Urgent(sound) => urgent_notes(sound),
+    };
+    play_notes(instrument, notes, false)
 }
 
 #[expect(clippy::cast_precision_loss, reason = "a few semitones")]
@@ -334,6 +438,24 @@ mod tests {
         for (index, ring) in rings.iter().enumerate() {
             assert!(!rings[index + 1..].contains(ring), "every pack rings its own way");
         }
+    }
+
+    #[test]
+    fn every_named_sound_is_its_own_and_short() {
+        let sounds: Vec<Vec<f32>> = NamedSound::ALL.iter().map(|sound| render_named(*sound)).collect();
+        for (index, sound) in sounds.iter().enumerate() {
+            let name = NamedSound::ALL[index];
+            assert!(!sound.is_empty(), "{name:?}");
+            assert!(sound.iter().any(|sample| sample.abs() > 0.05), "{name:?}");
+            assert!(sound.iter().all(|sample| sample.abs() <= 0.5), "{name:?}");
+            assert!(sound.len() < 48_000, "under a second: {name:?}");
+            assert!(!sounds[index + 1..].contains(sound), "{name:?} sounds like another");
+        }
+        assert_eq!(
+            render_named(NamedSound::Alert(AlertSound::Default)),
+            render(DEFAULT_PACK, SoundEvent::Message),
+            "Default is the app's own message sound"
+        );
     }
 
     #[test]

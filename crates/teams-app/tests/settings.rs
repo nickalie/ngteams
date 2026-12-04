@@ -15,8 +15,8 @@ use teams_app::ai::{AiChoice, Backend, Model, ToolChoice as TranslatorChoice};
 use teams_app::settings::sounds::SoundSettings;
 use teams_app::settings::{
     AccountSettings, BarChoice, BarItem, ChatLanguage, ComposeTool, DEFAULT_IDLE_MINUTES, DismissAfter, FirstRunState,
-    LogLevel, ManualStatus, Notifications, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat, ToastPosition,
-    ToastSettings, ToastSize, VideoEffect, parse, render,
+    LogLevel, ManualStatus, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat, ToastPosition, ToastSettings,
+    ToastSize, VideoEffect, parse, render,
 };
 use teams_media_types::{DeviceKind, NoiseSuppression};
 use teams_theme::{self as theme, Appearance, THEMES};
@@ -57,8 +57,6 @@ fn changed() -> Settings {
         send_read_receipts: false,
         send_presence: false,
         first_run: FirstRunState::Confirmed,
-        notifications: Notifications::Mentions,
-        meeting_started: false,
         meeting_reminders: false,
         idle_minutes: 15,
         manual_status: ManualStatus::DoNotDisturb,
@@ -248,7 +246,6 @@ fn a_missing_file_gives_the_defaults_and_no_problem() {
     assert!(!path.exists(), "reading writes nothing");
     let defaults = Settings::default();
     assert!(defaults.send_typing && defaults.send_read_receipts);
-    assert_eq!(defaults.notifications, Notifications::All);
     assert_eq!(defaults.idle_minutes, DEFAULT_IDLE_MINUTES);
     assert_eq!(defaults.manual_status, ManualStatus::Automatic);
     assert_eq!(defaults.selected_chat, None);
@@ -274,18 +271,25 @@ fn saved_settings_are_read_back_from_a_private_file_in_a_private_directory() {
 
 #[test]
 fn every_choice_goes_through_the_file() {
-    for notifications in Notifications::ALL {
-        for manual_status in ManualStatus::ALL {
-            let settings = Settings {
-                notifications,
-                manual_status,
-                ..Settings::default()
-            };
-            let (read, problems) = parse(&render(&settings)).expect("TOML");
-            assert_eq!(read, settings);
-            assert!(problems.is_empty());
-        }
+    for manual_status in ManualStatus::ALL {
+        let settings = Settings {
+            manual_status,
+            ..Settings::default()
+        };
+        let (read, problems) = parse(&render(&settings)).expect("TOML");
+        assert_eq!(read, settings);
+        assert!(problems.is_empty());
     }
+}
+
+#[test]
+fn the_retired_notification_keys_of_an_earlier_build_load_without_a_problem() {
+    let text = "notifications = \"off\"\nmeeting_started_notification = false\nsend_typing = false\n";
+    let (read, problems) = parse(text).expect("TOML");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(!read.send_typing);
+    let rendered = render(&read);
+    assert!(!rendered.contains("notifications =") && !rendered.contains("meeting_started_notification"));
 }
 
 #[test]
@@ -312,7 +316,7 @@ fn a_file_that_isn_t_toml_or_can_t_be_read_gives_the_defaults_reported() {
 #[test]
 fn a_bad_value_is_reported_and_its_default_kept_the_rest_taken() {
     let text = format!(
-        "selected_chat = {CHAT:?}\nsend_typing = \"yes\"\nsend_read_receipts = false\nnotifications = \"loud\"\n\
+        "selected_chat = {CHAT:?}\nsend_typing = \"yes\"\nsend_read_receipts = false\nfirst_run = \"loud\"\n\
          idle_minutes = 0\nmanual_status = \"busy\"\ncolour = \"purple\"\n"
     );
     let (settings, problems) = parse(&text).expect("TOML");
@@ -333,7 +337,7 @@ fn a_bad_value_is_reported_and_its_default_kept_the_rest_taken() {
             other => panic!("{other:?}"),
         })
         .collect();
-    assert_eq!(keys, ["unknown colour", "idle_minutes", "notifications", "send_typing"]);
+    assert_eq!(keys, ["unknown colour", "first_run", "idle_minutes", "send_typing"]);
     for problem in &problems {
         assert!(problem.to_string().contains("setting") || problem.to_string().contains("default"));
     }

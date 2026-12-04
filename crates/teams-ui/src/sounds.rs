@@ -10,7 +10,7 @@
 //!   [`recorded`]) or one the user imported ([`pack`]). A sound that can't be had falls back: the event's own pick, the chosen pack's sound, the
 //!   default pack's, which can't fail ([`board`]).
 //! - **Playing them** is the [`board::SoundBoard`]'s, on the speaker the calls use.
-//! - **Quiet while busy**: "Play sounds when I'm busy or in a meeting" off keeps [notification](SoundEvent::notifies)
+//! - **Quiet while busy**: "Play the app's sounds when I'm busy or in a call" off keeps [notification](SoundEvent::notifies)
 //!   sounds and the ringtone quiet in those states; a call's own cues still play.
 
 pub mod board;

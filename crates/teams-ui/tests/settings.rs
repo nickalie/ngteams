@@ -12,8 +12,8 @@ use gpui::{AppContext as _, TestAppContext};
 use teams_media::devices::catalog::{DeviceDirectory as _, DeviceInfo, DeviceKind, DeviceList, FixedDirectory};
 use teams_media::video::effects::{Backdrop, Background};
 use teams_ui::settings::{
-    BarItem, ComposeTool, FirstRunState, Notifications, Problem, Settings, SettingsFile, SettingsModel, VideoEffect,
-    attach_devices, parse, render,
+    BarItem, ComposeTool, FirstRunState, Problem, Settings, SettingsFile, SettingsModel, VideoEffect, attach_devices,
+    parse, render,
 };
 
 const CHAT: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
@@ -84,14 +84,11 @@ fn the_model_writes_each_change_at_once_and_only_a_change(cx: &mut TestAppContex
 
     cx.update(|cx| {
         model.update(cx, |model, cx| {
-            model.change(|settings| settings.notifications = Notifications::Off, cx);
+            model.change(|settings| settings.meeting_reminders = false, cx);
         });
     });
     assert_eq!(changes.get(), 1);
-    assert_eq!(
-        SettingsFile::new(&path).load().settings.notifications,
-        Notifications::Off
-    );
+    assert!(!SettingsFile::new(&path).load().settings.meeting_reminders);
 }
 
 #[gpui::test]

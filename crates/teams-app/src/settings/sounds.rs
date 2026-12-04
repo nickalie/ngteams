@@ -2,7 +2,7 @@
 //! ([`SoundSource`]: one of the app's, [`BUILTIN_PACKS`], or one the user imported), as the settings file keeps them.
 //! The desktop (`teams-ui`'s `sounds`) makes and plays the sounds.
 //!
-//! - **Quiet while busy**: "Play sounds when I'm busy or in a meeting" off keeps [notification](SoundEvent::notifies)
+//! - **Quiet while busy**: "Play the app's sounds when I'm busy or in a call" off keeps [notification](SoundEvent::notifies)
 //!   sounds and the ringtone quiet in those states; a call's own cues still play ([`allowed`]).
 
 use std::collections::BTreeMap;
@@ -303,7 +303,8 @@ impl EventSound {
 pub struct SoundSettings {
     /// The pack chosen as a whole.
     pub pack: SoundSource,
-    /// "Play sounds when I'm busy or in a meeting".
+    /// "Play the app's sounds when I'm busy or in a call", for every account: the account's own Teams option applies
+    /// as well.
     pub while_busy: bool,
     /// Every sound's volume, in percent up to [`MAX_VOLUME`], on top of each event's own.
     pub volume: u8,
