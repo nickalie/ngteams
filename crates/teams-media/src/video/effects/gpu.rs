@@ -18,13 +18,19 @@
 //!   wait, and a parked server parks for longer and longer (`build/patches/cubecl-common`). With no frames they use
 //!   about 0.1% of a core, not about 4% as released. Each run costs about 6 ms of CPU, not about 9 ms (more on a busy
 //!   host, where the spins kept the working threads off the cores).
+//! - **No abort at exit**: an exit while the setup runs tears down the drivers that its thread uses (the Vulkan
+//!   loader, the driver's EGL, Mesa, LLVM), and the thread crashes in them. Before the process exits, [`stop_setup`]
+//!   stops the setup at its next step and waits for it, at most [`EXIT_GRACE`]. An `atexit` handler is too late:
+//!   the exit runs the handlers that the drivers registered during the setup before it.
 //!
 //! The runtimes' own configuration files (`cubecl.toml`, `burn.toml` in the working directory or above) are never
 //! read: their defaults are set first, so nothing on disk changes how the app runs and nothing is cached to disk.
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use burn::backend::wgpu::graphics::AutoGraphicsApi;
 use burn::backend::wgpu::{RuntimeOptions, WgpuDevice, try_init_setup};
@@ -109,6 +115,14 @@ enum State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
+/// Wakes [`stop_setup`] when the setup settles.
+static SETTLED: Condvar = Condvar::new();
+/// Set when the process exits: the setup stops at its next step.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// The longest time an exit waits for the setup to stop. Its longest step, the first run, compiles the kernels: about
+/// 1 s in a release build, 4 s or more in a debug build on a loaded host.
+const EXIT_GRACE: Duration = Duration::from_secs(10);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -162,6 +176,32 @@ fn settle(prepared: Result<Gpu, String>) {
         }
     };
     *state() = next;
+    SETTLED.notify_all();
+}
+
+/// Tells the setup to stop at its next step and waits for it to settle, at most [`EXIT_GRACE`].
+pub(super) fn stop_setup() {
+    QUITTING.store(true, Ordering::SeqCst);
+    let until = Instant::now() + EXIT_GRACE;
+    let mut state = state();
+    while matches!(*state, State::Preparing) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        state = SETTLED
+            .wait_timeout(state, left)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+}
+
+/// An error once the process exits: the setup is not to go on.
+fn go_on() -> Result<(), String> {
+    if QUITTING.load(Ordering::SeqCst) {
+        return Err("the process exits".to_owned());
+    }
+    Ok(())
 }
 
 /// The model set up on the first adapter of `kinds` there is, loaded, run once and checked against the CPU's mask.
@@ -170,6 +210,7 @@ pub(super) fn prepare(kinds: &[WgpuDeviceKind]) -> Result<Gpu, String> {
     let _ = CubeClRuntimeConfig::try_set(CubeClRuntimeConfig::default());
     let _ = burn::BurnConfig::try_set(burn::BurnConfig::default());
     let (device, name) = adapter(kinds)?;
+    go_on()?;
     let model = caught(|| model::Model::from_bytes(Bytes::from_bytes_vec(WEIGHTS.to_vec()), &device))?;
     let gpu = Gpu {
         model: Mutex::new(model),
@@ -177,6 +218,7 @@ pub(super) fn prepare(kinds: &[WgpuDeviceKind]) -> Result<Gpu, String> {
         name,
     };
     let input = sample_input();
+    go_on()?;
     let gpu_mask = gpu.segment(&input)?;
     let cpu_mask = super::segment::plan().and_then(|plan| plan.segment(&input))?;
     let apart = farthest(&gpu_mask, &cpu_mask);
@@ -191,6 +233,7 @@ fn adapter(kinds: &[WgpuDeviceKind]) -> Result<(Device, String), String> {
     let options = || RuntimeOptions::try_default().map_err(|error| error.to_string());
     let mut failures = Vec::new();
     for kind in kinds {
+        go_on()?;
         let device = WgpuDevice::new(kind.clone());
         let setup = options().and_then(|options| {
             caught(|| try_init_setup::<AutoGraphicsApi>(&device, options))?.map_err(|error| error.to_string())

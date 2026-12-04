@@ -41,6 +41,13 @@ mod segment;
 
 pub use segment::{MODEL_HEIGHT, MODEL_WIDTH};
 
+/// Call this before the process exits: it stops the GPU's setup and waits for its thread, at most a few seconds.
+/// An exit while that thread is in the GPU's driver crashes the process.
+pub fn before_exit() {
+    #[cfg(feature = "effects")]
+    gpu::stop_setup();
+}
+
 /// One of the backgrounds the app ships: our own artwork in the spirit of Teams' stock backgrounds
 /// (`tools/backgrounds/make.py`), a 1280 by 720 JPEG.
 #[derive(PartialEq, Eq)]

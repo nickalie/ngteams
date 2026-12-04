@@ -6,6 +6,7 @@ use super::*;
 mod blur;
 mod handoff;
 mod model_run;
+mod quit;
 mod refine;
 mod reuse;
 mod scaled;

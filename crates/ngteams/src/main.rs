@@ -145,15 +145,8 @@ fn main() -> ExitCode {
         Some(Subcommand::Snapshot { to }) => return take_snapshot(to),
         None => {}
     }
-    let outcome = match cli.read_only_mode(std::env::var_os(read_only::ENV).as_deref()) {
-        Ok(Some(mode)) => run_read_only(&mode),
-        Ok(None) => match cli.lab_mode() {
-            Ok(Some(mode)) => run_lab(&cli, &mode),
-            Ok(None) => run(&cli, Reach::Desktop),
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(error),
-    };
+    let outcome = run_mode(&cli);
+    teams_media::video::effects::before_exit();
     match outcome {
         Ok(Outcome::Quit) => ExitCode::SUCCESS,
         Ok(Outcome::Restart { opened }) => {
@@ -179,6 +172,19 @@ fn main() -> ExitCode {
             eprintln!("teams: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The app's run in the mode that `cli` and the environment select: read-only, lab or the user's own.
+fn run_mode(cli: &Cli) -> Result<Outcome, String> {
+    match cli.read_only_mode(std::env::var_os(read_only::ENV).as_deref()) {
+        Ok(Some(mode)) => run_read_only(&mode),
+        Ok(None) => match cli.lab_mode() {
+            Ok(Some(mode)) => run_lab(cli, &mode),
+            Ok(None) => run(cli, Reach::Desktop),
+            Err(error) => Err(error),
+        },
+        Err(error) => Err(error),
     }
 }
 
