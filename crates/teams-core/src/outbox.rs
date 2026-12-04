@@ -1201,18 +1201,28 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 let request = ReadReceipt::new(conversation, message_id, client_message_id).at(at);
                 self.deliver(request).await
             }
-            Command::CreateChat { others, topic } => match create_chat(me.mri(), &others, topic.as_deref()) {
-                Some(request) => self.deliver(request).await,
-                None => Tried::NotSent("the chat's members don't make a chat".to_owned()),
-            },
-            command => self.attempt_more(command, at, row.id).await,
+            command @ (Command::CreateChat { .. }
+            | Command::AddMembers { .. }
+            | Command::UnreadMark { .. }
+            | Command::RenameChat { .. }
+            | Command::ActivityRead { .. }
+            | Command::FeedRead
+            | Command::ActivityTurnOffApp { .. }
+            | Command::ActivityRestoreApp { .. }
+            | Command::NotificationSetting { .. }
+            | Command::StatusFollow { .. }
+            | Command::StatusUnfollow { .. }) => self.attempt_more(command, at, row.id).await,
         }
     }
 
-    /// [`Outbox::attempt`]'s people added to a chat, a chat renamed, the activity feed's writes and a conversation's
-    /// unread mark.
+    /// [`Outbox::attempt`]'s new chat, people added to a chat, a chat renamed, the activity feed's writes, a
+    /// conversation's unread mark and the setting writes.
     async fn attempt_more(&self, command: Command, at: i64, row: i64) -> Tried {
         match command {
+            Command::CreateChat { others, topic } => match create_chat(self.me.mri(), &others, topic.as_deref()) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the chat's members don't make a chat".to_owned()),
+            },
             Command::AddMembers {
                 conversation,
                 members,
@@ -1243,7 +1253,11 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 None => Tried::NotSent("the message's id isn't an arrival number".to_owned()),
             },
             Command::ActivityTurnOffApp { app, activity_types } => self.turn_off_app(row, &app, &activity_types).await,
-            command => self.attempt_settings(command).await,
+            command @ (Command::ActivityRestoreApp { .. }
+            | Command::NotificationSetting { .. }
+            | Command::StatusFollow { .. }
+            | Command::StatusUnfollow { .. }) => self.attempt_settings(command).await,
+            _ => Tried::NotSent("not a command of this kind".to_owned()),
         }
     }
 

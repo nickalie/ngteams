@@ -135,3 +135,5 @@ from the profile lookups, not from the contact.
 - Each change is an outbox row (`Command::NotificationSetting`), one lane with the other settings writes. A write
   whose outcome is unknown is not sent again. The read after it shows whether it arrived.
 - Read-only mode refuses each of these writes before the read.
+- The client shows and saves these options, but does not obey them yet: the urgent and priority contact options,
+  "Show meeting join bar" and "Likes and reactions" ([backlog](../backlog/notification-options-shown-only.md)).

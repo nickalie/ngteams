@@ -159,8 +159,19 @@ impl SettingsView {
         }
         if went {
             self.read_follows(cx);
+            self.tell_follows_changed(cx);
         }
         cx.notify();
+    }
+
+    /// Tells the account's notifier that the follows changed.
+    fn tell_follows_changed(&self, cx: &mut Context<Self>) {
+        if let Some(page) = self.notifications.as_ref() {
+            page.models.notifications.update(cx, |rules, cx| {
+                rules.follows_changed();
+                cx.notify();
+            });
+        }
     }
 
     /// The end of `follow` at `at` could not be sent: it is back on the list.
@@ -264,10 +275,13 @@ impl SettingsView {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let went =
                 matches!(reply.await, Ok(row) if !matches!(row.state, OutboxState::Failed | OutboxState::Denied));
-            if went {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| this.unfollow_failed(follow, at, cx));
+            let _ = this.update(cx, |this, cx| {
+                if went {
+                    this.tell_follows_changed(cx);
+                } else {
+                    this.unfollow_failed(follow, at, cx);
+                }
+            });
         })
         .detach();
         cx.notify();

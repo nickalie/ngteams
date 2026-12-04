@@ -198,6 +198,11 @@ impl ChannelNotifications {
     pub fn banners_posts(&self) -> bool {
         !self.muted && self.level == NotificationLevel::Banner
     }
+    /// Whether the account chose this channel's posts level (`allNewPosts`); if not, the account's options decide.
+    #[must_use]
+    pub fn chosen(&self) -> bool {
+        self.raw.get("allNewPosts").is_some()
+    }
     /// Whether a reply that doesn't mention the account shows a banner: replies are included with the posts, or new
     /// threads are followed.
     #[must_use]

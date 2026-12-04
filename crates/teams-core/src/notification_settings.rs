@@ -194,3 +194,24 @@ async fn read_follows<C: Credentials + 'static>(
     let contacts = StatusContact::list_answer(answer.body()).map_err(|_| EngineError::StatusFollowsUnread)?;
     Ok(contacts.iter().filter_map(StatusFollow::of).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_that_ends_after_a_later_read_does_not_replace_its_copy() {
+        let cache = NotificationCache::default();
+        let (first, second) = (cache.start(), cache.start());
+        let muted = NotificationSettings {
+            mute_all: true,
+            ..NotificationSettings::default()
+        };
+        assert!(cache.keep(second, &muted));
+        assert!(!cache.keep(first, &NotificationSettings::default()), "stale");
+        assert_eq!(cache.held(), Some(muted.clone()));
+        assert!(!cache.keep(second, &muted), "the same copy");
+        assert!(cache.keep(cache.start(), &NotificationSettings::default()));
+        assert_eq!(cache.held(), Some(NotificationSettings::default()));
+    }
+}

@@ -1,6 +1,7 @@
 use teams_proto::UrgentSound;
 
 use super::*;
+use crate::settings::{ManualStatus, Settings};
 
 const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
 const OTHER: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
@@ -240,9 +241,9 @@ fn busy_is_a_call_or_a_busy_status() {
 #[test]
 fn a_copy_told_counts_as_read_and_says_whether_it_changed() {
     let mut rules = NotificationRules::default();
-    assert!(!rules.is_read());
+    assert!(!rules.read);
     assert!(!rules.told(NotificationSettings::default()), "Teams' defaults already");
-    assert!(rules.is_read());
+    assert!(rules.read);
     let muted = NotificationSettings {
         mute_all: true,
         ..NotificationSettings::default()

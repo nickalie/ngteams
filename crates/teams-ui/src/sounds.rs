@@ -21,5 +21,5 @@ pub mod synth;
 pub use board::{SoundBoard, SoundPlayer};
 pub use pack::{ImportKind, PackError, PackInfo};
 pub use teams_app::settings::sounds::{
-    EventSound, LARGE_CALL, MAX_VOLUME, SoundEvent, SoundSettings, SoundSource, VOLUME_STEP, allowed,
+    EventSound, LARGE_CALL, MAX_VOLUME, SoundEvent, SoundSettings, SoundSource, VOLUME_STEP, allowed, busy,
 };

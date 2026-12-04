@@ -1342,7 +1342,7 @@ The native client sends it in that form (`MessageText` takes the chat's id as th
 `mentionType` `everyone`, and adds nobody to the write's target; a post or an edit with one naming another chat has
 no wire form). Its compose box offers Everyone after the members in a group chat of at most 1,000 members (never a 1:1
 or meeting chat). A received one shows `Everyone`, is the account's own mention in someone else's message (the "@"
-mark, a notification at the "mentions only" level), and not in the account's own.
+mark, a notification as an Everyone mention under "Everyone in chat @mentions"), and not in the account's own.
 
 A sender whose Teams is in another language writes its own label in the span (for example `Все`); the entry still
 has `mentionType` `everyone`. The bundle's chat list preview (its last message's sanitizer for previews) keeps only
@@ -1609,7 +1609,7 @@ in browser Teams (team-manage, 2026-11-12), and in a lab store's synced feed.
   the default is "Show in Activity and banner". The Apps settings' dropdowns save "Show in Activity and banner" as
   toast and generation `true`, "Show in Activity" as toast `false`, "Off" as both `false`. Its banner carries the
   activity's title and text. The native client shows a new app item (one delivered, or a catch-up's unread one after
-  the notifier's cutoff) as a banner while the "notifications" setting is all and the app's preferences, read fresh
+  the notifier's cutoff) as a banner while the Teams options allow banners (`notify::rules::banners_now`) and the app's preferences, read fresh
   then, keep its type's banner on; one whose preferences can't be read shows none. Its title is the item's (the app's
   own, else the app's name), its body the preview; a click opens the Activity pane at the item, as a click there does,
   not at the newest item a plain open picks.

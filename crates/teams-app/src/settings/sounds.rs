@@ -365,12 +365,17 @@ pub fn allowed(settings: &Settings, event: SoundEvent, account: &str, in_call: b
     if !sounds.event(event).on {
         return false;
     }
-    let busy = in_call
+    sounds.while_busy || !event.notifies() || !busy(settings, account, in_call)
+}
+
+/// Whether `account` counts as busy for the sounds: in a call (`in_call`), or its status set to Busy or Do not disturb.
+#[must_use]
+pub fn busy(settings: &Settings, account: &str, in_call: bool) -> bool {
+    in_call
         || matches!(
             settings.manual_status_of(account),
             ManualStatus::Busy | ManualStatus::DoNotDisturb
-        );
-    sounds.while_busy || !event.notifies() || !busy
+        )
 }
 
 /// What a sound setting that can't be read isn't.

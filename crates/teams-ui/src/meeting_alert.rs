@@ -758,7 +758,6 @@ impl MeetingAlert {
         if self.server.is_some() {
             self.send_late(id, cx);
         }
-        // the window's card goes after the dismiss time; the desktop's stays as its server keeps it
         let card_time = self.dismiss_time(cx);
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             cx.background_executor().timer(card_time).await;

@@ -16,6 +16,9 @@
 //!   start notifications", and "Play sounds when I'm busy or in a meeting".
 //! - **Meetings** ([`meeting_start_on`]): "Meeting start notifications" for a scheduled meeting's start, "Meet now
 //!   start notifications" for a group chat's Meet now.
+//!
+//! The urgent and priority contact options, "Show meeting join bar" and "Likes and reactions" are shown and saved
+//! only: no capture showed how Teams marks an urgent message (`docs/backlog/notification-options-shown-only.md`).
 
 use std::sync::Arc;
 
@@ -26,8 +29,8 @@ use teams_store::Message;
 
 use crate::bridge::Core;
 use crate::rich_text::read_mentions;
-use crate::settings::{ManualStatus, Settings};
 use crate::sounds::SoundEvent;
+pub use crate::sounds::busy;
 use crate::sounds::synth::NamedSound;
 
 /// What a banner says in place of the message's text while previews are off.
@@ -39,6 +42,7 @@ pub struct NotificationRules {
     settings: NotificationSettings,
     read: bool,
     asked: bool,
+    follows: u64,
 }
 
 impl NotificationRules {
@@ -48,18 +52,23 @@ impl NotificationRules {
         &self.settings
     }
 
-    /// Whether the engine told a copy.
-    #[must_use]
-    pub fn is_read(&self) -> bool {
-        self.read
-    }
-
     /// The engine told `settings`; whether they changed.
     pub fn told(&mut self, settings: NotificationSettings) -> bool {
         self.read = true;
         let changed = self.settings != settings;
         self.settings = settings;
         changed
+    }
+
+    /// How many times the account changed its status follows here ([`Self::follows_changed`]).
+    #[must_use]
+    pub fn follows(&self) -> u64 {
+        self.follows
+    }
+
+    /// The account followed or unfollowed a person's status: the notifier reads the follows again.
+    pub fn follows_changed(&mut self) {
+        self.follows += 1;
     }
 
     /// Asks the engine for its copy once per account; a copy told before the answer comes is kept.
@@ -168,16 +177,21 @@ pub enum MeetingAnswer {
 /// message in the chat or was in the meeting's call).
 #[must_use]
 pub fn meeting_chat_banner(settings: &NotificationSettings, answer: MeetingAnswer, participated: bool) -> bool {
-    let choice = match answer {
-        MeetingAnswer::Accepted => settings.accepted_meeting_chat,
-        MeetingAnswer::Tentative => settings.tentative_meeting_chat,
-    };
     chat_banner(settings)
-        && match choice {
+        && match meeting_chat_choice(settings, answer) {
             MeetingChat::Unmute => true,
             MeetingChat::Mute => false,
             MeetingChat::MuteUntilJoin => participated,
         }
+}
+
+/// The meeting chat choice for a meeting the account answered so.
+#[must_use]
+pub fn meeting_chat_choice(settings: &NotificationSettings, answer: MeetingAnswer) -> MeetingChat {
+    match answer {
+        MeetingAnswer::Accepted => settings.accepted_meeting_chat,
+        MeetingAnswer::Tentative => settings.tentative_meeting_chat,
+    }
 }
 
 /// Whether a channel's new post (or a reply to one, `reply`) shows a banner by "Posts in all shown channels" and
@@ -210,16 +224,6 @@ pub enum BannerSound {
     Pack(SoundEvent),
     /// The sound the account named.
     Named(NamedSound),
-}
-
-/// Whether the account counts as busy for the sounds: in a call, or its status set to Busy or Do not disturb.
-#[must_use]
-pub fn busy(local: &Settings, me: &str, in_call: bool) -> bool {
-    in_call
-        || matches!(
-            local.manual_status_of(me),
-            ManualStatus::Busy | ManualStatus::DoNotDisturb
-        )
 }
 
 /// The sound a chat's, a channel's or an app's banner of `event` plays, if any (`busy`: [`busy`]).

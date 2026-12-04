@@ -661,9 +661,10 @@ deleted after) with the change (`--rename`) between them, its post renamed in pl
 ## When a meeting starts
 
 Read 2026-11-13 from the web client's own code in a lab capture (no run of its own). Teams tells the members of a
-chat, a channel or a meeting that a meeting started with a banner of its own (its "meeting started notification",
-switched by Settings → Notifications and activity → Meetings → **Meeting started notification**, on by default), not a
-ring:
+chat, a channel or a meeting that a meeting started with a banner of its own, not a ring. Two switches of Settings →
+Notifications and activity → Meetings control it (task 1255 capture, [notification-settings.md](notification-settings.md)):
+**Meeting start notifications** (`MeetingWentLiveNotification`, on by default) for a meeting's start, and **Meet now
+start notifications** (`HuddleStartedNotification`, off by default) for a group chat's Meet now:
 
 - **A group chat's Meet now** (`huddleGroupCall`): titled with the chat's topic, else its members' given names
   ("Ann, Bob +2"), else a placeholder; its line "<name> started a meeting"; its buttons **Join** (into the chat's
@@ -672,7 +673,7 @@ ring:
   meeting" (Teams' strings `{{meetingCaller}} started the meeting`, `{{audioDropInCaller}} started a meeting`);
   **Join** (the meeting's join, as from the calendar) and, but for a channel's, **Message**.
 - None shows when the user started it (the starter is the user), when the user is in that call already, for a live
-  event, or when the switch is off. Each call's start shows once.
+  event, or when its switch is off. Each call's start shows once.
 
 The web client learns of a meeting's start two ways (read 2026-11-19 from the bundle a lab profile keeps):
 
@@ -690,8 +691,7 @@ The web client learns of a meeting's start two ways (read 2026-11-19 from the bu
   [chat.md](chat.md#system-messages)), turned into the same notification of type `MeetingStartFromChatSvc`; shown only
   when the running call is a scheduled meeting's.
 
-Before it shows one, the web client checks: the setting (Settings → Notifications and activity → Meetings, "Meeting
-started notification", on unless set off), that the user isn't in that call, that the user didn't start it (chat
+Before it shows one, the web client checks: the switch of its kind (see above), that the user isn't in that call, that the user didn't start it (chat
 service only), and each call once (the same chat and message within 60 s, the same call within 24 hours). It finds the
 meeting on the user's calendar by its chat (`skypeTeamsData`'s `cid`) and, for a channel's, its post (`mid` or
 `rid`), and shows it only from 15 minutes before its start to 5 minutes after its end (remote configuration
@@ -710,7 +710,7 @@ meeting chat or a channel shows its banner as above (the push's starter, else th
 `HuddleMeetingStart`, is left to that start, since only the start names where its Join goes), and for a meeting
 chat's or a channel's start while the account's calendar holds the meeting from 15 minutes before its start to 5
 minutes after its end. One call (its `callId`) shows one banner, whichever came first. The window shows the banner as
-a card as well, for Teams' 20 s; the desktop's notice stays as its server keeps it. A group chat's plain group call
+a card as well. The card and the desktop's notice go after the dismiss time of the settings (`DismissAfter`). A group chat's plain group call
 rings its members instead ([The invitation](#the-invitation)). Join of a
 group chat's meeting goes where its start says it runs (`<conversationUrl>`, `teams_proto::running_call`): nobody was
 rung, so no invitation named the conversation, and the join is the one a callee makes after its ring ended

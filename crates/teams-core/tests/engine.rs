@@ -3264,6 +3264,36 @@ async fn marking_all_read_in_teams_reads_the_chats_from_the_catch_up_and_from_a_
 }
 
 #[tokio::test]
+async fn a_push_that_names_the_notification_settings_reads_them_again_after_the_first_ask() {
+    let lab = Lab::start().await;
+    let mut b = native(&lab, LAB_B, How::default());
+    b.ready().await;
+    assert!(!b.handle.notification_settings().await.unwrap().mute_all);
+    b.drain().await;
+    let personal = json!({"toastSettings": {"muteGenericNotifications": "On"}}).to_string();
+    lab.mock
+        .answer_next(
+            "GET",
+            "users/ME/properties",
+            200,
+            &json!({"userPersonalSettings": personal}),
+        )
+        .await;
+    lab.trouter.deliver_chat(
+        LAB_B,
+        &json!({
+            "type": "EventMessage",
+            "resourceType": "CustomUserProperties",
+            "resource": {"userPersonalSettings": personal},
+        }),
+    );
+    b.event(|event| matches!(event, Event::NotificationSettings(settings) if settings.mute_all).then_some(()))
+        .await;
+    assert!(b.handle.notification_settings().await.unwrap().mute_all);
+    b.shutdown();
+}
+
+#[tokio::test]
 async fn a_conversation_delivery_updates_known_chats_and_syncs_new_ones_without_answering_it() {
     let lab = Lab::start().await;
     let mut a = native(&lab, LAB_A, How::default());

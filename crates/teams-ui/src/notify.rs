@@ -80,7 +80,7 @@ use crate::chat_translate::previews::NOTIFY_BUDGET;
 use crate::models::{FeedEvent, Models};
 use crate::people::Shown;
 use crate::settings::SettingsModel;
-use crate::sounds::SoundEvent;
+use crate::sounds::{self, SoundEvent};
 use crate::system_message;
 use crate::trace::{TraceLine, ViewTrace};
 
@@ -645,8 +645,10 @@ impl Notifier {
         let busy = rules::busy(local.settings(), me, in_call);
         match rules::message_sound(self.rules.read(cx).settings(), event, busy) {
             Some(BannerSound::Pack(event)) => player.play(event, me, in_call),
-            Some(BannerSound::Named(sound)) => player.play_named(sound),
-            None => {}
+            Some(BannerSound::Named(sound)) if sounds::allowed(local.settings(), event, me, in_call) => {
+                player.play_named(sound);
+            }
+            Some(BannerSound::Named(_)) | None => {}
         }
     }
 
@@ -960,8 +962,9 @@ impl ChannelRules {
         if preferences.muted {
             return None;
         }
-        let posts = preferences.banners_posts() || rules::channel_banner(rules, false);
-        let replies = preferences.banners_replies() || rules::channel_banner(rules, true);
+        let global = !preferences.chosen();
+        let posts = preferences.banners_posts() || global && rules::channel_banner(rules, false);
+        let replies = preferences.banners_replies() || global && rules::channel_banner(rules, true);
         let follows = !replies && rules::followed_reply_banner(rules);
         let roots = if posts || replies || follows {
             core.reply_roots(channel.to_owned()).await.unwrap_or_default()
@@ -1018,11 +1021,8 @@ async fn meeting_chat_shows(core: &dyn Core, chat: &str, rules: &NotificationSet
         return false;
     }
     let answer = meeting_answer(core, chat).await;
-    let choice = match answer {
-        MeetingAnswer::Accepted => rules.accepted_meeting_chat,
-        MeetingAnswer::Tentative => rules.tentative_meeting_chat,
-    };
-    let participated = choice == teams_proto::MeetingChat::MuteUntilJoin && took_part(core, chat).await;
+    let participated = rules::meeting_chat_choice(rules, answer) == teams_proto::MeetingChat::MuteUntilJoin
+        && took_part(core, chat).await;
     rules::meeting_chat_banner(rules, answer, participated)
 }
 

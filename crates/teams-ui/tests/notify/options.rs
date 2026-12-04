@@ -164,6 +164,25 @@ fn posts_in_all_shown_channels_and_include_replies_show_a_channel_s_posts() {
 }
 
 #[test]
+fn a_channel_set_to_off_shows_no_post_while_posts_in_all_shown_channels_shows_banners() {
+    let n = Notifying::start(Settings::default());
+    n.rig.core.channel_data.lock().unwrap().insert(
+        format!("preferences:{CHANNEL}"),
+        teams_proto::ChannelData(serde_json::json!({"properties": {
+            "channelNotificationSettings": "{\"allNewPosts\":\"Off\",\"includeReplies\":false}"
+        }})),
+    );
+    n.tell(NotificationSettings {
+        channel_posts: Level::Banner,
+        include_replies: true,
+        ..NotificationSettings::default()
+    });
+    n.arrive(message(CHANNEL, "1", LAB_B, "<p>a post</p>", 5_000), Source::Delivery);
+    n.settle();
+    assert_eq!(n.server.shown(), []);
+}
+
+#[test]
 fn a_reply_in_a_thread_the_account_follows_shows_by_its_level() {
     let n = Notifying::start(Settings::default());
     plain_channel(&n);
@@ -404,4 +423,58 @@ fn a_followed_person_becoming_available_or_going_offline_shows_a_banner_never_th
     });
     presence(Availability::Available);
     assert_eq!(n.server.shown().len(), 2);
+}
+
+#[test]
+fn a_named_alert_sound_obeys_the_app_s_own_sound_switch() {
+    let mut settings = Settings::default();
+    settings
+        .sounds
+        .change_event(SoundEvent::Message, |sound| sound.on = false);
+    let n = Notifying::start(settings);
+    let sounds = with_sounds(&n);
+    n.tell(NotificationSettings {
+        alert_sound: AlertSound::Ping,
+        ..NotificationSettings::default()
+    });
+    n.arrive(message(AB, "1", LAB_B, "<p>one</p>", 5_000), Source::Delivery);
+    n.settle();
+    assert_eq!(n.server.shown().len(), 1);
+    assert_eq!(*sounds.1.lock().unwrap(), []);
+}
+
+#[test]
+fn a_follow_or_unfollow_after_the_start_changes_who_shows_a_status_banner() {
+    let n = Notifying::start(Settings::default());
+    n.rig.cx.run_until_parked();
+    let presence = |mri: &str, availability| {
+        n.rig.send(Event::Presence {
+            mri: mri.to_owned(),
+            availability,
+        });
+        n.rig.cx.run_until_parked();
+    };
+    let follows_changed = || {
+        n.rig.cx.update(|cx| {
+            n.rig.models.notifications.update(cx, |rules, cx| {
+                rules.follows_changed();
+                cx.notify();
+            });
+        });
+        n.rig.cx.run_until_parked();
+    };
+    presence(LAB_B, Availability::Away);
+    *n.rig.core.status_follows.lock().unwrap() = vec![StatusFollow {
+        mri: LAB_B.to_owned(),
+        contact: "made-up-contact".to_owned(),
+        email: None,
+    }];
+    follows_changed();
+    assert!(n.rig.core.presence_asked.lock().unwrap().contains(&LAB_B.to_owned()));
+    presence(LAB_B, Availability::Available);
+    assert_eq!(n.server.shown().len(), 1, "followed after the start");
+    n.rig.core.status_follows.lock().unwrap().clear();
+    follows_changed();
+    presence(LAB_B, Availability::Offline);
+    assert_eq!(n.server.shown().len(), 1, "unfollowed");
 }
