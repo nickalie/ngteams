@@ -126,7 +126,7 @@ reason = "unit-test module (the timer of the CPU of one GPU model run: the chann
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/quit.rs"]
-sha256 = "ed27781ed0236f27e78baffaeb81c5eb7da76e668ace5d3a9bfd4d8e8f93b993"
+sha256 = "f125811acd751e5e0214a6e45700c4c5807fb42b70080e45953e54f6183cd291"
 reason = "unit-test module (a child test process that exits during the GPU setup, at several delays) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 
