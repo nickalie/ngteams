@@ -10,7 +10,7 @@ use teams_mock::LAB_A;
 use super::captions::{COMMAND_END, connected, enable, language, phase, service_hears};
 use super::support::{Account, Lab};
 
-const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
+pub(super) const COMMAND_ID: &str = "00000000-0000-4000-8000-000000000001";
 
 fn mismatch(packets: &mut Packetizer, current: &str, detected: &str) -> Vec<u8> {
     packets.packetize(
@@ -26,7 +26,13 @@ fn mismatch(packets: &mut Packetizer, current: &str, detected: &str) -> Vec<u8> 
 }
 
 /// Sends a caption line after what went before and waits for it: everything sent earlier was handled then.
-async fn barrier(lab: &Lab, account: &mut Account, call: CallId, packets: &mut Packetizer, text: &str) -> CallCaptions {
+pub(super) async fn barrier(
+    lab: &Lab,
+    account: &mut Account,
+    call: CallId,
+    packets: &mut Packetizer,
+    text: &str,
+) -> CallCaptions {
     assert!(
         lab.mock
             .send_call_data(&lab.last_call(), LAB_A, caption_line(packets, text))
@@ -57,7 +63,7 @@ fn caption_line(packets: &mut Packetizer, text: &str) -> Vec<u8> {
     )
 }
 
-async fn switched(account: &mut Account, call: CallId, serial: u64) -> CallCaptions {
+pub(super) async fn switched(account: &mut Account, call: CallId, serial: u64) -> CallCaptions {
     account
         .next(|event| match event {
             Event::CallCaptions { call: of, captions }
@@ -70,7 +76,7 @@ async fn switched(account: &mut Account, call: CallId, serial: u64) -> CallCapti
         .await
 }
 
-async fn languages_sent(lab: &Lab) -> Vec<String> {
+pub(super) async fn languages_sent(lab: &Lab) -> Vec<String> {
     lab.mock
         .received_requests()
         .await
@@ -82,7 +88,7 @@ async fn languages_sent(lab: &Lab) -> Vec<String> {
         .collect()
 }
 
-fn heard(lab: &Lab, packets: &mut Packetizer, current: &str, detected: &str) {
+pub(super) fn heard(lab: &Lab, packets: &mut Packetizer, current: &str, detected: &str) {
     assert!(
         lab.mock
             .send_call_data(&lab.last_call(), LAB_A, mismatch(packets, current, detected))

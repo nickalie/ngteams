@@ -322,6 +322,11 @@ name = "qa_captions_area_window"
 harness = false
 
 [[test]]
+# QA of task 1313: the card of a changed spoken language, in the call window over the mock
+name = "qa_caption_language_window"
+harness = false
+
+[[test]]
 # QA of task 844: the noise suppression level in Settings and in a call's audio menu, in the UI sandbox on the mock
 name = "qa_noise_window"
 harness = false

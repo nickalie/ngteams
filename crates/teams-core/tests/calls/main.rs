@@ -17,6 +17,7 @@
 
 mod acceptance;
 mod caption_language;
+mod caption_language_qa;
 mod captions;
 mod controls;
 mod diagnostics;
