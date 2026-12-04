@@ -5,8 +5,11 @@
 //! child calls `teams_media::video::effects::before_exit`, as the app's `main` does.
 //!
 //! For each delay: a new app places the test call from the settings' Calls page and turns its camera on with
-//! Ctrl+Shift+O. The self view comes, and the GPU setup starts with the first frame. After the delay, the user clicks
-//! the tray menu's "Quit". The app exits with status 0 (no crash in the GPU's driver), within [`EXIT`].
+//! Ctrl+Shift+O. The self view comes, and the GPU setup starts its thread (`teams-media-gpu`) with the model's first
+//! frame. After the delay from that start, the user clicks the tray menu's "Quit". The app exits with status 0 (no
+//! crash in the GPU's driver), within [`EXIT`]. The timings record if the setup's thread was still there at the
+//! click. With no such thread within [`SETUP_START`], or none left at the first quit, the quit stops nothing, so the
+//! test fails, unless `QA_QUIT_SKIP_GPU=1` (a host with no GPU, as CI): then it records the skip.
 //!
 //! With `QA_QUIT_EVIDENCE` set, the parent writes its timings to that directory. Every name, id and text is made up.
 //!
@@ -67,10 +70,16 @@ const SKYPE_ENV: &str = "QA_QUIT_SKYPE";
 const DIR_ENV: &str = "QA_QUIT_DIR";
 /// A directory for the timings.
 const EVIDENCE_ENV: &str = "QA_QUIT_EVIDENCE";
+/// Set to `1` only on a host with no GPU: no setup at the first quit is then recorded, not a failure.
+const SKIP_GPU_ENV: &str = "QA_QUIT_SKIP_GPU";
+/// The name of the thread that sets the GPU up (`teams_media::video::effects::gpu`).
+const SETUP_THREAD: &str = "teams-media-gpu";
 /// The file in the sandbox dir the parent writes to have the child show the settings or make the test call.
 const SETTINGS_TRIGGER: &str = "settings";
-/// The quit's delays after the self view came, in ms: the setup takes seconds, and its driver loads come first.
+/// The quit's delays after the setup's thread started, in ms: the setup takes seconds, and its driver loads come first.
 const DELAYS_MS: [u64; 4] = [0, 100, 400, 1000];
+/// The longest time from the self view to the setup's thread: the model's thread loads the CPU's model first.
+const SETUP_START: Duration = Duration::from_secs(30);
 const STARTUP: Duration = Duration::from_secs(120);
 const WAIT: Duration = Duration::from_secs(60);
 /// The longest time from the tray's "Quit" to the exit: the exit waits for the setup's current step, which takes
@@ -150,23 +159,31 @@ fn parent() -> SandboxResult {
     for (run, delay) in DELAYS_MS.into_iter().enumerate() {
         let mut a = AppUnderTest::start(&sandbox, &lab, &mock, run)?;
         let outcome = quit_during_the_setup(&sandbox, &mut keys, &mut a, delay);
-        let took = outcome.map_err(|error| {
+        let quit = outcome.map_err(|error| {
             format!(
-                "a quit {delay} ms after the self view came: {error}\n--- a: {}\n--- sandbox{}",
+                "a quit {delay} ms into the GPU setup: {error}\n--- a: {}\n--- sandbox{}",
                 a.running.fail(&"killed"),
                 sandbox.logs()
             )
         })?;
         let (status, stderr) = a.running.finish(EXIT)?;
+        let took = quit.clicked.elapsed();
         if !status.success() {
-            return Err(format!("a quit {delay} ms after the self view came: exited {status}: {stderr}").into());
+            return Err(format!("a quit {delay} ms into the GPU setup: exited {status}: {stderr}").into());
         }
-        if took > EXIT {
-            return Err(format!("a quit {delay} ms after the self view came: exited after {took:?}").into());
-        }
-        let line = format!("tray Quit {delay} ms after the self view came: {status}, gone {took:?} after the click");
+        let line = format!(
+            "tray Quit {delay} ms {}: {status}, gone {took:?} after the click",
+            quit.when()
+        );
         say(&line);
         notes.push(line);
+        if run == 0 && quit.started && !quit.running && !skip_gpu() {
+            return Err(format!(
+                "the GPU setup had ended at the quit {delay} ms after it started: the quit stopped no setup \
+                 (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
+            )
+            .into());
+        }
     }
     if let Some(evidence) = std::env::var_os(EVIDENCE_ENV) {
         fs::create_dir_all(&evidence)?;
@@ -180,14 +197,33 @@ fn parent() -> SandboxResult {
     Ok(())
 }
 
-/// a in the test call with its camera on and blur; after `delay` ms the tray's "Quit": the time until a's process
-/// ended.
+/// When the tray's "Quit" was clicked, in the GPU setup.
+struct Quit {
+    clicked: Instant,
+    /// The setup's thread started; `false` only with [`SKIP_GPU_ENV`].
+    started: bool,
+    /// The setup's thread was still there just before the click.
+    running: bool,
+}
+
+impl Quit {
+    fn when(&self) -> String {
+        match (self.started, self.running) {
+            (false, _) => format!("after the self view came (no {SETUP_THREAD} thread, {SKIP_GPU_ENV}=1)"),
+            (true, true) => "after the GPU setup started (it still ran at the click)".to_owned(),
+            (true, false) => "after the GPU setup started (it had ended at the click)".to_owned(),
+        }
+    }
+}
+
+/// a in the test call with its camera on and blur; `delay` ms after the GPU setup's thread started, the tray's
+/// "Quit".
 fn quit_during_the_setup(
     sandbox: &Sandbox,
     keys: &mut VirtualInput,
     a: &mut AppUnderTest,
     delay: u64,
-) -> SandboxResult<Duration> {
+) -> SandboxResult<Quit> {
     a.trace.wait_for("status", "connected")?;
     a.trace.wait_for("calling", "registered")?;
     trigger(sandbox, SETTINGS_TRIGGER, "calls")?;
@@ -196,21 +232,56 @@ fn quit_during_the_setup(
     a.in_call(&["test-call", "connected"])?;
     a.trace.wait_for("call-window", "opened")?;
     a.camera_asked(keys)?;
-    a.self_view("shown")?;
-    thread::sleep(Duration::from_millis(delay));
     let host = sandbox.bus().connect()?;
-    let name = format!("org.kde.StatusNotifierItem-{}-1", a.running.pid());
+    let pid = a.running.pid();
+    let name = format!("org.kde.StatusNotifierItem-{pid}-1");
     let menu = zbus::blocking::Proxy::new(&host, name.as_str(), MENU_PATH, "com.canonical.dbusmenu")?;
+    a.self_view("shown")?;
+    let started = thread_starts(pid, SETUP_THREAD, SETUP_START);
+    if !started && !skip_gpu() {
+        return Err(format!(
+            "no {SETUP_THREAD} thread within {SETUP_START:?} of the self view: a quit stops no GPU setup \
+             (set {SKIP_GPU_ENV}=1 only on a host with no GPU)"
+        )
+        .into());
+    }
+    thread::sleep(Duration::from_millis(delay));
+    let running = has_thread(pid, SETUP_THREAD);
     let clicked = Instant::now();
     menu.call_method("Event", &(MENU_QUIT, "clicked", zbus::zvariant::Value::from(""), 0_u32))?;
     a.running
         .line_where(EXIT, |line| line == "quit")
         .map_err(|error| format!("no quit line: {error:?}"))?;
-    let pid = a.running.pid();
-    while Path::new(&format!("/proc/{pid}/exe")).exists() && clicked.elapsed() < EXIT {
-        thread::sleep(Duration::from_millis(10));
+    Ok(Quit {
+        clicked,
+        started,
+        running,
+    })
+}
+
+fn skip_gpu() -> bool {
+    std::env::var(SKIP_GPU_ENV).is_ok_and(|value| value == "1")
+}
+
+/// Whether process `pid` gets a thread named `name` within `within`.
+fn thread_starts(pid: u32, name: &str, within: Duration) -> bool {
+    let start = Instant::now();
+    while !has_thread(pid, name) {
+        if start.elapsed() > within {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(5));
     }
-    Ok(clicked.elapsed())
+    true
+}
+
+/// Whether process `pid` has a thread named `name` (at most 15 bytes, so that `comm` holds all of it).
+fn has_thread(pid: u32, name: &str) -> bool {
+    fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .any(|task| fs::read_to_string(task.path().join("comm")).is_ok_and(|comm| comm.trim_end() == name))
 }
 
 fn trigger(sandbox: &Sandbox, name: &str, what: &str) -> SandboxResult {
