@@ -5,7 +5,9 @@
 //! The model runs on a thread of its own (`teams-media-seg`), so the camera's thread never waits for it: each frame
 //! hands it a copy of the frame (the newest one replaces one it hasn't started), and takes the newest mask it made.
 //! The model's thread scales only the frame it takes to the model's size, and smooths each new mask into the 8-bit
-//! mask, so a frame costs the camera's thread only its copy and a swap of buffers. The mask so trails the picture by about one run of the model, which the smoothing hides.
+//! mask, so a frame costs the camera's thread only its copy and a swap of buffers. Each run of the model goes into the
+//! smoothing, also one whose mask a newer one replaces before the camera's thread takes it: [`follow`] smooths from
+//! one run to the next. The mask so trails the picture by about one run of the model, which the smoothing hides.
 //! Until the first mask comes (the model loading, a fraction of a second) the whole picture is the background, never
 //! the camera's picture as it is.
 //!
@@ -314,12 +316,6 @@ impl Segmenter {
     #[cfg(test)]
     pub(super) fn taken(&self) -> u64 {
         self.taken
-    }
-
-    /// Whether the mask comes from the model, not the all-background fill before its first mask.
-    #[cfg(test)]
-    pub(super) fn holds_a_model_mask(&self) -> bool {
-        self.taken > 0
     }
 
     /// Waits up to `timeout` for the model to have made a mask of `frame` (a test's frame, the same each time).

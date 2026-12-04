@@ -116,7 +116,7 @@ reason = "unit-test module (the blurred background against its plain f64 form, t
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 
 [unmapped_sources."crates/teams-media/src/video/effects/tests/handoff.rs"]
-sha256 = "5d0a8e56be2575084f08f92065847793f91de84ebca03328ad2266fa860c94b0"
+sha256 = "e05659807e030123f56b3359cc887f02e6237eda69c2847a08c81a191b9b7699"
 reason = "unit-test module (the model input against its plain form, the mean through a reciprocal, the smoothed 8-bit mask against its plain form, a forgotten segmenter, a camera that changes its size, and the timer of the segment hand-off) included only by effects/tests.rs; omitted by cargo-llvm-cov's test-file filter"
 context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a139d1afc2655086e8de04c89f6c2d0cd2b4ef54ffec7c24" }
 

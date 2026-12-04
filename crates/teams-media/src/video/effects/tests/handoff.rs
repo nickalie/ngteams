@@ -37,8 +37,8 @@ fn sized_frame_at(noise: &mut Noise, (width, height): (u32, u32), middle: usize)
 }
 
 /// What the segment hand-off costs the camera thread per 720p frame at 30 frames a second with the real model, what
-/// the smoothed mask costs the model thread, and how many new masks the camera thread gets a second, in a release build (`cargo test --release -p teams-media segment_hand_off --
-/// --ignored --nocapture`).
+/// the smoothed mask costs the model thread, and how many new masks the camera thread gets a second, in a release
+/// build (`cargo test --release -p teams-media segment_hand_off -- --ignored --nocapture`).
 #[test]
 #[ignore = "a timing: run in a release build"]
 fn the_segment_hand_off_of_a_720p_frame() {
@@ -57,7 +57,8 @@ fn the_segment_hand_off_of_a_720p_frame() {
         .collect();
     let (mut smoothed, mut mask) = (Smoothed::default(), Vec::new());
     let smoothing = timed(|| smoothed.take(confidence.clone(), &mut mask));
-    println!("the smoothed 8-bit mask (on the model thread): fastest, median {smoothing:?}");
+    let copy = timed(|| drop(std::hint::black_box(confidence.clone())));
+    println!("the smoothed 8-bit mask (model thread): fastest, median {smoothing:?}, of it the test's copy {copy:?}");
     let mut segmenter = Segmenter::default();
     segmenter.settle(&frames[0], Duration::from_secs(10));
     let first = segmenter.taken();
@@ -174,8 +175,9 @@ fn a_camera_that_changes_its_size_keeps_the_masks_coming() {
         let before = segmenter.taken();
         segmenter.settle(&frame, Duration::from_secs(10));
         assert!(segmenter.taken() >= before + 3, "{size:?}: no new masks came");
-        assert_eq!(segmenter.mask(&frame).len(), MODEL_PIXELS, "{size:?}");
-        assert!(segmenter.holds_a_model_mask(), "{size:?}: the mask is not the model's");
+        let mask = segmenter.mask(&frame);
+        assert_eq!(mask.len(), MODEL_PIXELS, "{size:?}");
+        assert!(mask.iter().any(|&value| value > 0), "{size:?}: the mask has no person");
     }
 }
 
@@ -228,7 +230,8 @@ fn the_8_bit_value_is_its_plain_form() {
     }
 }
 
-/// The smoothed masks as the camera thread first made them from each new confidence.
+/// The smoothed masks as the camera thread first made them from each confidence it took. The model thread now
+/// smooths each confidence the model makes; this test gives each one to both forms, so it does not cover the threads.
 #[derive(Default)]
 struct PlainSmoothed {
     confidence: Vec<f32>,
