@@ -14,7 +14,10 @@ pub(super) const COMMAND: &str = "https://api.flightproxy.teams.microsoft.com/ap
 pub(super) const COMMAND_END: &str = "/oncommand/00000000-0000-4000-8000-000000000001";
 
 pub(super) async fn connected() -> (Lab, Account, CallId) {
-    let lab = Lab::start_group_video().await;
+    connected_on(Lab::start_group_video().await).await
+}
+
+pub(super) async fn connected_on(lab: Lab) -> (Lab, Account, CallId) {
     let oid = LAB_A.strip_prefix("8:orgid:").unwrap();
     assert!(
         lab.mock

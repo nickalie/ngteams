@@ -128,6 +128,7 @@ pub struct Lab {
     pub trouter: TrouterMock,
     pub relay: std::net::SocketAddr,
     pub dir: tempfile::TempDir,
+    front: Option<teams_mock::Front>,
 }
 
 impl Lab {
@@ -142,6 +143,7 @@ impl Lab {
             trouter,
             relay,
             dir,
+            front: None,
         }
     }
 
@@ -157,7 +159,21 @@ impl Lab {
             trouter,
             relay,
             dir,
+            front: None,
         }
+    }
+
+    /// The accounts started from now on send through the mock's front, where a test can hold a request
+    /// ([`ChatServiceMock::hold`]).
+    pub fn through_front(mut self) -> Self {
+        self.front = Some(self.mock.start_front().unwrap());
+        self
+    }
+
+    fn origin(&self) -> String {
+        self.front
+            .as_ref()
+            .map_or_else(|| self.mock.origin(), |front| front.origin().to_owned())
     }
 
     /// `mri`'s engine, its calls' media playing `tone`, ready: both its sockets registered.
@@ -336,7 +352,7 @@ impl Account {
         let tracker = Arc::new(teams_call::Tracker::new(Mri::new(mri)));
 
         let tokens = Arc::new(tokens(lab, mri));
-        let origin = lab.mock.origin();
+        let origin = lab.origin();
         let http = || {
             HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
                 .unwrap()
