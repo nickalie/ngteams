@@ -233,13 +233,19 @@ fn the_binary_refuses_first() {
         "lab_broker(",
         "lab_sign_in(",
         "take_snapshot(",
-        "run_read_only(",
-        "run_lab(",
-        "run(",
+        "run_mode(",
     ] {
         assert!(
             main.find(later).is_some_and(|at| at > refused),
             "{later} before the refusal"
+        );
+    }
+    let run_mode = text.split_once("fn run_mode(").unwrap().1.split_once("\n}").unwrap().0;
+    for mode in ["run_read_only(", "run_lab(", "run("] {
+        assert!(run_mode.contains(mode), "{mode} outside run_mode");
+        assert!(
+            main.find(mode).is_none_or(|at| at > refused),
+            "{mode} before the refusal"
         );
     }
     for later in ["pin_worker", "Setup::from_env", "platform::application", "accounts::"] {
