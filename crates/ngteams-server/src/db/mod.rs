@@ -434,4 +434,27 @@ mod tests {
         );
         other.batch_execute("ROLLBACK").unwrap();
     }
+
+    /// Diesel keys a migration by the version before its name: a second one with the same version is never applied.
+    #[test]
+    fn each_migration_has_a_version_of_its_own() {
+        use diesel::migration::MigrationSource;
+
+        fn versions<DB: diesel::backend::Backend>(source: &EmbeddedMigrations) -> Vec<String> {
+            let migrations = MigrationSource::<DB>::migrations(source).unwrap();
+            migrations
+                .iter()
+                .map(|migration| migration.name().version().to_string())
+                .collect()
+        }
+        for mut versions in [
+            versions::<diesel::sqlite::Sqlite>(&SQLITE_MIGRATIONS),
+            versions::<diesel::pg::Pg>(&POSTGRES_MIGRATIONS),
+        ] {
+            let all = versions.len();
+            versions.sort();
+            versions.dedup();
+            assert_eq!(versions.len(), all, "{versions:?}");
+        }
+    }
 }

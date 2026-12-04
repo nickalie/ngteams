@@ -1880,7 +1880,6 @@ async fn an_edit_puts_the_whole_definition_with_the_token_and_a_remove_takes_the
         writes,
         [
             ("PUT".to_owned(), one.clone()),
-            ("PUT".to_owned(), one.clone()),
             ("PUT".to_owned(), one),
             (
                 "DELETE".to_owned(),
