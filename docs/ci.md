@@ -21,16 +21,30 @@ path-filtered check, replace workflow filtering with an always-triggered workflo
 conditions: [skipped workflows leave required checks pending](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#using-filters-to-target-specific-paths-for-pull-request-or-push-events).
 
 Coverage builds every runtime test target selected by `coverage-report.py list` once, with the same continuous
-instrumentation as `scripts/coverage.sh`. Eight parallel jobs run those shared executables. The inventory comes from
+instrumentation as `scripts/coverage.sh`. Twelve parallel jobs (`SHARDS` in `targets.py`) run those shared executables. The inventory comes from
 Cargo's compiler-artifact messages and checks every runtime package is present. Every ordinary target runs once;
 `large_call_window` runs its named scenes through its existing `LARGE_CALL_STEPS` filter. Leave and the following
 1:1 call share an invocation because the new ring needs the group call to end first; every scene still runs once.
 The inventory checks that its Rust declarations match the configured scenes, so a new scene cannot silently disappear.
 Longest-first
 balancing uses measured target and scene durations in `.github/ci/test-times.json`; new ordinary targets receive a
-default weight. Both `ngteams` and `teams-ui` spread across the eight jobs. Each invocation runs its tests on one
+default weight. Both `ngteams` and `teams-ui` spread across all the jobs. Each invocation runs its tests on one
 thread, except the targets in `THREADS` in `targets.py`: the server's `e2e` target runs on four, since its tests keep
-their deployments apart on the shard's one Postgres and Redis. Refresh weights from the saved shard timing JSON when suites change.
+their deployments apart on the shard's one Postgres and Redis.
+
+Each shard job has a 65-minute limit. Keep the slowest shard at approximately 45 minutes: setup uses 5 to 9 minutes,
+and the tests use the remainder. When a shard goes above this time, refresh the weights from one or more green
+Coverage runs of `main`:
+
+```sh
+python3 -B .github/ci/targets.py refresh RUN_ID [RUN_ID ...]
+```
+
+The command downloads the `coverage-summary` artifact of each run with `gh`. It keeps the slowest time of each target
+and writes `test-times.json`. A run that has no time for one of its targets stops the command. If the weights are
+correct and the estimate of a shard is more than approximately 37 minutes, increase `SHARDS`. Add the matrix entry
+and the artifact upload of each new shard in `coverage.yml`. The script tests check that the workflow agrees with
+`SHARDS`.
 
 The final `Coverage ≥90%` job merges the shards' LLVM profiles against that exact shared build, exports once, and
 runs the existing reporter with `--require-target` over all runtime crates. This preserves cross-crate test hits,

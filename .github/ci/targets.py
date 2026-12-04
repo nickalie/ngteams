@@ -3,15 +3,20 @@
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 
+SHARDS = 12
+WEIGHTS = Path(".github/ci/test-times.json")
 LARGE_TARGET = "ngteams/test/large_call_window"
+LARGE_SEQUENCE = ("leave", "one-to-one")
 # Their tests keep each deployment apart (own database, Redis namespace, locked ports), so they run in parallel.
 THREADS = {"ngteams-server/test/e2e": 4}
 
@@ -24,7 +29,7 @@ def large_weights(weights):
 def large_cases(weights):
     scenes = large_weights(weights)
     # The 1:1 scene rings only after Leave ends the existing group call.
-    sequence = ("leave", "one-to-one")
+    sequence = LARGE_SEQUENCE
     if not set(sequence).isdisjoint(scenes):
         if not set(sequence).issubset(scenes):
             raise ValueError("large-call Leave and 1:1 scenes must stay together")
@@ -44,7 +49,7 @@ def validate_large_steps(source, weights):
         raise ValueError(f"large-call scenes changed: declared {sorted(names)}, configured {sorted(configured)}")
 
 
-def partition(messages, packages, weights, count=8):
+def partition(messages, packages, weights, count=SHARDS):
     tests = {}
     compiled = set()
     for message in messages:
@@ -90,13 +95,57 @@ def inventory(source, destination):
     reporter = importlib.import_module("coverage-report")
     _, crates = reporter.configuration()
     packages = {str(path / "Cargo.toml"): name for name, path in crates.items()}
-    weights = json.loads(Path(".github/ci/test-times.json").read_text())["seconds"]
+    weights = json.loads(WEIGHTS.read_text())["seconds"]
     validate_large_steps(Path("crates/ngteams/tests/support/linux/large_call_window.rs").read_text(), weights)
     messages = [json.loads(line) for line in source.read_text().splitlines()]
     shards = partition(messages, packages, weights)
     destination.write_text(json.dumps(shards, indent=2) + "\n")
     for index, tests in enumerate(shards):
         print(f"Shard {index}: {len(tests)} test invocations, estimated {sum(t['seconds'] for t in tests)} seconds")
+
+
+def measured_weights(directories, previous):
+    """Take the slowest measured seconds of each target from complete Coverage runs."""
+    seconds = {}
+    for directory in directories:
+        manifest = json.loads((directory / "test-shards.json").read_text())
+        results = {}
+        for index in range(len(manifest)):
+            for result in json.loads((directory / f"shard-{index}.json").read_text()):
+                results[result["id"]] = result["seconds"]
+        expected = {test["id"] for shard in manifest for test in shard}
+        if missing := expected - results.keys():
+            raise ValueError(f"{directory}: no time for {sorted(missing)}")
+        for name in expected:
+            seconds[name] = max(seconds.get(name, 0), results[name])
+    combined = f"{LARGE_TARGET}/{','.join(LARGE_SEQUENCE)}"
+    if combined in seconds:
+        total = seconds.pop(combined)
+        parts = [previous.get(f"{LARGE_TARGET}/{name}", 1) for name in LARGE_SEQUENCE]
+        for name, part in zip(LARGE_SEQUENCE, parts):
+            seconds[f"{LARGE_TARGET}/{name}"] = total * part / sum(parts)
+    return {name: max(1, math.ceil(value)) for name, value in sorted(seconds.items())}
+
+
+def download(run, directory):
+    subprocess.run(["gh", "run", "download", str(run), "--name", "coverage-summary", "--dir", str(directory)],
+                   check=True)
+    inputs = directory / "coverage-inputs"
+    for path in inputs.glob("shard-*.json"):
+        path.rename(directory / path.name)
+
+
+def refresh(runs):
+    previous = json.loads(WEIGHTS.read_text())["seconds"]
+    with tempfile.TemporaryDirectory() as root:
+        directories = []
+        for run in runs:
+            directory = Path(root) / str(run)
+            download(run, directory)
+            directories.append(directory)
+        seconds = measured_weights(directories, previous)
+    WEIGHTS.write_text(json.dumps({"source_runs": runs, "seconds": seconds}, indent=2) + "\n")
+    print(f"{len(seconds)} weights, {sum(seconds.values())} seconds in total, from runs {runs}")
 
 
 def run(manifest, index):
@@ -129,10 +178,15 @@ def main():
     build.add_argument("destination", type=Path)
     test = commands.add_parser("run")
     test.add_argument("manifest", type=Path)
-    test.add_argument("shard", type=int, choices=range(8))
+    test.add_argument("shard", type=int, choices=range(SHARDS))
+    weights = commands.add_parser("refresh", help="measure the weights again from green Coverage runs of main")
+    weights.add_argument("runs", type=int, nargs="+")
     args = parser.parse_args()
     if args.command == "inventory":
         inventory(args.messages, args.destination)
+        return 0
+    if args.command == "refresh":
+        refresh(args.runs)
         return 0
     return run(args.manifest, args.shard)
 

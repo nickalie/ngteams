@@ -54,6 +54,15 @@ class EnvironmentTests(unittest.TestCase):
         weights = json.loads((ROOT / ".github/ci/test-times.json").read_text())["seconds"]
         TARGETS.validate_large_steps(source, weights)
 
+    def test_the_workflow_runs_and_uploads_every_shard_of_the_split(self):
+        workflow = (ROOT / ".github/workflows/coverage.yml").read_text()
+        shards = list(range(TARGETS.SHARDS))
+        self.assertIn(f"shard: {shards}", workflow)
+        build = workflow.split("\n  build:\n", 1)[1].split("\n  shards:\n", 1)[0]
+        uploads = sorted(int(line.split("-")[-1]) for line in build.splitlines()
+                         if line.strip().startswith("name: coverage-shard-"))
+        self.assertEqual(uploads, shards)
+
     def test_native_dependencies_are_required_and_live_settings_are_removed(self):
         keys = ["PROTO_LAB_REQUIRE_CHROME", "GPUI_SMOKE_REQUIRE", "WGPU_BACKEND", "PROTO_LAB_LIVE",
                 "TEAMS_MEDIA_TURN_SERVER", "TEAMS_MEDIA_TURN_USER", "TEAMS_MEDIA_TURN_PASSWORD"]
@@ -135,7 +144,7 @@ class TargetTests(unittest.TestCase):
         messages = [self.artifact(f"test{i}") for i in range(20)]
         shards = TARGETS.partition(messages, {"/workspace/example/Cargo.toml": "example"},
                                    {"example/test0": 1000})
-        self.assertEqual(len(shards), 8)
+        self.assertEqual(len(shards), TARGETS.SHARDS)
         self.assertEqual([test["target"] for test in shards[0]], ["test0"])
         self.assertEqual(sorted(test["target"] for shard in shards for test in shard),
                          sorted(f"test{i}" for i in range(20)))
@@ -187,6 +196,27 @@ class TargetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "must stay together"):
                 TARGETS.partition(messages, {"/workspace/ngteams/Cargo.toml": "ngteams"},
                                   {key: value for key, value in weights.items() if not key.endswith("/" + missing)})
+
+    def test_refreshed_weights_take_the_slowest_complete_run_and_split_the_large_call_sequence(self):
+        combined = f"{TARGETS.LARGE_TARGET}/leave,one-to-one"
+        previous = {f"{TARGETS.LARGE_TARGET}/leave": 30, f"{TARGETS.LARGE_TARGET}/one-to-one": 10}
+        with tempfile.TemporaryDirectory() as directory:
+            runs = []
+            for name, first, second, scene in [("a", 10.2, 0.1, 80), ("b", 7, 3.5, 40)]:
+                run = Path(directory) / name
+                run.mkdir()
+                (run / "test-shards.json").write_text(json.dumps(
+                    [[{"id": "x/test/one"}, {"id": combined}], [{"id": "x/test/two"}]]))
+                (run / "shard-0.json").write_text(json.dumps(
+                    [{"id": "x/test/one", "seconds": first}, {"id": combined, "seconds": scene}]))
+                (run / "shard-1.json").write_text(json.dumps([{"id": "x/test/two", "seconds": second}]))
+                runs.append(run)
+            self.assertEqual(TARGETS.measured_weights(runs, previous), {
+                f"{TARGETS.LARGE_TARGET}/leave": 60, f"{TARGETS.LARGE_TARGET}/one-to-one": 20,
+                "x/test/one": 11, "x/test/two": 4})
+            (runs[1] / "shard-1.json").write_text("[]")
+            with self.assertRaisesRegex(ValueError, "no time for"):
+                TARGETS.measured_weights(runs, previous)
 
     def test_runner_preserves_failure_and_runs_remaining_targets(self):
         with tempfile.TemporaryDirectory() as directory:

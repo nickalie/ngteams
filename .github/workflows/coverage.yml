@@ -183,6 +183,34 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-8
+          path: target/coverage-shard-8.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-9
+          path: target/coverage-shard-9.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-10
+          path: target/coverage-shard-10.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-shard-11
+          path: target/coverage-shard-11.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
       - name: Prepare bounded dependency cache
         id: prepared-cache
         if: steps.dependencies.outputs.cache-hit != 'true'
@@ -206,7 +234,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     # the own server's Postgres, Redis and S3 cases (crates/ngteams-server, docs/server.md); reached from the
     # measuring container through the host gateway. Every shard has them: the balancer may assign the server's
     # targets to any.
