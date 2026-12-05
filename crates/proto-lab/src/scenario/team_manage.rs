@@ -225,6 +225,9 @@ async fn step(
                 "space" => Key::SPACE,
                 "tab" => Key::TAB,
                 "shift+tab" => Key::SHIFT_TAB,
+                "ctrl+f" => Key::FIND,
+                "up" => Key::UP,
+                "down" => Key::DOWN,
                 _ => Key::ESCAPE,
             };
             drive.press("a key", key).await?;

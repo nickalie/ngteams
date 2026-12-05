@@ -6,6 +6,28 @@ use tokio::io::AsyncReadExt as _;
 use super::*;
 use crate::scenario::ab_chat_full::tests::page_with;
 
+/// The clicks and wheels sent: a point's missing or unreadable numbers are 0.
+fn pointer_steps_sent(commands: &[serde_json::Value]) {
+    let mouse = |kind: &str, x: f64, y: f64| {
+        commands.iter().any(|command| {
+            command["method"] == "Input.dispatchMouseEvent"
+                && command["params"]["type"] == kind
+                && command["params"]["x"] == x
+                && command["params"]["y"] == y
+        })
+    };
+    assert!(mouse("mousePressed", 12.0, 34.0) && mouse("mouseReleased", 12.0, 34.0));
+    assert!(mouse("mousePressed", 0.0, 0.0));
+    assert!(commands.iter().any(|command| {
+        command["params"]["type"] == "mouseWheel"
+            && command["params"]["x"] == 56.0
+            && command["params"]["deltaY"] == 90.0
+    }));
+    assert!(commands.iter().any(|command| {
+        command["params"]["type"] == "mouseWheel" && command["params"]["x"] == 0.0 && command["params"]["deltaY"] == 0.0
+    }));
+}
+
 #[tokio::test]
 async fn commands_dispatch_keys_typing_navigation_and_observation() {
     let temp = tempfile::tempdir().unwrap();
@@ -25,6 +47,9 @@ async fn commands_dispatch_keys_typing_navigation_and_observation() {
         ("press space", "pressed"),
         ("press tab", "pressed"),
         ("press shift+tab", "pressed"),
+        ("press ctrl+f", "pressed"),
+        ("press up", "pressed"),
+        ("press down", "pressed"),
         ("press other", "pressed"),
         ("go https://synthetic.invalid/", "loaded"),
         ("js true", "true"),
@@ -57,7 +82,7 @@ async fn commands_dispatch_keys_typing_navigation_and_observation() {
             .is_err()
     );
     let commands = page.commands();
-    for key in ["Enter", "Backspace", " ", "Escape"] {
+    for key in ["Enter", "Backspace", " ", "Escape", "ArrowUp", "ArrowDown"] {
         assert!(commands.iter().any(|command| command["params"]["key"] == key));
     }
     assert!(
@@ -68,27 +93,14 @@ async fn commands_dispatch_keys_typing_navigation_and_observation() {
     assert!(
         commands
             .iter()
+            .any(|command| command["params"]["key"] == "f" && command["params"]["modifiers"] == 2)
+    );
+    assert!(
+        commands
+            .iter()
             .any(|command| command["params"]["text"] == "text with spaces")
     );
-    // a point's missing or unreadable numbers are 0
-    let mouse = |kind: &str, x: f64, y: f64| {
-        commands.iter().any(|command| {
-            command["method"] == "Input.dispatchMouseEvent"
-                && command["params"]["type"] == kind
-                && command["params"]["x"] == x
-                && command["params"]["y"] == y
-        })
-    };
-    assert!(mouse("mousePressed", 12.0, 34.0) && mouse("mouseReleased", 12.0, 34.0));
-    assert!(mouse("mousePressed", 0.0, 0.0));
-    assert!(commands.iter().any(|command| {
-        command["params"]["type"] == "mouseWheel"
-            && command["params"]["x"] == 56.0
-            && command["params"]["deltaY"] == 90.0
-    }));
-    assert!(commands.iter().any(|command| {
-        command["params"]["type"] == "mouseWheel" && command["params"]["x"] == 0.0 && command["params"]["deltaY"] == 0.0
-    }));
+    pointer_steps_sent(&commands);
 }
 
 #[test]

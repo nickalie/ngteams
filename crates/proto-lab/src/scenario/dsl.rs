@@ -222,6 +222,30 @@ impl Key {
         text: None,
         modifiers: 8,
     };
+    /// Ctrl+F: the web client's find in the open chat or channel.
+    pub const FIND: Self = Self {
+        key: "f",
+        code: "KeyF",
+        virtual_key: 70,
+        text: None,
+        modifiers: 2,
+    };
+    /// Arrow up: the previous item of a list.
+    pub const UP: Self = Self {
+        key: "ArrowUp",
+        code: "ArrowUp",
+        virtual_key: 38,
+        text: None,
+        modifiers: 0,
+    };
+    /// Arrow down: the next item of a list.
+    pub const DOWN: Self = Self {
+        key: "ArrowDown",
+        code: "ArrowDown",
+        virtual_key: 40,
+        text: None,
+        modifiers: 0,
+    };
     /// Ctrl+A: selects everything in the focused editor.
     pub const SELECT_ALL: Self = Self {
         key: "a",
