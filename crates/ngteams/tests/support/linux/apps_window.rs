@@ -107,7 +107,8 @@ const AGENT: &str = "00000000-0000-4000-8000-00000000c101";
 const WORKFLOWS_APP: &str = "00000000-0000-4000-8000-00000000c102";
 /// The agent store's app whose description is hostile HTML among the tags stores write.
 const HOSTILE: &str = "00000000-0000-4000-8000-00000000c103";
-/// The agent store's app whose description holds only tags that stores do not write.
+/// The agent store's app whose description holds only tags that are dropped or drawn as a placeholder: img, script,
+/// style and iframe, each with the hostile picture as its source.
 const HOSTILE_BARE: &str = "00000000-0000-4000-8000-00000000c104";
 /// The file name of the hostile descriptions' picture, on a host the mock serves: no request may name it.
 const HOSTILE_FILE: &str = "made-up-hostile_largeImage.png";
@@ -1234,8 +1235,10 @@ fn agent_definitions() -> [Value; 4] {
                    "<ul><li>made-up one</li><li>made-up two</li></ul>"), picture = picture)}),
         json!({"id": HOSTILE_BARE, "name": "Made-up Bare Markup", "developerName": "Made-up Maker", "version": "1.0.0",
                "shortDescription": "Its description has only unknown tags", "accentColor": "#8764b8",
-               "longDescription": format!(
-                   "Made-up text <img src=\"{picture}\" onerror=\"alert(1)\"><script>alert(1)</script> ends here.")}),
+               "longDescription": format!(concat!(
+                   "Made-up text <img src=\"{picture}\" onerror=\"alert(1)\"><script>alert(1)</script>",
+                   "<style>p {{ background: url({picture}) }}</style><iframe src=\"{picture}\"></iframe> ends here."),
+                   picture = picture)}),
     ]
 }
 
