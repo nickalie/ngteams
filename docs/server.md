@@ -1924,6 +1924,8 @@ Find in chat's `Message` request names one conversation in its query string (`cl
 a sent range (`sent >= <ISO> AND sent < <ISO>`): the server finds only that thread's messages, in that range. A request
 that filters on attachments (`hasattachment:`) or mentions (`mentions:`) finds nothing, as the server doesn't keep
 either.
+Find in chat's `File` request names the chat in a `queryAnnotations` entry of type `Chat`; the server keeps no chat a
+file was shared in, so that request finds nothing.
 
 Message text is indexed in the message's own transaction (`message_search`): as the reader sees it (a rich
 message's text, a mention's name, an emoji's `alt`, a post's subject), replaced on an edit, emptied on a delete, with

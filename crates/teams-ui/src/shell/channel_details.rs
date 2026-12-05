@@ -29,7 +29,9 @@ impl Shell {
         if self.channel_details.as_deref() == Some(id) {
             self.channel_details = None;
         } else {
-            self.finds.remove(id);
+            if let Some((find, _)) = self.finds.get(id) {
+                find.clone().update(cx, crate::chat_find::ChatFind::close);
+            }
             self.channel_details = Some(id.to_owned());
         }
         cx.notify();

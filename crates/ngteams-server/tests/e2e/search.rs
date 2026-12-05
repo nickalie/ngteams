@@ -111,6 +111,7 @@ async fn the_title_bar_search_finds_messages_people_chats_and_channels() {
         send(&office.ada, &office.launch, "Countdown starts at noon, rockets ready").await;
         send(&office.dan, &office.secret, "the rocket secret stays here").await;
         send(&office.ada, &office.picnic, "Bring sandwiches").await;
+        send(&office.dan, &office.secret, "the rocket secret stays here").await;
 
         // All: a few of each kind, only what Ada may read
         let all = search(&office.ada, "rocket", SearchScope::All).await;
@@ -429,6 +430,17 @@ async fn files_the_reader_owns_or_was_sent_are_found_by_name() {
             .await
             .unwrap();
         assert!(outsider.files.is_empty(), "{:?}", outsider.files);
+        let chat = SearchScope::FilesInChat {
+            chat: "19:any-chat@thread.v2".to_owned(),
+            sent: None,
+            from: 0,
+        };
+        let in_chat = trio.a.search_service("budget", chat).await.unwrap();
+        assert!(
+            in_chat.files.is_empty(),
+            "the server keeps no file's chat: {:?}",
+            in_chat.files
+        );
         cora.shutdown();
         trio.stop().await;
     }

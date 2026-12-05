@@ -91,7 +91,7 @@ struct Request {
     page: Page,
     /// Find in chat's scope of a message request: its chat and sent time.
     within: Within,
-    /// It asks for a filter this server doesn't keep (an attachment's, a mention's): it finds nothing.
+    /// It asks for a filter this server doesn't keep (an attachment's, a mention's, a file's chat): it finds nothing.
     unserved: bool,
 }
 
@@ -116,6 +116,16 @@ fn scope_of(query: &str) -> (Within, bool) {
         .iter()
         .any(|word| word.starts_with("hasattachment:") || word.starts_with("mentions:"));
     (Within { chat, sent }, unserved)
+}
+
+/// Whether `query` names a chat in an annotation (Find in chat's `File` request): drive items keep no chat they were
+/// shared in, so such a request finds nothing rather than every file of the reader.
+fn in_chat(query: &Value) -> bool {
+    field(query, "queryAnnotations").as_array().is_some_and(|annotations| {
+        annotations
+            .iter()
+            .any(|note| field(note, "type").as_str() == Some("Chat"))
+    })
 }
 
 /// A field of `value` by either spelling the two paths use (`entityType`, `EntityType`).
@@ -151,6 +161,7 @@ fn requests(body: &Value) -> Option<Vec<Request>> {
                     .or_else(|| field(query, "queryString").as_str())
                     .unwrap_or_default();
                 let (within, unserved) = scope_of(field(query, "queryString").as_str().unwrap_or_default());
+                let unserved = unserved || in_chat(query);
                 Request {
                     within,
                     unserved,

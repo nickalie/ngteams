@@ -148,8 +148,8 @@ impl ChatFind {
         let mut off: Vec<AnyElement> = Vec::new();
         let mut place = |active: bool, pill: AnyElement| if active { on.push(pill) } else { off.push(pill) };
         place(self.filters.date.is_some(), self.date_pill(palette, cx));
-        place(self.filters.from.is_some(), self.sender_pill(palette, cx));
         if self.filters.kind == Kind::Messages {
+            place(self.filters.from.is_some(), self.sender_pill(palette, cx));
             let toggles = [
                 (
                     "attachment",
@@ -416,6 +416,7 @@ impl ChatFind {
                 "Search again in a moment.",
                 palette,
             ),
+            Found::Hits { hits, more: true } if hits.is_empty() => state(None, "Searching…", "", palette),
             Found::Hits { hits, .. } if hits.is_empty() => self.no_results(palette),
             Found::Files { files, .. } if files.is_empty() => self.no_results(palette),
             Found::Hits { hits, .. } => self.message_list(hits, palette, window, cx),

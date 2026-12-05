@@ -95,14 +95,18 @@ impl DateFilter {
         }
     }
 
-    /// Its range in ms since the epoch, from midnight to midnight in `zone`, on the day `now` is.
+    /// Its range in ms since the epoch, from midnight to midnight in `now`'s time zone, on the day `now` is. A day
+    /// whose midnight a clock change skips starts at its first hour that exists.
     #[must_use]
     pub fn range<Tz: TimeZone>(self, now: &DateTime<Tz>) -> (i64, i64) {
         let zone = now.timezone();
         let (from, to) = self.days(now.date_naive());
         let midnight = |day: NaiveDate| {
-            day.and_hms_opt(0, 0, 0)
-                .and_then(|time| zone.from_local_datetime(&time).earliest())
+            (0..24)
+                .find_map(|hour| {
+                    day.and_hms_opt(hour, 0, 0)
+                        .and_then(|time| zone.from_local_datetime(&time).earliest())
+                })
                 .map_or(0, |time| time.timestamp_millis())
         };
         (midnight(from), midnight(to))
@@ -163,12 +167,6 @@ impl Filters {
             .is_none_or(|person| sender == Some(person.mri.as_str()));
         let sent = self.sent().is_none_or(|(start, end)| (start..end).contains(&at));
         from && sent
-    }
-
-    /// Whether any filter but the kind is on.
-    #[must_use]
-    pub fn any(&self) -> bool {
-        self.date.is_some() || self.from.is_some() || self.attachment || self.mentions
     }
 }
 
@@ -265,6 +263,7 @@ impl ChatFind {
         let changed = self.filters.kind != kind;
         self.filters.kind = kind;
         if kind == Kind::Files {
+            self.filters.from = None;
             self.filters.attachment = false;
             self.filters.mentions = false;
         }

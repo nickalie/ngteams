@@ -12,7 +12,6 @@
 use std::fmt::Write as _;
 
 use serde_json::{Value, json};
-use time::OffsetDateTime;
 
 use super::{Path, SubstrateSearch, fresh_id};
 
@@ -76,14 +75,6 @@ pub struct FindFilters {
     pub attachment: bool,
     /// Only the messages that mention the account, by its object id.
     pub mentions: Option<String>,
-}
-
-impl FindFilters {
-    /// Whether any filter is on.
-    #[must_use]
-    pub fn any(&self) -> bool {
-        self.sent.is_some() || self.attachment || self.mentions.is_some()
-    }
 }
 
 impl SubstrateSearch {
@@ -199,16 +190,5 @@ fn filter_terms(filters: &FindFilters) -> String {
 
 /// A time (ms since the epoch) as the query writes it: `2026-11-30T21:00:00.000Z`.
 fn utc(ms: i64) -> String {
-    let time =
-        OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000).unwrap_or(OffsetDateTime::UNIX_EPOCH);
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        time.year(),
-        u8::from(time.month()),
-        time.day(),
-        time.hour(),
-        time.minute(),
-        time.second(),
-        time.millisecond()
-    )
+    crate::calendar::iso_utc(ms).unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_owned())
 }

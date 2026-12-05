@@ -8,8 +8,8 @@
 //!   is a brand chip with its ×, at the start of the row.
 //! - **A search** starts as typing rests ([`TYPING_REST`]) or on Enter: the store's messages of the conversation at
 //!   once ([`Core::search`]), then the service's (`SearchScope::InConversation`), which also holds the messages older
-//!   than the store, merged and the newest first. A page of 25 more comes from the service as the list reaches its
-//!   end. A filter of attachments or mentions is the service's alone; the date and the sender are applied to the
+//!   than the store, merged and the newest first. As the list reaches its end, the store's older hits come first,
+//!   then the service's next page of 25. A filter of attachments or mentions is the service's alone; the date and the sender are applied to the
 //!   store's hits too. Files come from the service.
 //! - **The results** are grouped by month ("This month", "October 2026"): each with the sender's face and name ("You",
 //!   and in a channel "posted" or "replied"), its date, the text with the matched words marked (Teams' marigold) and
@@ -36,7 +36,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use teams_core::{FindIn, SearchScope};
-use teams_proto::{FindFilters, FindPlace, FoundFile, FoundMessage};
+use teams_proto::{FindFilters, FindPlace, FoundFile, FoundMessage, PAGE};
 
 use crate::bridge::Core;
 use crate::people::{self, Picture};
@@ -60,10 +60,10 @@ pub const WIDTH: f32 = 420.0;
 pub const PLACEHOLDER: &str = "Enter a search keyword...";
 /// How long typing rests before what is typed is searched.
 pub const TYPING_REST: Duration = Duration::from_millis(400);
-/// The service's page: what each read asks.
-const PAGE: u32 = 25;
 /// How many pages a sender's filter reads at most to find one hit (the service doesn't filter by sender here).
 const SENDER_PAGES: u32 = 4;
+/// How far (the service's `from`) a list the sender's filter leaves empty reads on.
+const READ_ON_TO: u32 = 1000;
 /// How near the list's end (px) the next page is read.
 const MORE_AT: f32 = 48.0;
 
@@ -149,7 +149,7 @@ pub struct ChatFind {
     /// The query searched, and what it found.
     query: String,
     found: Found,
-    /// The service's next page, and whether it answered the first.
+    /// Where the service's next page starts (its `from`).
     next: u32,
     highlighted: Option<usize>,
     scroll: ScrollHandle,
@@ -404,10 +404,12 @@ impl ChatFind {
                 if this.query != query {
                     return;
                 }
+                this.asking = None;
                 let stored_more = this.store_next.is_some();
                 match page {
-                    Some((hits, more)) => {
+                    Some(Served { hits, more, next }) => {
                         this.served_more = more;
+                        this.next = next;
                         this.merge(hits, more || stored_more, true, cx);
                     }
                     None if matches!(shown, Ok(true)) => this.merge(Vec::new(), stored_more, true, cx),
@@ -452,22 +454,37 @@ impl ChatFind {
         cx.notify();
     }
 
-    /// Takes `page` into the hits shown (each message once, the newest first); `fresh` when the service's page
-    /// follows the search, not the list's end. `more` is the service's.
+    /// Takes `page` into the hits shown (each message once, the newest first, a message already shown taking the
+    /// files the service names); `fresh` for any page of a new search, not of the list's end. `more` when the store
+    /// or the service has more. A list left empty while more are left reads on.
     fn merge(&mut self, page: Vec<FindHit>, more: bool, fresh: bool, cx: &mut Context<Self>) {
         self.reading_more = false;
         let mut hits = match &mut self.found {
             Found::Hits { hits, .. } if !fresh || !hits.is_empty() => std::mem::take(hits),
             _ => Vec::new(),
         };
-        let known: HashSet<String> = hits.iter().map(|hit| hit.hit.target.message.clone()).collect();
-        hits.extend(page.into_iter().filter(|hit| !known.contains(&hit.hit.target.message)));
+        let known: HashMap<String, usize> = hits
+            .iter()
+            .enumerate()
+            .map(|(at, hit)| (hit.hit.target.message.clone(), at))
+            .collect();
+        for hit in page {
+            match known.get(&hit.hit.target.message) {
+                Some(&at) if hits[at].files.is_empty() => hits[at].files = hit.files,
+                Some(_) => {}
+                None => hits.push(hit),
+            }
+        }
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.hit.target.arrival_time));
-        self.next = self.next.max(PAGE);
+        let empty = hits.is_empty();
+        let more = more && !(empty && self.next >= READ_ON_TO);
         self.found = Found::Hits { hits, more };
         self.read_pictures(cx);
         search::trace_hits(&self.trace, "chat-find", &self.shown_hits());
         cx.notify();
+        if empty && more {
+            self.read_more(cx);
+        }
     }
 
     fn shown_hits(&self) -> Vec<Hit> {
@@ -480,7 +497,8 @@ impl ChatFind {
             Found::Hits { more, .. } | Found::Files { more, .. } => *more,
             _ => false,
         };
-        if !more || self.reading_more || self.query.is_empty() {
+        // an ask still running (the search's first) reads no more, as dropping it would lose its page
+        if !more || self.reading_more || self.asking.is_some() || self.query.is_empty() {
             return;
         }
         self.reading_more = true;
@@ -501,11 +519,11 @@ impl ChatFind {
                 core.search_service(query.clone(), scope)
                     .await
                     .ok()
-                    .map(|found| (Vec::new(), found.files, found.more))
+                    .map(|found| (Vec::new(), found.files, found.more, from + PAGE))
             } else {
                 served(&*core, &query, &searched, &filters, from)
                     .await
-                    .map(|(hits, more)| (hits, Vec::new(), more))
+                    .map(|served| (served.hits, Vec::new(), served.more, served.next))
             };
             let _ = this.update(cx, |this, cx| this.more_read(&query, page, cx));
         }));
@@ -521,20 +539,22 @@ impl ChatFind {
         self.merge(hits, next.is_some() || self.served_more, false, cx);
     }
 
-    fn more_read(&mut self, query: &str, page: Option<(Vec<FindHit>, Vec<FoundFile>, bool)>, cx: &mut Context<Self>) {
+    fn more_read(&mut self, query: &str, page: Option<MoreRead>, cx: &mut Context<Self>) {
         if self.query != query {
             return;
         }
         self.reading_more = false;
         self.asking = None;
-        self.next += PAGE;
+        if let Some((.., next)) = &page {
+            self.next = *next;
+        }
         match (page, &mut self.found) {
-            (Some((_, page, more)), Found::Files { files, more: had }) => {
+            (Some((_, page, more, _)), Found::Files { files, more: had }) => {
                 files.extend(page);
                 *had = more;
                 cx.notify();
             }
-            (Some((hits, _, more)), Found::Hits { .. }) => {
+            (Some((hits, _, more, _)), Found::Hits { .. }) => {
                 self.served_more = more;
                 self.merge(hits, more, false, cx);
             }
@@ -766,16 +786,28 @@ async fn stored(
     (hits, next)
 }
 
-/// The service's page of `query` from `from`, and whether it has more; `None` when it didn't answer. With a sender's
-/// filter, the pages are read on until one holds a hit of theirs ([`SENDER_PAGES`] at most).
-async fn served(
-    core: &dyn Core,
-    query: &str,
-    searched: &Searched,
-    filters: &Filters,
-    from: u32,
-) -> Option<(Vec<FindHit>, bool)> {
+/// A page the list's end read: its messages, its files, whether more are left, and where the next page starts.
+type MoreRead = (Vec<FindHit>, Vec<FoundFile>, bool, u32);
+
+/// What the service answered: its hits, whether it has more, and where its next page starts.
+struct Served {
+    hits: Vec<FindHit>,
+    more: bool,
+    next: u32,
+}
+
+/// The service's page of `query` from `from`; `None` when it didn't answer. With a sender's filter, the pages are read
+/// on until one holds a hit of theirs ([`SENDER_PAGES`] at most). A channel whose team's group isn't known isn't asked:
+/// the store answers alone.
+async fn served(core: &dyn Core, query: &str, searched: &Searched, filters: &Filters, from: u32) -> Option<Served> {
     let place = match &searched.channel {
+        Some(group_id) if group_id.is_empty() => {
+            return Some(Served {
+                hits: Vec::new(),
+                more: false,
+                next: from,
+            });
+        }
         Some(group_id) => FindPlace::Channel {
             group_id: group_id.clone(),
         },
@@ -789,7 +821,10 @@ async fn served(
             filters: FindFilters {
                 sent: filters.sent(),
                 attachment: filters.attachment,
-                mentions: filters.mentions.then(|| oid(core.me())),
+                mentions: filters
+                    .mentions
+                    .then(|| teams_proto::object_id(core.me()).map(str::to_owned))
+                    .flatten(),
             },
             from,
         });
@@ -801,12 +836,20 @@ async fn served(
             .map(|message| service_hit(core, message, query, searched))
             .filter(|hit| filters.passes(hit.sender.as_deref(), hit.hit.target.arrival_time))
             .collect();
-        if !hits.is_empty() || !found.more || filters.from.is_none() {
-            return Some((hits, found.more));
-        }
         from += PAGE;
+        if !hits.is_empty() || !found.more || filters.from.is_none() {
+            return Some(Served {
+                hits,
+                more: found.more,
+                next: from,
+            });
+        }
     }
-    Some((Vec::new(), true))
+    Some(Served {
+        hits: Vec::new(),
+        more: true,
+        next: from,
+    })
 }
 
 /// A service's message as a hit: "You" for the account, the words of `query` marked when the service marked none, a
@@ -849,9 +892,4 @@ fn service_hit(core: &dyn Core, message: FoundMessage, query: &str, searched: &S
         placed,
         files: message.files.into_iter().map(SharedString::from).collect(),
     }
-}
-
-/// An account's object id, from its MRI (`8:orgid:<oid>`).
-fn oid(mri: &str) -> String {
-    mri.rsplit(':').next().unwrap_or(mri).to_owned()
 }

@@ -267,8 +267,6 @@ fn find_s_filters_go_before_the_scope() {
         attachment: true,
         mentions: Some("00000000-0000-4000-8000-00000000000A".to_owned()),
     };
-    assert!(filters.any());
-    assert!(!FindFilters::default().any());
     let ask = SubstrateSearch::in_conversation("zeppelin", AB, &FindPlace::Chat, &filters, 0);
     let asked = ask.body()["entityRequests"][0]["query"]["queryString"]
         .as_str()

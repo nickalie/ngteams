@@ -278,7 +278,7 @@ const MESSAGES: &str = "SELECT m.chat_id, m.id, m.root_id, s.text, u.id AS owner
      AND ($5 = '' OR s.chat_id = $5) AND m.id >= $6 AND m.id < $7 \
      ORDER BY m.id DESC LIMIT $3 OFFSET $4";
 
-/// Where a message search looks: one chat (`within`, every chat the reader is in when `None`), and the messages that
+/// Where a message search looks: one chat (`chat`, every chat the reader is in when `None`), and the messages that
 /// arrived in `sent` (ms, the end left out).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Within {

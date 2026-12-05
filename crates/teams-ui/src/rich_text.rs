@@ -1701,8 +1701,16 @@ fn found_highlights(block: &TextBlock, draw: &Draw<'_>) -> Vec<(Range<usize>, Hi
     if found.is_empty() {
         return styled;
     }
-    let mark = crate::chat_find::found_mark();
-    // the kit's highlights must not overlap: a styled piece keeps only what lies outside the found words
+    over_styled(styled, found, crate::chat_find::found_mark())
+}
+
+/// `styled` with `found` (sorted, apart) drawn in `mark` over it; the kit's highlights must not overlap, so a styled
+/// piece keeps only what lies outside the found words.
+fn over_styled(
+    styled: Vec<(Range<usize>, HighlightStyle)>,
+    found: Vec<Range<usize>>,
+    mark: HighlightStyle,
+) -> Vec<(Range<usize>, HighlightStyle)> {
     let mut drawn: Vec<(Range<usize>, HighlightStyle)> = styled
         .into_iter()
         .flat_map(|(range, style)| outside(range, &found).into_iter().map(move |piece| (piece, style)))
@@ -1776,4 +1784,45 @@ fn text_block(draw: &Draw<'_>, path: &[usize], block: &TextBlock, place: Option<
         .when(block.indent > 0, |div| div.pl(px(INDENT * f32::from(block.indent))))
         .child(text)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn found_words_cut_the_styled_pieces_they_meet() {
+        let bold = HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..HighlightStyle::default()
+        };
+        let link = HighlightStyle {
+            color: Some(gpui::blue()),
+            ..HighlightStyle::default()
+        };
+        let mark = HighlightStyle {
+            background_color: Some(gpui::yellow()),
+            ..HighlightStyle::default()
+        };
+        // "the zeppelin flew over the zeppelin field": bold over 0..20, a link over 27..42
+        let styled = vec![(0..20, bold), (27..42, link)];
+        let found = vec![4..12, 27..35];
+        let drawn = over_styled(styled, found, mark);
+        let ranges: Vec<Range<usize>> = drawn.iter().map(|(range, _)| range.clone()).collect();
+        assert_eq!(ranges, [0..4, 4..12, 12..20, 27..35, 35..42]);
+        assert!(ranges.windows(2).all(|pair| pair[0].end <= pair[1].start), "apart");
+        assert_eq!(drawn[1].1, mark);
+        assert_eq!(drawn[2].1, bold);
+        assert_eq!(drawn[4].1, link);
+    }
+
+    #[test]
+    fn outside_keeps_what_no_word_covers() {
+        let whole: Vec<Range<usize>> = std::iter::once(0..10).collect();
+        let past: Vec<Range<usize>> = std::iter::once(12..14).collect();
+        assert_eq!(outside(0..10, &[]), whole);
+        assert_eq!(outside(0..10, &whole), Vec::<Range<usize>>::new());
+        assert_eq!(outside(2..10, &[0..4, 6..7, 9..12]), [4..6, 7..9]);
+        assert_eq!(outside(0..10, &past), whole);
+    }
 }

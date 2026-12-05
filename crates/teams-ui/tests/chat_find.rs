@@ -343,6 +343,7 @@ fn ctrl_f_in_a_chat_opens_find_in_chat_beside_it_with_the_keyboard_in_its_box() 
     // the header's button closes it, and opens it again
     click(cx, "chat-header-find");
     assert!(pane(&shell, cx).is_none());
+    assert_eq!(changes(&written, "closed")[0]["conversation"], AB);
     click(cx, "chat-header-find");
     assert!(pane(&shell, cx).is_some());
 }
@@ -424,8 +425,11 @@ fn the_service_s_older_hits_are_merged_and_its_next_page_read_at_the_list_s_end(
         let mut answer = rig.core.service_answer.lock().unwrap();
         answer.messages = vec![
             served("500", LAB_B, "an older zeppelin", NOON - 200 * MINUTE),
-            // the service finds one the store holds too: shown once
-            served(&ZEPPELINS.to_string(), LAB_B, "zeppelin number", NOON),
+            // the service finds one the store holds too: shown once, with the files the service names
+            FoundMessage {
+                files: vec!["zeppelin plan.docx".to_owned()],
+                ..served(&ZEPPELINS.to_string(), LAB_B, "zeppelin number", NOON)
+            },
         ];
         answer.more = true;
     }
@@ -434,6 +438,12 @@ fn the_service_s_older_hits_are_merged_and_its_next_page_read_at_the_list_s_end(
     let shown = ids(&find, cx);
     assert_eq!(shown.len(), MAX_HITS + 1);
     assert_eq!(shown.last().map(String::as_str), Some("500"), "the oldest last");
+    let files = cx.update(|_, cx| find.read(cx).hits()[0].files.clone());
+    assert_eq!(
+        files,
+        ["zeppelin plan.docx"],
+        "the store's copy takes the service's files"
+    );
     let marked = cx.update(|_, cx| find.read(cx).hits().last().unwrap().hit.matched.clone());
     assert_eq!(marked, vec![9..17], "its words marked when the service marked none");
     // the store's older hits first, then the service's next page
@@ -451,6 +461,73 @@ fn the_service_s_older_hits_are_merged_and_its_next_page_read_at_the_list_s_end(
         Found::Hits { more: false, .. }
     ));
     assert_eq!(ids(&find, cx).len(), ZEPPELINS + 1);
+}
+
+#[test]
+fn the_list_s_end_waits_for_the_service_s_first_page() {
+    let rig = seeded();
+    *rig.core.hold_service.lock().unwrap() = true;
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    assert_eq!(
+        ids(&find, cx).len(),
+        MAX_HITS,
+        "the store's page while the service is asked"
+    );
+    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
+    draw(cx);
+    assert!(
+        !rig.core.asked.lock().unwrap().contains(&"search_before"),
+        "nothing more read while the first ask runs"
+    );
+    let held = rig
+        .core
+        .held_service
+        .lock()
+        .unwrap()
+        .pop()
+        .expect("the service is asked");
+    let mut answer = rig.core.service_answer.lock().unwrap().clone();
+    answer.messages = vec![served("500", LAB_B, "an older zeppelin", NOON - 200 * MINUTE)];
+    held.send(Ok(answer));
+    draw(cx);
+    assert!(
+        ids(&find, cx).contains(&"500".to_owned()),
+        "the service's page is merged"
+    );
+}
+
+#[test]
+fn a_sender_s_filter_reads_each_page_once_and_an_empty_list_reads_on() {
+    let rig = seeded();
+    {
+        let mut answer = rig.core.service_answer.lock().unwrap();
+        answer.messages = vec![served("500", LAB_A, "an airship", NOON - 200 * MINUTE)];
+        answer.more = true;
+    }
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = open_find(&shell, cx);
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    cx.simulate_input("airship");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let froms: Vec<u32> = rig
+        .core
+        .service_searches
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|(_, scope)| match scope {
+            SearchScope::InConversation(find) => Some(find.from),
+            _ => None,
+        })
+        .collect();
+    let pages: Vec<u32> = (0..40).map(|page| page * teams_proto::PAGE).collect();
+    assert_eq!(froms, pages, "each page once, on to the furthest");
+    assert!(matches!(
+        cx.update(|_, cx| find.read(cx).found().clone()),
+        Found::Hits { ref hits, more: false } if hits.is_empty()
+    ));
 }
 
 #[test]
@@ -695,8 +772,16 @@ fn files_kind_asks_the_chat_s_files_and_opens_one() {
     }];
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = find_for(&shell, cx, "zeppelin");
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    draw(cx);
     click(cx, "chat-find-kind");
     click(cx, "chat-find-kind-files");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).filters().from.clone()),
+        None,
+        "files aren't filtered by sender"
+    );
+    assert!(cx.debug_bounds("chat-find-from").is_none(), "no From pill for files");
     assert_eq!(cx.update(|_, cx| find.read(cx).filters().kind), Kind::Files);
     let scope = rig.core.service_searches.lock().unwrap().last().unwrap().1.clone();
     assert_eq!(
@@ -800,6 +885,9 @@ fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
         "in the details' place"
     );
     assert!(cx.debug_bounds("channel-details").is_none());
+    click(cx, "channel-header-details");
+    assert!(pane(&shell, cx).is_none(), "the details close Find in channel");
+    assert!(cx.update(|_, cx| shell.read(cx).channel_details_open(CHANNEL)));
 }
 
 #[test]
@@ -826,4 +914,18 @@ fn a_month_s_heading_and_a_date_s_range() {
         (day(2026, 12, 1), day(2026, 12, 6))
     );
     assert_eq!(DateFilter::Days(first, last).label(), "12/01/2026 - 12/05/2026");
+}
+
+#[test]
+fn a_day_whose_midnight_a_clock_change_skips_starts_at_its_first_hour() {
+    let havana = chrono_tz::America::Havana;
+    let now = havana.with_ymd_and_hms(2026, 3, 8, 12, 0, 0).unwrap();
+    let utc = |d, h| Utc.with_ymd_and_hms(2026, 3, d, h, 0, 0).unwrap().timestamp_millis();
+    assert_eq!(
+        DateFilter::Today.range(&now),
+        (utc(8, 5), utc(9, 4)),
+        "from 01:00, to the next midnight"
+    );
+    let before = havana.with_ymd_and_hms(2026, 3, 7, 12, 0, 0).unwrap();
+    assert_eq!(DateFilter::Today.range(&before), (utc(7, 5), utc(8, 5)), "up to 01:00");
 }

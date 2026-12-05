@@ -216,6 +216,9 @@ pub struct FakeCore {
     pub service_answer: Mutex<SearchAnswer>,
     /// Every search asked of the service, its query and scope, in order.
     pub service_searches: Mutex<Vec<(String, SearchScope)>>,
+    /// While set, a search of the service is held in `held_service` for the test to answer.
+    pub hold_service: Mutex<bool>,
+    pub held_service: Mutex<Vec<Answer<SearchAnswer>>>,
     /// The account's teams as the store has them; `None` before a read settled them.
     pub teams: Mutex<Option<Vec<Team>>>,
     /// Synthetic channel responses, keyed by sections/thread:<id>/preferences:<id>/email:<id>.
@@ -1658,6 +1661,12 @@ impl Core for FakeCore {
     fn search_service(&self, query: String, scope: SearchScope) -> Reply<SearchAnswer> {
         locked(&self.service_searches).push((query, scope));
         let answer = locked(&self.service_answer).clone();
+        if *locked(&self.hold_service) {
+            locked(&self.asked).push("search_service");
+            let (held, reply) = Reply::later();
+            locked(&self.held_service).push(held);
+            return reply;
+        }
         self.answer("search_service", || answer)
     }
 

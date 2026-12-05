@@ -18,7 +18,8 @@ impl Shell {
         self.finds.get(shown).map(|(find, _)| find)
     }
 
-    /// Ctrl+F: Find in chat over the conversation shown, its box taking the keyboard, empty. Nothing without one.
+    /// Ctrl+F: Find in chat over the conversation shown, its box taking the keyboard (empty when new, else its query
+    /// selected). Nothing without one.
     pub fn find_in_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(searched) = self.searched(cx) else {
             return;
@@ -147,8 +148,8 @@ impl Shell {
                         Main::Chat(id) | Main::Channel(id) => id.clone(),
                         _ => return,
                     };
-                    if this.finds.contains_key(&shown) {
-                        this.close_find(&shown, window, cx);
+                    if let Some((find, _)) = this.finds.get(&shown) {
+                        find.clone().update(cx, ChatFind::close);
                     } else {
                         this.find_in_chat(window, cx);
                     }
