@@ -12,7 +12,8 @@
 //! The flows: the store's sections; search, also with no match; an app's details and Add for oneself, then "Manage
 //! your apps"; Add to a chat and the chat's apps; Add to a team and Manage team's Apps; Remove in each place; a refused
 //! add and a refused remove in each place; a store of many apps, a long name, no picture, and a picture on a host that
-//! is not Microsoft's CDN. Each in Teams Light, the main ones in Teams Dark too.
+//! is not Microsoft's CDN; a Copilot agent's details and Add, Add and Open of Workflows, Open of an added bot app, and
+//! hostile HTML in a description. Each in Teams Light, the main ones in Teams Dark too.
 //!
 //! Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`. Every app, chat,
 //! team and person is made up.
@@ -100,6 +101,16 @@ const OFF_CDN: &str = "00000000-0000-4000-8000-00000000c002";
 const OFF_CDN_FILE: &str = "made-up-off-cdn_largeImage.png";
 /// The odd store's popular apps.
 const MANY: usize = 30;
+/// The agent store's Copilot agent: no bot, no tab, a declarative agent that works in Office too.
+const AGENT: &str = "00000000-0000-4000-8000-00000000c101";
+/// The agent store's copy of Workflows: its bot is the Workflows bot.
+const WORKFLOWS_APP: &str = "00000000-0000-4000-8000-00000000c102";
+/// The agent store's app whose description is hostile HTML among the tags stores write.
+const HOSTILE: &str = "00000000-0000-4000-8000-00000000c103";
+/// The agent store's app whose description holds only tags that stores do not write.
+const HOSTILE_BARE: &str = "00000000-0000-4000-8000-00000000c104";
+/// The file name of the hostile descriptions' picture, on a host the mock serves: no request may name it.
+const HOSTILE_FILE: &str = "made-up-hostile_largeImage.png";
 
 // Places in the 1280 × 800 window (the tour's `tour-apps-*.png`).
 const RAIL_STORE: (u32, u32) = (37, 245);
@@ -109,6 +120,7 @@ const POLLS_TILE: (u32, u32) = (480, 550);
 const DETAILS_ADD: (u32, u32) = (350, 143);
 const GEAR: (u32, u32) = (1243, 71);
 const STORE_MIDDLE: (u32, u32) = (674, 560);
+const DIALOG_MIDDLE: (u32, u32) = (640, 450);
 const AWAY: (u32, u32) = (1200, 760);
 
 pub(super) fn main() -> ExitCode {
@@ -176,7 +188,7 @@ pub(super) struct Qa<'a> {
 type Check = (&'static str, fn(&mut Qa<'_>) -> SandboxResult);
 
 /// The flows, in the order a user meets them (each leaves the window as the next expects it).
-const CHECKS: [Check; 13] = [
+const CHECKS: [Check; 14] = [
     ("rail_store_opens_the_org_s_and_popular_apps", rail_opens_the_store),
     ("search_finds_by_name_and_maker_and_says_none", search),
     ("details_show_what_the_app_does_and_add_it_for_me", details_and_add),
@@ -190,6 +202,10 @@ const CHECKS: [Check; 13] = [
     ("a_refused_add_to_a_chat_says_so", refused_chat_add),
     ("a_refused_remove_says_so_and_keeps_the_app", refused_removes),
     ("many_apps_a_long_name_no_picture_and_an_off_cdn_picture", odd_store),
+    (
+        "an_agent_workflows_open_and_hostile_html_descriptions",
+        agents_and_workflows,
+    ),
 ];
 
 fn run_checks(sandbox: &Sandbox) -> SandboxResult<usize> {
@@ -812,6 +828,107 @@ fn odd_store(qa: &mut Qa<'_>) -> SandboxResult {
     Ok(())
 }
 
+/// The agent store read: its apps are in the store's listing.
+fn agent_store(qa: &mut Qa<'_>, id: &str) -> SandboxResult<Value> {
+    qa.plain_store()?;
+    qa.ask("agent-store")?;
+    qa.act("refresh")?;
+    qa.state_until("the agent store read", |state| holds(&state["store"]["org"], id))
+}
+
+fn agents_and_workflows(qa: &mut Qa<'_>) -> SandboxResult {
+    qa.ask("agent-apps")?;
+    agent_store(qa, AGENT)?;
+    qa.hover(AWAY)?;
+    qa.shots("agent-store")?;
+    qa.act("search Research")?;
+    qa.state_until("the search finding the agent", |state| {
+        holds(&state["store"]["found"], AGENT)
+    })?;
+    qa.hover(AWAY)?;
+    qa.shots("agent-search")?;
+    qa.act("search ")?;
+    // a Copilot agent: Add for the account; it has no bot, so the details stay and say Added
+    qa.act(&format!("details {AGENT}"))?;
+    qa.state_until("the agent's details", |state| state["dialog"]["kind"] == "details")?;
+    qa.hover(AWAY)?;
+    qa.shots("agent-details")?;
+    qa.input.scroll(DIALOG_MIDDLE.0, DIALOG_MIDDLE.1, 10)?;
+    qa.shots("agent-details-bottom")?;
+    qa.act("add")?;
+    qa.added_until("personal", "Add of the agent", |held| held.iter().any(|id| id == AGENT))?;
+    qa.state_until("the agent added, its details still open", |state| {
+        state["dialog"]["kind"] == "details" && state["dialog"]["added"] == true
+    })?;
+    qa.shots("agent-added")?;
+    qa.act("close")?;
+    hostile_descriptions(qa)?;
+    workflows_add_and_open(qa)?;
+    // an added app with a bot: Open in its details opens its bot's chat
+    qa.plain_store()?;
+    qa.act(&format!("details {HELPER}"))?;
+    qa.state_until("Made-up Helper's details, added", |state| {
+        state["dialog"]["kind"] == "details" && state["dialog"]["added"] == true
+    })?;
+    qa.act("open")?;
+    qa.state_until("Open: the bot's chat", |state| {
+        state["dialog"]["kind"].is_null() && in_bot_chat(state)
+    })?;
+    qa.hover(AWAY)?;
+    qa.shots("helper-open")
+}
+
+/// Hostile HTML in two descriptions: drawn as sanitized text, its picture never asked for.
+fn hostile_descriptions(qa: &mut Qa<'_>) -> SandboxResult {
+    for (id, name) in [(HOSTILE, "html-details"), (HOSTILE_BARE, "html-bare-details")] {
+        agent_store(qa, id)?;
+        qa.act(&format!("details {id}"))?;
+        qa.state_until("the hostile app's details", |state| {
+            state["dialog"]["kind"] == "details"
+        })?;
+        qa.hover(AWAY)?;
+        qa.shots(name)?;
+        let asked = qa.ask(&format!("requests ANY {HOSTILE_FILE}"))?;
+        ensure(asked["count"] == 0, || {
+            format!("the description's picture was asked for: {asked}")
+        })?;
+        qa.act("close")?;
+    }
+    Ok(())
+}
+
+/// Add and Open of Workflows open the Workflows app on its Home; its Chat tab starts a new conversation.
+fn workflows_add_and_open(qa: &mut Qa<'_>) -> SandboxResult {
+    agent_store(qa, WORKFLOWS_APP)?;
+    qa.act(&format!("details {WORKFLOWS_APP}"))?;
+    qa.state_until("Workflows' details", |state| state["dialog"]["kind"] == "details")?;
+    qa.act("add")?;
+    qa.added_until("personal", "Add of Workflows", |held| {
+        held.iter().any(|id| id == WORKFLOWS_APP)
+    })?;
+    qa.state_until("Add: the Workflows app on its Home", |state| {
+        state["dialog"]["kind"].is_null() && state["main"] == "Workflows" && state["workflows"] == "Home"
+    })?;
+    qa.hover(AWAY)?;
+    qa.shots("workflows-added")?;
+    qa.act("workflows-chat")?;
+    qa.state_until("the Workflows Chat tab", |state| state["workflows"] == "Chat")?;
+    qa.hover(AWAY)?;
+    qa.shots("workflows-chat")?;
+    agent_store(qa, WORKFLOWS_APP)?;
+    qa.act(&format!("details {WORKFLOWS_APP}"))?;
+    qa.state_until("Workflows' details, added", |state| {
+        state["dialog"]["kind"] == "details" && state["dialog"]["added"] == true
+    })?;
+    qa.hover(AWAY)?;
+    qa.shots("workflows-details-added")?;
+    qa.act("open")?;
+    qa.state_until("Open: the Workflows app on its Home", |state| {
+        state["dialog"]["kind"].is_null() && state["main"] == "Workflows" && state["workflows"] == "Home"
+    })?;
+    qa.shot("workflows-open").map(|_| ())
+}
+
 // --- the child: the app on the mock ---
 
 /// One account's mock token, for the transport and the push channel alike; it never runs out in a test.
@@ -1032,6 +1149,21 @@ impl Probe {
                     .count();
                 json!({"count": count})
             }
+            "agent-apps" => {
+                for definition in agent_definitions() {
+                    self.mock.add_app(definition);
+                }
+                json!({"defined": true})
+            }
+            "agent-store" => {
+                let ids = [AGENT, WORKFLOWS_APP, HOSTILE, HOSTILE_BARE].map(|id| json!({"id": id}));
+                let store = json!({"appCategoriesDictionary": {
+                    "adminPreInstalledApps": {"apps": ids, "totalAppsCount": ids.len()},
+                    "popularApps": {"apps": [{"id": HELPER}], "totalAppsCount": 1},
+                }});
+                self.block(self.mock.answer_next("POST", "users/apps/store", 200, &store));
+                json!({"agent": true})
+            }
             "odd-store" => {
                 let (store, definitions) = odd_store_answers();
                 self.block(self.mock.answer_next("POST", "users/apps/store", 200, &store));
@@ -1075,6 +1207,36 @@ fn odd_store_answers() -> (Value, Value) {
         "popularApps": {"apps": popular, "totalAppsCount": MANY},
     }});
     (store, Value::Array(definitions))
+}
+
+/// The agent store's made-up apps: a Copilot agent, a copy of Workflows, and two apps with hostile descriptions.
+fn agent_definitions() -> [Value; 4] {
+    let picture = format!("https://res.cdn.office.net/teamsappdata/evergreen-assets/apps/{HOSTILE_FILE}");
+    [
+        json!({"id": AGENT, "name": "Made-up Research Agent", "developerName": "Made-up Maker", "version": "1.0.0",
+               "shortDescription": "Finds made-up answers", "accentColor": "#5b5fc7",
+               "longDescription": "<p>Made-up intro for the agent.</p><b>Note</b><p>Made-up note about the agent.</p>",
+               "copilotExtensions": {"declarativeCopilots": [{"id": "declarativeAgent"}]},
+               "supportedHubs": ["Office", "Teams"], "activities": {"activityItems": [{"type": "systemDefault"}]}}),
+        json!({"id": WORKFLOWS_APP, "name": "Made-up Workflows", "developerName": "Made-up Maker", "version": "1.0.0",
+               "shortDescription": "Automate made-up work", "accentColor": "#0f6cbd",
+               "bots": [{"id": teams_ui::workflows_app::WORKFLOWS_BOT, "scopes": ["personal", "team", "groupChat"]}]}),
+        json!({"id": HOSTILE, "name": "Made-up Hostile Markup", "developerName": "Made-up Maker", "version": "1.0.0",
+               "shortDescription": "Its description is hostile HTML", "accentColor": "#c50f1f",
+               "longDescription": format!(concat!(
+                   "<p>Made-up <b>bold <i>italic <u>underlined</u></i></b> words.</p>",
+                   "<script>document.title='made-up script ran'</script><style>p {{ color: red }}</style>",
+                   "<p><img src=\"{picture}\" onerror=\"alert(1)\" alt=\"made-up picture\"></p>",
+                   "<p><a href=\"javascript:alert(1)\">made-up script link</a> and ",
+                   "<a href=\"https://example.test/made-up\">a made-up link</a>.</p>",
+                   "<iframe src=\"https://example.test/frame\"></iframe>",
+                   "<div><span><b><a href=\"https://example.test/nested\">nested <i>deep</i></a></b></span></div>",
+                   "<ul><li>made-up one</li><li>made-up two</li></ul>"), picture = picture)}),
+        json!({"id": HOSTILE_BARE, "name": "Made-up Bare Markup", "developerName": "Made-up Maker", "version": "1.0.0",
+               "shortDescription": "Its description has only unknown tags", "accentColor": "#8764b8",
+               "longDescription": format!(
+                   "Made-up text <img src=\"{picture}\" onerror=\"alert(1)\"><script>alert(1)</script> ends here.")}),
+    ]
 }
 
 /// Answers each question the parent writes to `ask`, one `answer <json>` line each.
@@ -1258,6 +1420,25 @@ fn act(what: &str, arg: &str, shell: &Entity<Shell>, window: &mut Window, cx: &m
             let page = shell.read(cx).manage_team().cloned().ok_or("Manage team isn't open")?;
             page.update(cx, teams_ui::manage_team::ManageTeam::remove_app);
         }
+        _ => return act_on_opened(what, shell, window, cx),
+    }
+    Ok(())
+}
+
+/// Does `what` in the app's details or the Workflows app, as the button of that name does.
+fn act_on_opened(what: &str, shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> Result<(), String> {
+    match what {
+        "open" => dialog_of::<AppDetailsDialog>(shell, cx)?.update(cx, AppDetailsDialog::open),
+        "workflows-chat" => {
+            let app = shell
+                .read(cx)
+                .workflows()
+                .cloned()
+                .ok_or("the Workflows app isn't open")?;
+            app.update(cx, |app, cx| {
+                app.show_tab(teams_ui::workflow_dialog::AppTab::Chat, window, cx);
+            });
+        }
         _ => return Err(format!("unknown action {what}")),
     }
     Ok(())
@@ -1285,6 +1466,7 @@ pub(super) fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         "store": store,
         "dialog": dialog_state(shell, cx),
         "manage_team": manage_team,
+        "workflows": shell_read.workflows().map(|app| format!("{:?}", app.read(cx).tab())),
     })
 }
 

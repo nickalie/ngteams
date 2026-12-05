@@ -2,7 +2,9 @@
 //!: the chat with its app's name and tile in the list, the header and beside its
 //! messages ("chat"); a bot chat nobody wrote in yet, with its app's intro ("intro"); a group chat's mention picker
 //! offering the bot of an app added to it after the members ("picker"); the app's About from the bot chat's header
-//! ("about"). Screenshots go to `target/ui-shots/bot-chat-*.png`. Never reaches a tenant.
+//! ("about"); a group chat with a bot, its name and count of people without the bot, the line of the app's add and
+//! the people flyout's "Agents (1)" ("bots"). Screenshots go to `target/ui-shots/bot-chat-*.png`. Never reaches a
+//! tenant.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -36,7 +38,7 @@ mod fixture;
 use fixture::{Running, Sandbox, SandboxResult, sandbox_or_skip};
 
 const CHILD: &str = "TEAMS_UI_BOT_CHAT_WINDOW";
-const PAGES: [&str; 4] = ["chat", "intro", "picker", "about"];
+const PAGES: [&str; 5] = ["chat", "intro", "picker", "about", "bots"];
 /// The made-up apps' bots and their chats with the account.
 const HELPER_APP: &str = "00000000-0000-4000-8000-00000000a004";
 const HELPER_BOT: &str = "00000000-0000-4000-8000-00000000b004";
@@ -46,6 +48,8 @@ const HELPER_CHAT: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000
 const POLLS_CHAT: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000b005@unq.gbl.spaces";
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
+/// A group chat with no topic that Made-up Polls was added to.
+const BOTS_GROUP: &str = "19:0000000000000000000000000000bots@thread.v2";
 const LAB_C: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
 const TILE: &str = "https://res.cdn.office.net/teamsappdata/evergreen-assets/apps/made-up-helper_largeImage.png";
 /// A made-up app tile: the app's own icon stands in for it.
@@ -96,9 +100,14 @@ fn shot(sandbox: &Sandbox, theme: &str, name: &str, page: &str) -> SandboxResult
     let mode = format!("{theme}:{page}");
     let child = sandbox.spawn(&std::env::current_exe()?, &[], &[(CHILD, &mode)])?;
     let mut running = Running::new(child)?;
-    running
-        .line_where(Duration::from_secs(90), |line| line == "ready")
+    let line = running
+        .line_where(Duration::from_secs(90), |line| {
+            line == "ready" || line.starts_with("wrong ")
+        })
         .map_err(|error| running.fail(&format!("no ready: {error:?}")))?;
+    if line != "ready" {
+        return Err(running.fail(&line));
+    }
     let file = format!("bot-chat-{page}-{name}.png");
     let png = sandbox.screenshot(&file, true)?;
     let kept = shots()?.join(&file);
@@ -241,6 +250,7 @@ fn seed(core: &FakeCore) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(GROUP.to_owned(), vec![apps[1].clone()]);
+    seed_bots_group(core, at);
     core.app_pictures
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -250,6 +260,52 @@ fn seed(core: &FakeCore) {
                 format: PastedFormat::Png,
                 bytes: TILE_PNG.to_vec(),
             }),
+        );
+}
+
+/// A group chat with no topic, Made-up Polls' bot among its members, and the lines of the app's add.
+fn seed_bots_group(core: &FakeCore, at: i64) {
+    let polls = format!("28:{POLLS_BOT}");
+    let event = |id: i64, kind: &str, content: String| Message {
+        message_type: kind.to_owned(),
+        ..message(BOTS_GROUP, id, LAB_B, "Synthetic Bee", &content)
+    };
+    core.conversations
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(chat(BOTS_GROUP, ConversationKind::Group, None, at + 90_000));
+    core.messages
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            BOTS_GROUP.to_owned(),
+            vec![
+                message(BOTS_GROUP, at, LAB_C, "Synthetic Sea", "<p>Shall we vote on lunch?</p>"),
+                event(
+                    at + 30_000,
+                    "ThreadActivity/AddMember",
+                    format!("<addmember><eventtime>1</eventtime><initiator>{LAB_B}</initiator><target>{polls}</target></addmember>"),
+                ),
+                event(
+                    at + 30_001,
+                    "ThreadActivity/AddCustomApp",
+                    format!(
+                        "<AddCustomApp><eventtime>1</eventtime><initiator>{LAB_B}</initiator><target>{POLLS_APP}</target>\
+                         <targetName>Made-up Polls</targetName><initiatorType>User</initiatorType></AddCustomApp>"
+                    ),
+                ),
+                message(BOTS_GROUP, at + 90_000, LAB_B, "Synthetic Bee", "<p>Polls is in.</p>"),
+            ],
+        );
+    core.members
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(
+            BOTS_GROUP.to_owned(),
+            [LAB_A, LAB_B, LAB_C, polls.as_str()]
+                .iter()
+                .map(|mri| Member::new(mri, None))
+                .collect(),
         );
 }
 
@@ -311,7 +367,10 @@ fn open(theme: &'static str, page: String, cx: &mut App) -> gpui::Result<()> {
             step(&shell, &page, window, cx);
             after_frames(window, 30, move |window, cx| {
                 then(&shell, &page, window, cx);
-                after_frames(window, 30, |_, _| say("ready"));
+                after_frames(window, 30, move |_, cx| match wrong(&shell, &page, cx) {
+                    Some(what) => say(&format!("wrong {what}")),
+                    None => say("ready"),
+                });
             });
         });
     })?;
@@ -324,6 +383,7 @@ fn step(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
     let chat = match page {
         "intro" => POLLS_CHAT,
         "picker" => GROUP,
+        "bots" => BOTS_GROUP,
         _ => HELPER_CHAT,
     };
     shell.update(cx, |shell, cx| shell.open_chat(chat.to_owned(), window, cx));
@@ -345,6 +405,31 @@ fn then(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
             });
         }
         "about" => shell.update(cx, |shell, cx| shell.open_bot_about(HELPER_CHAT, window, cx)),
+        "bots" => shell.update(cx, |shell, cx| shell.toggle_people(window, cx)),
         _ => {}
     }
+}
+
+/// What the "bots" page shows wrong: the chat's name or count with its bot, or no agent in the people flyout.
+fn wrong(shell: &Entity<Shell>, page: &str, cx: &App) -> Option<String> {
+    if page != "bots" {
+        return None;
+    }
+    let shell = shell.read(cx);
+    let row = shell.list().read(cx).row(BOTS_GROUP).cloned();
+    let Some(row) = row else {
+        return Some("the group chat is not listed".to_owned());
+    };
+    if row.members != 3 || row.name.contains("Polls") {
+        return Some(format!("the group chat's row: {} of {}", row.name, row.members));
+    }
+    let agents: Vec<String> = shell.people().map_or_else(Vec::new, |people| {
+        people
+            .read(cx)
+            .agents()
+            .iter()
+            .map(|agent| agent.name().to_string())
+            .collect()
+    });
+    (agents != ["Made-up Polls"]).then(|| format!("the flyout's agents: {agents:?}"))
 }
