@@ -180,7 +180,7 @@ sha256 = "e2211827155b0495a515cf517e26f130e2dcf8404c5dd72b0c7ab6afb31ec4a7"
 reason = "module declarations, documentation and an integer constant only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/lib.rs"]
-sha256 = "3c56ae936d11053309217dc49e247947292ec0361ec081b81057f9908c8d7bbb"
+sha256 = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd"
 reason = "module declarations, re-exports, documentation and the `ctrl!` hint and `secondary!` keystroke macros (a string literal per platform) only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/sounds.rs"]
@@ -679,12 +679,12 @@ context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df5384
 [unmapped_sources_windows."crates/teams-ui/src/notify/linux.rs"]
 sha256 = "8f370417b25e70bf049a4c8d5179f60cfa75883041eab9ead9c08117cbc47b13"
 reason = "Linux-only freedesktop notification D-Bus transport; notify.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "3c56ae936d11053309217dc49e247947292ec0361ec081b81057f9908c8d7bbb", "crates/teams-ui/src/notify.rs" = "2a6cf6e92ebfacc6fb404b74d6bdc822ae7727d85c7c8bed11fc7f94d1f7b310" }
+context = { "crates/teams-ui/src/lib.rs" = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd", "crates/teams-ui/src/notify.rs" = "2a6cf6e92ebfacc6fb404b74d6bdc822ae7727d85c7c8bed11fc7f94d1f7b310" }
 
 [unmapped_sources_windows."crates/teams-ui/src/tray/linux.rs"]
 sha256 = "ceed6565f30d059be5e8b6c0901fcba714248fe4ba0998e40c912d90db539ade"
 reason = "Linux-only StatusNotifierItem, D-Bus menu and launcher unread transport; tray.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "3c56ae936d11053309217dc49e247947292ec0361ec081b81057f9908c8d7bbb", "crates/teams-ui/src/tray.rs" = "761e00a9301f59539a3edca854dfd467ac83a8f68dcd509ef18e4eaa07d7a1ab" }
+context = { "crates/teams-ui/src/lib.rs" = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd", "crates/teams-ui/src/tray.rs" = "761e00a9301f59539a3edca854dfd467ac83a8f68dcd509ef18e4eaa07d7a1ab" }
 
 [unmapped_sources_windows."crates/ngteams/src/ctl/socket/unix.rs"]
 sha256 = "ea79c3378f2968223f72f282f2514e5cd6cb8ff57c9d0dc46b9130aa2b7bc50e"
