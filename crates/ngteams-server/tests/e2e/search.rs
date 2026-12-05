@@ -111,7 +111,6 @@ async fn the_title_bar_search_finds_messages_people_chats_and_channels() {
         send(&office.ada, &office.launch, "Countdown starts at noon, rockets ready").await;
         send(&office.dan, &office.secret, "the rocket secret stays here").await;
         send(&office.ada, &office.picnic, "Bring sandwiches").await;
-        send(&office.dan, &office.secret, "the rocket secret stays here").await;
 
         // All: a few of each kind, only what Ada may read
         let all = search(&office.ada, "rocket", SearchScope::All).await;
@@ -323,6 +322,7 @@ async fn find_in_chat_finds_one_conversation_s_messages_in_the_range_asked() {
         let review = send(&office.bert, &office.picnic, "The rocket review is on Friday").await;
         let countdown = send(&office.ada, &office.launch, "Countdown starts, rockets ready").await;
         send(&office.ada, &office.picnic, "Bring sandwiches").await;
+        send(&office.dan, &office.secret, "the rocket secret stays here").await;
 
         let picnic = search(
             &office.ada,

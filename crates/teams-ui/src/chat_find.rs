@@ -62,10 +62,12 @@ pub const PLACEHOLDER: &str = "Enter a search keyword...";
 pub const TYPING_REST: Duration = Duration::from_millis(400);
 /// How many pages a sender's filter reads at most to find one hit (the service doesn't filter by sender here).
 const SENDER_PAGES: u32 = 4;
-/// How far (the service's `from`) a list the sender's filter leaves empty reads on.
+/// How far (the service's `from`) a list too short to scroll reads on by itself.
 const READ_ON_TO: u32 = 1000;
 /// How near the list's end (px) the next page is read.
 const MORE_AT: f32 = 48.0;
+/// How many results fill the pane: a shorter list can't scroll to its end, so it reads on by itself.
+const FILLED: usize = 12;
 
 /// What the pane tells the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -456,7 +458,7 @@ impl ChatFind {
 
     /// Takes `page` into the hits shown (each message once, the newest first, a message already shown taking the
     /// files the service names); `fresh` for any page of a new search, not of the list's end. `more` when the store
-    /// or the service has more. A list left empty while more are left reads on.
+    /// or the service has more. A list too short to scroll ([`FILLED`]) reads on while more are left.
     fn merge(&mut self, page: Vec<FindHit>, more: bool, fresh: bool, cx: &mut Context<Self>) {
         self.reading_more = false;
         let mut hits = match &mut self.found {
@@ -476,13 +478,13 @@ impl ChatFind {
             }
         }
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.hit.target.arrival_time));
-        let empty = hits.is_empty();
-        let more = more && !(empty && self.next >= READ_ON_TO);
+        let short = hits.len() < FILLED;
+        let more = more && !(hits.is_empty() && self.next >= READ_ON_TO);
         self.found = Found::Hits { hits, more };
         self.read_pictures(cx);
         search::trace_hits(&self.trace, "chat-find", &self.shown_hits());
         cx.notify();
-        if empty && more {
+        if more && short && self.next < READ_ON_TO {
             self.read_more(cx);
         }
     }
@@ -491,7 +493,7 @@ impl ChatFind {
         self.hits().iter().map(|hit| hit.hit.clone()).collect()
     }
 
-    /// Reads the service's next page, when it has more.
+    /// Reads the next page when more are left: the store's older hits first, then the service's.
     pub fn read_more(&mut self, cx: &mut Context<Self>) {
         let more = match &self.found {
             Found::Hits { more, .. } | Found::Files { more, .. } => *more,
@@ -519,11 +521,15 @@ impl ChatFind {
                 core.search_service(query.clone(), scope)
                     .await
                     .ok()
-                    .map(|found| (Vec::new(), found.files, found.more, from + PAGE))
+                    .map(|found| MoreRead::Files {
+                        files: found.files,
+                        more: found.more,
+                        next: from + PAGE,
+                    })
             } else {
                 served(&*core, &query, &searched, &filters, from)
                     .await
-                    .map(|served| (served.hits, Vec::new(), served.more, served.next))
+                    .map(MoreRead::Hits)
             };
             let _ = this.update(cx, |this, cx| this.more_read(&query, page, cx));
         }));
@@ -545,16 +551,16 @@ impl ChatFind {
         }
         self.reading_more = false;
         self.asking = None;
-        if let Some((.., next)) = &page {
+        if let Some(MoreRead::Hits(Served { next, .. }) | MoreRead::Files { next, .. }) = &page {
             self.next = *next;
         }
         match (page, &mut self.found) {
-            (Some((_, page, more, _)), Found::Files { files, more: had }) => {
+            (Some(MoreRead::Files { files: page, more, .. }), Found::Files { files, more: had }) => {
                 files.extend(page);
                 *had = more;
                 cx.notify();
             }
-            (Some((hits, _, more, _)), Found::Hits { .. }) => {
+            (Some(MoreRead::Hits(Served { hits, more, .. })), Found::Hits { .. }) => {
                 self.served_more = more;
                 self.merge(hits, more, false, cx);
             }
@@ -786,8 +792,15 @@ async fn stored(
     (hits, next)
 }
 
-/// A page the list's end read: its messages, its files, whether more are left, and where the next page starts.
-type MoreRead = (Vec<FindHit>, Vec<FoundFile>, bool, u32);
+/// A page the list's end read: the service's messages, or its files (whether more are left, where the next starts).
+enum MoreRead {
+    Hits(Served),
+    Files {
+        files: Vec<FoundFile>,
+        more: bool,
+        next: u32,
+    },
+}
 
 /// What the service answered: its hits, whether it has more, and where its next page starts.
 struct Served {

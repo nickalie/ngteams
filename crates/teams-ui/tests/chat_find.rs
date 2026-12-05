@@ -531,6 +531,31 @@ fn a_sender_s_filter_reads_each_page_once_and_an_empty_list_reads_on() {
 }
 
 #[test]
+fn a_list_too_short_to_scroll_reads_on_by_itself() {
+    let rig = seeded();
+    {
+        let mut answer = rig.core.service_answer.lock().unwrap();
+        answer.messages = vec![served("500", LAB_B, "an airship", NOON - 200 * MINUTE)];
+        answer.more = true;
+    }
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = open_find(&shell, cx);
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    cx.simulate_input("airship");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(ids(&find, cx), ["500"], "one hit of the sender's");
+    assert!(
+        last_find(&rig).from > 0,
+        "the service's next pages are read with no scroll"
+    );
+    assert!(
+        last_find(&rig).from < 1000 + teams_proto::PAGE,
+        "up to the read-on limit only"
+    );
+}
+
+#[test]
 fn the_store_s_older_hits_come_when_the_keyboard_reaches_the_last_one() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
@@ -865,7 +890,8 @@ fn in_a_channel_it_finds_posts_and_replies_and_a_reply_opens_its_thread() {
 fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
     let rig = seeded();
     team(&rig);
-    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let (trace, written) = trace();
+    let (shell, cx) = shell_on(&rig, trace, AB);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
     draw(cx);
     click(cx, "channel-header-details");
@@ -887,6 +913,11 @@ fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
     assert!(cx.debug_bounds("channel-details").is_none());
     click(cx, "channel-header-details");
     assert!(pane(&shell, cx).is_none(), "the details close Find in channel");
+    assert_eq!(
+        changes(&written, "closed")[0]["conversation"],
+        CHANNEL,
+        "through the pane's own close"
+    );
     assert!(cx.update(|_, cx| shell.read(cx).channel_details_open(CHANNEL)));
 }
 
