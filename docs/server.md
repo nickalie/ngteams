@@ -1920,6 +1920,11 @@ keep their marks. Each kind finds only what the reader may see:
 | `Team`, `Channel`, `TeamsChannel` | the teams the reader is on, and the channels of them the reader sits in, by name, with the team's name |
 | `File` | the files the reader owns or was sent, by name, with their sharing link |
 
+Find in chat's `Message` request names one conversation in its query string (`clientthreadid:<thread>`), and may add
+a sent range (`sent >= <ISO> AND sent < <ISO>`): the server finds only that thread's messages, in that range. A request
+that filters on attachments (`hasattachment:`) or mentions (`mentions:`) finds nothing, as the server doesn't keep
+either.
+
 Message text is indexed in the message's own transaction (`message_search`): as the reader sees it (a rich
 message's text, a mention's name, an emoji's `alt`, a post's subject), replaced on an edit, emptied on a delete, with
 its folded words (as the query is split); Postgres finds the words by full-text search (`to_tsvector('simple',

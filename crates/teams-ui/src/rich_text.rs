@@ -1687,6 +1687,50 @@ pub fn highlights(block: &TextBlock, palette: Palette) -> Vec<(Range<usize>, Hig
         .collect()
 }
 
+/// A block's highlights, with the words Find in chat found marked over them.
+fn found_highlights(block: &TextBlock, draw: &Draw<'_>) -> Vec<(Range<usize>, HighlightStyle)> {
+    let styled = highlights(block, draw.palette);
+    let Some(terms) = draw
+        .scope
+        .map(|scope| scope.found.join(" "))
+        .filter(|terms| !terms.is_empty())
+    else {
+        return styled;
+    };
+    let found = crate::search::marked_terms(&block.text, &terms);
+    if found.is_empty() {
+        return styled;
+    }
+    let mark = crate::chat_find::found_mark();
+    // the kit's highlights must not overlap: a styled piece keeps only what lies outside the found words
+    let mut drawn: Vec<(Range<usize>, HighlightStyle)> = styled
+        .into_iter()
+        .flat_map(|(range, style)| outside(range, &found).into_iter().map(move |piece| (piece, style)))
+        .collect();
+    drawn.extend(found.into_iter().map(|range| (range, mark)));
+    drawn.sort_by_key(|(range, _)| range.start);
+    drawn
+}
+
+/// The parts of `range` that none of `words` (sorted, apart) covers.
+fn outside(range: Range<usize>, words: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut start = range.start;
+    for word in words
+        .iter()
+        .filter(|word| word.start < range.end && range.start < word.end)
+    {
+        if start < word.start {
+            parts.push(start..word.start);
+        }
+        start = start.max(word.end);
+    }
+    if start < range.end {
+        parts.push(start..range.end);
+    }
+    parts
+}
+
 /// A paragraph: its styled text, selectable at `place` when it has one, its links opening on a click, its emoticons
 /// drawn over their places.
 fn text_block(draw: &Draw<'_>, path: &[usize], block: &TextBlock, place: Option<Place>) -> AnyElement {
@@ -1698,7 +1742,7 @@ fn text_block(draw: &Draw<'_>, path: &[usize], block: &TextBlock, place: Option<
     let text = SelectableText::new(
         SharedString::from(format!("{}-{path:?}", draw.id)),
         SharedString::from(block.text.clone()),
-        highlights(block, draw.palette),
+        found_highlights(block, draw),
         block.links.clone(),
         place,
         selection::colour(draw.palette),

@@ -414,6 +414,7 @@ mod tests {
             to: None,
             snippet: "made-up snippet".to_owned(),
             matched: Vec::new(),
+            files: Vec::new(),
         }
     }
 

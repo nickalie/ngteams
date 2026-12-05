@@ -24,6 +24,10 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::endpoint::{Endpoint, Service};
 
+mod conversation;
+
+pub use conversation::{FindFilters, FindPlace};
+
 /// The Entra audience of the token Substrate's search takes (the web client asks it as
 /// `https://outlook.office.com/search/.default`).
 pub const SUBSTRATE_AUDIENCE: &str = "https://outlook.office.com/search";
@@ -139,6 +143,8 @@ pub struct FoundMessage {
     pub snippet: String,
     /// Where the matched terms are in `snippet` (byte ranges).
     pub matched: Vec<Range<usize>>,
+    /// The names of the files it shares.
+    pub files: Vec<String>,
 }
 
 /// A person found.
@@ -547,7 +553,22 @@ fn message(source: &Value, summary: Option<&str>) -> Option<FoundMessage> {
         to: owned(source, "DisplayTo"),
         snippet,
         matched,
+        files: file_names(extensions),
     })
+}
+
+/// The names of the files a message shares, from its `FileData` extension (a JSON array as text).
+fn file_names(extensions: &Value) -> Vec<String> {
+    let Some(data) = text(extensions, "SkypeSpaces_ConversationPost_Extension_FileData") else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(files)) = serde_json::from_str::<Value>(data) else {
+        return Vec::new();
+    };
+    files
+        .iter()
+        .filter_map(|file| first(file, &["fileName", "title"]))
+        .collect()
 }
 
 fn person(item: &Value) -> Option<FoundPerson> {

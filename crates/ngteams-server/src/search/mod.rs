@@ -19,7 +19,7 @@ use axum::{Json, Router};
 use serde_json::{Value, json};
 
 pub use index::backfill;
-use repo::{ChatHit, FileRow, MessageHit, Page, PersonRow};
+use repo::{ChatHit, FileRow, MessageHit, Page, PersonRow, Within};
 pub(crate) use terms::indexed;
 use terms::{Terms, escaped};
 
@@ -89,6 +89,33 @@ struct Request {
     kind: Option<Kind>,
     terms: Terms,
     page: Page,
+    /// Find in chat's scope of a message request: its chat and sent time.
+    within: Within,
+    /// It asks for a filter this server doesn't keep (an attachment's, a mention's): it finds nothing.
+    unserved: bool,
+}
+
+/// Find in chat's scope in a message request's `queryString` (`clientthreadid:<id>`, `sent >= <time> AND sent <
+/// <time>`), and whether it asks for a filter this server doesn't keep (`hasattachment:`, `mentions:`).
+fn scope_of(query: &str) -> (Within, bool) {
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let chat = words
+        .iter()
+        .find_map(|word| word.strip_prefix("clientthreadid:"))
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let at = |operator: &str| {
+        words
+            .windows(3)
+            .find(|three| three[0] == "sent" && three[1] == operator)
+            .and_then(|three| chrono::DateTime::parse_from_rfc3339(three[2]).ok())
+            .map(|time| time.timestamp_millis())
+    };
+    let sent = at(">=").zip(at("<"));
+    let unserved = words
+        .iter()
+        .any(|word| word.starts_with("hasattachment:") || word.starts_with("mentions:"));
+    (Within { chat, sent }, unserved)
 }
 
 /// A field of `value` by either spelling the two paths use (`entityType`, `EntityType`).
@@ -123,7 +150,10 @@ fn requests(body: &Value) -> Option<Vec<Request>> {
                     .as_str()
                     .or_else(|| field(query, "queryString").as_str())
                     .unwrap_or_default();
+                let (within, unserved) = scope_of(field(query, "queryString").as_str().unwrap_or_default());
                 Request {
+                    within,
+                    unserved,
                     kind: Kind::of(&named),
                     named,
                     terms: Terms::of(text),
@@ -212,7 +242,7 @@ async fn suggestions(
 async fn find(app: &App, caller: &Caller<Substrate>, request: &Request, suggested: bool) -> Result<Found, DbError> {
     let Some(kind) = request
         .kind
-        .filter(|_| !request.terms.is_empty() && request.page.size > 0)
+        .filter(|_| !request.terms.is_empty() && request.page.size > 0 && !request.unserved)
     else {
         return Ok(Found {
             items: Vec::new(),
@@ -226,7 +256,7 @@ async fn find(app: &App, caller: &Caller<Substrate>, request: &Request, suggeste
     };
     let (db, reader, terms) = (&app.db, caller.id.as_str(), &request.terms);
     let mut items = match kind {
-        Kind::Message => messages(db, reader, terms, page, suggested).await?,
+        Kind::Message => messages(db, reader, (terms, &request.within), page, suggested).await?,
         Kind::People => repo::people(db, terms, page)
             .await?
             .iter()
@@ -272,8 +302,14 @@ fn time(ms: i64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-async fn messages(db: &Db, reader: &str, terms: &Terms, page: Page, suggested: bool) -> Result<Vec<Value>, DbError> {
-    let hits = repo::messages(db, reader, terms, page).await?;
+async fn messages(
+    db: &Db,
+    reader: &str,
+    (terms, within): (&Terms, &Within),
+    page: Page,
+    suggested: bool,
+) -> Result<Vec<Value>, DbError> {
+    let hits = repo::messages(db, reader, terms, within, page).await?;
     // a thread the reader left keeps its messages for them, but not its people of now
     let mut chats: Vec<String> = hits
         .iter()

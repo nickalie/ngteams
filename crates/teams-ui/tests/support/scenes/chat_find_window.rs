@@ -1,7 +1,7 @@
 //! Find in chat beside a chat and a channel over synthetic data, rendered in the private UI sandbox in Teams Light and
 //! Dark: the pane as Ctrl+F opens it ("empty"), the hits of a search ("results"), a hit the keyboard is on
-//! ("keyboard"), a search with no hits ("none"), a store that does not answer ("failed") and a channel's hits
-//! ("channel"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
+//! ("keyboard"), a search with no hits ("none"), a store that does not answer ("failed"), a channel's hits
+//! ("channel"), the date's and the sender's menus ("date", "from") and a channel's details ("details"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -33,7 +33,9 @@ mod fixture;
 use fixture::{Running, Sandbox, SandboxResult, sandbox_or_skip};
 
 const CHILD: &str = "TEAMS_UI_CHAT_FIND_WINDOW";
-const PAGES: [&str; 6] = ["empty", "results", "keyboard", "none", "failed", "channel"];
+const PAGES: [&str; 9] = [
+    "empty", "results", "keyboard", "none", "failed", "channel", "date", "from", "details",
+];
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
 const CHANNEL: &str = "19:channel0001@thread.tacv2";
@@ -335,12 +337,16 @@ fn open(theme: &'static str, page: String, cx: &mut App) -> gpui::Result<()> {
 /// Opens the page's chat or channel, then Find in chat over it.
 fn step(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
     shell.update(cx, |shell, cx| {
-        if page == "channel" {
+        if page == "channel" || page == "details" {
             shell.open_channel_id(CHANNEL.to_owned(), window, cx);
         } else {
             shell.open_chat(AB.to_owned(), window, cx);
         }
-        shell.find_in_chat(window, cx);
+        if page == "details" {
+            shell.toggle_channel_details(CHANNEL, cx);
+        } else {
+            shell.find_in_chat(window, cx);
+        }
     });
 }
 
@@ -350,7 +356,7 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
         return;
     };
     let query = match page {
-        "empty" => return,
+        "empty" | "details" => return,
         "none" => "zeppelin",
         _ => "launch",
     };
@@ -363,11 +369,18 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
     });
     if page == "keyboard" {
         let find = find.clone();
-        after_frames(window, 10, move |_, cx| {
+        after_frames(window, 10, move |window, cx| {
             find.update(cx, |find, cx| {
-                find.move_highlight(1, cx);
-                find.move_highlight(1, cx);
+                find.enter_results(window, cx);
+                find.move_highlight(1, window, cx);
             });
+        });
+    }
+    if page == "date" || page == "from" {
+        let find = find.clone();
+        let popup = page.to_owned();
+        after_frames(window, 10, move |window, cx| {
+            find.update(cx, |find, cx| find.toggle_popup(&popup, window, cx));
         });
     }
 }

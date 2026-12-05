@@ -275,13 +275,29 @@ const MESSAGES: &str = "SELECT m.chat_id, m.id, m.root_id, s.text, u.id AS owner
      JOIN chat_members c ON c.chat_id = s.chat_id AND c.user_id = $1 \
      JOIN users u ON u.id = m.owner_id \
      WHERE MATCHED AND m.id >= c.history_from AND m.version <= COALESCE(c.left_at, 9223372036854775807) \
+     AND ($5 = '' OR s.chat_id = $5) AND m.id >= $6 AND m.id < $7 \
      ORDER BY m.id DESC LIMIT $3 OFFSET $4";
 
-/// The messages `reader` may read whose text has every word, the newest first: `page.size` of them from `page.from`.
+/// Where a message search looks: one chat (`within`, every chat the reader is in when `None`), and the messages that
+/// arrived in `sent` (ms, the end left out).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Within {
+    pub chat: Option<String>,
+    pub sent: Option<(i64, i64)>,
+}
+
+/// The messages `reader` may read whose text has every word, in `within`, the newest first: `page.size` of them from
+/// `page.from`.
 ///
 /// # Errors
 /// The database fails.
-pub async fn messages(db: &Db, reader: &str, terms: &Terms, page: Page) -> Result<Vec<MessageHit>, DbError> {
+pub async fn messages(
+    db: &Db,
+    reader: &str,
+    terms: &Terms,
+    within: &Within,
+    page: Page,
+) -> Result<Vec<MessageHit>, DbError> {
     let (matched, query) = match db.pool() {
         Pool::Postgres(_) => (
             "to_tsvector('simple', s.words) @@ to_tsquery('simple', $2)",
@@ -298,6 +314,9 @@ pub async fn messages(db: &Db, reader: &str, terms: &Terms, page: Page) -> Resul
         .bind::<Text, _>(&query)
         .bind::<BigInt, _>(page.size)
         .bind::<BigInt, _>(page.from)
+        .bind::<Text, _>(within.chat.as_deref().unwrap_or_default())
+        .bind::<BigInt, _>(within.sent.map_or(i64::MIN, |(from, _)| from))
+        .bind::<BigInt, _>(within.sent.map_or(i64::MAX, |(_, to)| to))
         .load(conn)
         .await?))
 }

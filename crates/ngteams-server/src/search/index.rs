@@ -296,13 +296,13 @@ mod tests {
         with_conn!(db, |conn| conn.batch_execute(BEFORE_THE_INDEX).await?);
         let page = Page { from: 0, size: 5 };
         assert!(
-            repo::messages(&db, "una", &Terms::of("lantern"), page)
+            repo::messages(&db, "una", &Terms::of("lantern"), &repo::Within::default(), page)
                 .await?
                 .is_empty()
         );
         assert_eq!(backfill(&db).await?, 4, "two messages, Úna and the Workflows bot");
         assert_eq!(backfill(&db).await?, 0);
-        let found = repo::messages(&db, "una", &Terms::of("lant creme"), page).await?;
+        let found = repo::messages(&db, "una", &Terms::of("lant creme"), &repo::Within::default(), page).await?;
         assert_eq!(found.len(), 1);
         assert_eq!(
             (found[0].id, found[0].text.as_str()),

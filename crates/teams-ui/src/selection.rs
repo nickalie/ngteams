@@ -443,6 +443,8 @@ pub struct Scope {
     pub message: MessageKey,
     pub open: Option<OpenPicture>,
     pub quoted: Option<rich_text::OpenQuoted>,
+    /// The words Find in chat found in the message, marked in its text.
+    pub found: Vec<String>,
 }
 
 impl Scope {
@@ -453,7 +455,15 @@ impl Scope {
             message,
             open: None,
             quoted: None,
+            found: Vec::new(),
         }
+    }
+
+    /// It, `terms` marked wherever its text holds them.
+    #[must_use]
+    pub fn finding(mut self, terms: &[String]) -> Self {
+        self.found = terms.to_vec();
+        self
     }
 
     /// It, a click on one of the message's pictures calling `open` with the picture's `src`.

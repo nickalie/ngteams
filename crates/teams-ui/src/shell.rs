@@ -108,6 +108,7 @@ use crate::view::status_text;
 mod account_menu;
 mod apps;
 mod bot_chat;
+mod channel_details;
 mod channel_management;
 mod chat_find;
 mod chat_people;
@@ -342,8 +343,10 @@ pub struct Shell {
     drafts: std::collections::HashMap<String, Entity<crate::compose::Compose>>,
     /// The channel opened in the conversation pane, with the names its header shows.
     channel: Option<(Entity<ChannelView>, ChannelChosen)>,
-    /// Find in chat, beside the conversation it searches.
-    find: Option<(Entity<crate::chat_find::ChatFind>, Subscription)>,
+    /// Find in chat of each conversation it is open over, shown beside that conversation.
+    finds: std::collections::HashMap<String, (Entity<crate::chat_find::ChatFind>, Subscription)>,
+    /// The channel whose details are open beside it.
+    channel_details: Option<String>,
     /// This open channel has appeared in a successful team list, so a later absence can establish removal.
     channel_listed: bool,
     /// The meeting that runs in the channel shown, as last read ([`Self::read_channel_meetup`]): its header's Join.
@@ -549,7 +552,8 @@ impl Shell {
             kept_new: Vec::new(),
             people: chat_people::State::default(),
             rename: chat_rename::State::default(),
-            find: None,
+            finds: std::collections::HashMap::new(),
+            channel_details: None,
             _subscriptions: [
                 cx.observe_window_activation(window, Self::sync_activity_active),
                 opened,
@@ -3558,6 +3562,8 @@ impl Shell {
                     .child(div().flex_1())
                     .children(translate)
                     .children(join)
+                    .child(self.find_header_button(id, true, cx))
+                    .child(self.channel_details_button(id, cx))
                     .debug_selector(|| "channel-header".to_owned());
                 let body = div().flex_1().min_h_0().children(shown.map(|(view, _)| view.clone()));
                 let body = crate::motion::rise(body, SharedString::from(format!("channel-in-{id}")), 10.0, cx);
@@ -3627,6 +3633,7 @@ impl Shell {
             .children(apps)
             .child(div().flex_1())
             .children(translate)
+            .child(self.find_header_button(id, false, cx))
             .children(call)
             .children(people)
             .debug_selector(|| "chat-header".to_owned());
@@ -3805,7 +3812,6 @@ impl Render for Shell {
         let palette = theme::current(cx);
         self.sync_activity_active(window, cx);
         self.sync_new_message_row(cx);
-        self.drop_stale_find(cx);
         self.history.note(&self.main);
         let suggestions = self.search_suggestions(palette, window, cx);
         let overlay = |view: AnyView| {

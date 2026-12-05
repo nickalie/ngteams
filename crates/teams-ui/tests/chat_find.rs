@@ -1,9 +1,10 @@
 //! Find in chat on GPUI's test context, over the fake engine (`common`, whose store search plays the store's on the
-//! messages it holds): Ctrl+F in an open chat opens the pane beside it with the keyboard in its box; Enter searches
-//! that chat only, the newest first, with the sender, the time and the matched text; the older hits come as the list
-//! reaches its end; a click or Enter on a result goes to the message in the chat; Up and Down move through the
-//! results; Escape and Close close the pane; the empty, "no results" and failed states; a channel's hit opens its
-//! thread. Every id, name and text is made up.
+//! messages it holds and whose service search answers what a test sets): Ctrl+F or the header's button opens the pane
+//! beside the conversation, its box empty and with the keyboard; typing searches once it rests, Enter at once; the
+//! store's hits come first, the service's (older ones too) merged in, the newest first, grouped by month; the filters
+//! (date, sender, attachments, mentions, files) shape what is asked; Down, Up, Enter and Escape on the results; a
+//! result opens its message with the words found marked; another conversation hides the pane and keeps it; a channel's
+//! search and its details pane. Every id, name and text is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -17,12 +18,14 @@ mod parts;
 
 use std::sync::Arc;
 
+use chrono::{NaiveDate, TimeZone as _, Utc};
 use common::{LAB_A, LAB_B, Rig, Written};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use teams_core::Action;
+use teams_core::{Action, FindIn, SearchScope};
+use teams_proto::{FindPlace, FoundFile, FoundMessage};
 use teams_store::{ChannelKind, Conversation, ConversationKind, Member, Message, Team, TeamChannel};
 use teams_ui::ViewTrace;
-use teams_ui::chat_find::{ChatFind, Found, PLACEHOLDER};
+use teams_ui::chat_find::{ChatFind, DateFilter, Found, Kind, PLACEHOLDER, TYPING_REST, month_label};
 use teams_ui::chat_view::ChatView;
 use teams_ui::search::{MAX_HITS, YOU};
 use teams_ui::settings::Settings;
@@ -32,10 +35,11 @@ const LAB_C: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const TRIO: &str = "19:0000000000000000000000000000trio@thread.v2";
 const CHANNEL: &str = "19:channel0001@thread.tacv2";
+const GROUP: &str = "00000000-0000-4000-8000-0000000000aa";
 /// 2026-01-01T12:00:00Z, ms.
 const NOON: i64 = 1_767_268_800_000;
 const MINUTE: i64 = 60_000;
-/// The a–b chat's messages about the zeppelin: more than one page of hits.
+/// The a–b chat's messages about the zeppelin: more than the store's page of hits.
 const ZEPPELINS: usize = MAX_HITS + 10;
 
 fn chat(id: &str, kind: ConversationKind, topic: Option<&str>, last: i64) -> Conversation {
@@ -136,18 +140,24 @@ fn team(rig: &Rig) {
         id: CHANNEL.to_owned(),
         name: "Lab rocket".to_owned(),
         archived: false,
-        group_id: None,
+        group_id: Some(GROUP.to_owned()),
         mailbox: None,
         owner: false,
         can_add_channel: false,
         can_add_private_channel: false,
-        about: teams_store::TeamAbout::default(),
+        about: teams_store::TeamAbout {
+            people: 3,
+            ..teams_store::TeamAbout::default()
+        },
         channels: vec![TeamChannel {
             id: CHANNEL.to_owned(),
             name: "Release notes".to_owned(),
             general: true,
             kind: ChannelKind::Standard,
-            about: teams_store::ChannelAbout::default(),
+            about: teams_store::ChannelAbout {
+                description: "Made-up notes of the lab's releases".to_owned(),
+                ..teams_store::ChannelAbout::default()
+            },
             shown: true,
         }],
     }]);
@@ -209,13 +219,17 @@ fn hits(find: &Entity<ChatFind>, cx: &mut VisualTestContext) -> Vec<(String, Str
             .iter()
             .map(|hit| {
                 (
-                    hit.target.message.clone(),
-                    hit.sender.to_string(),
-                    hit.snippet.to_string(),
+                    hit.hit.target.message.clone(),
+                    hit.hit.sender.to_string(),
+                    hit.hit.snippet.to_string(),
                 )
             })
             .collect()
     })
+}
+
+fn ids(find: &Entity<ChatFind>, cx: &mut VisualTestContext) -> Vec<String> {
+    hits(find, cx).into_iter().map(|(id, _, _)| id).collect()
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -253,6 +267,41 @@ fn changes(written: &Written, change: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The last Find in chat request the service got.
+fn last_find(rig: &Rig) -> FindIn {
+    rig.core
+        .service_searches
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|(_, scope)| match scope {
+            SearchScope::InConversation(find) => Some(find.clone()),
+            _ => None,
+        })
+        .expect("the service was asked")
+}
+
+/// A message the service finds in the a–b chat, older than the store holds.
+fn served(id: &str, sender: &str, text: &str, at: i64) -> FoundMessage {
+    FoundMessage {
+        conversation: AB.to_owned(),
+        id: id.to_owned(),
+        parent: Some(id.to_owned()),
+        sent_ms: at,
+        sender_mri: Some(sender.to_owned()),
+        sender_name: Some("Lab Bee".to_owned()),
+        to: None,
+        snippet: text.to_owned(),
+        matched: Vec::new(),
+        files: Vec::new(),
+    }
+}
+
+fn results_focused(find: &Entity<ChatFind>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| find.read(cx).results_focused(window))
+}
+
 #[test]
 fn ctrl_f_in_a_chat_opens_find_in_chat_beside_it_with_the_keyboard_in_its_box() {
     let rig = seeded();
@@ -273,23 +322,29 @@ fn ctrl_f_in_a_chat_opens_find_in_chat_beside_it_with_the_keyboard_in_its_box() 
         drawn.left() >= conversation.right(),
         "beside the conversation, at its right"
     );
-    assert!(cx.debug_bounds("chat-find-state").is_some(), "a hint before a search");
+    assert!((drawn.size.width - px(teams_ui::chat_find::WIDTH)).abs() < px(1.0));
+    for pill in [
+        "chat-find-kind",
+        "chat-find-date",
+        "chat-find-from",
+        "chat-find-attachment",
+        "chat-find-mentions",
+    ] {
+        assert!(cx.debug_bounds(pill).is_some(), "{pill} is drawn");
+    }
+    assert!(cx.debug_bounds("chat-find-state").is_some(), "Search in this chat");
     assert!(
-        rig.core.searches.lock().unwrap().is_empty(),
-        "nothing searched before Enter"
+        cx.debug_bounds("chat-find-clear").is_none(),
+        "no Clear while the box is empty"
     );
+    assert!(rig.core.searches.lock().unwrap().is_empty(), "nothing searched yet");
     assert_eq!(changes(&written, "opened")[0]["conversation"], AB);
-    assert_eq!(PLACEHOLDER, "Search for messages");
-    // Ctrl+F again keeps the pane and gives its box the keyboard back
-    let view = chat_view(&shell, cx);
-    cx.update(|window, cx| {
-        let handle = view.read(cx).focus_handle().clone();
-        handle.focus(window, cx);
-    });
-    cx.simulate_keystrokes("ctrl-f");
-    draw(cx);
-    assert_eq!(pane(&shell, cx), Some(find.clone()));
-    assert!(cx.update(|window, cx| find.read(cx).holds_focus(window, cx)));
+    assert_eq!(PLACEHOLDER, "Enter a search keyword...");
+    // the header's button closes it, and opens it again
+    click(cx, "chat-header-find");
+    assert!(pane(&shell, cx).is_none());
+    click(cx, "chat-header-find");
+    assert!(pane(&shell, cx).is_some());
 }
 
 #[test]
@@ -305,30 +360,39 @@ fn ctrl_f_with_no_conversation_shown_opens_nothing() {
 }
 
 #[test]
-fn enter_searches_this_chat_only_the_newest_first_with_the_sender_and_the_marked_text() {
+fn enter_searches_this_chat_the_store_first_then_the_service_the_newest_first() {
     let rig = seeded();
     let (trace, written) = trace();
     let (shell, cx) = shell_on(&rig, trace, AB);
     let find = find_for(&shell, cx, "zeppelin");
     let shown = hits(&find, cx);
-    assert_eq!(shown.len(), MAX_HITS, "a page of hits");
+    assert_eq!(shown.len(), MAX_HITS, "the store's page");
     assert_eq!(shown[0].0, ZEPPELINS.to_string(), "the newest first");
     assert!(
         shown.iter().all(|(id, _, _)| id != "9002"),
         "the trio's message left out"
     );
     assert_eq!(shown[0].1, "Lab Bee");
-    assert_eq!(shown[0].2, format!("<p>zeppelin number {ZEPPELINS}</p>"));
+    assert_eq!(
+        last_find(&rig),
+        FindIn {
+            thread: AB.to_owned(),
+            place: FindPlace::Chat,
+            filters: teams_proto::FindFilters::default(),
+            from: 0,
+        }
+    );
     let first = cx.update(|_, cx| find.read(cx).hits()[0].clone());
     assert_eq!(
-        &first.snippet[first.matched[0].clone()],
+        &first.hit.snippet[first.hit.matched[0].clone()],
         "zeppelin",
-        "the matched term marked"
+        "the matched word marked"
     );
     assert!(cx.debug_bounds("chat-find-result-0").is_some());
-    assert_eq!(changes(&written, "shown").len(), 1);
+    assert!(cx.debug_bounds("chat-find-month").is_some(), "grouped by month");
+    assert!(!changes(&written, "shown").is_empty());
     assert!(!written.text().contains("zeppelin"), "no query or text in the trace");
-    // the account's own message is "You"'s
+    assert!(cx.debug_bounds("chat-find-clear").is_some(), "Clear once text is typed");
     let find = find_for(&shell, cx, "balloon");
     assert_eq!(
         hits(&find, cx),
@@ -337,72 +401,86 @@ fn enter_searches_this_chat_only_the_newest_first_with_the_sender_and_the_marked
 }
 
 #[test]
-fn the_older_hits_come_when_the_keyboard_reaches_the_last_one() {
+fn what_is_typed_is_searched_once_typing_rests() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
-    let find = find_for(&shell, cx, "zeppelin");
-    cx.update(|_, cx| {
-        find.update(cx, |find, cx| {
-            for _ in 0..MAX_HITS {
-                find.move_highlight(1, cx);
-            }
-        });
-    });
+    let find = open_find(&shell, cx);
+    cx.simulate_input("balloon");
     draw(cx);
-    let shown = hits(&find, cx);
-    assert_eq!(shown.len(), ZEPPELINS, "the older ones after the page");
-    assert_eq!(shown.last().unwrap().0, "1");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).found().clone()),
+        Found::Nothing,
+        "not while typing"
+    );
+    cx.executor().advance_clock(TYPING_REST);
+    draw(cx);
+    assert_eq!(ids(&find, cx), ["9001"]);
+}
+
+#[test]
+fn the_service_s_older_hits_are_merged_and_its_next_page_read_at_the_list_s_end() {
+    let rig = seeded();
+    {
+        let mut answer = rig.core.service_answer.lock().unwrap();
+        answer.messages = vec![
+            served("500", LAB_B, "an older zeppelin", NOON - 200 * MINUTE),
+            // the service finds one the store holds too: shown once
+            served(&ZEPPELINS.to_string(), LAB_B, "zeppelin number", NOON),
+        ];
+        answer.more = true;
+    }
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    let shown = ids(&find, cx);
+    assert_eq!(shown.len(), MAX_HITS + 1);
+    assert_eq!(shown.last().map(String::as_str), Some("500"), "the oldest last");
+    let marked = cx.update(|_, cx| find.read(cx).hits().last().unwrap().hit.matched.clone());
+    assert_eq!(marked, vec![9..17], "its words marked when the service marked none");
+    // the store's older hits first, then the service's next page
+    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
+    draw(cx);
     assert!(rig.core.asked.lock().unwrap().contains(&"search_before"));
+    assert_eq!(ids(&find, cx).len(), ZEPPELINS + 1, "each hit once");
+    assert_eq!(last_find(&rig).from, 0);
+    rig.core.service_answer.lock().unwrap().more = false;
+    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
+    draw(cx);
+    assert_eq!(last_find(&rig).from, 25, "the service's next page");
     assert!(matches!(
         cx.update(|_, cx| find.read(cx).found().clone()),
         Found::Hits { more: false, .. }
     ));
-    // nothing more to read: the end stays where it is
-    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
-    draw(cx);
-    assert_eq!(hits(&find, cx).len(), ZEPPELINS);
+    assert_eq!(ids(&find, cx).len(), ZEPPELINS + 1);
 }
 
 #[test]
-fn the_hits_of_the_millisecond_at_a_page_s_end_all_come_with_the_older_ones() {
-    let rig = seeded();
-    {
-        let mut messages = rig.core.messages.lock().unwrap();
-        let ab = messages.get_mut(AB).unwrap();
-        // the last hit of the first page and the first one after it arrived in the same millisecond
-        let last_of_page = ab[ZEPPELINS - MAX_HITS].arrival_time;
-        ab[ZEPPELINS - MAX_HITS - 1].arrival_time = last_of_page;
-    }
-    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
-    let find = find_for(&shell, cx, "zeppelin");
-    cx.update(|_, cx| find.update(cx, ChatFind::read_more));
-    draw(cx);
-    let mut shown: Vec<String> = hits(&find, cx).into_iter().map(|(id, _, _)| id).collect();
-    assert_eq!(shown.len(), ZEPPELINS, "each hit once");
-    shown.sort();
-    shown.dedup();
-    assert_eq!(shown.len(), ZEPPELINS, "none twice");
-}
-
-#[test]
-fn the_older_hits_come_when_the_list_is_scrolled_to_its_end() {
+fn the_store_s_older_hits_come_when_the_keyboard_reaches_the_last_one() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = find_for(&shell, cx, "zeppelin");
-    let list = cx.debug_bounds("chat-find-results").expect("the results are drawn");
-    for _ in 0..40 {
-        cx.simulate_event(gpui::ScrollEvent {
-            position: list.center(),
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-400.0))),
-            ..Default::default()
+    cx.update(|window, cx| {
+        find.update(cx, |find, cx| {
+            find.enter_results(window, cx);
+            for _ in 0..MAX_HITS {
+                find.move_highlight(1, window, cx);
+            }
         });
-        draw(cx);
-    }
-    assert_eq!(hits(&find, cx).len(), ZEPPELINS);
+    });
+    draw(cx);
+    let shown = ids(&find, cx);
+    assert_eq!(shown.len(), ZEPPELINS, "the older ones after the page");
+    assert_eq!(shown.last().map(String::as_str), Some("1"));
+    assert!(
+        matches!(
+            cx.update(|_, cx| find.read(cx).found().clone()),
+            Found::Hits { more: false, .. }
+        ),
+        "nothing more once the store's last page came and the service has none"
+    );
 }
 
 #[test]
-fn a_click_on_a_result_goes_to_the_message_in_the_chat_and_the_pane_stays() {
+fn a_click_on_a_result_opens_its_message_with_the_words_found_marked() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = find_for(&shell, cx, "zeppelin");
@@ -411,84 +489,44 @@ fn a_click_on_a_result_goes_to_the_message_in_the_chat_and_the_pane_stays() {
     opened_at(&shell, cx, &target);
     assert_eq!(pane(&shell, cx), Some(find.clone()), "the pane stays open");
     assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(3));
-    assert!(
-        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
-        "the pane's box keeps the keyboard"
+    assert!(results_focused(&find, cx), "the results keep the keyboard");
+    let view = chat_view(&shell, cx);
+    assert_eq!(
+        cx.update(|_, cx| view
+            .read(cx)
+            .found_marked()
+            .map(|(id, terms)| (id.to_owned(), terms.to_vec()))),
+        Some((target, vec!["zeppelin".to_owned()]))
     );
 }
 
 #[test]
-fn up_down_and_enter_open_the_result_highlighted() {
-    let rig = seeded();
-    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
-    let find = find_for(&shell, cx, "zeppelin");
-    cx.simulate_keystrokes("down down down up");
-    draw(cx);
-    assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(1));
-    cx.simulate_keystrokes("enter");
-    draw(cx);
-    opened_at(&shell, cx, &(ZEPPELINS - 1).to_string());
-    assert!(
-        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
-        "the pane's box keeps the keyboard, not the chat's box"
-    );
-    // Up from the first leaves the results: Enter searches again
-    cx.simulate_keystrokes("up up");
-    draw(cx);
-    assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), None);
-}
-
-#[test]
-fn a_new_query_typed_after_a_highlight_is_searched_on_enter() {
+fn down_up_enter_and_escape_on_the_results() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = find_for(&shell, cx, "zeppelin");
     cx.simulate_keystrokes("down");
     draw(cx);
+    assert!(
+        results_focused(&find, cx),
+        "Down in the box gives the results the keyboard"
+    );
     assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(0));
-    cx.update(|window, cx| find.update(cx, |find, cx| find.focus(window, cx)));
-    cx.simulate_input("balloon");
-    assert_eq!(
-        cx.update(|_, cx| find.read(cx).highlighted()),
-        None,
-        "typing drops the highlight"
-    );
+    cx.simulate_keystrokes("down down up");
+    draw(cx);
+    assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), Some(1));
     cx.simulate_keystrokes("enter");
     draw(cx);
-    assert_eq!(
-        hits(&find, cx),
-        [("9001".to_owned(), YOU.to_owned(), "<p>a balloon from me</p>".to_owned())]
-    );
-    let view = chat_view(&shell, cx);
-    assert_eq!(
-        cx.update(|_, cx| view.read(cx).selected().map(str::to_owned)),
-        None,
-        "no hit opened"
-    );
-}
-
-#[test]
-fn a_word_typed_after_enter_on_a_hit_searches_again_and_sends_nothing() {
-    let rig = seeded();
-    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
-    let find = find_for(&shell, cx, "zeppelin");
-    cx.simulate_keystrokes("down enter");
+    opened_at(&shell, cx, &(ZEPPELINS - 1).to_string());
+    assert!(results_focused(&find, cx), "not the chat's box");
+    cx.simulate_keystrokes("up up");
     draw(cx);
-    opened_at(&shell, cx, &ZEPPELINS.to_string());
-    cx.simulate_input("balloon");
-    cx.simulate_keystrokes("enter");
+    assert_eq!(cx.update(|_, cx| find.read(cx).highlighted()), None);
+    assert!(!results_focused(&find, cx), "Up from the first goes back to the box");
+    assert!(cx.update(|window, cx| find.read(cx).holds_focus(window, cx)));
+    cx.simulate_keystrokes("down escape");
     draw(cx);
-    assert_eq!(
-        hits(&find, cx),
-        [("9001".to_owned(), YOU.to_owned(), "<p>a balloon from me</p>".to_owned())]
-    );
-    let view = chat_view(&shell, cx);
-    let compose = cx.update(|_, cx| view.read(cx).compose().clone());
-    assert_eq!(
-        cx.update(|_, cx| compose.read(cx).value(cx)).as_ref(),
-        "",
-        "the chat's box got nothing"
-    );
+    assert!(pane(&shell, cx).is_none(), "Escape on the results closes the pane");
     assert!(
         !rig.core
             .actions
@@ -497,13 +535,6 @@ fn a_word_typed_after_enter_on_a_hit_searches_again_and_sends_nothing() {
             .iter()
             .any(|action| matches!(action, Action::Send { .. })),
         "nothing was sent"
-    );
-    cx.simulate_keystrokes("down");
-    draw(cx);
-    assert_eq!(
-        cx.update(|_, cx| find.read(cx).highlighted()),
-        Some(0),
-        "Down moves in the new results"
     );
 }
 
@@ -530,6 +561,17 @@ fn escape_and_close_close_the_pane_and_the_keyboard_goes_back_to_the_chat() {
 }
 
 #[test]
+fn clear_empties_the_box_and_the_results() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    click(cx, "chat-find-clear");
+    assert_eq!(cx.update(|_, cx| find.read(cx).found().clone()), Found::Nothing);
+    assert_eq!(cx.update(|_, cx| find.read(cx).query().to_owned()), "");
+    assert!(cx.update(|window, cx| find.read(cx).holds_focus(window, cx)));
+}
+
+#[test]
 fn no_hits_say_so_and_a_query_too_short_asks_nothing() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
@@ -542,59 +584,139 @@ fn no_hits_say_so_and_a_query_too_short_asks_nothing() {
         }
     );
     assert!(cx.debug_bounds("chat-find-state").is_some());
-    let asked = rig.core.searches.lock().unwrap().len();
+    let asked = rig.core.service_searches.lock().unwrap().len();
     cx.update(|window, cx| find.update(cx, |find, cx| find.set_query("z", window, cx)));
     cx.simulate_keystrokes("enter");
     draw(cx);
     assert_eq!(
-        rig.core.searches.lock().unwrap().len(),
+        rig.core.service_searches.lock().unwrap().len(),
         asked,
-        "one letter asks the store nothing"
+        "one letter asks nothing"
     );
-    assert!(cx.update(|_, cx| find.read(cx).hits().is_empty()));
-    // an empty box searches nothing
-    cx.update(|window, cx| find.update(cx, |find, cx| find.set_query("  ", window, cx)));
-    click(cx, "chat-find-go");
-    assert_eq!(rig.core.searches.lock().unwrap().len(), asked);
 }
 
 #[test]
-fn go_searches_and_a_store_that_does_not_answer_says_so() {
+fn a_search_nothing_answers_says_so() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = open_find(&shell, cx);
     cx.simulate_input("zeppelin");
     *rig.core.stopped.lock().unwrap() = true;
-    click(cx, "chat-find-go");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
     assert_eq!(cx.update(|_, cx| find.read(cx).found().clone()), Found::Failed);
     assert!(cx.debug_bounds("chat-find-state").is_some());
 }
 
 #[test]
-fn another_chat_shown_closes_the_pane() {
+fn another_chat_hides_the_pane_and_back_there_it_shows_with_its_results() {
     let rig = seeded();
-    let (trace, written) = trace();
-    let (shell, cx) = shell_on(&rig, trace, AB);
-    open_find(&shell, cx);
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "balloon");
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(TRIO.to_owned(), window, cx)));
     draw(cx);
     assert!(pane(&shell, cx).is_none());
-    assert_eq!(changes(&written, "closed")[0]["conversation"], AB);
-    // Ctrl+F there searches the trio
-    let find = find_for(&shell, cx, "zeppelin");
-    assert_eq!(cx.update(|_, cx| find.read(cx).conversation().to_owned()), TRIO);
+    assert!(cx.debug_bounds("chat-find").is_none());
+    let trio = find_for(&shell, cx, "zeppelin");
+    assert_eq!(cx.update(|_, cx| trio.read(cx).conversation().to_owned()), TRIO);
     assert_eq!(
-        hits(&find, cx),
+        hits(&trio, cx),
         [(
             "9002".to_owned(),
             "Lab Sea".to_owned(),
             "<p>a zeppelin in the trio</p>".to_owned()
         )]
     );
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(AB.to_owned(), window, cx)));
+    draw(cx);
+    assert_eq!(pane(&shell, cx), Some(find.clone()), "the a–b chat's pane again");
+    assert_eq!(cx.update(|_, cx| find.read(cx).query().to_owned()), "balloon");
+    assert_eq!(ids(&find, cx), ["9001"]);
 }
 
 #[test]
-fn in_a_channel_it_finds_the_channel_s_messages_and_a_reply_opens_its_thread() {
+fn the_filters_shape_what_is_asked_and_what_is_shown() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    // a date long past: the store's hits go, the service asks the range
+    let day = NaiveDate::from_ymd_opt(2020, 3, 2).unwrap();
+    cx.update(|_, cx| find.update(cx, |find, cx| find.set_date(Some(DateFilter::Days(day, day)), cx)));
+    draw(cx);
+    assert!(ids(&find, cx).is_empty());
+    let (start, end) = last_find(&rig).filters.sent.expect("a range");
+    assert_eq!(end - start, 24 * 60 * MINUTE, "one day");
+    assert!(cx.debug_bounds("chat-find-date-remove").is_some(), "the date's chip");
+    click(cx, "chat-find-date-remove");
+    assert_eq!(ids(&find, cx).len(), MAX_HITS);
+    // From: the people of the chat, the account first with "(You)"
+    click(cx, "chat-find-from");
+    assert_eq!(cx.update(|_, cx| find.read(cx).popup()), Some("from"));
+    let people: Vec<String> = cx.update(|_, cx| {
+        find.read(cx)
+            .people()
+            .iter()
+            .map(|person| person.listed().to_string())
+            .collect()
+    });
+    assert_eq!(people.len(), 2);
+    assert!(people[0].ends_with("(You)"));
+    click(cx, "chat-find-from-0");
+    assert_eq!(cx.update(|_, cx| find.read(cx).popup()), None);
+    assert!(ids(&find, cx).is_empty(), "the account sent none of them");
+    assert!(cx.debug_bounds("chat-find-from-remove").is_some(), "the person's chip");
+    click(cx, "chat-find-from-remove");
+    // attachments: the service's alone, the store isn't asked
+    let stored = rig.core.searches.lock().unwrap().len();
+    click(cx, "chat-find-attachment");
+    assert!(last_find(&rig).filters.attachment);
+    assert_eq!(rig.core.searches.lock().unwrap().len(), stored);
+    click(cx, "chat-find-attachment");
+    click(cx, "chat-find-mentions");
+    assert_eq!(
+        last_find(&rig).filters.mentions.as_deref(),
+        Some("00000000-0000-4000-8000-00000000000a"),
+        "the account's object id"
+    );
+}
+
+#[test]
+fn files_kind_asks_the_chat_s_files_and_opens_one() {
+    let rig = seeded();
+    rig.core.service_answer.lock().unwrap().files = vec![FoundFile {
+        name: "zeppelin plan.docx".to_owned(),
+        url: "https://example.invalid/zeppelin-plan.docx".to_owned(),
+        kind: Some("docx".to_owned()),
+        location: None,
+        modified_by: Some("Lab Bee".to_owned()),
+        modified_ms: Some(NOON),
+        snippet: String::new(),
+        matched: Vec::new(),
+    }];
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    click(cx, "chat-find-kind");
+    click(cx, "chat-find-kind-files");
+    assert_eq!(cx.update(|_, cx| find.read(cx).filters().kind), Kind::Files);
+    let scope = rig.core.service_searches.lock().unwrap().last().unwrap().1.clone();
+    assert_eq!(
+        scope,
+        SearchScope::FilesInChat {
+            chat: AB.to_owned(),
+            sent: None,
+            from: 0
+        }
+    );
+    assert_eq!(cx.update(|_, cx| find.read(cx).files().len()), 1);
+    assert!(cx.debug_bounds("chat-find-file-0").is_some());
+    assert!(
+        cx.debug_bounds("chat-find-attachment").is_none(),
+        "no attachment pill for files"
+    );
+}
+
+#[test]
+fn in_a_channel_it_finds_posts_and_replies_and_a_reply_opens_its_thread() {
     let rig = seeded();
     team(&rig);
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
@@ -602,25 +724,34 @@ fn in_a_channel_it_finds_the_channel_s_messages_and_a_reply_opens_its_thread() {
     draw(cx);
     let find = find_for(&shell, cx, "zeppelin");
     assert_eq!(cx.update(|_, cx| find.read(cx).title()), "Find in channel");
-    let threads: Vec<(String, Option<String>)> = cx.update(|_, cx| {
+    assert_eq!(
+        last_find(&rig).place,
+        FindPlace::Channel {
+            group_id: GROUP.to_owned()
+        }
+    );
+    let placed: Vec<(String, Option<String>)> = cx.update(|_, cx| {
         find.read(cx)
             .hits()
             .iter()
-            .map(|hit| (hit.target.message.clone(), hit.target.thread.clone()))
+            .map(|hit| (hit.hit.target.message.clone(), hit.hit.target.thread.clone()))
             .collect()
     });
     assert_eq!(
-        threads,
+        placed,
         [
             ("9004".to_owned(), Some("9003".to_owned())),
             ("9003".to_owned(), Some("9003".to_owned()))
         ]
     );
-    click(cx, "chat-find-result-0");
+    cx.update(|_, cx| find.update(cx, |find, cx| find.set_kind(Kind::Files, cx)));
+    draw(cx);
     assert_eq!(
-        cx.update(|_, cx| shell.read(cx).main().clone()),
-        Main::Channel(CHANNEL.to_owned())
+        cx.update(|_, cx| find.read(cx).filters().kind),
+        Kind::Messages,
+        "a channel finds messages only"
     );
+    click(cx, "chat-find-result-0");
     let channel = cx
         .update(|_, cx| shell.read(cx).channel().cloned())
         .expect("the channel is shown");
@@ -629,38 +760,70 @@ fn in_a_channel_it_finds_the_channel_s_messages_and_a_reply_opens_its_thread() {
         Some("9003".to_owned()),
         "the reply's thread is open"
     );
-    assert!(pane(&shell, cx).is_some(), "the pane stays");
-    assert!(
-        cx.update(|window, cx| find.read(cx).holds_focus(window, cx)),
-        "the pane's box keeps the keyboard, not the thread's box"
+    let thread = cx.update(|_, cx| channel.read(cx).thread().map(|(_, view)| view.clone()).unwrap());
+    assert_eq!(
+        cx.update(|_, cx| thread.read(cx).found_marked().map(|(id, _)| id.to_owned())),
+        Some("9004".to_owned())
     );
+    assert!(results_focused(&find, cx));
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert!(pane(&shell, cx).is_none());
-    let thread = cx.update(|_, cx| channel.read(cx).thread().map(|(_, view)| view.clone()).unwrap());
     let compose = cx.update(|_, cx| thread.read(cx).compose().clone());
     assert!(
         cx.update(|window, cx| compose.read(cx).focused(window, cx)),
-        "the open thread's box has the keyboard"
+        "the open thread's box"
     );
 }
 
 #[test]
-fn escape_in_a_channel_gives_the_keyboard_to_its_posts_box() {
+fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
     let rig = seeded();
     team(&rig);
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
     draw(cx);
-    open_find(&shell, cx);
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    let channel = cx
-        .update(|_, cx| shell.read(cx).channel().cloned())
-        .expect("the channel is shown");
-    let compose = cx.update(|_, cx| channel.read(cx).posts().read(cx).compose().clone());
+    click(cx, "channel-header-details");
+    assert!(cx.update(|_, cx| shell.read(cx).channel_details_open(CHANNEL)));
+    for part in [
+        "channel-details-people",
+        "channel-details-description-text",
+        "channel-details-find",
+        "channel-details-manage",
+    ] {
+        assert!(cx.debug_bounds(part).is_some(), "{part} is drawn");
+    }
+    click(cx, "channel-details-find");
+    assert!(pane(&shell, cx).is_some(), "Find in channel opens");
     assert!(
-        cx.update(|window, cx| compose.read(cx).focused(window, cx)),
-        "the posts' box has the keyboard"
+        !cx.update(|_, cx| shell.read(cx).channel_details_open(CHANNEL)),
+        "in the details' place"
     );
+    assert!(cx.debug_bounds("channel-details").is_none());
+}
+
+#[test]
+fn a_month_s_heading_and_a_date_s_range() {
+    let now = Utc.with_ymd_and_hms(2026, 12, 4, 15, 0, 0).unwrap();
+    let ms = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 9, 0, 0).unwrap().timestamp_millis();
+    assert_eq!(month_label(ms(2026, 12, 1), &now), "This month");
+    assert_eq!(month_label(ms(2026, 10, 20), &now), "October 2026");
+    let day = |y, m, d| Utc.with_ymd_and_hms(y, m, d, 0, 0, 0).unwrap().timestamp_millis();
+    assert_eq!(DateFilter::Today.range(&now), (day(2026, 12, 4), day(2026, 12, 5)));
+    assert_eq!(DateFilter::Yesterday.range(&now), (day(2026, 12, 3), day(2026, 12, 4)));
+    assert_eq!(
+        DateFilter::ThisWeek.range(&now),
+        (day(2026, 11, 29), day(2026, 12, 6)),
+        "from Sunday"
+    );
+    assert_eq!(DateFilter::ThisMonth.range(&now), (day(2026, 12, 1), day(2027, 1, 1)));
+    let (first, last) = (
+        NaiveDate::from_ymd_opt(2026, 12, 1).unwrap(),
+        NaiveDate::from_ymd_opt(2026, 12, 5).unwrap(),
+    );
+    assert_eq!(
+        DateFilter::Days(first, last).range(&now),
+        (day(2026, 12, 1), day(2026, 12, 6))
+    );
+    assert_eq!(DateFilter::Days(first, last).label(), "12/01/2026 - 12/05/2026");
 }

@@ -2,7 +2,7 @@
 //! read into what the app shows. Every answer here is written by hand in the captured shape, with made-up values.
 
 use serde_json::{Value, json};
-use teams_proto::{Found, SearchKind, Service, SubstrateSearch, highlighted};
+use teams_proto::{FindFilters, FindPlace, Found, SearchKind, Service, SubstrateSearch, highlighted};
 
 const B: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
@@ -210,4 +210,121 @@ fn marked_text_becomes_plain_text_and_the_ranges_of_its_matches() {
     let (text, matched) = highlighted("<c0>open");
     assert_eq!(text, "open");
     assert!(matched.is_empty());
+}
+
+#[test]
+fn find_in_a_chat_scopes_the_query_to_the_chat_and_leaves_channel_posts_out() {
+    let ask = SubstrateSearch::in_conversation(" zeppelin ", AB, &FindPlace::Chat, &FindFilters::default(), 25);
+    assert_eq!(ask.endpoint().segments(), ["searchservice", "api", "v2", "query"]);
+    let body = ask.body();
+    let request = &body["entityRequests"][0];
+    assert_eq!(request["entityType"], "Message");
+    assert_eq!(request["contentSources"], json!(["Teams"]));
+    assert_eq!(
+        request["query"]["queryString"],
+        format!(
+            "clientthreadid:{AB} AND NOT (Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(topic OR \
+             space)) AND NOT (isClientSoftDeleted:TRUE) zeppelin"
+        )
+    );
+    assert_eq!(request["query"]["displayQueryString"], "zeppelin");
+    assert_eq!(request["from"], 25);
+    assert_eq!(request["size"], 25);
+    assert_eq!(request["filter"], json!({ "term": { "conversationType": "OneToOne" } }));
+    assert_eq!(body["scenario"]["Name"], "powerbar");
+    assert_eq!(
+        body["scenario"]["Dimensions"][0]["DimensionValue"],
+        "ContextualTypeahead"
+    );
+    assert_eq!(body["cvid"].as_str().unwrap().len(), 36);
+}
+
+#[test]
+fn find_in_a_channel_keeps_its_posts_and_replies_and_filters_on_the_team_s_group() {
+    let place = FindPlace::Channel {
+        group_id: "00000000-0000-4000-8000-0000000000aa".to_owned(),
+    };
+    let ask = SubstrateSearch::in_conversation("zeppelin", TEAM, &place, &FindFilters::default(), 0);
+    let request = &ask.body()["entityRequests"][0];
+    assert_eq!(
+        request["query"]["queryString"],
+        format!(
+            "clientthreadid:{TEAM} AND (Extension_SkypeSpaces_ConversationPost_Extension_ThreadType_String:(topic OR \
+             space)) AND NOT (isClientSoftDeleted:TRUE) zeppelin"
+        )
+    );
+    assert_eq!(
+        request["filter"],
+        json!({ "term": { "groupId": "00000000-0000-4000-8000-0000000000aa" } })
+    );
+}
+
+#[test]
+fn find_s_filters_go_before_the_scope() {
+    let filters = FindFilters {
+        // 2026-11-30T21:00:00Z to 2026-12-31T21:00:00Z
+        sent: Some((1_796_072_400_000, 1_798_750_800_000)),
+        attachment: true,
+        mentions: Some("00000000-0000-4000-8000-00000000000A".to_owned()),
+    };
+    assert!(filters.any());
+    assert!(!FindFilters::default().any());
+    let ask = SubstrateSearch::in_conversation("zeppelin", AB, &FindPlace::Chat, &filters, 0);
+    let asked = ask.body()["entityRequests"][0]["query"]["queryString"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        asked.starts_with(
+            "sent >= 2026-11-30T21:00:00.000Z AND sent < 2026-12-31T21:00:00.000Z AND hasattachment:yes AND \
+             mentions:0000000000004000800000000000000a AND clientthreadid:"
+        ),
+        "{asked}"
+    );
+}
+
+#[test]
+fn find_s_files_name_the_chat_in_an_annotation_and_filter_on_the_change_time() {
+    let ask = SubstrateSearch::files_in_chat("status", AB, None, 0);
+    let body = ask.body();
+    let request = &body["entityRequests"][0];
+    assert_eq!(request["entityType"], "File");
+    assert_eq!(request["contentSources"], json!(["OneDriveBusiness"]));
+    assert_eq!(request["query"]["queryString"], "status");
+    assert_eq!(
+        request["query"]["queryAnnotations"],
+        json!([{ "type": "Chat", "id": AB, "text": "dummyText" }])
+    );
+    assert_eq!(
+        request["Sort"],
+        json!([{ "Field": "LastModifiedTime", "SortDirection": "Desc" }])
+    );
+    assert_eq!(
+        body["scenario"]["Dimensions"][0]["DimensionValue"],
+        "ContextualFilesTypeAhead"
+    );
+    let dated = SubstrateSearch::files_in_chat("status", AB, Some((1_796_072_400_000, 1_796_504_400_000)), 0);
+    assert_eq!(
+        dated.body()["entityRequests"][0]["query"]["queryString"],
+        "LastModifiedTime >= 2026-11-30T21:00:00.000Z AND LastModifiedTime < 2026-12-05T21:00:00.000Z AND status"
+    );
+}
+
+#[test]
+fn a_found_message_names_the_files_it_shares() {
+    let mut result = message_result("1767268800000", AB, "the zeppelin plan");
+    result["Source"]["Extensions"]["SkypeSpaces_ConversationPost_Extension_FileData"] =
+        json!(r#"[{"fileName":"made-up plan.txt","id":"x"},{"title":"made-up notes.txt"},{"id":"no name"}]"#);
+    let answer = json!({ "EntitySets": [{ "ResultSets": [{ "Results": [result] }] }] });
+    let ask = SubstrateSearch::in_conversation("zeppelin", AB, &FindPlace::Chat, &FindFilters::default(), 0);
+    let found = ask.read_answer(answer.to_string().as_bytes()).unwrap();
+    assert_eq!(found.messages[0].files, ["made-up plan.txt", "made-up notes.txt"]);
+    let mut plain = message_result("1767268800000", AB, "the zeppelin plan");
+    plain["Source"]["Extensions"]["SkypeSpaces_ConversationPost_Extension_FileData"] = json!("not json");
+    let answer = json!({ "EntitySets": [{ "ResultSets": [{ "Results": [plain] }] }] });
+    assert!(
+        ask.read_answer(answer.to_string().as_bytes()).unwrap().messages[0]
+            .files
+            .is_empty()
+    );
 }

@@ -465,6 +465,7 @@ fn the_service_s_people_files_and_messages_show_in_the_suggestions_and_the_resul
             to: None,
             snippet: "an older zeppelin".to_owned(),
             matched: std::iter::once(9..17).collect(),
+            files: Vec::new(),
         }],
         ..Found::default()
     };
@@ -1189,6 +1190,7 @@ fn a_message_in_a_service_only_channel_opens_the_channel_at_its_thread() {
         to: Some("Remote channel".to_owned()),
         snippet: "Remote post".to_owned(),
         matched: Vec::new(),
+        files: Vec::new(),
         parent: Some("9003".to_owned()),
     });
     let (shell, cx) = shell_window(&rig, Arc::new(ViewTrace::off()));

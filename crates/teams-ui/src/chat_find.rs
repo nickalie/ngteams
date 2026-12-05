@@ -1,43 +1,50 @@
-//! Find in chat: Ctrl+F (Cmd+F on macOS) in an open chat or channel searches that conversation only, as Teams does
-//! (Microsoft's "Search for messages and more in Microsoft Teams": "Find in current chat or channel"; the results show
-//! at the right side, under "Find in chat").
+//! Find in chat: Ctrl+F (Cmd+F on macOS), or the conversation header's search button, opens a pane at the right of
+//! the open chat or channel that searches that conversation only, as browser Teams' does (`docs/protocol/search.md`,
+//! "Find in chat").
 //!
-//! - **The pane** ([`ChatFind`]) is beside the conversation: its title ("Find in chat", or "Find in channel" in a
-//!   channel) and Close over a search box with its Go arrow, then the results. The box has the keyboard when the pane
-//!   opens, and again when Ctrl+F is pressed while it is open or a result has opened its message (so the next word
-//!   searches, not sends).
-//! - **A search** starts on Enter or Go, as Teams' does: the store's messages of this conversation that hold every term
-//!   ([`Core::search`] with `within` the conversation), the newest first, each with its sender, time and the text
-//!   around the match, the matched terms marked. When the page is full, the older hits come as the list reaches its
-//!   end ([`Core::search_before`]). The service's search has no scope of one conversation, so it is not asked.
-//! - **The states**: before a search, a hint; while it runs, "Searching…"; a failed one
-//!   says so. No hits say "We couldn't find any results for '<query>'", as Teams' search does.
-//! - **The keyboard**: Up and Down move through the results while the box has the keyboard, Enter opens the one
-//!   highlighted (else searches), Escape closes the pane. A click on a result goes to the message in the conversation
-//!   ([`ChatFindEvent::OpenMessage`]); the pane stays open.
-//! - Nothing typed leaves the store. Traced: `chat-find opened` and `closed` (the conversation), `shown` (the hits'
-//!   ids), never a query or a text.
+//! - **The pane** ([`ChatFind`]) is 420 px wide: its title ("Find in chat", "Find in channel") and Close over a box
+//!   ("Enter a search keyword...", a search mark, then Clear once text is in it) and a row of filters: the kind
+//!   (Messages, or Files in a chat), the date, the sender, attachments and mentions of the account. A filter that is on
+//!   is a brand chip with its ×, at the start of the row.
+//! - **A search** starts as typing rests ([`TYPING_REST`]) or on Enter: the store's messages of the conversation at
+//!   once ([`Core::search`]), then the service's (`SearchScope::InConversation`), which also holds the messages older
+//!   than the store, merged and the newest first. A page of 25 more comes from the service as the list reaches its
+//!   end. A filter of attachments or mentions is the service's alone; the date and the sender are applied to the
+//!   store's hits too. Files come from the service.
+//! - **The results** are grouped by month ("This month", "October 2026"): each with the sender's face and name ("You",
+//!   and in a channel "posted" or "replied"), its date, the text with the matched words marked (Teams' marigold) and
+//!   the files it shares. A file found shows its name and who changed it when.
+//! - **The states**: before a search, "Search in this chat" and what it finds; no hits, Teams' words for a chat or a
+//!   channel; a search the service and the store could not answer says so.
+//! - **The keyboard**: Down in the box goes to the results, Up and Down move through them, Enter opens the one
+//!   highlighted (the keyboard stays on the results), Up from the first goes back to the box, Escape closes the pane.
+//!   A result opens its message in the conversation (in a channel, a reply's thread), the matched words marked in
+//!   it too ([`ChatFindEvent::OpenMessage`]).
+//! - Nothing typed is sent anywhere but the account's own search service (a read) and its store. Traced: `chat-find
+//!   opened` and `closed` (the conversation), `shown` (the hits' ids), never a query or a text.
 
-use std::collections::HashMap;
+mod filters;
+mod view;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 
-use chrono::Local;
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, AsyncApp, ClickEvent, Context, Entity, EventEmitter, Focusable as _, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollEvent, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, actions, div, px, rgb,
+    App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _, ScrollHandle,
+    SharedString, Subscription, Task, Window, actions,
 };
-use gpui_component::input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_component::{Sizable as _, Size};
+use gpui_component::input::{InputEvent, InputState};
+use teams_core::{FindIn, SearchScope};
+use teams_proto::{FindFilters, FindPlace, FoundFile, FoundMessage};
 
 use crate::bridge::Core;
-use crate::clock;
-use crate::icons::{Glyph, icon_button, selected_by};
-use crate::people;
-use crate::search::{self, Hit, HitTarget, MAX_HITS};
-use crate::theme::{self, Palette};
+use crate::people::{self, Picture};
+use crate::search::{self, Hit, HitTarget, MAX_HITS, YOU};
 use crate::trace::{TraceLine, ViewTrace};
+
+pub use filters::{DateFilter, Filters, Kind, Person};
+pub use view::{found_mark, month_label, short_day};
 
 actions!(
     teams_ui,
@@ -47,20 +54,48 @@ actions!(
     ]
 );
 
-/// The pane's width, px: as the channel's thread pane beside it.
-pub const WIDTH: f32 = 360.0;
-/// The box's hint.
-pub const PLACEHOLDER: &str = "Search for messages";
-/// How near the list's end (px) the older hits are read.
+/// The pane's width, px, as Teams' (with its left border).
+pub const WIDTH: f32 = 420.0;
+/// The box's hint, as Teams' says it.
+pub const PLACEHOLDER: &str = "Enter a search keyword...";
+/// How long typing rests before what is typed is searched.
+pub const TYPING_REST: Duration = Duration::from_millis(400);
+/// The service's page: what each read asks.
+const PAGE: u32 = 25;
+/// How many pages a sender's filter reads at most to find one hit (the service doesn't filter by sender here).
+const SENDER_PAGES: u32 = 4;
+/// How near the list's end (px) the next page is read.
 const MORE_AT: f32 = 48.0;
 
 /// What the pane tells the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatFindEvent {
-    /// Go to a message in the conversation.
-    OpenMessage(HitTarget),
+    /// Go to a message in the conversation, its words matched marked.
+    OpenMessage(HitTarget, Vec<String>),
+    /// Open a file found, by its link.
+    OpenFile(String),
     /// The pane closed: the keyboard goes back to the conversation.
     Closed,
+}
+
+/// Where a channel's hit is: a post, or a reply in a thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placed {
+    /// A chat's message.
+    Chat,
+    Posted,
+    Replied,
+}
+
+/// One message found, as the pane shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindHit {
+    pub hit: Hit,
+    /// Who sent it (an MRI), when known.
+    pub sender: Option<String>,
+    pub placed: Placed,
+    /// The names of the files it shares.
+    pub files: Vec<SharedString>,
 }
 
 /// Where a search stands.
@@ -70,31 +105,64 @@ pub enum Found {
     Nothing,
     Searching,
     Failed,
-    /// The hits, the newest first; `more` when the store may hold older ones.
+    /// The messages found, the newest first; `more` when the service has more.
     Hits {
-        hits: Vec<Hit>,
+        hits: Vec<FindHit>,
         more: bool,
     },
+    /// The files found, the newest first.
+    Files {
+        files: Vec<FoundFile>,
+        more: bool,
+    },
+}
+
+/// The conversation a pane searches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Searched {
+    pub id: String,
+    /// Its name, as the list or the channel shows it.
+    pub name: SharedString,
+    /// A channel's team group (`None` in a chat); a channel whose team's group isn't known has an empty one.
+    pub channel: Option<String>,
+}
+
+impl Searched {
+    #[must_use]
+    pub fn is_channel(&self) -> bool {
+        self.channel.is_some()
+    }
 }
 
 /// Find in chat over one conversation.
 pub struct ChatFind {
     core: Arc<dyn Core>,
     trace: Arc<ViewTrace>,
-    conversation: String,
-    /// The name the hits carry (the chat's or the channel's).
-    name: SharedString,
-    channel: bool,
+    searched: Searched,
     input: Entity<InputState>,
-    /// The query searched for, and what it found.
+    list: FocusHandle,
+    filters: Filters,
+    /// The people the From filter offers: the conversation's members.
+    people: Vec<Person>,
+    /// The senders' pictures, once read.
+    pictures: HashMap<String, Picture>,
+    /// The query searched, and what it found.
     query: String,
     found: Found,
+    /// The service's next page, and whether it answered the first.
+    next: u32,
     highlighted: Option<usize>,
     scroll: ScrollHandle,
+    typing: Option<Task<()>>,
     asking: Option<Task<()>>,
-    /// A read of the older hits runs.
     reading_more: bool,
-    _input: Subscription,
+    /// The store's oldest hit shown when its page was full: older ones come from before it.
+    store_next: Option<i64>,
+    /// Whether the service told it has more.
+    served_more: bool,
+    /// The popup open over the filters.
+    popup: Option<filters::Popup>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ChatFindEvent> for ChatFind {}
@@ -103,40 +171,51 @@ impl ChatFind {
     pub fn new(
         core: Arc<dyn Core>,
         trace: Arc<ViewTrace>,
-        (conversation, name, channel): (String, SharedString, bool),
+        searched: Searched,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
-        let subscription = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
-            match event {
-                InputEvent::PressEnter { .. } => this.enter(cx),
-                // a highlight is of the results of the query searched, not of the new text
-                InputEvent::Change => this.clear_highlight(cx),
-                _ => {}
-            }
+        let typed = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| match event {
+            InputEvent::PressEnter { .. } => this.search(cx),
+            InputEvent::Change => this.typed(cx),
+            _ => {}
         });
-        trace.record(&TraceLine::new("chat-find", "opened").conversation(&conversation));
-        Self {
+        trace.record(&TraceLine::new("chat-find", "opened").conversation(&searched.id));
+        let find = Self {
             core,
             trace,
-            conversation,
-            name,
-            channel,
+            searched,
             input,
+            list: cx.focus_handle(),
+            filters: Filters::default(),
+            people: Vec::new(),
+            pictures: HashMap::new(),
             query: String::new(),
             found: Found::Nothing,
+            next: 0,
             highlighted: None,
             scroll: ScrollHandle::new(),
+            typing: None,
             asking: None,
             reading_more: false,
-            _input: subscription,
-        }
+            store_next: None,
+            served_more: false,
+            popup: None,
+            _subscriptions: vec![typed],
+        };
+        find.read_people(cx);
+        find
     }
 
     #[must_use]
     pub fn conversation(&self) -> &str {
-        &self.conversation
+        &self.searched.id
+    }
+
+    #[must_use]
+    pub fn searched(&self) -> &Searched {
+        &self.searched
     }
 
     #[must_use]
@@ -144,13 +223,36 @@ impl ChatFind {
         &self.found
     }
 
-    /// The hits shown, the newest first.
     #[must_use]
-    pub fn hits(&self) -> &[Hit] {
+    pub fn filters(&self) -> &Filters {
+        &self.filters
+    }
+
+    #[must_use]
+    pub fn people(&self) -> &[Person] {
+        &self.people
+    }
+
+    /// The messages shown, the newest first.
+    #[must_use]
+    pub fn hits(&self) -> &[FindHit] {
         match &self.found {
             Found::Hits { hits, .. } => hits,
             _ => &[],
         }
+    }
+
+    /// The files shown, the newest first.
+    #[must_use]
+    pub fn files(&self) -> &[FoundFile] {
+        match &self.found {
+            Found::Files { files, .. } => files,
+            _ => &[],
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.hits().len() + self.files().len()
     }
 
     #[must_use]
@@ -158,10 +260,16 @@ impl ChatFind {
         self.highlighted
     }
 
+    /// The query last searched.
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
     /// The pane's title, as Teams words it.
     #[must_use]
     pub fn title(&self) -> &'static str {
-        if self.channel {
+        if self.searched.is_channel() {
             "Find in channel"
         } else {
             "Find in chat"
@@ -170,7 +278,21 @@ impl ChatFind {
 
     #[must_use]
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
-        self.input.read(cx).focus_handle(cx).contains_focused(window, cx)
+        self.input.read(cx).focus_handle(cx).contains_focused(window, cx) || self.list.contains_focused(window, cx)
+    }
+
+    /// Whether the results have the keyboard.
+    #[must_use]
+    pub fn results_focused(&self, window: &Window) -> bool {
+        self.list.is_focused(window)
+    }
+
+    /// The results keep the keyboard after one opened its message.
+    pub fn keep_results_focused(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.count() > 0 {
+            self.list.focus(window, cx);
+            cx.notify();
+        }
     }
 
     /// The box takes the keyboard, what it holds selected.
@@ -185,33 +307,53 @@ impl ChatFind {
     pub fn set_query(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_value(query.to_owned(), window, cx));
-        self.clear_highlight(cx);
     }
 
-    /// Enter: the result highlighted opens, else what is typed is searched.
-    pub fn enter(&mut self, cx: &mut Context<Self>) {
-        if let Some(at) = self.highlighted {
-            self.open(at, cx);
+    /// The box's text changed: the highlight goes, and the text is searched once typing rests.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        self.highlighted = None;
+        let typed = self.input.read(cx).value().trim().to_owned();
+        if typed == self.query {
             return;
         }
-        self.search(cx);
+        self.typing = Some(cx.spawn(async move |this, cx: &mut AsyncApp| {
+            cx.background_executor().timer(TYPING_REST).await;
+            let _ = this.update(cx, Self::search);
+        }));
+        cx.notify();
     }
 
-    fn clear_highlight(&mut self, cx: &mut Context<Self>) {
-        if self.highlighted.take().is_some() {
-            cx.notify();
-        }
+    /// Clear: the box empties, the results go and the box keeps the keyboard.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_query("", window, cx);
+        self.reset(cx);
+        self.focus(window, cx);
     }
 
-    /// Searches the conversation for what is typed; a query too short searches nothing.
+    fn reset(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
+        self.asking = None;
+        self.query.clear();
+        self.found = Found::Nothing;
+        self.highlighted = None;
+        cx.notify();
+    }
+
+    /// Searches the conversation for what is typed, with the filters on; a query too short searches nothing.
     pub fn search(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
         let query = self.input.read(cx).value().trim().to_owned();
         if query.is_empty() {
+            self.reset(cx);
             return;
         }
         self.query.clone_from(&query);
         self.highlighted = None;
         self.reading_more = false;
+        self.next = 0;
+        self.store_next = None;
+        self.served_more = false;
+        self.scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(0.0)));
         if !search::searchable(&query) {
             self.asking = None;
             self.found = Found::Hits {
@@ -222,78 +364,213 @@ impl ChatFind {
             return;
         }
         self.found = Found::Searching;
-        self.asking = Some(self.ask(query, None, cx));
+        self.asking = Some(match self.filters.kind {
+            Kind::Messages => self.ask_messages(query, cx),
+            Kind::Files => self.ask_files(query, cx),
+        });
         cx.notify();
     }
 
-    /// Reads the hits older than those shown, when the store may hold more. The page starts at the oldest hit's
-    /// millisecond, not before it, so that the hits of that same millisecond cut from the last page come too.
-    pub fn read_more(&mut self, cx: &mut Context<Self>) {
-        let Found::Hits { hits, more: true } = &self.found else {
-            return;
-        };
-        if self.reading_more {
+    /// A filter changed: what is typed is searched again with it.
+    fn refilter(&mut self, cx: &mut Context<Self>) {
+        self.popup = None;
+        if self.query.is_empty() {
+            cx.notify();
             return;
         }
-        let Some(oldest) = hits.last().map(|hit| hit.target.arrival_time) else {
-            return;
-        };
-        self.reading_more = true;
-        self.asking = Some(self.ask(self.query.clone(), Some(oldest.saturating_add(1)), cx));
+        self.search(cx);
     }
 
-    /// Asks the store for the hits of `query` (older than `before`, when given) and shows them.
-    fn ask(&self, query: String, before: Option<i64>, cx: &mut Context<Self>) -> Task<()> {
+    /// Asks the store, then the service, for the messages of `query`.
+    fn ask_messages(&self, query: String, cx: &mut Context<Self>) -> Task<()> {
         let core = Arc::clone(&self.core);
-        let (conversation, name, channel) = (self.conversation.clone(), self.name.clone(), self.channel);
+        let (searched, filters) = (self.searched.clone(), self.filters.clone());
         cx.spawn(async move |this, cx: &mut AsyncApp| {
-            let found = find(&*core, &query, (conversation, name, channel), before).await;
+            let (local, store_next) = if filters.store_answers() {
+                stored(&*core, &query, (&searched, &filters), None).await
+            } else {
+                (Vec::new(), None)
+            };
+            let shown = this.update(cx, |this, cx| {
+                if this.query != query || local.is_empty() {
+                    return false;
+                }
+                this.store_next = store_next;
+                this.merge(local, store_next.is_some(), true, cx);
+                true
+            });
+            let page = served(&*core, &query, &searched, &filters, 0).await;
             let _ = this.update(cx, |this, cx| {
-                if this.query == query {
-                    this.answered(found, before.is_some(), cx);
+                if this.query != query {
+                    return;
+                }
+                let stored_more = this.store_next.is_some();
+                match page {
+                    Some((hits, more)) => {
+                        this.served_more = more;
+                        this.merge(hits, more || stored_more, true, cx);
+                    }
+                    None if matches!(shown, Ok(true)) => this.merge(Vec::new(), stored_more, true, cx),
+                    None => this.failed(cx),
                 }
             });
         })
     }
 
-    fn answered(&mut self, found: Option<Vec<Hit>>, older: bool, cx: &mut Context<Self>) {
-        self.asking = None;
-        self.reading_more = false;
-        let Some(page) = found else {
-            if !older {
-                self.found = Found::Failed;
-            } else if let Found::Hits { more, .. } = &mut self.found {
-                *more = false;
-            }
-            cx.notify();
-            return;
+    fn ask_files(&self, query: String, cx: &mut Context<Self>) -> Task<()> {
+        let core = Arc::clone(&self.core);
+        let scope = SearchScope::FilesInChat {
+            chat: self.searched.id.clone(),
+            sent: self.filters.sent(),
+            from: 0,
         };
-        let full = page.len() == MAX_HITS;
-        match &mut self.found {
-            Found::Hits { hits, more } if older => {
-                let known: std::collections::HashSet<String> =
-                    hits.iter().map(|hit| hit.target.message.clone()).collect();
-                let before = hits.len();
-                hits.extend(page.into_iter().filter(|hit| !known.contains(&hit.target.message)));
-                // a full page of only the hits shown (one millisecond holding a page) cannot go further
-                *more = full && hits.len() > before;
-            }
-            found => *found = Found::Hits { hits: page, more: full },
-        }
-        search::trace_hits(&self.trace, "chat-find", self.hits());
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            let answer = core.search_service(query.clone(), scope).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.query != query {
+                    return;
+                }
+                this.asking = None;
+                match answer {
+                    Ok(found) => {
+                        this.next = PAGE;
+                        this.found = Found::Files {
+                            files: found.files,
+                            more: found.more,
+                        };
+                    }
+                    Err(_) => this.found = Found::Failed,
+                }
+                cx.notify();
+            });
+        })
+    }
+
+    fn failed(&mut self, cx: &mut Context<Self>) {
+        self.asking = None;
+        self.found = Found::Failed;
         cx.notify();
     }
 
-    /// Up (-1) or Down (1) through the results; Up from the first leaves the results (Enter searches again). Down at
-    /// the last reads the older hits.
-    pub fn move_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
-        let count = self.hits().len();
+    /// Takes `page` into the hits shown (each message once, the newest first); `fresh` when the service's page
+    /// follows the search, not the list's end. `more` is the service's.
+    fn merge(&mut self, page: Vec<FindHit>, more: bool, fresh: bool, cx: &mut Context<Self>) {
+        self.reading_more = false;
+        let mut hits = match &mut self.found {
+            Found::Hits { hits, .. } if !fresh || !hits.is_empty() => std::mem::take(hits),
+            _ => Vec::new(),
+        };
+        let known: HashSet<String> = hits.iter().map(|hit| hit.hit.target.message.clone()).collect();
+        hits.extend(page.into_iter().filter(|hit| !known.contains(&hit.hit.target.message)));
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.hit.target.arrival_time));
+        self.next = self.next.max(PAGE);
+        self.found = Found::Hits { hits, more };
+        self.read_pictures(cx);
+        search::trace_hits(&self.trace, "chat-find", &self.shown_hits());
+        cx.notify();
+    }
+
+    fn shown_hits(&self) -> Vec<Hit> {
+        self.hits().iter().map(|hit| hit.hit.clone()).collect()
+    }
+
+    /// Reads the service's next page, when it has more.
+    pub fn read_more(&mut self, cx: &mut Context<Self>) {
+        let more = match &self.found {
+            Found::Hits { more, .. } | Found::Files { more, .. } => *more,
+            _ => false,
+        };
+        if !more || self.reading_more || self.query.is_empty() {
+            return;
+        }
+        self.reading_more = true;
+        let (core, query, from) = (Arc::clone(&self.core), self.query.clone(), self.next);
+        let (searched, filters, store_next) = (self.searched.clone(), self.filters.clone(), self.store_next);
+        self.asking = Some(cx.spawn(async move |this, cx: &mut AsyncApp| {
+            if let Some(before) = store_next {
+                let (hits, next) = stored(&*core, &query, (&searched, &filters), Some(before)).await;
+                let _ = this.update(cx, |this, cx| this.store_read(&query, hits, next, cx));
+                return;
+            }
+            let page = if filters.kind == Kind::Files {
+                let scope = SearchScope::FilesInChat {
+                    chat: searched.id.clone(),
+                    sent: filters.sent(),
+                    from,
+                };
+                core.search_service(query.clone(), scope)
+                    .await
+                    .ok()
+                    .map(|found| (Vec::new(), found.files, found.more))
+            } else {
+                served(&*core, &query, &searched, &filters, from)
+                    .await
+                    .map(|(hits, more)| (hits, Vec::new(), more))
+            };
+            let _ = this.update(cx, |this, cx| this.more_read(&query, page, cx));
+        }));
+    }
+
+    /// The store's older page came: the service is asked on from where it stopped once the store has no more.
+    fn store_read(&mut self, query: &str, hits: Vec<FindHit>, next: Option<i64>, cx: &mut Context<Self>) {
+        if self.query != query {
+            return;
+        }
+        self.asking = None;
+        self.store_next = next;
+        self.merge(hits, next.is_some() || self.served_more, false, cx);
+    }
+
+    fn more_read(&mut self, query: &str, page: Option<(Vec<FindHit>, Vec<FoundFile>, bool)>, cx: &mut Context<Self>) {
+        if self.query != query {
+            return;
+        }
+        self.reading_more = false;
+        self.asking = None;
+        self.next += PAGE;
+        match (page, &mut self.found) {
+            (Some((_, page, more)), Found::Files { files, more: had }) => {
+                files.extend(page);
+                *had = more;
+                cx.notify();
+            }
+            (Some((hits, _, more)), Found::Hits { .. }) => {
+                self.served_more = more;
+                self.merge(hits, more, false, cx);
+            }
+            (None, Found::Hits { more, .. } | Found::Files { more, .. }) => {
+                *more = false;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Down from the box: the results take the keyboard, the first highlighted.
+    pub fn enter_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.count() == 0 {
+            return;
+        }
+        self.highlighted = Some(self.highlighted.unwrap_or(0));
+        self.list.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Up (-1) or Down (1) through the results; Up from the first gives the box the keyboard back. Down at the last
+    /// reads the next page.
+    pub fn move_highlight(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.count();
         if count == 0 {
             return;
         }
         self.highlighted = match (self.highlighted, step > 0) {
             (None, true) => Some(0),
-            (None | Some(0), false) => None,
+            (None | Some(0), false) => {
+                self.highlighted = None;
+                self.focus(window, cx);
+                cx.notify();
+                return;
+            }
             (Some(at), false) => Some(at - 1),
             (Some(at), true) => Some((at + 1).min(count - 1)),
         };
@@ -306,296 +583,275 @@ impl ChatFind {
         cx.notify();
     }
 
-    /// Goes to the result at `at` in the conversation.
+    /// Enter on the results: the one highlighted opens.
+    pub fn open_highlighted(&mut self, cx: &mut Context<Self>) {
+        if let Some(at) = self.highlighted {
+            self.open(at, cx);
+        }
+    }
+
+    /// Opens the result at `at`: a message in the conversation, a file in the browser.
     pub fn open(&mut self, at: usize, cx: &mut Context<Self>) {
+        if let Some(file) = self.files().get(at) {
+            let url = file.url.clone();
+            self.highlighted = Some(at);
+            cx.emit(ChatFindEvent::OpenFile(url));
+            cx.notify();
+            return;
+        }
         let Some(hit) = self.hits().get(at) else {
             return;
         };
-        let target = hit.target.clone();
+        let target = hit.hit.target.clone();
+        let terms = self.query.split_whitespace().map(str::to_owned).collect();
         self.highlighted = Some(at);
-        cx.emit(ChatFindEvent::OpenMessage(target));
+        cx.emit(ChatFindEvent::OpenMessage(target, terms));
         cx.notify();
     }
 
     /// Escape, Close: the pane closes.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
         self.asking = None;
+        self.popup = None;
         self.trace
-            .record(&TraceLine::new("chat-find", "closed").conversation(&self.conversation));
+            .record(&TraceLine::new("chat-find", "closed").conversation(&self.searched.id));
         cx.emit(ChatFindEvent::Closed);
     }
 
-    /// The list scrolled: near its end, the older hits are read.
+    /// The list scrolled: near its end, the next page is read.
     fn scrolled(&mut self, cx: &mut Context<Self>) {
         let (offset, max) = (self.scroll.offset(), self.scroll.max_offset());
-        if max.y > px(0.0) && -offset.y >= max.y - px(MORE_AT) {
+        if max.y > gpui::px(0.0) && -offset.y >= max.y - gpui::px(MORE_AT) {
             self.read_more(cx);
         }
     }
+
+    /// Reads the conversation's members for the From filter, the account first.
+    fn read_people(&self, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let id = self.searched.id.clone();
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            let members = core.members(id).await.unwrap_or_default();
+            let mut people = Vec::new();
+            for member in members.into_iter().filter(|member| member.mri.starts_with("8:")) {
+                let person = core.person(member.mri.clone()).await.ok();
+                let name = person
+                    .as_ref()
+                    .and_then(|person| person.name.clone())
+                    .unwrap_or_else(|| member.mri.clone());
+                let picture = person
+                    .as_ref()
+                    .and_then(|person| person.picture.as_ref())
+                    .and_then(people::image_of);
+                let me = member.mri == core.me();
+                people.push(Person {
+                    mri: member.mri,
+                    name: name.into(),
+                    me,
+                    picture,
+                });
+            }
+            people.sort_by_key(|person| !person.me);
+            let _ = this.update(cx, |this, cx| {
+                this.pictures.extend(
+                    people
+                        .iter()
+                        .filter_map(|person| Some((person.mri.clone(), person.picture.clone()?))),
+                );
+                this.people = people;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the pictures of the senders shown that aren't known yet.
+    fn read_pictures(&self, cx: &mut Context<Self>) {
+        let wanted: Vec<String> = self
+            .hits()
+            .iter()
+            .filter_map(|hit| hit.sender.clone())
+            .filter(|mri| !self.pictures.contains_key(mri))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let core = Arc::clone(&self.core);
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            let mut read = Vec::new();
+            for mri in wanted {
+                if let Some(picture) = core
+                    .person(mri.clone())
+                    .await
+                    .ok()
+                    .and_then(|person| person.picture)
+                    .as_ref()
+                    .and_then(people::image_of)
+                {
+                    read.push((mri, picture));
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.pictures.extend(read);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    #[must_use]
+    pub fn picture(&self, mri: Option<&str>) -> Option<&Picture> {
+        mri.and_then(|mri| self.pictures.get(mri))
+    }
 }
 
-/// The hits of `query` in the conversation (`(id, name, channel)`), older than `before` when given; `None` when the
-/// store doesn't answer. A channel's hit names its post, where the channel opens it.
-async fn find(
+/// The store's hits of `query` in the conversation, those that pass the filters the store can apply (the date and the
+/// sender). A channel's reply names its thread.
+async fn stored(
     core: &dyn Core,
     query: &str,
-    (id, name, channel): (String, SharedString, bool),
+    (searched, filters): (&Searched, &Filters),
     before: Option<i64>,
-) -> Option<Vec<Hit>> {
-    let within = vec![id.clone()];
-    let found = match before {
+) -> (Vec<FindHit>, Option<i64>) {
+    let within = vec![searched.id.clone()];
+    let asked = match before {
         Some(before) => core.search_before(query.to_owned(), within, before, MAX_HITS).await,
         None => core.search(query.to_owned(), within, MAX_HITS).await,
-    }
-    .ok()?;
-    let names = HashMap::from([(id.clone(), name)]);
+    };
+    let Ok(found) = asked else {
+        return (Vec::new(), None);
+    };
+    let next = (found.len() >= MAX_HITS)
+        .then(|| found.iter().map(|hit| hit.arrival_time).min())
+        .flatten();
+    let senders: HashMap<String, Option<String>> = found
+        .iter()
+        .map(|hit| (hit.message_id.clone(), hit.sender.clone()))
+        .collect();
+    let names = HashMap::from([(searched.id.clone(), searched.name.clone())]);
     let mut hits = search::hits_of(core, found, &names).await;
-    if channel {
-        let roots: HashMap<String, String> = core.reply_roots(id).await.unwrap_or_default().into_iter().collect();
-        for hit in &mut hits {
-            hit.target.thread = roots.get(&hit.target.message).cloned();
-        }
+    let roots: HashMap<String, String> = if searched.is_channel() {
+        core.reply_roots(searched.id.clone())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    for hit in &mut hits {
+        hit.target.thread = roots.get(&hit.target.message).cloned();
     }
-    Some(hits)
+    let hits = hits
+        .into_iter()
+        .map(|hit| {
+            let sender = senders.get(&hit.target.message).cloned().flatten();
+            let placed = match (&hit.target.thread, searched.is_channel()) {
+                (_, false) => Placed::Chat,
+                (Some(root), true) if *root != hit.target.message => Placed::Replied,
+                _ => Placed::Posted,
+            };
+            FindHit {
+                hit,
+                sender,
+                placed,
+                files: Vec::new(),
+            }
+        })
+        .filter(|hit| filters.passes(hit.sender.as_deref(), hit.hit.target.arrival_time))
+        .collect();
+    (hits, next)
 }
 
-impl Render for ChatFind {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme::current(cx);
-        div()
-            .debug_selector(|| "chat-find".to_owned())
-            .id("chat-find")
-            .w(px(WIDTH))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .border_l_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.background))
-            .child(self.header(palette, cx))
-            .child(self.search_box(palette, cx))
-            .child(self.body(palette, cx))
-    }
-}
-
-impl ChatFind {
-    /// Teams' pane header: the title and Close.
-    fn header(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let close = selected_by(
-            "chat-find-close",
-            icon_button("chat-find-close", Glyph::X, "Close")
-                .small()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx))),
-        );
-        div()
-            .h(px(48.0))
-            .flex_none()
-            .px_4()
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title()),
-            )
-            .child(close)
-    }
-
-    /// The box, its keys (Up, Down, Escape) and Go.
-    fn search_box(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let go = selected_by(
-            "chat-find-go",
-            icon_button("chat-find-go", Glyph::ARROW_RIGHT, "Search")
-                .small()
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.search(cx))),
-        );
-        let field = div()
-            .debug_selector(|| "chat-find-box".to_owned())
-            .id("chat-find-box")
-            .h(px(32.0))
-            .pl_3()
-            .pr_1()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(palette.border))
-            .bg(rgb(palette.surface))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                this.move_highlight(-1, cx);
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                this.move_highlight(1, cx);
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
-                this.close(cx);
-                cx.stop_propagation();
-            }))
-            .child(
-                Glyph::SEARCH
-                    .icon()
-                    .size(px(16.0))
-                    .text_color(rgb(palette.muted_foreground)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.input).appearance(false).aria_label(PLACEHOLDER)),
-            )
-            .child(go);
-        div().flex_none().px_4().py_3().child(field)
-    }
-
-    /// The results, or the state the search is in.
-    fn body(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        match &self.found {
-            Found::Nothing => state(
-                (Glyph::SEARCH, "Find messages in this conversation"),
-                "Type a word, then press Enter",
-                palette,
-            ),
-            Found::Searching => state((Glyph::LOADING, "Searching…"), "", palette),
-            Found::Failed => state(
-                (Glyph::CIRCLE_ALERT, "The search didn't answer"),
-                "Search again in a moment",
-                palette,
-            ),
-            Found::Hits { hits, .. } if hits.is_empty() => state(
-                (
-                    Glyph::SEARCH,
-                    format!("We couldn't find any results for '{}'", self.query),
-                ),
-                "Check for spelling or try searching for another term",
-                palette,
-            ),
-            Found::Hits { hits, .. } => self.results(hits, palette, cx),
-        }
-    }
-
-    fn results(&self, hits: &[Hit], palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let cycle = clock::cycle(cx);
-        let now = Local::now();
-        let rows: Vec<AnyElement> = hits
-            .iter()
-            .enumerate()
-            .map(|(at, hit)| {
-                let when = clock::list_time(hit.target.arrival_time, &now, cycle);
-                result_row(at, hit, when, self.highlighted == Some(at), palette)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open(at, cx)))
-                    .into_any_element()
-            })
+/// The service's page of `query` from `from`, and whether it has more; `None` when it didn't answer. With a sender's
+/// filter, the pages are read on until one holds a hit of theirs ([`SENDER_PAGES`] at most).
+async fn served(
+    core: &dyn Core,
+    query: &str,
+    searched: &Searched,
+    filters: &Filters,
+    from: u32,
+) -> Option<(Vec<FindHit>, bool)> {
+    let place = match &searched.channel {
+        Some(group_id) => FindPlace::Channel {
+            group_id: group_id.clone(),
+        },
+        None => FindPlace::Chat,
+    };
+    let mut from = from;
+    for _ in 0..SENDER_PAGES {
+        let scope = SearchScope::InConversation(FindIn {
+            thread: searched.id.clone(),
+            place: place.clone(),
+            filters: FindFilters {
+                sent: filters.sent(),
+                attachment: filters.attachment,
+                mentions: filters.mentions.then(|| oid(core.me())),
+            },
+            from,
+        });
+        let found = core.search_service(query.to_owned(), scope).await.ok()?;
+        let hits: Vec<FindHit> = found
+            .messages
+            .into_iter()
+            .filter(|message| message.conversation == searched.id)
+            .map(|message| service_hit(core, message, query, searched))
+            .filter(|hit| filters.passes(hit.sender.as_deref(), hit.hit.target.arrival_time))
             .collect();
-        div()
-            .debug_selector(|| "chat-find-results".to_owned())
-            .id("chat-find-results")
-            .flex_1()
-            .min_h_0()
-            .px_2()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.scrolled(cx)))
-            .children(rows)
-            .into_any_element()
+        if !hits.is_empty() || !found.more || filters.from.is_none() {
+            return Some((hits, found.more));
+        }
+        from += PAGE;
+    }
+    Some((Vec::new(), true))
+}
+
+/// A service's message as a hit: "You" for the account, the words of `query` marked when the service marked none, a
+/// channel's reply in its thread.
+fn service_hit(core: &dyn Core, message: FoundMessage, query: &str, searched: &Searched) -> FindHit {
+    let me = message.sender_mri.as_deref() == Some(core.me());
+    let sender: SharedString = if me {
+        YOU.into()
+    } else {
+        message.sender_name.clone().unwrap_or_default().into()
+    };
+    let matched = if message.matched.is_empty() {
+        search::marked_terms(&message.snippet, query)
+    } else {
+        message.matched
+    };
+    let reply = message.parent.as_ref().filter(|parent| **parent != message.id).cloned();
+    let placed = match (&reply, searched.is_channel()) {
+        (_, false) => Placed::Chat,
+        (Some(_), true) => Placed::Replied,
+        (None, true) => Placed::Posted,
+    };
+    let thread = searched
+        .is_channel()
+        .then(|| reply.unwrap_or_else(|| message.id.clone()));
+    FindHit {
+        hit: Hit {
+            target: HitTarget {
+                conversation: message.conversation,
+                arrival_time: message.id.parse().unwrap_or(message.sent_ms),
+                message: message.id,
+                thread,
+            },
+            chat: searched.name.clone(),
+            sender,
+            snippet: message.snippet.into(),
+            matched,
+        },
+        sender: message.sender_mri,
+        placed,
+        files: message.files.into_iter().map(SharedString::from).collect(),
     }
 }
 
-/// One result: the sender's face, name and time over the text around the match, the matched terms marked.
-fn result_row(at: usize, hit: &Hit, when: String, highlighted: bool, palette: Palette) -> gpui::Stateful<gpui::Div> {
-    div()
-        .debug_selector(move || format!("chat-find-result-{at}"))
-        .id(SharedString::from(format!("chat-find-result-{at}")))
-        .w_full()
-        .px_3()
-        .py_2()
-        .flex()
-        .gap_3()
-        .rounded_md()
-        .cursor_pointer()
-        .when(highlighted, |row| row.bg(rgb(palette.selected)))
-        .hover(move |row| row.bg(rgb(palette.hover)))
-        .child(people::avatar(Some(&hit.sender), None, Size::Small))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(hit.sender.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(rgb(palette.muted_foreground))
-                                .child(when),
-                        ),
-                )
-                .child(div().text_sm().line_clamp(3).child(crate::global_search::marked(
-                    &hit.snippet,
-                    &hit.matched,
-                    palette,
-                ))),
-        )
-}
-
-/// A state of the pane with no results: an icon in a tinted circle, a title and a hint.
-fn state((glyph, title): (Glyph, impl Into<SharedString>), hint: &'static str, palette: Palette) -> AnyElement {
-    div()
-        .debug_selector(|| "chat-find-state".to_owned())
-        .w_full()
-        .px_6()
-        .pt_12()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_3()
-        .text_center()
-        .text_color(rgb(palette.muted_foreground))
-        .child(
-            div()
-                .size(px(48.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(rgb(palette.selected))
-                .text_color(rgb(palette.brand))
-                .child(glyph.icon().size(px(22.0))),
-        )
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(palette.foreground))
-                .child(title.into()),
-        )
-        .when(!hint.is_empty(), |state| state.child(div().text_sm().child(hint)))
-        .into_any_element()
+/// An account's object id, from its MRI (`8:orgid:<oid>`).
+fn oid(mri: &str) -> String {
+    mri.rsplit(':').next().unwrap_or(mri).to_owned()
 }

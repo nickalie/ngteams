@@ -256,11 +256,13 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
             Found::Searching => ("searching", false),
             Found::Failed => ("failed", false),
             Found::Hits { more, .. } => ("hits", *more),
+            Found::Files { more, .. } => ("files", *more),
         };
         let hits: Vec<Value> = find
             .hits()
             .iter()
             .map(|hit| {
+                let hit = &hit.hit;
                 json!({
                     "message": hit.target.message,
                     "thread": hit.target.thread,
@@ -278,6 +280,7 @@ fn state_of(shell: &Entity<Shell>, window: &Window, cx: &App) -> Value {
             "hits": hits,
             "highlighted": find.highlighted(),
             "focused": find.holds_focus(window, cx),
+            "results_focused": find.results_focused(window),
         })
     });
     let chat = shell.chat().map(|chat| chat.read(cx));

@@ -378,6 +378,14 @@ impl ChannelView {
             .collect()
     }
 
+    /// Marks `terms` in `message`: in its thread's view for a reply, else in the posts.
+    pub fn mark_found(&mut self, thread: &str, message: String, terms: Vec<String>, cx: &mut Context<Self>) {
+        match &self.thread {
+            Some(open) if message != thread => open.view.update(cx, |view, cx| view.mark_found(message, terms, cx)),
+            _ => self.posts.update(cx, |posts, cx| posts.mark_found(message, terms, cx)),
+        }
+    }
+
     /// Opens the view at `message` (which arrived at `arrival_time`) in the thread of post `thread` (a search's hit):
     /// the posts at the post (read back through the service's older pages when the store doesn't hold it), and a
     /// reply's thread opened at the reply.

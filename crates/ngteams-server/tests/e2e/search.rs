@@ -3,9 +3,9 @@
 
 use serde_json::{Value, json};
 use teams_core::engine::Action;
-use teams_core::{SearchAnswer, SearchScope};
+use teams_core::{FindIn, SearchAnswer, SearchScope};
 use teams_proto::chat::MessageText;
-use teams_proto::{Mri, SUBSTRATE_AUDIENCE, SearchKind};
+use teams_proto::{FindFilters, FindPlace, Mri, SUBSTRATE_AUDIENCE, SearchKind};
 use teams_store::OutboxState;
 
 use crate::chatsvc::members::RemoveMember;
@@ -301,6 +301,79 @@ async fn a_member_who_left_keeps_what_they_could_read_but_not_the_chat_or_who_is
         assert_eq!(ids, [after.as_str(), before.as_str()], "{:?}", seated.messages);
         let to = seated.messages[0].to.as_deref().unwrap_or_default();
         assert!(to.contains("Ada Lovelace") && !to.contains("Cora"), "{to}");
+        office.stop().await;
+    }
+}
+
+/// Find in chat's request over `thread`.
+fn find_in(thread: &str, place: FindPlace, filters: FindFilters) -> SearchScope {
+    SearchScope::InConversation(FindIn {
+        thread: thread.to_owned(),
+        place,
+        filters,
+        from: 0,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn find_in_chat_finds_one_conversation_s_messages_in_the_range_asked() {
+    for backend in backends() {
+        let office = Office::open(backend).await;
+        let review = send(&office.bert, &office.picnic, "The rocket review is on Friday").await;
+        let countdown = send(&office.ada, &office.launch, "Countdown starts, rockets ready").await;
+        send(&office.ada, &office.picnic, "Bring sandwiches").await;
+
+        let picnic = search(
+            &office.ada,
+            "rocket",
+            find_in(&office.picnic, FindPlace::Chat, FindFilters::default()),
+        )
+        .await;
+        let ids: Vec<&str> = picnic.messages.iter().map(|found| found.id.as_str()).collect();
+        assert_eq!(ids, [review.as_str()], "the chat's alone: {:?}", picnic.messages);
+        // the server scopes by the thread; the team's group filter adds nothing
+        let group_id = office.team.clone();
+        let launch = search(
+            &office.ada,
+            "rocket",
+            find_in(&office.launch, FindPlace::Channel { group_id }, FindFilters::default()),
+        )
+        .await;
+        let ids: Vec<&str> = launch.messages.iter().map(|found| found.id.as_str()).collect();
+        assert_eq!(ids, [countdown.as_str()], "{:?}", launch.messages);
+
+        let sent_at: i64 = review.parse().unwrap();
+        let around = FindFilters {
+            sent: Some((sent_at - 1, sent_at + 1)),
+            ..FindFilters::default()
+        };
+        let within = search(&office.ada, "rocket", find_in(&office.picnic, FindPlace::Chat, around)).await;
+        assert_eq!(within.messages.len(), 1);
+        let before = FindFilters {
+            sent: Some((sent_at - 10_000, sent_at - 5_000)),
+            ..FindFilters::default()
+        };
+        let earlier = search(&office.ada, "rocket", find_in(&office.picnic, FindPlace::Chat, before)).await;
+        assert!(earlier.messages.is_empty(), "{:?}", earlier.messages);
+        let attached = FindFilters {
+            attachment: true,
+            ..FindFilters::default()
+        };
+        let unserved = search(
+            &office.ada,
+            "rocket",
+            find_in(&office.picnic, FindPlace::Chat, attached),
+        )
+        .await;
+        assert!(unserved.messages.is_empty(), "the server keeps no attachment filter");
+        // a chat the reader isn't in finds nothing
+        let secret = search(
+            &office.ada,
+            "rocket",
+            find_in(&office.secret, FindPlace::Chat, FindFilters::default()),
+        )
+        .await;
+        assert!(secret.messages.is_empty());
         office.stop().await;
     }
 }

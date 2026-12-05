@@ -157,8 +157,8 @@ pub use schedule::{
     AVAILABILITY_DAYS, BusyTime, FreeBusy, FreeBusyAsk, MeetingTimes, PersonSchedule, SUGGESTION_DAYS, Schedules,
 };
 pub use search::{
-    ALL_PAGE, Found, FoundChannel, FoundChat, FoundFile, FoundMessage, FoundPerson, PAGE, SUBSTRATE_AUDIENCE,
-    SUBSTRATE_HOST, SearchAnswerError, SearchKind, SubstrateSearch, highlighted,
+    ALL_PAGE, FindFilters, FindPlace, Found, FoundChannel, FoundChat, FoundFile, FoundMessage, FoundPerson, PAGE,
+    SUBSTRATE_AUDIENCE, SUBSTRATE_HOST, SearchAnswerError, SearchKind, SubstrateSearch, highlighted,
 };
 pub use sticker::{STICKERS_HOST, StickerPicture, StickerPreview};
 pub use team_apps::{

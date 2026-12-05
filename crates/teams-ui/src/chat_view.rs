@@ -1353,6 +1353,8 @@ pub struct ChatView {
     seeking: Option<((i64, String), u32)>,
     /// Where a click on a reply's quote is going ([`ChatView::go_to_quoted`]).
     quote: QuoteJump,
+    /// The message Find in chat opened, and the words it found marked in it.
+    found: Option<(String, Vec<String>)>,
     /// The models' changes, the compose box's events, the window's activation, the presence model's changes, the
     /// keys that bring Shift+Tab into the list, and the held Enter or Space that the list drops.
     _subscriptions: [Subscription; 6],
@@ -1579,6 +1581,7 @@ impl ChatView {
             revealing: None,
             seeking: None,
             quote: QuoteJump::default(),
+            found: None,
             _subscriptions: subscriptions,
         }
     }
@@ -2339,6 +2342,35 @@ impl ChatView {
     #[must_use]
     pub fn flashed(&self) -> Option<&str> {
         self.quote.flashed.as_ref().map(|(id, _)| id.as_str())
+    }
+
+    /// Marks `terms` in `message`'s text, as Find in chat marks the words it found in the message it opens.
+    pub fn mark_found(&mut self, message: String, terms: Vec<String>, cx: &mut Context<Self>) {
+        self.found = Some((message, terms));
+        cx.notify();
+    }
+
+    /// The send's and the reads' marks beside the account's own message.
+    fn own_marks(&self, item: &MessageItem, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        item.own.then(|| {
+            let status = self.send_status(&item.id, cx);
+            seen::mark_column(&item.id, status, self.group_receipts(), palette).into_any_element()
+        })
+    }
+
+    fn found_in(&self, message: &str) -> Option<&[String]> {
+        self.found
+            .as_ref()
+            .filter(|(found, _)| found == message)
+            .map(|(_, terms)| terms.as_slice())
+    }
+
+    /// The message whose found words are marked, and the words.
+    #[must_use]
+    pub fn found_marked(&self) -> Option<(&str, &[String])> {
+        self.found
+            .as_ref()
+            .map(|(message, terms)| (message.as_str(), terms.as_slice()))
     }
 
     /// Opens the view at the newest message, as a plain link to the chat opens it: a message that an earlier link
@@ -4658,10 +4690,7 @@ impl ChatView {
                 .items_center()
                 .child(mark)
         });
-        let status = item.own.then(|| {
-            let status = self.send_status(&item.id, cx);
-            seen::mark_column(&item.id, status, self.group_receipts(), palette)
-        });
+        let status = self.own_marks(item, palette, cx);
         column
             .children(header)
             .children(mark_line)
@@ -4682,6 +4711,7 @@ impl ChatView {
                     foot,
                     share: self.file_sharer(cx),
                     menu: Self::context_opener(item, cx),
+                    found: self.found_in(&item.id),
                 },
                 highlighted,
                 palette,
@@ -6502,6 +6532,8 @@ struct InChat<'a> {
     share: Option<files::ShareFile>,
     /// What a right click on it calls: its menu opens at the pointer ([`context_menu`]).
     menu: Option<OnRightClick>,
+    /// The words Find in chat found in it, marked.
+    found: Option<&'a [String]>,
 }
 
 /// What a right click on a message's bubble calls.
@@ -6543,6 +6575,9 @@ fn bubble_content(
             }
             if let Some(quoted) = chat.quoted.clone() {
                 scope = scope.quoting(quoted);
+            }
+            if let Some(terms) = chat.found {
+                scope = scope.finding(terms);
             }
             let drawn = rich_text::render_selectable(id, &text.0, palette, forward, Some(&scope));
             // while its translation comes it shows as written, faded, as Teams fades a message being translated

@@ -4,7 +4,8 @@
 //! mode too ([`teams_proto::HttpTransport::search`]).
 //!
 //! - **What is asked** ([`SearchScope`]): the suggestions for a query being typed, or the results of one entered, of
-//!   every kind (the All tab: a few of each) or of one kind (its tab: a page of it).
+//!   every kind (the All tab: a few of each) or of one kind (its tab: a page of it); or Find in chat's messages of one
+//!   chat or channel, or files of one chat, a page of them.
 //! - **What comes back** ([`SearchAnswer`]): the messages (their chat and id, so the app opens the chat at the
 //!   message), the people, the files, the group chats and the teams and channels found, each as `teams_proto` reads
 //!   it; whether the service has more.
@@ -12,12 +13,15 @@
 
 use std::sync::Arc;
 
-use teams_proto::{ALL_PAGE, Client, Credentials, Found, HttpError, HttpTransport, PAGE, SearchKind, SubstrateSearch};
+use teams_proto::{
+    ALL_PAGE, Client, Credentials, FindFilters, FindPlace, Found, HttpError, HttpTransport, PAGE, SearchKind,
+    SubstrateSearch,
+};
 
 use crate::engine::{EngineError, Responder};
 
-/// What the title bar's search asks of the service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// What a search asks of the service.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum SearchScope {
     /// The suggestions for a query being typed.
     Suggestions,
@@ -25,6 +29,24 @@ pub enum SearchScope {
     All,
     /// The results of one kind, a page of them (that kind's tab).
     Only(SearchKind),
+    /// Find in chat's messages of one chat or channel.
+    InConversation(FindIn),
+    /// Find in chat's files of chat `chat`, changed in `sent` when given, a page from `from` on.
+    FilesInChat {
+        chat: String,
+        sent: Option<(i64, i64)>,
+        from: u32,
+    },
+}
+
+/// Find in chat's messages: those of `thread` (a chat or a channel, `place`) that pass `filters`, a page from `from`
+/// on.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FindIn {
+    pub thread: String,
+    pub place: FindPlace,
+    pub filters: FindFilters,
+    pub from: u32,
 }
 
 /// What the service found.
@@ -71,6 +93,10 @@ pub fn request(query: &str, scope: SearchScope) -> SubstrateSearch {
             0,
         ),
         SearchScope::Only(kind) => SubstrateSearch::query(query, &[kind], PAGE, 0),
+        SearchScope::InConversation(find) => {
+            SubstrateSearch::in_conversation(query, &find.thread, &find.place, &find.filters, find.from)
+        }
+        SearchScope::FilesInChat { chat, sent, from } => SubstrateSearch::files_in_chat(query, &chat, sent, from),
     }
 }
 

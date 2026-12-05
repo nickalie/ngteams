@@ -104,7 +104,7 @@ pub use presence::{
 pub use profile_card::{CardOrganization, CardPerson, CardPresence, ProfileCard};
 pub use profiles::{MAX_LOOKUPS, NameFrom, PROFILE_MAX_AGE, PROFILE_RETRY, Person};
 pub use search::{Backfill, INDEX_BATCH, search_text};
-pub use service_search::{SearchAnswer, SearchScope};
+pub use service_search::{FindIn, SearchAnswer, SearchScope};
 pub use sync::{
     CLOCK_SKEW_MS, CatchUp, CatchUpError, CatchUpReport, Changes, ConversationFailed, DRAFTS, Gaps, MAX_PAGES, NOTES,
     StoredMessage, Synced, Unreadable,

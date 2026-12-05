@@ -81,3 +81,26 @@ the MRI of a person named by address or name.
   query and a size of 500 (the lab tenant's files cache answers 500 at times).
 
 The native client sends only the suggestions and the results.
+
+## Find in chat
+
+Find in chat (Ctrl+F in a chat or channel) asks the same `searchservice/api/v2/query` endpoint, with one `Message`
+entity request that names the conversation in its query string. Captured 2026-12-04 with a lab account.
+
+- **The query string** is `clientthreadid:<thread id> AND ... <words>`. A chat adds `NOT (…ThreadType_String:(topic OR
+  space))` and leaves channel posts out; a channel keeps them (no `NOT`). Both add `AND NOT (isClientSoftDeleted:TRUE)`.
+  `displayQueryString` holds only the words.
+- **The filter** is `{"term":{"conversationType":"OneToOne"}}` for every chat (group chats too) and
+  `{"term":{"groupId":"<team group>"}}` for a channel.
+- **Filters** go before the scope, each followed by `AND`: a date is `sent >= <ISO UTC> AND sent < <ISO UTC>` (from a
+  local midnight to the midnight after the last day; a week starts on Sunday); attachments are `hasattachment:yes`; a
+  mention of the account is `mentions:<object id, no dashes, lowercase>`. The sender's filter adds the person's UPN to
+  the words with a People annotation; we filter the sender on the client instead.
+- **Paging**: `size` 25, `from` 0, 25, …; the answer's `MoreResultsAvailable` says whether more follow. The service
+  answers messages older than the local store holds.
+- **The scenario** is `powerbar` with the dimension `QueryType` `ContextualTypeahead` (`ContextualFilesTypeAhead` for
+  files) and `FormFactor` `general.cdlworker.reactSearch`.
+- **Files in a chat** are a `File` request from `OneDriveBusiness` with an annotation `{type: Chat, id: <thread>}`,
+  sorted on `LastModifiedTime` descending; a date filter becomes `LastModifiedTime >= … AND LastModifiedTime < …`.
+  A channel's files ask SharePoint with the team's tenant and folder path, which the app doesn't keep: not offered.
+- Each found message's `FileData` extension names the files it shares (`fileName`, else `title`).
