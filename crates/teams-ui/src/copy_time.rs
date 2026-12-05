@@ -5,7 +5,8 @@
 //!   the day and month as numbers ("12/1", "1/12") within the year; else with the year in two digits ("12/1/25").
 //! - **The time of day**: hours and minutes, on the clock the settings give ([`HourCycle`]), not the locale's.
 //! - **The locale**: the one the environment names for times ([`crate::clock::time_locale`]), as CLDR formats it
-//!   (`icu_datetime`); without one, or with one CLDR does not know, American English, the web client's default.
+//!   (`icu_datetime`); without one, American English, the web client's default. A locale that CLDR does not know
+//!   gets CLDR's root formats.
 
 use chrono::{DateTime, Datelike as _, TimeZone, Timelike as _};
 use icu_datetime::fieldsets::{self, enums::DateFieldSet};

@@ -5,9 +5,8 @@
 //! What each row gives is what Teams' copy reads of the item it is: a text message, a card and a message this build
 //! does not show are Teams' "message" items (a card's and an unshown message's words are their message's sanitized
 //! text); a system line is a "control" item (its row's words, an app's added line with its buttons' titles after
-//! them); a recording's or a transcript's card and a channel's meeting give nothing.
-
-use std::sync::Arc;
+//! them); a deleted message gives its header alone; a recording's or a transcript's card and a channel's meeting give
+//! nothing.
 
 use chrono::{DateTime, Local};
 use gpui::App;
@@ -86,16 +85,16 @@ impl ChatView {
 
     /// The text of each message `within` the selection drawn as a card or not shown, by id: its content, sanitized
     /// as a message's text is.
-    fn card_texts(&self, within: &dyn Fn(&MessageKey) -> bool) -> Vec<(String, Arc<Rendered>)> {
+    fn card_texts(&self, within: &dyn Fn(&MessageKey) -> bool) -> Vec<(String, Rendered)> {
         let wanted = |item: &&MessageItem| {
             matches!(item.body, Body::Cards(_) | Body::Unsupported(_)) && within(&message_key(item))
         };
         self.message_items()
             .filter(wanted)
-            .filter_map(|item| self.messages.iter().find(|message| message.id == item.id))
+            .filter_map(|item| self.held_message(&item.id))
             .map(|message| {
                 let text = rich_text::layout(&parse_html(&message.content), &Mentions::default());
-                (message.id.clone(), Arc::new(text))
+                (message.id.clone(), text)
             })
             .collect()
     }
@@ -104,7 +103,7 @@ impl ChatView {
     fn whole_message<'r>(
         &self,
         item: &'r MessageItem,
-        cards: &'r [(String, Arc<Rendered>)],
+        cards: &'r [(String, Rendered)],
         times: &Times,
         cx: &App,
     ) -> Option<(MessageKey, WholeMessage<'r>)> {
@@ -112,14 +111,12 @@ impl ChatView {
         // a system line's row shows no name: Teams' copy names it as the message itself does, often not at all
         let control_header = || {
             let name = self
-                .messages
-                .iter()
-                .find(|message| message.id == item.id)
+                .held_message(&item.id)
                 .and_then(|message| message.sender_name.clone())
                 .unwrap_or_default();
             times.header(item.arrival_time, &name)
         };
-        let card_text = || cards.iter().find(|(id, _)| *id == item.id).map(|(_, text)| &**text);
+        let card_text = || cards.iter().find(|(id, _)| *id == item.id).map(|(_, text)| text);
         let control = |line: &EventLine, timed: bool| {
             let words = line.text();
             let words = if timed {

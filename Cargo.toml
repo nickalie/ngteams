@@ -156,8 +156,8 @@ chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 # Chrono at the kit's boundary (teams-ui's `kit_date`); jiff logs nothing (its `logging` feature stays off)
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 # Teams' locale formats of a copied message's time (`Intl.DateTimeFormat` in the web client): CLDR's date, weekday
-# and time patterns, with their compiled data. The ICU 2.4 crates are already in the build (GPUI's line breaks);
-# `logging` stays off, so nothing of it reaches the compile-time log cap
+# and time patterns. icu_locale_core is already in the build (GPUI's line breaks); icu_datetime adds its compiled
+# CLDR data and its calendar and decimal crates. `logging` stays off, so nothing of it reaches the compile-time log cap
 icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "2.4.0", default-features = false }
 # The desktop's IANA zone on Windows and Unix; already used by Chrono. No runtime logging on either platform.

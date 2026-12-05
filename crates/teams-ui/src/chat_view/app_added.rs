@@ -91,11 +91,7 @@ impl ChatView {
     /// The buttons under the line `item` of an app added to the chat: one for each search command of the app, while
     /// the compose box offers apps.
     pub(super) fn app_added_actions(&self, item: &MessageItem, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let app = self.added_apps.lines.get(&item.id)?;
-        let commands = self.added_apps.commands.as_ref()?.get(app)?;
-        if commands.is_empty() || !self.compose.read(cx).offers_apps() {
-            return None;
-        }
+        let (app, commands) = self.app_added_commands(item, cx)?;
         let buttons = commands.iter().enumerate().map(|(at, command)| {
             let (app, id) = (app.clone(), command.id.clone());
             let selector = format!("app-added-action-{}-{at}", item.id);
@@ -123,17 +119,17 @@ impl ChatView {
 
     /// The titles of the buttons under an app's added line, as [`Self::app_added_actions`] draws them.
     pub(super) fn app_added_titles(&self, item: &MessageItem, cx: &App) -> Vec<String> {
-        let commands = self
-            .added_apps
-            .lines
-            .get(&item.id)
-            .and_then(|app| self.added_apps.commands.as_ref()?.get(app));
-        match commands {
-            Some(commands) if self.compose.read(cx).offers_apps() => {
-                commands.iter().map(|command| command.title.clone()).collect()
-            }
-            _ => Vec::new(),
-        }
+        self.app_added_commands(item, cx)
+            .map(|(_, commands)| commands.iter().map(|command| command.title.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The app added by the line `item` and its search commands, while the compose box offers apps; `None` when the
+    /// line has no buttons.
+    fn app_added_commands(&self, item: &MessageItem, cx: &App) -> Option<(&String, &[ExtensionCommand])> {
+        let app = self.added_apps.lines.get(&item.id)?;
+        let commands = self.added_apps.commands.as_ref()?.get(app)?;
+        (!commands.is_empty() && self.compose.read(cx).offers_apps()).then_some((app, commands.as_slice()))
     }
 
     /// Opens the command `command` of the app `app` in the compose box's apps flyout.

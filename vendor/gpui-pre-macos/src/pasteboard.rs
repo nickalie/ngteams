@@ -225,6 +225,8 @@ impl Pasteboard {
                     .metadata_json::<std::collections::HashMap<String, String>>()
                     .and_then(|mut metadata| metadata.remove("text/html"))
                 {
+                    // a reader takes pasteboard HTML without a charset as Latin-1
+                    let html = format!("<meta charset='utf-8'>{html}");
                     let html_bytes = NSData::with_bytes(html.as_bytes());
                     self.inner
                         .setData_forType(Some(&html_bytes), NSPasteboardTypeHTML);
