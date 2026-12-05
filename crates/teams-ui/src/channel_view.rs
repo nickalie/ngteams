@@ -1,9 +1,10 @@
 //! A team channel (M2 Task 16), as Teams' channel shows it: its posts in a [`ChatView`] of the channel
 //! ([`Place::Channel`]: a post's replies summed up under it, its compose box "Message in <channel>" posting to the
 //! channel), and once a post's "Reply in thread" or its replies' summary is clicked, the post's thread in a pane beside
-//! them (in a view too narrow for both, the whole view, as Teams does), a [`ChatView`] of the thread ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to
-//! the post's chain) under Teams' pane header (its title, and Close). Reactions, edits, deletes, copying and workflows
-//! are the chat view's own, in both.
+//! them (in a view too narrow for both, the whole view, as Teams does), a [`ChatView`] of the thread
+//! ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to the post's chain) under Teams'
+//! pane header (its title, and Close). Reactions, edits, deletes, copying and workflows are the chat view's own, in
+//! both.
 //!
 //! - **Synced each time it is opened** ([`ChannelView::sync`], [`Core::sync_conversation`]): a channel other than a
 //!   team's general one is in no conversation list, so no catch-up reads it, and a sync that failed is tried again
