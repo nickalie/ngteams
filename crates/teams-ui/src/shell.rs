@@ -3757,7 +3757,7 @@ pub(crate) fn pane_header(face: Option<Avatar>, title: impl Into<SharedString>, 
 
 /// [`pane_header`] led by any element in the face's place: a channel's team tile.
 pub(crate) fn pane_header_led(lead: Option<AnyElement>, title: impl Into<SharedString>, palette: Palette) -> gpui::Div {
-    pane_header_titled(lead, pane_title(title).into_any_element(), palette)
+    pane_header_row(palette).child(pane_header_start(lead, pane_title(title)))
 }
 
 /// A pane header's title: semibold, on one line, ellipsized.
@@ -3771,15 +3771,15 @@ pub(crate) fn pane_title(title: impl Into<SharedString>) -> gpui::Div {
         .child(title.into())
 }
 
-/// [`pane_header_led`] with its title drawn by the caller.
-pub(crate) fn pane_header_titled(lead: Option<AnyElement>, title: AnyElement, palette: Palette) -> gpui::Div {
-    pane_header_row(palette).child(pane_header_start(lead, title))
-}
+const PANE_HEADER_HEIGHT: f32 = 48.0;
+
+/// How far gpui-component draws a button's focus ring outside its border.
+const FOCUS_RING_ROOM: f32 = 3.0;
 
 /// A pane header's row, its start ([`pane_header_start`]) first, then its buttons.
 pub(crate) fn pane_header_row(palette: Palette) -> gpui::Div {
     div()
-        .h(px(48.0))
+        .h(px(PANE_HEADER_HEIGHT))
         .flex_none()
         .px_4()
         .flex()
@@ -3799,8 +3799,9 @@ pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl Into
         .flex_shrink(1.0)
         .overflow_hidden()
         .child(title);
+    // the row's whole height, not its content box above the border, so a tab's underline is not clipped
     div()
-        .h_full()
+        .h(px(PANE_HEADER_HEIGHT))
         .min_w_0()
         .flex_shrink(1.0)
         .overflow_hidden()
@@ -3813,9 +3814,12 @@ pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl Into
 
 /// What follows a header's title (a bot's tabs, a chat's presence), cut before the title when the header is narrow.
 pub(crate) fn pane_header_after() -> gpui::Div {
-    // a far larger shrink than the title's, so the title keeps its room the longest
+    // a far larger shrink than the title's, so the title keeps its room the longest; the padding keeps the focus
+    // rings of the first and last buttons in the clip, the margin keeps the first button where it was
     div()
-        .h_full()
+        .h(px(PANE_HEADER_HEIGHT))
+        .ml(px(-FOCUS_RING_ROOM))
+        .px(px(FOCUS_RING_ROOM))
         .min_w_0()
         .flex_shrink(1000.0)
         .overflow_hidden()
