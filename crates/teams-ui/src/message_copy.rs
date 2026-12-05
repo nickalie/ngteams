@@ -3,11 +3,15 @@
 //! - **A selection inside one message** copies only the selected text ([`crate::selection::TextSelection::copied`]),
 //!   each unit's part a line, and the same parts as HTML paragraphs.
 //! - **A selection over several messages** copies each message from the first to the last whole, as Teams does:
-//!   a header line `[<time>] <name>` (Teams' `[{{timestamp}}] {{name}}`, the time as the message's header shows it),
-//!   a channel post's subject, the text (a reply's quote as its sender's name over what it quotes), the reactions
-//!   (`like 2 heart 1`, Teams' `{{emotion}} {{emotionCount}}`), each link preview's title and description and each
-//!   file's name. In plain text a blank line is between the messages; in HTML each message is a `span` of
-//!   paragraphs with a no-break space after it, all in a `<span data-teams="true">`, as Teams' copy is.
+//!   a header line `[<time>] <name>` (Teams' `[{{timestamp}}] {{name}}`, the time in Teams' locale formats,
+//!   `crate::copy_time`), a channel post's subject, the text (a reply's quote as its sender's name over what it
+//!   quotes), the reactions (`like 2 heart 1`, Teams' `{{emotion}} {{emotionCount}}`), each link preview's title and
+//!   description and each file's name. A card a bot posted copies its message's text (Teams' "Card - access it on
+//!   …" for a card alone). A system line (Teams' "control" item: a call's end, a member added) copies its header and
+//!   its row's words, then `\r\n`. A recording's or a transcript's card and a channel's meeting copy nothing.
+//! - **Plain text** is Teams' `innerText` of its copy: the parts of a message a line each, then a line of one space
+//!   (its no-break space); **HTML** is each message as a `span` of paragraphs with a no-break space after it, all in
+//!   a `<span data-teams="true">`.
 //! - **Only the sanitized model is read**: the HTML is written from `rich_text`'s laid-out blocks, its text escaped and
 //!   only the model's own links (`http`, `https` or `mailto`) kept, never from a message's raw content.
 
@@ -23,6 +27,9 @@ use crate::rich_text::{self, Rendered, TextBlock};
 /// The clipboard's MIME type of the HTML form, the key it has in the clipboard item's metadata (as GPUI's Linux
 /// clipboard reads another program's HTML).
 pub const HTML_MIME: &str = "text/html";
+
+/// What ends a system line's words in Teams' copy.
+const CONTROL_END: &str = "\r\n";
 
 /// A copy's two forms.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +62,8 @@ pub struct WholeMessage<'r> {
     pub previews: Vec<(String, Option<String>)>,
     /// Each file's name and its link.
     pub files: Vec<(String, Option<String>)>,
+    /// A system line's words, in place of all else after the header (Teams' "control" item).
+    pub line: Option<String>,
 }
 
 /// A message's header line in a copy, Teams' `[{{timestamp}}] {{name}}`.
@@ -79,6 +88,7 @@ impl WholeMessage<'_> {
             lines.extend(description.clone());
         }
         lines.extend(self.files.iter().map(|(name, _)| name.clone()));
+        lines.extend(self.line.as_ref().map(|line| format!("{line}{CONTROL_END}")));
         lines
     }
 
@@ -120,6 +130,9 @@ impl WholeMessage<'_> {
                 None => paragraph(&mut html, &escape(name)),
             }
         }
+        if let Some(line) = &self.line {
+            paragraph(&mut html, &format!("{}{CONTROL_END}", escape(line)));
+        }
         html.push_str("&nbsp;</span>");
         html
     }
@@ -133,9 +146,9 @@ pub fn whole(messages: &[WholeMessage<'_>]) -> Option<Copied> {
     }
     let plain = messages
         .iter()
-        .map(|message| message.plain_lines().join("\n"))
+        .map(|message| format!("{}\n ", message.plain_lines().join("\n")))
         .collect::<Vec<_>>()
-        .join("\n\n");
+        .join("\n");
     let html = wrapped(&messages.iter().map(WholeMessage::html).collect::<String>());
     Some(Copied { plain, html })
 }

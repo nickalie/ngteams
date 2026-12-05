@@ -1,26 +1,61 @@
 //! The copy of the text selected with the mouse (`crate::message_copy`): what each message the view holds says in
-//! a copy over several messages, its header in the time and the name its own header shows.
+//! a copy over several messages, its header in Teams' locale formats of its time (`crate::copy_time`) and the name its
+//! own header shows.
+//!
+//! What each row gives is what Teams' copy reads of the item it is: a text message, a card and a message this build
+//! does not show are Teams' "message" items (a card's and an unshown message's words are their message's sanitized
+//! text); a system line is a "control" item (its row's words, an app's added line with its buttons' titles after
+//! them); a recording's or a transcript's card and a channel's meeting give nothing.
 
-use chrono::Local;
+use std::sync::Arc;
+
+use chrono::{DateTime, Local};
 use gpui::App;
-use teams_proto::chat::SharedFile;
+use icu_locale_core::Locale;
+use teams_proto::chat::{SharedFile, parse_html};
 
-use super::{Body, ChatView, Item, MessageItem, PendingItem, message_key, pending_key};
+use super::{Body, ChatView, Item, MessageItem, PendingItem, events, message_key, pending_key};
 use crate::clock::{self, HourCycle};
+use crate::copy_time;
 use crate::message_copy::{self, WholeMessage};
+use crate::rich_text::{self, Mentions, Rendered};
 use crate::selection::MessageKey;
+use crate::system_message::EventLine;
 
 /// What a copy names the account by when the view knows no name of its own for it.
 const OWN_NAME: &str = "You";
+
+/// How a copy words each time: now, in the locale's formats, on the settings' clock.
+struct Times {
+    now: DateTime<Local>,
+    locale: Locale,
+    cycle: HourCycle,
+}
+
+impl Times {
+    fn header(&self, ms: i64, name: &str) -> String {
+        message_copy::header(&copy_time::copy_time(ms, &self.now, &self.locale), name)
+    }
+}
 
 impl ChatView {
     /// Puts the text selected with the mouse on the clipboard, as plain text and HTML; whether there was any.
     pub fn copy_selection(&self, cx: &mut App) -> bool {
         let cycle = clock::cycle(cx);
+        let times = Times {
+            now: Local::now(),
+            locale: copy_time::system_locale(cycle),
+            cycle,
+        };
+        let Some((start, end)) = self.text_selection.range() else {
+            return false;
+        };
+        let within = |key: &MessageKey| *key >= start.message && *key <= end.message;
         let own_name = self.own_name();
+        let cards = self.card_texts(&within);
         let messages = self.items.iter().filter_map(|item| match item {
-            Item::Message(message) => whole_message(message, cycle),
-            Item::Pending(pending) => Some(whole_pending(pending, &own_name, cycle)),
+            Item::Message(message) if within(&message_key(message)) => self.whole_message(message, &cards, &times, cx),
+            Item::Pending(pending) if within(&pending_key(pending)) => Some(whole_pending(pending, &own_name, &times)),
             _ => None,
         });
         let Some(copied) = self.text_selection.copied(messages) else {
@@ -48,18 +83,94 @@ impl ChatView {
             })
             .unwrap_or_else(|| OWN_NAME.to_owned())
     }
+
+    /// The text of each message `within` the selection drawn as a card or not shown, by id: its content, sanitized
+    /// as a message's text is.
+    fn card_texts(&self, within: &dyn Fn(&MessageKey) -> bool) -> Vec<(String, Arc<Rendered>)> {
+        let wanted = |item: &&MessageItem| {
+            matches!(item.body, Body::Cards(_) | Body::Unsupported(_)) && within(&message_key(item))
+        };
+        self.message_items()
+            .filter(wanted)
+            .filter_map(|item| self.messages.iter().find(|message| message.id == item.id))
+            .map(|message| {
+                let text = rich_text::layout(&parse_html(&message.content), &Mentions::default());
+                (message.id.clone(), Arc::new(text))
+            })
+            .collect()
+    }
+
+    /// A message's copy (see the module docs); `None` for one Teams' copy gives nothing of.
+    fn whole_message<'r>(
+        &self,
+        item: &'r MessageItem,
+        cards: &'r [(String, Arc<Rendered>)],
+        times: &Times,
+        cx: &App,
+    ) -> Option<(MessageKey, WholeMessage<'r>)> {
+        let header = || times.header(item.arrival_time, &item.sender_name);
+        // a system line's row shows no name: Teams' copy names it as the message itself does, often not at all
+        let control_header = || {
+            let name = self
+                .messages
+                .iter()
+                .find(|message| message.id == item.id)
+                .and_then(|message| message.sender_name.clone())
+                .unwrap_or_default();
+            times.header(item.arrival_time, &name)
+        };
+        let card_text = || cards.iter().find(|(id, _)| *id == item.id).map(|(_, text)| &**text);
+        let control = |line: &EventLine, timed: bool| {
+            let words = line.text();
+            let words = if timed {
+                format!("{} {words}", events::time_of_day(item.arrival_time, times.cycle))
+            } else {
+                words
+            };
+            WholeMessage {
+                header: control_header(),
+                line: Some(words),
+                ..WholeMessage::default()
+            }
+        };
+        let message = match &item.body {
+            Body::Text(text) => text_message(item, header(), &text.0),
+            Body::Cards(_) | Body::Unsupported(_) => WholeMessage {
+                header: header(),
+                rendered: card_text(),
+                ..WholeMessage::default()
+            },
+            Body::Deleted => WholeMessage {
+                header: header(),
+                ..WholeMessage::default()
+            },
+            Body::Event(line) => {
+                let mut message = control(line, false);
+                let titles = self.app_added_titles(item, cx).concat();
+                if let Some(words) = &mut message.line {
+                    words.push_str(&titles);
+                }
+                message
+            }
+            Body::TimedEvent(line) => control(line, true),
+            Body::MeetingEnded(end) => control(&end.line, true),
+            Body::UnsupportedEvent(_) => WholeMessage {
+                header: control_header(),
+                line: Some(String::new()),
+                ..WholeMessage::default()
+            },
+            Body::Card(_) | Body::Meeting(_) | Body::MeetingCall(_) => return None,
+        };
+        Some((message_key(item), message))
+    }
 }
 
-/// A message's copy, when its text is shown (a card, a system line and a deleted message have none).
-fn whole_message(item: &MessageItem, cycle: HourCycle) -> Option<(MessageKey, WholeMessage<'_>)> {
-    let Body::Text(text) = &item.body else {
-        return None;
-    };
-    let time = clock::message_time(item.arrival_time, &Local::now(), cycle);
-    let message = WholeMessage {
-        header: message_copy::header(&time, &item.sender_name),
+/// A text message's copy: its subject, text, reactions, link previews and files.
+fn text_message<'r>(item: &'r MessageItem, header: String, rendered: &'r Rendered) -> WholeMessage<'r> {
+    WholeMessage {
+        header,
         subject: item.subject.as_ref().map(ToString::to_string),
-        rendered: Some(&text.0),
+        rendered: Some(rendered),
         reactions: item
             .reactions
             .iter()
@@ -71,15 +182,14 @@ fn whole_message(item: &MessageItem, cycle: HourCycle) -> Option<(MessageKey, Wh
             .map(|preview| (preview.title.clone(), preview.description.clone()))
             .collect(),
         files: files(&item.files),
-    };
-    Some((message_key(item), message))
+        line: None,
+    }
 }
 
 /// A message on its way's copy: the account's, at the time it was written.
-fn whole_pending<'r>(pending: &'r PendingItem, own_name: &str, cycle: HourCycle) -> (MessageKey, WholeMessage<'r>) {
-    let time = clock::message_time(pending.created_at, &Local::now(), cycle);
+fn whole_pending<'r>(pending: &'r PendingItem, own_name: &str, times: &Times) -> (MessageKey, WholeMessage<'r>) {
     let message = WholeMessage {
-        header: message_copy::header(&time, own_name),
+        header: times.header(pending.created_at, own_name),
         rendered: pending.body.as_ref().map(|text| &*text.0),
         files: files(&pending.files),
         ..WholeMessage::default()

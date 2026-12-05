@@ -6,6 +6,11 @@
 //!   unit of text: the message ([`MessageKey`], ordered as the view shows its messages), the unit's path among the
 //!   message's blocks (as `rich_text` draws them, a paragraph's or a line of code's) and a byte offset in the unit's
 //!   drawn text. Everything between the two ends, in that order, is selected.
+//! - **One selection in the app**, as a page has one: a press that starts a selection in one view lets the selected
+//!   text of every other view go (a channel's posts and its thread's replies, side by side).
+//! - **Whole messages on mouse-up**, as Teams does: when the left button goes up on a selection over several messages,
+//!   it takes each of them whole, at most [`MAX_WHOLE_MESSAGES`] of them from the one the press was in (the view hands
+//!   its messages' order, [`TextSelection::set_messages`]). A selection inside one message stays as dragged.
 //! - **Drawn by our own text element** ([`SelectableText`]): the unit's styled text (`rich_text`'s highlights) with
 //!   the selected range on Teams' selection colour ([`colour`]), an I-beam over text and a pointing hand over a link.
 //!   A press on it starts or extends the selection, a drag extends it into every unit the pointer passes level with,
@@ -59,6 +64,9 @@ const SELECTION_ALPHA: f32 = 0.35;
 /// The right-click menu's width, px.
 const MENU_WIDTH: f32 = 160.0;
 
+/// The most messages a selection takes whole on mouse-up (Teams' limit).
+pub const MAX_WHOLE_MESSAGES: usize = 30;
+
 /// Selected text's background: the brand colour, tinted.
 #[must_use]
 pub fn colour(palette: Palette) -> Hsla {
@@ -88,6 +96,28 @@ pub struct Spot {
     pub offset: usize,
 }
 
+impl Spot {
+    /// Before every unit of `message`.
+    #[must_use]
+    pub fn start_of(message: MessageKey) -> Self {
+        Self {
+            message,
+            path: Vec::new(),
+            offset: 0,
+        }
+    }
+
+    /// After every unit of `message`.
+    #[must_use]
+    pub fn end_of(message: MessageKey) -> Self {
+        Self {
+            message,
+            path: vec![usize::MAX],
+            offset: 0,
+        }
+    }
+}
+
 /// How a drag extends the selection: by character, by word (after a double-click) or by unit (after a triple-click).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Granularity {
@@ -104,6 +134,55 @@ struct State {
     drag: Option<(Granularity, Spot, Spot)>,
     /// Where the right-click menu is open, in the window.
     menu: Option<Point<Pixels>>,
+    /// The view's messages, in order ([`TextSelection::set_messages`]).
+    messages: Vec<MessageKey>,
+}
+
+impl State {
+    /// Lets the selection go, the right-click menu and a drag with it.
+    fn clear(&mut self) -> bool {
+        let had = self.anchor.is_some() || self.menu.is_some();
+        self.anchor = None;
+        self.head = None;
+        self.drag = None;
+        self.menu = None;
+        had
+    }
+
+    /// Teams' mouse-up: a selection over several messages takes each whole, at most [`MAX_WHOLE_MESSAGES`] from the
+    /// anchor's message. Whether it changed.
+    fn take_whole_messages(&mut self) -> bool {
+        let (Some(anchor), Some(head)) = (self.anchor.clone(), self.head.clone()) else {
+            return false;
+        };
+        if anchor.message == head.message {
+            return false;
+        }
+        let forward = anchor < head;
+        let far = match (
+            self.messages.binary_search(&anchor.message),
+            self.messages.binary_search(&head.message),
+        ) {
+            (Ok(from), Ok(to)) if from.abs_diff(to) >= MAX_WHOLE_MESSAGES => {
+                let last = if forward {
+                    from + (MAX_WHOLE_MESSAGES - 1)
+                } else {
+                    from - (MAX_WHOLE_MESSAGES - 1)
+                };
+                self.messages[last].clone()
+            }
+            _ => head.message,
+        };
+        let (anchor, head) = if forward {
+            (Spot::start_of(anchor.message), Spot::end_of(far))
+        } else {
+            (Spot::end_of(anchor.message), Spot::start_of(far))
+        };
+        let changed = self.anchor.as_ref() != Some(&anchor) || self.head.as_ref() != Some(&head);
+        self.anchor = Some(anchor);
+        self.head = Some(head);
+        changed
+    }
 }
 
 /// A view's text selection (see the module docs). Cloned, it is the same selection.
@@ -146,10 +225,23 @@ impl TextSelection {
     /// Selects nothing (and closes the menu); whether anything was selected or open.
     #[must_use]
     pub fn clear(&self) -> bool {
-        let mut state = self.0.borrow_mut();
-        let had = state.anchor.is_some() || state.menu.is_some();
-        *state = State::default();
-        had
+        self.0.borrow_mut().clear()
+    }
+
+    /// The view's messages (and messages on their way), in the order it shows them: what a selection taken whole on
+    /// mouse-up counts its [`MAX_WHOLE_MESSAGES`] in.
+    pub fn set_messages(&self, mut messages: Vec<MessageKey>) {
+        messages.sort();
+        self.0.borrow_mut().messages = messages;
+    }
+
+    /// Makes this the app's one selection: the one another view held lets its text go. Whether there was one.
+    pub fn activate(&self, cx: &mut App) -> bool {
+        let previous = cx.default_global::<Active>().0.replace(Rc::downgrade(&self.0));
+        previous
+            .and_then(|previous| previous.upgrade())
+            .filter(|previous| !Rc::ptr_eq(previous, &self.0))
+            .is_some_and(|previous| previous.borrow_mut().clear())
     }
 
     /// Where the right-click menu is open, while it is and something is selected.
@@ -287,9 +379,18 @@ impl TextSelection {
         changed
     }
 
-    /// The left button went up: the drag is over.
-    fn release(&self) {
-        self.0.borrow_mut().drag = None;
+    /// [`Self::activate`], and every window redrawn when another view's selection went.
+    pub fn make_active(&self, cx: &mut App) {
+        if self.activate(cx) {
+            cx.refresh_windows();
+        }
+    }
+
+    /// The left button went up: the drag is over, and a selection over several messages takes them whole. Whether
+    /// the selection changed.
+    fn release(&self) -> bool {
+        let mut state = self.0.borrow_mut();
+        state.drag.take().is_some() && state.take_whole_messages()
     }
 
     fn dragging(&self) -> bool {
@@ -301,6 +402,12 @@ impl TextSelection {
         self.0.borrow_mut().menu = Some(position);
     }
 }
+
+/// The selection of the app's one view whose text is selected ([`TextSelection::activate`]).
+#[derive(Default)]
+struct Active(Option<std::rc::Weak<RefCell<State>>>);
+
+impl Global for Active {}
 
 /// `spot`'s unit at `offset`.
 fn at(spot: &Spot, offset: usize) -> Spot {
@@ -604,6 +711,7 @@ impl SelectableText {
                         place
                             .selection
                             .press(place.spot(offset), &content, event.click_count, event.modifiers.shift);
+                        place.selection.make_active(cx);
                         window.refresh();
                     }
                 }
@@ -658,8 +766,10 @@ impl SelectableText {
             if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                 return;
             }
-            if let Some(place) = &place {
-                place.selection.release();
+            if let Some(place) = &place
+                && place.selection.release()
+            {
+                window.refresh();
             }
             let Some(down) = pressed.take() else { return };
             let selected = place.as_ref().is_some_and(|place| !place.selection.is_empty());
@@ -979,6 +1089,73 @@ mod tests {
         assert!(!selection.is_empty());
         let _ = selection.clear();
         assert!(selection.is_empty());
+    }
+
+    fn key(order: i64) -> MessageKey {
+        MessageKey::new((order, 0), format!("m{order}"))
+    }
+
+    #[test]
+    fn a_drag_over_several_messages_takes_them_whole_when_the_button_goes_up() {
+        let selection = TextSelection::default();
+        selection.set_messages((1..=5).map(key).collect());
+        selection.press(spot(2, &[0], 3), "a message", 1, false);
+        assert!(selection.drag_to(spot(4, &[1], 2), "more"));
+        assert!(selection.release());
+        assert_eq!(selection.range(), Some((Spot::start_of(key(2)), Spot::end_of(key(4)))));
+        assert_eq!(selection.range_in(&key(2), &[0], 9), Some(0..9));
+        assert_eq!(selection.range_in(&key(4), &[3], 4), Some(0..4));
+        assert_eq!(selection.range_in(&key(5), &[0], 4), None);
+        // a second release (another unit's handler) changes nothing
+        assert!(!selection.release());
+        // upward: the press's message whole to the top one's start
+        selection.press(spot(4, &[0], 3), "a message", 1, false);
+        assert!(selection.drag_to(spot(1, &[0], 2), "first"));
+        assert!(selection.release());
+        assert_eq!(selection.range(), Some((Spot::start_of(key(1)), Spot::end_of(key(4)))));
+    }
+
+    #[test]
+    fn a_drag_inside_one_message_stays_as_dragged() {
+        let selection = TextSelection::default();
+        selection.set_messages((1..=3).map(key).collect());
+        selection.press(spot(2, &[0], 1), "a message", 1, false);
+        assert!(selection.drag_to(spot(2, &[1], 2), "more"));
+        assert!(!selection.release());
+        assert_eq!(selection.range(), Some((spot(2, &[0], 1), spot(2, &[1], 2))));
+    }
+
+    #[test]
+    fn at_most_thirty_messages_from_the_press_are_taken_whole() {
+        let selection = TextSelection::default();
+        selection.set_messages((1..=40).map(key).collect());
+        selection.press(spot(3, &[0], 1), "text", 1, false);
+        let _ = selection.drag_to(spot(40, &[0], 2), "text");
+        assert!(selection.release());
+        assert_eq!(selection.range(), Some((Spot::start_of(key(3)), Spot::end_of(key(32)))));
+        selection.press(spot(38, &[0], 1), "text", 1, false);
+        let _ = selection.drag_to(spot(1, &[0], 2), "text");
+        assert!(selection.release());
+        assert_eq!(selection.range(), Some((Spot::start_of(key(9)), Spot::end_of(key(38)))));
+        // exactly thirty stay as they are
+        selection.press(spot(1, &[0], 1), "text", 1, false);
+        let _ = selection.drag_to(spot(30, &[0], 2), "text");
+        assert!(selection.release());
+        assert_eq!(selection.range(), Some((Spot::start_of(key(1)), Spot::end_of(key(30)))));
+    }
+
+    #[gpui::test]
+    fn a_selection_started_in_one_view_lets_another_view_s_go(cx: &mut gpui::TestAppContext) {
+        let (posts, replies) = (TextSelection::default(), TextSelection::default());
+        posts.select(spot(1, &[0], 0), spot(2, &[0], 3));
+        assert!(!cx.update(|cx| posts.activate(cx)));
+        replies.select(spot(5, &[0], 0), spot(5, &[0], 3));
+        assert!(cx.update(|cx| replies.activate(cx)));
+        assert!(posts.is_empty());
+        assert!(!replies.is_empty());
+        // the same view again lets nothing go
+        assert!(!cx.update(|cx| replies.activate(cx)));
+        assert!(!replies.is_empty());
     }
 
     #[test]

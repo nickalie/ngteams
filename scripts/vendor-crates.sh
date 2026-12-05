@@ -27,7 +27,9 @@
 #                  the real atlas (0001); the path prompt's title and filters on the file open dialog (0002); a
 #                  right-to-left glyph run placed where DirectWrite draws it, and a line whose first strong letter is
 #                  right to left laid out as a right-to-left paragraph (0003); a glyph run drawn with the face
-#                  DirectWrite shaped it with, so an italic fallback run keeps its glyphs (0004)
+#                  DirectWrite shaped it with, so an italic fallback run keeps its glyphs (0004); a copy's HTML
+#                  written in the clipboard's "HTML Format" beside its text (0005)
+#   gpui-pre-macos our own: a copy's HTML written as the pasteboard's HTML type beside its text (0001)
 #   libwebrtc      our own: `RtpTransceiver::set_direction`, which LiveKit's bindings leave out though `webrtc-sys`
 #                  binds it (0001): a group call's screen goes out on the mixer's sharing line, turned to send before
 #                  the answer (crates/teams-media/src/rtc.rs); preserve optional candidate-pair RTT (0002), so
@@ -74,6 +76,7 @@ declare -A VERSION=(
   [gpui-pre-wgpu]="0.3.14"
   [gpui-pre-linux]="0.3.14"
   [gpui-pre-windows]="0.3.14"
+  [gpui-pre-macos]="0.3.14"
   [libwebrtc]="0.3.55"
   [webrtc-sys]="0.3.52"
   [cubecl-common]="0.11.3"
@@ -84,11 +87,12 @@ declare -A SHA256=(
   [gpui-pre-wgpu]="2bbfee2ae183cf4bf5b1ee3a73f2b8fd726f0b78861b0c950308f6e9d0a33f2c"
   [gpui-pre-linux]="9515d52d8378c5dda95b3b2536d3d05ea2431bc25d1d8bb4cdeb32f21090f4a1"
   [gpui-pre-windows]="8badbaa4129a88e4d2fdaa1615fc61b2a59d4ebb2ac36e5de51f75598f0dd992"
+  [gpui-pre-macos]="23eeb64494000782e17b0ae0ec2c402ba7d76e5918a6af4759e60094fc8d6dcf"
   [libwebrtc]="c0399e372f69d3bb3ad8d51f6354f3090c57317de4f61521aa2f5a542c06fe1f"
   [webrtc-sys]="bae66695bde7b250a9e5f7976db6015e30fa06033afc1745e5499d55aa51612a"
   [cubecl-common]="0d0cf12d9bd1ba40cae471d3963f42c50c2c8df699b04ab83a7c2cbb8923800e"
 )
-CRATES=(gpui-pre gpui-pre-wgpu gpui-pre-linux gpui-pre-windows libwebrtc webrtc-sys image-webp cubecl-common)
+CRATES=(gpui-pre gpui-pre-wgpu gpui-pre-linux gpui-pre-windows gpui-pre-macos libwebrtc webrtc-sys image-webp cubecl-common)
 
 # No next snapshot is set. For a port, set NEXT_SNAPSHOT, its crates in NEXT_CRATES, and their versions and sums.
 NEXT_SNAPSHOT=""

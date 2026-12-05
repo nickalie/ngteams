@@ -249,13 +249,13 @@ fn channel_text_selection_copies_posts_from_the_model_and_the_context_menu() {
         cx.update(|_, cx| {
             let view = view.read(cx);
             let post = view.message_items().find(|item| item.id == id).unwrap();
-            let time =
-                teams_ui::clock::message_time(post.arrival_time, &chrono::Local::now(), teams_ui::clock::cycle(cx));
+            let locale = teams_ui::copy_time::system_locale(teams_ui::clock::cycle(cx));
+            let time = teams_ui::copy_time::copy_time(post.arrival_time, &chrono::Local::now(), &locale);
             format!("[{time}] {}", post.sender_name)
         })
     };
     let expected = format!(
-        "{}\nfirst post\n\n{}\nsecond post",
+        "{}\nfirst post\n \n{}\nsecond post\n ",
         header(cx, POST),
         header(cx, "1760000400000")
     );
@@ -566,6 +566,49 @@ fn a_posts_replies_summary_opens_its_thread_too() {
     let (post, view) = thread(&shell, cx).expect("the thread opens");
     assert_eq!(post, POST);
     assert_eq!(shown(&view, cx), [POST, "1760000300100", "1760000300200"]);
+    assert_nothing_written(&rig);
+}
+
+#[test]
+fn a_press_in_the_thread_lets_the_posts_selection_go_so_one_selection_is_drawn() {
+    use teams_ui::selection::{MessageKey, Spot};
+
+    let rig = rig();
+    let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+    click(cx, &format!("replies-{POST}"));
+    let (_, replies) = thread(&shell, cx).expect("the thread opens");
+    let posts = posts(&shell, cx);
+    let selection = cx.update(|_, cx| posts.read(cx).text_selection().clone());
+    let spot = |offset| Spot {
+        message: MessageKey::new((1_760_000_300_000, 0), POST),
+        path: vec![0],
+        offset,
+    };
+    selection.select(spot(0), spot(3));
+    assert!(!cx.update(|_, cx| selection.activate(cx)));
+    let reply = bounds(cx, "message-1760000300100").expect("the reply is drawn");
+    cx.simulate_click(reply.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(selection.is_empty(), "{:?}", selection.range());
+    // and back: a press among the posts lets the thread's go
+    let thread_selection = cx.update(|_, cx| replies.read(cx).text_selection().clone());
+    thread_selection.select(
+        Spot {
+            message: MessageKey::new((1_760_000_300_100, 0), "1760000300100"),
+            path: vec![0],
+            offset: 0,
+        },
+        Spot {
+            message: MessageKey::new((1_760_000_300_100, 0), "1760000300100"),
+            path: vec![0],
+            offset: 2,
+        },
+    );
+    // the second post: the first is also the thread's top
+    let post = bounds(cx, "message-1760000400000").expect("the post is drawn");
+    cx.simulate_click(post.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(thread_selection.is_empty(), "{:?}", thread_selection.range());
     assert_nothing_written(&rig);
 }
 

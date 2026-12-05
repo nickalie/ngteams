@@ -1,0 +1,34 @@
+A copy whose item carries HTML in its metadata (`{"text/html": "<html>"}`) also writes that HTML as the pasteboard's
+HTML type (`public.html`), beside its text. Another program then pastes the copy with its links and marks.
+
+diff --git a/src/pasteboard.rs b/src/pasteboard.rs
+--- a/src/pasteboard.rs
++++ b/src/pasteboard.rs
+@@ -8,8 +8,8 @@
+ )]
+ use objc2_app_kit::NSFilenamesPboardType;
+ use objc2_app_kit::{
+-    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypePNG, NSPasteboardTypeString,
+-    NSPasteboardTypeTIFF,
++    NSPasteboard, NSPasteboardNameFind, NSPasteboardTypeHTML, NSPasteboardTypePNG,
++    NSPasteboardTypeString, NSPasteboardTypeTIFF,
+ };
+ use objc2_foundation::{NSArray, NSData, NSString};
+ use smallvec::SmallVec;
+@@ -219,6 +219,16 @@
+                 let metadata_bytes = NSData::with_bytes(metadata.as_bytes());
+                 self.inner
+                     .setData_forType(Some(&metadata_bytes), &self.metadata_type);
++
++                // ngteams: a copy's HTML (its metadata's `text/html`) offered beside its text
++                if let Some(html) = string
++                    .metadata_json::<std::collections::HashMap<String, String>>()
++                    .and_then(|mut metadata| metadata.remove("text/html"))
++                {
++                    let html_bytes = NSData::with_bytes(html.as_bytes());
++                    self.inner
++                        .setData_forType(Some(&html_bytes), NSPasteboardTypeHTML);
++                }
+             }
+         }
+     }

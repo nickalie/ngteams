@@ -1,15 +1,18 @@
 //! A copy of text selected with the mouse, as Teams copies it: a selection over several messages puts each message
 //! whole on the clipboard after a `[<time>] <name>` line (the account's own messages by its own name), a reply's quote
-//! as its sender's name over what it quotes, the reactions, each file's name, with a blank line between the messages;
-//! a selection inside one message copies only the selected text. Both as plain text and as HTML that keeps the links
-//! and marks. Every id, name, link and text is made up.
+//! as its sender's name over what it quotes, the reactions, each file's name, then a line of one space; a card copies
+//! its message's text and a system line its row's words; a selection inside one message copies only the selected
+//! text. Both as plain text and as HTML that keeps the links and marks. Every id, name, link and text is made up.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use chrono::Local;
 use gpui::VisualTestContext;
 use serde_json::Value;
 use teams_ui::ViewTrace;
 use teams_ui::chat_view::ChatView;
 use teams_ui::clock::{self, HourCycle};
+use teams_ui::copy_time;
 use teams_ui::message_copy::HTML_MIME;
 use teams_ui::selection::{MessageKey, Spot};
 
@@ -26,11 +29,20 @@ fn spot(id: &str, at: i64, path: &[usize], offset: usize) -> Spot {
     }
 }
 
-/// The header Teams' copy puts over a message sent at `at` by `name`, on the clock the view shows.
+/// The header Teams' copy puts over a message sent at `at` by `name`, in the locale's formats on the view's clock.
 fn header(cx: &mut VisualTestContext, at: i64, name: &str) -> String {
     let cycle: HourCycle = cx.update(|_, cx| clock::cycle(cx));
-    let time = clock::message_time(at, &Local::now(), cycle);
+    let time = copy_time::copy_time(at, &Local::now(), &copy_time::system_locale(cycle));
     format!("[{time}] {name}")
+}
+
+/// Teams' plain copy of `messages`, each its lines: a line of one space after each.
+fn plain_copy(messages: &[Vec<String>]) -> String {
+    messages
+        .iter()
+        .map(|lines| format!("{}\n ", lines.join("\n")))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn copy(view: &gpui::Entity<ChatView>, cx: &mut VisualTestContext) -> (String, String) {
@@ -95,21 +107,21 @@ fn a_selection_over_several_messages_copies_each_whole_after_its_sender_and_time
     );
     draw(cx);
     let (plain, html) = copy(&view, cx);
-    let expected = [
-        header(cx, NOON, "Lab Bee"),
-        "Hello team, see the plan".to_owned(),
-        String::new(),
-        header(cx, NOON + MINUTE, "Lab Ay"),
-        "Lab Bee".to_owned(),
-        "Hello team".to_owned(),
-        "Thanks & noted".to_owned(),
-        String::new(),
-        header(cx, NOON + 2 * MINUTE, "Lab Bee"),
-        "Last one".to_owned(),
-        "second line".to_owned(),
-        "like 2 heart 1".to_owned(),
-    ]
-    .join("\n");
+    let expected = plain_copy(&[
+        vec![header(cx, NOON, "Lab Bee"), "Hello team, see the plan".to_owned()],
+        vec![
+            header(cx, NOON + MINUTE, "Lab Ay"),
+            "Lab Bee".to_owned(),
+            "Hello team".to_owned(),
+            "Thanks & noted".to_owned(),
+        ],
+        vec![
+            header(cx, NOON + 2 * MINUTE, "Lab Bee"),
+            "Last one".to_owned(),
+            "second line".to_owned(),
+            "like 2 heart 1".to_owned(),
+        ],
+    ]);
     assert_eq!(plain, expected);
     let first = html.find("Lab Bee</p>").unwrap();
     assert!(html.starts_with("<span data-teams=\"true\"><span><p>["), "{html}");
@@ -167,11 +179,11 @@ fn a_message_s_files_are_copied_by_name_and_link_after_its_text() {
     selection.select(spot("1", NOON, &[0], 0), spot("4", NOON + MINUTE, &[0], 3));
     let (plain, html) = copy(&view, cx);
     let lines: Vec<&str> = plain.lines().collect();
-    assert_eq!(lines[..3], [header(cx, NOON, "Lab Bee").as_str(), "before", ""]);
+    assert_eq!(lines[..3], [header(cx, NOON, "Lab Bee").as_str(), "before", " "]);
     assert_eq!(lines[3], header(cx, NOON + MINUTE, "Lab Bee"));
     assert_eq!(
-        lines[lines.len() - 2..],
-        ["02-made-up-rehearsal-cut-v3.mp4", "01-made-up-stage-plan.pdf"]
+        lines[lines.len() - 3..],
+        ["02-made-up-rehearsal-cut-v3.mp4", "01-made-up-stage-plan.pdf", " "]
     );
     assert!(
         html.contains("<a href=\"https://contoso-my.sharepoint.com/")
@@ -185,4 +197,103 @@ fn nothing_selected_copies_nothing() {
     let rig = chat();
     let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
     assert!(!cx.update(|_, cx| view.update(cx, |view, cx| view.copy_selection(cx))));
+}
+
+/// A call that ended: a minute and three seconds, a and b.
+fn call_ended(id: &str, at: i64) -> teams_store::Message {
+    let part = |mri: &str| {
+        format!("<part identity=\"{mri}\"><name>{mri}</name><displayName>x</displayName><duration>63</duration></part>")
+    };
+    let mut call = message(id, LAB_B, "", at);
+    call.message_type = "Event/Call".to_owned();
+    call.content = format!(
+        "<ended/><partlist alt=\"\" count=\"2\">{}{}</partlist><callEventType>callEnded</callEventType>",
+        part(LAB_B),
+        part(LAB_A)
+    );
+    call
+}
+
+/// A card the Workflows bot posted, as the chat service gives it: Teams' words for a card, then the card.
+fn card(id: &str, at: i64) -> teams_store::Message {
+    let activity = serde_json::json!({"type": "message/card", "attachments": [{
+        "contentType": "application/vnd.microsoft.card.adaptive",
+        "content": {"type": "AdaptiveCard", "version": "1.5", "body": [
+            {"type": "TextBlock", "text": "Made-up build finished", "wrap": true}
+        ]}
+    }]});
+    let b64 = STANDARD.encode(serde_json::to_vec(&activity).unwrap());
+    let mut card = message(
+        id,
+        "28:00000000-0000-0000-0000-00000000c0de",
+        &format!(
+            "<URIObject type=\"SWIFT.1\">Card - access it on <a href=\"https://go.skype.com/cards.unsupported\">\
+             https://go.skype.com/cards.unsupported</a>. <Title>Card</Title><Swift b64=\"{b64}\"></Swift></URIObject>"
+        ),
+        at,
+    );
+    card.message_type = "RichText/Media_Card".to_owned();
+    card.sender_name = Some("Workflows".to_owned());
+    card
+}
+
+/// a adding b: a system line of the thread's.
+fn added(id: &str, at: i64) -> teams_store::Message {
+    let mut event = message(id, LAB_A, "", at);
+    event.message_type = "ThreadActivity/AddMember".to_owned();
+    event.sender_name = None;
+    event.content = format!(
+        "<addmember><eventtime>1</eventtime><initiator>{LAB_A}</initiator><target>{LAB_B}</target></addmember>"
+    );
+    event
+}
+
+#[test]
+fn a_call_s_end_a_card_and_a_member_added_copy_as_teams_copies_them() {
+    let rig = rig_with(vec![
+        message("1", LAB_B, "<p>before</p>", NOON),
+        call_ended("2", NOON + MINUTE),
+        card("3", NOON + 2 * MINUTE),
+        added("4", NOON + 150_000),
+        message("5", LAB_B, "<p>after</p>", NOON + 3 * MINUTE),
+    ]);
+    let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
+    let selection = cx.update(|_, cx| view.read(cx).text_selection().clone());
+    selection.select(spot("1", NOON, &[0], 2), spot("5", NOON + 3 * MINUTE, &[0], 2));
+    let (plain, html) = copy(&view, cx);
+    let cycle: HourCycle = cx.update(|_, cx| clock::cycle(cx));
+    let call_time = chrono::DateTime::from_timestamp_millis(NOON + MINUTE)
+        .unwrap()
+        .with_timezone(&Local)
+        .format(cycle.time_of_day())
+        .to_string();
+    let expected = plain_copy(&[
+        vec![header(cx, NOON, "Lab Bee"), "before".to_owned()],
+        vec![
+            header(cx, NOON + MINUTE, "Lab Bee"),
+            format!("{call_time} Call ended 1m 3s\r\n"),
+        ],
+        vec![
+            header(cx, NOON + 2 * MINUTE, "Workflows"),
+            "Card - access it on https://go.skype.com/cards.unsupported.".to_owned(),
+        ],
+        vec![
+            header(cx, NOON + 150_000, ""),
+            "You added Lab Bee to the chat.\r\n".to_owned(),
+        ],
+        vec![header(cx, NOON + 3 * MINUTE, "Lab Bee"), "after".to_owned()],
+    ]);
+    assert_eq!(plain, expected);
+    assert!(
+        html.contains(&format!("<p>{call_time} Call ended 1m 3s\r\n</p>&nbsp;</span>")),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<p>Card - access it on <a href=\"https://go.skype.com/cards.unsupported\">\
+             https://go.skype.com/cards.unsupported</a>.</p>"
+        ),
+        "{html}"
+    );
+    assert!(!html.contains("Swift") && !html.contains("b64"), "{html}");
 }

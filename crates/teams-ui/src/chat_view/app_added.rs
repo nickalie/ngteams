@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AsyncApp, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AsyncApp, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, Window, div,
+    px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
@@ -118,6 +119,21 @@ impl ChatView {
                 .children(buttons)
                 .into_any_element(),
         )
+    }
+
+    /// The titles of the buttons under an app's added line, as [`Self::app_added_actions`] draws them.
+    pub(super) fn app_added_titles(&self, item: &MessageItem, cx: &App) -> Vec<String> {
+        let commands = self
+            .added_apps
+            .lines
+            .get(&item.id)
+            .and_then(|app| self.added_apps.commands.as_ref()?.get(app));
+        match commands {
+            Some(commands) if self.compose.read(cx).offers_apps() => {
+                commands.iter().map(|command| command.title.clone()).collect()
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Opens the command `command` of the app `app` in the compose box's apps flyout.

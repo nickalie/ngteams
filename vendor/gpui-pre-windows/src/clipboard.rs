@@ -28,6 +28,9 @@ static CLIPBOARD_HASH_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal text hash")));
 static CLIPBOARD_METADATA_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("GPUI internal metadata")));
+// ngteams: a copy's HTML (its metadata's `text/html`), in the clipboard's HTML format
+static CLIPBOARD_HTML_FORMAT: LazyLock<u32> =
+    LazyLock::new(|| register_clipboard_format(windows::core::w!("HTML Format")));
 static CLIPBOARD_SVG_FORMAT: LazyLock<u32> =
     LazyLock::new(|| register_clipboard_format(windows::core::w!("image/svg+xml")));
 static CLIPBOARD_GIF_FORMAT: LazyLock<u32> =
@@ -194,8 +197,39 @@ fn write_string(item: &ClipboardString) -> Result<()> {
 
         let wide: Vec<u16> = metadata.encode_utf16().chain(Some(0)).collect_vec();
         set_clipboard_bytes(&wide, *CLIPBOARD_METADATA_FORMAT)?;
+
+        if let Some(html) = item
+            .metadata_json::<std::collections::HashMap<String, String>>()
+            .and_then(|mut metadata| metadata.remove("text/html"))
+        {
+            set_clipboard_bytes(&cf_html(&html), *CLIPBOARD_HTML_FORMAT)?;
+        }
     }
     Ok(())
+}
+
+/// ngteams: `fragment` in the clipboard's HTML format: a header of byte offsets, then the fragment in a document,
+/// UTF-8 and ending in a NUL.
+pub(crate) fn cf_html(fragment: &str) -> Vec<u8> {
+    let header = |start_html: usize, end_html: usize, start_fragment: usize, end_fragment: usize| {
+        format!(
+            "Version:0.9\r\nStartHTML:{start_html:010}\r\nEndHTML:{end_html:010}\r\n\
+             StartFragment:{start_fragment:010}\r\nEndFragment:{end_fragment:010}\r\n"
+        )
+    };
+    let before = "<html><body>\r\n<!--StartFragment-->";
+    let after = "<!--EndFragment-->\r\n</body></html>";
+    let start_html = header(0, 0, 0, 0).len();
+    let start_fragment = start_html + before.len();
+    let end_fragment = start_fragment + fragment.len();
+    let end_html = end_fragment + after.len();
+    let mut bytes = format!(
+        "{}{before}{fragment}{after}",
+        header(start_html, end_html, start_fragment, end_fragment)
+    )
+    .into_bytes();
+    bytes.push(0);
+    bytes
 }
 
 fn write_image(item: &Image) -> Result<()> {
@@ -399,4 +433,23 @@ impl Drop for LockedGlobal {
 pub(crate) fn read_raw_clipboard_text() -> Option<String> {
     let _clip = ClipboardGuard::open()?;
     get_clipboard_string(CF_UNICODETEXT.0 as u32)
+}
+
+#[cfg(test)]
+mod cf_html_tests {
+    use super::cf_html;
+
+    #[test]
+    fn the_header_s_offsets_name_the_document_and_the_fragment() {
+        let bytes = cf_html("<p>caf\u{e9}</p>");
+        let text = std::str::from_utf8(&bytes[..bytes.len() - 1]).unwrap();
+        let offset = |name: &str| -> usize {
+            let at = text.find(name).unwrap() + name.len();
+            text[at..at + 10].parse().unwrap()
+        };
+        assert_eq!(bytes.last(), Some(&0));
+        assert!(text[offset("StartHTML:")..].starts_with("<html>"));
+        assert_eq!(offset("EndHTML:"), text.len());
+        assert_eq!(&text[offset("StartFragment:")..offset("EndFragment:")], "<p>caf\u{e9}</p>");
+    }
 }

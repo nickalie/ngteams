@@ -155,6 +155,11 @@ chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
 # the UI kit's date pickers take and give `jiff::civil` dates: the version the kit links, converted from and to
 # Chrono at the kit's boundary (teams-ui's `kit_date`); jiff logs nothing (its `logging` feature stays off)
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }
+# Teams' locale formats of a copied message's time (`Intl.DateTimeFormat` in the web client): CLDR's date, weekday
+# and time patterns, with their compiled data. The ICU 2.4 crates are already in the build (GPUI's line breaks);
+# `logging` stays off, so nothing of it reaches the compile-time log cap
+icu_datetime = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = { version = "2.4.0", default-features = false }
 # The desktop's IANA zone on Windows and Unix; already used by Chrono. No runtime logging on either platform.
 iana-time-zone = "0.1.65"
 # Native known folders on Windows, including redirected Downloads. Already resolved by GPUI; no runtime logging.
@@ -518,12 +523,14 @@ opt-level = 3
 # `Window::paint_external_surface` draws CPU pixels uploaded into a texture kept per surface, or a dmabuf imported on
 # the GPU, instead of a new sprite atlas texture per video frame. vendor/gpui-pre and vendor/gpui-pre-wgpu are the verified crates.io sources of the
 # pinned 0.3.14 plus build/patches/gpui-pre{,-wgpu} (scripts/vendor-crates.sh; `--check` verifies them); so is
-# vendor/gpui-pre-linux, whose Wayland clipboard keeps another program's HTML for the rich-text editor's paste.
+# vendor/gpui-pre-linux, whose Wayland clipboard keeps another program's HTML for the rich-text editor's paste, and
+# vendor/gpui-pre-windows and vendor/gpui-pre-macos, whose clipboards offer a copy's HTML beside its text.
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
 # image-webp 0.2.4 plus build/patches/image-webp (scripts/vendor-crates.sh): teams-ui's WebP budget relies on
 # bounded lossless Huffman storage and VP8 dimensions checked before allocation; keep until upstream bounds both.
 image-webp = { path = "vendor/image-webp" }

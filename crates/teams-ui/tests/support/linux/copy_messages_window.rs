@@ -1,8 +1,9 @@
 //! A copy of several messages in the main window, in the private UI sandbox, as a user makes it: a drag from the
-//! middle of one message to the middle of another, Ctrl+C on the sandbox's keyboard, and the sandbox's clipboard read
-//! over Wayland by another client (data control), as a paste into another program reads it. The plain text holds
-//! each message whole after its `[<time>] <name>` line (a reply's quote, the reactions too), and the HTML keeps the
-//! link and the marks. The drag is screenshotted to `target/ui-shots/copy-messages-selected.png`. Over the fake
+//! middle of one message to the middle of another, which takes the messages whole when the button goes up (as
+//! Teams does), Ctrl+C on the sandbox's keyboard, and the sandbox's clipboard read over Wayland by another client
+//! (data control), as a paste into another program reads it. The plain text holds each message whole after its
+//! `[<time>] <name>` line (a reply's quote, the reactions too) and a line of one space, and the HTML keeps the link
+//! and the marks. The selection is screenshotted to `target/ui-shots/copy-messages-selected.png`. Over the fake
 //! engine with made-up names and text; never reaches a tenant.
 
 #[expect(
@@ -28,7 +29,7 @@ use common::{FakeCore, FakeEvents, LAB_A, LAB_B};
 use gpui::{App, AppContext as _, Entity, Window, WindowingModes};
 use teams_store::{Conversation, ConversationKind, Member, Message, Reaction};
 use teams_ui::{
-    Bridge, Core, Models, ViewTrace, clock,
+    Bridge, Core, Models, ViewTrace, clock, copy_time,
     settings::{Settings, SettingsModel},
     shell::{Shell, ShellParts},
 };
@@ -124,6 +125,7 @@ fn copy(sandbox: &Sandbox) -> SandboxResult {
     }
     for wanted in [
         "<span data-teams=\"true\"><span><p>[",
+        "&nbsp;</span><span><p>[",
         "<a href=\"https://example.com/plan\">the plan</a>",
         "<p><strong>Lab Bee</strong></p>",
         "<p>Thanks &amp; noted</p>",
@@ -302,30 +304,35 @@ fn select_and_expect(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     });
 }
 
-/// What the copy must hold, on the clock the view shows its times on.
+/// What the copy must hold, its times in the locale's formats on the clock the view shows its times on.
 fn expected(cx: &App) -> String {
-    let cycle = clock::cycle(cx);
-    let header = |at: i64, name: &str| format!("[{}] {name}", clock::message_time(at, &Local::now(), cycle));
+    let locale = copy_time::system_locale(clock::cycle(cx));
+    let header = |at: i64, name: &str| format!("[{}] {name}", copy_time::copy_time(at, &Local::now(), &locale));
     [
-        header(AT, "Lab Bee"),
-        "Hello team, see the plan for the made-up launch".to_owned(),
-        String::new(),
-        header(AT + MINUTE, "Lab Ay"),
-        "Lab Bee".to_owned(),
-        "Hello team".to_owned(),
-        "Thanks & noted".to_owned(),
-        String::new(),
-        header(AT + 2 * MINUTE, "Lab Bee"),
-        LAST.to_owned(),
-        "like 2 heart 1".to_owned(),
+        vec![header(AT, "Lab Bee"), FIRST.to_owned()],
+        vec![
+            header(AT + MINUTE, "Lab Ay"),
+            "Lab Bee".to_owned(),
+            "Hello team".to_owned(),
+            "Thanks & noted".to_owned(),
+        ],
+        vec![
+            header(AT + 2 * MINUTE, "Lab Bee"),
+            LAST.to_owned(),
+            "like 2 heart 1".to_owned(),
+        ],
     ]
+    .iter()
+    .map(|lines| format!("{}\n ", lines.join("\n")))
+    .collect::<Vec<_>>()
     .join("\n")
 }
 
 /// Drags from the middle of the first message's text to the middle of the last's, found from the laid-out messages
-/// area: the press's place is the first, from the top (right of the sender's name, whose click opens a card), where a short drag along its row selects inside the first
-/// message; the release's row is then the first from the bottom where a drag from there ends inside the last.
-/// Whether one did.
+/// area: the press's place is the first, from the top (right of the sender's name, whose click opens a card), where a
+/// short drag along its row selects inside the first message; the release's row is then the first from the bottom
+/// where a drag from there, the button still down, ends inside the last. The button then goes up there, and the
+/// selection must hold the three messages whole. Whether it did.
 fn select(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> bool {
     let Some(chat) = shell.read(cx).chat().cloned() else {
         return false;
@@ -352,7 +359,7 @@ fn select(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> bool {
         })
         .take_while(|at| at.y < bottom)
         .find(|at| {
-            drag(window, cx, *at, gpui::point(at.x + gpui::px(40.0), at.y));
+            drag(window, cx, *at, gpui::point(at.x + gpui::px(40.0), at.y), true);
             inside(&chat, cx, &first, FIRST.len(), true)
         })
     else {
@@ -361,9 +368,18 @@ fn select(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> bool {
     };
     let mut to = bottom;
     while to > press.y {
-        drag(window, cx, press, gpui::point(press.x, to));
+        let release = gpui::point(press.x, to);
+        drag(window, cx, press, release, false);
         if inside(&chat, cx, &last, LAST.len(), false) && inside(&chat, cx, &first, FIRST.len(), true) {
-            return true;
+            up(window, cx, release);
+            let range = chat.read(cx).text_selection().range();
+            let whole = range.as_ref().is_some_and(|(from, to)| {
+                from.message.id == first && from.path.is_empty() && to.message.id == last && to.path == [usize::MAX]
+            });
+            if !whole {
+                eprintln!("the button went up, and the selection is not the messages whole: {range:?}");
+            }
+            return whole;
         }
         to -= step;
     }
@@ -371,7 +387,14 @@ fn select(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> bool {
     false
 }
 
-fn drag(window: &mut Window, cx: &mut App, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>) {
+/// A press at `from` and a move to `to`; with `release`, the button goes up there too.
+fn drag(
+    window: &mut Window,
+    cx: &mut App,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    release: bool,
+) {
     let events = [
         gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
             position: from,
@@ -385,14 +408,22 @@ fn drag(window: &mut Window, cx: &mut App, from: gpui::Point<gpui::Pixels>, to: 
             pressed_button: Some(gpui::MouseButton::Left),
             modifiers: gpui::Modifiers::none(),
         }),
-        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-            position: to,
-            button: gpui::MouseButton::Left,
-            modifiers: gpui::Modifiers::none(),
-            click_count: 1,
-        }),
     ];
     for event in events {
         window.dispatch_event(event, cx);
     }
+    if release {
+        up(window, cx, to);
+    }
+}
+
+/// The left button going up at `at`.
+fn up(window: &mut Window, cx: &mut App, at: gpui::Point<gpui::Pixels>) {
+    let event = gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        position: at,
+        button: gpui::MouseButton::Left,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 1,
+    });
+    window.dispatch_event(event, cx);
 }

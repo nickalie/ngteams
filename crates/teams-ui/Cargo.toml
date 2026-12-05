@@ -23,6 +23,9 @@ async-channel.workspace = true
 chrono.workspace = true
 # the scheduling form's start and end time zones
 chrono-tz.workspace = true
+# a copied message's time in the locale's formats, as Teams' copy gives it
+icu_datetime.workspace = true
+icu_locale_core.workspace = true
 # the kit's date pickers' dates, converted from and to Chrono at the boundary (`kit_date`)
 jiff.workspace = true
 # the scheduling form's desktop zone on both native platforms

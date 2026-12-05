@@ -4098,6 +4098,16 @@ impl ChatView {
             anchor.restore(&self.list, &items);
         }
         self.items = items;
+        self.text_selection.set_messages(
+            self.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Message(message) => Some(message_key(message)),
+                    Item::Pending(pending) => Some(pending_key(pending)),
+                    _ => None,
+                })
+                .collect(),
+        );
         self.note_newest_own(cx);
         if let Some(selected) = &self.selected
             && !self.message_items().any(|item| &item.id == selected)
@@ -7057,6 +7067,8 @@ impl Render for ChatView {
                 if !event.modifiers.shift && this.text_selection.clear() {
                     cx.notify();
                 }
+                // the app has one selection, as a page has: a press here lets another view's go
+                this.text_selection.make_active(cx);
             }))
             // Ctrl+C in the compose box copies the messages' selected text while there is any, as a browser copies
             // the page's one selection

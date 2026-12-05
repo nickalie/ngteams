@@ -141,6 +141,7 @@ pub mod chat_window;
 pub mod clock;
 pub mod code;
 pub mod compose;
+pub mod copy_time;
 pub mod create_team_more;
 mod customize_list;
 pub mod desktop;
