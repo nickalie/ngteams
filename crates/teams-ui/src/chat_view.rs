@@ -1883,10 +1883,17 @@ impl ChatView {
         }
     }
 
-    /// Whether the chat shows no message at all once read (a conversation not started yet).
+    /// Whether the chat shows no message at all once read (a conversation not started yet). An event it doesn't draw,
+    /// such as a bot chat's member added, leaves it empty, as in Teams.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        !self.loading() && self.loads > 0 && self.messages.is_empty() && self.unsettled.is_empty()
+        !self.loading()
+            && self.loads > 0
+            && self.unsettled.is_empty()
+            && !self
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Message(_) | Item::Pending(_)))
     }
 
     /// The rows, the top first.
@@ -4373,8 +4380,12 @@ impl ChatView {
         }
         let palette = theme::current(cx);
         match self.items.get(index) {
-            // the empty notes' intro takes the place of "This is the beginning of the chat"
-            Some(Item::Top(_)) if self.notes_intro_shown() => div().into_any_element(),
+            // the empty notes' or bot chat's intro takes the place of "This is the beginning of the chat"
+            Some(Item::Top(History::Complete))
+                if self.notes_intro_shown() || (self.chat_bot().is_some() && self.is_empty()) =>
+            {
+                div().into_any_element()
+            }
             Some(Item::Top(history)) => top_row(*history, &self.place, palette, cx),
             Some(Item::Day(day)) => day_row(*day, palette),
             Some(Item::NewMessages) => new_messages_row(&self.place, palette),

@@ -245,6 +245,8 @@ fn rating(app: &Value) -> Option<Rating> {
 /// What an app does in Teams, as its details' "Capabilities in Teams" lists it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AppCapability {
+    /// It is a Copilot agent (`copilotExtensions.declarativeCopilots`).
+    Agent,
     /// It has a bot (`bots`).
     Bot,
     /// It puts its content into messages (`inputExtensions`, or a manifest's `composeExtensions`).
@@ -260,6 +262,7 @@ impl AppCapability {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Self::Agent => "Agent",
             Self::Bot => "Bot",
             Self::Messaging => "Messaging",
             Self::PersonalApp => "Personal app",
@@ -271,6 +274,7 @@ impl AppCapability {
     #[must_use]
     pub fn line(self) -> &'static str {
         match self {
+            Self::Agent => "Chat to get answers, find info, complete complex tasks, and more.",
             Self::Bot => "Chat using prompts to complete simple tasks.",
             Self::Messaging => "Insert app content in messages to send more than just text.",
             Self::PersonalApp => "Use the app privately outside of a chat, channel, or meeting.",
@@ -352,6 +356,7 @@ impl AppDefinition {
     pub fn capabilities(&self) -> Vec<AppCapability> {
         let has = |key: &str| self.listed(key).next().is_some();
         [
+            (AppCapability::Agent, self.is_agent()),
             (AppCapability::Bot, has("bots")),
             (
                 AppCapability::Messaging,
@@ -365,12 +370,22 @@ impl AppDefinition {
         .collect()
     }
 
+    /// Whether it is a Copilot agent: its definition lists a declarative agent
+    /// (`copilotExtensions.declarativeCopilots`).
+    #[must_use]
+    pub fn is_agent(&self) -> bool {
+        self.field("copilotExtensions")
+            .and_then(|extensions| extensions.get("declarativeCopilots"))
+            .and_then(Value::as_array)
+            .is_some_and(|agents| !agents.is_empty())
+    }
+
     /// Where it can be added, by the scopes of its bots, tabs and message extensions (any case): `personal` (or a page
-    /// of its own), `groupChat`, `team`.
+    /// of its own, or an agent, which Teams adds for the account), `groupChat`, `team`.
     #[must_use]
     pub fn places(&self) -> AppPlaces {
         let mut places = AppPlaces {
-            personal: self.has_personal_page(),
+            personal: self.has_personal_page() || self.is_agent(),
             ..AppPlaces::default()
         };
         let lists = [
@@ -431,13 +446,15 @@ impl AppDefinition {
         names
     }
 
-    /// Its permissions in Teams' plain words: who the account is (a web application or the `Identity` permission),
-    /// what is in its chats (a bot or a resource-specific permission); sending messages (a bot), or only
-    /// notifications (activities).
+    /// Its permissions in Teams' plain words: who the account is (a web application, the `Identity` permission or an
+    /// agent), what is in its chats (a bot or a resource-specific permission); sending messages (a bot or an agent),
+    /// or only notifications (activities).
     #[must_use]
     pub fn permission_overview(&self) -> PermissionOverview {
         let bots = self.listed("bots").next().is_some();
-        let identity = self.field("webApplicationInfo").is_some()
+        let agent = self.is_agent();
+        let identity = agent
+            || self.field("webApplicationInfo").is_some()
             || self.listed("permissions").any(|name| name.as_str() == Some("Identity"));
         let specific = self
             .permissions()
@@ -458,12 +475,23 @@ impl AppDefinition {
         if bots || specific {
             overview.reads.push("Information in your chats, channels, and meetings");
         }
-        if bots {
+        if bots || agent {
             overview.actions.push("Send and receive messages and notifications");
         } else if activities {
             overview.actions.push("Send you notifications");
         }
         overview
+    }
+
+    /// Where it works, as its details' facts say: "Office and Teams" when its `supportedHubs` name Office, else
+    /// "Teams".
+    #[must_use]
+    pub fn works_in(&self) -> &'static str {
+        let office = self
+            .listed("supportedHubs")
+            .filter_map(Value::as_str)
+            .any(|hub| hub.eq_ignore_ascii_case("office"));
+        if office { "Office and Teams" } else { "Teams" }
     }
 
     /// How many languages it is offered in (`supportedLanguages`).
@@ -706,6 +734,7 @@ mod tests {
         assert_eq!(bare.personal_bot(), None, "a notification-only bot isn't chatted with");
         assert!(bare.permissions().is_empty());
         for capability in [
+            AppCapability::Agent,
             AppCapability::Bot,
             AppCapability::Messaging,
             AppCapability::PersonalApp,
@@ -713,6 +742,38 @@ mod tests {
         ] {
             assert!(!capability.name().is_empty() && capability.line().ends_with('.'));
         }
+    }
+
+    #[test]
+    fn an_agent_is_added_for_the_account_and_read_in_teams_words() {
+        let agent = definition(
+            &json!({"id": "g", "copilotExtensions": {"declarativeCopilots": [{"id": "agent"}]},
+            "activities": {"activityItems": [{"type": "systemDefault"}]}, "bots": [], "staticTabs": []}),
+        );
+        assert!(agent.is_agent());
+        assert_eq!(agent.capabilities(), [AppCapability::Agent]);
+        assert_eq!(
+            agent.places(),
+            AppPlaces {
+                personal: true,
+                chat: false,
+                team: false
+            },
+            "Teams offers Add for an agent"
+        );
+        assert_eq!(
+            agent.permission_overview(),
+            PermissionOverview {
+                reads: vec!["Information related to you"],
+                actions: vec!["Send and receive messages and notifications"],
+            }
+        );
+        assert_eq!(agent.personal_bot(), None);
+        assert_eq!(agent.works_in(), "Teams");
+        let hubs = definition(&json!({"id": "h", "supportedHubs": ["Office", "Teams"]}));
+        assert_eq!(hubs.works_in(), "Office and Teams");
+        let empty = definition(&json!({"id": "e", "copilotExtensions": {"declarativeCopilots": []}}));
+        assert!(!empty.is_agent());
     }
 
     #[test]

@@ -178,6 +178,14 @@ The runs of 2026-12-04 (lab account a, headless browser Teams) saw no more of it
 Workflows' "Follow up on a message" made its Power Automate connections but did not save the flow, and the Approvals
 dialog took no approver, so it sent no request.
 
+The runs of 2026-12-05 (lab account a). The native client saved "Follow up on a message" from the message's "More
+actions" → "Create workflows" (`POST …/flows`, 201; the Workflows bot then posted its "Workflow Created" card in the
+account's chat with it). The message's "More options" then listed the flow, and its card (date, time, notes) ran it on
+the message (`…/triggers/manual/run`, 202). The run reaches only the account: the flow reminds it in its Workflows chat.
+Approvals' "Create a new approval request" is a dialog with a web page (`value.url`). The native client offers "Open in
+Teams on the web" for it. In headless browser Teams, its Approvers field ("Enter names here") took no text (a pointer
+click, inserted text, Tab), so Send stayed disabled and no request was sent. An Approvals answer is still unseen.
+
 An answer of another shape is kept as it came (`InvokeAnswer::Unknown`), never guessed at.
 
 ## The native client

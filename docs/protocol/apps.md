@@ -31,8 +31,9 @@ middle tier doesn't carry and the native client doesn't read.
 ## An app's details
 
 A dialog: the picture, the name, the maker, **Add** (or **Open** once added) and a share button; a row of facts (the
-rating and how many rated, installs in the last month, "Works in Teams", "Free"; the native row shows "No ratings yet"
-for an app nobody rated, as its tile does); screenshots; the short and the long
+rating and how many rated, installs in the last month, "Works in Teams", or "Works in Office and Teams" when the
+definition's `supportedHubs` name `Office`, "Free"; the native row shows "No ratings yet" for an app nobody rated, as its
+tile does); screenshots; the short and the long
 description; "Capabilities in Teams" (Bot "Chat using prompts to complete simple tasks.", Messaging "Insert app content
 in messages to send more than just text.", Personal app "Use the app privately outside of a chat, channel, or
 meeting.", Tab "Collaborate in a chat or channel by adding a tab for the app."); Reviews (from AppSource); "Permissions
@@ -40,6 +41,16 @@ overview" ("Permission to read and access:" Information related to you; Informat
 meetings. "Permission to perform these actions:" Send and receive messages and notifications); Details (Created by,
 Version, Pricing, Languages); "More like this"; and at the foot "By using <app>, you agree to the privacy policy, terms
 of use, and permissions." with the definition's `privacyUrl` and `termsOfUseUrl`.
+
+An agent (seen live 2026-12-05, lab account a, "Workflows Agent (Frontier)"): its definition has no `bots` and no
+tabs, but `copilotExtensions.declarativeCopilots` (a list of `{"id", "fileUrl", "agentClassification", "isBlocked"}`),
+`isCopilotEnabled`, `isMetaOSApp` and `metaCapabilities` with `copilotExtensions` and `declarativeCopilots`. Teams shows
+sparkles after its name (in its tile and dialog), **Add**, the facts "Includes an agent and uses AI" and "Works in Office
+and Teams", the capability Agent "Chat to get answers, find info, complete complex tasks, and more.", and the
+permissions "Information related to you" and "Send and receive messages and notifications". Its `longDescription` is
+HTML (`<p>`, `<b>`, `<a href>`, `<br/>`), which Teams draws as formatted text, cut with "See more" until opened. The
+native dialog draws it as sanitized rich text, all of it. The run did not add the agent, so what Teams does after its Add
+is not seen; the native dialog then shows "Added", as for an app without a bot.
 
 Read from the definition: a capability shows when the definition has `bots` (Bot), `inputExtensions` (Messaging), a
 `staticTabs` entry with no scopes or the `personal` one (Personal app: Polls' `staticTabs` scoped to `GroupChat` and
@@ -63,8 +74,9 @@ What Add then does (seen live 2026-12-04, lab account a, the Workflows app):
   new line "<name> added <app> here. Try an action below to see how it works." with a Search button; Teams put a
   mention of the app in the compose box (not sent). A team's channel is as in [teams.md](teams.md#manage-team).
 
-The native dialog offers "Add to a chat" and "Add to a team" beside Add, which open the place picker. After Add, the
-native client opens the bot's chat, as Teams opens the app: the chat its list has with the bot, else the one the
+The native dialog offers "Add to a chat" and "Add to a team" beside Add, which open the place picker. After Add, and
+from Open, the native client opens Workflows as Teams does, the app on its Home. For another app it opens the bot's
+chat, as Teams opens the app: the chat its list has with the bot, else the one the
 service has (an own server's names the two ids sorted, `crates/ngteams-server`), else Teams' form, which the first
 message makes. After Go to a chat, it opens that chat; a team stays where it was.
 

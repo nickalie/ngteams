@@ -117,10 +117,16 @@ impl Shell {
         self.show_toast(words, cx);
     }
 
-    /// Opens where an app was just added, as Teams does after Add: the chat it went to, or its bot's chat.
+    /// Opens where an app was just added, as Teams does after Add: the chat it went to, or its bot's chat; for
+    /// Workflows, the app on its Home, as Teams opens it.
     pub(super) fn open_added(&mut self, then: &AddedTo, window: &mut Window, cx: &mut Context<Self>) {
         match then {
             AddedTo::Chat(chat) => self.open_chat(chat.clone(), window, cx),
+            AddedTo::BotChat(bot)
+                if crate::workflows_app::is_workflows_bot(bot.as_str()) && self.core.capabilities().workflows =>
+            {
+                self.open_workflows(false, window, cx);
+            }
             AddedTo::BotChat(bot) => self.open_bot_chat(bot.as_str(), window, cx),
         }
     }

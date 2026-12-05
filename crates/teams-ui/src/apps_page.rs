@@ -497,9 +497,17 @@ impl AppsPage {
                     .gap_0p5()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .truncate()
-                            .child(store.app.name.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .truncate()
+                                    .child(store.app.name.clone()),
+                            )
+                            .children(agent_mark(store, 14.0, palette)),
                     )
                     .child(
                         div()
@@ -1037,6 +1045,17 @@ fn added_check(palette: Palette) -> gpui::Div {
         .bg(rgb(palette.surface))
         .text_color(rgb(palette.foreground))
         .child(Glyph::CHECK.icon().size(px(12.0)))
+}
+
+/// Teams' sparkles after an agent's name.
+pub(crate) fn agent_mark(store: &StoreApp, size: f32, palette: Palette) -> Option<gpui_component::Icon> {
+    store.definition.is_agent().then(|| {
+        Glyph::SPARKLES
+            .icon()
+            .size(px(size))
+            .flex_none()
+            .text_color(rgb(palette.muted_foreground))
+    })
 }
 
 /// "★ 4.0 (881 ratings)", or "No ratings yet".

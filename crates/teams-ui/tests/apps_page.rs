@@ -302,6 +302,83 @@ fn an_app_s_details_add_it_for_the_account_with_its_definition() {
     );
 }
 
+/// A made-up Copilot agent, as the store defines one: no bot and no tab, a declarative agent, its description HTML.
+fn agent_app() -> StoreApp {
+    teams_proto::AppDefinitions::read_answer(
+        json!([{"id": "00000000-0000-4000-8000-00000000a010", "name": "Made-up Agent", "developerName": "Made-up Maker",
+                "version": "1.0.0", "shortDescription": "Made-up agent",
+                "longDescription": "<p>Made-up intro.</p><b>Warning</b><p>Made-up warning.</p>",
+                "copilotExtensions": {"declarativeCopilots": [{"id": "declarativeAgent"}]},
+                "activities": {"activityItems": [{"type": "systemDefault"}]}}])
+        .to_string()
+        .as_bytes(),
+    )
+    .remove(0)
+}
+
+/// As in Teams, an agent's details offer Add, mark it an agent and draw its description's HTML as text.
+#[test]
+fn an_agent_s_details_offer_add_and_draw_its_description() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, true);
+    open_store(&shell, cx);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_app_details(agent_app(), window, cx)));
+    cx.run_until_parked();
+    assert!(
+        bounds(cx, "app-details-agent").is_some(),
+        "Includes an agent and uses AI"
+    );
+    assert!(bounds(cx, "app-details-about").is_some());
+    assert!(bounds(cx, "app-details-capabilities").is_some());
+    click(cx, "app-details-add");
+    assert!(
+        matches!(writes(&rig).as_slice(), [TeamWrite::AddPersonalApp { app }] if app.id() == "00000000-0000-4000-8000-00000000a010"),
+        "{:?}",
+        writes(&rig)
+    );
+    assert!(
+        bounds(cx, "app-details-added").is_some(),
+        "an agent has no bot chat to open"
+    );
+}
+
+/// A made-up copy of Workflows: its bot is the Workflows bot.
+fn workflows_store_app() -> StoreApp {
+    teams_proto::AppDefinitions::read_answer(
+        json!([{"id": "00000000-0000-4000-8000-00000000a011", "name": "Made-up Workflows", "developerName": "Made-up Maker",
+                "version": "1.0.0", "bots": [{"id": teams_ui::workflows_app::WORKFLOWS_BOT, "scopes": ["personal"]}]}])
+        .to_string()
+        .as_bytes(),
+    )
+    .remove(0)
+}
+
+/// As in Teams, Add and Open of Workflows open the app on its Home, not only its bot's chat.
+#[test]
+fn workflows_opens_as_the_app_after_add_and_open() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, true);
+    open_store(&shell, cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_app_details(workflows_store_app(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    *rig.core.user_apps.lock().unwrap() = vec![workflows_store_app()];
+    click(cx, "app-details-add");
+    assert_eq!(cx.update(|_, cx| shell.read(cx).main().clone()), Main::Workflows);
+    open_store(&shell, cx);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_app_details(workflows_store_app(), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    click(cx, "app-details-open");
+    assert_eq!(cx.update(|_, cx| shell.read(cx).main().clone()), Main::Workflows);
+}
+
 /// The account's object id, as a 1:1 chat's id names it.
 const ME_ID: &str = "00000000-0000-4000-8000-00000000000a";
 /// A bot whose id comes before the account's: an own server names their chat with it first.
@@ -970,6 +1047,33 @@ fn an_empty_bot_chat_shows_its_app_s_intro_and_about_opens_its_details() {
     assert!(
         cx.update(|_, cx| details.read(cx).added()),
         "the app of a chat the account has"
+    );
+}
+
+/// A bot's chat that holds only an event no row draws (the bot added as a member) still shows the app's intro, as
+/// Teams shows a new conversation.
+#[test]
+fn a_bot_chat_with_only_its_member_added_still_shows_its_intro() {
+    let rig = Rig::start();
+    know_bots(&rig);
+    let mut added = text_message(HELPER_CHAT, 100, "8:orgid:00000000-0000-4000-8000-00000000000a", None);
+    added.message_type = "ThreadActivity/AddMember".to_owned();
+    added.sender = Some(HELPER_CHAT.to_owned());
+    added.content = format!(
+        "<addmember><eventtime>100</eventtime><initiator>8:orgid:{ME_ID}</initiator><target>8:orgid:{ME_ID}</target>\
+         <target>{HELPER_BOT}</target></addmember>"
+    );
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(HELPER_CHAT.to_owned(), vec![added]);
+    let (shell, cx) = shell_window_with(&rig, true, vec![one_to_one(HELPER_CHAT, 300)]);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(HELPER_CHAT.to_owned(), window, cx)));
+    assert!(bounds(cx, "chat-bot-intro").is_some());
+    assert!(
+        bounds(cx, "history-top").is_none(),
+        "the intro takes the place of \"This is the beginning of the chat\""
     );
 }
 

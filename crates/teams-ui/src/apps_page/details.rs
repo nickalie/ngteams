@@ -1,6 +1,8 @@
 //! An app's details, as Teams' store dialog shows them: its picture, name and maker; Add (for the account itself),
-//! which then opens its bot's chat as Teams does, or Open once added when it has a bot (its chat, as after Add); "Add
-//! to a chat" and "Add to a team" when its definition allows them; its rating; what it is; "Capabilities in Teams";
+//! which then opens its bot's chat as Teams does (Workflows: the app on its Home), or Open once added when it has a
+//! bot (as after Add); "Add
+//! to a chat" and "Add to a team" when its definition allows them; its rating; for an agent, Teams' sparkles and
+//! "Includes an agent and uses AI"; what it is, its HTML drawn as sanitized rich text; "Capabilities in Teams";
 //! "Permissions overview"; its details; and "By using <app>, you agree to the privacy policy, terms of use, and
 //! permissions." with its links.
 
@@ -16,9 +18,10 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::{Disableable as _, FocusTrapElement as _};
 use teams_proto::{AppCapability, Rating, StoreApp, TeamWrite};
 
-use super::{app_picture, ratings_count, stars};
+use super::{agent_mark, app_picture, ratings_count, stars};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::rich_text::{self, Mentions, Rendered};
 use crate::team_dialogs::{AddedTo, TeamDialogEvent, problem};
 use crate::theme::{self, Palette};
 
@@ -40,6 +43,8 @@ pub struct AppDetailsDialog {
     core: Arc<dyn Core>,
     store: StoreApp,
     known: DetailsContext,
+    /// Its long description, laid out once.
+    about: Option<Arc<Rendered>>,
     adding: bool,
     /// Whether an Add went through while the dialog was open.
     changed: bool,
@@ -61,10 +66,12 @@ impl AppDetailsDialog {
     ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let about = store.definition.long_description().map(about);
         let dialog = Self {
             core,
             store,
             known,
+            about,
             adding: false,
             changed: false,
             failed: false,
@@ -147,12 +154,17 @@ impl AppDetailsDialog {
         }
     }
 
-    /// Open: the chat with its bot.
+    /// Open: the chat with its bot; Workflows itself, as Teams opens it.
     pub fn open(&mut self, cx: &mut Context<Self>) {
-        if let Some(chat) = self.known.bot_chat.clone() {
-            cx.emit(TeamDialogEvent::OpenChat(chat));
-        } else if let Some(bot) = self.store.definition.personal_bot() {
-            cx.emit(TeamDialogEvent::OpenAdded(AddedTo::BotChat(bot)));
+        let bot = self.store.definition.personal_bot();
+        let workflows = bot
+            .as_ref()
+            .is_some_and(|bot| crate::workflows_app::is_workflows_bot(bot.as_str()));
+        match (self.known.bot_chat.clone(), bot) {
+            (Some(chat), _) if !workflows => cx.emit(TeamDialogEvent::OpenChat(chat)),
+            (_, Some(bot)) => cx.emit(TeamDialogEvent::OpenAdded(AddedTo::BotChat(bot))),
+            (Some(chat), None) => cx.emit(TeamDialogEvent::OpenChat(chat)),
+            (None, None) => {}
         }
     }
 
@@ -255,10 +267,17 @@ impl AppDetailsDialog {
                     .gap_1()
                     .child(
                         div()
-                            .text_2xl()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .debug_selector(|| "app-details-name".to_owned())
-                            .child(self.store.app.name.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .debug_selector(|| "app-details-name".to_owned())
+                                    .child(self.store.app.name.clone()),
+                            )
+                            .children(agent_mark(&self.store, 18.0, palette)),
                     )
                     .child(
                         div()
@@ -310,10 +329,25 @@ impl AppDetailsDialog {
             .border_b_1()
             .border_color(rgb(palette.border))
             .child(rating)
+            .children(self.store.definition.is_agent().then(|| {
+                div()
+                    .debug_selector(|| "app-details-agent".to_owned())
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(Glyph::SPARKLES.icon().size(px(16.0)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(palette.muted_foreground))
+                            .child("Includes an agent and uses AI"),
+                    )
+            }))
             .child(stat(
                 "app-details-works-in",
                 "Works in".to_owned(),
-                Some("Teams".to_owned()),
+                Some(self.store.definition.works_in().to_owned()),
             ))
     }
 
@@ -324,6 +358,7 @@ impl AppDetailsDialog {
         }
         let tiles = capabilities.into_iter().map(|capability| {
             let glyph = match capability {
+                AppCapability::Agent => Glyph::SPARKLES,
                 AppCapability::Bot => Glyph::BOT,
                 AppCapability::Messaging => Glyph::MESSAGE,
                 AppCapability::PersonalApp => Glyph::USER,
@@ -467,6 +502,17 @@ impl AppDetailsDialog {
     }
 }
 
+/// A long description as Teams draws it: its HTML (`<p>`, `<b>`, `<a>`, `<br>`) as sanitized rich text, else its
+/// plain text.
+fn about(text: &str) -> Arc<Rendered> {
+    let rich = if text.contains('<') || text.contains('&') {
+        teams_proto::chat::parse_html(text)
+    } else {
+        teams_proto::chat::RichText::plain(text)
+    };
+    Arc::new(rich_text::layout(&rich, &Mentions::default()))
+}
+
 fn heading(words: &'static str) -> gpui::Div {
     div().text_lg().font_weight(gpui::FontWeight::BOLD).child(words)
 }
@@ -484,11 +530,15 @@ impl Render for AppDetailsDialog {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(SharedString::from(line.to_owned()))
             }))
-            .children(definition.long_description().map(|text| {
+            .children(self.about.as_ref().map(|rendered| {
                 div()
                     .text_sm()
                     .debug_selector(|| "app-details-about".to_owned())
-                    .child(SharedString::from(text.to_owned()))
+                    .child(rich_text::render(
+                        &SharedString::from("app-details-about-text"),
+                        rendered,
+                        palette,
+                    ))
             }));
         let body = div()
             .id("app-details-body")
@@ -517,5 +567,36 @@ impl Render for AppDetailsDialog {
             .child(body)
             .child(self.terms(palette))
             .focus_trap("app-details-trap", &self.focus)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::about;
+
+    fn lines(text: &str) -> Vec<String> {
+        about(text)
+            .blocks
+            .iter()
+            .flat_map(crate::rich_text::Block::plain_lines)
+            .collect()
+    }
+
+    #[test]
+    fn an_html_description_shows_its_text_and_no_tags() {
+        let lines = lines(
+            "<p>Made-up intro.</p><b>Warning</b><p>Made-up warning.</p>\
+             <a href='https://example.com/more'>Learn more</a><br/><br/><b>Made-up</b><p>Made-up end &amp; more.</p>",
+        );
+        let text = lines.join("\n");
+        assert!(!text.contains('<') && !text.contains("&amp;"), "{text}");
+        for words in ["Made-up intro.", "Warning", "Learn more", "Made-up end & more."] {
+            assert!(text.contains(words), "{words} in {text}");
+        }
+    }
+
+    #[test]
+    fn a_plain_description_keeps_its_lines() {
+        assert_eq!(lines("Line one\nLine two").join("\n"), "Line one\nLine two");
     }
 }
