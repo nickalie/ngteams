@@ -1,6 +1,7 @@
 //! A copy of several messages as a user makes it in the app's window in the UI sandbox (`harness = false`: GPUI runs
 //! on the process's main thread). It is the QA test of task 1192 ("only messages itself are copied, without author and
-//! timestamp").
+//! timestamp") and of task 1204 (the rest of Teams' copy: [`rest`]). Each message of a copy is its header, its lines
+//! and a line of one space, and each header time is in Teams' words for the app's locale.
 //!
 //! The parent runs the mock (`teams-mock`) with made-up messages and runs a's app as a child in the sandbox. For each
 //! case the child finds where a drag starts and ends in the laid-out messages, and the parent drags there with the
@@ -26,11 +27,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fs, future, thread};
 
-use chrono::{DateTime, Local, SecondsFormat};
-use gpui::{App, AsyncApp, Entity, Window, WindowHandle, WindowingModes};
+use chrono::{DateTime, SecondsFormat};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Window, WindowHandle, WindowingModes};
 use ngteams::app::{self, Launch};
+#[path = "qa_copy_messages_rest.rs"]
+mod rest;
 #[path = "../window.rs"]
 mod support;
+use rest::{LOCALES, locale, teams_time};
 use serde_json::{Value, json};
 use support::{Alias, display_name};
 use teams_auth::secrets::Secret;
@@ -46,8 +50,9 @@ use teams_proto::{Author, Client as ChatClient, Credentials, HttpTransport, Mri}
 use teams_store::Store;
 use teams_trouter::{Options, Trouter, TrouterCredentials};
 use teams_ui::chat_view::{Body, ChatView, Item};
-use teams_ui::clock::{self, HourCycle};
+use teams_ui::clock::HourCycle;
 use teams_ui::rich_text::Block;
+use teams_ui::selection::Spot;
 use teams_ui::settings::TimeFormat;
 use teams_ui::view::Root;
 use teams_ui::window::KitRoot;
@@ -71,8 +76,8 @@ const SETTLE: Duration = Duration::from_millis(900);
 const STEP: Duration = Duration::from_millis(120);
 /// niri with no gaps, borders or hot corners: the window fills the screen from its top left.
 const NIRI_CONFIG: &str = "layout {\n    gaps 0\n    default-column-width { proportion 1.0; }\n    focus-ring {\n        off\n    }\n    border {\n        off\n    }\n}\ngestures {\n    hot-corners {\n        off\n    }\n}\n";
-/// Tall enough for the four 1:1 messages, a file card among them, at once.
-const SCREEN: (u32, u32) = (1280, 1400);
+/// Tall enough for the 35 short messages of the long chat at once.
+const SCREEN: (u32, u32) = (1280, 2000);
 /// The left button's evdev code.
 const BUTTON_LEFT: u32 = 0x110;
 /// What the clipboard holds before each copy, so a copy that put nothing there shows.
@@ -190,13 +195,9 @@ impl Seeded {
         }
     }
 
-    /// Its `[<time>] <name>` line on clock `cycle`.
+    /// Its `[<time>] <name>` line on clock `cycle`, its time in Teams' words for the app's locale ([`teams_time`]).
     fn header(&self, cycle: HourCycle) -> String {
-        format!(
-            "[{}] {}",
-            clock::message_time(self.time, &Local::now(), cycle),
-            self.name
-        )
+        format!("[{}] {}", teams_time(self.time, locale(), cycle), self.name)
     }
 
     /// Its lines in the plain text of a copy over several messages.
@@ -214,13 +215,14 @@ impl Seeded {
     }
 }
 
-/// The plain text a copy of `messages` whole must be.
+/// The plain text a copy of `messages` whole must be: each message's lines, then a line of one space.
 fn expected(messages: &[&Seeded], cycle: HourCycle) -> String {
-    messages
-        .iter()
-        .map(|message| message.plain(cycle))
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    joined(messages.iter().map(|message| message.plain(cycle)))
+}
+
+/// Each block's lines, then a line of one space (the `&nbsp;` of Teams' copy).
+fn joined(blocks: impl Iterator<Item = String>) -> String {
+    blocks.map(|block| format!("{block}\n ")).collect::<Vec<_>>().join("\n")
 }
 
 /// A file as the service puts it in a message's `properties.files`.
@@ -268,6 +270,8 @@ struct Service {
     /// The first post, its replies, and the second post.
     posts: Vec<Seeded>,
     replies: Vec<Seeded>,
+    /// The chats of task 1204's flows.
+    seeds: rest::Seeds,
 }
 
 /// The time between two seeded messages, so that each copy header shows a different time.
@@ -320,6 +324,7 @@ impl Service {
         let one_to_one = Self::one_to_one(&mock)?;
         let group = Self::group(&mock)?;
         let (posts, replies) = Self::channel(&mock)?;
+        let seeds = rest::seed(&mock)?;
         let _ = mock.take_events(LAB_A);
         Ok(Self {
             mock,
@@ -328,6 +333,7 @@ impl Service {
             group,
             posts,
             replies,
+            seeds,
         })
     }
 
@@ -440,11 +446,13 @@ impl Service {
         Ok((posts, replies))
     }
 
+    /// The child's environment, with `LANG` the app's locale ([`locale`]).
     fn env(&self) -> Vec<(&'static str, String)> {
         vec![
             (ORIGIN_ENV, self.mock.origin()),
             (TROUTER_ENV, self.trouter.origin().to_owned()),
             (TOKEN_ENV, self.mock.token(LAB_A).unwrap_or_default()),
+            ("LANG", locale().to_owned()),
         ]
     }
 }
@@ -619,6 +627,21 @@ fn parent() -> SandboxResult {
         return Err(format!("{}{}", run.fail(&sandbox, &*error), sandbox.logs()).into());
     }
     run.quit()?;
+    for name in &LOCALES[1..] {
+        rest::set_locale(name);
+        let dir = tempfile::tempdir()?;
+        let mut run = AppRun::launch(&sandbox, &service.env(), dir.path())?;
+        let outcome = Walk {
+            run: &mut run,
+            sandbox: &sandbox,
+            service: &service,
+        }
+        .times();
+        if let Err(error) = outcome {
+            return Err(format!("{}{}", run.fail(&sandbox, &*error), sandbox.logs()).into());
+        }
+        run.quit()?;
+    }
     summary()
 }
 
@@ -680,6 +703,7 @@ impl Walk<'_> {
         self.group()?;
         self.channel()?;
         self.thread()?;
+        self.rest()?;
         self.select_all()
     }
 
@@ -717,13 +741,17 @@ impl Walk<'_> {
     fn drag_places(
         &mut self,
         view: &str,
-        first: &str,
-        last: &str,
+        (first, last): (&str, &str),
+        up: bool,
         name: &str,
     ) -> SandboxResult<((u32, u32), (u32, u32))> {
         let mut found = Value::Null;
+        let verb = if up { "find-up" } else { "find" };
+        // a message's hover bar under the pointer would hide the text that the search looks for
+        self.run.park()?;
+        thread::sleep(STEP);
         for _ in 0..16 {
-            found = self.run.json(&format!("find {view} {first} {last}"))?;
+            found = self.run.json(&format!("{verb} {view} {first} {last}"))?;
             match (point(&found["press"]), point(&found["release"])) {
                 (Some(press), Some(release)) => return Ok((press, release)),
                 (press, _) => {
@@ -731,9 +759,8 @@ impl Walk<'_> {
                     let Some((x, y)) = point(&area["empty"]) else {
                         break;
                     };
-                    self.run
-                        .input
-                        .scroll(x, y + 200, if press.is_some() { 2 } else { -5 })?;
+                    let down = press.is_some() != up;
+                    self.run.input.scroll(x, y + 200, if down { 2 } else { -5 })?;
                     thread::sleep(SETTLE);
                 }
             }
@@ -744,7 +771,12 @@ impl Walk<'_> {
     /// Drags in `view` from inside message `first` to inside message `last` (both inside `first` when they are the
     /// same), then presses Ctrl+C; what the clipboard holds, saved as `name`.
     fn copy(&mut self, view: &str, first: &str, last: &str, name: &str) -> SandboxResult<Copy> {
-        let (press, release) = self.drag_places(view, first, last, name)?;
+        self.copy_drag(view, (first, last), false, name)
+    }
+
+    /// As [`Self::copy`]; with `up`, the drag starts in `first` and goes up into `last`, above it.
+    fn copy_drag(&mut self, view: &str, (first, last): (&str, &str), up: bool, name: &str) -> SandboxResult<Copy> {
+        let (press, release) = self.drag_places(view, (first, last), up, name)?;
         step(&format!("{name}: drag {press:?} -> {release:?}"));
         self.sandbox
             .set_clipboard(vec![(PLAIN.to_owned(), MARKER.as_bytes().to_vec())])?;
@@ -752,11 +784,19 @@ impl Walk<'_> {
         self.run.drag(press, release)?;
         let selected = self.run.json(&format!("selection {view}"))?;
         save(&format!("{name}.selection.json"), &selected.to_string())?;
-        check(
-            &format!("{name}: the hand's drag selects from {first} to {last}"),
-            selected["from"] == first && selected["to"] == last,
-            || format!("the selection is {selected}"),
-        );
+        if first == last {
+            check(
+                &format!("{name}: a drag inside one message stays as dragged after the button goes up"),
+                selected["from"] == first && selected["to"] == first && selected["whole"] == false,
+                || format!("the selection is {selected}"),
+            );
+        } else if !up && !name.starts_with("many") {
+            check(
+                &format!("{name}: on mouse-up the hand's drag takes {first} to {last} whole"),
+                selected["from"] == first && selected["to"] == last && selected["whole"] == true,
+                || format!("the selection is {selected}"),
+            );
+        }
         self.run.press("ctrl+c")?;
         let read = || -> Option<Copy> {
             let offers = self.sandbox.read_clipboard().ok()?;
@@ -1100,6 +1140,7 @@ fn child() -> SandboxResult {
     let failed = Arc::new(Mutex::new(None));
     let failed_in_app = Arc::clone(&failed);
     let ask = dir.join(ASK);
+    let theme_file = dir.join(rest::THEME_FILE);
     let application = gpui_platform::linux(WindowingModes::WAYLAND).with_assets(teams_ui::AppAssets);
     application.run(move |cx: &mut App| {
         let launched = app::launch(
@@ -1119,6 +1160,7 @@ fn child() -> SandboxResult {
         match launched {
             Ok(launched) => {
                 let settings = launched.desktop.read(cx).settings().clone();
+                rest::follow_theme_file(&settings, theme_file.clone(), cx);
                 let window = launched.window;
                 let _ = window.update(cx, |_, window, _| {
                     after_frames(window, 3, |_, _| say("ready"));
@@ -1163,9 +1205,12 @@ fn answer(window: WindowHandle<KitRoot>, settings: Entity<teams_ui::SettingsMode
                 cx.update(|cx| cx.quit());
                 return;
             }
-            let reply = window
-                .update(cx, |kit, window, cx| {
-                    let shell = kit
+            // the window's root is not leased while the probes dispatch: a handler that reads it would panic
+            let reply = cx
+                .update(|cx| {
+                    let shell = window
+                        .read(cx)
+                        .ok()?
                         .view()
                         .clone()
                         .downcast::<Root>()
@@ -1173,10 +1218,11 @@ fn answer(window: WindowHandle<KitRoot>, settings: Entity<teams_ui::SettingsMode
                         .read(cx)
                         .shell_in(cx)
                         .cloned()?;
-                    Some(on_shell(&shell, &settings, verb, window, cx))
+                    cx.update_window(window.into(), |_, window, cx| {
+                        on_shell(&shell, &settings, verb, window, cx)
+                    })
+                    .ok()
                 })
-                .ok()
-                .flatten()
                 .unwrap_or_else(|| "no shell".to_owned());
             say(&format!("re {seq} {reply}"));
         }
@@ -1256,11 +1302,11 @@ fn on_view(
                 json!({"empty": [x, f32::from(area.origin.y) + 4.0]}).to_string()
             },
         ),
-        "find" => {
+        "find" | "find-up" => {
             let (Some(first), Some(last)) = (words.next(), words.next()) else {
                 return "{}".to_owned();
             };
-            let found = find(&view, first, last, window, cx);
+            let found = find(&view, (first, last), verb == "find-up", window, cx);
             view.update(cx, |view, cx| {
                 let _ = view.text_selection().clear();
                 cx.notify();
@@ -1312,6 +1358,7 @@ fn selection_of(view: &Entity<ChatView>, cx: &App) -> Value {
                 "from_offset": from.offset,
                 "to": to.message.id.as_ref(),
                 "to_offset": to.offset,
+                "whole": from == Spot::start_of(from.message.clone()) && to == Spot::end_of(to.message.clone()),
             })
         },
     )
@@ -1319,7 +1366,8 @@ fn selection_of(view: &Entity<ChatView>, cx: &App) -> Value {
 
 /// Where a hand's drag starts inside message `first` (past its first letter, in its text) and ends inside message
 /// `last` (past its first letter too), found with drags the child gives the window itself; the screen is the window.
-fn find(view: &Entity<ChatView>, first: &str, last: &str, window: &mut Window, cx: &mut App) -> Value {
+/// With `up`, `last` is above `first` and the drag goes up.
+fn find(view: &Entity<ChatView>, (first, last): (&str, &str), up: bool, window: &mut Window, cx: &mut App) -> Value {
     let Some(area) = view.read(cx).messages_area().get() else {
         return json!({"error": "no messages area"});
     };
@@ -1332,7 +1380,7 @@ fn find(view: &Entity<ChatView>, first: &str, last: &str, window: &mut Window, c
         })
     };
     // right of the sender's name (a click on it opens a card), on the text of a message from someone else
-    let press = (0..400u16)
+    let press = (0..600u16)
         .flat_map(|row| (5u16..14).map(move |column| (row, column)))
         .map(|(row, column)| {
             gpui::point(
@@ -1355,6 +1403,10 @@ fn find(view: &Entity<ChatView>, first: &str, last: &str, window: &mut Window, c
     };
     let release = if first == last {
         same_row_release(view, press, first, window, cx)
+    } else if up {
+        upper_release(press, area, window, cx, &|cx| {
+            within(cx, last, true) && within(cx, first, false)
+        })
     } else {
         lower_release(press, area, window, cx, &|cx| {
             within(cx, last, false) && within(cx, first, true)
@@ -1402,8 +1454,7 @@ fn lower_release(
         let mut x = area.origin.x + gpui::px(160.0);
         while x < area.right() {
             let to = gpui::point(x, y);
-            drag(window, cx, press, to);
-            if holds(cx) {
+            if held_before_release(press, to, window, cx, holds) {
                 return Some(to);
             }
             x += gpui::px(40.0);
@@ -1411,6 +1462,45 @@ fn lower_release(
         y -= gpui::px(4.0);
     }
     None
+}
+
+/// The highest release from the top of `area` down to the press's row, in any column, where `holds` takes the drag
+/// from `press` while the button is still down.
+fn upper_release(
+    press: gpui::Point<gpui::Pixels>,
+    area: gpui::Bounds<gpui::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    holds: &dyn Fn(&App) -> bool,
+) -> Option<gpui::Point<gpui::Pixels>> {
+    let mut y = area.origin.y + gpui::px(4.0);
+    while y < press.y {
+        let mut x = area.origin.x + gpui::px(160.0);
+        while x < area.right() {
+            let to = gpui::point(x, y);
+            if held_before_release(press, to, window, cx, holds) {
+                return Some(to);
+            }
+            x += gpui::px(40.0);
+        }
+        y += gpui::px(4.0);
+    }
+    None
+}
+
+/// A drag from `press` to `to`: whether `holds` takes it before the button goes up, as a release over several
+/// messages takes them whole.
+fn held_before_release(
+    press: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    holds: &dyn Fn(&App) -> bool,
+) -> bool {
+    button(window, cx, gpui::MouseButton::Left, Some(press), to);
+    let held = holds(cx);
+    button(window, cx, gpui::MouseButton::Left, None, to);
+    held
 }
 
 /// A press at `down` and a move to `to` with the button held, or with `down` none, a move to `to` and the button up
