@@ -62,12 +62,10 @@ pub const PLACEHOLDER: &str = "Enter a search keyword...";
 pub const TYPING_REST: Duration = Duration::from_millis(400);
 /// How many pages a sender's filter reads at most to find one hit (the service doesn't filter by sender here).
 const SENDER_PAGES: u32 = 4;
-/// How far (the service's `from`) a list too short to scroll reads on by itself.
+/// How far (the service's `from`) a list empty or too short to scroll reads on by itself.
 const READ_ON_TO: u32 = 1000;
 /// How near the list's end (px) the next page is read.
 const MORE_AT: f32 = 48.0;
-/// How many results fill the pane: a shorter list can't scroll to its end, so it reads on by itself.
-const FILLED: usize = 12;
 
 /// What the pane tells the shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -458,7 +456,8 @@ impl ChatFind {
 
     /// Takes `page` into the hits shown (each message once, the newest first, a message already shown taking the
     /// files the service names); `fresh` for any page of a new search, not of the list's end. `more` when the store
-    /// or the service has more. A list too short to scroll ([`FILLED`]) reads on while more are left.
+    /// or the service has more. An empty list reads on while more are left; a list too short to scroll reads on once
+    /// laid out ([`Self::fill`]).
     fn merge(&mut self, page: Vec<FindHit>, more: bool, fresh: bool, cx: &mut Context<Self>) {
         self.reading_more = false;
         let mut hits = match &mut self.found {
@@ -478,13 +477,13 @@ impl ChatFind {
             }
         }
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.hit.target.arrival_time));
-        let short = hits.len() < FILLED;
+        let empty = hits.is_empty();
         let more = more && !(hits.is_empty() && self.next >= READ_ON_TO);
         self.found = Found::Hits { hits, more };
         self.read_pictures(cx);
         search::trace_hits(&self.trace, "chat-find", &self.shown_hits());
         cx.notify();
-        if more && short && self.next < READ_ON_TO {
+        if more && empty && self.next < READ_ON_TO {
             self.read_more(cx);
         }
     }
@@ -649,6 +648,22 @@ impl ChatFind {
     fn scrolled(&mut self, cx: &mut Context<Self>) {
         let (offset, max) = (self.scroll.offset(), self.scroll.max_offset());
         if max.y > gpui::px(0.0) && -offset.y >= max.y - gpui::px(MORE_AT) {
+            self.read_more(cx);
+        }
+    }
+
+    /// Whether the list, once laid out, is to be checked for a scroll range: results shown, more left, none read.
+    fn fills(&self) -> bool {
+        let more = matches!(
+            self.found,
+            Found::Hits { more: true, .. } | Found::Files { more: true, .. }
+        );
+        more && self.count() > 0 && self.next < READ_ON_TO && !self.reading_more && self.asking.is_none()
+    }
+
+    /// The list was laid out: one too short to scroll reads on by itself, as no wheel can reach its end.
+    fn fill(&mut self, cx: &mut Context<Self>) {
+        if self.fills() && self.scroll.max_offset().y <= gpui::px(0.0) {
             self.read_more(cx);
         }
     }

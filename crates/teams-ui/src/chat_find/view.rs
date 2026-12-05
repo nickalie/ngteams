@@ -435,7 +435,26 @@ impl ChatFind {
                 cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close_popup(cx)),
             )
             .child(content)
+            .when(self.fills(), |body| body.relative().child(Self::measure_list(cx)))
             .into_any_element()
+    }
+
+    /// An empty element after the list: once the list is laid out, a list with no scroll range reads on.
+    fn measure_list(cx: &Context<Self>) -> AnyElement {
+        let find = cx.weak_entity();
+        gpui::canvas(
+            move |_, _, cx| {
+                cx.defer(move |cx| {
+                    let _ = find.update(cx, ChatFind::fill);
+                });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_0()
+        .into_any_element()
     }
 
     fn start_state(&self, palette: Palette) -> AnyElement {

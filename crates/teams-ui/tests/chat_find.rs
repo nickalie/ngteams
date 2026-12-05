@@ -181,10 +181,20 @@ fn draw(cx: &mut VisualTestContext) {
 
 /// The shell in a 1200×700 window of its own, `chat` open.
 fn shell_on(rig: &Rig, trace: Arc<ViewTrace>, chat: &str) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    shell_sized(rig, trace, chat, 700.0)
+}
+
+/// The shell in a window 1200 wide and `high` px high, `chat` open.
+fn shell_sized(
+    rig: &Rig,
+    trace: Arc<ViewTrace>,
+    chat: &str,
+    high: f32,
+) -> (Entity<Shell>, &'static mut VisualTestContext) {
     let parts = parts::parts(rig, Settings::default(), trace);
     let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
     let (shell, cx) = app.add_window_view(|window, cx| Shell::new(parts, window, cx));
-    cx.simulate_resize(size(px(1200.0), px(700.0)));
+    cx.simulate_resize(size(px(1200.0), px(high)));
     draw(cx);
     let chat = chat.to_owned();
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(chat, window, cx)));
@@ -553,6 +563,45 @@ fn a_list_too_short_to_scroll_reads_on_by_itself() {
         last_find(&rig).from < 1000 + teams_proto::PAGE,
         "up to the read-on limit only"
     );
+}
+
+/// `count` of the sender's hits from the service, more left each time; Enter on "airship" in a window `high` px high.
+/// Returns where the last page asked started, and how many hits show.
+fn airships_read_on(count: i64, high: f32) -> (u32, usize) {
+    let rig = seeded();
+    {
+        let mut answer = rig.core.service_answer.lock().unwrap();
+        answer.messages = (0..count)
+            .map(|at| served(&(500 + at).to_string(), LAB_B, "an airship", NOON - (200 + at) * MINUTE))
+            .collect();
+        answer.more = true;
+    }
+    let (shell, cx) = shell_sized(&rig, Arc::new(ViewTrace::off()), AB, high);
+    let find = open_find(&shell, cx);
+    cx.simulate_input("airship");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    let mut from = None;
+    while from != Some(last_find(&rig).from) {
+        from = Some(last_find(&rig).from);
+        draw(cx);
+    }
+    (last_find(&rig).from, ids(&find, cx).len())
+}
+
+#[test]
+fn a_list_that_fits_a_tall_pane_reads_on_by_itself() {
+    let (from, shown) = airships_read_on(14, 1600.0);
+    assert_eq!(shown, 14);
+    assert!(from > 0, "14 rows fit 1600 px: the next pages are read with no scroll");
+    assert!(from < 1000 + teams_proto::PAGE, "up to the read-on limit only");
+}
+
+#[test]
+fn a_list_that_scrolls_waits_for_the_wheel() {
+    let (from, shown) = airships_read_on(30, 700.0);
+    assert_eq!(shown, 30);
+    assert_eq!(from, 0, "30 rows overflow 700 px: only the first page is read");
 }
 
 #[test]
