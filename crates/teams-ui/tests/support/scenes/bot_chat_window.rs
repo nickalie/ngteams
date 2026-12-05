@@ -2,8 +2,8 @@
 //!: the chat with its app's name and tile in the list, the header and beside its
 //! messages ("chat"); a bot chat nobody wrote in yet, with its app's intro ("intro"); a group chat's mention picker
 //! offering the bot of an app added to it after the members ("picker"); the app's About from the bot chat's header
-//! ("about"); a group chat with a bot, its name and count of people without the bot, the line of the app's add and
-//! the people flyout's "Agents (1)" ("bots"). Screenshots go to `target/ui-shots/bot-chat-*.png`. Never reaches a
+//! ("about"); a group chat with a bot, its name and count of people without the bot, the line of the app's add with
+//! its "Search" button and the people flyout's "Agents (1)" and "Add agents" ("bots"). Screenshots go to `target/ui-shots/bot-chat-*.png`. Never reaches a
 //! tenant.
 #[expect(
     dead_code,
@@ -149,7 +149,9 @@ fn apps() -> Vec<StoreApp> {
              "bots": [{"id": HELPER_BOT, "scopes": ["personal"]}]},
             {"id": POLLS_APP, "name": "Made-up Polls", "developerName": "Made-up Maker",
              "shortDescription": "Polls made up", "accentColor": "#038387",
-             "bots": [{"id": POLLS_BOT, "scopes": ["groupChat", "team"]}]},
+             "bots": [{"id": POLLS_BOT, "scopes": ["groupChat", "team"]}],
+             "inputExtensions": [{"botId": POLLS_BOT, "scopes": ["groupChat"], "commands": [
+                 {"id": "searchQuery", "context": ["Compose"], "initialRun": true, "title": "Search"}]}]},
         ])
         .to_string()
         .as_bytes(),
@@ -251,6 +253,7 @@ fn seed(core: &FakeCore) {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(GROUP.to_owned(), vec![apps[1].clone()]);
     seed_bots_group(core, at);
+    *core.chat_apps.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = vec![apps[1].clone()];
     core.app_pictures
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)

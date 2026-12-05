@@ -5,7 +5,8 @@
 //!   initials, their presence on its corner and the account's own marked "You" under its name. A group chat's bots
 //!   are not among its people: "Agents (<n>)" lists them under, each by its app's name and tile (seen 2026-12-04).
 //!   Under a rule, a 1:1 chat offers "Start a group chat", a group chat (and a new group chat not made yet) "Add
-//!   people". The read-only mode offers neither: it writes nothing.
+//!   people". A made chat then offers "Add agents" while the cloud serves apps: it opens the Store, whose "Add to a
+//!   chat" adds the app (no capture shows Teams' own dialog for it). The read-only mode offers none: it writes nothing.
 //! - **The picker** ("Start a group chat", or "Add" for a group chat): "Enter a name, email, or tag" finds the people
 //!   the account has a 1:1 chat with and the people the directory finds (the service's suggestions, a moment after
 //!   the typing stops), then the group chats whose names hold what was typed; none while nothing is typed. Up and
@@ -65,6 +66,8 @@ pub const PEOPLE_TIP: &str = "View and add participants";
 pub const START_GROUP: &str = "Start a group chat";
 /// A group chat's flyout's action.
 pub const ADD_PEOPLE: &str = "Add people";
+/// The flyout's row that adds an app's agent to the chat.
+pub const ADD_AGENTS: &str = "Add agents";
 /// A group chat's picker's title.
 pub const ADD_TITLE: &str = "Add";
 /// The picker's box's hint.
@@ -209,6 +212,8 @@ pub enum ChatPeopleEvent {
     AddToDraft(Vec<Recipient>),
     /// A person's row clicked: the chat with them alone, as Teams opens it.
     OpenChat(Recipient),
+    /// "Add agents": the Store, whose "Add to a chat" adds an app to this chat.
+    AddAgents,
 }
 
 /// The flyout and its picker (see the module docs).
@@ -1013,6 +1018,18 @@ impl ChatPeople {
         )
     }
 
+    /// "Add agents" under the people action, as Teams offers it in a made chat while the cloud serves apps.
+    fn add_agents_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offered = self.core.capabilities().apps && !self.core.read_only() && self.of != PeopleOf::Draft;
+        offered.then(|| {
+            crate::shell::menu_row("chat-people-add-agents", palette)
+                .child(Glyph::BOT.icon().size(px(16.0)))
+                .child(div().flex_1().text_sm().child(ADD_AGENTS))
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ChatPeopleEvent::AddAgents)))
+                .into_any_element()
+        })
+    }
+
     /// The flyout; the picker, while it is open, hangs from under its action ([`hung_under`]).
     fn flyout(&self, picker: Option<AnyElement>, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let title = match self.of {
@@ -1027,6 +1044,7 @@ impl ChatPeople {
             .collect();
         let agents = self.agents_section(palette);
         let action = self.action_row(palette, cx);
+        let add_agents = self.add_agents_row(palette, cx);
         div()
             .id("chat-people")
             .debug_selector(|| "chat-people".to_owned())
@@ -1059,6 +1077,7 @@ impl ChatPeople {
                     .child(div().mx_2().my_1().h(px(1.0)).bg(rgb(palette.border)))
                     .child(action)
                     .children(picker.map(hung_under))
+                    .children(add_agents)
             })
             .into_any_element()
     }

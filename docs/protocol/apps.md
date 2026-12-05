@@ -116,7 +116,8 @@ apps", Sort, "Find by name", and a row per app with a "..." of Copy link and **R
   its bot in the chat, but Teams leaves it out of the chat's name ("Cue and Cue" in the list, "Cue, Cue" in the header)
   and out of the header's count (3). The people flyout shows "People (3)" (each person; the account's own row says
   "You"), then "Agents (1)" with the app's tile and name, then "Add people", "Add agents" and "Leave". The native client
-  names and counts a group chat's people the same way and lists its bots under "Agents" (no "Add agents" yet).
+  names and counts a group chat's people the same way and lists its bots under "Agents". Its "Add agents" opens the
+  Store, whose "Add to a chat" adds the app; no capture shows Teams' own dialog for it. It has no "Leave" yet.
 
 ## A bot's app
 

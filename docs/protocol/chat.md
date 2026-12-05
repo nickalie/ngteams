@@ -448,8 +448,10 @@ reads them, `teams_ui::system_message` words them). A kind or a shape not listed
 - **`ThreadActivity/AddCustomApp`** in a chat (seen 2026-12-04, Workflows added to a lab group chat; sent by the thread,
   just after the `AddMember` of the app's bot): `<AddCustomApp>` with `eventtime`, `initiator` (an MRI), `target` (the
   app's id), an empty `DeprecatedTargetName`, `targetName` (the app's name) and `initiatorType` (`User`). Teams draws an
-  apps icon, then "<name> added **<app>** here. Try an action below to see how it works." and a Search button; the
-  native line has no button yet. One without `initiator` or `targetName` keeps the placeholder.
+  apps icon, then "<name> added **<app>** here. Try an action below to see how it works." and a Search button.
+  "Search" is the app's message extension search command (`searchQuery`, `initialRun`). The native line has a button
+  for each search command of the app (read from the chat's apps), which opens that command in the compose box's apps
+  flyout. One without `initiator` or `targetName` keeps the placeholder.
 - **Seen, not drawn**: `ThreadActivity/RoleUpdate`, `PinnedItemsUpdate`, `FileAdd`, `ModalityUpdate`, the app and
   channel events of a team (`AddCustomApp` there, `SpaceThreadChannelAdded`, `TopicTopicUpdated`, …), `RichText/Media_Card`
   (an adaptive card), `RichText/Media_CallLogRecording` and `Media_CallLogTranscript` (the account's call log stream).

@@ -976,4 +976,20 @@ fn a_group_chat_s_bot_is_an_agent_not_one_of_its_people() {
     });
     assert_eq!(agents, [(BOT.to_owned(), "Made-up Flows".to_owned())]);
     assert!(cx.debug_bounds("chat-people-agent-0").is_some());
+    let add_people = cx.debug_bounds("chat-people-add").expect("Add people");
+    let add_agents = cx
+        .debug_bounds("chat-people-add-agents")
+        .expect("Add agents, as Teams offers it");
+    assert!(add_agents.top() >= add_people.bottom(), "under Add people");
+    click(cx, "chat-people-add-agents");
+    assert!(people_closed(&shell, cx));
+    assert_eq!(
+        cx.update(|_, cx| shell.read(cx).main().clone()),
+        Main::Apps,
+        "the Store, whose Add to a chat adds an agent"
+    );
+}
+
+fn people_closed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| shell.read(cx).people().is_none())
 }

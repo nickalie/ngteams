@@ -496,7 +496,7 @@ impl NewChat {
                             None => this.start_with(person.clone(), window, cx),
                         }
                     }
-                    ChatPeopleEvent::Close | ChatPeopleEvent::StartGroup(_) => {}
+                    ChatPeopleEvent::Close | ChatPeopleEvent::StartGroup(_) | ChatPeopleEvent::AddAgents => {}
                 }
                 this.people_flyout = None;
                 cx.notify();

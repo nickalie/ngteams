@@ -156,10 +156,19 @@ impl ChatView {
         let id = item.id.clone();
         let selector = move || format!("event-{id}");
         match &item.body {
-            Body::Event(line) => self
-                .event_line(item, line, None, palette)
-                .debug_selector(selector)
-                .into_any_element(),
+            Body::Event(line) => {
+                let line = self.event_line(item, line, None, palette).debug_selector(selector);
+                match self.app_added_actions(item, cx) {
+                    Some(actions) => div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(line)
+                        .child(actions)
+                        .into_any_element(),
+                    None => line.into_any_element(),
+                }
+            }
             Body::TimedEvent(line) => {
                 let line = self
                     .event_line(item, line, Some(time_of_day(item.arrival_time, cycle)), palette)

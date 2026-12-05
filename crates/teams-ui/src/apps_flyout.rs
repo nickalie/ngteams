@@ -143,6 +143,10 @@ pub struct AppsFlyout {
     /// Bumped by each app chosen and each search sent, and never reset, so that a late answer of an ask for a pane
     /// that is gone (Back, then a different app) never matches an ask of the pane that is open now.
     asked: u64,
+    /// The app and command to open once the account's apps are read ([`Self::open_command`]).
+    wanted: Option<(String, String)>,
+    /// The command the next pane opens on, else its first search.
+    wanted_command: Option<String>,
     _search: Subscription,
 }
 
@@ -160,11 +164,14 @@ impl AppsFlyout {
         });
         search.update(cx, |search, cx| search.focus(window, cx));
         let reply = core.message_extensions();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+        cx.spawn_in(window, async move |this: WeakEntity<Self>, cx| {
             let apps = reply.await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.apps = Some(apps);
                 this.ask_pictures(cx);
+                if let Some((app, command)) = this.wanted.take() {
+                    this.open_command(&app, &command, window, cx);
+                }
                 cx.notify();
             });
         })
@@ -181,6 +188,8 @@ impl AppsFlyout {
             highlight: 0,
             rows: ScrollHandle::new(),
             asked: 0,
+            wanted: None,
+            wanted_command: None,
             _search: watch,
         }
     }
@@ -260,6 +269,18 @@ impl AppsFlyout {
         ))
     }
 
+    /// The command `command` of the app `app` opened, as a choice of the app and then of the command does; once the
+    /// account's apps are read.
+    pub fn open_command(&mut self, app: &str, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.apps.is_none() {
+            self.wanted = Some((app.to_owned(), command.to_owned()));
+            return;
+        }
+        self.pane = None;
+        self.wanted_command = Some(command.to_owned());
+        self.choose_app(app, window, cx);
+    }
+
     /// The app `id` chosen, as a click on its row does.
     pub fn choose_app(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(app) = self.apps.iter().flatten().find(|app| app.id() == id).cloned() else {
@@ -312,7 +333,11 @@ impl AppsFlyout {
         {
             return self.open_dialog(&app, command.clone(), cx);
         }
-        let chosen = commands.iter().position(|command| !command.action).unwrap_or(0);
+        let wanted = self.wanted_command.take();
+        let chosen = wanted
+            .and_then(|wanted| commands.iter().position(|command| command.id == wanted))
+            .or_else(|| commands.iter().position(|command| !command.action))
+            .unwrap_or(0);
         let query = cx.new(|cx| InputState::new(window, cx));
         let words = cx.subscribe(&query, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {

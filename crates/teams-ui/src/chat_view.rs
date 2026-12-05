@@ -162,6 +162,7 @@ use crate::trace::{TraceLine, ViewTrace};
 use crate::{presence, presence_badge};
 
 mod app_actions;
+mod app_added;
 mod bar_customize;
 mod bot_chat;
 mod bots;
@@ -1217,6 +1218,7 @@ pub struct ChatView {
     people: HashMap<String, (u64, Option<Shown>)>,
     /// The bots among them and the chat's own bot, with their apps ([`crate::bot_face`]).
     bot_faces: bot_chat::BotFaces,
+    added_apps: app_added::AddedApps,
     /// The last ask's number: an answer to an earlier ask of someone asked again since is dropped.
     asks: u64,
     /// The models' revision the people were last asked at: someone renamed since is asked again.
@@ -1501,6 +1503,7 @@ impl ChatView {
             marked: Marked::default(),
             people: HashMap::new(),
             bot_faces: bot_chat::BotFaces::default(),
+            added_apps: app_added::AddedApps::default(),
             asks: 0,
             people_seen,
             rendered: HashMap::new(),
@@ -3661,6 +3664,7 @@ impl ChatView {
             return Some(Body::Cards(cards));
         }
         let kind = message.message_type.clone();
+        self.note_app_added(message);
         Some(match self.system(message) {
             Some(SystemShown::Line(line)) => Body::Event(line),
             Some(SystemShown::TimedLine(line)) if self.is_meeting_end(message) => {
@@ -4378,6 +4382,7 @@ impl ChatView {
         if index < PAGE {
             self.want_older(cx);
         }
+        self.ask_added_apps(cx);
         let palette = theme::current(cx);
         match self.items.get(index) {
             // the empty notes' or bot chat's intro takes the place of the top row: a new conversation has no history

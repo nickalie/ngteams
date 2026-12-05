@@ -1145,6 +1145,78 @@ fn a_bot_chat_with_only_its_member_added_still_shows_its_intro() {
     );
 }
 
+/// A made-up app with a message extension as Workflows has one: an action command, then a search command.
+fn flows_app() -> StoreApp {
+    teams_proto::AppDefinitions::read_answer(
+        json!([{"id": FLOWS, "name": "Made-up Flows", "developerName": "Made-up Maker", "version": "1.0.0",
+                "bots": [{"id": FLOWS_BOT, "scopes": ["groupChat"]}],
+                "inputExtensions": [{"botId": FLOWS_BOT, "scopes": ["groupChat"], "commands": [
+                    {"id": "ListTemplates", "type": "Action", "context": ["Compose"], "fetchTask": true,
+                     "title": "Create new action"},
+                    {"id": "searchQuery", "context": ["Compose"], "initialRun": true, "title": "Search",
+                     "parameters": [{"name": "searchQuery", "title": "Search Query", "description": "Search"}]}]}]}])
+        .to_string()
+        .as_bytes(),
+    )
+    .remove(0)
+}
+
+const FLOWS: &str = "00000000-0000-4000-8000-00000000a0f1";
+const FLOWS_BOT: &str = "00000000-0000-4000-8000-00000000b0f1";
+
+/// As in Teams, the line of an app added to a chat has a button for the app's search command ("Search"), which opens
+/// that command in the compose box's apps flyout.
+#[test]
+fn an_added_app_s_line_offers_its_search_command() {
+    let rig = Rig::start();
+    let mut added = text_message(GROUP_CHAT, 100, GROUP_CHAT, None);
+    added.message_type = "ThreadActivity/AddCustomApp".to_owned();
+    added.content = format!(
+        "<AddCustomApp><eventtime>100</eventtime><initiator>8:orgid:{ME_ID}</initiator><target>{FLOWS}</target>\
+         <targetName>Made-up Flows</targetName><initiatorType>User</initiatorType></AddCustomApp>"
+    );
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(GROUP_CHAT.to_owned(), vec![added]);
+    *rig.core.chat_apps.lock().unwrap() = vec![flows_app()];
+    *rig.core.extension_apps.lock().unwrap() = vec![teams_proto::ExtensionApp {
+        store: flows_app(),
+        installed: true,
+    }];
+    let (shell, cx) = shell_window(&rig, true);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(GROUP_CHAT.to_owned(), window, cx)));
+    cx.run_until_parked();
+    assert!(bounds(cx, "app-added-action-100-0").is_some(), "Search");
+    assert!(
+        bounds(cx, "app-added-action-100-1").is_none(),
+        "only the search command, as Teams shows"
+    );
+    click(cx, "app-added-action-100-0");
+    cx.run_until_parked();
+    let chat = cx.update(|_, cx| shell.read(cx).chat().cloned()).expect("the chat");
+    let pane = cx.update(|_, cx| {
+        let compose = chat.read(cx).compose().clone();
+        let flyout = compose.read(cx).apps_flyout().cloned();
+        flyout.and_then(|flyout| flyout.read(cx).pane())
+    });
+    assert_eq!(
+        pane.map(|(app, tabs, _)| (app, tabs)),
+        Some((
+            "Made-up Flows".to_owned(),
+            vec!["Create new action".to_owned(), "Search".to_owned()]
+        ))
+    );
+    assert!(
+        rig.core.bot_asks.lock().unwrap().iter().any(|ask| matches!(
+            &ask.kind,
+            teams_proto::InvokeKind::Query { command, .. } if command == "searchQuery"
+        )),
+        "the search runs at once, as its command says"
+    );
+}
+
 /// A bot typing is named by its app, never by its MRI.
 #[test]
 fn a_bot_s_typing_line_names_its_app() {

@@ -103,6 +103,10 @@ impl Shell {
                 self.people.open = None;
                 self.open_chat_with(person, window, cx);
             }
+            ChatPeopleEvent::AddAgents => {
+                self.people.open = None;
+                self.open_apps(window, cx);
+            }
             // a new group chat's own flyout is New message's
             ChatPeopleEvent::AddToDraft(_) => {}
         }

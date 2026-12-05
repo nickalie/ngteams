@@ -43,7 +43,7 @@ pub(super) struct Apps {
 impl Compose {
     /// Whether Actions and apps opens its flyout: the account's cloud serves apps, and the box writes a chat's
     /// messages, not an edit.
-    pub(super) fn offers_apps(&self) -> bool {
+    pub(crate) fn offers_apps(&self) -> bool {
         self.core.capabilities().apps
             && !self.core.read_only()
             && self.read_only.is_none()
@@ -121,6 +121,17 @@ impl Compose {
         self.apps.flyout = Some((flyout, events));
         self.apps.rows = rows;
         cx.notify();
+    }
+
+    /// Opens the command `command` of the app `app` in the flyout, as a choice of that app and command in it does (the
+    /// buttons under the line of an app added to the chat).
+    pub fn open_app_command(&mut self, app: &str, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.apps.flyout.is_none() {
+            self.toggle_apps(window, cx);
+        }
+        if let Some((flyout, _)) = &self.apps.flyout {
+            flyout.update(cx, |flyout, cx| flyout.open_command(app, command, window, cx));
+        }
     }
 
     /// Opens "+" as a click on it does: the flyout when the box offers apps, else the menu of the hidden tools.
