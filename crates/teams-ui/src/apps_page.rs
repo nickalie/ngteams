@@ -552,9 +552,20 @@ impl AppsPage {
                     .flex_col()
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .truncate()
-                            .child(store.app.name.clone()),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .truncate()
+                                    .child(store.app.name.clone()),
+                            )
+                            .children(agent_mark(store, 14.0, palette).map(|mark| {
+                                let selector = format!("apps-org-{at}-agent");
+                                div().debug_selector(move || selector).child(mark)
+                            })),
                     )
                     .child(
                         div()

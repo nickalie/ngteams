@@ -352,6 +352,28 @@ fn an_agent_s_details_offer_add_and_draw_its_description() {
 
 const AGENT: &str = "00000000-0000-4000-8000-00000000a010";
 
+/// As Teams does on each tile, the org's agent shows its sparkles after its name in "Added by your org".
+#[test]
+fn the_org_s_agent_tile_shows_the_sparkles() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, true);
+    let sections = StoreSections::read(
+        json!({"appCategoriesDictionary": {
+            "adminPreInstalledApps": {"apps": [{"id": HELPER}, {"id": AGENT}]},
+            "popularApps": {"apps": [{"id": POLLS}]},
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+    let mut all = apps();
+    all.push(agent_app());
+    *rig.core.app_listing.lock().unwrap() = AppListing { sections, apps: all };
+    open_store(&shell, cx);
+    assert!(bounds(cx, "apps-org-1").is_some());
+    assert!(bounds(cx, "apps-org-1-agent").is_some(), "the agent's sparkles");
+    assert!(bounds(cx, "apps-org-0-agent").is_none(), "an app that is not an agent");
+}
+
 /// A made-up copy of Workflows: its bot is the Workflows bot.
 fn workflows_store_app() -> StoreApp {
     teams_proto::AppDefinitions::read_answer(
