@@ -1009,3 +1009,66 @@ fn a_day_whose_midnight_a_clock_change_skips_starts_at_its_first_hour() {
     let before = havana.with_ymd_and_hms(2026, 3, 7, 12, 0, 0).unwrap();
     assert_eq!(DateFilter::Today.range(&before), (utc(7, 5), utc(8, 5)), "up to 01:00");
 }
+
+/// The user opens the Date menu and clicks `row`: the menu closes, the chip shows and the service is asked the range.
+fn pick_date(
+    rig: &Rig,
+    find: &Entity<ChatFind>,
+    cx: &mut VisualTestContext,
+    (row, picked): (&'static str, DateFilter),
+) {
+    click(cx, "chat-find-date");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).popup()),
+        Some("date"),
+        "the Date pill opens its menu"
+    );
+    assert!(cx.debug_bounds("chat-find-date-from").is_some(), "the From field");
+    assert!(cx.debug_bounds("chat-find-date-to").is_some(), "the To field");
+    click(cx, row);
+    assert_eq!(cx.update(|_, cx| find.read(cx).filters().date), Some(picked), "{row}");
+    assert_eq!(cx.update(|_, cx| find.read(cx).popup()), None, "{row} closes the menu");
+    assert!(
+        cx.debug_bounds("chat-find-date-remove").is_some(),
+        "{row}: the chip with its ×"
+    );
+    let asked = last_find(rig).filters.sent.expect("the service is asked the range");
+    assert_eq!(asked, picked.range(&chrono::Local::now()), "{row}: the range asked");
+}
+
+/// QA of task 1195: the user picks the date's ranges in its menu, removes the chip, and uses Clear and Apply.
+#[test]
+fn qa_the_date_menu_s_rows_chip_clear_and_apply_by_clicks() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    let date = |cx: &mut VisualTestContext| cx.update(|_, cx| find.read(cx).filters().date);
+    let popup = |cx: &mut VisualTestContext| cx.update(|_, cx| find.read(cx).popup());
+    for row in [
+        ("chat-find-date-today", DateFilter::Today),
+        ("chat-find-date-yesterday", DateFilter::Yesterday),
+        ("chat-find-date-week", DateFilter::ThisWeek),
+        ("chat-find-date-month", DateFilter::ThisMonth),
+    ] {
+        pick_date(&rig, &find, cx, row);
+    }
+    // Apply has no days while From is empty: the menu stays and the date stays
+    click(cx, "chat-find-date");
+    click(cx, "chat-find-date-apply");
+    assert_eq!(popup(cx), Some("date"));
+    assert_eq!(date(cx), Some(DateFilter::ThisMonth));
+    click(cx, "chat-find-date-clear");
+    assert_eq!(date(cx), None, "Clear removes the date");
+    assert_eq!(popup(cx), None);
+    assert!(cx.debug_bounds("chat-find-date-remove").is_none(), "no chip");
+    assert_eq!(
+        last_find(&rig).filters.sent,
+        None,
+        "the search runs again without the range"
+    );
+    // the chip's × removes a range
+    pick_date(&rig, &find, cx, ("chat-find-date-yesterday", DateFilter::Yesterday));
+    click(cx, "chat-find-date-remove");
+    assert_eq!(date(cx), None);
+    assert_eq!(ids(&find, cx).len(), MAX_HITS, "the store's hits again");
+}

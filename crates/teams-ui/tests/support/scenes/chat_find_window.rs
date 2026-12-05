@@ -1,7 +1,9 @@
 //! Find in chat beside a chat and a channel over synthetic data, rendered in the private UI sandbox in Teams Light and
 //! Dark: the pane as Ctrl+F opens it ("empty"), the hits of a search ("results"), a hit the keyboard is on
 //! ("keyboard"), a search with no hits ("none"), a store that does not answer ("failed"), a channel's hits
-//! ("channel"), the date's and the sender's menus ("date", "from") and a channel's details ("details"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
+//! ("channel"), the date's and the sender's menus ("date", "from") and a channel's details ("details"). QA of task 1195
+//! adds a channel's search with no hits and one that fails ("channel-none", "channel-failed"), and the chips of the
+//! filters that are on ("chips"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -33,8 +35,19 @@ mod fixture;
 use fixture::{Running, Sandbox, SandboxResult, sandbox_or_skip};
 
 const CHILD: &str = "TEAMS_UI_CHAT_FIND_WINDOW";
-const PAGES: [&str; 9] = [
-    "empty", "results", "keyboard", "none", "failed", "channel", "date", "from", "details",
+const PAGES: [&str; 12] = [
+    "empty",
+    "results",
+    "keyboard",
+    "none",
+    "failed",
+    "channel",
+    "date",
+    "from",
+    "details",
+    "channel-none",
+    "channel-failed",
+    "chips",
 ];
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
@@ -250,7 +263,8 @@ fn seed_team(core: &FakeCore) {
         id: CHANNEL.to_owned(),
         name: "Made-up rocket".to_owned(),
         archived: false,
-        group_id: None,
+        // the service is asked in the channel only when the team has its group id
+        group_id: Some("00000000-0000-4000-8000-0000000000aa".to_owned()),
         mailbox: None,
         owner: false,
         can_add_channel: false,
@@ -337,7 +351,7 @@ fn open(theme: &'static str, page: String, cx: &mut App) -> gpui::Result<()> {
 /// Opens the page's chat or channel, then Find in chat over it.
 fn step(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
     shell.update(cx, |shell, cx| {
-        if page == "channel" || page == "details" {
+        if page.starts_with("channel") || page == "details" {
             shell.open_channel_id(CHANNEL.to_owned(), window, cx);
         } else {
             shell.open_chat(AB.to_owned(), window, cx);
@@ -357,10 +371,10 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
     };
     let query = match page {
         "empty" | "details" => return,
-        "none" => "zeppelin",
+        "none" | "channel-none" => "zeppelin",
         _ => "launch",
     };
-    if page == "failed" {
+    if page.ends_with("failed") {
         *core.stopped.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
     }
     find.update(cx, |find, cx| {
@@ -374,6 +388,13 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
                 find.enter_results(window, cx);
                 find.move_highlight(1, window, cx);
             });
+        });
+    }
+    if page == "chips" {
+        find.update(cx, |find, cx| {
+            find.set_date(Some(teams_ui::chat_find::DateFilter::ThisMonth), cx);
+            find.pick_from(LAB_B, cx);
+            find.toggle_attachment(cx);
         });
     }
     if page == "date" || page == "from" {
