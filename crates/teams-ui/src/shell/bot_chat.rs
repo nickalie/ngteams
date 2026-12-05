@@ -13,20 +13,17 @@ impl Shell {
     /// The header of chat `id` when it is a 1:1 chat with a bot ([`crate::chat_list::ChatRow::bot`]), or a bot chat
     /// opened before the list has it; none for any other chat.
     pub(super) fn bot_header(&self, id: &str, palette: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let (lead, name, has_app) = match self.list.read(cx).row(id) {
-            Some(row) => {
-                let bot = row.bot.as_ref()?;
-                // the list's rule: the Workflows bot keeps its own icon
-                let lead = crate::chat_list::chat_avatar(row, palette, Size::Size(px(TILE)), HEADER_AVATAR);
-                (lead, row.name.clone(), bot.app.is_some())
-            }
-            None => {
-                let app = self.unlisted_bots.get(id)?;
-                let lead = crate::bot_face::tile(Some(app), TILE, palette)
-                    .debug_selector(|| format!("{HEADER_AVATAR}-app"))
-                    .into_any_element();
-                (lead, SharedString::from(app.name().to_owned()), true)
-            }
+        let (lead, name, has_app) = if let Some(row) = self.list.read(cx).row(id) {
+            let bot = row.bot.as_ref()?;
+            // the list's rule: the Workflows bot keeps its own icon
+            let lead = crate::chat_list::chat_avatar(row, palette, Size::Size(px(TILE)), HEADER_AVATAR);
+            (lead, row.name.clone(), bot.app.is_some())
+        } else {
+            let app = self.unlisted_bots.get(id)?;
+            let lead = crate::bot_face::tile(Some(app), TILE, palette)
+                .debug_selector(|| format!("{HEADER_AVATAR}-app"))
+                .into_any_element();
+            (lead, SharedString::from(app.name().to_owned()), true)
         };
         let about = (has_app && apps_offered(self.core.as_ref())).then(|| {
             let chat = id.to_owned();

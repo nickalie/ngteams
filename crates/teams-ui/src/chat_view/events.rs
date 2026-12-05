@@ -150,25 +150,31 @@ fn unverified_mark(id: String, palette: Palette) -> AnyElement {
 }
 
 impl ChatView {
+    /// An event's line, with the buttons of an app added to the chat under it.
+    fn event_row(&self, item: &MessageItem, line: &EventLine, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let id = item.id.clone();
+        let line = self
+            .event_line(item, line, None, palette)
+            .debug_selector(move || format!("event-{id}"));
+        match self.app_added_actions(item, cx) {
+            Some(actions) => div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(line)
+                .child(actions)
+                .into_any_element(),
+            None => line.into_any_element(),
+        }
+    }
+
     /// A system message's row (see the module docs).
     pub(super) fn system_row(&self, item: &MessageItem, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let cycle = crate::clock::cycle(cx);
         let id = item.id.clone();
         let selector = move || format!("event-{id}");
         match &item.body {
-            Body::Event(line) => {
-                let line = self.event_line(item, line, None, palette).debug_selector(selector);
-                match self.app_added_actions(item, cx) {
-                    Some(actions) => div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .child(line)
-                        .child(actions)
-                        .into_any_element(),
-                    None => line.into_any_element(),
-                }
-            }
+            Body::Event(line) => self.event_row(item, line, palette, cx),
             Body::TimedEvent(line) => {
                 let line = self
                     .event_line(item, line, Some(time_of_day(item.arrival_time, cycle)), palette)
