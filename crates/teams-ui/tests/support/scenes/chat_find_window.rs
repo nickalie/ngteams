@@ -3,7 +3,8 @@
 //! ("keyboard"), a search with no hits ("none"), a store that does not answer ("failed"), a channel's hits
 //! ("channel"), the date's and the sender's menus ("date", "from") and a channel's details ("details"). QA of task 1195
 //! adds a channel's search with no hits and one that fails ("channel-none", "channel-failed"), and the chips of the
-//! filters that are on ("chips"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
+//! filters that are on ("chips"). Its fixes add a found reply's thread opened beside the pane ("channel-thread") and a
+//! channel whose team has no group id, with no store answer ("channel-nogroup-failed"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -35,7 +36,7 @@ mod fixture;
 use fixture::{Running, Sandbox, SandboxResult, sandbox_or_skip};
 
 const CHILD: &str = "TEAMS_UI_CHAT_FIND_WINDOW";
-const PAGES: [&str; 12] = [
+const PAGES: [&str; 14] = [
     "empty",
     "results",
     "keyboard",
@@ -48,6 +49,8 @@ const PAGES: [&str; 12] = [
     "channel-none",
     "channel-failed",
     "chips",
+    "channel-thread",
+    "channel-nogroup-failed",
 ];
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
@@ -177,7 +180,8 @@ const TALK: [(&str, &str); 8] = [
         "Then we review the launch notes on Friday morning, before the team meeting at ten.",
     ),
     ("b", "See you at the review."),
-    ("a", "The launch went well, thanks all!"),
+    // the store's text keeps its paragraph's line break
+    ("a", "The launch went well, thanks all!\n"),
 ];
 
 fn seed(core: &FakeCore) {
@@ -305,6 +309,15 @@ fn child(value: &str) -> SandboxResult {
 fn open(theme: &'static str, page: String, cx: &mut App) -> gpui::Result<()> {
     let core = Arc::new(FakeCore::default());
     seed(&core);
+    if page == "channel-nogroup-failed"
+        && let Some(teams) = core
+            .teams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+    {
+        teams[0].group_id = None;
+    }
     let stopper = Arc::clone(&core);
     let (events, received) = mpsc::unbounded_channel();
     let models = Models::new(cx);
@@ -389,6 +402,10 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
                 find.move_highlight(1, window, cx);
             });
         });
+    }
+    if page == "channel-thread" {
+        let find = find.clone();
+        after_frames(window, 10, move |_, cx| find.update(cx, |find, cx| find.open(0, cx)));
     }
     if page == "chips" {
         find.update(cx, |find, cx| {

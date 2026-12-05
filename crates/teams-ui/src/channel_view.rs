@@ -19,12 +19,14 @@
 //! What the views show is traced as theirs (`channel-view shown`, `thread-view shown`), and a thread's opening and
 //! closing (`channel-thread opened`/`closed`, its post's id), never text or a name.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task, Window, div, px, rgb,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Task, Window, canvas, div, px, rgb,
 };
 use gpui_component::{Sizable as _, Size};
 
@@ -38,6 +40,8 @@ use crate::trace::TraceLine;
 
 /// The thread pane's width, px: Teams' pane beside the channel.
 pub const THREAD_WIDTH: f32 = 440.0;
+/// The narrowest the posts get beside the thread, px; a narrower view gives the thread all of it, as Teams does.
+pub const POSTS_MIN: f32 = 320.0;
 /// The thread pane's title.
 pub const THREAD_TITLE: &str = "Thread";
 
@@ -104,6 +108,8 @@ pub struct ChannelView {
     syncing: Option<Task<()>>,
     /// A search's hit being looked up to open at.
     revealing: Option<Task<()>>,
+    /// The view's width when last laid out.
+    width: Rc<Cell<Option<Pixels>>>,
     _posts: Subscription,
 }
 
@@ -141,6 +147,7 @@ impl ChannelView {
             place: None,
             syncing: None,
             revealing: None,
+            width: Rc::default(),
             _posts: events,
         };
         view.sync(cx);
@@ -428,7 +435,7 @@ impl ChannelView {
     }
 
     /// The thread's pane: Teams' header (the title, and Close) over the thread's view.
-    fn thread_pane(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn thread_pane(&self, alone: bool, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let thread = self.thread.as_ref()?;
         let close = selected_by(
             "channel-thread-close",
@@ -440,16 +447,19 @@ impl ChannelView {
             .child(div().flex_1())
             .child(close)
             .debug_selector(|| "channel-thread-header".to_owned());
-        Some(
-            div()
-                .debug_selector(|| "channel-thread".to_owned())
-                .w(px(THREAD_WIDTH))
+        let pane = div().debug_selector(|| "channel-thread".to_owned());
+        let pane = if alone {
+            pane.flex_1().min_w_0()
+        } else {
+            pane.w(px(THREAD_WIDTH))
                 .flex_none()
-                .h_full()
-                .flex()
-                .flex_col()
                 .border_l_1()
                 .border_color(rgb(palette.border))
+        };
+        Some(
+            pane.h_full()
+                .flex()
+                .flex_col()
                 .bg(rgb(palette.background))
                 .child(header)
                 .child(div().flex_1().min_h_0().child(thread.view.clone()))
@@ -461,12 +471,40 @@ impl ChannelView {
 impl Render for ChannelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
+        let alone = self.thread.is_some() && self.width.get().is_some_and(too_narrow);
+        let width = Rc::clone(&self.width);
+        let measure = canvas(
+            move |bounds, window, _| {
+                let was = width.replace(Some(bounds.size.width)).is_some_and(too_narrow);
+                if was != too_narrow(bounds.size.width) {
+                    window.refresh();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let posts = (!alone).then(|| {
+            div()
+                .debug_selector(|| "channel-posts".to_owned())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.posts.clone())
+        });
         div()
             .debug_selector(|| "channel-view".to_owned())
+            .relative()
             .size_full()
             .flex()
             .bg(rgb(palette.background))
-            .child(div().flex_1().min_w_0().h_full().child(self.posts.clone()))
-            .children(self.thread_pane(palette, cx))
+            .child(measure)
+            .children(posts)
+            .children(self.thread_pane(alone, palette, cx))
     }
+}
+
+/// Whether a view `width` wide is too narrow for the posts beside the thread.
+fn too_narrow(width: Pixels) -> bool {
+    width < px(THREAD_WIDTH + POSTS_MIN)
 }

@@ -343,6 +343,7 @@ impl ChatFind {
                     .small()
                     .outline()
                     .label("Clear")
+                    .disabled(self.filters.date.is_none() && !self.days_picked(cx))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_date(None, cx))),
             ))
             .child(selected_by(

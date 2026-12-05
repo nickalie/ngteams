@@ -1267,6 +1267,17 @@ fn a_snippet_s_marks_become_the_ranges_of_its_matches() {
 }
 
 #[test]
+fn a_snippet_loses_its_paragraph_s_blank_ends() {
+    let (text, matched) = split_snippet(&format!("\n My own {MATCH_START}zebra{MATCH_END} line 5\n"));
+    assert_eq!(text, "My own zebra line 5");
+    let parts: Vec<&str> = matched.iter().map(|range| &text[range.clone()]).collect();
+    assert_eq!(parts, ["zebra"]);
+    let (text, matched) = split_snippet(&format!("{MATCH_START}zebra\n{MATCH_END}\n"));
+    assert_eq!(text, "zebra");
+    assert_eq!(matched, vec![std::ops::Range { start: 0, end: 5 }]);
+}
+
+#[test]
 fn a_translated_chat_s_found_message_shows_in_its_language() {
     let rig = seeded();
     {

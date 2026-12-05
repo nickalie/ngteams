@@ -59,7 +59,7 @@ pub fn searchable(query: &str) -> bool {
     query.chars().filter(|ch| !ch.is_whitespace()).count() >= MIN_QUERY
 }
 
-/// A store snippet's text without its match marks, and where the marked matches are in it.
+/// A store snippet's text without its match marks or blank ends, and where the marked matches are in it.
 #[must_use]
 pub fn split_snippet(snippet: &str) -> (String, Vec<Range<usize>>) {
     let mut text = String::with_capacity(snippet.len());
@@ -78,7 +78,15 @@ pub fn split_snippet(snippet: &str) -> (String, Vec<Range<usize>>) {
             _ => text.push(ch),
         }
     }
-    (text, matched)
+    // the store's snippet keeps its paragraph's line breaks at the ends
+    let end = text.trim_end().len();
+    let start = end - text[..end].trim_start().len();
+    let matched = matched
+        .into_iter()
+        .map(|range| range.start.clamp(start, end) - start..range.end.clamp(start, end) - start)
+        .filter(|range| !range.is_empty())
+        .collect();
+    (text[start..end].to_owned(), matched)
 }
 
 /// The hits of `query` in the chats of `chats` (`(id, name)`, as the list shows them), at most [`MAX_HITS`], the

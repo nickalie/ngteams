@@ -391,6 +391,12 @@ fn first_page(user: &mut User<'_>) -> SandboxResult {
         }),
         || "a hit does not mark the word".to_owned(),
     )?;
+    ensure(
+        first
+            .iter()
+            .all(|hit| hit["snippet"].as_str().is_some_and(|text| text.trim() == text)),
+        || "a row keeps its paragraph's line break".to_owned(),
+    )?;
     let own = first.iter().filter(|hit| hit["sender"] == "You").count();
     ensure(own == A_HITS, || format!("{own} hits say \"You\"; expected {A_HITS}"))?;
     ensure(

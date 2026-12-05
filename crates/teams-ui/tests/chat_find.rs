@@ -25,6 +25,7 @@ use teams_core::{Action, FindIn, SearchScope};
 use teams_proto::{FindPlace, FoundFile, FoundMessage};
 use teams_store::{ChannelKind, Conversation, ConversationKind, Member, Message, Team, TeamChannel};
 use teams_ui::ViewTrace;
+use teams_ui::channel_view::{POSTS_MIN, THREAD_WIDTH};
 use teams_ui::chat_find::{ChatFind, DateFilter, Found, Kind, PLACEHOLDER, TYPING_REST, month_label};
 use teams_ui::chat_view::ChatView;
 use teams_ui::search::{MAX_HITS, YOU};
@@ -191,10 +192,20 @@ fn shell_sized(
     chat: &str,
     high: f32,
 ) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    shell_in(rig, trace, chat, (1200.0, high))
+}
+
+/// The shell in a window of `(wide, high)` px, `chat` open.
+fn shell_in(
+    rig: &Rig,
+    trace: Arc<ViewTrace>,
+    chat: &str,
+    (wide, high): (f32, f32),
+) -> (Entity<Shell>, &'static mut VisualTestContext) {
     let parts = parts::parts(rig, Settings::default(), trace);
     let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
     let (shell, cx) = app.add_window_view(|window, cx| Shell::new(parts, window, cx));
-    cx.simulate_resize(size(px(1200.0), px(high)));
+    cx.simulate_resize(size(px(wide), px(high)));
     draw(cx);
     let chat = chat.to_owned();
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(chat, window, cx)));
@@ -760,6 +771,32 @@ fn a_search_nothing_answers_says_so() {
 }
 
 #[test]
+fn a_channel_with_no_group_and_no_store_answer_says_the_search_didn_t_answer() {
+    let rig = seeded();
+    team(&rig);
+    if let Some(teams) = rig.core.teams.lock().unwrap().as_mut() {
+        teams[0].group_id = None;
+    }
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
+    draw(cx);
+    let find = find_for(&shell, cx, "nowhere");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).found().clone()),
+        Found::Hits {
+            hits: Vec::new(),
+            more: false
+        },
+        "the store's empty answer stands"
+    );
+    *rig.core.stopped.lock().unwrap() = true;
+    cx.update(|window, cx| find.update(cx, |find, cx| find.set_query("zeppelin", window, cx)));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(cx.update(|_, cx| find.read(cx).found().clone()), Found::Failed);
+}
+
+#[test]
 fn another_chat_hides_the_pane_and_back_there_it_shows_with_its_results() {
     let rig = seeded();
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
@@ -935,6 +972,78 @@ fn in_a_channel_it_finds_posts_and_replies_and_a_reply_opens_its_thread() {
     );
 }
 
+/// Each of `parts` is drawn whole left of the Find pane and inside the window.
+fn left_of_find(cx: &mut VisualTestContext, wide: f32, parts: &[&'static str]) {
+    let find = cx.debug_bounds("chat-find").expect("the pane is drawn");
+    for part in parts {
+        let drawn = cx
+            .debug_bounds(part)
+            .unwrap_or_else(|| panic!("{part} is drawn at {wide} px"));
+        assert!(
+            drawn.right() <= find.left() && drawn.left() >= px(0.0),
+            "{part} at {drawn:?} is whole beside the pane at {find:?}, {wide} px wide"
+        );
+    }
+}
+
+#[test]
+fn a_reply_found_in_a_channel_opens_its_whole_thread_beside_the_pane_at_each_width() {
+    let mut narrow = 0;
+    for wide in [1024.0, 1280.0, 1600.0, 1920.0] {
+        let rig = seeded();
+        team(&rig);
+        let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), AB, (wide, 800.0));
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
+        draw(cx);
+        find_for(&shell, cx, "zeppelin");
+        click(cx, "chat-find-result-0");
+        let channel = cx
+            .update(|_, cx| shell.read(cx).channel().cloned())
+            .expect("the channel is shown");
+        assert!(
+            cx.update(|_, cx| channel.read(cx).thread().is_some()),
+            "the thread is open"
+        );
+        left_of_find(cx, wide, &["channel-thread", "channel-thread-close"]);
+        let thread = cx.update(|_, cx| channel.read(cx).thread().map(|(_, view)| view.clone()).unwrap());
+        let send = cx
+            .update(|_, cx| thread.read(cx).compose().read(cx).box_bounds())
+            .expect("the thread's box is drawn");
+        let find = cx.debug_bounds("chat-find").expect("the pane is drawn");
+        assert!(send.right() <= find.left(), "the thread's box is whole at {wide} px");
+        let column = cx
+            .debug_bounds("channel-view")
+            .expect("the channel is drawn")
+            .size
+            .width;
+        let posts = cx.debug_bounds("channel-posts");
+        if column >= px(THREAD_WIDTH + POSTS_MIN) {
+            assert!(
+                posts.is_some(),
+                "a wide column shows the posts beside the thread at {wide} px"
+            );
+        } else {
+            assert!(
+                posts.is_none(),
+                "a narrow column gives the thread all of it at {wide} px"
+            );
+            narrow += 1;
+        }
+    }
+    assert_eq!(narrow, 2, "1024 and 1280 px are narrow, 1600 and 1920 px are wide");
+}
+
+#[test]
+fn a_chat_s_box_and_header_stay_whole_beside_the_pane_at_each_width() {
+    for wide in [1024.0, 1280.0] {
+        let rig = seeded();
+        let (_shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), AB, (wide, 800.0));
+        cx.simulate_keystrokes("ctrl-f");
+        draw(cx);
+        left_of_find(cx, wide, &["chat-header", "compose-send"]);
+    }
+}
+
 #[test]
 fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
     let rig = seeded();
@@ -1034,6 +1143,20 @@ fn pick_date(
     );
     let asked = last_find(rig).filters.sent.expect("the service is asked the range");
     assert_eq!(asked, picked.range(&chrono::Local::now()), "{row}: the range asked");
+}
+
+#[test]
+fn the_date_menu_s_clear_waits_for_a_day() {
+    let rig = seeded();
+    let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
+    let find = find_for(&shell, cx, "zeppelin");
+    click(cx, "chat-find-date");
+    click(cx, "chat-find-date-clear");
+    assert_eq!(
+        cx.update(|_, cx| find.read(cx).popup()),
+        Some("date"),
+        "Clear does nothing while no day is set"
+    );
 }
 
 /// QA of task 1195: the user picks the date's ranges in its menu, removes the chip, and uses Clear and Apply.

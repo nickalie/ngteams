@@ -386,11 +386,13 @@ impl ChatFind {
         let core = Arc::clone(&self.core);
         let (searched, filters) = (self.searched.clone(), self.filters.clone());
         cx.spawn(async move |this, cx: &mut AsyncApp| {
-            let (local, store_next) = if filters.store_answers() {
+            let answer = if filters.store_answers() {
                 stored(&*core, &query, (&searched, &filters), None).await
             } else {
-                (Vec::new(), None)
+                None
             };
+            let answered = answer.is_some();
+            let (local, store_next) = answer.unwrap_or_default();
             let shown = this.update(cx, |this, cx| {
                 if this.query != query || local.is_empty() {
                     return false;
@@ -399,7 +401,13 @@ impl ChatFind {
                 this.merge(local, store_next.is_some(), true, cx);
                 true
             });
-            let page = served(&*core, &query, &searched, &filters, 0).await;
+            // with neither the store's answer nor the service to ask, the search didn't answer
+            let unasked = searched.channel.as_deref() == Some("");
+            let page = if unasked && !answered {
+                None
+            } else {
+                served(&*core, &query, &searched, &filters, 0).await
+            };
             let _ = this.update(cx, |this, cx| {
                 if this.query != query {
                     return;
@@ -507,7 +515,9 @@ impl ChatFind {
         let (searched, filters, store_next) = (self.searched.clone(), self.filters.clone(), self.store_next);
         self.asking = Some(cx.spawn(async move |this, cx: &mut AsyncApp| {
             if let Some(before) = store_next {
-                let (hits, next) = stored(&*core, &query, (&searched, &filters), Some(before)).await;
+                let (hits, next) = stored(&*core, &query, (&searched, &filters), Some(before))
+                    .await
+                    .unwrap_or_default();
                 let _ = this.update(cx, |this, cx| this.store_read(&query, hits, next, cx));
                 return;
             }
@@ -750,21 +760,19 @@ impl ChatFind {
 }
 
 /// The store's hits of `query` in the conversation, those that pass the filters the store can apply (the date and the
-/// sender). A channel's reply names its thread.
+/// sender), and where its next page starts; `None` when the store didn't answer. A channel's reply names its thread.
 async fn stored(
     core: &dyn Core,
     query: &str,
     (searched, filters): (&Searched, &Filters),
     before: Option<i64>,
-) -> (Vec<FindHit>, Option<i64>) {
+) -> Option<(Vec<FindHit>, Option<i64>)> {
     let within = vec![searched.id.clone()];
     let asked = match before {
         Some(before) => core.search_before(query.to_owned(), within, before, MAX_HITS).await,
         None => core.search(query.to_owned(), within, MAX_HITS).await,
     };
-    let Ok(found) = asked else {
-        return (Vec::new(), None);
-    };
+    let found = asked.ok()?;
     let next = (found.len() >= MAX_HITS)
         .then(|| found.iter().map(|hit| hit.arrival_time).min())
         .flatten();
@@ -804,7 +812,7 @@ async fn stored(
         })
         .filter(|hit| filters.passes(hit.sender.as_deref(), hit.hit.target.arrival_time))
         .collect();
-    (hits, next)
+    Some((hits, next))
 }
 
 /// A page the list's end read: the service's messages, or its files (whether more are left, where the next starts).
