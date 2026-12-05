@@ -540,14 +540,23 @@ const DESCRIPTION_TAGS: [&str; 24] = [
     "del",
 ];
 
-/// Whether `text` holds one of [`DESCRIPTION_TAGS`]: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own,
+/// The tags that `parse_html` drops, or draws as a picture placeholder: a description with only these is HTML too.
+const SANITIZED_TAGS: [&str; 16] = [
+    "img", "script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "noembed", "noframes",
+    "head", "title", "meta", "link", "base",
+];
+
+/// Whether `text` holds one of [`DESCRIPTION_TAGS`] or [`SANITIZED_TAGS`]: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own,
 /// and its line feeds are lines, which HTML would join.
 fn has_markup(text: &str) -> bool {
     text.match_indices('<').any(|(at, _)| {
         let tag = text[at + 1..].strip_prefix('/').unwrap_or(&text[at + 1..]);
         let name_end = tag.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tag.len());
         let (name, rest) = tag.split_at(name_end);
-        DESCRIPTION_TAGS.iter().any(|known| known.eq_ignore_ascii_case(name))
+        DESCRIPTION_TAGS
+            .iter()
+            .chain(&SANITIZED_TAGS)
+            .any(|known| known.eq_ignore_ascii_case(name))
             && rest.starts_with(['>', ' ', '/', '\t', '\n'])
     })
 }
@@ -635,6 +644,17 @@ mod tests {
     }
 
     #[test]
+    fn a_description_with_only_dropped_tags_shows_no_tags_and_no_picture_url() {
+        let text =
+            lines("Made-up text.<img src='https://example.com/x.png' onerror='x()'><script>x()</script>").join("\n");
+        assert!(
+            !text.contains('<') && !text.contains("example.com") && !text.contains("x()"),
+            "{text}"
+        );
+        assert!(text.contains("Made-up text."), "{text}");
+    }
+
+    #[test]
     fn a_plain_description_keeps_its_lines() {
         assert_eq!(lines("Line one\nLine two").join("\n"), "Line one\nLine two");
     }
@@ -660,6 +680,8 @@ mod tests {
             "x<hr>y",
             "<blockquote>x</blockquote>",
             "<del>x</del>",
+            "<img src='https://example.com/x.png' onerror='x()'>",
+            "<script>x()</script>",
         ] {
             assert!(super::has_markup(html), "{html}");
         }
