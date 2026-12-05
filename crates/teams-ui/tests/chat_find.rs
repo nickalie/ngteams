@@ -1034,6 +1034,30 @@ fn a_reply_found_in_a_channel_opens_its_whole_thread_beside_the_pane_at_each_wid
 }
 
 #[test]
+fn a_post_found_after_a_reply_in_a_narrow_channel_closes_the_thread_over_the_posts() {
+    let rig = seeded();
+    team(&rig);
+    let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), AB, (1280.0, 800.0));
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
+    draw(cx);
+    find_for(&shell, cx, "zeppelin");
+    click(cx, "chat-find-result-0");
+    assert!(
+        cx.debug_bounds("channel-posts").is_none(),
+        "the reply's thread has the column"
+    );
+    click(cx, "chat-find-result-1");
+    let channel = cx
+        .update(|_, cx| shell.read(cx).channel().cloned())
+        .expect("the channel is shown");
+    assert!(
+        cx.update(|_, cx| channel.read(cx).thread().is_none()),
+        "the thread is closed"
+    );
+    left_of_find(cx, 1280.0, &["channel-posts"]);
+}
+
+#[test]
 fn a_chat_s_box_and_header_stay_whole_beside_the_pane_at_each_width() {
     for wide in [1024.0, 1280.0] {
         let rig = seeded();

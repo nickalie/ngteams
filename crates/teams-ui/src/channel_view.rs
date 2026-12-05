@@ -1,7 +1,7 @@
 //! A team channel (M2 Task 16), as Teams' channel shows it: its posts in a [`ChatView`] of the channel
 //! ([`Place::Channel`]: a post's replies summed up under it, its compose box "Message in <channel>" posting to the
 //! channel), and once a post's "Reply in thread" or its replies' summary is clicked, the post's thread in a pane beside
-//! them, a [`ChatView`] of the thread ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to
+//! them (in a view too narrow for both, the whole view, as Teams does), a [`ChatView`] of the thread ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to
 //! the post's chain) under Teams' pane header (its title, and Close). Reactions, edits, deletes, copying and workflows
 //! are the chat view's own, in both.
 //!
@@ -9,7 +9,7 @@
 //!   team's general one is in no conversation list, so no catch-up reads it, and a sync that failed is tried again
 //!   only so. What it stores comes as the models' change, which the views read again on.
 //! - **Opened at a message** ([`ChannelView::reveal`], a search's hit): the posts at the message's thread's post, and
-//!   a reply's thread opened at it.
+//!   a reply's thread opened at it; a post's hit closes a thread that hides the posts.
 //! - **Drafts are kept** as a chat's are: a thread's box holding text, a reply or an upload is kept when its thread is
 //!   closed or another opens, and given back when that thread opens again; the shell keeps the channel's and its
 //!   threads' boxes ([`ChannelView::drafts`]) while another channel is shown and hands them back to its next view.
@@ -404,7 +404,11 @@ impl ChannelView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if message != thread {
+        if message == thread {
+            if self.alone() {
+                self.close_thread(cx);
+            }
+        } else {
             self.open_thread(thread.clone(), window, cx);
             if let Some(open) = &self.thread {
                 let message = message.clone();
@@ -432,6 +436,11 @@ impl ChannelView {
                 }
             });
         }));
+    }
+
+    /// Whether the open thread has the whole view, the view being too narrow for the posts beside it.
+    fn alone(&self) -> bool {
+        self.thread.is_some() && self.width.get().is_some_and(too_narrow)
     }
 
     /// The thread's pane: Teams' header (the title, and Close) over the thread's view.
@@ -471,13 +480,14 @@ impl ChannelView {
 impl Render for ChannelView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
-        let alone = self.thread.is_some() && self.width.get().is_some_and(too_narrow);
+        let alone = self.alone();
         let width = Rc::clone(&self.width);
         let measure = canvas(
             move |bounds, window, _| {
                 let was = width.replace(Some(bounds.size.width)).is_some_and(too_narrow);
                 if was != too_narrow(bounds.size.width) {
-                    window.refresh();
+                    // a refresh while the window draws is dropped
+                    window.on_next_frame(|window, _| window.refresh());
                 }
             },
             |_, (), _, _| {},
