@@ -1137,6 +1137,28 @@ fn an_empty_bot_chat_whose_sync_failed_keeps_its_unsynced_row() {
     assert!(bounds(cx, "history-top").is_some(), "older messages aren't synced yet");
 }
 
+/// A new bot chat the chat service doesn't have yet (its sync answers 404) has no history to load: no unsynced row.
+#[test]
+fn a_new_bot_chat_the_service_doesn_t_have_shows_no_unsynced_row() {
+    let rig = Rig::start();
+    know_bots(&rig);
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(HELPER_CHAT.to_owned(), Vec::new());
+    rig.core.unsynced.lock().unwrap().insert(HELPER_CHAT.to_owned());
+    rig.core.sync_not_found.lock().unwrap().insert(HELPER_CHAT.to_owned());
+    let (shell, cx) = shell_window_with(&rig, true, vec![one_to_one(HELPER_CHAT, 300)]);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(HELPER_CHAT.to_owned(), window, cx)));
+    cx.run_until_parked();
+    assert!(bounds(cx, "chat-bot-intro").is_some());
+    assert!(
+        bounds(cx, "history-top").is_none(),
+        "a new conversation has no older messages"
+    );
+}
+
 /// A bot's chat that holds only an event no row draws (the bot added as a member) still shows the app's intro, as
 /// Teams shows a new conversation.
 #[test]
@@ -1282,6 +1304,51 @@ fn a_later_app_line_reads_the_chat_s_apps_again() {
     assert!(
         bounds(cx, "app-added-action-100-0").is_some(),
         "the old line's Search too"
+    );
+}
+
+/// A later read that holds fewer apps (or fails) keeps the buttons that an earlier read gave.
+#[test]
+fn a_later_smaller_read_keeps_the_earlier_buttons() {
+    let rig = Rig::start();
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(GROUP_CHAT.to_owned(), vec![app_added_line(100, FLOWS)]);
+    *rig.core.extension_apps.lock().unwrap() = vec![teams_proto::ExtensionApp {
+        store: flows_app(),
+        installed: true,
+    }];
+    *rig.core.chat_apps.lock().unwrap() = vec![flows_app()];
+    let (shell, cx) = shell_window(&rig, true);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(GROUP_CHAT.to_owned(), window, cx)));
+    cx.run_until_parked();
+    assert!(
+        bounds(cx, "app-added-action-100-0").is_some(),
+        "the first read's Search"
+    );
+    rig.core.chat_apps.lock().unwrap().clear();
+    let later = app_added_line(200, "00000000-0000-4000-8000-00000000a0f2");
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .get_mut(GROUP_CHAT)
+        .expect("the chat's messages")
+        .push(later.clone());
+    rig.send(Event::Message {
+        conversation: GROUP_CHAT.to_owned(),
+        id: later.id.clone(),
+        change: teams_core::MessageChange::New,
+        applied: teams_store::Applied::Inserted,
+        message: Some(Box::new(later)),
+        source: teams_core::Source::Delivery,
+    });
+    cx.run_until_parked();
+    assert!(
+        bounds(cx, "app-added-action-100-0").is_some(),
+        "the empty second read keeps the first line's Search"
     );
 }
 

@@ -74,13 +74,13 @@ impl ChatView {
         self.added_apps.asked.extend(lines);
         let reply = Arc::clone(&self.core).chat_apps(self.conversation.clone());
         cx.spawn(async move |this, cx: &mut AsyncApp| {
-            let apps = reply.await.unwrap_or_default();
-            let commands = apps
-                .iter()
-                .map(|store| (store.app.id.clone(), search_commands(store)))
-                .collect();
+            let Ok(apps) = reply.await else {
+                return;
+            };
+            let commands = apps.iter().map(|store| (store.app.id.clone(), search_commands(store)));
+            // replies may come in any order: an older or smaller one must not remove buttons that a newer one gave
             let _ = this.update(cx, |view, cx| {
-                view.added_apps.commands = Some(commands);
+                view.added_apps.commands.get_or_insert_default().extend(commands);
                 cx.notify();
             });
         })

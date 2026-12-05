@@ -127,10 +127,10 @@ use gpui_component::kbd::Kbd;
 use gpui_component::shimmer::ShimmerText;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Sizable as _, Size};
-use teams_core::{Action, Command, EngineError};
+use teams_core::{Action, CatchUpError, Command, EngineError};
 use teams_proto::chat::{
-    LinkPreview, MessageType, RichText, SharedFile, Unshown, parse_html, shared_files_any, unshown_parts_any,
-    web_chat_link,
+    ChatReadError, LinkPreview, MessageType, RichText, SharedFile, Unshown, parse_html, shared_files_any,
+    unshown_parts_any, web_chat_link,
 };
 use teams_store::{Message, OutboxEntry, OutboxKind, OutboxState, PageCursor, Reaction, counts_unread};
 
@@ -1177,6 +1177,12 @@ enum Load {
     Older,
 }
 
+/// Whether a sync failed because the chat service has no such thread yet (404 without a region hop): a new
+/// conversation, which holds no history to load.
+fn not_on_service(error: &EngineError) -> bool {
+    matches!(error, EngineError::CatchUp(CatchUpError::Read(read @ ChatReadError::Http(_))) if read.status() == Some(404))
+}
+
 #[derive(Default)]
 struct Loading {
     syncing: Option<Task<()>>,
@@ -1668,7 +1674,9 @@ impl ChatView {
         }
         let (core, conversation) = (Arc::clone(&self.core), self.conversation.clone());
         self.loading.syncing = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            if core.sync_conversation(conversation).await.is_err() {
+            if let Err(error) = core.sync_conversation(conversation).await
+                && !not_on_service(&error)
+            {
                 let _ = this.update(cx, |view, cx| {
                     view.loading.open_sync_failed = true;
                     cx.notify();
