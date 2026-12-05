@@ -512,9 +512,32 @@ fn about(text: &str) -> Arc<Rendered> {
     Arc::new(rich_text::layout(&rich, &Mentions::default()))
 }
 
-/// The tags store descriptions are written in.
-const DESCRIPTION_TAGS: [&str; 14] = [
-    "p", "br", "b", "strong", "i", "em", "u", "a", "ul", "ol", "li", "div", "span", "h3",
+/// The tags store descriptions are written in, and the other tags that `parse_html` draws.
+const DESCRIPTION_TAGS: [&str; 24] = [
+    "p",
+    "br",
+    "b",
+    "strong",
+    "i",
+    "em",
+    "u",
+    "a",
+    "ul",
+    "ol",
+    "li",
+    "div",
+    "span",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "hr",
+    "blockquote",
+    "s",
+    "strike",
+    "del",
 ];
 
 /// Whether `text` holds one of [`DESCRIPTION_TAGS`]: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own,
@@ -633,6 +656,10 @@ mod tests {
             "<a href='https://example.com'>x</a>",
             "x</b>",
             "<li\n>x",
+            "<h2>x</h2>",
+            "x<hr>y",
+            "<blockquote>x</blockquote>",
+            "<del>x</del>",
         ] {
             assert!(super::has_markup(html), "{html}");
         }
