@@ -304,8 +304,8 @@ pub struct FakeCore {
     pub synced: Mutex<Vec<String>>,
     /// Conversations whose sync the service refuses, as it does a chat it doesn't have.
     pub sync_refused: Mutex<HashSet<String>>,
-    /// Conversations the chat service doesn't have yet: their sync answers 404.
-    pub sync_not_found: Mutex<HashSet<String>>,
+    /// Conversations whose sync ends in a failed chat read, with the read's error.
+    pub sync_read_failed: Mutex<HashMap<String, fn() -> teams_proto::chat::ChatReadError>>,
     /// Everyone whose presence was asked about, in order.
     pub presence_asked: Mutex<Vec<String>>,
     /// Presence as the engine would answer it, by MRI; unknown for anyone else.
@@ -1684,15 +1684,13 @@ impl Core for FakeCore {
             locked(&self.unsynced).remove(&conversation);
         }
         let refused = locked(&self.sync_refused).contains(&conversation);
-        let not_found = locked(&self.sync_not_found).contains(&conversation);
+        let read_failed = locked(&self.sync_read_failed).get(&conversation).copied();
         locked(&self.synced).push(conversation);
         if refused {
             return Reply::ready(Err(EngineError::Stopped));
         }
-        if not_found {
-            let answer = teams_proto::Response::new(404, Vec::new());
-            let read = teams_proto::chat::ChatReadError::Http(teams_proto::HttpError::Status(Box::new(answer)));
-            return Reply::ready(Err(EngineError::CatchUp(teams_core::CatchUpError::Read(read))));
+        if let Some(read) = read_failed {
+            return Reply::ready(Err(EngineError::CatchUp(teams_core::CatchUpError::Read(read()))));
         }
         self.answer("sync_conversation", Synced::default)
     }

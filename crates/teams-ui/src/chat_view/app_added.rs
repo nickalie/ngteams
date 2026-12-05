@@ -2,7 +2,7 @@
 //! "<name> added <app> here. Try an action below to see how it works." a button for each search command of the app's
 //! message extension (Workflows: "Search"). A button opens its command in the compose box's apps flyout
 //! ([`crate::apps_flyout`]), which asks the app as "+" does. The view reads the chat's apps once a line names one, and
-//! again for a later line whose app the last read did not hold.
+//! again for a later line whose app no read so far held.
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ pub(super) struct AddedApps {
 }
 
 impl AddedApps {
-    /// Whether a line that no read asked for names an app that the last read did not hold.
+    /// Whether a line that no read asked for names an app that no read so far held.
     fn wants_read(&self) -> bool {
         self.lines.iter().any(|(line, app)| {
             !self.asked.contains(line) && !self.commands.as_ref().is_some_and(|read| read.contains_key(app))
@@ -64,8 +64,8 @@ impl ChatView {
         }
     }
 
-    /// Reads the chat's apps once a line names one, and again for a later line whose app the last read did not hold
-    /// (an app added since, or a failed read), for the lines' buttons.
+    /// Reads the chat's apps once a line names one, and again for a later line whose app no read so far held (an app
+    /// added since), for the lines' buttons.
     pub(super) fn ask_added_apps(&mut self, cx: &mut Context<Self>) {
         if !self.added_apps.wants_read() || !self.core.capabilities().apps {
             return;

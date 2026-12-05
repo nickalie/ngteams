@@ -22,6 +22,7 @@ use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext
 use serde_json::json;
 use teams_core::sync::CatchUpReport;
 use teams_core::{AppListing, Cause, Event, TeamWritten};
+use teams_proto::chat::ChatReadError;
 use teams_proto::{StoreApp, StoreSections, TeamWrite};
 use teams_store::{Conversation, ConversationKind, Member};
 use teams_ui::ViewTrace;
@@ -1118,9 +1119,8 @@ fn an_empty_bot_chat_shows_its_app_s_intro_and_about_opens_its_details() {
     );
 }
 
-/// A bot's empty chat whose sync failed may still hold history: its intro leaves the unsynced row, with its retry.
-#[test]
-fn an_empty_bot_chat_whose_sync_failed_keeps_its_unsynced_row() {
+/// Whether an empty, unsynced bot chat, with `fail` set on its sync, shows the unsynced row ("Load older").
+fn unsynced_row_after_sync(fail: impl FnOnce(&Rig)) -> bool {
     let rig = Rig::start();
     know_bots(&rig);
     rig.core
@@ -1129,32 +1129,56 @@ fn an_empty_bot_chat_whose_sync_failed_keeps_its_unsynced_row() {
         .unwrap()
         .insert(HELPER_CHAT.to_owned(), Vec::new());
     rig.core.unsynced.lock().unwrap().insert(HELPER_CHAT.to_owned());
-    rig.core.sync_refused.lock().unwrap().insert(HELPER_CHAT.to_owned());
+    fail(&rig);
     let (shell, cx) = shell_window_with(&rig, true, vec![one_to_one(HELPER_CHAT, 300)]);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(HELPER_CHAT.to_owned(), window, cx)));
     cx.run_until_parked();
     assert!(bounds(cx, "chat-bot-intro").is_some());
-    assert!(bounds(cx, "history-top").is_some(), "older messages aren't synced yet");
+    bounds(cx, "history-top").is_some()
+}
+
+fn sync_read_fails(error: fn() -> ChatReadError) -> impl FnOnce(&Rig) {
+    move |rig| {
+        rig.core
+            .sync_read_failed
+            .lock()
+            .unwrap()
+            .insert(HELPER_CHAT.to_owned(), error);
+    }
+}
+
+fn answered<const STATUS: u16>() -> ChatReadError {
+    ChatReadError::Http(teams_proto::HttpError::Status(Box::new(teams_proto::Response::new(
+        STATUS,
+        Vec::new(),
+    ))))
+}
+
+/// A bot's empty chat whose sync failed may still hold history: its intro leaves the unsynced row, with its retry.
+#[test]
+fn an_empty_bot_chat_whose_sync_failed_keeps_its_unsynced_row() {
+    assert!(
+        unsynced_row_after_sync(|rig| {
+            rig.core.sync_refused.lock().unwrap().insert(HELPER_CHAT.to_owned());
+        }),
+        "a stopped engine"
+    );
+    assert!(
+        unsynced_row_after_sync(sync_read_fails(|| ChatReadError::RegionMoved { status: 404 })),
+        "a region hop's 404"
+    );
+    assert!(
+        unsynced_row_after_sync(sync_read_fails(answered::<500>)),
+        "a server error"
+    );
+    assert!(unsynced_row_after_sync(sync_read_fails(answered::<403>)), "a refusal");
 }
 
 /// A new bot chat the chat service doesn't have yet (its sync answers 404) has no history to load: no unsynced row.
 #[test]
 fn a_new_bot_chat_the_service_doesn_t_have_shows_no_unsynced_row() {
-    let rig = Rig::start();
-    know_bots(&rig);
-    rig.core
-        .messages
-        .lock()
-        .unwrap()
-        .insert(HELPER_CHAT.to_owned(), Vec::new());
-    rig.core.unsynced.lock().unwrap().insert(HELPER_CHAT.to_owned());
-    rig.core.sync_not_found.lock().unwrap().insert(HELPER_CHAT.to_owned());
-    let (shell, cx) = shell_window_with(&rig, true, vec![one_to_one(HELPER_CHAT, 300)]);
-    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(HELPER_CHAT.to_owned(), window, cx)));
-    cx.run_until_parked();
-    assert!(bounds(cx, "chat-bot-intro").is_some());
     assert!(
-        bounds(cx, "history-top").is_none(),
+        !unsynced_row_after_sync(sync_read_fails(answered::<404>)),
         "a new conversation has no older messages"
     );
 }
@@ -1307,7 +1331,7 @@ fn a_later_app_line_reads_the_chat_s_apps_again() {
     );
 }
 
-/// A later read that holds fewer apps (or fails) keeps the buttons that an earlier read gave.
+/// A later read that holds fewer apps keeps the buttons that an earlier read gave.
 #[test]
 fn a_later_smaller_read_keeps_the_earlier_buttons() {
     let rig = Rig::start();
