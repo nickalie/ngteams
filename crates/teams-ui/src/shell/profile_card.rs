@@ -315,8 +315,9 @@ impl Shell {
 }
 
 impl Shell {
-    /// A 1:1 chat's header (chat `id`): its face opens the partner's full card on a click, its name their compact
-    /// card on a click, either their compact card on a rest, as Teams' header does; none for any other chat.
+    /// The start of a 1:1 chat's header ([`super::pane_header_start`], chat `id`): its face opens the partner's full
+    /// card on a click, its name their compact card on a click, either their compact card on a rest, as Teams' header
+    /// does; none for any other chat.
     pub(super) fn partner_header(
         &self,
         id: &str,
@@ -343,7 +344,7 @@ impl Shell {
             asks,
             super::pane_title(name.clone()),
         );
-        Some(super::pane_header_titled(Some(lead), title, palette))
+        Some(super::pane_header_start(Some(lead), title))
     }
 }
 

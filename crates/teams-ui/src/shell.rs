@@ -3623,14 +3623,17 @@ impl Shell {
         let apps = self.chat_apps_button(id, cx);
         // Teams' chat header: the chat's picture and name (a meeting's tabs after it), the other member's
         // presence, the call on the right
-        let header = self
+        let start = self
             .bot_header(id, palette, cx)
             .or_else(|| self.partner_header(id, &name, palette, cx))
-            .unwrap_or_else(|| pane_header_led(face, name, palette))
+            .unwrap_or_else(|| pane_header_start(face.map(IntoElement::into_any_element), pane_title(name)));
+        let after = pane_header_after()
             .children(rename)
             .children(tabs)
             .children(presence)
-            .children(apps)
+            .children(apps);
+        let header = pane_header_row(palette)
+            .child(start.child(after))
             .child(div().flex_1())
             .children(translate)
             .child(self.find_header_button(id, false, cx))
@@ -3768,8 +3771,13 @@ pub(crate) fn pane_title(title: impl Into<SharedString>) -> gpui::Div {
         .child(title.into())
 }
 
-/// [`pane_header_led`] with its title drawn by the caller: a 1:1 chat's name, which opens the partner's card.
+/// [`pane_header_led`] with its title drawn by the caller.
 pub(crate) fn pane_header_titled(lead: Option<AnyElement>, title: AnyElement, palette: Palette) -> gpui::Div {
+    pane_header_row(palette).child(pane_header_start(lead, title))
+}
+
+/// A pane header's row, its start ([`pane_header_start`]) first, then its buttons.
+pub(crate) fn pane_header_row(palette: Palette) -> gpui::Div {
     div()
         .h(px(48.0))
         .flex_none()
@@ -3780,8 +3788,40 @@ pub(crate) fn pane_header_titled(lead: Option<AnyElement>, title: AnyElement, pa
         .bg(rgb(palette.surface))
         .border_b_1()
         .border_color(rgb(palette.border))
-        .children(lead)
+}
+
+/// A pane header's lead and title, which give their room to the header's buttons in a narrow pane: what follows the
+/// title ([`pane_header_after`]) is cut first, then the title is ellipsized.
+pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl IntoElement) -> gpui::Div {
+    let title = div()
+        .debug_selector(|| "pane-header-title".to_owned())
+        .min_w_0()
+        .flex_shrink(1.0)
+        .overflow_hidden()
+        .child(title);
+    div()
+        .h_full()
+        .min_w_0()
+        .flex_shrink(1.0)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap_3()
+        .children(lead.map(|lead| div().flex_none().child(lead)))
         .child(title)
+}
+
+/// What follows a header's title (a bot's tabs, a chat's presence), cut before the title when the header is narrow.
+pub(crate) fn pane_header_after() -> gpui::Div {
+    // a far larger shrink than the title's, so the title keeps its room the longest
+    div()
+        .h_full()
+        .min_w_0()
+        .flex_shrink(1000.0)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap_3()
 }
 
 impl Shell {

@@ -1091,6 +1091,53 @@ fn a_chat_s_box_and_header_stay_whole_beside_the_pane_at_each_width() {
     }
 }
 
+const LONG: &str = "19:00000000000000000000000000000long@thread.v2";
+
+/// The header's name ends before the Find button, and the header's buttons are whole beside the pane.
+fn header_whole(cx: &mut VisualTestContext, wide: f32, chat: &str) {
+    let parts: Vec<&'static str> = ["chat-translate", "chat-header-find", "chat-header-people"]
+        .into_iter()
+        .filter(|part| cx.debug_bounds(part).is_some())
+        .collect();
+    assert!(
+        parts.contains(&"chat-header-find"),
+        "the Find button of {chat} at {wide} px"
+    );
+    left_of_find(cx, wide, &parts);
+    let title = cx
+        .debug_bounds("pane-header-title")
+        .unwrap_or_else(|| panic!("the name of {chat} at {wide} px"));
+    let button = cx.debug_bounds(parts[0]).expect("the first button");
+    assert!(
+        title.right() <= button.left() && title.size.width > px(0.0),
+        "the name of {chat} at {title:?} ends before the buttons at {button:?}, {wide} px wide"
+    );
+}
+
+#[test]
+fn a_chat_s_header_keeps_its_buttons_and_truncates_its_name_beside_the_pane() {
+    for wide in [1024.0, 1280.0] {
+        for chat in [AB, TRIO, LONG] {
+            let rig = seeded();
+            rig.core.conversations.lock().unwrap().push(conversation_long());
+            let (_shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
+            cx.simulate_keystrokes("ctrl-f");
+            draw(cx);
+            header_whole(cx, wide, chat);
+        }
+    }
+}
+
+/// A group chat whose made-up name is much longer than its header.
+fn conversation_long() -> Conversation {
+    chat(
+        LONG,
+        ConversationKind::Group,
+        Some("A made-up group chat with a very long name that cannot fit in the header beside the pane"),
+        NOON + 5 * MINUTE,
+    )
+}
+
 #[test]
 fn a_channel_s_details_show_its_people_description_and_find_in_channel() {
     let rig = seeded();

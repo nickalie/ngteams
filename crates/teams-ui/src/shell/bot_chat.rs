@@ -10,8 +10,8 @@ use super::*;
 const TILE: f32 = 28.0;
 
 impl Shell {
-    /// The header of chat `id` when it is a 1:1 chat with a bot ([`crate::chat_list::ChatRow::bot`]), or a bot chat
-    /// opened before the list has it; none for any other chat.
+    /// The start of the header ([`pane_header_start`]) of chat `id` when it is a 1:1 chat with a bot
+    /// ([`crate::chat_list::ChatRow::bot`]), or a bot chat opened before the list has it; none for any other chat.
     pub(super) fn bot_header(&self, id: &str, palette: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (lead, name, has_app) = if let Some(row) = self.list.read(cx).row(id) {
             let bot = row.bot.as_ref()?;
@@ -38,7 +38,7 @@ impl Shell {
             .gap_4()
             .child(bot_tab("chat-bot-tab-chat", "Chat", true, palette))
             .children(about);
-        Some(pane_header_led(Some(lead), name, palette).child(tabs))
+        Some(pane_header_start(Some(lead), pane_title(name)).child(pane_header_after().child(tabs)))
     }
 
     /// A bot chat's About: its app's details over the window, Open going back to the chat (Workflows: to its Home).
