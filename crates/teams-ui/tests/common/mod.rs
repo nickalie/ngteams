@@ -117,6 +117,10 @@ pub struct FakeCore {
     pub profile_cards: Mutex<HashMap<String, teams_core::ProfileCard>>,
     /// Every card asked for, by MRI, in order.
     pub profile_cards_asked: Mutex<Vec<String>>,
+    /// The previews of links the compose box may read, by the link; a link not here has none.
+    pub link_previews: Mutex<HashMap<String, teams_proto::UrlPreview>>,
+    /// Every link whose preview was asked for, in order.
+    pub link_previews_asked: Mutex<Vec<String>>,
     /// What `meeting_contents` answers, by the meeting's chat; any other chat's recap can't be read.
     pub meeting_contents: Mutex<HashMap<String, Vec<teams_proto::MeetingContent>>>,
     /// The `WebVTT` `meeting_transcript` answers, by the transcript's location; any other can't be read.
@@ -1404,6 +1408,13 @@ impl Core for FakeCore {
     fn link_permission(&self, _: String, _: String) -> Reply<Option<teams_proto::chat::LinkPermission>> {
         let permission = locked(&self.link_permission).clone();
         self.answer("link_permission", || permission)
+    }
+
+    fn link_preview(&self, url: String) -> Reply<Option<teams_proto::UrlPreview>> {
+        locked(&self.asked).push("link_preview");
+        let preview = locked(&self.link_previews).get(&url).cloned();
+        locked(&self.link_previews_asked).push(url);
+        Reply::ready(Ok(preview))
     }
 
     fn profile_card(&self, mri: String) -> Reply<teams_core::ProfileCard> {

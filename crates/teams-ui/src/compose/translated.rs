@@ -107,9 +107,11 @@ impl Compose {
                 let mentioned = built.mentioned().clone();
                 match MessageText::new_with_bots(translation, mentioned, built.bots()) {
                     Ok(text) => Sending {
-                        text: text
-                            .with_files(built.files().to_vec())
-                            .with_cards(built.cards().to_vec()),
+                        text: keep_link_preview(
+                            text.with_files(built.files().to_vec())
+                                .with_cards(built.cards().to_vec()),
+                            &built,
+                        ),
                         original: Some(built.rich_text().clone()),
                     },
                     Err(error) => {
@@ -240,5 +242,13 @@ impl Compose {
                 .child(selected_by("compose-send-as-written", as_written))
                 .into_any_element(),
         )
+    }
+}
+
+/// `text`, the translation of `built`, with the link preview `built` carries: the translation keeps its links.
+fn keep_link_preview(text: MessageText, built: &MessageText) -> MessageText {
+    match built.link_preview() {
+        Some((preview, enabled)) => text.with_link_preview(preview.clone(), enabled),
+        None => text,
     }
 }

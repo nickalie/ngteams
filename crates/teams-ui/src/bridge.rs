@@ -654,6 +654,12 @@ pub trait Core: Send + Sync + 'static {
         let _ = mri;
         Reply::ready(Err(teams_core::EngineError::ProfileUnread))
     }
+    /// The preview of the link `url` in the compose box, read now as Teams' box reads it
+    /// (`teams_core::engine::EngineRequests::link_preview`): `None` when the gateway has none. A fake core has none.
+    fn link_preview(&self, url: String) -> Reply<Option<teams_proto::UrlPreview>> {
+        let _ = url;
+        Reply::ready(Ok(None))
+    }
 }
 
 impl Core for EngineRequests {
@@ -1098,6 +1104,10 @@ impl Core for EngineRequests {
 
     fn profile_card(&self, mri: String) -> Reply<teams_core::ProfileCard> {
         EngineRequests::profile_card(self, mri)
+    }
+
+    fn link_preview(&self, url: String) -> Reply<Option<teams_proto::UrlPreview>> {
+        EngineRequests::link_preview(self, url)
     }
 
     fn meeting_transcript(&self, location: String) -> Reply<String> {

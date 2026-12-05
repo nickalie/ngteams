@@ -1,10 +1,11 @@
 //! Compose and the writes from the UI on two accounts' engines on the mock (`teams-mock`, reached through the
 //! `test-support` mock origins), in process (M2 Task 13): account a's chat view of the a–b chat over its engine (the
 //! bridge, the models, GPUI's test context), account b's engine headless. Each write a makes through the view (a post
-//! with lines and a link, sent key for key as the capture's link inserted with its text, typing, a mention picked
-//! after `@`, a reply, an edit by Up, a reaction, a delete confirmed, a read receipt) reaches b over its push channel
-//! through a's engine and outbox; the view builds no request. Nothing goes out that a didn't ask for: no read receipt
-//! for a hidden chat, no obsolete edit sent again, and no delete of another selected message.
+//! with lines and a link, sent key for key as the capture's link inserted with its text, a link with the preview its
+//! box read, typing, a mention picked after `@`, a reply, an edit by Up, a reaction, a delete confirmed, a read
+//! receipt) reaches b over its push channel through a's engine and outbox; the view builds no request. Nothing goes
+//! out that a didn't ask for: no read receipt for a hidden chat, no obsolete edit sent again, and no delete of another
+//! selected message.
 //!
 //! Every id and token is the mock's made-up one.
 
@@ -843,6 +844,61 @@ impl Walk {
         posted
     }
 
+    /// A link typed in a's box: its preview is read from the gateway once the space makes it a link
+    /// (`link-preview-compose.json`'s answer), its card shows in the box, and the post carries the preview as the web
+    /// client sent it. b stores the message with its card and reads its picture through the gateway's thumbnail.
+    fn a_link_with_its_preview(&mut self) {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/chatsvc/link-preview-compose.json"
+        ))
+        .unwrap();
+        let picture_link = "https://www.example.org/static/made-up-social.jpg";
+        let mut picture = Vec::new();
+        image::RgbaImage::from_pixel(240, 240, image::Rgba([40, 40, 160, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut picture), image::ImageFormat::Png)
+            .unwrap();
+        self.lab.runtime.block_on(self.lab.mock.serve_link_preview(
+            "https://www.example.org",
+            fixture["richInfo"].clone(),
+            picture_link,
+            picture,
+        ));
+        focus_compose(&self.view, self.cx);
+        self.cx.simulate_input("Made-up check https://www.example.org");
+        self.cx.simulate_keystrokes("space");
+        let compose = compose(&self.view, self.cx);
+        settle(self.cx, |cx| {
+            cx.update(|_, cx| compose.read(cx).shown_link_preview().is_some())
+                && cx.debug_bounds("compose-link-preview").is_some()
+        });
+        let asked = self.lab.runtime.block_on(self.lab.mock.received_requests());
+        let read = asked
+            .iter()
+            .find(|request| request.url.path() == "/urlp/v1/url/richInfo")
+            .expect("the preview read");
+        assert_eq!(read.url.query(), Some("url=https%3A%2F%2Fwww.example.org"));
+        assert_eq!(read.method.as_str(), "GET");
+        self.cx.simulate_keystrokes("enter");
+        let (change, posted) = self.b.message(self.cx);
+        assert_eq!(change, MessageChange::New);
+        let posts = self.lab.posted();
+        let sent = posts.iter().find(|body| body.contains("Made-up check")).unwrap();
+        let sent: Value = serde_json::from_str(sent).unwrap();
+        let links: Value = serde_json::from_str(sent["properties"]["links"].as_str().unwrap()).unwrap();
+        assert_eq!(links, fixture["sent"]["on"]);
+
+        let properties = posted.properties.as_deref().unwrap();
+        let cards = teams_ui::link_preview::previews_of(Some(properties));
+        assert_eq!(cards.len(), 1, "{properties}");
+        assert_eq!(cards[0].title, "A Made-up Example Site");
+        let src = cards[0].picture.clone().unwrap();
+        let read = self.lab.runtime.block_on(self.b.handle.requests().message_picture(src));
+        assert!(
+            read.unwrap().is_some(),
+            "b reads the card's picture through the gateway"
+        );
+    }
+
     /// A mention picked after `@` from the chat's members reaches b naming b by MRI.
     fn a_mention_picked_after_at(&mut self) {
         self.cx.simulate_input("for @");
@@ -1061,6 +1117,14 @@ fn nothing_goes_out_from_a_s_view_that_a_didn_t_ask_for() {
     walk.no_receipt_for_the_chat_while_it_isn_t_shown();
     walk.a_delete_asked_on_one_message_never_deletes_another();
     walk.an_edit_out_of_date_is_never_sent_again();
+    walk.stop();
+}
+
+#[test]
+fn a_link_s_preview_is_read_shown_and_sent_from_a_s_view_through_the_mock() {
+    let mut walk = Walk::start();
+    walk.b_s_message_is_read();
+    walk.a_link_with_its_preview();
     walk.stop();
 }
 

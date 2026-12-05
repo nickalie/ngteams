@@ -733,6 +733,30 @@ impl ChatServiceMock {
             .await;
     }
 
+    /// Answers the compose box's read of `url`'s preview as the async gateway did (`docs/protocol/chat.md`, "A link's
+    /// preview in the compose box"): `GET urlp/v1/url/richInfo?url=<url>` with `answer` (`link-preview-compose.json`'s
+    /// shape), and the thumbnail of `picture` (the page's picture its `thumbnail` names) with `png`. Own accounts use
+    /// the same paths under `/ams`.
+    pub async fn serve_link_preview(&self, url: &str, answer: serde_json::Value, picture: &str, png: Vec<u8>) {
+        let prefix = if self.lock().cloud.is_microsoft() { "" } else { "/ams" };
+        Mock::given(method("GET"))
+            .and(wiremock::matchers::path(format!("{prefix}/urlp/v1/url/richInfo")))
+            .and(wiremock::matchers::query_param("url", url))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(wiremock::matchers::path(format!(
+                "{prefix}/urlp/v1/url/image/Thumbnail"
+            )))
+            .and(wiremock::matchers::query_param("url", picture))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(png, "image/jpeg"))
+            .with_priority(1)
+            .mount(&self.server)
+            .await;
+    }
+
     /// Answers a pasted picture's send as the async gateway did (`docs/protocol/chat.md`, "Pictures sent"): every
     /// object's creation (`POST /v1/objects/`) `201` with `{"id": object}`, and its bytes put into it
     /// (`PUT /v1/objects/<object>/content/imgpsh`) `201`; then a `GET` of its `imgo` view answers `png`.

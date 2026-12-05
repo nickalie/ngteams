@@ -190,6 +190,11 @@ name = "qa_app_card_window"
 harness = false
 
 [[test]]
+# Task 1209: a link's preview typed in the compose box and sent, in the app's window over the mock, in the UI sandbox
+name = "qa_link_preview_window"
+harness = false
+
+[[test]]
 # QA of task 407: a new chat not made yet and its draft stay after a chat switch, in the UI sandbox
 name = "qa_new_chat_kept_window"
 harness = false

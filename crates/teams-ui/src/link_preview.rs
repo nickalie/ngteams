@@ -1,6 +1,7 @@
 //! A link's preview card under a message's text, as Teams draws one (`docs/protocol/chat.md`, "Link previews"): the
-//! page's picture on the left, cropped to fill, and beside it the page's title (one line), its description (two lines
-//! at most) and the site, on a surface a shade off the bubble's; a click opens the link through GPUI's `open_url`.
+//! page's picture on the left, cropped to fill, and beside it the page's title (14 px semibold, one line), its
+//! description (12 px, two lines at most) and the site (12 px, muted), on a surface a shade off the bubble's; a click
+//! opens the link through GPUI's `open_url`. The compose box draws the same card for the link it holds.
 //!
 //! The previews are read from the message's `properties.links` (`teams_proto::chat::link_previews`), never fetched by
 //! the view: the picture is asked of the engine by the entry's `previewurl` as a message's picture is
@@ -71,6 +72,17 @@ pub fn cards(
     )
 }
 
+/// The card of `preview`, named `link-preview-<id>` among the cards drawn; its picture asked of `source`.
+#[must_use]
+pub fn card(id: &str, preview: LinkPreview, source: Option<PictureSource>, palette: Palette) -> Card {
+    Card {
+        id: id.to_owned(),
+        preview,
+        source,
+        palette,
+    }
+}
+
 /// One link's card. `id` names it among every card drawn: the message's id and the link's place.
 #[derive(IntoElement)]
 pub struct Card {
@@ -133,8 +145,8 @@ impl RenderOnce for Card {
             )
             .children(self.preview.description.clone().map(|description| {
                 div()
-                    .text_sm()
-                    .line_height(px(18.0))
+                    .text_xs()
+                    .line_height(px(16.0))
                     .text_color(rgb(palette.foreground))
                     .line_clamp(2)
                     .text_ellipsis()
@@ -143,7 +155,7 @@ impl RenderOnce for Card {
             .child(
                 div()
                     .mt_auto()
-                    .text_sm()
+                    .text_xs()
                     .text_color(rgb(palette.muted_foreground))
                     .truncate()
                     .child(SharedString::from(self.preview.site.clone())),

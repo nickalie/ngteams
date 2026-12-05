@@ -1,0 +1,154 @@
+//! The preview of a link in the box, as Teams' box shows it (`docs/protocol/chat.md`, "A link's preview in the compose
+//! box"): once the text's first web link is a link (a space, a new line or a paste made it one), the box asks the
+//! engine for its preview ([`Core::link_preview`]) and draws its card under the text, with "Remove URL preview" (×).
+//!
+//! - **One link**: only the first web link outside a quote, the one `properties.links` names. Another first link
+//!   drops the preview read before and reads its own; an answer for a link the box no longer holds is thrown away.
+//! - **The send** carries what was read ([`teams_proto::chat::MessageText::with_link_preview`]): the preview, off when
+//!   the user removed it. A preview not read yet goes as `{"previewurl": ""}`, as Teams sends one.
+//! - **No card** for a page with a title alone, as in Teams; the send still carries that preview.
+//! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box empties.
+//!
+//! [`Core::link_preview`]: crate::bridge::Core::link_preview
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, Task, div,
+};
+use gpui_component::Sizable as _;
+use teams_proto::UrlPreview;
+use teams_proto::chat::{LinkPreview, first_web_link};
+
+use super::{Compose, Mode};
+use crate::editor::convert;
+use crate::icons::{Glyph, icon_button, selected_by};
+use crate::theme::Palette;
+
+/// The tooltip and accessible name of the card's close mark (Teams' "Remove URL Preview").
+pub const REMOVE_PREVIEW: &str = "Remove URL preview";
+
+/// Where the box's preview stands.
+#[derive(Default)]
+enum State {
+    #[default]
+    None,
+    /// The read runs while its task is held.
+    Reading {
+        _read: Task<()>,
+    },
+    Read(Option<UrlPreview>),
+}
+
+/// The preview of the box's first web link.
+#[derive(Default)]
+pub(super) struct LinkPreviewBox {
+    /// The first web link the box holds.
+    url: Option<String>,
+    state: State,
+    /// The links whose preview the user removed, until the box empties.
+    removed: BTreeSet<String>,
+}
+
+impl Compose {
+    /// The box's first web link changed: its preview is read, and the one of another link is dropped.
+    pub(super) fn link_preview_follows_draft(&mut self, cx: &mut Context<Self>) {
+        let url = self.first_link(cx);
+        if url == self.link_preview.url {
+            return;
+        }
+        self.link_preview.url.clone_from(&url);
+        self.link_preview.state = match url {
+            Some(url) if !self.link_preview.removed.contains(&url) => State::Reading {
+                _read: self.read_link_preview(url, cx),
+            },
+            _ => State::None,
+        };
+    }
+
+    /// The first web link of the text, when the box reads previews: not in an edit, nor in read-only mode.
+    fn first_link(&self, cx: &Context<Self>) -> Option<String> {
+        if self.read_only.is_some() || self.core.read_only() || matches!(self.mode, Mode::Edit { .. }) {
+            return None;
+        }
+        let (nodes, _) = convert::to_nodes(self.editor.read(cx).doc());
+        first_web_link(&nodes).map(str::to_owned)
+    }
+
+    fn read_link_preview(&self, url: String, cx: &mut Context<Self>) -> Task<()> {
+        let reply = self.core.link_preview(url.clone());
+        cx.spawn(async move |this, cx| {
+            let preview = reply.await.ok().flatten().filter(|preview| preview.url == url);
+            let _ = this.update(cx, |this, cx| {
+                if this.link_preview.url.as_deref() == Some(url.as_str()) {
+                    this.link_preview.state = State::Read(preview);
+                    cx.notify();
+                }
+            });
+        })
+    }
+
+    /// The preview read of the box's first web link, and whether the user left it on: what the send carries.
+    pub(super) fn link_preview_to_send(&self) -> Option<(UrlPreview, bool)> {
+        let State::Read(Some(preview)) = &self.link_preview.state else {
+            return None;
+        };
+        Some((preview.clone(), !self.link_preview.removed.contains(&preview.url)))
+    }
+
+    /// The preview whose card the box shows: read, on, and with more than a title.
+    #[must_use]
+    pub fn shown_link_preview(&self) -> Option<&UrlPreview> {
+        match &self.link_preview.state {
+            State::Read(Some(preview)) if preview.has_card() && !self.link_preview.removed.contains(&preview.url) => {
+                Some(preview)
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes the shown preview off: the send carries it turned off, and the link isn't read again until the box empties.
+    pub fn remove_link_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(url) = self.shown_link_preview().map(|preview| preview.url.clone()) {
+            self.link_preview.removed.insert(url);
+            cx.notify();
+        }
+    }
+
+    /// The box emptied: what it read and what the user removed go.
+    pub(super) fn forget_link_preview(&mut self) {
+        self.link_preview = LinkPreviewBox::default();
+    }
+
+    /// The shown preview's card, with its close mark.
+    pub(super) fn link_preview_card(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let preview = self.shown_link_preview()?;
+        let shown = LinkPreview {
+            url: preview.url.clone(),
+            site: preview.site(),
+            title: preview.title.trim().to_owned(),
+            description: preview.description.as_deref().map(str::trim).map(str::to_owned),
+            picture: preview.picture.clone(),
+            picture_size: None,
+        };
+        let source = crate::rich_text::PictureSource::new(Arc::clone(&self.core));
+        Some(
+            div()
+                .debug_selector(|| "compose-link-preview".to_owned())
+                .relative()
+                .w(gpui::px(crate::link_preview::CARD_MAX_WIDTH))
+                .max_w_full()
+                .child(crate::link_preview::card("compose", shown, Some(source), palette))
+                .child(
+                    div().absolute().top_2().right_2().child(selected_by(
+                        "compose-link-preview-remove",
+                        icon_button("compose-link-preview-remove", Glyph::X, REMOVE_PREVIEW)
+                            .xsmall()
+                            .on_click(cx.listener(|this, _, _, cx| this.remove_link_preview(cx))),
+                    )),
+                )
+                .into_any_element(),
+        )
+    }
+}

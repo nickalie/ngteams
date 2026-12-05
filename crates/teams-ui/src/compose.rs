@@ -87,6 +87,7 @@ mod correction;
 mod customize;
 mod draft_translation;
 mod fit;
+mod link_preview;
 mod menus;
 mod pictures;
 mod translated;
@@ -118,6 +119,7 @@ use teams_store::{ChannelKind, Message};
 pub use correction::{CorrectDraft, CorrectionStatus, KeepOriginal, SendCorrection, UseCorrection};
 pub use customize::{CustomizeClose, CustomizeDown, CustomizeToggle, CustomizeUp, SHOW_IN_TOOLBAR};
 pub use draft_translation::{DraftTranslationStatus, OpenTranslationSettings, TranslateDraft};
+pub use link_preview::REMOVE_PREVIEW;
 pub use menus::{CUSTOMIZE, MenuKind};
 
 pub use crate::editor::Editor;
@@ -732,6 +734,8 @@ pub struct Compose {
     attachments: Vec<attachments::Attachment>,
     /// Actions and apps and the apps' cards the message carries ([`apps`]).
     apps: apps::Apps,
+    /// The preview of the text's first web link ([`link_preview`]).
+    link_preview: link_preview::LinkPreviewBox,
     next_attachment: u64,
     /// Kept across navigation until the engine has queued or refused the file send.
     sending_files: usize,
@@ -1014,15 +1018,8 @@ async fn channel_of_team(core: &dyn Core, conversation: &str) -> Option<(String,
 }
 
 impl Compose {
-    /// The box of `conversation`; traced as made (`compose opened`), so a live test can tell which conversations a
-    /// view made one for.
-    pub fn new(parts: ComposeParts, conversation: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        parts
-            .trace
-            .record(&TraceLine::new("compose", "opened").conversation(&conversation));
-        let editor = cx.new(|cx| Editor::new(window, cx).placeholder("Type a message"));
-        editor.update(cx, |editor, cx| editor.set_heights(None, Some(px(COLLAPSED_MAX)), cx));
-        let editor_events = cx.subscribe_in(&editor, window, |this: &mut Self, _, event, window, cx| match event {
+    fn follow_editor(editor: &Entity<Editor>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        cx.subscribe_in(editor, window, |this: &mut Self, _, event, window, cx| match event {
             // the box's accent line follows the focus
             EditorEvent::Focus | EditorEvent::Blur => cx.notify(),
             // moving the cursor changes no text: an `@` the cursor left closes the picker
@@ -1031,7 +1028,18 @@ impl Compose {
             EditorEvent::Submit => this.send(window, cx),
             EditorEvent::Picture(id) => this.send_picture(*id, cx),
             EditorEvent::Files(paths) => this.pasted_files(paths, window, cx),
-        });
+        })
+    }
+
+    /// The box of `conversation`; traced as made (`compose opened`), so a live test can tell which conversations a
+    /// view made one for.
+    pub fn new(parts: ComposeParts, conversation: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        parts
+            .trace
+            .record(&TraceLine::new("compose", "opened").conversation(&conversation));
+        let editor = cx.new(|cx| Editor::new(window, cx).placeholder("Type a message"));
+        editor.update(cx, |editor, cx| editor.set_heights(None, Some(px(COLLAPSED_MAX)), cx));
+        let editor_events = Self::follow_editor(&editor, window, cx);
         let format_bar = cx.new(|cx| FormatBar::new(editor.clone(), cx));
         let bar_events = cx.subscribe_in(
             &format_bar,
@@ -1068,6 +1076,7 @@ impl Compose {
             mode: Mode::New,
             attachments: Vec::new(),
             apps: apps::Apps::default(),
+            link_preview: link_preview::LinkPreviewBox::default(),
             next_attachment: 0,
             sending_files: 0,
             routes: Routes::default(),
@@ -1659,6 +1668,10 @@ impl Compose {
                     .collect(),
             )
             .with_cards(cards.clone());
+        let built = match self.link_preview_to_send() {
+            Some((preview, enabled)) if !self.editing() => built.with_link_preview(preview, enabled),
+            _ => built,
+        };
         let from = Draft {
             doc,
             mode: self.mode.clone(),
@@ -1901,6 +1914,7 @@ impl Compose {
         self.attachments.clear();
         self.copy_notice = false;
         self.apps.cards.clear();
+        self.forget_link_preview();
         self.routes.refused.clear();
         self.picker = None;
         self.problem = None;
@@ -1928,6 +1942,7 @@ impl Compose {
         self.correction_follows_draft(cx);
         self.draft_translation_follows_draft(cx);
         self.learn_bots(cx);
+        self.link_preview_follows_draft(cx);
         self.refresh_picker(cx);
         self.fit_pictures(cx);
         self.typed(window, cx);
@@ -2655,7 +2670,12 @@ impl Compose {
         let send_to =
             (self.writes == Writes::Thread && !matches!(self.mode, Mode::Edit { .. })).then(|| send_to_line(palette));
         let fit = self.fit(cx);
-        if self.expanded || !self.attachments.is_empty() || !self.apps.cards.is_empty() || fit.stacked {
+        if self.expanded
+            || !self.attachments.is_empty()
+            || !self.apps.cards.is_empty()
+            || self.shown_link_preview().is_some()
+            || fit.stacked
+        {
             return surface
                 .flex()
                 .flex_col()

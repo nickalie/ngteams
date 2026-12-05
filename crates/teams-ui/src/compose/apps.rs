@@ -255,10 +255,11 @@ impl Compose {
             .child(flyout.clone())
     }
 
-    /// The files the box holds, then the apps' cards.
+    /// The files the box holds, then the apps' cards, then the card of its link's preview.
     pub(super) fn box_cards(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut cards: Vec<AnyElement> = self.attachment_cards(palette, cx).into_iter().collect();
         cards.extend(self.app_card_previews(palette, cx));
+        cards.extend(self.link_preview_card(palette, cx));
         cards
     }
 

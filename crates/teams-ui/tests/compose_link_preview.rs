@@ -1,0 +1,255 @@
+//! The preview of a link in the compose box (`teams_ui::compose`'s `link_preview`), on GPUI's test context and the fake
+//! core: a typed link is read once its space makes it a link, its card is drawn in the box with "Remove URL preview",
+//! and the send carries the preview on, off once removed, or as read for a page with a title alone (no card). No
+//! preview is read in an edit, and an emptied box forgets what was removed. Every site, title and id is made up.
+
+// test code throughout (its helpers unwrap like the tests do)
+#![cfg(test)]
+
+#[expect(dead_code, reason = "the shared stand-ins hold more than this test uses")]
+mod common;
+#[path = "common/parts.rs"]
+mod parts;
+
+use std::sync::Arc;
+
+use common::{LAB_A, LAB_B, Rig};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use teams_core::Action;
+use teams_proto::UrlPreview;
+use teams_proto::chat::MessageText;
+use teams_store::{Member, Message};
+use teams_ui::ViewTrace;
+use teams_ui::chat_view::{ChatView, MessageAction};
+use teams_ui::compose::Compose;
+use teams_ui::settings::Settings;
+
+const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
+/// 2026-01-01T12:00:00Z, ms.
+const NOON: i64 = 1_767_268_800_000;
+const SITE: &str = "https://www.example.org";
+const DOCS: &str = "https://docs.example.org";
+const THUMBNAIL: &str = "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg";
+
+fn site_preview() -> UrlPreview {
+    UrlPreview {
+        url: SITE.to_owned(),
+        title: "\n   A Made-up Example Site\n  ".to_owned(),
+        description: Some("A made-up description of a made-up site.".to_owned()),
+        picture: Some(THUMBNAIL.to_owned()),
+    }
+}
+
+fn docs_preview() -> UrlPreview {
+    UrlPreview {
+        url: DOCS.to_owned(),
+        title: "Made-up Documentation".to_owned(),
+        description: None,
+        picture: None,
+    }
+}
+
+/// The rig with the a–b chat, its members a and b, and the made-up sites' previews.
+fn rig() -> Rig {
+    let rig = Rig::start();
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(AB.to_owned(), vec![own_message()]);
+    rig.core
+        .members
+        .lock()
+        .unwrap()
+        .insert(AB.to_owned(), vec![Member::new(LAB_A, None), Member::new(LAB_B, None)]);
+    let mut previews = rig.core.link_previews.lock().unwrap();
+    previews.insert(SITE.to_owned(), site_preview());
+    previews.insert(DOCS.to_owned(), docs_preview());
+    drop(previews);
+    rig.cx.update(teams_ui::window::init);
+    rig
+}
+
+/// a's own earlier message, for an edit.
+fn own_message() -> Message {
+    Message {
+        conversation_id: AB.to_owned(),
+        id: NOON.to_string(),
+        version: 1,
+        client_message_id: Some("9000000000000000001".to_owned()),
+        sender: Some(LAB_A.to_owned()),
+        sender_name: None,
+        message_type: "RichText/Html".to_owned(),
+        content: "<p>an earlier word</p>".to_owned(),
+        properties: None,
+        arrival_time: NOON,
+        compose_time: Some(NOON),
+        edit_time: None,
+        delete_time: None,
+    }
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+    cx.run_until_parked();
+}
+
+/// The chat view of the a–b chat in an 800×600 window, the compose box focused.
+fn chat_window(rig: &Rig) -> (Entity<ChatView>, &'static mut VisualTestContext) {
+    let parts = parts::parts(rig, Settings::default(), Arc::new(ViewTrace::off()));
+    let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
+    let (view, cx) = app.add_window_view(|window, cx| ChatView::new(parts, AB.to_owned(), window, cx));
+    cx.simulate_resize(size(px(800.0), px(600.0)));
+    cx.update(|window, _| window.activate_window());
+    draw(cx);
+    let compose = compose(&view, cx);
+    cx.update(|window, cx| compose.update(cx, |compose, cx| compose.focus(window, cx)));
+    draw(cx);
+    (view, cx)
+}
+
+fn compose(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Entity<Compose> {
+    cx.update(|_, cx| view.read(cx).compose().clone())
+}
+
+fn shown(compose: &Entity<Compose>, cx: &mut VisualTestContext) -> Option<UrlPreview> {
+    cx.update(|_, cx| compose.read(cx).shown_link_preview().cloned())
+}
+
+fn type_text(cx: &mut VisualTestContext, text: &str) {
+    cx.simulate_input(text);
+    draw(cx);
+}
+
+fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+    cx.simulate_keystrokes(keystrokes);
+    draw(cx);
+}
+
+fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    let bounds = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    draw(cx);
+}
+
+fn asked(rig: &Rig) -> Vec<String> {
+    rig.core.link_previews_asked.lock().unwrap().clone()
+}
+
+/// The one message the box sent.
+fn sent(rig: &Rig) -> MessageText {
+    let actions = std::mem::take(&mut *rig.core.actions.lock().unwrap());
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    match &actions[0] {
+        Action::Send { text, .. } => text.clone(),
+        other => panic!("not a post: {other:?}"),
+    }
+}
+
+#[test]
+fn a_typed_link_shows_its_preview_in_the_box_and_the_send_carries_it() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "Made-up check https://www.example.org");
+    assert!(asked(&rig).is_empty(), "no preview before the address is a link");
+    keys(cx, "space");
+    assert_eq!(asked(&rig), [SITE]);
+    assert_eq!(shown(&compose, cx), Some(site_preview()));
+    let card = cx.debug_bounds("compose-link-preview").expect("the card in the box");
+    assert_eq!(card.size.height, px(teams_ui::link_preview::CARD_HEIGHT));
+    assert!(cx.debug_bounds("link-preview-title-compose").is_some());
+    assert!(cx.debug_bounds("compose-link-preview-remove").is_some());
+    assert!(
+        rig.core.asked.lock().unwrap().contains(&"message_picture"),
+        "its picture is asked of the engine"
+    );
+
+    type_text(cx, "and more words");
+    assert_eq!(asked(&rig), [SITE], "the same link is not read again");
+    keys(cx, "enter");
+    let text = sent(&rig);
+    assert_eq!(text.link_preview(), Some((&site_preview(), true)));
+    assert!(shown(&compose, cx).is_none(), "the box is emptied");
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+}
+
+#[test]
+fn the_close_mark_removes_the_card_and_the_send_carries_the_preview_turned_off() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    click(cx, "compose-link-preview-remove");
+    assert!(shown(&compose, cx).is_none());
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+    type_text(cx, "more");
+    assert_eq!(asked(&rig), [SITE], "a removed preview isn't read again");
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&site_preview(), false)));
+
+    // the emptied box forgets the removal: the same link shows its card again
+    type_text(cx, "again https://www.example.org");
+    keys(cx, "space");
+    assert_eq!(shown(&compose, cx), Some(site_preview()));
+}
+
+#[test]
+fn a_page_with_a_title_alone_shows_no_card_but_the_send_carries_its_preview() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://docs.example.org");
+    keys(cx, "space");
+    assert_eq!(asked(&rig), [DOCS]);
+    assert!(shown(&compose, cx).is_none());
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&docs_preview(), true)));
+}
+
+#[test]
+fn a_link_without_a_preview_or_taken_out_sends_none() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://nothing.example.org");
+    keys(cx, "space");
+    assert_eq!(asked(&rig), ["https://nothing.example.org"]);
+    assert!(shown(&compose, cx).is_none());
+    keys(cx, "enter");
+    assert!(sent(&rig).link_preview().is_none());
+
+    // the link taken out of the text takes its card with it
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    assert!(shown(&compose, cx).is_some());
+    keys(cx, "ctrl-a backspace");
+    assert!(shown(&compose, cx).is_none());
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+}
+
+#[test]
+fn an_edit_reads_no_preview() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.act(MessageAction::Edit, &NOON.to_string(), window, cx);
+        });
+    });
+    draw(cx);
+    type_text(cx, " https://www.example.org");
+    keys(cx, "space");
+    assert!(asked(&rig).is_empty());
+    assert!(shown(&compose, cx).is_none());
+}
