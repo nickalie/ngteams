@@ -1,8 +1,9 @@
 //! The line of an app added to a chat, as Teams draws it (seen 2026-12-04, Workflows in a lab group chat): under
 //! "<name> added <app> here. Try an action below to see how it works." a button for each search command of the app's
 //! message extension (Workflows: "Search"). A button opens its command in the compose box's apps flyout
-//! ([`crate::apps_flyout`]), which asks the app as "+" does. The view reads the chat's apps once a line names one.
-use std::collections::HashMap;
+//! ([`crate::apps_flyout`]), which asks the app as "+" does. The view reads the chat's apps once a line names one, and
+//! again for a later line whose app the last read did not hold.
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
@@ -27,7 +28,17 @@ pub(super) struct AddedApps {
     lines: HashMap<String, String>,
     /// The search commands of the chat's apps, by app id, once read.
     commands: Option<HashMap<String, Vec<ExtensionCommand>>>,
-    asked: bool,
+    /// The lines that a read already asked for.
+    asked: HashSet<String>,
+}
+
+impl AddedApps {
+    /// Whether a line that no read asked for names an app that the last read did not hold.
+    fn wants_read(&self) -> bool {
+        self.lines.iter().any(|(line, app)| {
+            !self.asked.contains(line) && !self.commands.as_ref().is_some_and(|read| read.contains_key(app))
+        })
+    }
 }
 
 /// The search commands of an app's message extension that run in the compose box.
@@ -53,12 +64,14 @@ impl ChatView {
         }
     }
 
-    /// Reads the chat's apps once a line names one, for the lines' buttons.
+    /// Reads the chat's apps once a line names one, and again for a later line whose app the last read did not hold
+    /// (an app added since, or a failed read), for the lines' buttons.
     pub(super) fn ask_added_apps(&mut self, cx: &mut Context<Self>) {
-        if self.added_apps.asked || self.added_apps.lines.is_empty() || !self.core.capabilities().apps {
+        if !self.added_apps.wants_read() || !self.core.capabilities().apps {
             return;
         }
-        self.added_apps.asked = true;
+        let lines = self.added_apps.lines.keys().cloned();
+        self.added_apps.asked.extend(lines);
         let reply = Arc::clone(&self.core).chat_apps(self.conversation.clone());
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             let apps = reply.await.unwrap_or_default();

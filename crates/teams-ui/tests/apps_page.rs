@@ -1118,6 +1118,25 @@ fn an_empty_bot_chat_shows_its_app_s_intro_and_about_opens_its_details() {
     );
 }
 
+/// A bot's empty chat whose sync failed may still hold history: its intro leaves the unsynced row, with its retry.
+#[test]
+fn an_empty_bot_chat_whose_sync_failed_keeps_its_unsynced_row() {
+    let rig = Rig::start();
+    know_bots(&rig);
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(HELPER_CHAT.to_owned(), Vec::new());
+    rig.core.unsynced.lock().unwrap().insert(HELPER_CHAT.to_owned());
+    rig.core.sync_refused.lock().unwrap().insert(HELPER_CHAT.to_owned());
+    let (shell, cx) = shell_window_with(&rig, true, vec![one_to_one(HELPER_CHAT, 300)]);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(HELPER_CHAT.to_owned(), window, cx)));
+    cx.run_until_parked();
+    assert!(bounds(cx, "chat-bot-intro").is_some());
+    assert!(bounds(cx, "history-top").is_some(), "older messages aren't synced yet");
+}
+
 /// A bot's chat that holds only an event no row draws (the bot added as a member) still shows the app's intro, as
 /// Teams shows a new conversation.
 #[test]
@@ -1164,17 +1183,23 @@ fn flows_app() -> StoreApp {
 const FLOWS: &str = "00000000-0000-4000-8000-00000000a0f1";
 const FLOWS_BOT: &str = "00000000-0000-4000-8000-00000000b0f1";
 
+/// The line that says the account added the app `app` to the group chat.
+fn app_added_line(id: i64, app: &str) -> teams_store::Message {
+    let mut added = text_message(GROUP_CHAT, id, GROUP_CHAT, None);
+    added.message_type = "ThreadActivity/AddCustomApp".to_owned();
+    added.content = format!(
+        "<AddCustomApp><eventtime>{id}</eventtime><initiator>8:orgid:{ME_ID}</initiator><target>{app}</target>\
+         <targetName>Made-up Flows</targetName><initiatorType>User</initiatorType></AddCustomApp>"
+    );
+    added
+}
+
 /// As in Teams, the line of an app added to a chat has a button for the app's search command ("Search"), which opens
 /// that command in the compose box's apps flyout.
 #[test]
 fn an_added_app_s_line_offers_its_search_command() {
     let rig = Rig::start();
-    let mut added = text_message(GROUP_CHAT, 100, GROUP_CHAT, None);
-    added.message_type = "ThreadActivity/AddCustomApp".to_owned();
-    added.content = format!(
-        "<AddCustomApp><eventtime>100</eventtime><initiator>8:orgid:{ME_ID}</initiator><target>{FLOWS}</target>\
-         <targetName>Made-up Flows</targetName><initiatorType>User</initiatorType></AddCustomApp>"
-    );
+    let added = app_added_line(100, FLOWS);
     rig.core
         .messages
         .lock()
@@ -1214,6 +1239,49 @@ fn an_added_app_s_line_offers_its_search_command() {
             teams_proto::InvokeKind::Query { command, .. } if command == "searchQuery"
         )),
         "the search runs at once, as its command says"
+    );
+}
+
+/// An app added while the chat is open, or once a read held no app, gets its line's button: the view reads the chat's
+/// apps again for a line whose app the last read did not hold.
+#[test]
+fn a_later_app_line_reads_the_chat_s_apps_again() {
+    let rig = Rig::start();
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .insert(GROUP_CHAT.to_owned(), vec![app_added_line(100, FLOWS)]);
+    *rig.core.extension_apps.lock().unwrap() = vec![teams_proto::ExtensionApp {
+        store: flows_app(),
+        installed: true,
+    }];
+    let (shell, cx) = shell_window(&rig, true);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(GROUP_CHAT.to_owned(), window, cx)));
+    cx.run_until_parked();
+    assert!(bounds(cx, "app-added-action-100-0").is_none(), "the read held no app");
+    *rig.core.chat_apps.lock().unwrap() = vec![flows_app()];
+    let later = app_added_line(200, FLOWS);
+    rig.core
+        .messages
+        .lock()
+        .unwrap()
+        .get_mut(GROUP_CHAT)
+        .expect("the chat's messages")
+        .push(later.clone());
+    rig.send(Event::Message {
+        conversation: GROUP_CHAT.to_owned(),
+        id: later.id.clone(),
+        change: teams_core::MessageChange::New,
+        applied: teams_store::Applied::Inserted,
+        message: Some(Box::new(later)),
+        source: teams_core::Source::Delivery,
+    });
+    cx.run_until_parked();
+    assert!(bounds(cx, "app-added-action-200-0").is_some(), "the new line's Search");
+    assert!(
+        bounds(cx, "app-added-action-100-0").is_some(),
+        "the old line's Search too"
     );
 }
 

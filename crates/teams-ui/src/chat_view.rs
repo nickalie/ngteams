@@ -1180,6 +1180,8 @@ enum Load {
 #[derive(Default)]
 struct Loading {
     syncing: Option<Task<()>>,
+    /// The sync on open failed: an empty chat may hold history, so its intro leaves the unsynced row in place.
+    open_sync_failed: bool,
     window: Option<Task<()>>,
     older: Option<Task<()>>,
     generation: u64,
@@ -1665,8 +1667,13 @@ impl ChatView {
             return;
         }
         let (core, conversation) = (Arc::clone(&self.core), self.conversation.clone());
-        self.loading.syncing = Some(cx.spawn(async move |_: WeakEntity<Self>, _: &mut AsyncApp| {
-            let _ = core.sync_conversation(conversation).await;
+        self.loading.syncing = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if core.sync_conversation(conversation).await.is_err() {
+                let _ = this.update(cx, |view, cx| {
+                    view.loading.open_sync_failed = true;
+                    cx.notify();
+                });
+            }
         }));
     }
 
@@ -4386,8 +4393,9 @@ impl ChatView {
         let palette = theme::current(cx);
         match self.items.get(index) {
             // the empty notes' or bot chat's intro takes the place of the top row: a new conversation has no history
-            Some(Item::Top(History::Complete | History::Unsynced))
-                if self.notes_intro_shown() || self.bot_intro_shown() =>
+            Some(Item::Top(history @ (History::Complete | History::Unsynced)))
+                if (self.notes_intro_shown() || self.bot_intro_shown())
+                    && (*history == History::Complete || !self.loading.open_sync_failed) =>
             {
                 div().into_any_element()
             }

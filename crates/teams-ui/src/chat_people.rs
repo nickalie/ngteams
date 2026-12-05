@@ -212,7 +212,7 @@ pub enum ChatPeopleEvent {
     AddToDraft(Vec<Recipient>),
     /// A person's row clicked: the chat with them alone, as Teams opens it.
     OpenChat(Recipient),
-    /// "Add agents": the Store, whose "Add to a chat" adds an app to this chat.
+    /// "Add agents": the Store, whose "Add to a chat" picks a chat to add an app to.
     AddAgents,
 }
 

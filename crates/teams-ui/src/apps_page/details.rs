@@ -540,23 +540,27 @@ const DESCRIPTION_TAGS: [&str; 24] = [
     "del",
 ];
 
-/// The tags that `parse_html` drops, or draws as a picture placeholder: a description with only these is HTML too.
-const SANITIZED_TAGS: [&str; 16] = [
-    "img", "script", "style", "template", "iframe", "frame", "frameset", "object", "embed", "noembed", "noframes",
-    "head", "title", "meta", "link", "base",
+/// The empty tags that `parse_html` drops, or draws as a picture placeholder: a description with only these is HTML too.
+const SANITIZED_TAGS: [&str; 6] = ["img", "frame", "embed", "meta", "link", "base"];
+
+/// The tags that `parse_html` drops with their content. HTML reads an unclosed one to the end of the text, so only one
+/// with its closing tag makes a description HTML: else "new <title>" would hide the rest of a plain description.
+const SANITIZED_PAIRED_TAGS: [&str; 10] = [
+    "script", "style", "template", "iframe", "frameset", "object", "noembed", "noframes", "head", "title",
 ];
 
-/// Whether `text` holds one of [`DESCRIPTION_TAGS`] or [`SANITIZED_TAGS`]: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own,
-/// and its line feeds are lines, which HTML would join.
+/// Whether `text` holds one of [`DESCRIPTION_TAGS`] or [`SANITIZED_TAGS`], or one of [`SANITIZED_PAIRED_TAGS`] with
+/// its closing tag: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own, and its line feeds are lines,
+/// which HTML would join.
 fn has_markup(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let closed = |name: &str| lower.contains(&format!("</{}", name.to_ascii_lowercase()));
     text.match_indices('<').any(|(at, _)| {
         let tag = text[at + 1..].strip_prefix('/').unwrap_or(&text[at + 1..]);
         let name_end = tag.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tag.len());
         let (name, rest) = tag.split_at(name_end);
-        DESCRIPTION_TAGS
-            .iter()
-            .chain(&SANITIZED_TAGS)
-            .any(|known| known.eq_ignore_ascii_case(name))
+        let known = |tags: &[&str]| tags.iter().any(|known| known.eq_ignore_ascii_case(name));
+        (known(&DESCRIPTION_TAGS) || known(&SANITIZED_TAGS) || (known(&SANITIZED_PAIRED_TAGS) && closed(name)))
             && rest.starts_with(['>', ' ', '/', '\t', '\n'])
     })
 }
@@ -668,6 +672,12 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_description_with_an_unclosed_raw_text_tag_keeps_its_lines_and_words() {
+        let plain = "Type \"new <title>\" to create a task.\nType \"list\" to see them.";
+        assert_eq!(lines(plain).join("\n"), plain);
+    }
+
+    #[test]
     fn markup_is_one_of_the_description_tags() {
         for html in [
             "<p>x</p>",
@@ -685,7 +695,15 @@ mod tests {
         ] {
             assert!(super::has_markup(html), "{html}");
         }
-        for plain in ["Q&A", "a<b", "use <your name>", "<pre>", "x <", "<"] {
+        for plain in [
+            "Q&A",
+            "a<b",
+            "use <your name>",
+            "<pre>",
+            "x <",
+            "<",
+            "new <title> or <style>",
+        ] {
             assert!(!super::has_markup(plain), "{plain}");
         }
     }
