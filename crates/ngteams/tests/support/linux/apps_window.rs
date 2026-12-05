@@ -1236,7 +1236,8 @@ fn agent_definitions() -> [Value; 4] {
         json!({"id": HOSTILE_BARE, "name": "Made-up Bare Markup", "developerName": "Made-up Maker", "version": "1.0.0",
                "shortDescription": "Its description has only unknown tags", "accentColor": "#8764b8",
                "longDescription": format!(concat!(
-                   "Made-up text <img src=\"{picture}\" onerror=\"alert(1)\"><script>alert(1)</script>",
+                   "Made-up text <img src=\"{picture}\" onerror=\"alert(1)\">",
+                   "<script src=\"{picture}\">alert(1)</script>",
                    "<style>p {{ background: url({picture}) }}</style><iframe src=\"{picture}\"></iframe> ends here."),
                    picture = picture)}),
     ]
