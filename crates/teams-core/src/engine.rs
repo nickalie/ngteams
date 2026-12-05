@@ -823,6 +823,8 @@ enum Request {
     UploadPicture(String, teams_proto::PastedPicture, Responder<String>),
     /// A person's profile card, by their MRI ([`crate::profile_card`]).
     ProfileCard(String, Responder<crate::ProfileCard>),
+    /// The preview of a link the compose box holds ([`crate::pictures`]).
+    LinkPreview(String, Responder<Option<teams_proto::UrlPreview>>),
     /// What a meeting left, by its chat ([`crate::recap`]).
     MeetingContents(String, Responder<Vec<teams_proto::MeetingContent>>),
     /// A meeting transcript's `WebVTT`, by its address on its item ([`crate::recap`]).
@@ -2003,6 +2005,14 @@ impl EngineRequests {
         self.ask(|reply| Request::ProfileCard(mri, reply))
     }
 
+    /// The preview of the link `url`, read now as Teams' compose box reads it (`urlp/v1/url/richInfo` on the account's
+    /// async gateway, [`crate::pictures`]): `None` for a link the gateway has no preview of, or a read that failed. Only
+    /// the link goes out, and nothing is stored.
+    pub fn link_preview(&self, url: impl Into<String>) -> Reply<Option<teams_proto::UrlPreview>> {
+        let url = url.into();
+        self.ask(|reply| Request::LinkPreview(url, reply))
+    }
+
     /// What the meeting whose chat is `thread` left (its recordings and transcripts), as its recap lists it, read now
     /// ([`crate::recap`]): [`EngineError::RecapUnread`] when it can't be read.
     pub fn meeting_contents(&self, thread: impl Into<String>) -> Reply<Vec<teams_proto::MeetingContent>> {
@@ -2768,6 +2778,7 @@ where
     fn on_more_lookups(&mut self, request: Request) {
         match request {
             Request::ProfileCard(mri, reply) => self.profile_cards.card(mri, reply),
+            Request::LinkPreview(url, reply) => self.pictures.link_preview(&url, reply),
             Request::Person(mri, reply) => {
                 let person = self.profiles.person(&self.store, &mri);
                 let _ = reply.send(person.map_err(EngineError::from));
@@ -2839,6 +2850,7 @@ where
             | Request::BotInvoke { .. }
             | Request::MeetingAvailability { .. }
             | Request::ProfileCard(..)
+            | Request::LinkPreview(..)
             | Request::Person(..)) => self.on_more_lookups(request),
             Request::Invitable { query, reply } => match self.store.profiles_named(&query, INVITABLE) {
                 Ok(named) => self.calendar.invitable(named, reply),

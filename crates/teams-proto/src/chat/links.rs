@@ -10,8 +10,9 @@
 //!   service: `https://<region>-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=<the page's picture>`)
 //!   and `previewMetadata` (`width` and `height` of that picture, as numbers like `320.0`).
 //! - **Read strictly**: an entry is a preview only when its `@type` is the link's, its `url` an `http` or `https` URL,
-//!   `previewenabled` isn't `false` and its `preview` has a title; a link whose preview the sender turned off, or one
-//!   sent before its preview was read (`"preview": {"previewurl": ""}`, as the compose box sends one), draws no card.
+//!   `previewenabled` isn't `false` and its `preview` has a title and a picture or a description; a link whose preview
+//!   the sender turned off, one sent before its preview was read (`"preview": {"previewurl": ""}`, as the compose box
+//!   sends one), or one whose page had only a title (Teams drew no card for it) draws no card.
 //!   An entry of another shape is left out: the link itself stays in the text.
 
 use serde_json::{Map, Value};
@@ -88,11 +89,15 @@ fn read_entry(entry: &Map<String, Value>) -> Option<LinkPreview> {
         .get("previewMetadata")
         .and_then(Value::as_object)
         .and_then(|metadata| Some((side(metadata.get("width"))?, side(metadata.get("height"))?)));
+    let description = text(preview.get("description"));
+    if picture.is_none() && description.is_none() {
+        return None;
+    }
     Some(LinkPreview {
         url: url.to_owned(),
         site,
         title,
-        description: text(preview.get("description")),
+        description,
         picture,
         picture_size,
     })

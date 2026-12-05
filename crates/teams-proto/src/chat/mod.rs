@@ -32,7 +32,7 @@ mod read;
 
 pub use autolink::{FoundLink, find_links};
 pub use code::{CODE_BLOCK_ITEMTYPE, Code, CodeRun, Token, language_of};
-pub use compose::{AppCard, ComposeError, MessageText, sticker_message};
+pub use compose::{AppCard, ComposeError, MessageText, first_web_link, sticker_message};
 pub use email::{EmailDetails, EmailUser, SHOWN_RECIPIENTS, is_email_link, subject};
 pub use event::{
     AppAdded, CALL_MEDIA_PREFIX, CallEnd, CallStart, ChatEvent, ChatPolicy, MeetingTimes, Member, Members, Recording,

@@ -104,6 +104,8 @@ pub struct MessageText {
     cards: Option<Box<(Vec<AppCard>, usize)>>,
     /// Files shared on from other messages, each its entry as a share posts it ([`crate::chat::share_entry`]).
     shared: Vec<Value>,
+    /// The preview of the text's first web link that the box read, and whether the user left it on.
+    link_preview: Option<Box<(crate::UrlPreview, bool)>>,
     text: RichText,
     mentioned: BTreeMap<String, Mri>,
     /// The app of each bot it mentions, by the bot's MRI.
@@ -198,6 +200,7 @@ impl MessageText {
             files: Vec::new(),
             cards: None,
             shared: Vec::new(),
+            link_preview: None,
             text,
             mentioned: table,
             bots,
@@ -227,8 +230,14 @@ impl MessageText {
             pictures_on(cloud, &mut text.nodes);
         }
         let cards = self.cards.map(|cards| cards.0).unwrap_or_default();
-        Self::build(cloud, text, self.mentioned, &self.bots)
-            .map(|text| text.with_files(self.files).with_cards(cards).with_shared(self.shared))
+        let link_preview = self.link_preview;
+        Self::build(cloud, text, self.mentioned, &self.bots).map(|text| {
+            let text = text.with_files(self.files).with_cards(cards).with_shared(self.shared);
+            match link_preview {
+                Some(preview) if preview.0.is_in(cloud) => text.with_link_preview(preview.0, preview.1),
+                _ => text,
+            }
+        })
     }
 
     /// Plain text as one paragraph, no mention.
@@ -295,6 +304,24 @@ impl MessageText {
     pub fn with_shared(mut self, entries: Vec<Value>) -> Self {
         self.shared = entries;
         self
+    }
+
+    /// The text with `preview`, the preview the box read of its first web link, and whether the user left it on
+    /// (`enabled`; the box's "Remove URL Preview" turns it off). `properties.links` carries it when its link is the
+    /// text's first web link; the text keeps none of another link.
+    #[must_use]
+    pub fn with_link_preview(mut self, preview: crate::UrlPreview, enabled: bool) -> Self {
+        self.link_preview =
+            (first_web_link(&self.text.nodes) == Some(preview.url.as_str())).then(|| Box::new((preview, enabled)));
+        self
+    }
+
+    /// The preview it carries of its first web link, and whether it is on ([`Self::with_link_preview`]).
+    #[must_use]
+    pub fn link_preview(&self) -> Option<(&crate::UrlPreview, bool)> {
+        self.link_preview
+            .as_deref()
+            .map(|(preview, enabled)| (preview, *enabled))
     }
 
     /// The entries of the files it shares on ([`Self::with_shared`]).
@@ -373,17 +400,23 @@ impl MessageText {
     }
 
     /// `properties.links` as sent: a JSON string of a list with the entry of the text's first web link, outside a
-    /// quote, as the web client sends it before it read the link's preview (`docs/protocol/chat.md`, "Lines and
-    /// links"); `[]` for a text with none.
+    /// quote; `[]` for a text with none. The entry's `preview` is the one the box read ([`Self::with_link_preview`]):
+    /// its `previewurl` (empty without a picture), `title` and `description`, `previewenabled` `false` once the user
+    /// removed it. Without one it is `{"previewurl": ""}`, as the web client sends a link before its preview is read
+    /// (`docs/protocol/chat.md`, "Lines and links", "A link's preview in the compose box").
     pub(crate) fn links_property(&self) -> String {
         let entries: Vec<Value> = first_web_link(&self.text.nodes)
             .map(|url| {
+                let (preview, enabled) = match self.link_preview() {
+                    Some((preview, enabled)) => (preview_entry(preview), enabled),
+                    None => (json!({"previewurl": ""}), true),
+                };
                 json!({
                     "@type": crate::chat::HYPERLINK_TYPE,
                     "itemid": "0",
                     "url": url,
-                    "previewenabled": true,
-                    "preview": {"previewurl": ""},
+                    "previewenabled": enabled,
+                    "preview": preview,
                 })
             })
             .into_iter()
@@ -408,6 +441,9 @@ struct Stored {
     cards: Vec<AppCard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared: Vec<Value>,
+    /// The preview of the first web link, and whether it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_preview: Option<(crate::UrlPreview, bool)>,
     text: RichText,
     mentioned: BTreeMap<String, String>,
     /// The app of each bot mentioned, by the bot's MRI.
@@ -442,10 +478,16 @@ impl TryFrom<Stored> for MessageText {
                 .map(|(item_id, mri)| (item_id, Mri::new(mri))),
             &bots,
         )
-        .map(|text| {
-            text.with_files(stored.files)
+        .and_then(|text| {
+            let text = text
+                .with_files(stored.files)
                 .with_cards(stored.cards)
-                .with_shared(stored.shared)
+                .with_shared(stored.shared);
+            match stored.link_preview {
+                Some((preview, _)) if !preview.is_in(&cloud) => Err(ComposeError::FileCloud),
+                Some((preview, enabled)) => Ok(text.with_link_preview(preview, enabled)),
+                None => Ok(text),
+            }
         })
     }
 }
@@ -457,6 +499,7 @@ impl From<MessageText> for Stored {
             files: text.files,
             cards: text.cards.map(|cards| cards.0).unwrap_or_default(),
             shared: text.shared,
+            link_preview: text.link_preview.map(|preview| *preview),
             text: text.text,
             mentioned: text
                 .mentioned
@@ -1067,7 +1110,8 @@ pub fn sticker_message(sticker: Sticker) -> RichText {
 }
 
 /// The `href` of the first `http` or `https` link in `nodes`, a quote's left out.
-fn first_web_link(nodes: &[Node]) -> Option<&str> {
+#[must_use]
+pub fn first_web_link(nodes: &[Node]) -> Option<&str> {
     nodes.iter().find_map(|node| match node {
         Node::Link { href, .. } if Url::parse(href).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) => {
             Some(href.as_str())
@@ -1081,6 +1125,19 @@ fn first_web_link(nodes: &[Node]) -> Option<&str> {
         Node::Table(table) => table.rows.iter().flatten().find_map(|cell| first_web_link(&cell.nodes)),
         _ => None,
     })
+}
+
+/// A read preview as a `properties.links` entry's `preview`: `previewurl` (empty without a picture), `title`, and
+/// `description` when the page has one.
+fn preview_entry(preview: &crate::UrlPreview) -> Value {
+    let mut entry = json!({
+        "previewurl": preview.picture.as_deref().unwrap_or(""),
+        "title": preview.title,
+    });
+    if let (Some(description), Some(object)) = (&preview.description, entry.as_object_mut()) {
+        object.insert("description".to_owned(), json!(description));
+    }
+    entry
 }
 
 /// The `title` the web client gives a link: its address as a URL parser writes it (`https://www.example.net/` of

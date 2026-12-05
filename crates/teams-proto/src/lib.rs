@@ -172,7 +172,7 @@ pub use team_read::{
     TeamTags, TeamThread,
 };
 pub use thumbnail::{FileThumbnails, THUMBNAIL_HOST_SUFFIX, ThumbnailLink, is_thumbnail_link};
-pub use urlp::LinkPreviewPicture;
+pub use urlp::{LinkPreviewPicture, UrlPreview, UrlPreviewRead};
 pub use write::{
     ACTIVITY_FEED, AcceptCall, AcceptParts, AcceptTransfer, AcknowledgeAcceptance, AcknowledgeMediaAnswer,
     AddChatMembers, AddParts, AddToCall, AnswerMedia, AnswerMediaParts, AppDefinition, ApplyChannelParameters,

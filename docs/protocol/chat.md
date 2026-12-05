@@ -831,16 +831,49 @@ screenshot of Teams.
   percent-encoded>`. A link the compose box sent before its preview was read carries only `"preview": {"previewurl":
   ""}` ([Lines and links](#lines-and-links-chat-shapes)).
 - **How Teams draws it**: a card under the message's text, in the bubble: the picture on the left (cropped to fill),
-  beside it the title (semibold, one line), the description (two lines at most) and the site (the link's host,
-  muted), on a surface a shade off the bubble's with rounded corners; a click opens the link. No card for a link whose
-  preview is off or has no title.
+  beside it the title (14 px semibold, one line), the description (12 px, two lines at most) and the site (the link's
+  host, 12 px, muted), on a surface a shade off the bubble's with rounded corners; a click opens the link. No card for
+  a link whose preview is off, has no title, or has a title alone (no picture and no description, seen 2026-12-05).
 - **Where the picture is read**: the web client asks the URL preview service on the async gateway with the `ic3`
-  bearer token and `x-ms-migration: True` (its `urlp/v1/url/info` read in `chat-shapes`); the native client reads the
+  bearer token and `x-ms-migration: True` (its `urlp/v1/url/richInfo` read); the native client reads the
   thumbnail the entry names in that form (`teams_proto::LinkPreviewPicture` on `Service::Ams`), the page's picture
   link the only thing it sends. That read's answer hasn't been seen live; a card whose picture can't be read is drawn
   without it.
 - **Another form**: a link that an app card stands for (a YouTube link) has `previewenabled: false` and a `previewurl`
   in the gateway's `urlp/v1/url/content?url=<picture>` form (seen live 2026-11-16, [App cards](#app-cards)).
+
+### A link's preview in the compose box
+
+Seen live on 2026-12-05 (`team-manage` steps, lab a in its 1:1 chat with b, b's page read after). The fixture
+`tests/fixtures/chatsvc/link-preview-compose.json` has the shapes with made-up values.
+
+- **When it is read**: when the box makes a link of a web address (a space after it, as in [Lines and
+  links](#lines-and-links-chat-shapes)), the web client reads the preview of that link. Before that, nothing is read.
+- **The read**: `GET https://<region>-prod.asyncgw.teams.microsoft.com/urlp/v1/url/richInfo?url=<link>` with the
+  `ic3` bearer token (audience `https://ic3.teams.office.com`) and `x-ms-migration: True`. The answer is JSON: `name`
+  (the site), `icon`, `status_code` (a string), `cards` (`[]`), and `urlInfo`. `urlInfo` holds `url`, `target_url`
+  (after redirects), `site`, `title` (as the page has it, with its line breaks and spaces), `description`, `favicon`,
+  `thumbnail` (the gateway's `urlp/v1/url/image/Thumbnail?url=<the page's picture>`), `largethumbnail` and their
+  sizes. A page with no picture had `thumbnail` `""` and no `description`.
+- **The box's card**: under the text in the box, the card that a message shows ([Link previews](#link-previews)),
+  460 by 96 px, with a close mark at its top right, labelled "Remove URL Preview". The box read the card's picture
+  from the gateway with its cookie, in the form `urlp/v1/<user's object id>/url/image/Thumbnail?url=<picture>`. A page
+  with a title alone showed no card.
+- **The send**: `properties.links` has the first link's entry with the preview the box read: `preview` is
+  `previewurl` (the answer's `thumbnail`, `""` without one), `title` (as answered, not trimmed) and `description` (only
+  when the page has one). No `previewMetadata`. With the card removed, the entry is the same with `previewenabled`
+  `false`. A page with a title alone was sent with its title and `previewurl` `""`, `previewenabled` `true`.
+- **The reader** (b) draws the card under the text, without a close mark. b drew no card for the removed preview and
+  for the title-only one.
+- **The sender's own card** also has the close mark. A click on it sends `PUT
+  v1/users/ME/conversations/<chat>/messages/<id>/properties?name=links` with `{"links": "<the list as a JSON
+  string>"}`: the entry with `previewenabled` `false` and `previewmeta` `null` added to its preview. The card then goes
+  away for everyone.
+- **The native client** reads the preview with `teams_proto::UrlPreviewRead` on `Service::Ams` when the editor makes
+  the first web link (`teams_ui::compose`, its `link_preview` module), and draws the card with "Remove URL preview".
+  The send carries the preview (`MessageText::with_link_preview`): on, off after a removal, or the title-only one. A
+  preview not read yet is sent as `{"previewurl": ""}`. An edit reads no preview. The card on a sent message has no
+  close mark yet (that write is not built).
 
 ## App cards
 
@@ -1485,9 +1518,8 @@ Fixture: `tests/fixtures/chatsvc/lines.json`.
   stays plain when it is saved, until the user types or deletes text in it. A pasted link keeps its address. Its
   rule takes out the end punctuation and closing brackets also after a paste. It also draws a web address in a
   received message's plain text as a link.
-- With a link in the compose box the client asked the async gateway for its preview, `GET
-  /urlp/v1/url/info?url=<url>` (a read: the gateway fetched the URL and answered its title, status and favicon;
-  [endpoints.md](endpoints.md)). The native client doesn't ask for previews.
+- With a link in the compose box the client asked the async gateway for its preview
+  ([A link's preview in the compose box](#a-links-preview-in-the-compose-box)).
 
 ### A mention in the group chat (chat-shapes)
 

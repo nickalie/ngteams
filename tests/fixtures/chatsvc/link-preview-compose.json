@@ -1,0 +1,54 @@
+{
+  "_synthetic": "Written synthetic-from-capture, made-up values: the compose box's read of a link's preview and the links entries of the messages sent after it (team-manage steps, lab a in its 1:1 chat with b, 2026-12-05). Every site, title, description and id here is made up; only the shape is the capture's. richInfo is the async gateway's answer to GET urlp/v1/url/richInfo?url=<link>: name, icon, status_code (a string), cards, and urlInfo with url, target_url, size, status_code, content_type, site, category, title (untrimmed, as answered), description, favicon, favicon_meta, thumbnail (the gateway's urlp Thumbnail link of the page's picture), thumbnail_meta, largethumbnail, largethumbnail_meta and user_pic. titleOnly is the answer for a page with a title alone (no description, thumbnail \"\"). sent holds properties.links of three sends: the preview left on, the preview removed with the card's close mark (previewenabled false, the preview kept), and the title-only preview (previewurl \"\", no description).",
+  "url": "https://www.example.org",
+  "richInfo": {
+    "name": "example.org",
+    "icon": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Favicon?url=https%3a%2f%2fexample.org%2ffavicon-16x16.png",
+    "status_code": "200",
+    "cards": [],
+    "urlInfo": {
+      "url": "https://www.example.org",
+      "target_url": "https://example.org/",
+      "size": "12345",
+      "status_code": "200",
+      "content_type": "text/html",
+      "site": "example.org",
+      "category": "generic",
+      "title": "\n            A Made-up Example Site\n        ",
+      "description": "A made-up description of a made-up site.",
+      "favicon": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Favicon?url=https%3a%2f%2fexample.org%2ffavicon-16x16.png",
+      "favicon_meta": {"width": 16, "height": 16},
+      "thumbnail": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg",
+      "thumbnail_meta": {"width": 240, "height": 240},
+      "largethumbnail": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/LargeThumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg",
+      "largethumbnail_meta": {"width": 480, "height": 480},
+      "user_pic": ""
+    }
+  },
+  "titleOnly": {
+    "name": "docs.example.org",
+    "icon": "",
+    "status_code": "200",
+    "cards": [],
+    "urlInfo": {
+      "url": "https://docs.example.org",
+      "target_url": "https://docs.example.org/stable/",
+      "size": "2345",
+      "status_code": "200",
+      "content_type": "text/html",
+      "site": "docs.example.org",
+      "category": "generic",
+      "title": "Made-up Documentation",
+      "favicon": "",
+      "favicon_meta": {"width": 32, "height": 32},
+      "thumbnail": "",
+      "largethumbnail": "",
+      "user_pic": ""
+    }
+  },
+  "sent": {
+    "on": [{"@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": "https://www.example.org", "previewenabled": true, "preview": {"previewurl": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg", "title": "\n            A Made-up Example Site\n        ", "description": "A made-up description of a made-up site."}}],
+    "removed": [{"@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": "https://www.example.org", "previewenabled": false, "preview": {"previewurl": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg", "title": "\n            A Made-up Example Site\n        ", "description": "A made-up description of a made-up site."}}],
+    "titleOnly": [{"@type": "http://schema.skype.com/HyperLink", "itemid": "0", "url": "https://docs.example.org", "previewenabled": true, "preview": {"previewurl": "", "title": "Made-up Documentation"}}]
+  }
+}

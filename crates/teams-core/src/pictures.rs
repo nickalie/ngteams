@@ -24,6 +24,8 @@
 //!   ([`AppPicture::of`]), is answered `None` with nothing read.
 //! - A desktop banner asks for an app's tile only as kept or cached ([`Pictures::cached_app_picture`]): never read.
 //! - Nothing is sent but the reads.
+//! - **A link's preview** ([`Pictures::link_preview`]): the compose box's read of what the gateway says of a link
+//!   ([`teams_proto::UrlPreviewRead`]), never kept; a failed read is no preview.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -292,6 +294,23 @@ impl<C: Credentials + 'static> Pictures<C> {
                 });
             }
         }
+    }
+
+    /// Answers `reply` with the preview of the link `url` ([`teams_proto::UrlPreviewRead`]), read now; `None` for a
+    /// link no read can name, a failed read or an answer without a preview.
+    pub(crate) fn link_preview(&self, url: &str, reply: Responder<Option<teams_proto::UrlPreview>>) {
+        let Some(read) = teams_proto::UrlPreviewRead::of(url) else {
+            let _ = reply.send(Ok(None));
+            return;
+        };
+        let client = Arc::clone(&self.client);
+        tokio::task::spawn_local(async move {
+            let preview = match client.read(&read).await {
+                Ok(answer) => read.read_answer(client.transport().cloud(), &answer),
+                Err(_) => None,
+            };
+            let _ = reply.send(Ok(preview));
+        });
     }
 
     fn ask<P: PictureRead>(&self, kept_by: &Rc<RefCell<Kept<P>>>, picture: P, reply: Responder<Option<PictureBytes>>) {
