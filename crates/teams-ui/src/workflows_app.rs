@@ -47,8 +47,7 @@ pub fn bot_avatar(side: f32, palette: Palette) -> gpui::Div {
 /// The account's chat with the Workflows bot.
 #[must_use]
 pub fn bot_chat(me: &str) -> Option<String> {
-    let account = me.strip_prefix("8:orgid:")?;
-    Some(format!("19:{account}_{WORKFLOWS_BOT}@unq.gbl.spaces"))
+    crate::chat_list::bot_chat_ids(me, &format!("28:{WORKFLOWS_BOT}")).map(|[teams, _]| teams)
 }
 
 /// The Workflows app's page (see the module docs).

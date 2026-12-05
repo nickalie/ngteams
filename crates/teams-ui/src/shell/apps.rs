@@ -137,7 +137,7 @@ impl Shell {
         if let Some(chat) = self.list.read(cx).one_to_one_with(bot).map(str::to_owned) {
             return self.open_chat(chat, window, cx);
         }
-        let Some([teams, ordered]) = bot_chat_ids(self.core.me(), bot) else {
+        let Some([teams, ordered]) = crate::chat_list::bot_chat_ids(self.core.me(), bot) else {
             return;
         };
         if teams == ordered {
@@ -163,7 +163,7 @@ impl Shell {
     }
 
     /// [`Self::open_app_details`], from `chat` (the app's bot's chat, whose About opened it): the app is the account's,
-    /// and Open goes back to that chat.
+    /// and Open goes back to that chat (Workflows: to its Home).
     pub(super) fn open_app_details_from(
         &mut self,
         store: teams_proto::StoreApp,
@@ -285,19 +285,4 @@ impl Shell {
             .into_any_element(),
         )
     }
-}
-
-/// The two ids a 1:1 chat of `me` with `bot` (`28:<id>`) can have: Teams' (`19:<me>_<bot>@unq.gbl.spaces`) and an own
-/// server's (the two ids in order).
-#[must_use]
-pub fn bot_chat_ids(me: &str, bot: &str) -> Option<[String; 2]> {
-    let me = me.strip_prefix("8:")?;
-    let me = me.strip_prefix("orgid:").unwrap_or(me);
-    let bot = bot.strip_prefix("28:")?;
-    let mut ordered = [me, bot];
-    ordered.sort_unstable();
-    Some([
-        format!("19:{me}_{bot}@unq.gbl.spaces"),
-        format!("19:{}_{}@unq.gbl.spaces", ordered[0], ordered[1]),
-    ])
 }

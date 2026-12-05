@@ -4,9 +4,8 @@
 //! - **The flyout**: "People" over a 1:1 chat's two, "People (<n>)" over a group chat's; each with their picture or
 //!   initials, their presence on its corner and the account's own marked "You" under its name. A group chat's bots
 //!   are not among its people: "Agents (<n>)" lists them under, each by its app's name and tile (seen 2026-12-04).
-//!   Under a rule, a 1:1
-//!   chat offers "Start a group chat", a group chat (and a new group chat not made yet) "Add people". The read-only
-//!   mode offers neither: it writes nothing.
+//!   Under a rule, a 1:1 chat offers "Start a group chat", a group chat (and a new group chat not made yet) "Add
+//!   people". The read-only mode offers neither: it writes nothing.
 //! - **The picker** ("Start a group chat", or "Add" for a group chat): "Enter a name, email, or tag" finds the people
 //!   the account has a 1:1 chat with and the people the directory finds (the service's suggestions, a moment after
 //!   the typing stops), then the group chats whose names hold what was typed; none while nothing is typed. Up and
@@ -222,7 +221,8 @@ pub struct ChatPeople {
     /// The chat (empty for a new group chat not made yet).
     chat: String,
     of: PeopleOf,
-    /// The account first, then the others as the store lists them (a 1:1 chat's partner when it lists nobody else).
+    /// The account first, then the others as the store lists them (a 1:1 chat's partner when it lists nobody else);
+    /// a group chat's bots are in `agents`, not here.
     members: Vec<Person>,
     /// A group chat's bots, with their apps as the engine finds them.
     agents: Vec<Agent>,

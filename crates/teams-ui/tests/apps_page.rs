@@ -1,8 +1,9 @@
 //! The rail's Store on GPUI's test context, over a fake core (`teams_ui::apps_page`): it shows only while the cloud
 //! serves apps; its sections and search; an app's details and Add, which adds it for the account and opens its bot's
 //! chat; "Add to a chat" and its picker's Go, which opens the chat; "Manage your apps" and a chat's apps, whose Remove
-//! asks first; nothing offered that writes in the read-only mode. A bot's chat with the bot its id names, by its app's name and tile, its intro, About and typing
-//! line; a group chat's picker offering its apps' bots and the bot's mention it sends.
+//! asks first; nothing offered that writes in the read-only mode. A bot's chat with the bot its id names, by its app's
+//! name and tile, its intro, About and typing line; a group chat's picker offering its apps' bots and the bot's mention
+//! it sends.
 //!
 //! Every app, chat and id here is made up.
 
@@ -330,9 +331,10 @@ fn an_agent_s_details_offer_add_and_draw_its_description() {
     );
     assert!(bounds(cx, "app-details-about").is_some());
     assert!(bounds(cx, "app-details-capabilities").is_some());
+    *rig.core.user_apps.lock().unwrap() = vec![agent_app()];
     click(cx, "app-details-add");
     assert!(
-        matches!(writes(&rig).as_slice(), [TeamWrite::AddPersonalApp { app }] if app.id() == "00000000-0000-4000-8000-00000000a010"),
+        matches!(writes(&rig).as_slice(), [TeamWrite::AddPersonalApp { app }] if app.id() == AGENT),
         "{:?}",
         writes(&rig)
     );
@@ -340,7 +342,15 @@ fn an_agent_s_details_offer_add_and_draw_its_description() {
         bounds(cx, "app-details-added").is_some(),
         "an agent has no bot chat to open"
     );
+    click(cx, "app-details-close");
+    let page = cx.update(|_, cx| shell.read(cx).apps().cloned()).expect("the page");
+    assert!(
+        cx.update(|_, cx| page.read(cx).added(AGENT)),
+        "the store reads the account's apps again on close"
+    );
 }
+
+const AGENT: &str = "00000000-0000-4000-8000-00000000a010";
 
 /// A made-up copy of Workflows: its bot is the Workflows bot.
 fn workflows_store_app() -> StoreApp {

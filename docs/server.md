@@ -855,8 +855,8 @@ it gets nothing more and posts nowhere there (403).
 
 ### Bot chats and delivery
 
-**A bot chat** is the 1:1 chat `19:<a>_<b>@unq.gbl.spaces` of a person and a bot (the two ids in order), as Teams
-names it. There is no create call: a person's first message to that id makes the chat when the bot's app is enabled
+**A bot chat** is the 1:1 chat `19:<a>_<b>@unq.gbl.spaces` of a person and a bot (the two ids in order; Teams puts
+the person first, `docs/protocol/apps.md`). There is no create call: a person's first message to that id makes the chat when the bot's app is enabled
 and the person may use it (`everyone`, or listed in `users`); otherwise the post is 404 as for any unknown chat. A
 bot makes the same chat with `POST v3/conversations` under the same rule. In the chat's members and thread reads the
 bot is `28:<id>`. A bot's message gets a numeric `clientmessageid` from the server, as a Microsoft bot's message has,

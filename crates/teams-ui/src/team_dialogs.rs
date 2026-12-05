@@ -96,7 +96,7 @@ pub enum TeamDialogEvent {
     },
     /// A chat opens (an app's Open: its bot's chat).
     OpenChat(String),
-    /// An added app's Open while the chat list has no chat with its bot: the bot's chat, found as after Add.
+    /// An added app's Open while the chat list has no chat with its bot, or Workflows' Open: where Add goes.
     OpenAdded(AddedTo),
     /// "Get more apps": the store opens.
     ShowStore,

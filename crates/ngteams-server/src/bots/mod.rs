@@ -134,7 +134,7 @@ fn unsigned_credential(bot: &Bot) -> String {
     crate::apps::digest(&format!("unsigned:{}", bot.secret_hash))
 }
 
-/// The 1:1 chat of `person` and `bot`, as Teams names it: `19:<a>_<b>@unq.gbl.spaces`, the ids in order.
+/// The 1:1 chat of `person` and `bot`: `19:<a>_<b>@unq.gbl.spaces`, the ids in order (Teams puts the person first).
 pub(crate) fn personal_chat(person: &str, bot: &str) -> String {
     let mut ids = [person, bot];
     ids.sort_unstable();

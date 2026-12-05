@@ -1,8 +1,8 @@
 //! A chat's system messages, read from their `messagetype` and content into what Teams draws for them ([`ChatEvent`]):
 //! a call's start and end (`Event/Call`), a meeting recording's state (`RichText/Media_CallRecording`), a transcript
 //! (`RichText/Media_CallTranscript`), and the thread's own events that name people or the chat (`ThreadActivity/…`:
-//! members joined, left or removed, the topic, the meeting chat's policy, an app added to the chat). The shapes are the ones the lab's calls and
-//! the personal build's stores showed (`docs/protocol/chat.md`, "System messages").
+//! members joined, left or removed, the topic, the meeting chat's policy, an app added to the chat). The shapes are the
+//! ones the lab's calls and the personal build's stores showed (`docs/protocol/chat.md`, "System messages").
 //!
 //! A shape no capture showed is no event ([`chat_event`] gives `None`): the view keeps its placeholder for it and never
 //! guesses. `ThreadActivity/AddMember` is read by [`crate::chat::thread_activity`].

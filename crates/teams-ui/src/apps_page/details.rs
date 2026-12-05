@@ -1,10 +1,9 @@
 //! An app's details, as Teams' store dialog shows them: its picture, name and maker; Add (for the account itself),
 //! which then opens its bot's chat as Teams does (Workflows: the app on its Home), or Open once added when it has a
-//! bot (as after Add); "Add
-//! to a chat" and "Add to a team" when its definition allows them; its rating; for an agent, Teams' sparkles and
-//! "Includes an agent and uses AI"; what it is, its HTML drawn as sanitized rich text; "Capabilities in Teams";
-//! "Permissions overview"; its details; and "By using <app>, you agree to the privacy policy, terms of use, and
-//! permissions." with its links.
+//! bot (as after Add); "Add to a chat" and "Add to a team" when its definition allows them; its rating; for an agent,
+//! Teams' sparkles and "Includes an agent and uses AI"; what it is, its HTML drawn as sanitized rich text, else its
+//! plain text with its lines; "Capabilities in Teams"; "Permissions overview"; its details; and "By using <app>, you
+//! agree to the privacy policy, terms of use, and permissions." with its links.
 
 use std::sync::Arc;
 
@@ -32,7 +31,7 @@ pub struct DetailsContext {
     pub rating: Option<Rating>,
     /// Whether the account added it for itself.
     pub added: bool,
-    /// The chat with its bot, when the chat list has one: Open opens it.
+    /// The chat with its bot, when the chat list has one: Open opens it (Workflows: the app on its Home instead).
     pub bot_chat: Option<String>,
     /// Its picture, once drawable.
     pub picture: Option<Arc<RenderImage>>,
@@ -160,10 +159,10 @@ impl AppDetailsDialog {
         let workflows = bot
             .as_ref()
             .is_some_and(|bot| crate::workflows_app::is_workflows_bot(bot.as_str()));
-        match (self.known.bot_chat.clone(), bot) {
-            (Some(chat), _) if !workflows => cx.emit(TeamDialogEvent::OpenChat(chat)),
-            (_, Some(bot)) => cx.emit(TeamDialogEvent::OpenAdded(AddedTo::BotChat(bot))),
-            (Some(chat), None) => cx.emit(TeamDialogEvent::OpenChat(chat)),
+        let chat = self.known.bot_chat.clone().filter(|_| !workflows);
+        match (chat, bot) {
+            (Some(chat), _) => cx.emit(TeamDialogEvent::OpenChat(chat)),
+            (None, Some(bot)) => cx.emit(TeamDialogEvent::OpenAdded(AddedTo::BotChat(bot))),
             (None, None) => {}
         }
     }
@@ -503,14 +502,31 @@ impl AppDetailsDialog {
 }
 
 /// A long description as Teams draws it: its HTML (`<p>`, `<b>`, `<a>`, `<br>`) as sanitized rich text, else its
-/// plain text.
+/// plain text with its lines.
 fn about(text: &str) -> Arc<Rendered> {
-    let rich = if text.contains('<') || text.contains('&') {
+    let rich = if has_markup(text) {
         teams_proto::chat::parse_html(text)
     } else {
         teams_proto::chat::RichText::plain(text)
     };
     Arc::new(rich_text::layout(&rich, &Mentions::default()))
+}
+
+/// The tags store descriptions are written in.
+const DESCRIPTION_TAGS: [&str; 14] = [
+    "p", "br", "b", "strong", "i", "em", "u", "a", "ul", "ol", "li", "div", "span", "h3",
+];
+
+/// Whether `text` holds one of [`DESCRIPTION_TAGS`]: plain text has `&` ("Q&A") and `<` ("use <your name>") of its own,
+/// and its line feeds are lines, which HTML would join.
+fn has_markup(text: &str) -> bool {
+    text.match_indices('<').any(|(at, _)| {
+        let tag = text[at + 1..].strip_prefix('/').unwrap_or(&text[at + 1..]);
+        let name_end = tag.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(tag.len());
+        let (name, rest) = tag.split_at(name_end);
+        DESCRIPTION_TAGS.iter().any(|known| known.eq_ignore_ascii_case(name))
+            && rest.starts_with(['>', ' ', '/', '\t', '\n'])
+    })
 }
 
 fn heading(words: &'static str) -> gpui::Div {
@@ -598,5 +614,30 @@ mod tests {
     #[test]
     fn a_plain_description_keeps_its_lines() {
         assert_eq!(lines("Line one\nLine two").join("\n"), "Line one\nLine two");
+    }
+
+    #[test]
+    fn a_plain_description_with_its_own_ampersand_and_angle_keeps_its_lines_and_words() {
+        assert_eq!(
+            lines("Polls & surveys\nFeatures:\n- Quick polls\nType <your name> or a<b").join("\n"),
+            "Polls & surveys\nFeatures:\n- Quick polls\nType <your name> or a<b"
+        );
+    }
+
+    #[test]
+    fn markup_is_one_of_the_description_tags() {
+        for html in [
+            "<p>x</p>",
+            "x<br/>y",
+            "x<BR>y",
+            "<a href='https://example.com'>x</a>",
+            "x</b>",
+            "<li\n>x",
+        ] {
+            assert!(super::has_markup(html), "{html}");
+        }
+        for plain in ["Q&A", "a<b", "use <your name>", "<pre>", "x <", "<"] {
+            assert!(!super::has_markup(plain), "{plain}");
+        }
     }
 }

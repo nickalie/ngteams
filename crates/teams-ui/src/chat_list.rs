@@ -31,11 +31,11 @@
 //!   the stored teams is left out.
 //! - **Names** (M2 Task 12): a 1:1 chat by the other member's name as the engine has it ([`Core::person`]: their
 //!   profile's, else their newest message's, else one the binary knew); a group or meeting chat by its topic, else its
-//!   other people's first names as Teams joins them ("Evgenia and Sean"), its bots left out. Someone without a name is never shown by
-//!   MRI: "Unknown user", a bot "Bot" (the test call's echo service "Test call"). A 1:1 chat with a bot
-//!   ([`ChatRow::bot`]) is named by the bot's app, as the engine finds it ([`crate::bot_face`]); its id names the bot by
-//!   its bare id, as a person's names them (`19:<account>_<bot>@unq.gbl.spaces`), so the other one is a bot when it is a
-//!   `28:` member, a `28:` sender in the chat, or a bot of an app the engine knows of.
+//!   other people's first names as Teams joins them ("Evgenia and Sean"), its bots left out. Someone without a name is
+//!   never shown by MRI: "Unknown user", a bot "Bot" (the test call's echo service "Test call"). A 1:1 chat with a bot
+//!   ([`ChatRow::bot`]) is named by the bot's app, as the engine finds it ([`crate::bot_face`]); its id names the bot
+//!   by its bare id, as a person's names them (`19:<account>_<bot>@unq.gbl.spaces`), so the other one is a bot when it
+//!   is a `28:` member, a `28:` sender in the chat, or a bot of an app the engine knows of.
 //! - **Avatars** ([`AVATAR`] across): a 1:1 chat's other member's picture, else the initials of a name, else nothing;
 //!   a bot's chat its app's icon on a rounded tile ([`crate::bot_face::tile`]);
 //!   a group chat's two of its other members, half each, as Teams splits it; a meeting chat Teams' calendar. Every
@@ -224,6 +224,21 @@ pub struct HalfFace {
 #[must_use]
 pub fn one_to_one_partner(id: &str, me: &str) -> Option<String> {
     one_to_one_other(id, me).map(|other| format!("8:orgid:{other}"))
+}
+
+/// The two ids a 1:1 chat of `me` with `bot` (`28:<id>`) can have: Teams' (`19:<me>_<bot>@unq.gbl.spaces`) and an own
+/// server's (the two ids in order).
+#[must_use]
+pub(crate) fn bot_chat_ids(me: &str, bot: &str) -> Option<[String; 2]> {
+    let me = me.strip_prefix("8:")?;
+    let me = me.strip_prefix("orgid:").unwrap_or(me);
+    let bot = bot.strip_prefix("28:")?;
+    let mut ordered = [me, bot];
+    ordered.sort_unstable();
+    Some([
+        format!("19:{me}_{bot}@unq.gbl.spaces"),
+        format!("19:{}_{}@unq.gbl.spaces", ordered[0], ordered[1]),
+    ])
 }
 
 /// The bare id of the other one a 1:1 chat's id names, when one of the two is `me`.

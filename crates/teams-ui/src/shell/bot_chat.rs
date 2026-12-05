@@ -33,7 +33,7 @@ impl Shell {
         Some(pane_header_led(Some(lead), row.name.clone(), palette).child(tabs))
     }
 
-    /// A bot chat's About: its app's details over the window, Open going back to the chat.
+    /// A bot chat's About: its app's details over the window, Open going back to the chat (Workflows: to its Home).
     pub fn open_bot_about(&mut self, chat: &str, window: &mut Window, cx: &mut Context<Self>) {
         let app = self
             .list

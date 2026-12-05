@@ -134,7 +134,8 @@ async fn extensions(run: &Running, sdk: &Sdk) {
     card_only(run, sdk, &ordered).await;
 }
 
-/// The result's card sent alone: the bot answers nothing, and its next answer is to the next word.
+/// The result's card sent alone: the bot answers nothing, and its next answer is to the next word, one no earlier
+/// flow asked, so the wait ends only after the bot handled the card.
 async fn card_only(run: &Running, sdk: &Sdk, ordered: &InvokeAnswer) {
     let name = sdk.name;
     let InvokeAnswer::Results { attachments, .. } = ordered else {
@@ -154,7 +155,7 @@ async fn card_only(run: &Running, sdk: &Sdk, ordered: &InvokeAnswer) {
             text,
         })
         .await;
-    let got = ask(run, "markdown", &format!("<strong>bold</strong> from {name}")).await;
+    let got = ask(run, "after the card", &format!("echo from {name}: after the card")).await;
     let empty = format!("echo from {name}:");
     assert!(
         !got.iter().any(|message| plain_text(&message.content).trim() == empty),
