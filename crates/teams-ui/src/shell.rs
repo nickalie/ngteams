@@ -379,6 +379,8 @@ pub struct Shell {
     /// The rail's Store, once it was opened, with its events' subscription.
     apps: Option<Entity<crate::apps_page::AppsPage>>,
     apps_events: Option<Subscription>,
+    /// The apps of the bot chats opened before the chat list has them, by chat id: their headers name the app.
+    unlisted_bots: std::collections::HashMap<String, crate::bot_face::BotApp>,
     /// A dialog of the team pages, while one is open.
     team_dialog: Option<(gpui::AnyView, Subscription)>,
     /// Where the keyboard was when a dialog opened (a team's line, its "..." menu's row, a page's row): it goes back
@@ -519,6 +521,7 @@ impl Shell {
             workflows: workflows::Place::default(),
             apps: None,
             apps_events: None,
+            unlisted_bots: std::collections::HashMap::new(),
             team_dialog: None,
             dialog_return: crate::keyboard::Return::default(),
             toast: None,

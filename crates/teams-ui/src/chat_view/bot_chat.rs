@@ -27,6 +27,8 @@ pub const INTRO_HINT: &str = "Send a message to start chatting.";
 pub(super) struct BotFaces {
     pub(super) apps: std::collections::HashMap<String, BotApp>,
     pub(super) chat: Option<(String, Option<BotApp>)>,
+    /// The view's host draws the new conversation's intro over the empty view (the Workflows app's Chat tab).
+    pub(super) hosted_intro: bool,
 }
 
 /// A bot as the view names it: by its app, with its icon.
@@ -64,6 +66,16 @@ impl ChatView {
             });
         })
         .detach();
+    }
+
+    /// The view's host draws its own intro over the view while it holds no message, so the view shows no top row then.
+    pub fn set_hosted_intro(&mut self) {
+        self.bot_faces.hosted_intro = true;
+    }
+
+    /// Whether an intro takes the place of the empty chat's top row: a bot chat's, or its host's.
+    pub(super) fn bot_intro_shown(&self) -> bool {
+        (self.chat_bot().is_some() || self.bot_faces.hosted_intro) && self.is_empty()
     }
 
     /// The bot this 1:1 chat is with, once found.

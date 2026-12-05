@@ -102,7 +102,11 @@ impl WorkflowsApp {
                 && let Some(conversation) = bot_chat(self.parts.core.me())
             {
                 let parts = self.parts.clone();
-                let chat = cx.new(|cx| ChatView::new(parts, conversation, window, cx));
+                let chat = cx.new(|cx| {
+                    let mut chat = ChatView::new(parts, conversation, window, cx);
+                    chat.set_hosted_intro();
+                    chat
+                });
                 cx.observe(&chat, |_, _, cx| cx.notify()).detach();
                 self.chat = Some(chat);
             }

@@ -140,6 +140,7 @@ impl Shell {
         let Some([teams, ordered]) = crate::chat_list::bot_chat_ids(self.core.me(), bot) else {
             return;
         };
+        self.read_unlisted_bot(bot, [teams.clone(), ordered.clone()], cx);
         if teams == ordered {
             return self.open_chat(teams, window, cx);
         }
@@ -147,6 +148,24 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let chat = if synced.await.is_ok() { ordered } else { teams };
             let _ = this.update_in(cx, |this, window, cx| this.open_chat(chat, window, cx));
+        })
+        .detach();
+    }
+
+    /// Reads the app of `bot`, whose chat the list does not have yet, so the header of each of `chats` names it.
+    fn read_unlisted_bot(&mut self, bot: &str, chats: [String; 2], cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let bot = bot.to_owned();
+        cx.spawn(async move |this, cx| {
+            let Some(app) = crate::bot_face::bot_app(core.as_ref(), &bot).await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                for chat in chats {
+                    this.unlisted_bots.insert(chat, app.clone());
+                }
+                cx.notify();
+            });
         })
         .detach();
     }

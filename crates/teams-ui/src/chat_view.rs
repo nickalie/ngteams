@@ -4380,9 +4380,9 @@ impl ChatView {
         }
         let palette = theme::current(cx);
         match self.items.get(index) {
-            // the empty notes' or bot chat's intro takes the place of "This is the beginning of the chat"
-            Some(Item::Top(History::Complete))
-                if self.notes_intro_shown() || (self.chat_bot().is_some() && self.is_empty()) =>
+            // the empty notes' or bot chat's intro takes the place of the top row: a new conversation has no history
+            Some(Item::Top(History::Complete | History::Unsynced))
+                if self.notes_intro_shown() || self.bot_intro_shown() =>
             {
                 div().into_any_element()
             }

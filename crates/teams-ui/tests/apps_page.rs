@@ -465,6 +465,42 @@ fn an_added_bot_s_chat_is_teams_own_while_the_service_has_none() {
     );
 }
 
+/// As Teams does after Add, a bot's chat the list does not have yet is named by its app, with its tile and its tabs,
+/// and its new conversation shows no line about older messages.
+#[test]
+fn an_added_bot_s_unlisted_chat_is_named_by_its_app_and_shows_no_sync_line() {
+    let rig = Rig::start();
+    rig.core
+        .bot_apps
+        .lock()
+        .unwrap()
+        .insert(EARLY_BOT.to_owned(), early_bot_app());
+    let ordered = format!("19:{EARLY_BOT}_{ME_ID}@unq.gbl.spaces");
+    let teams = format!("19:{ME_ID}_{EARLY_BOT}@unq.gbl.spaces");
+    rig.core.sync_refused.lock().unwrap().insert(ordered);
+    rig.core.unsynced.lock().unwrap().insert(teams.clone());
+    let (shell, cx) = add_early_bot(&rig);
+    cx.run_until_parked();
+    assert_eq!(selected(&shell, cx), Some(teams.clone()));
+    assert!(cx.update(|_, cx| shell.read(cx).list().read(cx).row(&teams).is_none()));
+    assert!(
+        bounds(cx, "chat-header-avatar-app").is_some(),
+        "the app's tile in the header"
+    );
+    assert!(bounds(cx, "chat-bot-tab-chat shown").is_some());
+    click(cx, "chat-bot-tab-about");
+    let details = cx
+        .update(|_, cx| shell.read(cx).team_dialog().cloned())
+        .and_then(|dialog| dialog.downcast::<AppDetailsDialog>().ok());
+    assert!(details.is_some(), "About opens the details of the header's app");
+    click(cx, "app-details-close");
+    assert!(bounds(cx, "chat-bot-intro").is_some());
+    assert!(
+        bounds(cx, "history-top").is_none(),
+        "a new conversation has no older messages to sync"
+    );
+}
+
 /// An app added on another device, its bot's chat not made yet: Open, as in Teams, which finds the chat as Add does.
 #[test]
 fn an_added_bot_app_with_no_chat_yet_still_opens() {

@@ -251,6 +251,22 @@ fn more_apps_opens_workflows_across_both_panes_and_its_chat_is_the_bots() {
     );
 }
 
+/// As in Teams, the Chat tab of a new conversation says only that it is new: no line about older messages.
+#[test]
+fn the_chat_tab_of_a_new_conversation_shows_no_sync_line() {
+    let rig = common::Rig::start();
+    let me = teams_ui::Core::me(rig.core.as_ref()).to_owned();
+    let chat = bot_chat(&me).expect("the bot chat's id");
+    rig.core.unsynced.lock().unwrap().insert(chat);
+    let (_shell, cx) = shell_window(&rig);
+    click(cx, "rail-more-apps");
+    click(cx, "more-apps-workflows");
+    click(cx, "workflows-tab-chat");
+    cx.run_until_parked();
+    assert!(bounds(cx, "workflows-chat-new").is_some());
+    assert!(bounds(cx, "history-top").is_none(), "{:?}", bounds(cx, "load-older"));
+}
+
 /// Whether the app's bot chat is shown (its messages read as they come).
 fn bot_chat_shown(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| {
