@@ -80,16 +80,21 @@ async fn a_links_preview_is_read_and_its_picture_reaches_the_engine_as_a_thumbna
     let (site, _) = site().await;
     let token = token(&trio.server, "a@own.test", IC3).await;
     for page in ["/page", "/moved"] {
-        let (status, body) = ask(&trio.server, Some(&token), "info", &format!("{site}{page}")).await;
+        let (status, body) = ask(&trio.server, Some(&token), "richInfo", &format!("{site}{page}")).await;
         assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
         let info: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(info["title"], "A made-up page");
-        assert_eq!(info["preview"]["description"], "What the page says about itself.");
-        assert_eq!(info["favicon"], format!("{site}/favicon.ico"));
-        let preview = info["preview"]["previewurl"].as_str().unwrap();
+        assert_eq!(info["urlInfo"]["title"], "A made-up page");
+        assert_eq!(info["urlInfo"]["description"], "What the page says about itself.");
+        assert_eq!(info["urlInfo"]["favicon"], format!("{site}/favicon.ico"));
+        let preview = info["urlInfo"]["thumbnail"].as_str().unwrap();
         assert!(preview.starts_with(&format!("{ORIGIN}/ams/urlp/v1/url/image/Thumbnail?url=")));
         let read = LinkPreviewPicture::of_in(&cloud(), preview).unwrap();
         assert_eq!(read.picture(), format!("{site}/picture.png"));
+        // the compose box's read of the same link, through a's engine
+        let read = trio.a.link_preview(format!("{site}{page}")).await.unwrap().unwrap();
+        assert_eq!(read.title, "A made-up page");
+        assert_eq!(read.description.as_deref(), Some("What the page says about itself."));
+        assert_eq!(read.picture.as_deref(), Some(preview));
 
         let picture = trio.b.message_picture(preview).await.unwrap().unwrap();
         let picture = image::load_from_memory(&picture.bytes).unwrap();
@@ -97,9 +102,9 @@ async fn a_links_preview_is_read_and_its_picture_reaches_the_engine_as_a_thumbna
     }
     let (status, _) = ask(&trio.server, Some(&token), "image/Thumbnail", &format!("{site}/text")).await;
     assert_eq!(status, 415);
-    let (status, _) = ask(&trio.server, Some(&token), "info", &format!("{site}/missing")).await;
+    let (status, _) = ask(&trio.server, Some(&token), "richInfo", &format!("{site}/missing")).await;
     assert_eq!(status, 502);
-    let (status, _) = ask(&trio.server, None, "info", &format!("{site}/page")).await;
+    let (status, _) = ask(&trio.server, None, "richInfo", &format!("{site}/page")).await;
     assert_eq!(status, 401);
     trio.stop().await;
 }
@@ -132,7 +137,7 @@ async fn previews_refuse_private_loopback_and_link_local_addresses() {
         "file:///etc/passwd".to_owned(),
         "http://user:secret@example.com/".to_owned(),
     ] {
-        for path in ["info", "image/Thumbnail"] {
+        for path in ["richInfo", "image/Thumbnail"] {
             let (status, _) = ask(&trio.server, Some(&token), path, &url).await;
             assert!(matches!(status, 400 | 403), "{path} {url}: {status}");
         }
@@ -151,7 +156,7 @@ async fn a_preview_has_one_deadline_for_all_its_redirects() {
     let (site, _) = site().await;
     let token = token(&trio.server, "a@own.test", IC3).await;
     let asked = std::time::Instant::now();
-    let (status, _) = ask(&trio.server, Some(&token), "info", &format!("{site}/slow/3")).await;
+    let (status, _) = ask(&trio.server, Some(&token), "richInfo", &format!("{site}/slow/3")).await;
     assert_eq!(status, 502);
     assert!(asked.elapsed() < Duration::from_millis(1500), "{:?}", asked.elapsed());
     trio.stop().await;
@@ -161,7 +166,7 @@ async fn a_preview_has_one_deadline_for_all_its_redirects() {
 async fn previews_can_be_turned_off() {
     let trio = Trio::start_with(Backend::Sqlite, |config| config.media.link_previews = false).await;
     let token = token(&trio.server, "a@own.test", IC3).await;
-    let (status, _) = ask(&trio.server, Some(&token), "info", "https://example.com/").await;
+    let (status, _) = ask(&trio.server, Some(&token), "richInfo", "https://example.com/").await;
     assert_eq!(status, 404);
     trio.stop().await;
 }

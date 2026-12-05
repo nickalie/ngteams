@@ -99,7 +99,7 @@ async fn site() -> (String, Arc<AtomicUsize>) {
     (origin, hits)
 }
 
-/// What the preview service answers `token`'s holder about `url`: `info` or `image/Thumbnail`.
+/// What the preview service answers `token`'s holder about `url`: `richInfo` or `image/Thumbnail`.
 async fn ask(node: &Node, token: Option<&str>, what: &str, url: &str) -> (u16, Vec<u8>) {
     let mut asked = url::Url::parse(&format!("{}/ams/urlp/v1/url/{what}", node.endpoint)).unwrap();
     asked.query_pairs_mut().append_pair("url", url);
@@ -149,10 +149,13 @@ async fn the_member_sees_the_card(b: &mut User, chat: &str, id: &str, url: &str)
 
 /// The fetcher's own limits: a long page is cut, a large picture and a slow or circling site are refused.
 async fn oversized_and_slow_answers_are_refused(node: &Node, ic3: &str, site: &str) {
-    let (status, body) = ask(node, Some(ic3), "info", &format!("{site}/long")).await;
+    let (status, body) = ask(node, Some(ic3), "richInfo", &format!("{site}/long")).await;
     let info: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!((status, info["title"].as_str()), (200, Some("A made-up page")));
-    let (_, body) = ask(node, Some(ic3), "info", &format!("{site}/late")).await;
+    assert_eq!(
+        (status, info["urlInfo"]["title"].as_str()),
+        (200, Some("A made-up page"))
+    );
+    let (_, body) = ask(node, Some(ic3), "richInfo", &format!("{site}/late")).await;
     assert!(
         !String::from_utf8_lossy(&body).contains("A late title"),
         "the page was read past its cap"
@@ -165,13 +168,13 @@ async fn oversized_and_slow_answers_are_refused(node: &Node, ic3: &str, site: &s
 }
 
 async fn a_slow_or_circling_site_is_given_up(node: &Node, ic3: &str, site: &str) {
-    let (status, _) = ask(node, Some(ic3), "info", &format!("{site}/around")).await;
+    let (status, _) = ask(node, Some(ic3), "richInfo", &format!("{site}/around")).await;
     assert_eq!(status, 502);
     let asked = Instant::now();
-    let (status, _) = ask(node, Some(ic3), "info", &format!("{site}/slow")).await;
+    let (status, _) = ask(node, Some(ic3), "richInfo", &format!("{site}/slow")).await;
     assert_eq!(status, 502);
     assert!(asked.elapsed() < Duration::from_secs(4), "{:?}", asked.elapsed());
-    let (status, _) = ask(node, None, "info", &format!("{site}/page")).await;
+    let (status, _) = ask(node, None, "richInfo", &format!("{site}/page")).await;
     assert_eq!(status, 401);
 }
 
@@ -189,10 +192,14 @@ async fn a_links_preview_reaches_the_other_members_client_as_a_card_with_its_pic
         let ic3 = token(&a, IC3).await;
         for page in ["/page", "/moved"] {
             let url = format!("{site}{page}");
-            let (status, body) = ask(&stage.rig.first, Some(&ic3), "info", &url).await;
+            let (status, body) = ask(&stage.rig.first, Some(&ic3), "richInfo", &url).await;
             assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
             let info: Value = serde_json::from_slice(&body).unwrap();
-            let id = send_with_preview(&stage, &a, &chat, &url, &info["preview"]).await;
+            let preview = json!({
+                "previewurl": info["urlInfo"]["thumbnail"], "title": info["urlInfo"]["title"],
+                "description": info["urlInfo"]["description"],
+            });
+            let id = send_with_preview(&stage, &a, &chat, &url, &preview).await;
             the_member_sees_the_card(&mut b, &chat, &id, &url).await;
         }
         assert!(hits.load(Ordering::SeqCst) > 0);
@@ -249,7 +256,7 @@ async fn previews_reach_no_loopback_private_or_link_local_address_and_send_nothi
         let port = site.rsplit(':').next().unwrap();
         let ic3 = token(&a, IC3).await;
         for url in private_addresses(port) {
-            for what in ["info", "image/Thumbnail"] {
+            for what in ["richInfo", "image/Thumbnail"] {
                 let (status, _) = ask(stage.rig.other(), Some(&ic3), what, &url).await;
                 assert!(matches!(status, 400 | 403), "{what} {url}: {status}");
             }
@@ -271,7 +278,7 @@ async fn with_previews_switched_off_no_page_is_read_and_the_link_is_still_sent()
         let (a, mut b, c, chat) = stage.people().await;
         let (site, hits) = site().await;
         let ic3 = token(&a, IC3).await;
-        for what in ["info", "image/Thumbnail"] {
+        for what in ["richInfo", "image/Thumbnail"] {
             let (status, _) = ask(&stage.rig.first, Some(&ic3), what, &format!("{site}/page")).await;
             assert_eq!(status, 404, "{what}");
         }

@@ -1479,9 +1479,11 @@ stops waits up to 10 seconds for the clears still running, and logs the keys it 
 
 ### Link previews (`/ams/urlp/v1/url/`)
 
-- `GET info?url=<page>` answers `{"url", "status", "title", "favicon", "preview": {"title", "description",
-  "previewurl"}}`, from the page's Open Graph tags, else its `<title>` and description. `preview` is the object a
-  message's `properties.links` entry carries. Teams' own answer was never captured, so this shape is ours.
+- `GET richInfo?url=<page>` answers as Teams' gateway does (`docs/protocol/chat.md`, "A link's preview in the
+  compose box"): `name`, `icon`, `status_code`, `cards` and `urlInfo` with `url`, `target_url`, `site`, `title`,
+  `description` (left out when the page has none), `favicon` and `thumbnail` (`""` without a picture), from the
+  page's Open Graph tags, else its `<title>` and description. The compose box sends these in the message's
+  `properties.links`.
 - `GET image/Thumbnail?url=<picture>` answers the picture as a JPEG at most 640 pixels on its longer side. This is
   the read the client makes for a message's `previewurl`, so a reader's client never reaches the page's site.
 

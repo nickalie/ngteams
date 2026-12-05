@@ -1,6 +1,7 @@
 //! Link previews under `/ams/urlp/v1/url/` (`docs/protocol/chat.md`, "Link previews"): what a page says about
-//! itself, and a thumbnail of its picture, both read by the server ([`super::fetch`]) so a reader's client never
-//! reaches the page's site. The thumbnail is the read the client makes for a message's `previewurl`.
+//! itself (`richInfo`, in the shape Teams' gateway answers the compose box), and a thumbnail of its picture, both read
+//! by the server ([`super::fetch`]) so a reader's client never reaches the page's site. The thumbnail is the read the
+//! client makes for a message's `previewurl`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ const MAX_LINK: usize = 2048;
 
 pub(super) fn router() -> Router<Arc<App>> {
     Router::new()
-        .route("/ams/urlp/v1/url/info", get(info))
+        .route("/ams/urlp/v1/url/richInfo", get(rich_info))
         .route("/ams/urlp/v1/url/image/Thumbnail", get(thumbnail))
 }
 
@@ -98,7 +99,9 @@ fn read_page(html: &str, base: &Url) -> Page {
     }
 }
 
-async fn info(
+/// `GET richInfo?url=<page>`: the page's preview in the gateway's shape, its `urlInfo` holding the `title`, the
+/// `description` (left out when the page has none) and the `thumbnail` (`""` without a picture).
+async fn rich_info(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
@@ -115,12 +118,21 @@ async fn info(
         link.query_pairs_mut().append_pair("url", picture);
         Some(String::from(link))
     });
+    let site = fetched.url.host_str().unwrap_or_default().to_owned();
+    let mut info = json!({
+        "url": url, "target_url": fetched.url.as_str(), "status_code": "200", "content_type": "text/html",
+        "site": site, "category": "generic", "favicon": page.favicon.clone().unwrap_or_default(),
+        "thumbnail": preview.unwrap_or_default(), "largethumbnail": "", "user_pic": "",
+    });
+    if let Some(object) = info.as_object_mut() {
+        for (key, value) in [("title", page.title), ("description", page.description)] {
+            if let Some(value) = value {
+                object.insert(key.to_owned(), Value::String(value));
+            }
+        }
+    }
     Ok(Json(json!({
-        "url": url, "status": 200, "title": page.title, "favicon": page.favicon,
-        "preview": {
-            "title": page.title, "description": page.description,
-            "previewurl": preview.unwrap_or_default(),
-        },
+        "name": site, "icon": page.favicon.unwrap_or_default(), "status_code": "200", "cards": [], "urlInfo": info,
     })))
 }
 
