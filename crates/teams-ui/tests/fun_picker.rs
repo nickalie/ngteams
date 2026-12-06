@@ -1147,6 +1147,7 @@ fn an_edit_waits_for_a_teams_sticker_still_read() {
     let loaded = Loaded {
         doc: Doc::default(),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     assert_eq!(cx.update(|_, cx| compose.read(cx).mode().clone()), Mode::New);
@@ -1169,6 +1170,7 @@ fn an_edit_called_off_drops_the_teams_sticker_it_still_reads() {
     let loaded = Loaded {
         doc: Doc::default(),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     pick_held_teams_sticker(&rig, &view, "Clippy_HelloThere", cx);
@@ -1196,6 +1198,7 @@ fn a_refused_edit_does_not_come_back_over_a_teams_sticker_still_read() {
     let loaded = Loaded {
         doc: Doc::default(),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     cx.simulate_input("edited");
@@ -1435,6 +1438,7 @@ fn refuse_an_edit_while_a_teams_sticker_is_read(rig: &Rig, view: &Entity<ChatVie
     let loaded = Loaded {
         doc: Doc::default(),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     cx.simulate_input("edited");

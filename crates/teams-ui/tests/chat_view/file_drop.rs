@@ -345,6 +345,7 @@ fn a_box_that_edits_a_message_takes_no_files_and_says_why_on_the_drop() {
     let loaded = Loaded {
         doc: Doc::new(vec![Block::paragraph("A made-up message")]),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     draw(cx);

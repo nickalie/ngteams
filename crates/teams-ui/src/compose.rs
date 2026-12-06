@@ -393,6 +393,16 @@ pub fn rich_text_of(message: &Message) -> RichText {
     }
 }
 
+/// The preview `message`'s `properties.links` holds for the first web link of `text`, its text as an edit starts from,
+/// and whether it is on ([`teams_proto::chat::edit_link_preview`]).
+#[must_use]
+pub fn link_preview_of(message: &Message, text: &RichText) -> Option<(teams_proto::UrlPreview, bool)> {
+    let url = teams_proto::chat::first_web_link(&text.nodes)?;
+    let properties: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(message.properties.as_deref()?).ok()?;
+    teams_proto::chat::edit_link_preview(properties.get("links"), url)
+}
+
 /// `text`, `message`'s text, on one line ([`one_line_of`]), or the notice of a policy that withheld it.
 fn line_of(message: &Message, text: RichText) -> String {
     let line = one_line_of(text);
@@ -431,6 +441,9 @@ pub struct Loaded {
     pub doc: Doc,
     /// Its quotes (a reply's, a forward's), kept as they were and sent again before the edited text.
     pub quotes: Vec<Node>,
+    /// The preview its first web link was sent with, and whether it is on ([`teams_proto::chat::edit_link_preview`]):
+    /// the edit shows its card and sends it again.
+    pub link_preview: Option<(teams_proto::UrlPreview, bool)>,
 }
 
 /// A message's rich text as the box edits it: its top-level quotes of another message (a reply's, a forward's) kept
@@ -448,6 +461,7 @@ pub fn load<S: BuildHasher>(text: &RichText, mentioned: &HashMap<String, String,
     Ok(Loaded {
         doc: convert::from_nodes(&rest, mentioned, convert::Load::Edit)?,
         quotes,
+        link_preview: None,
     })
 }
 
@@ -674,6 +688,8 @@ fn empty_file_text() -> Result<MessageText, ComposeError> {
 struct Draft {
     doc: Doc,
     mode: Mode,
+    /// An edit's preview as it started, and whether it is on.
+    edit_link_preview: Option<(teams_proto::UrlPreview, bool)>,
     attachments: Vec<attachments::Attachment>,
     cards: Vec<teams_proto::chat::AppCard>,
 }
@@ -1570,6 +1586,7 @@ impl Compose {
             message_id,
             quotes: loaded.quotes,
         };
+        self.link_preview_of_edit(loaded.link_preview, cx);
         self.picker = None;
         self.problem = None;
         self.focus(window, cx);
@@ -1590,6 +1607,7 @@ impl Compose {
         if self.editing() {
             self.editor.update(cx, |editor, cx| editor.set_doc(Doc::default(), cx));
             self.routes.stickers.clear();
+            self.forget_link_preview();
         }
         self.routes.refused.clear();
         // the reply or the edit being translated is called off with it: nothing of it is sent
@@ -1669,12 +1687,13 @@ impl Compose {
             )
             .with_cards(cards.clone());
         let built = match self.link_preview_to_send() {
-            Some((preview, enabled)) if !self.editing() => built.with_link_preview(preview, enabled),
-            _ => built,
+            Some((preview, enabled)) => built.with_link_preview(preview, enabled),
+            None => built,
         };
         let from = Draft {
             doc,
             mode: self.mode.clone(),
+            edit_link_preview: self.edit_link_preview(),
             attachments: self.attachments.clone(),
             cards,
         };
@@ -1893,6 +1912,9 @@ impl Compose {
         }
         if self.mode == Mode::New {
             self.mode = draft.mode;
+            if self.editing() {
+                self.link_preview_of_edit(draft.edit_link_preview, cx);
+            }
         }
         for mut file in draft.attachments {
             if !self.attachments.iter().any(|current| current.path == file.path) {

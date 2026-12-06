@@ -7,6 +7,9 @@
 //! - **The send** carries what was read ([`teams_proto::chat::MessageText::with_link_preview`]): the preview, off when
 //!   the user removed it. A preview not read yet goes as `{"previewurl": ""}`, as Teams sends one.
 //! - **No card** for a page with a title alone, as in Teams; the send still carries that preview.
+//! - **An edit** reads no preview: it shows and sends again the one its message was sent with
+//!   ([`super::Loaded::link_preview`]), on or off as it was, while its link stays the text's first web link. Another
+//!   first link in an edit has no preview.
 //! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box empties.
 //!
 //! [`Core::link_preview`]: crate::bridge::Core::link_preview
@@ -21,7 +24,7 @@ use gpui_component::Sizable as _;
 use teams_proto::UrlPreview;
 use teams_proto::chat::{LinkPreview, first_web_link};
 
-use super::{Compose, Mode};
+use super::Compose;
 use crate::editor::convert;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::theme::Palette;
@@ -48,6 +51,8 @@ pub(super) struct LinkPreviewBox {
     state: State,
     /// The links whose preview the user removed, until the box empties.
     removed: BTreeSet<String>,
+    /// The preview the edited message was sent with.
+    edited: Option<UrlPreview>,
 }
 
 impl Compose {
@@ -59,6 +64,10 @@ impl Compose {
         }
         self.link_preview.url.clone_from(&url);
         self.link_preview.state = match url {
+            Some(url) if self.editing() => match &self.link_preview.edited {
+                Some(edited) if edited.url == url => State::Read(Some(edited.clone())),
+                _ => State::None,
+            },
             Some(url) if !self.link_preview.removed.contains(&url) => State::Reading {
                 _read: self.read_link_preview(url, cx),
             },
@@ -66,9 +75,31 @@ impl Compose {
         };
     }
 
-    /// The first web link of the text, when the box reads previews: not in an edit, nor in read-only mode.
+    /// An edit started with `preview`, the one its message was sent with, and whether it is on: the box shows and sends
+    /// it, and reads none.
+    pub(super) fn link_preview_of_edit(&mut self, preview: Option<(UrlPreview, bool)>, cx: &mut Context<Self>) {
+        self.forget_link_preview();
+        if let Some((preview, enabled)) = preview {
+            if !enabled {
+                self.link_preview.removed.insert(preview.url.clone());
+            }
+            self.link_preview.url = Some(preview.url.clone());
+            self.link_preview.edited = Some(preview.clone());
+            self.link_preview.state = State::Read(Some(preview));
+        }
+        cx.notify();
+    }
+
+    /// The preview the edit started with, and whether it is on now.
+    pub(super) fn edit_link_preview(&self) -> Option<(UrlPreview, bool)> {
+        let edited = self.link_preview.edited.clone()?;
+        let enabled = !self.link_preview.removed.contains(&edited.url);
+        Some((edited, enabled))
+    }
+
+    /// The first web link of the text, when the box shows previews: not in read-only mode.
     fn first_link(&self, cx: &Context<Self>) -> Option<String> {
-        if self.read_only.is_some() || self.core.read_only() || matches!(self.mode, Mode::Edit { .. }) {
+        if self.read_only.is_some() || self.core.read_only() {
             return None;
         }
         let (nodes, _) = convert::to_nodes(self.editor.read(cx).doc());

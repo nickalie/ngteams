@@ -486,6 +486,7 @@ fn the_choice_applies_to_every_box() {
     let loaded = teams_ui::compose::Loaded {
         doc: teams_ui::editor::doc::Doc::new(vec![teams_ui::editor::doc::Block::paragraph("hello")]),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     draw(cx);

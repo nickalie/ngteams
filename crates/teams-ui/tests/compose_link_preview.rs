@@ -1,7 +1,8 @@
 //! The preview of a link in the compose box (`teams_ui::compose`'s `link_preview`), on GPUI's test context and the fake
 //! core: a typed link is read once its space makes it a link, its card is drawn in the box with "Remove URL preview",
-//! and the send carries the preview on, off once removed, or as read for a page with a title alone (no card). No
-//! preview is read in an edit, and an emptied box forgets what was removed. Every site, title and id is made up.
+//! and the send carries the preview on, off once removed, or as read for a page with a title alone (no card). An edit
+//! reads no preview: it shows and sends again the one its message was sent with. An emptied box forgets what was
+//! removed. Every site, title and id is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -237,19 +238,131 @@ fn a_link_without_a_preview_or_taken_out_sends_none() {
     assert!(cx.debug_bounds("compose-link-preview").is_none());
 }
 
-#[test]
-fn an_edit_reads_no_preview() {
+/// a's own earlier message with a link to the made-up site, sent with its preview on or off (`enabled`).
+fn own_linked_message(enabled: bool) -> Message {
+    let links = serde_json::json!([{
+        "@type": "http://schema.skype.com/HyperLink",
+        "itemid": "0",
+        "url": SITE,
+        "previewenabled": enabled,
+        "preview": {
+            "previewurl": THUMBNAIL,
+            "title": "\n   A Made-up Example Site\n  ",
+            "description": "A made-up description of a made-up site.",
+        },
+    }]);
+    Message {
+        content: format!("<p>see <a href=\"{SITE}\">{SITE}</a></p>"),
+        properties: Some(serde_json::json!({"links": links.to_string()}).to_string()),
+        ..own_message()
+    }
+}
+
+/// The rig with `message` as the a–b chat's one message.
+fn rig_with(message: Message) -> Rig {
     let rig = rig();
-    let (view, cx) = chat_window(&rig);
-    let compose = compose(&view, cx);
+    rig.core.messages.lock().unwrap().insert(AB.to_owned(), vec![message]);
+    rig
+}
+
+fn start_edit(view: &Entity<ChatView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.act(MessageAction::Edit, &NOON.to_string(), window, cx);
         });
     });
     draw(cx);
-    type_text(cx, " https://www.example.org");
-    keys(cx, "space");
-    assert!(asked(&rig).is_empty());
+}
+
+/// The one edit the box sent.
+fn edited(rig: &Rig) -> MessageText {
+    let actions = std::mem::take(&mut *rig.core.actions.lock().unwrap());
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    match &actions[0] {
+        Action::Edit { text, .. } => text.clone(),
+        other => panic!("not an edit: {other:?}"),
+    }
+}
+
+#[test]
+fn an_edit_shows_the_messages_card_reads_none_and_sends_it_on() {
+    let rig = rig_with(own_linked_message(true));
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    start_edit(&view, cx);
+    assert_eq!(shown(&compose, cx), Some(site_preview()));
+    assert!(cx.debug_bounds("compose-link-preview").is_some());
+    assert!(cx.debug_bounds("compose-link-preview-remove").is_some());
+    type_text(cx, " and more words");
+    keys(cx, "enter");
+    assert!(asked(&rig).is_empty(), "an edit reads no preview");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), true)));
+    assert!(shown(&compose, cx).is_none(), "the box is emptied");
+}
+
+#[test]
+fn the_close_mark_in_an_edit_sends_the_preview_turned_off() {
+    let rig = rig_with(own_linked_message(true));
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    start_edit(&view, cx);
+    click(cx, "compose-link-preview-remove");
     assert!(shown(&compose, cx).is_none());
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+    keys(cx, "enter");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
+}
+
+#[test]
+fn an_edit_of_a_preview_turned_off_shows_no_card_and_keeps_it_off() {
+    let rig = rig_with(own_linked_message(false));
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    start_edit(&view, cx);
+    assert!(shown(&compose, cx).is_none());
+    assert!(cx.debug_bounds("compose-link-preview").is_none());
+    keys(cx, "enter");
+    assert!(asked(&rig).is_empty());
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
+}
+
+#[test]
+fn an_edit_without_its_link_sends_no_preview_and_reads_none_for_a_new_link() {
+    let rig = rig_with(own_linked_message(true));
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    start_edit(&view, cx);
+    keys(cx, "ctrl-a backspace");
+    assert!(
+        shown(&compose, cx).is_none(),
+        "the link taken out takes its card with it"
+    );
+    type_text(cx, "https://docs.example.org");
+    keys(cx, "space");
+    assert!(asked(&rig).is_empty(), "an edit reads no preview");
+    assert!(shown(&compose, cx).is_none());
+    keys(cx, "enter");
+    assert!(edited(&rig).link_preview().is_none());
+}
+
+#[test]
+fn a_refused_edit_gives_its_card_back_as_the_user_left_it() {
+    let rig = rig_with(own_linked_message(true));
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    start_edit(&view, cx);
+    // the engine refuses before it makes a row (here: stopped)
+    *rig.core.stopped.lock().unwrap() = true;
+    keys(cx, "enter");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), true)));
+    assert_eq!(shown(&compose, cx), Some(site_preview()), "the card is back");
+
+    click(cx, "compose-link-preview-remove");
+    keys(cx, "enter");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
+    assert!(shown(&compose, cx).is_none(), "it stays removed");
+    *rig.core.stopped.lock().unwrap() = false;
+    keys(cx, "enter");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
+    assert!(asked(&rig).is_empty());
 }

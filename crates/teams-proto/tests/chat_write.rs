@@ -14,7 +14,7 @@ use teams_mock::{AB_CHAT, ABC_CHAT, AC_CHAT, CHAT_BASE, ChatServiceMock, EventKi
 use teams_proto::Mri;
 use teams_proto::chat::{
     Code, CodeRun, ComposeError, Image, List, MAX_CONTENT, MAX_DEPTH, Marks, MessageText, Node, Quote, RichText,
-    Sticker, parse_html, sticker_message,
+    Sticker, edit_link_preview, parse_html, sticker_message,
 };
 use teams_proto::{
     AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, Credentials, DeleteMessage, EditMessage, HttpTransport,
@@ -1463,4 +1463,114 @@ fn no_link_preview_is_removed_without_an_entry_of_the_link_with_its_preview_on()
             "{links:?}"
         );
     }
+}
+
+// --- a link's preview kept through an edit ---
+
+/// An edited text with a link to `url` and new words in the link text, as the captured edit had.
+fn edited_link_text(url: &str) -> TestResult<MessageText> {
+    let link = Node::Link {
+        href: url.to_owned(),
+        children: vec![run("a made-up page and new words")],
+    };
+    Ok(MessageText::new(
+        rich(vec![Node::Paragraph(vec![run("see "), link])]),
+        [],
+    )?)
+}
+
+/// The `properties.links` an edit of `text` sends.
+async fn edit_links(text: MessageText) -> TestResult<Value> {
+    let request = EditMessage::new(AB_CHAT, "1760000010000", lab_a(), text, original()).edited_at(NEW_YEAR_MS);
+    let sent = read_listed(sent(ChatWrite::Edit(request)).await?)?;
+    Ok(sent.body.ok_or("no body")?["properties"]["links"].clone())
+}
+
+#[tokio::test]
+async fn an_edit_sends_the_entry_of_its_link_as_the_message_had_it() -> TestResult {
+    let links = Value::String(two_links().to_string());
+    let (preview, enabled) = edit_link_preview(Some(&links), "https://www.example.org").ok_or("no preview")?;
+    assert!(enabled);
+    let text = edited_link_text("https://www.example.org")?.with_link_preview(preview.clone(), enabled);
+    assert_eq!(edit_links(text).await?, json!([two_links()[0].clone()]));
+
+    // the close mark in the edit box turns it off, the preview kept
+    let off = edited_link_text("https://www.example.org")?.with_link_preview(preview.clone(), false);
+    let mut expected = two_links()[0].clone();
+    expected["previewenabled"] = json!(false);
+    assert_eq!(edit_links(off).await?, json!([expected]));
+
+    // a preview sent off stays off
+    let mut sent_off = two_links();
+    sent_off[0]["previewenabled"] = json!(false);
+    assert_eq!(
+        edit_link_preview(Some(&sent_off), "https://www.example.org"),
+        Some((preview.clone(), false))
+    );
+
+    // another link in its place gets the entry of a link with no preview read
+    let other = edited_link_text("https://www.example.net")?.with_link_preview(preview, true);
+    assert_eq!(
+        edit_links(other).await?,
+        json!([{
+            "@type": "http://schema.skype.com/HyperLink",
+            "itemid": "0",
+            "url": "https://www.example.net",
+            "previewenabled": true,
+            "preview": {"previewurl": ""}
+        }])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_edit_keeps_the_entry_of_a_page_with_a_title_alone() -> TestResult {
+    let links = json!([{
+        "@type": "http://schema.skype.com/HyperLink",
+        "itemid": "0",
+        "url": "https://www.example.org",
+        "previewenabled": true,
+        "preview": {"previewurl": "", "title": " A made-up page "}
+    }]);
+    let (preview, enabled) = edit_link_preview(Some(&links), "https://www.example.org").ok_or("no preview")?;
+    assert!(!preview.has_card());
+    assert_eq!(preview.title, " A made-up page ");
+    let text = edited_link_text("https://www.example.org")?.with_link_preview(preview, enabled);
+    assert_eq!(edit_links(text).await?, links);
+    Ok(())
+}
+
+#[test]
+fn an_edit_takes_no_preview_of_another_shape() {
+    let mut no_title = two_links();
+    no_title[0]["preview"]["title"] = json!("  ");
+    let mut other_type = two_links();
+    other_type[0]["@type"] = json!("a made-up type");
+    for links in [
+        None,
+        Some(json!("not a list")),
+        Some(no_title),
+        Some(other_type),
+        Some(two_links()),
+    ] {
+        let url = if links.as_ref() == Some(&two_links()) {
+            "https://www.example.net"
+        } else {
+            "https://www.example.org"
+        };
+        assert_eq!(edit_link_preview(links.as_ref(), url), None, "{links:?}");
+    }
+
+    // a picture that is not the gateway's thumbnail is left out
+    let mut off_gateway = two_links();
+    off_gateway[0]["preview"]["previewurl"] = json!("https://www.example.org/a.png");
+    let preview = edit_link_preview(Some(&off_gateway), "https://www.example.org").map(|(preview, _)| preview);
+    assert_eq!(preview.map(|preview| preview.picture), Some(None));
+
+    // an own server's thumbnail is kept
+    let own = "https://chat.example.org/ams/urlp/v1/url/image/Thumbnail?url=https%3A%2F%2Fwww.example.org%2Fa.png";
+    let mut on_own_server = two_links();
+    on_own_server[0]["preview"]["previewurl"] = json!(own);
+    let preview = edit_link_preview(Some(&on_own_server), "https://www.example.org").map(|(preview, _)| preview);
+    assert_eq!(preview.and_then(|preview| preview.picture).as_deref(), Some(own));
 }

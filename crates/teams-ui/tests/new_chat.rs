@@ -811,6 +811,7 @@ fn edit_hello(compose: &Entity<teams_ui::compose::Compose>, cx: &mut VisualTestC
     let loaded = teams_ui::compose::Loaded {
         doc: Doc::new(vec![Block::paragraph("hello")]),
         quotes: Vec::new(),
+        link_preview: None,
     };
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.edit("1".to_owned(), loaded, window, cx)));
     draw(cx);

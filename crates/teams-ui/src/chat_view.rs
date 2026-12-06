@@ -2517,7 +2517,10 @@ impl ChatView {
         // else from the text as sent, also when the message shows translated alone (the edit goes out as written)
         let shown = self.translated.0.language.and_then(|_| self.translated.0.text_of(held));
         let text = shown.map_or_else(|| compose::rich_text_of(held), |shown| shown.as_ref().clone());
-        let loaded = compose::load(&text, &mentioned);
+        let loaded = compose::load(&text, &mentioned).map(|loaded| compose::Loaded {
+            link_preview: compose::link_preview_of(held, &text),
+            ..loaded
+        });
         let bots = rich_text::mentioned_bots(held.properties.as_deref());
         let id = held.id.clone();
         self.compose.update(cx, |compose, cx| match loaded {

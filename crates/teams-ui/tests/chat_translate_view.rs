@@ -277,6 +277,7 @@ fn a_send_being_translated_goes_as_it_was_sent_and_a_cancelled_edit_s_goes_not_a
     let lunch = || Loaded {
         doc: Doc::new(vec![Block::paragraph("Lunch?")]),
         quotes: Vec::new(),
+        link_preview: None,
     };
 
     // while a new message is translated: no edit starts (the message stays in the box as it was sent, to go or to be

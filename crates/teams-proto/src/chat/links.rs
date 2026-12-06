@@ -14,9 +14,13 @@
 //!   the sender turned off, one sent before its preview was read (`"preview": {"previewurl": ""}`, as the compose box
 //!   sends one), or one whose page had only a title (Teams drew no card for it) draws no card.
 //!   An entry of another shape is left out: the link itself stays in the text.
+//! - **An edit** sends the entry of its first web link again as the message had it ([`edit_link_preview`]): Teams
+//!   reads no new preview for an edit, and keeps the preview, on or off, of a link the edit leaves in the text.
 
 use serde_json::{Map, Value};
 use url::Url;
+
+use crate::{Cloud, LinkPreviewPicture, UrlPreview};
 
 /// An entry's `@type`.
 pub const HYPERLINK_TYPE: &str = "http://schema.skype.com/HyperLink";
@@ -51,18 +55,64 @@ pub struct LinkPreview {
 /// The previews `properties.links` holds (a JSON string of a list, or a list), in their order; none for anything else.
 #[must_use]
 pub fn link_previews(value: Option<&Value>) -> Vec<LinkPreview> {
-    let list = match value {
-        Some(Value::Array(list)) => list.clone(),
-        Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {
-            Ok(Value::Array(list)) => list,
-            _ => return Vec::new(),
-        },
-        _ => return Vec::new(),
-    };
-    list.iter()
+    entries(value)
+        .iter()
         .filter_map(|entry| entry.as_object().and_then(read_entry))
         .take(MAX_PREVIEWS)
         .collect()
+}
+
+/// The preview `properties.links` (`value`) holds for `url`, the first web link of a message the account edits, as
+/// the edit sends it again, and whether it is on. The title and the description stay as they were sent; the picture
+/// stays only when it is the gateway's thumbnail of Microsoft's cloud or of the own server it names (the outbox then
+/// keeps it only on the account's cloud). `None` without an entry of `url` with a title.
+#[must_use]
+pub fn edit_link_preview(value: Option<&Value>, url: &str) -> Option<(UrlPreview, bool)> {
+    let url = url.trim();
+    let list = entries(value);
+    let entry = list.iter().filter_map(Value::as_object).find(|entry| {
+        entry.get("@type").and_then(Value::as_str) == Some(HYPERLINK_TYPE)
+            && entry.get("url").and_then(Value::as_str).map(str::trim) == Some(url)
+    })?;
+    let preview = entry.get("preview")?.as_object()?;
+    let sent = |key: &str| {
+        let text = preview.get(key)?.as_str()?;
+        (!text.trim().is_empty()).then(|| text.chars().take(MAX_TEXT).collect::<String>())
+    };
+    let picture = preview
+        .get("previewurl")
+        .and_then(Value::as_str)
+        .filter(|picture| is_gateway_picture(picture))
+        .map(str::to_owned);
+    let preview = UrlPreview {
+        url: url.to_owned(),
+        title: sent("title")?,
+        description: sent("description"),
+        picture,
+    };
+    let enabled = entry.get("previewenabled") != Some(&Value::Bool(false));
+    Some((preview, enabled))
+}
+
+/// A thumbnail of the async gateway on Microsoft's cloud, or on the own server at its origin.
+fn is_gateway_picture(picture: &str) -> bool {
+    LinkPreviewPicture::of(picture).is_some()
+        || Url::parse(picture)
+            .ok()
+            .and_then(|url| Cloud::own(&url.origin().ascii_serialization()).ok())
+            .is_some_and(|cloud| LinkPreviewPicture::of_in(&cloud, picture).is_some())
+}
+
+/// The entries of `properties.links`: a JSON string of a list, or a list; none for anything else.
+fn entries(value: Option<&Value>) -> Vec<Value> {
+    match value {
+        Some(Value::Array(list)) => list.clone(),
+        Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Array(list)) => list,
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
 }
 
 fn read_entry(entry: &Map<String, Value>) -> Option<LinkPreview> {

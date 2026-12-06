@@ -51,7 +51,7 @@ pub use html::{
     MAX_INDENT, MAX_LIST_START, MENTION_ITEMTYPE, Marks, Node, Quote, REPLY_ITEMTYPE, Rgb, RichText, STICKER_ITEMTYPE,
     SpanStyle, Sticker, Table, TableCell, ThreadActivity, parse as parse_html, thread_activity,
 };
-pub use links::{HYPERLINK_TYPE, LinkPreview, link_previews};
+pub use links::{HYPERLINK_TYPE, LinkPreview, edit_link_preview, link_previews};
 pub use model::{
     AppConsumptionHorizon, ConsumptionHorizon, Conversation, ConversationKind, ConversationList, EVERYONE_MENTION_NAME,
     Field, Forwarded, Malformed, MemberHorizon, MemberList, Mention, MentionKind, Message, MessagePage, MessageType,

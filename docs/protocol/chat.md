@@ -871,15 +871,24 @@ Seen live on 2026-12-05 (`team-manage` steps, lab a in its 1:1 chat with b, b's 
   entry of the link changes: `previewenabled` `false`, and `previewmeta` `null` added to its `preview` (after
   `previewurl`). All other fields stay as they were. The answer is 200. The card then goes away for the sender, and
   the reader draws none.
+- **An edit** (seen live on 2026-12-05, lab a's own message with its preview on): the edit box shows the text and,
+  under it, the card of the message's preview with the same close mark. The web client reads no new preview. The
+  save (`PUT .../messages/<id>`) sends in `properties.links` the same entry as before: `previewenabled` `true` and
+  the same `previewurl`, `title` and `description`, with no `previewmeta`. The entry's `url` stays the link, also when
+  the new words went into the link's text. With the card removed in the edit box, the save sends the same entry with
+  `previewenabled` `false` and the `preview` object kept. A message whose preview is already off shows no card in its
+  edit box (expected from this, not seen alone).
 - **The native client** reads the preview with `teams_proto::UrlPreviewRead` on `Service::Ams` when the editor makes
   the first web link (`teams_ui::compose`, its `link_preview` module), and draws the card with "Remove URL preview".
   The send carries the preview (`MessageText::with_link_preview`): on, off after a removal, or the title-only one. A
-  preview not read yet is sent as `{"previewurl": ""}`. An edit reads no preview. On the account's own sent message
-  each card has the close mark (`teams_ui::link_preview`); its click is `Action::RemoveLinkPreview`, an outbox row
-  that sends `teams_proto::RemoveLinkPreview`. The row keeps `properties.links` as the store had it at the click, so
-  every attempt sends the same list. Each entry of the link with its preview on changes. The keys in the sent string
-  are in sorted order, not in Teams' order; the values are the same. The sync after the write brings the message
-  back without the card.
+  preview not read yet is sent as `{"previewurl": ""}`. An edit reads no preview: it takes the preview of its first
+  web link from the message's stored `properties.links` (`teams_proto::chat::edit_link_preview`), shows its card when
+  it is on, and sends it again, on or off. Another link in its place, or no link, sends the entry of a link with no
+  preview read. On the account's own sent message each card has the close mark (`teams_ui::link_preview`); its click
+  is `Action::RemoveLinkPreview`, an outbox row that sends `teams_proto::RemoveLinkPreview`. The row keeps
+  `properties.links` as the store had it at the click, so every attempt sends the same list. Each entry of the link
+  with its preview on changes. The keys in the sent string are in sorted order, not in Teams' order; the values are
+  the same. The sync after the write brings the message back without the card.
 
 ## App cards
 
