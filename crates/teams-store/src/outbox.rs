@@ -59,6 +59,8 @@ pub enum OutboxKind {
     StatusFollow,
     /// A person's status no longer followed.
     StatusUnfollow,
+    /// The preview of a link taken off one of the account's messages.
+    RemoveLinkPreview,
 }
 
 /// Where a row stands.
@@ -123,6 +125,7 @@ text_enum!(OutboxKind {
     NotificationSetting => "notification_setting",
     StatusFollow => "status_follow",
     StatusUnfollow => "status_unfollow",
+    RemoveLinkPreview => "remove_link_preview",
 });
 
 text_enum!(OutboxState {

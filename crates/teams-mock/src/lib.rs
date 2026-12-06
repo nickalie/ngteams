@@ -37,7 +37,8 @@
 //!   (`…/members`), the members' read horizons (`…/consumptionhorizons`) and the filtered view (`…/filtered`, refused
 //!   as the service refused it);
 //! - writes: message posts and typing (`POST …/messages`), edits (`PUT …/messages/<id>`), soft deletes, reactions
-//!   (`PUT`/`DELETE …/messages/<id>/properties?name=emotions`), read receipts (`PUT
+//!   (`PUT`/`DELETE …/messages/<id>/properties?name=emotions`), a link's preview taken off (`PUT
+//!   …/messages/<id>/properties?name=links`), read receipts (`PUT
 //!   …/conversations/<id>/properties?name=consumptionhorizon`), chat creation (`POST v1/threads`) and group chat
 //!   names (`PUT v1/threads/<id>/properties?name=topic`). Each changes the state every later read shows and queues a
 //!   [`ChatEvent`] for each **other** member of the chat ([`ChatServiceMock::take_events`]); the writer gets none, but

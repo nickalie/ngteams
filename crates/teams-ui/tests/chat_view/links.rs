@@ -1,7 +1,8 @@
 //! A link's preview card under a message's text, drawn as Teams draws it (`teams_ui::link_preview`), on GPUI's test
 //! context over the fake engine: the card in the bubble under the text, its picture asked of the engine by the entry's
 //! `previewurl` and drawn on its left, as high as the card; a click on the card opens the link; a link whose preview is
-//! off draws none. The message is the synthetic fixture `tests/fixtures/chatsvc/link-preview.json`: every word, link
+//! off draws none. The account's own message has "Remove URL preview" (×) on each card, whose click asks the engine to
+//! take that preview off; someone else's has none. The message is the synthetic fixture `tests/fixtures/chatsvc/link-preview.json`: every word, link
 //! and id is made up.
 
 use std::sync::Arc;
@@ -11,8 +12,10 @@ use serde_json::Value;
 use teams_store::Message;
 use teams_ui::link_preview::{CARD_HEIGHT, CARD_MAX_WIDTH, PICTURE_WIDTH};
 
-use super::common::LAB_B;
-use super::{NOON, chat_window, draw, message, rig_with, trace};
+use teams_core::Action;
+
+use super::common::{LAB_A, LAB_B};
+use super::{AB, NOON, chat_window, draw, message, rig_with, trace};
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/chatsvc/link-preview.json");
 const ID: &str = "401";
@@ -80,4 +83,44 @@ fn a_link_s_preview_is_drawn_as_its_card_under_the_text_and_opens_the_link() {
     cx.simulate_click(card.center(), Modifiers::none());
     draw(cx);
     assert_eq!(cx.opened_url().as_deref(), Some("http://made-up.example.test"));
+}
+
+#[test]
+fn someone_else_s_card_has_no_close_mark() {
+    let (stored, _) = link_message();
+    let rig = rig_with(vec![stored]);
+    let (written_trace, _) = trace();
+    let (_view, cx) = chat_window(&rig, written_trace);
+    assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}
+
+#[test]
+fn the_close_mark_on_an_own_card_asks_the_engine_to_take_its_preview_off() {
+    let (mut stored, _) = link_message();
+    stored.sender = Some(LAB_A.to_owned());
+    stored.sender_name = None;
+    let rig = rig_with(vec![stored]);
+    let (written_trace, _) = trace();
+    let (_view, cx) = chat_window(&rig, written_trace);
+    let card = bounds(cx, &format!("link-preview-{ID}-0")).expect("the preview's card");
+    // shown at all times, with no hover, at the card's top right
+    let close = bounds(cx, &format!("link-preview-remove-{ID}-0")).expect("its close mark");
+    assert!(
+        close.right() <= card.right() && close.left() > card.center().x && close.bottom() < card.center().y,
+        "at the card's top right: {close:?} {card:?}"
+    );
+    assert!(rig.core.actions.lock().unwrap().is_empty());
+
+    cx.simulate_click(close.center(), Modifiers::none());
+    draw(cx);
+    assert_eq!(
+        *rig.core.actions.lock().unwrap(),
+        [Action::RemoveLinkPreview {
+            conversation: AB.to_owned(),
+            message_id: ID.to_owned(),
+            url: "http://made-up.example.test".to_owned(),
+        }]
+    );
+    assert_eq!(cx.opened_url(), None, "the click doesn't open the link");
 }

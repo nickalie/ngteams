@@ -369,6 +369,81 @@ impl Prepared for RemoveReaction {
     }
 }
 
+/// Takes the preview of a link off one of the account's messages, as Teams' "Remove URL Preview" (×) on the card:
+/// `PUT v1/users/ME/conversations/<chat>/messages/<id>/properties?name=links` with `{"links": <the list as a JSON
+/// string>}` (`docs/protocol/chat.md`, "A link's preview removed from a sent message"). The list is the message's
+/// whole `properties.links` with each entry of the link changed: `previewenabled` false and `previewmeta` null in its
+/// `preview`. Every other entry and field stays as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoveLinkPreview {
+    conversation: String,
+    message_id: String,
+    links: String,
+}
+
+impl RemoveLinkPreview {
+    /// The preview of `url` taken off `message_id` in `conversation`, whose `properties.links` is `links` (a JSON
+    /// string of a list, or a list). `None` when `links` can't be read or has no entry of `url` with its preview on.
+    #[must_use]
+    pub fn new(
+        conversation: impl Into<String>,
+        message_id: impl Into<String>,
+        links: Option<&Value>,
+        url: &str,
+    ) -> Option<Self> {
+        let mut list = match links? {
+            Value::Array(list) => list.clone(),
+            Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
+                Value::Array(list) => list,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let mut changed = false;
+        for entry in list.iter_mut().filter_map(Value::as_object_mut) {
+            if !previews(entry, url) {
+                continue;
+            }
+            entry.insert("previewenabled".to_owned(), Value::Bool(false));
+            if let Some(preview) = entry.get_mut("preview").and_then(Value::as_object_mut) {
+                preview.insert("previewmeta".to_owned(), Value::Null);
+            }
+            changed = true;
+        }
+        changed.then(|| Self {
+            conversation: conversation.into(),
+            message_id: message_id.into(),
+            links: Value::Array(list).to_string(),
+        })
+    }
+
+    /// The message's `properties.links` as sent: the list as a JSON string.
+    #[must_use]
+    pub fn links(&self) -> &str {
+        &self.links
+    }
+}
+
+/// Whether `entry` is a link entry of `url` whose preview is on.
+fn previews(entry: &Map<String, Value>, url: &str) -> bool {
+    entry.get("@type").and_then(Value::as_str) == Some(crate::chat::HYPERLINK_TYPE)
+        && entry.get("url").and_then(Value::as_str).map(str::trim) == Some(url.trim())
+        && entry.get("previewenabled") != Some(&Value::Bool(false))
+}
+
+impl Prepared for RemoveLinkPreview {
+    fn wire(&self) -> Option<Wire> {
+        Some(Wire {
+            raw: None,
+            service: Service::ChatService,
+            headers: Vec::new(),
+            method: Method::Put,
+            endpoint: message_property(&self.conversation, &self.message_id, "links"),
+            body: Some(json!({"links": self.links})),
+        })
+    }
+}
+
 /// Titles a channel meeting's post: `PUT v1/users/ME/conversations/<channel>/messages/<post>/properties?name=meeting`
 /// with `{"meeting": {"meetingtitle": <title>}}`, what a channel's Meet now sends once the service posted its meeting
 /// (the pre-join's subject, edited or not, seen 2026-11-03: `docs/protocol/calling.md`, "A channel's meeting"). Its
@@ -828,6 +903,11 @@ fn message(conversation: &str, id: &str) -> Endpoint {
 
 /// `v1/users/ME/conversations/<chat>/messages/<id>/properties?name=emotions`.
 fn emotions(conversation: &str, id: &str) -> Endpoint {
+    message_property(conversation, id, "emotions")
+}
+
+/// `v1/users/ME/conversations/<chat>/messages/<id>/properties?name=<name>`.
+fn message_property(conversation: &str, id: &str, name: &str) -> Endpoint {
     Endpoint::new([
         "v1",
         "users",
@@ -838,7 +918,7 @@ fn emotions(conversation: &str, id: &str) -> Endpoint {
         id,
         "properties",
     ])
-    .with_query("name", "emotions")
+    .with_query("name", name)
 }
 
 /// The fields a post and an edit fill differently.

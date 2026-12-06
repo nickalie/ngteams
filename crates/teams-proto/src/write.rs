@@ -51,7 +51,8 @@ pub use channel::{
 };
 pub use chat::{
     AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DeleteMessage, EditMessage, Original, ReadReceipt,
-    RemoveReaction, SendMessage, SetChatTopic, SetMeetingTitle, SetReaction, SharedHistory, Typing, UnreadMark,
+    RemoveLinkPreview, RemoveReaction, SendMessage, SetChatTopic, SetMeetingTitle, SetReaction, SharedHistory, Typing,
+    UnreadMark,
 };
 pub use meeting_options::{MeetingOption, MeetingOptions, MeetingOptionsRead, OptionsOf, SetMeetingOption};
 pub use team::{

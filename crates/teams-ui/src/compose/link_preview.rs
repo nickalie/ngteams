@@ -26,8 +26,7 @@ use crate::editor::convert;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::theme::Palette;
 
-/// The tooltip and accessible name of the card's close mark (Teams' "Remove URL Preview").
-pub const REMOVE_PREVIEW: &str = "Remove URL preview";
+pub use crate::link_preview::REMOVE_PREVIEW;
 
 /// Where the box's preview stands.
 #[derive(Default)]

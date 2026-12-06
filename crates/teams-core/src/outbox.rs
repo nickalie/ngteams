@@ -26,11 +26,11 @@
 //!   as sending, and is held from every send until the engine shared its files with the chat's people; a share that
 //!   fails fails the row unsent.
 //! - **Writes on one thing go out in the order they were asked for** ([`Lane`]): a row waits, sending nothing, while
-//!   an older pending row of this run acts on the same message (an edit, a delete, a reaction or taking it back),
-//!   for a read receipt, on the same conversation's read horizon, or, for a group chat's rename, on the same chat's
-//!   name; so a take-back sent while its reaction waits out a `Retry-After` can't be undone by the reaction going out
-//!   after it, nor a newer edit or name by an older one. Rows on anything else go out meanwhile; a message post and a
-//!   new chat wait for nothing.
+//!   an older pending row of this run acts on the same message (an edit, a delete, a reaction or taking it back, a
+//!   link's preview taken off), for a read receipt, on the same conversation's read horizon, or, for a group chat's
+//!   rename, on the same chat's name; so a take-back sent while its reaction waits out a `Retry-After` can't be
+//!   undone by the reaction going out after it, nor a newer edit or name by an older one. Rows on anything else go
+//!   out meanwhile; a message post and a new chat wait for nothing.
 //! - **Our own message coming back** ([`Outbox::receive`], for a Trouter delivery and a sync alike) is stored once
 //!   (by its id and version) and matched by its `clientmessageid` to its row, which becomes sent with the message's
 //!   id; it may come back before the post's answer does, and the answer then changes nothing. A row a message coming
@@ -50,7 +50,7 @@
 //!   machine, another attempt only after a 401 or a short throttle ([`CallRetries`]), never after an unknown outcome.
 //!
 //! The commands are the chat writes of `teams-proto` (M1 Task 12): a message post, an edit, a soft delete, a reaction
-//! and taking it back, a read receipt, a new chat and people added to a group chat; the engine (M1 Task 18) builds them from what the user asks
+//! and taking it back, a link's preview taken off, a read receipt, a new chat and people added to a group chat; the engine (M1 Task 18) builds them from what the user asks
 //! for. Only a message post can be looked for by its `clientmessageid`, so only its row is checked and tried again
 //! after an attempt whose outcome is unknown; any other such row is failed rather than risk doing it twice, except an
 //! unread mark ([`Command::UnreadMark`]): it sets the account's own bookmark as of its time, so a second send does no
@@ -84,8 +84,8 @@ use teams_proto::Mri;
 use teams_proto::chat::MessageText;
 use teams_proto::{
     ACTIVITY_FEED, AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DEFAULT_RETRY_WAIT, DeleteMessage, EditMessage,
-    HttpError, MarkFeedRead, Original, ReadReceipt, RemoveReaction, Request, Response, SendMessage, SetActivityRead,
-    SetChatTopic, SetReaction, SharedHistory, Transport, UnreadMark,
+    HttpError, MarkFeedRead, Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Request, Response, SendMessage,
+    SetActivityRead, SetChatTopic, SetReaction, SharedHistory, Transport, UnreadMark,
 };
 use teams_store::{
     Applied, AttemptOutcome, CheckFailed, Message, NewOutboxEntry, OutboxEntry, OutboxKind, OutboxState, Reaction,
@@ -166,6 +166,15 @@ pub enum Command {
         key: String,
         on: bool,
     },
+    /// Takes the preview of the link `url` off one of the account's messages (Teams' "Remove URL Preview"). `links` is
+    /// the message's `properties.links` as the store had it when the user asked, so every attempt sends the same list
+    /// ([`RemoveLinkPreview`]).
+    RemoveLinkPreview {
+        conversation: String,
+        message_id: String,
+        url: String,
+        links: Value,
+    },
     /// Moves the account's read horizon to a message (sent with `client_message_id`).
     ReadReceipt {
         conversation: String,
@@ -231,7 +240,7 @@ pub enum Lane<'a> {
     ActivitySettings,
     /// The follow of one person's status.
     StatusFollow { mri: &'a str },
-    /// A message's edits, its delete, and the account's reactions on it.
+    /// A message's edits, its delete, the account's reactions on it and its link previews taken off.
     Message { conversation: &'a str, message_id: &'a str },
     /// The account's read horizon in a conversation.
     ReadHorizon { conversation: &'a str },
@@ -298,6 +307,7 @@ impl Command {
             Self::Delete { .. } => OutboxKind::Delete,
             Self::React { on: true, .. } => OutboxKind::AddReaction,
             Self::React { on: false, .. } => OutboxKind::RemoveReaction,
+            Self::RemoveLinkPreview { .. } => OutboxKind::RemoveLinkPreview,
             Self::ReadReceipt { .. } => OutboxKind::ReadReceipt,
             Self::CreateChat { .. } => OutboxKind::CreateChat,
             Self::AddMembers { .. } => OutboxKind::AddMembers,
@@ -321,6 +331,7 @@ impl Command {
             | Self::Edit { conversation, .. }
             | Self::Delete { conversation, .. }
             | Self::React { conversation, .. }
+            | Self::RemoveLinkPreview { conversation, .. }
             | Self::ReadReceipt { conversation, .. }
             | Self::UnreadMark { conversation, .. }
             | Self::AddMembers { conversation, .. }
@@ -350,6 +361,11 @@ impl Command {
                 message_id,
             }
             | Self::React {
+                conversation,
+                message_id,
+                ..
+            }
+            | Self::RemoveLinkPreview {
                 conversation,
                 message_id,
                 ..
@@ -384,6 +400,7 @@ impl Command {
             Self::Edit { message_id, .. }
             | Self::Delete { message_id, .. }
             | Self::React { message_id, .. }
+            | Self::RemoveLinkPreview { message_id, .. }
             | Self::ReadReceipt { message_id, .. } => Some(message_id),
             Self::ActivityRead { item, .. } => Some(item),
             Self::Send { .. }
@@ -1201,6 +1218,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 let request = ReadReceipt::new(conversation, message_id, client_message_id).at(at);
                 self.deliver(request).await
             }
+            command @ Command::RemoveLinkPreview { .. } => self.remove_link_preview(command).await,
             command @ (Command::CreateChat { .. }
             | Command::AddMembers { .. }
             | Command::UnreadMark { .. }
@@ -1212,6 +1230,23 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
             | Command::NotificationSetting { .. }
             | Command::StatusFollow { .. }
             | Command::StatusUnfollow { .. }) => self.attempt_more(command, at, row.id).await,
+        }
+    }
+
+    /// [`Outbox::attempt`]'s link preview taken off, from the message's `links` as stored when the user asked.
+    async fn remove_link_preview(&self, command: Command) -> Tried {
+        let Command::RemoveLinkPreview {
+            conversation,
+            message_id,
+            url,
+            links,
+        } = command
+        else {
+            return Tried::NotSent("not a command of this kind".to_owned());
+        };
+        match RemoveLinkPreview::new(conversation, message_id, Some(&links), &url) {
+            Some(request) => self.deliver(request).await,
+            None => Tried::NotSent("the message has no preview of the link to remove".to_owned()),
         }
     }
 
@@ -1605,6 +1640,7 @@ fn answered_id(row: &OutboxEntry, answer: &Response) -> Option<String> {
         | OutboxKind::Delete
         | OutboxKind::AddReaction
         | OutboxKind::RemoveReaction
+        | OutboxKind::RemoveLinkPreview
         | OutboxKind::ActivityRead => {
             let command = serde_json::from_str::<Command>(&row.payload).ok()?;
             command.message_id().map(str::to_owned)

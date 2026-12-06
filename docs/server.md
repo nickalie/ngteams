@@ -21,6 +21,9 @@ group rosters and names persist in SQLite or PostgreSQL. Requests are limited to
 `chatServiceAfd`. It also serves the account's own streams (notes, the activity feed, the mentions stream, the call
 log), a group chat's people (below) and its name (`PUT v1/threads/<chat>/properties?name=topic`, from any member, at
 most 250 characters, `""` takes it off; each member gets a `ThreadActivity/TopicUpdate` and the `ThreadUpdate`).
+A message's author sets its `properties.links` (`PUT …/messages/<id>/properties?name=links`, `{"links": <a list as a
+JSON string>}`), as Teams does when the author takes a link's preview off; the message's version moves and its
+readers get the `MessageUpdate`.
 Mentions and quotes are stored as Teams gives them back ([Rich messages](#rich-messages)).
 
 ## Stack
@@ -1943,7 +1946,7 @@ Chat creation publishes to every member, including the acting account's other en
 The internal JSON envelope is
 `{"resourceType":"ThreadUpdate","resource":<thread>}`; the resource has the thread-read shape. Trouter delivery
 wraps this internal event separately. A message post publishes `NewMessage` with the stored message as `resource`;
-an edit, soft deletion or reaction publishes `MessageUpdate` to the same recipients. Typing and peer read receipts
+an edit, soft deletion, reaction or new `links` property publishes `MessageUpdate` to the same recipients. Typing and peer read receipts
 exclude the acting account.
 An activity item is published to its account alone, as a `NewMessage` (or `MessageUpdate`) of its stream.
 Edits require message ownership and preserve its ID, client message ID, original arrival time and reactions. Publication happens after the transaction commits. The fan-out is at most

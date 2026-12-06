@@ -3,17 +3,24 @@
 //! description (12 px, two lines at most) and the site (12 px, muted), on a surface a shade off the bubble's; a click
 //! opens the link through GPUI's `open_url`. The compose box draws the same card for the link it holds.
 //!
+//! On the account's own message each card has "Remove URL preview" (×) at its top right at all times, as Teams has it;
+//! someone else's message has none. Its click goes to the view at once, with no dialog ([`RemovePreview`]).
+//!
 //! The previews are read from the message's `properties.links` (`teams_proto::chat::link_previews`), never fetched by
 //! the view: the picture is asked of the engine by the entry's `previewurl` as a message's picture is
 //! (`crate::inline::picture`, the engine reading it as `teams_proto::LinkPreviewPicture`); while it is read a tinted
 //! block stands in, and a card whose picture there is none of is drawn without one.
 
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
 };
+use gpui_component::Sizable as _;
 use teams_proto::chat::{LinkPreview, link_previews};
 
+use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::{PictureSource, PictureState, picture};
 use crate::rich_text::{opens, tint};
 use crate::theme::Palette;
@@ -27,6 +34,22 @@ pub const PICTURE_WIDTH: f32 = 120.0;
 /// The widest a card is drawn.
 pub const CARD_MAX_WIDTH: f32 = 460.0;
 
+/// The tooltip and accessible name of a card's close mark (Teams' "Remove URL Preview").
+pub const REMOVE_PREVIEW: &str = "Remove URL preview";
+
+/// What a card's close mark calls with the card's link: the view that drew it asks the engine to take the preview off.
+#[derive(Clone)]
+pub struct RemovePreview(Rc<Remove>);
+
+/// What [`RemovePreview`] calls.
+type Remove = dyn Fn(&str, &mut Window, &mut App);
+
+impl RemovePreview {
+    pub fn new(remove: impl Fn(&str, &mut Window, &mut App) + 'static) -> Self {
+        Self(Rc::new(remove))
+    }
+}
+
 /// The previews of the links a stored message carries ([`link_previews`] of its `properties.links`), in their order;
 /// none for a message without `properties` or with `properties` that aren't a JSON object.
 #[must_use]
@@ -38,26 +61,35 @@ pub fn previews_of(properties: Option<&str>) -> Vec<LinkPreview> {
 }
 
 /// The cards of `previews`, carried by the message `message`, one under another; `None` without previews. `source` is
-/// the engine their pictures are asked of (none: no picture).
+/// the engine their pictures are asked of (none: no picture); `remove` what each card's close mark calls (none: no
+/// close mark, as on someone else's message).
 #[must_use]
 pub fn cards(
     message: &str,
     previews: &[LinkPreview],
     source: Option<&PictureSource>,
+    remove: Option<&RemovePreview>,
     palette: Palette,
 ) -> Option<AnyElement> {
     if previews.is_empty() {
         return None;
     }
     let message = message.to_owned();
-    let cards: Vec<Card> = previews
+    let cards: Vec<AnyElement> = previews
         .iter()
         .enumerate()
-        .map(|(at, preview)| Card {
-            id: format!("{message}-{at}"),
-            preview: preview.clone(),
-            source: source.cloned(),
-            palette,
+        .map(|(at, preview)| {
+            let id = format!("{message}-{at}");
+            let card = Card {
+                id: id.clone(),
+                preview: preview.clone(),
+                source: source.cloned(),
+                palette,
+            };
+            match remove {
+                Some(remove) => removable(&id, card, remove.clone()),
+                None => card.into_any_element(),
+            }
         })
         .collect();
     Some(
@@ -70,6 +102,29 @@ pub fn cards(
             .children(cards)
             .into_any_element(),
     )
+}
+
+/// `card` with its close mark at its top right, named `link-preview-remove-<id>`.
+fn removable(id: &str, card: Card, remove: RemovePreview) -> AnyElement {
+    let url = card.preview.url.clone();
+    let button = format!("link-preview-remove-{id}");
+    div()
+        .relative()
+        .w_full()
+        .max_w(px(CARD_MAX_WIDTH))
+        .child(card)
+        .child(
+            div().absolute().top_2().right_2().child(selected_by(
+                button.clone(),
+                icon_button(SharedString::from(button), Glyph::X, REMOVE_PREVIEW)
+                    .xsmall()
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        (remove.0)(&url, window, cx);
+                    }),
+            )),
+        )
+        .into_any_element()
 }
 
 /// The card of `preview`, named `link-preview-<id>` among the cards drawn; its picture asked of `source`.

@@ -271,6 +271,11 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
             message,
             remove: false,
         } if call.query("name") == Some("isread") => writes::activity_read(state, call, &chat, &message),
+        Route::Reaction {
+            chat,
+            message,
+            remove: false,
+        } if call.query("name") == Some("links") => writes::links(state, call, &chat, &message),
         Route::Reaction { chat, message, remove } => writes::reaction(state, call, &chat, &message, remove),
         Route::ConversationProperty { chat } => match call.query("name") {
             Some("channelNotificationSettings" | "followAllRc" | "alerts" | "consumptionHorizonBookmark") => {

@@ -30,6 +30,12 @@ pub(super) fn action(action: &Action) -> String {
             message_id,
             key,
         } => format!("reaction {key} taken back on {message_id} in {conversation}"),
+        // the link is the user's text: never logged
+        Action::RemoveLinkPreview {
+            conversation,
+            message_id,
+            ..
+        } => format!("link preview removed from {message_id} in {conversation}"),
         Action::Read {
             conversation,
             message_id,

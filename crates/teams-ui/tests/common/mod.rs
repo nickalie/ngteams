@@ -517,6 +517,7 @@ fn conversation_of(action: &Action) -> Option<String> {
         | Action::Delete { conversation, .. }
         | Action::React { conversation, .. }
         | Action::Unreact { conversation, .. }
+        | Action::RemoveLinkPreview { conversation, .. }
         | Action::Read { conversation, .. }
         | Action::MarkUnread { conversation, .. }
         | Action::MarkRead { conversation }

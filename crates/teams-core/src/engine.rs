@@ -278,6 +278,12 @@ pub enum Action {
         message_id: String,
         key: String,
     },
+    /// The preview of the link `url` taken off one of the account's messages (Teams' "Remove URL Preview").
+    RemoveLinkPreview {
+        conversation: String,
+        message_id: String,
+        url: String,
+    },
     /// The account's read horizon moved to a message (a read receipt others may see).
     Read { conversation: String, message_id: String },
     /// Teams' "Mark as unread": the conversation unread from `message_id` on (a message's menu), or from its newest
@@ -3275,6 +3281,11 @@ where
                 message_id,
                 key,
             } => self.reaction(conversation, message_id, key, false)?,
+            Action::RemoveLinkPreview {
+                conversation,
+                message_id,
+                url,
+            } => self.remove_link_preview(conversation, message_id, url)?,
             Action::Read {
                 conversation,
                 message_id,
@@ -3607,6 +3618,33 @@ where
             message_id,
             key,
             on,
+        })
+    }
+
+    /// The command taking the preview of `url` off the account's own message, with its `properties.links` as stored.
+    fn remove_link_preview(
+        &self,
+        conversation: String,
+        message_id: String,
+        url: String,
+    ) -> Result<Command, EngineError> {
+        let message = self.own_standing(&conversation, &message_id, "changed")?;
+        let links = message
+            .properties
+            .as_deref()
+            .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text).ok())
+            .and_then(|mut properties| properties.remove("links"))
+            .filter(|links| teams_proto::RemoveLinkPreview::new("", "", Some(links), &url).is_some())
+            .ok_or_else(|| EngineError::Unknown {
+                message: message_id.clone(),
+                missing: "link preview",
+                action: "removed",
+            })?;
+        Ok(Command::RemoveLinkPreview {
+            conversation,
+            message_id,
+            url,
+            links,
         })
     }
 

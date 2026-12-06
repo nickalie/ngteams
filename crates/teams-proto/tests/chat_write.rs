@@ -18,8 +18,8 @@ use teams_proto::chat::{
 };
 use teams_proto::{
     AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, Credentials, DeleteMessage, EditMessage, HttpTransport,
-    Original, ReadReceipt, RemoveReaction, Response, SendMessage, SetChatTopic, SetReaction, SharedHistory, Transport,
-    Typing,
+    Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Response, SendMessage, SetChatTopic, SetReaction,
+    SharedHistory, Transport, Typing,
 };
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -147,6 +147,7 @@ enum ChatWrite {
     Create(CreateChat),
     Add(AddChatMembers),
     Topic(SetChatTopic),
+    Links(RemoveLinkPreview),
 }
 
 impl ChatWrite {
@@ -163,6 +164,7 @@ impl ChatWrite {
             Self::Create(request) => transport.deliver(request).await,
             Self::Add(request) => transport.deliver(request).await,
             Self::Topic(request) => transport.deliver(request).await,
+            Self::Links(request) => transport.deliver(request).await,
         }
     }
 }
@@ -1366,4 +1368,99 @@ fn an_app_card_goes_after_the_text_and_in_the_cards_property() {
     let back: MessageText = serde_json::from_str(&stored).unwrap();
     assert_eq!(back, text);
     assert_eq!(plain("Look").cards_property(), "[]");
+}
+
+// --- a link's preview removed ---
+
+/// A made-up `properties.links` of two links, the first previewed.
+fn two_links() -> Value {
+    json!([
+        {
+            "@type": "http://schema.skype.com/HyperLink",
+            "itemid": "0",
+            "url": "https://www.example.org",
+            "previewenabled": true,
+            "preview": {
+                "previewurl": "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3A%2F%2Fwww.example.org%2Fa.png",
+                "title": "A made-up page",
+                "description": "A made-up description"
+            }
+        },
+        {
+            "@type": "http://schema.skype.com/HyperLink",
+            "itemid": "1",
+            "url": "https://www.example.net",
+            "previewenabled": true,
+            "preview": {"previewurl": ""}
+        }
+    ])
+}
+
+#[tokio::test]
+async fn a_link_preview_removed_sends_the_whole_list_with_the_link_turned_off() -> TestResult {
+    let links = Value::String(two_links().to_string());
+    let remove =
+        RemoveLinkPreview::new(AB_CHAT, "1760000010000", Some(&links), "https://www.example.org").ok_or("no write")?;
+
+    let mut sent = sent(ChatWrite::Links(remove)).await?;
+    let body = sent.body.take().ok_or("no body")?;
+    let list: Value = serde_json::from_str(body["links"].as_str().ok_or("links is not a string")?)?;
+    let mut expected = two_links();
+    expected[0]["previewenabled"] = json!(false);
+    expected[0]["preview"]["previewmeta"] = Value::Null;
+
+    assert_eq!(sent.method, "PUT");
+    assert_eq!(
+        sent.path,
+        format!("{BASE_PATH}/users/ME/conversations/{AB_CHAT}/messages/1760000010000/properties")
+    );
+    assert_eq!(sent.query.as_deref(), Some("name=links"));
+    assert_eq!(body.as_object().map(serde_json::Map::len), Some(1));
+    assert_eq!(list, expected);
+    Ok(())
+}
+
+#[test]
+fn a_link_preview_is_removed_from_a_list_as_well_as_from_its_string() {
+    let remove = RemoveLinkPreview::new(AB_CHAT, "1", Some(&two_links()), "https://www.example.net ");
+    let list: Option<Value> = remove.and_then(|remove| serde_json::from_str(remove.links()).ok());
+
+    assert_eq!(
+        list.as_ref().map(|list| &list[1]["previewenabled"]),
+        Some(&json!(false))
+    );
+    assert_eq!(list.as_ref().map(|list| &list[0]["previewenabled"]), Some(&json!(true)));
+}
+
+#[test]
+fn no_link_preview_is_removed_without_an_entry_of_the_link_with_its_preview_on() {
+    let mut off = two_links();
+    off[0]["previewenabled"] = json!(false);
+    let unknown_type = json!([{"@type": "a made-up type", "url": "https://www.example.org", "preview": {}}]);
+    let cases = [
+        None,
+        Some(json!("not a list")),
+        Some(json!("{}")),
+        Some(json!(7)),
+        Some(two_links()),
+        Some(off),
+        Some(unknown_type),
+    ];
+    let urls = [
+        "https://www.example.org",
+        "https://www.example.org",
+        "https://www.example.org",
+        "https://www.example.org",
+        "https://www.example.com",
+        "https://www.example.org",
+        "https://www.example.org",
+    ];
+
+    for (links, url) in cases.iter().zip(urls) {
+        assert_eq!(
+            RemoveLinkPreview::new(AB_CHAT, "1", links.as_ref(), url),
+            None,
+            "{links:?}"
+        );
+    }
 }

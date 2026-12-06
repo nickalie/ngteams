@@ -42,6 +42,9 @@ pub(super) async fn react(
     if name == Some("meeting") && method == Method::PUT {
         return title_meeting(&app, &caller, chat, &path, body).await;
     }
+    if name == Some("links") && method == Method::PUT {
+        return set_links(&app, &caller, chat, &path, body).await;
+    }
     if name != Some("emotions") {
         return Err(Error::BadRequest);
     }
@@ -147,6 +150,51 @@ async fn title_meeting(
         .await;
     }
     Ok("200")
+}
+
+/// `PUT …/messages/<id>/properties?name=links` with `{"links": <a list as a JSON string>}`: the author of a message
+/// sets its `properties.links`, as the web client does when it takes a link's preview off a sent message. The
+/// message's version moves, so its readers sync the change.
+async fn set_links(
+    app: &App,
+    caller: &Caller,
+    chat: &str,
+    path: &Params,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Result<&'static str, Error> {
+    let (found, _) = member_of(app, caller, chat).await?;
+    let id = mutations::message_id(path)?;
+    let Json(body) = body.map_err(|_| Error::BadRequest)?;
+    let links = body["links"]
+        .as_str()
+        .filter(|links| serde_json::from_str::<Value>(links).is_ok_and(|list| list.is_array()))
+        .ok_or(Error::BadRequest)?;
+    let change = message_repo::Change {
+        chat: &found.id,
+        id,
+        actor: &caller.id,
+        who: message_repo::Who::Owner,
+        effect: message_repo::Effect::None,
+        base: &super::wire::base(app),
+    };
+    let result = message_repo::update(&app.db, change, |current, _| {
+        if current["properties"].get("deletetime").is_some() {
+            return Err(DbError::Conflict);
+        }
+        current["properties"]["links"] = json!(links);
+        Ok(true)
+    })
+    .await?;
+    let changed = mutations::updated(result)?;
+    events::tell(
+        app,
+        "MessageUpdate",
+        &changed.row.value()?,
+        &changed.readers,
+        &changed.told,
+    )
+    .await;
+    Ok("")
 }
 
 /// `PUT …/48:notifications/messages/<item>/properties?name=isread`: the account's own item read or unread. Its

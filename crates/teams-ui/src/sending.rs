@@ -190,6 +190,7 @@ impl Note {
             OutboxKind::Delete => "Delete",
             OutboxKind::AddReaction => "Reaction",
             OutboxKind::RemoveReaction => "Taking a reaction back",
+            OutboxKind::RemoveLinkPreview => "Removing a link preview",
             OutboxKind::Send
             | OutboxKind::ReadReceipt
             | OutboxKind::CreateChat
@@ -216,11 +217,13 @@ pub fn command_of(row: &OutboxEntry) -> Option<Command> {
     serde_json::from_str(&row.payload).ok()
 }
 
-/// What a write on a message changes: its content (an edit, a delete) or one of the account's reactions on it.
+/// What a write on a message changes: its content (an edit, a delete), one of the account's reactions on it, or a
+/// link's preview.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Changes {
     Content,
     Reaction(String),
+    LinkPreview(String),
 }
 
 /// The message a command acts on and what it changes there; `None` for a post, a read receipt and a new chat.
@@ -228,6 +231,7 @@ fn changes(command: &Command) -> Option<(&str, Changes)> {
     match command {
         Command::Edit { message_id, .. } | Command::Delete { message_id, .. } => Some((message_id, Changes::Content)),
         Command::React { message_id, key, .. } => Some((message_id, Changes::Reaction(key.clone()))),
+        Command::RemoveLinkPreview { message_id, url, .. } => Some((message_id, Changes::LinkPreview(url.clone()))),
         // a post, a read receipt, a new chat
         _ => None,
     }
@@ -267,6 +271,10 @@ pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSe
 pub fn shown_on_message(kind: OutboxKind) -> bool {
     matches!(
         kind,
-        OutboxKind::Edit | OutboxKind::Delete | OutboxKind::AddReaction | OutboxKind::RemoveReaction
+        OutboxKind::Edit
+            | OutboxKind::Delete
+            | OutboxKind::AddReaction
+            | OutboxKind::RemoveReaction
+            | OutboxKind::RemoveLinkPreview
     )
 }

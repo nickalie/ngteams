@@ -1966,6 +1966,31 @@ impl ChatView {
         }))
     }
 
+    /// What the close mark of `item`'s link preview cards calls: only on the account's own message in a chat that
+    /// takes writes, as Teams draws it.
+    fn preview_remover(&self, item: &MessageItem, cx: &Context<Self>) -> Option<link_preview::RemovePreview> {
+        if !item.own || item.writes != ChatWrites::Taken || item.links.is_empty() || self.core.read_only() {
+            return None;
+        }
+        let view = cx.entity().downgrade();
+        let message = item.id.clone();
+        Some(link_preview::RemovePreview::new(move |url, _, cx| {
+            let _ = view.update(cx, |this, cx| this.remove_link_preview(&message, url, cx));
+        }))
+    }
+
+    /// Takes the preview of `url` off the account's own `message` at once, as Teams' "Remove URL Preview" does.
+    pub fn remove_link_preview(&mut self, message: &str, url: &str, cx: &mut Context<Self>) {
+        let action = Action::RemoveLinkPreview {
+            conversation: self.conversation.clone(),
+            message_id: message.to_owned(),
+            url: url.to_owned(),
+        };
+        // the card goes once the sync after the write brings the message back without it
+        drop(self.core.write(action));
+        cx.notify();
+    }
+
     /// What a click on a reply's quote calls: the view going to the quoted message ([`Self::go_to_quoted`]).
     fn quote_opener(cx: &Context<Self>) -> rich_text::OpenQuoted {
         let view = cx.entity().downgrade();
@@ -4692,14 +4717,7 @@ impl ChatView {
             Some(post) => (Some(self.email_foot(item, post, palette, cx)), None),
             None => (None, footer_line(item, &self.reactors, palette, cx)),
         };
-        let mark_line = mark.filter(|_| follow_up_marked(item)).map(|mark| {
-            div()
-                .debug_selector(|| format!("translation-mark-line-{}", item.id))
-                .h(px(MARK_LINE))
-                .flex()
-                .items_center()
-                .child(mark)
-        });
+        let mark_line = mark_line(item, mark);
         let status = self.own_marks(item, palette, cx);
         column
             .children(header)
@@ -4722,6 +4740,7 @@ impl ChatView {
                     share: self.file_sharer(cx),
                     menu: Self::context_opener(item, cx),
                     found: self.found_in(&item.id),
+                    remove_preview: self.preview_remover(item, cx),
                 },
                 highlighted,
                 palette,
@@ -6544,6 +6563,8 @@ struct InChat<'a> {
     menu: Option<OnRightClick>,
     /// The words Find in chat found in it, marked.
     found: Option<&'a [String]>,
+    /// What its link preview cards' close mark calls; none on someone else's message ([`ChatView::preview_remover`]).
+    remove_preview: Option<link_preview::RemovePreview>,
 }
 
 /// What a right click on a message's bubble calls.
@@ -6682,6 +6703,29 @@ fn cards_element(item: &MessageItem, cards: ShownCards, chat: &mut InChat<'_>, p
     .into_any_element()
 }
 
+/// `item`'s file cards and link preview cards, drawn under its text.
+fn attachment_cards(
+    item: &MessageItem,
+    chat: &InChat<'_>,
+    palette: Palette,
+) -> (Option<AnyElement>, Option<AnyElement>) {
+    let Body::Text(text) = &item.body else {
+        return (None, None);
+    };
+    let source = text.0.source.as_ref();
+    (
+        files::file_cards(
+            &item.id,
+            &item.files,
+            source,
+            chat.share.as_ref(),
+            chat.root.is_some(),
+            palette,
+        ),
+        link_preview::cards(&item.id, &item.links, source, chat.remove_preview.as_ref(), palette),
+    )
+}
+
 fn bubble(
     item: &MessageItem,
     mut chat: InChat<'_>,
@@ -6691,20 +6735,7 @@ fn bubble(
     forward: Option<AnyElement>,
 ) -> AnyElement {
     let id: SharedString = format!("message-text-{}", item.id).into();
-    let (files, links) = match &item.body {
-        Body::Text(text) => (
-            files::file_cards(
-                &item.id,
-                &item.files,
-                text.0.source.as_ref(),
-                chat.share.as_ref(),
-                chat.root.is_some(),
-                palette,
-            ),
-            link_preview::cards(&item.id, &item.links, text.0.source.as_ref(), palette),
-        ),
-        _ => (None, None),
-    };
+    let (files, links) = attachment_cards(item, &chat, palette);
     let content = bubble_content(item, &mut chat, &id, palette, forward);
     let subject = item
         .subject
@@ -6812,6 +6843,18 @@ fn muted(text: &'static str, palette: Palette) -> AnyElement {
 
 /// Whether the message's translation mark stands on its own line over its bubble: a follow-up's, with no header to
 /// hold it.
+/// The line of its own over the bubble that holds `item`'s translation mark when it has no header.
+fn mark_line(item: &MessageItem, mark: Option<AnyElement>) -> Option<gpui::Div> {
+    mark.filter(|_| follow_up_marked(item)).map(|mark| {
+        div()
+            .debug_selector(|| format!("translation-mark-line-{}", item.id))
+            .h(px(MARK_LINE))
+            .flex()
+            .items_center()
+            .child(mark)
+    })
+}
+
 fn follow_up_marked(item: &MessageItem) -> bool {
     !item.header && item.email.is_none() && item.translation.is_some()
 }

@@ -274,6 +274,32 @@ pub(crate) fn reaction(state: &mut State, call: &Call<'_>, chat: &str, id: &str,
     changed.map_or_else(status, |()| fixture.template())
 }
 
+/// `PUT …/messages/<id>/properties?name=links` with `{"links": <the list as a JSON string>}`: the caller's own message
+/// takes the list as its `properties.links` (a link's preview taken off, `docs/protocol/chat.md`), answered 200 with an
+/// empty body. The message's `version` moves, and the change is told to the others as its edit.
+pub(crate) fn links(state: &mut State, call: &Call<'_>, chat: &str, id: &str) -> ResponseTemplate {
+    if let Err(code) = writable(state, chat, &call.caller) {
+        return status(code);
+    }
+    let Some(links) = call
+        .object()
+        .and_then(|body| body.get("links")?.as_str().map(str::to_owned))
+        .filter(|links| serde_json::from_str::<Value>(links).is_ok_and(|list| list.is_array()))
+    else {
+        return status(400);
+    };
+    let caller = call.caller.clone();
+    let contact = state.contact(&caller);
+    let changed = change(state, chat, id, &caller, EventKind::Edit, |message, time| {
+        own_and_standing(message, &contact)?;
+        let fields = object(message);
+        object(fields.entry("properties").or_insert(Value::Null)).insert("links".to_owned(), json!(links));
+        fields.insert("version".to_owned(), json!(time.to_string()));
+        Ok(())
+    });
+    changed.map_or_else(status, |()| status(200))
+}
+
 /// `PUT …/conversations/48:notifications/messages/<id>/properties?name=isread` with `{"isread": "true"|"false"}`: an
 /// item of the caller's activity feed marked read or unread (`docs/protocol/chat.md`, "The activity feed"). The item's
 /// `isread` becomes the boolean and its `version` the service's time, answered 200 with an empty body; the change is

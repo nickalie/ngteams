@@ -4,6 +4,7 @@ pub(crate) mod activity;
 mod blocked;
 mod contract;
 mod golden;
+mod link_previews;
 pub(crate) mod members;
 pub(crate) mod messages;
 mod mutations;

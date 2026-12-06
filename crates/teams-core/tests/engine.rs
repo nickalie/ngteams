@@ -843,6 +843,108 @@ async fn an_edit_a_reaction_its_take_back_and_a_delete_arrive_on_b() {
     b.shutdown();
 }
 
+/// `text` with the link `url` and its made-up preview, on.
+fn with_preview(text: &str, url: &str) -> MessageText {
+    let html = format!("<p>{text} <a href=\"{url}\">{url}</a> </p>");
+    MessageText::new(teams_proto::chat::parse_html(&html), [])
+        .unwrap()
+        .with_link_preview(
+            teams_proto::UrlPreview {
+                url: url.to_owned(),
+                title: "A made-up page".to_owned(),
+                description: Some("A made-up description".to_owned()),
+                picture: None,
+            },
+            true,
+        )
+}
+
+/// The preview of `url` taken off message `id` of the a–b chat.
+fn remove_preview(id: &str, url: &str) -> Action {
+    Action::RemoveLinkPreview {
+        conversation: AB_CHAT.to_owned(),
+        message_id: id.to_owned(),
+        url: url.to_owned(),
+    }
+}
+
+/// The entries of `properties.links` of `message`, read from its JSON string.
+fn links_of(message: &Message) -> Vec<Value> {
+    let properties: Value = serde_json::from_str(message.properties.as_deref().unwrap()).unwrap();
+    serde_json::from_str(properties["links"].as_str().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn a_link_preview_taken_off_an_own_message_goes_for_the_account_and_the_reader() {
+    let lab = Lab::start().await;
+    let mut a = native(&lab, LAB_A, How::default());
+    let mut b = native(&lab, LAB_B, How::default());
+    a.ready().await;
+    b.ready().await;
+    let url = "https://www.example.org";
+    let sent = a
+        .write(Action::Send {
+            conversation: AB_CHAT.to_owned(),
+            text: with_preview("a made-up link", url),
+        })
+        .await;
+    let id = id_of(&sent);
+    b.message_event(AB_CHAT, &id).await;
+    a.handle.sync_conversation(AB_CHAT).await.unwrap();
+    assert_eq!(
+        links_of(&a.stored(AB_CHAT, &id).await)[0]["previewenabled"],
+        json!(true)
+    );
+
+    let theirs = b.handle.write(remove_preview(&id, url)).await.unwrap_err();
+    assert!(
+        matches!(theirs, EngineError::NotOwn { action: "changed", .. }),
+        "{theirs:?}"
+    );
+    let other = a
+        .handle
+        .write(remove_preview(&id, "https://www.example.net"))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            other,
+            EngineError::Unknown {
+                missing: "link preview",
+                ..
+            }
+        ),
+        "{other:?}"
+    );
+
+    let row = a.write(remove_preview(&id, url)).await;
+    assert_eq!(
+        (row.kind, row.state),
+        (OutboxKind::RemoveLinkPreview, OutboxState::Sent),
+        "{row:?}"
+    );
+    let entry = &links_of(&a.stored(AB_CHAT, &id).await)[0];
+    assert_eq!(
+        (
+            &entry["previewenabled"],
+            &entry["preview"]["previewmeta"],
+            &entry["preview"]["title"]
+        ),
+        (&json!(false), &Value::Null, &json!("A made-up page"))
+    );
+    assert!(entry["preview"].as_object().unwrap().contains_key("previewmeta"));
+    // no edit time: a new version of the message, not an edit
+    let (change, applied, message) = b.message_event(AB_CHAT, &id).await;
+    assert_eq!((change, applied), (MessageChange::Other, Applied::Updated));
+    assert_eq!(links_of(&message)[0]["previewenabled"], json!(false));
+
+    let again = a.handle.write(remove_preview(&id, url)).await.unwrap_err();
+    assert!(matches!(again, EngineError::Unknown { .. }), "{again:?}");
+
+    a.shutdown();
+    b.shutdown();
+}
+
 #[tokio::test]
 async fn the_account_s_own_notes_take_a_post_an_edit_a_reaction_and_a_delete_as_any_chat() {
     let lab = Lab::start().await;
