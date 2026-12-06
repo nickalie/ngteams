@@ -870,7 +870,12 @@ Seen live on 2026-12-05 (`team-manage` steps, lab a in its 1:1 chat with b, b's 
   with `{"links": "<the list as a JSON string>"}`. The list is the message's whole `properties.links`; only the
   entry of the link changes: `previewenabled` `false`, and `previewmeta` `null` added to its `preview` (after
   `previewurl`). All other fields stay as they were. The answer is 200. The card then goes away for the sender, and
-  the reader draws none.
+  the reader draws none. The sender's page then got a `MessageUpdate` of the message with a new `version`.
+- **A link of an app** (seen live on 2026-12-05, a YouTube link): the box read no `richInfo`. It asked the app for
+  its card, as in [App cards](#app-cards). The app's definition names the link domains it shows, in
+  `inputExtensions[].messageHandlers[].value.domains` (YouTube: `*.youtube.com`, `youtube.com`, `*.youtu.be`,
+  `youtu.be`, with `supportsAnonymousAccess` `true`). The invoke body also carries `imdisplayname`, `conversation.id`
+  and a `userAadToken`. The box's card has the app's name and icon, a collapse mark and a close mark.
 - **An edit** (seen live on 2026-12-05, lab a's own message with its preview on): the edit box shows the text and,
   under it, the card of the message's preview with the same close mark. The web client reads no new preview. The
   save (`PUT .../messages/<id>`) sends in `properties.links` the same entry as before: `previewenabled` `true` and
@@ -888,7 +893,8 @@ Seen live on 2026-12-05 (`team-manage` steps, lab a in its 1:1 chat with b, b's 
   is `Action::RemoveLinkPreview`, an outbox row that sends `teams_proto::RemoveLinkPreview`. The row keeps
   `properties.links` as the store had it at the click, so every attempt sends the same list. Each entry of the link
   with its preview on changes. The keys in the sent string are in sorted order, not in Teams' order; the values are
-  the same. The sync after the write brings the message back without the card.
+  the same. The sync after the write brings the message back without the card. The box does not show an app's card
+  for a link: the invoke sends the person's token in its body, and nothing shows that the app works without it.
 
 ## App cards
 
