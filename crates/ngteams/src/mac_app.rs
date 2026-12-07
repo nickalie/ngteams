@@ -11,6 +11,9 @@
 //! - **The bundle's `GStreamer`** ([`bundled_gstreamer`]): `ngteams.app` carries `GStreamer`'s runtime in
 //!   `Contents/Frameworks/gstreamer/` as `lib/`, `plugins/` and `libexec/` (a dotted folder such as `gstreamer-1.0`
 //!   reads as a bundle to `codesign`), so the app names its plugins, scanner and registry to `GStreamer` itself.
+//! - **The user's command-line tools** ([`user_tools_path`]): an app started from the Dock or Finder gets launchd's
+//!   `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), not the shell's, so Claude Code (`~/.local/bin`) and the Codex CLI
+//!   (Homebrew's `/opt/homebrew/bin`) were never found. The folders such tools install into are added at its end.
 //! - **The Dock** shows the main window again when its icon is clicked while the app has no window open
 //!   ([`reopened`]: closing the window keeps the app in the Dock, `teams_ui::desktop`).
 //! - **Links**: `ngteams.app` claims the `msteams:` scheme, and macOS hands a clicked link to the running app's
@@ -112,6 +115,56 @@ pub fn bundled_gstreamer() {
             unsafe { std::env::set_var(name, value) };
         }
     }
+}
+
+/// The folders, under the home folder or absolute, where command-line tools a user installs usually live: Claude
+/// Code's installer, pipx and others (`~/.local/bin`), Homebrew on Apple silicon and on Intel, Cargo, Bun, Volta and
+/// npm's own prefix.
+const TOOL_DIRS: [&str; 8] = [
+    "~/.local/bin",
+    "~/.claude/local",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "~/.cargo/bin",
+    "~/.bun/bin",
+    "~/.volta/bin",
+    "~/.npm-global/bin",
+];
+
+/// Adds the [`TOOL_DIRS`] that exist and `PATH` lacks to its end, so the AI features find the user's Claude Code and
+/// Codex CLI however the app was started (see the module docs). What `PATH` already names keeps its order and comes
+/// first. Called first thing in `main`, before any thread starts.
+pub fn user_tools_path() {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    if let Some(path) = with_tool_dirs(&current, home.as_deref(), |dir| dir.is_dir()) {
+        // SAFETY: `main` calls this before it starts any thread, so nothing reads the environment meanwhile
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
+/// `path` with each of [`TOOL_DIRS`] that `exists` and it lacks added at its end (one under `~` only with a `home`);
+/// `None` when nothing is added.
+fn with_tool_dirs(
+    path: &std::ffi::OsStr,
+    home: Option<&std::path::Path>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    let before = dirs.len();
+    for dir in TOOL_DIRS {
+        let dir = match dir.strip_prefix("~/") {
+            Some(rest) => match home {
+                Some(home) => home.join(rest),
+                None => continue,
+            },
+            None => std::path::PathBuf::from(dir),
+        };
+        if !dirs.contains(&dir) && exists(&dir) {
+            dirs.push(dir);
+        }
+    }
+    (dirs.len() > before).then(|| std::env::join_paths(dirs).ok()).flatten()
 }
 
 /// The Dock's icon was clicked with no window open: the main window is shown again (opened over the same models).
@@ -230,4 +283,44 @@ pub(crate) fn answer_terminate(cx: &mut App) -> bool {
     })
     .detach();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
+    use super::with_tool_dirs;
+
+    #[test]
+    fn launchds_path_gains_the_tool_folders_that_exist_at_its_end() {
+        let home = Path::new("/Users/someone");
+        let present = ["/Users/someone/.local/bin", "/opt/homebrew/bin"];
+        let path = with_tool_dirs(OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin"), Some(home), |dir| {
+            present.iter().any(|present| dir == Path::new(present))
+        });
+        assert_eq!(
+            path.as_deref(),
+            Some(OsStr::new(
+                "/usr/bin:/bin:/usr/sbin:/sbin:/Users/someone/.local/bin:/opt/homebrew/bin"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_folder_already_on_the_path_keeps_its_place_and_nothing_added_is_none() {
+        let path = with_tool_dirs(OsStr::new("/opt/homebrew/bin:/usr/bin"), None, |dir| {
+            dir == Path::new("/opt/homebrew/bin")
+        });
+        assert_eq!(path, None);
+    }
+
+    #[test]
+    fn without_a_home_only_the_absolute_folders_are_looked_at() {
+        let path = with_tool_dirs(OsStr::new("/usr/bin"), None, |_| true);
+        assert_eq!(
+            path.as_deref(),
+            Some(OsStr::new("/usr/bin:/opt/homebrew/bin:/usr/local/bin"))
+        );
+    }
 }
