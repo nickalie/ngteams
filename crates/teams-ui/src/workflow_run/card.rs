@@ -161,7 +161,8 @@ fn input(item: &Value, index: usize, window: &mut Window, cx: &mut Context<Workf
             Control::Text(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.unwrap_or_default())))
         }
         InputKind::Date { .. } => {
-            let state = cx.new(|cx| DatePickerState::new(window, cx).date_format(tr("%B %-d, %Y")));
+            let state = cx
+                .new(|cx| DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%B %-d, %Y")));
             subscriptions.push(cx.subscribe(&state, move |this, _, event: &DatePickerEvent, cx| {
                 let DatePickerEvent::Change(picked) = event;
                 if let Some(Element::Input(input)) = this.elements.get_mut(index)

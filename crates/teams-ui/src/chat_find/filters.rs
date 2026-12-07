@@ -219,7 +219,7 @@ impl ChatFind {
 
     fn date_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Popup {
         let picker = |window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| DatePickerState::new(window, cx).date_format("%A, %B %-d, %Y"))
+            cx.new(|cx| DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%A, %B %-d, %Y")))
         };
         let (from, to) = (picker(window, cx), picker(window, cx));
         let (start, end) = match self.filters.date {

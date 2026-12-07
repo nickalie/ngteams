@@ -369,7 +369,9 @@ impl CardBot {
                 Field::Text(state)
             }
             InputKind::Date { value, .. } => {
-                let state = cx.new(|cx| DatePickerState::new(window, cx).date_format("%-m/%-d/%Y"));
+                let state = cx.new(|cx| {
+                    DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%-m/%-d/%Y"))
+                });
                 if let Some(day) = value.as_deref().and_then(parse_date).and_then(crate::kit_date::to_kit) {
                     state.update(cx, |state, cx| state.set_date(day, window, cx));
                 }

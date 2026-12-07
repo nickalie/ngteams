@@ -45,4 +45,9 @@ pub const IN_CONTEXT: &[(&str, &str, &str)] = &[
     ("call", "Start", "Запустить"),
     ("call", "End", "Завершить"),
     ("date range", "To", "До"),
+    // the UI kit's date pickers format with `jiff`, which names months and weekdays in English only: numbers instead
+    ("date picker", "%a %-m/%-d/%Y", "%d.%m.%Y"),
+    ("date picker", "%-m/%-d/%Y", "%d.%m.%Y"),
+    ("date picker", "%B %-d, %Y", "%d.%m.%Y"),
+    ("date picker", "%A, %B %-d, %Y", "%d.%m.%Y"),
 ];

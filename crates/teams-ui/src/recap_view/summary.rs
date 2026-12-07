@@ -172,9 +172,15 @@ impl RecapView {
         })
     }
 
-    /// The session's day and span, as the recap's top row says it.
+    /// The session's day and span, as the recap's top row says it, in English: it goes into the AI brief, the posted
+    /// summary and the clipboard, which stay in the meeting's own words whatever the interface's language.
     fn when(&self, cx: &Context<Self>) -> Option<String> {
-        local_line_of(self.parts()?, &self.session(), clock::cycle(cx))
+        crate::recap::local_line_in(
+            crate::l10n::Language::English,
+            self.parts()?,
+            &self.session(),
+            clock::cycle(cx),
+        )
     }
 
     /// What the summary is made from: the shown part's transcript and the meeting's brief; `None` before the

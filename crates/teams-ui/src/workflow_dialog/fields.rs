@@ -124,7 +124,7 @@ impl WorkflowDialog {
         let earliest = picked.min(today);
         let date = cx.new(|cx| {
             DatePickerState::new(window, cx)
-                .date_format(tr("%-m/%-d/%Y"))
+                .date_format(crate::l10n::trc("date picker", "%-m/%-d/%Y"))
                 .disabled_matcher(move |day: &jiff::civil::Date| {
                     crate::kit_date::from_kit(*day).is_some_and(|day| day < earliest)
                 })

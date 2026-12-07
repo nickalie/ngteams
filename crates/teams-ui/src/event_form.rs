@@ -432,7 +432,7 @@ impl EventForm {
 
     /// A date picker of the form's (the series' end, the custom dialog's).
     fn date_picker(window: &mut Window, cx: &mut Context<Self>) -> Entity<DatePickerState> {
-        cx.new(|cx| DatePickerState::new(window, cx).date_format("%a %-m/%-d/%Y"))
+        cx.new(|cx| DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%a %-m/%-d/%Y")))
     }
 
     /// What the form listens to: the attendee boxes, the text, and the series' two end pickers.

@@ -23,9 +23,19 @@ pub fn tr_shared(text: SharedString) -> SharedString {
 /// Shows the interface in the language `choice` gives from the start, before any window opens (the sign-in window's
 /// and the menus' words too); [`follow_settings`] keeps it following the settings after.
 pub fn start(choice: Choice) {
-    let language = choice.resolve();
+    let language = resolve(choice);
     teams_l10n::set(language);
     gpui_component::set_locale(language.code());
+}
+
+/// The language `choice` gives. A test build never follows the system's: views under test show the English they
+/// assert whatever the machine's language, and only a test that picks a language sees another.
+fn resolve(choice: Choice) -> Language {
+    if teams_proto::test_support_enabled() && choice == Choice::System {
+        Language::English
+    } else {
+        choice.resolve()
+    }
 }
 
 /// The language windows show now, once [`set`] ran.
@@ -36,7 +46,7 @@ impl Global for Current {}
 /// Shows the interface in the language `choice` gives from now on, the UI kit's words too, and redraws every window
 /// when that is another language.
 pub fn set(choice: Choice, cx: &mut App) {
-    let language = choice.resolve();
+    let language = resolve(choice);
     if cx.try_global::<Current>().is_some_and(|current| current.0 == language) {
         return;
     }
