@@ -228,6 +228,21 @@ fn option_and_command_arrows_move_as_in_macos_text_fields() {
     assert_eq!(text_of(&host, cx), " twoY \nsecond lineB", "⌥⌦ deletes the word after");
 }
 
+/// On macOS, Fn+Control+Left and Right (Control+Home and End) are the system's keys that tile the window to a side
+/// of the screen: the message box leaves them alone.
+#[cfg(target_os = "macos")]
+#[test]
+fn control_home_and_end_are_left_to_macos() {
+    let (host, cx) = editor_window();
+    cx.simulate_input("one two");
+    cx.simulate_keystrokes("ctrl-home");
+    cx.simulate_input("X");
+    assert_eq!(text_of(&host, cx), "one twoX", "Control+Home doesn't move the caret");
+    cx.simulate_keystrokes("cmd-up ctrl-end");
+    cx.simulate_input("Y");
+    assert_eq!(text_of(&host, cx), "Yone twoX", "Control+End doesn't move the caret");
+}
+
 /// Linux and Windows keep Ctrl's word and text keys; Option's are macOS's.
 #[cfg(not(target_os = "macos"))]
 #[test]

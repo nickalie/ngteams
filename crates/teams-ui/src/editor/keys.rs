@@ -98,10 +98,6 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new("end", LineEnd, context),
         KeyBinding::new("shift-home", SelectLineStart, context),
         KeyBinding::new("shift-end", SelectLineEnd, context),
-        KeyBinding::new("ctrl-home", DocStart, context),
-        KeyBinding::new("ctrl-end", DocEnd, context),
-        KeyBinding::new("ctrl-shift-home", SelectDocStart, context),
-        KeyBinding::new("ctrl-shift-end", SelectDocEnd, context),
         KeyBinding::new(secondary!("a"), SelectAll, context),
         KeyBinding::new("backspace", Backspace, context),
         KeyBinding::new("shift-backspace", Backspace, context),
@@ -141,6 +137,15 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new(secondary!("alt-3"), Heading3, context),
         KeyBinding::new(secondary!("alt-p"), Paragraph, context),
         KeyBinding::new(secondary!("shift-x"), ToggleExpanded, context),
+    ]);
+    // not on macOS: there Fn+Control+Left and Right (Control+Home and End) tile the window to a side of the screen, and
+    // Command+Up and Down already go to the text's start and end (`bind_macos`)
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-home", DocStart, context),
+        KeyBinding::new("ctrl-end", DocEnd, context),
+        KeyBinding::new("ctrl-shift-home", SelectDocStart, context),
+        KeyBinding::new("ctrl-shift-end", SelectDocEnd, context),
     ]);
     #[cfg(target_os = "macos")]
     bind_macos(cx);
