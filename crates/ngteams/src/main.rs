@@ -102,6 +102,8 @@ fn main() -> ExitCode {
     // before any thread: the environment is read and written here alone
     #[cfg(target_os = "macos")]
     ngteams::mac_app::bundled_gstreamer();
+    #[cfg(target_os = "macos")]
+    ngteams::mac_app::user_tools_path();
     if let Some(refusal) = ngteams::refusal() {
         eprintln!("teams: {refusal}");
         return ExitCode::FAILURE;
