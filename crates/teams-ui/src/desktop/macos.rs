@@ -266,6 +266,8 @@ fn notifications(desktop: &WeakEntity<Desktop>, files: Option<BannerFiles>, cx: 
     cx.spawn(async move |cx: &mut AsyncApp| {
         // the center is reached only once GPUI's delegate is set (the response callback above) and on the main thread
         let mut poster = Poster::default();
+        // asked at the start, not at the first banner: until it is answered the Dock badge stays hidden too
+        cx.update(|_| poster.ask(&objc2_user_notifications::UNUserNotificationCenter::currentNotificationCenter()));
         while let Ok(command) = queue.recv().await {
             cx.update(|cx| match command {
                 Command::Show(banner) => poster.post(&banner),
@@ -342,7 +344,7 @@ impl Poster {
         center.addNotificationRequest_withCompletionHandler(&request, Some(&delivered));
     }
 
-    /// Asks the user to allow banners and sounds, once.
+    /// Asks the user to allow banners, sounds and the Dock badge, once.
     fn ask(&mut self, center: &objc2_user_notifications::UNUserNotificationCenter) {
         use block2::RcBlock;
         use objc2::runtime::Bool;
@@ -361,7 +363,7 @@ impl Poster {
             }
         });
         center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound | UNAuthorizationOptions::Badge,
             &answered,
         );
     }
