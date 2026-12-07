@@ -407,7 +407,9 @@ fn run_setup(
     }
     // The first sign-in needs the same credential-redacted guard diagnostics as an already signed-in account.
     let file = SettingsFile::new(setup.paths.settings_file());
-    let diagnostics = app::install_log(setup.paths.log_dir(), file.load().settings.log_level);
+    let loaded = file.load().settings;
+    teams_ui::l10n::start(loaded.language);
+    let diagnostics = app::install_log(setup.paths.log_dir(), loaded.log_level);
     if let Some(asked) = cli.account.as_deref() {
         // the shortcut: that account, through the sign-in window at once when it isn't signed in
         let account = setup.ask_for(asked).map_err(|error| error.to_string())?;
@@ -694,7 +696,9 @@ fn run_read_only(mode: &ReadOnlyMode) -> Result<Outcome, String> {
         .ok_or_else(|| format!("read-only: {} isn't a signed-in account of the snapshot", mode.account))?;
     let secrets = read_only::secrets(socket).map_err(|error| format!("the broker's socket: {error}"))?;
     let file = SettingsFile::new(setup.paths.settings_file());
-    let diagnostics = app::install_log(setup.paths.log_dir(), file.load().settings.log_level);
+    let loaded = file.load().settings;
+    teams_ui::l10n::start(loaded.language);
+    let diagnostics = app::install_log(setup.paths.log_dir(), loaded.log_level);
     log::info!("read-only mode: nothing that writes is sent");
     let engine = ngteams::engine::start_read_only(&setup.paths, &account, CallFloor::new(), secrets)
         .map_err(|error| format!("{}: {error}", account.upn))?;

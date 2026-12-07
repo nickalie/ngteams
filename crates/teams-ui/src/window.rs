@@ -52,7 +52,7 @@ pub fn init(cx: &mut App) {
 /// Opens the main window, titled `title`, with app id `app_id`: the kit's root ([`KitRoot`]) holding our root view,
 /// which shows the [`Shell`] over `parts`; sets the app up first ([`init`]) and keeps the theme following the
 /// window's appearance and the settings' choice of how the app looks ([`theme::follow_settings`]) and of the clock times
-/// are shown on ([`clock::follow_settings`]).
+/// are shown on ([`clock::follow_settings`]) and of its language ([`crate::l10n::follow_settings`]).
 ///
 /// # Errors
 /// The platform can't open a window.
@@ -73,7 +73,10 @@ pub fn open(cx: &mut App, app_id: &str, title: SharedString, parts: ShellParts) 
     cx.open_window(options, |window, cx| {
         let following = Subscription::join(
             Subscription::join(theme::follow_settings(&parts.settings, cx), theme::follow(window, cx)),
-            clock::follow_settings(&parts.settings, cx),
+            Subscription::join(
+                clock::follow_settings(&parts.settings, cx),
+                crate::l10n::follow_settings(&parts.settings, cx),
+            ),
         );
         let models = parts.models.clone();
         let trace = std::sync::Arc::clone(&parts.trace);
@@ -119,7 +122,10 @@ pub fn open_accounts(
         // one settings model for the app: the first account's parts hold it
         let following = Subscription::join(
             Subscription::join(theme::follow_settings(&first.0.settings, cx), theme::follow(window, cx)),
-            clock::follow_settings(&first.0.settings, cx),
+            Subscription::join(
+                clock::follow_settings(&first.0.settings, cx),
+                crate::l10n::follow_settings(&first.0.settings, cx),
+            ),
         );
         let mut shell_of = |(parts, own): (ShellParts, Entity<OwnPresence>), cx: &mut App| {
             let shell = cx.new(|cx| Shell::new(parts, window, cx));

@@ -60,6 +60,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{Choice as LanguageChoice, tr, tr_shared};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -297,9 +298,10 @@ impl Page {
         }
     }
 
+    /// Its title, in the language shown.
     #[must_use]
     pub fn title(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::General => "General",
             Self::Accounts => "Accounts",
             Self::Appearance => "Appearance",
@@ -309,7 +311,7 @@ impl Page {
             Self::Diagnostics => "Diagnostics",
             Self::Users => "Manage users",
             Self::Apps => "Manage apps",
-        }
+        })
     }
 
     fn glyph(self) -> Glyph {
@@ -849,7 +851,33 @@ impl SettingsView {
                 palette,
             ),
             self.date_and_time(settings, palette),
+            self.language(settings, palette),
         ]
+    }
+
+    /// The interface's language: following the system's, English or Russian; each segment's test selector is
+    /// `language-<key>`.
+    fn language(&self, settings: &Settings, palette: Palette) -> AnyElement {
+        let choices = LanguageChoice::ALL
+            .into_iter()
+            .map(|choice| Pick {
+                key: choice.key().to_owned(),
+                label: choice.label().into(),
+                status: None,
+                chosen: settings.language == choice,
+                apply: self.changer(move |settings| settings.language = choice),
+            })
+            .collect();
+        group(
+            Some("Language"),
+            vec![row(
+                "App language",
+                Some(LANGUAGE_NOTE),
+                segmented("language", choices, palette),
+                palette,
+            )],
+            palette,
+        )
     }
 
     /// The time format: following the system's locale (the description says which clock that is), 12-hour or 24-hour;
@@ -1629,6 +1657,10 @@ fn level_label(level: LogLevel) -> &'static str {
     }
 }
 
+/// What "App language" changes, under it.
+pub const LANGUAGE_NOTE: &str = "Menus, buttons and the app's own messages. People's names and messages stay as they \
+                                 are written. A window opened before the change may keep some words until it is \
+                                 opened again.";
 /// What "Save live captions of every call" does, under it.
 pub const SAVE_CAPTIONS_NOTE: &str = "Turns captions on in every call and saves them on this computer as the call's \
                                       transcript, with its AI summary. Teams and the others in the call see nothing.";
@@ -1692,7 +1724,7 @@ fn group(title: Option<&'static str>, rows: Vec<AnyElement>, palette: Palette) -
         .flex()
         .flex_col()
         .gap_2()
-        .children(title.map(|title| div().font_weight(gpui::FontWeight::SEMIBOLD).child(title)))
+        .children(title.map(|title| div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title))))
         .child(
             div()
                 .flex()
@@ -1715,7 +1747,12 @@ fn row(
     control: impl IntoElement,
     palette: Palette,
 ) -> AnyElement {
-    row_with(title.into(), description.map(SharedString::from), control, palette)
+    row_with(
+        tr(title).into(),
+        description.map(|description| SharedString::from(tr(description))),
+        control,
+        palette,
+    )
 }
 
 /// [`row`], its words made as it draws.
@@ -1781,7 +1818,7 @@ fn segmented(group: &'static str, choices: Vec<Pick>, palette: Palette) -> AnyEl
             .when(!pick.chosen, |segment| {
                 segment.hover(move |segment| segment.bg(rgb(palette.hover)))
             })
-            .child(pick.label)
+            .child(tr_shared(pick.label))
             .on_click(move |_, _, cx| apply(cx))
     });
     div()
@@ -1819,7 +1856,10 @@ fn picker(group: &'static str, picks: Vec<Pick>, palette: Palette) -> AnyElement
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .child(shown.map_or_else(|| SharedString::from("Choose…"), |pick| pick.label.clone())),
+                .child(shown.map_or_else(
+                    || SharedString::from(tr("Choose…")),
+                    |pick| tr_shared(pick.label.clone()),
+                )),
         )
         .child(
             Glyph::CHEVRON_DOWN
@@ -1857,7 +1897,7 @@ fn pick_item(group: &'static str, pick: &Pick, palette: Palette) -> PopupMenuIte
             .items_center()
             .gap_2()
             .children(status.map(|status| status_mark(status, palette)))
-            .child(label.clone())
+            .child(tr_shared(label.clone()))
     })
     .checked(pick.chosen)
     .on_click(move |_, _, cx| apply(cx))
@@ -2059,7 +2099,7 @@ fn note_box(selector: &'static str, words: &'static str, palette: Palette) -> An
         .bg(rgb(palette.surface))
         .text_sm()
         .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(palette.brand)))
-        .child(div().flex_1().min_w_0().child(words))
+        .child(div().flex_1().min_w_0().child(tr(words)))
         .into_any_element()
 }
 

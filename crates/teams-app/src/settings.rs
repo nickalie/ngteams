@@ -8,7 +8,8 @@
 //!   when none is named), the camera's background in calls ([`Settings::video_effect`]) and if its edge is refined
 //!   ([`Settings::smooth_edges`]), how the app looks
 //!   ([`Settings::appearance`]: the theme, following the system's light or dark mode or not, the font size and
-//!   family), the clock times are shown on ([`Settings::time_format`]), the sounds ([`sounds`]), the noise
+//!   family), the clock times are shown on ([`Settings::time_format`]), the interface's language
+//!   ([`Settings::language`]), the sounds ([`sounds`]), the noise
 //!   suppression of each account's calls ([`noise`]), the local AI choices, and whether the first run's screen of the
 //!   writes that happen on their own was confirmed ([`Settings::first_run`]).
 //! - **Forgiving to read**: a missing file gives the defaults; a file that can't be read or isn't TOML gives the
@@ -27,6 +28,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use teams_core::Choice;
+pub use teams_l10n::{Choice as LanguageChoice, Language};
 pub use teams_log::Level as LogLevel;
 use teams_media_types::{DeviceKind, NoiseSuppression, stock_background};
 use teams_proto::ManualAvailability;
@@ -297,6 +299,8 @@ pub struct Settings {
     pub appearance: Appearance,
     /// The clock times are shown on, the app's for every account.
     pub time_format: TimeFormat,
+    /// The language the interface is shown in (`language`): the system's by default, or English or Russian.
+    pub language: LanguageChoice,
     /// The language live captions are translated into on this computer (`translate`), by its code in
     /// [`crate::languages::TARGET_LANGUAGES`]; `None`: not translated (the default: nothing goes to a tool until the
     /// user picks one).
@@ -641,6 +645,7 @@ impl Default for Settings {
             smooth_edges: true,
             appearance: Appearance::default(),
             time_format: TimeFormat::default(),
+            language: LanguageChoice::default(),
             caption_translate_to: None,
             caption_translator: AiChoice::default(),
             recap_summarizer: AiChoice::default(),
@@ -697,6 +702,8 @@ pub mod keys {
     pub const FONT_FAMILY: &str = "font_family";
     pub const ANIMATIONS: &str = "animations";
     pub const TIME_FORMAT: &str = "time_format";
+    /// The interface's language: `system`, `en` or `ru`.
+    pub const LANGUAGE: &str = "language";
     pub const CAPTION_TRANSLATE_TO: &str = "caption_translate_to";
     /// A local AI choice: a table of `tool` (`automatic`, `claude`, `codex`) and `model` (`recommended`, `default` or
     /// a model's name); a file of an earlier build holds the tool alone, as a string, its model the recommended one.
@@ -860,6 +867,12 @@ fn take(settings: &mut Settings, key: &str, value: &Value) -> Result<(), Problem
         | keys::FONT_FAMILY
         | keys::ANIMATIONS => take_appearance(&mut settings.appearance, key, value)?,
         keys::TIME_FORMAT => settings.time_format = take_time_format(value)?,
+        keys::LANGUAGE => {
+            settings.language = value
+                .as_str()
+                .and_then(LanguageChoice::from_key)
+                .ok_or(bad(keys::LANGUAGE, "not one of system, en, ru"))?;
+        }
         keys::CAPTION_TRANSLATE_TO | keys::CAPTION_TRANSLATOR | keys::RECAP_SUMMARIZER => {
             take_captions(settings, key, value)?;
         }
@@ -1291,6 +1304,10 @@ pub fn render(settings: &Settings) -> String {
     table.insert(
         keys::TIME_FORMAT.to_owned(),
         Value::String(settings.time_format.key().to_owned()),
+    );
+    table.insert(
+        keys::LANGUAGE.to_owned(),
+        Value::String(settings.language.key().to_owned()),
     );
     render_captions(settings, &mut table);
     if !settings.ai_providers.is_empty() {

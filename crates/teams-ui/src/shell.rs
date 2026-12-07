@@ -3228,7 +3228,7 @@ impl Shell {
             .child(lit)
             .child(mark)
             .child(Icon::default().data(item.icon).size(px(RAIL_ICON)))
-            .child(div().text_size(px(10.0)).child(item.label))
+            .child(div().text_size(px(10.0)).child(crate::l10n::tr(item.label)))
             .into_any_element()
     }
 

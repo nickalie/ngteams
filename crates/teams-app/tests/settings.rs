@@ -15,8 +15,8 @@ use teams_app::ai::{AiChoice, Backend, Model, ToolChoice as TranslatorChoice};
 use teams_app::settings::sounds::SoundSettings;
 use teams_app::settings::{
     AccountSettings, BarChoice, BarItem, ChatLanguage, ComposeTool, DEFAULT_IDLE_MINUTES, DismissAfter, FirstRunState,
-    LogLevel, ManualStatus, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat, ToastPosition, ToastSettings,
-    ToastSize, VideoEffect, parse, render,
+    Language, LanguageChoice, LogLevel, ManualStatus, PersonCalendar, Problem, Settings, SettingsFile, TimeFormat,
+    ToastPosition, ToastSettings, ToastSize, VideoEffect, parse, render,
 };
 use teams_media_types::{DeviceKind, NoiseSuppression};
 use teams_theme::{self as theme, Appearance, THEMES};
@@ -78,6 +78,7 @@ fn changed() -> Settings {
             animations: false,
         },
         time_format: TimeFormat::Twelve,
+        language: LanguageChoice::Fixed(Language::Russian),
         caption_translate_to: Some("de"),
         caption_translator: AiChoice {
             tool: TranslatorChoice::cli(Backend::Codex),
@@ -623,6 +624,33 @@ fn the_time_format_follows_the_system_by_default_and_each_choice_goes_through_th
         assert_eq!(read, Settings::default(), "{bad}");
         assert!(
             matches!(&problems[..], [Problem::BadValue { key: "time_format", .. }]),
+            "{bad}: {problems:?}"
+        );
+    }
+}
+
+#[test]
+fn the_language_follows_the_system_by_default_and_each_choice_goes_through_the_file() {
+    assert_eq!(Settings::default().language, LanguageChoice::System);
+    for language in LanguageChoice::ALL {
+        let settings = Settings {
+            language,
+            ..Settings::default()
+        };
+        let text = render(&settings);
+        assert!(text.contains(&format!("language = \"{}\"", language.key())), "{text}");
+        let (read, problems) = parse(&text).expect("TOML");
+        assert_eq!(read, settings);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+    let (read, problems) = parse("language = \"ru\"").expect("TOML");
+    assert_eq!(read.language, LanguageChoice::Fixed(Language::Russian));
+    assert!(problems.is_empty(), "{problems:?}");
+    for bad in ["language = \"de\"", "language = 1", "language = \"Russian\""] {
+        let (read, problems) = parse(bad).expect("TOML");
+        assert_eq!(read, Settings::default(), "{bad}");
+        assert!(
+            matches!(&problems[..], [Problem::BadValue { key: "language", .. }]),
             "{bad}: {problems:?}"
         );
     }

@@ -247,7 +247,7 @@ impl Glyph {
 /// click, its variant when it isn't a quiet one, and its size.
 #[must_use]
 pub fn icon_button(id: impl Into<ElementId>, glyph: Glyph, tip: impl Into<SharedString>) -> Button {
-    let tip = tip.into();
+    let tip = crate::l10n::tr_shared(tip.into());
     Button::new(id)
         .icon(glyph.icon())
         .ghost()
@@ -263,7 +263,7 @@ pub fn icon_button_with_key(
     tip: impl Into<SharedString>,
     action: &dyn Action,
 ) -> Button {
-    let tip = tip.into();
+    let tip = crate::l10n::tr_shared(tip.into());
     Button::new(id)
         .icon(glyph.icon())
         .ghost()
