@@ -190,8 +190,13 @@ getrandom = "0.4.3"
 # are. Wayland only: without `x11`, GPUI's Linux platform has no X11 backend to fall back to.
 gpui-pre = { version = "=0.3.14", default-features = false, features = ["wayland"] }
 # `runtime_shaders` acts on macOS only: Metal compiles GPUI's shaders when the app starts instead of at build time,
-# so a build needs no separately downloaded Metal Toolchain (Xcode 26 and later leave it out).
-gpui-pre-platform = { version = "=0.3.14", default-features = false, features = ["wayland", "runtime_shaders"] }
+# so a build needs no separately downloaded Metal Toolchain (Xcode 26 and later leave it out). `font-kit` acts on macOS
+# only too: it is the Mac platform's text system (Core Text); without it GPUI draws no text there at all.
+gpui-pre-platform = { version = "=0.3.14", default-features = false, features = [
+    "wayland",
+    "runtime_shaders",
+    "font-kit",
+] }
 # The sign-in window's engine (`teams-wpe`) and its web process extension: GLib and GIO as WPE WebKit 2.54 links
 # them, through gtk-rs; the extension calls `g_variant_*` and `g_signal_connect_data` by hand on the -sys crates
 gio = "0.22.10"
