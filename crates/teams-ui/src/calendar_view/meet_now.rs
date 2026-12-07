@@ -17,6 +17,7 @@ use teams_proto::MeetNowMeeting;
 
 use super::{CalendarView, CalendarViewEvent};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 use crate::trace::TraceLine;
 
@@ -160,15 +161,15 @@ impl CalendarView {
         let face = Button::new("calendar-meet-now")
             .ghost()
             .icon(Glyph::VIDEO.icon())
-            .when(!self.compact_toolbar(), |button| button.label("Meet now"))
-            .tooltip("Start a meeting now")
-            .accessibility_label("Start a meeting now")
+            .when(!self.compact_toolbar(), |button| button.label(tr("Meet now")))
+            .tooltip(tr("Start a meeting now"))
+            .accessibility_label(tr("Start a meeting now"))
             .disabled(read_only)
             .on_click(cx.listener(|this, _, window, cx| this.open_meet_now(window, cx)));
         let more = Button::new("calendar-meet-now-more")
             .ghost()
             .px_1()
-            .tooltip("More ways to meet")
+            .tooltip(tr("More ways to meet"))
             .child(
                 Glyph::CHEVRON_DOWN
                     .icon()
@@ -185,7 +186,7 @@ impl CalendarView {
                             .items_center()
                             .gap_2()
                             .child(Glyph::HASH.icon().size(px(14.0)))
-                            .child("Join with an ID")
+                            .child(tr("Join with an ID"))
                     })
                     .on_click(move |_, window, cx: &mut App| {
                         let _ = view.update(cx, |view, cx| view.open_join_id(window, cx));
@@ -209,7 +210,7 @@ impl CalendarView {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_sm().child("Meeting name"))
+                .child(div().text_sm().child(tr("Meeting name")))
                 .child(
                     div()
                         .debug_selector(|| "calendar-meet-now-name".to_owned())
@@ -221,7 +222,7 @@ impl CalendarView {
                 .debug_selector(|| "calendar-meet-now-problem".to_owned())
                 .text_sm()
                 .text_color(rgb(crate::theme::DANGER))
-                .child(SharedString::from(problem))
+                .child(SharedString::from(tr(problem)))
         });
         let dialog = div()
             .debug_selector(|| "calendar-meet-now-dialog".to_owned())
@@ -262,7 +263,7 @@ impl CalendarView {
     fn meet_now_header(form: &MeetNowForm, cx: &mut Context<Self>) -> gpui::Div {
         let title = match &form.made {
             Some(_) => SharedString::from(form.subject.clone()),
-            None => SharedString::from("Start a meeting now"),
+            None => SharedString::from(tr("Start a meeting now")),
         };
         div()
             .flex()
@@ -321,7 +322,7 @@ impl CalendarView {
         let start = Button::new("calendar-meet-now-start")
             .primary()
             .icon(Glyph::VIDEO.icon())
-            .label("Start meeting")
+            .label(tr("Start meeting"))
             .spinning(form.making == Some(Asked::Start))
             .disabled(form.making.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.meet(true, cx)));
@@ -331,13 +332,13 @@ impl CalendarView {
                 Button::new("calendar-meet-now-email")
                     .outline()
                     .icon(Glyph::SHARE.icon())
-                    .label("Share via email")
+                    .label(tr("Share via email"))
                     .on_click(move |_, _, cx: &mut App| cx.open_url(&mail))
             }
             None => Button::new("calendar-meet-now-share")
                 .outline()
                 .icon(Glyph::LINK.icon())
-                .label("Get a link to share")
+                .label(tr("Get a link to share"))
                 .spinning(form.making == Some(Asked::Link))
                 .disabled(form.making.is_some())
                 .on_click(cx.listener(|this, _, _, cx| this.meet(false, cx))),

@@ -3,6 +3,7 @@
 //! webhook workflow runs, and its run history. Delete asks first, over the Overview.
 use super::*;
 use crate::icons::Spinning as _;
+use crate::l10n::trf;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 impl WorkflowDialog {
@@ -59,7 +60,7 @@ impl WorkflowDialog {
                     Button::new("workflow-rename-save")
                         .primary()
                         .min_w(px(96.0))
-                        .label(if saving { "Saving" } else { "Save" })
+                        .label(tr(if saving { "Saving" } else { "Save" }))
                         .spinning(saving)
                         .disabled(saving || empty || self.uncertain.is_some())
                         .on_click(cx.listener(|this, _, _, cx| this.save_rename(cx))),
@@ -80,7 +81,7 @@ impl WorkflowDialog {
                 Button::new("workflow-rename")
                     .outline()
                     .min_w(px(96.0))
-                    .label("Rename")
+                    .label(tr("Rename"))
                     .disabled(self.busy || self.uncertain.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&renaming, window, cx))),
             ))
@@ -100,7 +101,7 @@ impl WorkflowDialog {
                 Button::new("workflow-toggle")
                     .outline()
                     .icon(Glyph::POWER.icon())
-                    .label(if card.enabled() { "Turn off" } else { "Turn on" })
+                    .label(tr(if card.enabled() { "Turn off" } else { "Turn on" }))
                     .loading(self.busy && self.changing == Some(Change::Toggle))
                     .disabled(locked)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&changing, cx))),
@@ -111,7 +112,7 @@ impl WorkflowDialog {
                 Button::new("workflow-edit")
                     .outline()
                     .icon(Glyph::PENCIL.icon())
-                    .label("Edit")
+                    .label(tr("Edit"))
                     .disabled(locked || message::nothing_to_edit(card))
                     .on_click(cx.listener(move |this, _, window, cx| this.edit(editing.clone(), true, window, cx))),
             ))
@@ -130,7 +131,7 @@ impl WorkflowDialog {
                                     .items_center()
                                     .gap_2()
                                     .child(Glyph::TRASH.icon().size(px(14.0)))
-                                    .child("Delete")
+                                    .child(tr("Delete"))
                             })
                             .on_click(move |_, _, cx| {
                                 let _ = weak.update(cx, |this, cx| {
@@ -148,7 +149,7 @@ impl WorkflowDialog {
         let refreshing = card.clone();
         let mut runs = boxed(palette).gap_2();
         if self.history.is_empty() {
-            runs = runs.child("Your flow hasn't run yet.");
+            runs = runs.child(tr("Your flow hasn't run yet."));
         }
         for run in &self.history {
             let status = run
@@ -158,7 +159,7 @@ impl WorkflowDialog {
             let started = run
                 .pointer("/properties/startTime")
                 .and_then(Value::as_str)
-                .unwrap_or("Time unavailable");
+                .unwrap_or(tr("Time unavailable"));
             let id = run.get("name").and_then(Value::as_str).unwrap_or_default();
             let (card, run) = (card.clone(), run.clone());
             runs = runs.child(selected_by(
@@ -167,7 +168,7 @@ impl WorkflowDialog {
                     .ghost()
                     .w_full()
                     .justify_start()
-                    .label(format!("{status} · {started}"))
+                    .label(format!("{} · {started}", tr(status)))
                     .on_click(cx.listener(move |this, _, _, cx| this.run_details(card.clone(), run.clone(), cx))),
             ));
         }
@@ -177,7 +178,7 @@ impl WorkflowDialog {
                 "workflow-more-history",
                 Button::new("workflow-more-history")
                     .ghost()
-                    .label("Load more runs")
+                    .label(tr("Load more runs"))
                     .disabled(self.busy)
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.history_read(card.clone(), Some(next.clone()), cx)),
@@ -199,7 +200,7 @@ impl WorkflowDialog {
                         Button::new("workflow-history")
                             .ghost()
                             .icon(Glyph::REFRESH.icon())
-                            .label("Refresh")
+                            .label(tr("Refresh"))
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, _, cx| this.history(refreshing.clone(), cx))),
                     )),
@@ -212,6 +213,7 @@ impl WorkflowDialog {
     /// from; Delete spins while it goes.
     pub(super) fn delete_prompt(&self, card: &Card, listed: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
         let (chosen, kept) = (card.clone(), card.clone());
+        let question = tr("Would you like to delete your automation? Alternatively, you can turn it off.");
         div()
             .absolute()
             .inset_0()
@@ -237,9 +239,9 @@ impl WorkflowDialog {
                             div()
                                 .text_xl()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Delete automation"),
+                                .child(tr("Delete automation")),
                         )
-                        .child("Would you like to delete your automation? Alternatively, you can turn it off.")
+                        .child(question)
                         .child(
                             div()
                                 .flex()
@@ -250,7 +252,7 @@ impl WorkflowDialog {
                                     Button::new("workflow-delete-confirm")
                                         .primary()
                                         .min_w(px(96.0))
-                                        .label("Delete")
+                                        .label(tr("Delete"))
                                         .spinning(self.busy)
                                         .disabled(self.busy)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -275,7 +277,7 @@ impl WorkflowDialog {
                                     Button::new("workflow-delete-cancel")
                                         .outline()
                                         .min_w(px(96.0))
-                                        .label("Cancel")
+                                        .label(tr("Cancel"))
                                         .disabled(self.busy)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.screen = if listed {
@@ -311,8 +313,8 @@ impl WorkflowDialog {
                 .gap_x_6()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .children(next.map(|next| format!("Active: Next run: {next}")))
-                .children(modified.map(|modified| format!("Last modified: {modified}")))
+                .children(next.map(|next| trf("Active: Next run: {0}", &[next])))
+                .children(modified.map(|modified| trf("Last modified: {0}", &[&modified])))
                 .into_any_element(),
         )
     }
@@ -332,7 +334,7 @@ impl WorkflowDialog {
                 Button::new("workflow-run")
                     .outline()
                     .icon(Glyph::PLAY.icon())
-                    .label("Run")
+                    .label(tr("Run"))
                     .disabled(locked)
                     .on_click(cx.listener(move |this, _, window, cx| match &scheduled {
                         Some(trigger) => this.run_now(&running, trigger.clone(), cx),
@@ -362,7 +364,7 @@ impl WorkflowDialog {
 }
 
 fn heading(text: &'static str) -> gpui::Div {
-    div().px_2().font_weight(gpui::FontWeight::SEMIBOLD).child(text)
+    div().px_2().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(text))
 }
 
 fn boxed(palette: Palette) -> gpui::Div {
@@ -389,7 +391,7 @@ fn state_line(card: &Card, palette: Palette) -> gpui::Div {
     if card.enabled() {
         return line
             .child(Glyph::REFRESH.icon().size(px(16.0)).text_color(rgb(palette.brand)))
-            .child("Active");
+            .child(tr("Active"));
     }
     line.child(
         div()
@@ -402,7 +404,7 @@ fn state_line(card: &Card, palette: Palette) -> gpui::Div {
             .bg(rgb(palette.muted_foreground))
             .child(div().w(px(8.0)).h(px(2.0)).rounded_full().bg(rgb(palette.surface))),
     )
-    .child("Inactive")
+    .child(tr("Inactive"))
 }
 
 /// What Teams says about running a webhook workflow.
@@ -412,11 +414,11 @@ fn how_to_run(palette: Palette) -> gpui::Div {
             .flex()
             .gap_2()
             .child(div().text_color(rgb(palette.muted_foreground)).child("•"))
-            .child(div().flex_1().child(text))
+            .child(div().flex_1().child(tr(text)))
     };
     boxed(palette)
         .gap_3()
-        .child("This automated workflow starts when a card is sent to the webhook link provided above.")
+        .child(tr("This automated workflow starts when a card is sent to the webhook link provided above."))
         .child(point(
             "The message must include either an adaptive card or message card formatted payload to show information or ask for input.",
         ))

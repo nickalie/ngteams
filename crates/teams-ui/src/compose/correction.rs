@@ -28,6 +28,7 @@ use super::{Compose, Mode};
 use crate::chat_translate::prompt::Said;
 use crate::editor::doc::Doc;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::local_ai::{Failure, Tools, Work};
 use crate::message_correct::diff::Change;
 use crate::message_correct::draft::{self, Encoded};
@@ -282,7 +283,7 @@ impl Compose {
         let hint = failure.install_hint();
         self.correction.state = State::Failed {
             draft,
-            why: format!("Your message wasn't corrected. {}{hint}", failure.message()).into(),
+            why: trf("Your message wasn't corrected. {0}{1}", &[&failure.message(), &hint]).into(),
             missing,
         };
         cx.notify();
@@ -439,7 +440,7 @@ impl Compose {
     fn running_line(tool: &SharedString, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         notice("compose-correcting", Glyph::SPELL_CHECK, palette.muted_foreground)
             .text_color(rgb(palette.muted_foreground))
-            .child(words(format!("Checking your message with {tool}…").into()))
+            .child(words(trf("Checking your message with {0}…", &[tool]).into()))
             .child(Self::dismiss_button("Stop correcting", cx))
             .into_any_element()
     }
@@ -475,7 +476,7 @@ impl Compose {
         selected_by(
             "compose-correction-retry",
             Button::new("compose-correction-retry")
-                .label(label)
+                .label(tr(label))
                 .outline()
                 .with_size(Size::Small)
                 .on_click(cx.listener(|this, _, window, cx| this.retry_correction(window, cx))),
@@ -548,7 +549,7 @@ impl Compose {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Suggested correction"),
+                    .child(tr("Suggested correction")),
             )
             .child(toggle)
             .into_any_element()
@@ -560,11 +561,12 @@ impl Compose {
         } else {
             "Send corrected"
         };
+        let send_label = tr(send_label);
         let use_it = Button::new("compose-correction-use")
-            .label("Use correction")
+            .label(tr("Use correction"))
             .primary()
             .with_size(Size::Small)
-            .tooltip_with_action("Put it in the box", &UseCorrection, None)
+            .tooltip_with_action(tr("Put it in the box"), &UseCorrection, None)
             .on_click(cx.listener(|this, _, window, cx| this.use_correction(window, cx)));
         let send = Button::new("compose-correction-send")
             .label(send_label)
@@ -573,10 +575,10 @@ impl Compose {
             .tooltip_with_action(send_label, &SendCorrection, None)
             .on_click(cx.listener(|this, _, window, cx| this.send_correction(window, cx)));
         let keep = Button::new("compose-correction-keep")
-            .label("Keep original")
+            .label(tr("Keep original"))
             .ghost()
             .with_size(Size::Small)
-            .tooltip_with_action("Dismiss the correction", &KeepOriginal, None)
+            .tooltip_with_action(tr("Dismiss the correction"), &KeepOriginal, None)
             .on_click(cx.listener(|this, _, window, cx| this.end_correction(window, cx)));
         div()
             .flex()
@@ -606,7 +608,7 @@ fn notice(selector: &'static str, glyph: Glyph, tint: u32) -> gpui::Div {
 }
 
 fn words(text: SharedString) -> gpui::Div {
-    div().flex_1().min_w_0().child(text)
+    div().flex_1().min_w_0().child(tr_shared(text))
 }
 
 /// The proposal's text: the words taken out struck through and those put in highlighted, or the text as it would be.

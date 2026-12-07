@@ -852,7 +852,7 @@ fn menu_entry(id: &'static str, glyph: Glyph, label: &'static str, palette: Pale
         .text_color(rgb(palette.foreground))
         .hover(move |row| row.bg(rgb(palette.hover)))
         .child(glyph.icon().size(px(14.0)))
-        .child(div().flex_1().child(label))
+        .child(div().flex_1().child(crate::l10n::tr(label)))
 }
 
 /// The open link menu, app-wide: one right-click menu is open at a time.

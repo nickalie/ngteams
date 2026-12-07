@@ -165,7 +165,7 @@ impl SoundEvent {
     /// What the settings call it.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        teams_l10n::tr(match self {
             Self::Message => "New messages",
             Self::Mention => "Mentions of you",
             Self::ChannelMessage => "Channel posts",
@@ -189,7 +189,7 @@ impl SoundEvent {
             Self::LiveReaction => "Someone reacts in a call",
             Self::MicMuted => "You mute",
             Self::MicUnmuted => "You unmute",
-        }
+        })
     }
 
     /// Whether it plays over and over until it is stopped, rather than once.

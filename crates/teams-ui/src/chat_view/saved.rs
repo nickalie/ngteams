@@ -20,6 +20,7 @@ use teams_store::{CallTranscript, Message};
 use super::{AVATAR, AVATAR_GAP, Body, ChatView, ChatViewEvent, MessageItem, Place};
 use crate::call_transcript::{self, SAVED_HERE, TRANSCRIPT, TranscriptsChanged};
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 
 /// The chat's saved transcripts and the rows linking them.
@@ -142,7 +143,7 @@ impl ChatView {
         let selector = format!("saved-transcript-{}", item.id);
         let open = Button::new(SharedString::from(selector.clone()))
             .icon(Glyph::TRANSCRIPT.icon())
-            .label(TRANSCRIPT)
+            .label(tr(TRANSCRIPT))
             .outline()
             .small()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ChatViewEvent::OpenSavedTranscript(id))));
@@ -164,7 +165,7 @@ impl ChatView {
                         .text_xs()
                         .text_color(rgb(palette.muted_foreground))
                         .child(Glyph::MONITOR.icon().size(px(12.0)))
-                        .child(SAVED_HERE),
+                        .child(tr(SAVED_HERE)),
                 )
                 .into_any_element(),
         )

@@ -13,10 +13,14 @@
 //! `teams_proto::chat` reads the content ([`chat_event`], [`thread_activity`]); a shape it doesn't read is no event
 //! here, and the views keep their placeholder for it.
 
+use std::fmt::Display;
+
 use teams_proto::chat::{
     CallEnd, CallStart, ChatEvent, ChatPolicy, Members, MessageType, Recording, RecordingContents, RecordingItem,
     RecordingStatus, Removed, ThreadActivity, TopicUpdate, chat_event, is_call_media, thread_activity,
 };
+
+use crate::l10n::{plural, tr, trf};
 
 /// A meeting card's title when the chat has no name.
 pub const MEETING: &str = "Meeting";
@@ -187,19 +191,23 @@ pub fn is_unverified(mri: &str) -> bool {
     mri.starts_with("8:teamsvisitor:")
 }
 
-/// Who did it: "You" for the account.
-fn actor(names: &dyn Naming, mri: &str) -> String {
+/// What `mri` did: `mine` when it is the account, else `theirs`, its name as `{0}`; `values` follow from `{0}` in
+/// `mine` and from `{1}` in `theirs`, so each language words the account's own deed in its own form.
+fn by_actor(names: &dyn Naming, mri: &str, (mine, theirs): (&str, &str), values: &[&dyn Display]) -> String {
     if names.is_me(mri) {
-        "You".to_owned()
-    } else {
-        names.name(mri, None)
+        return trf(mine, values);
     }
+    let name = names.name(mri, None);
+    let all: Vec<&dyn Display> = std::iter::once(&name as &dyn Display)
+        .chain(values.iter().copied())
+        .collect();
+    trf(theirs, &all)
 }
 
 /// Whom it was done to: "you" for the account.
 fn object(names: &dyn Naming, mri: &str, carried: Option<&str>) -> String {
     if names.is_me(mri) {
-        "you".to_owned()
+        tr("you").to_owned()
     } else {
         names.name(mri, carried)
     }
@@ -209,13 +217,13 @@ fn object(names: &dyn Naming, mri: &str, carried: Option<&str>) -> String {
 #[must_use]
 pub fn duration_text(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
-    let parts: Vec<String> = [(hours, "h"), (minutes, "m"), (seconds, "s")]
+    let parts: Vec<String> = [(hours, "{0}h"), (minutes, "{0}m"), (seconds, "{0}s")]
         .into_iter()
         .filter(|(value, _)| *value > 0)
-        .map(|(value, unit)| format!("{value}{unit}"))
+        .map(|(value, unit)| trf(unit, &[&value]))
         .collect();
     if parts.is_empty() {
-        "0s".to_owned()
+        trf("{0}s", &[&0])
     } else {
         parts.join(" ")
     }
@@ -295,13 +303,16 @@ pub fn shown(
         ChatEvent::TopicUpdated(update) => {
             Shown::Line(EventLine::plain(EventIcon::Named, topic_line(&update, meeting, names)))
         }
-        ChatEvent::MeetingChatPolicy(policy) => Shown::Line(EventLine::plain(EventIcon::Info, policy_line(policy))),
+        ChatEvent::MeetingChatPolicy(policy) => Shown::Line(EventLine::plain(EventIcon::Info, tr(policy_line(policy)))),
         ChatEvent::AppAdded(added) => Shown::Line(EventLine {
             icon: EventIcon::App,
             spans: vec![
-                Span::Text(format!("{} added ", actor(names, &added.initiator))),
+                Span::Text(format!(
+                    "{} ",
+                    by_actor(names, &added.initiator, ("You added", "{0} added"), &[])
+                )),
                 Span::Strong(added.name),
-                Span::Text(" here. Try an action below to see how it works.".to_owned()),
+                Span::Text(format!(" {}", tr("here. Try an action below to see how it works."))),
             ],
         }),
     })
@@ -311,14 +322,14 @@ fn call_started(start: &CallStart, meeting: bool, names: &dyn Naming) -> Shown {
     let text = if start.huddle {
         // a group chat's meeting: who started it
         match start.initiator.as_deref() {
-            Some(initiator) if names.is_me(initiator) => "You started a meeting.".to_owned(),
-            Some(initiator) => format!("{} started a meeting.", names.name(initiator, None)),
-            None => "Meeting started".to_owned(),
+            Some(initiator) if names.is_me(initiator) => tr("You started a meeting.").to_owned(),
+            Some(initiator) => trf("{0} started a meeting.", &[&names.name(initiator, None)]),
+            None => tr("Meeting started").to_owned(),
         }
     } else if meeting {
-        "Meeting started".to_owned()
+        tr("Meeting started").to_owned()
     } else {
-        return Shown::TimedLine(EventLine::plain(EventIcon::Call, "Call started"));
+        return Shown::TimedLine(EventLine::plain(EventIcon::Call, tr("Call started")));
     };
     Shown::TimedLine(EventLine::plain(EventIcon::Meeting, text))
 }
@@ -329,18 +340,18 @@ fn call_ended(end: &CallEnd, meeting: bool, own: bool) -> Shown {
     };
     let length = duration_text(duration);
     let (icon, words) = if end.huddle {
-        (EventIcon::Meeting, "Meeting ended ")
+        (EventIcon::Meeting, "Meeting ended")
     } else if meeting {
-        (EventIcon::Meeting, "Meeting ended: ")
+        (EventIcon::Meeting, "Meeting ended:")
     } else if end.participants.len() < 2 && !own {
         // someone else's call that nobody else joined
-        return Shown::TimedLine(EventLine::plain(EventIcon::Missed, "Call missed"));
+        return Shown::TimedLine(EventLine::plain(EventIcon::Missed, tr("Call missed")));
     } else {
-        (EventIcon::Call, "Call ended ")
+        (EventIcon::Call, "Call ended")
     };
     Shown::TimedLine(EventLine {
         icon,
-        spans: vec![Span::Text(words.to_owned()), Span::Strong(length)],
+        spans: vec![Span::Text(format!("{} ", tr(words))), Span::Strong(length)],
     })
 }
 
@@ -351,27 +362,41 @@ fn recording_shown(recording: &Recording, names: &dyn Naming) -> Shown {
         RecordingContents::Recording => false,
         RecordingContents::RecordingAndTranscript => true,
     };
-    let initiator = recording
-        .initiator
-        .as_deref()
-        .filter(|_| !recording.automatic)
-        .map(|mri| actor(names, mri));
+    let initiator = recording.initiator.as_deref().filter(|_| !recording.automatic);
     match recording.status {
         RecordingStatus::Started => Shown::TimedLine(EventLine::plain(
             EventIcon::RecordingStarted,
             match (initiator, both) {
-                (Some(initiator), false) => format!("{initiator} started recording."),
-                (Some(initiator), true) => format!("{initiator} started recording and transcription"),
-                (None, false) => "Recording has started".to_owned(),
-                (None, true) => "Recording and transcription has started".to_owned(),
+                (Some(initiator), false) => by_actor(
+                    names,
+                    initiator,
+                    ("You started recording.", "{0} started recording."),
+                    &[],
+                ),
+                (Some(initiator), true) => by_actor(
+                    names,
+                    initiator,
+                    (
+                        "You started recording and transcription",
+                        "{0} started recording and transcription",
+                    ),
+                    &[],
+                ),
+                (None, false) => tr("Recording has started").to_owned(),
+                (None, true) => tr("Recording and transcription has started").to_owned(),
             },
         )),
         RecordingStatus::Stopped => Shown::TimedLine(EventLine::plain(
             EventIcon::RecordingStopped,
             match (recording.terminator.as_deref(), both) {
-                (_, true) => "Recording and transcription stopped".to_owned(),
-                (Some(terminator), false) => format!("{} stopped recording.", actor(names, terminator)),
-                (None, false) => "Recording stopped.".to_owned(),
+                (_, true) => tr("Recording and transcription stopped").to_owned(),
+                (Some(terminator), false) => by_actor(
+                    names,
+                    terminator,
+                    ("You stopped recording.", "{0} stopped recording."),
+                    &[],
+                ),
+                (None, false) => tr("Recording stopped.").to_owned(),
             },
         )),
         // its recap card goes under it: a meeting chat's under the meeting's end, any other chat's under this line
@@ -384,11 +409,16 @@ fn recording_shown(recording: &Recording, names: &dyn Naming) -> Shown {
 /// by name (Teams' 1:1 chat says the account's own name there too).
 fn saved(recording: &Recording, names: &dyn Naming) -> EventLine {
     let owner = recording.organizer.as_deref().or(recording.storage_owner.as_deref());
-    let whose = owner.map_or_else(
-        || "OneDrive".to_owned(),
-        |organizer| format!("{}'s OneDrive", names.name(organizer, None)),
+    let saved_to = owner.map_or_else(
+        || tr("Recording has been saved to OneDrive").to_owned(),
+        |organizer| {
+            trf(
+                "Recording has been saved to {0}'s OneDrive",
+                &[&names.name(organizer, None)],
+            )
+        },
     );
-    let mut spans = vec![Span::Text(format!("Recording has been saved to {whose}"))];
+    let mut spans = vec![Span::Text(saved_to)];
     if let (Some(link), Some(file)) = (&recording.link, &recording.file) {
         spans.push(Span::Expiry {
             link: link.clone(),
@@ -407,8 +437,14 @@ fn saved(recording: &Recording, names: &dyn Naming) -> EventLine {
 #[must_use]
 pub fn expiry_clause(expires: i64, now: i64) -> String {
     match days_left(expires, now) {
-        Some(1) => " and will expire in 1 day".to_owned(),
-        Some(days) => format!(" and will expire in {days} days"),
+        Some(1) => format!(" {}", tr("and will expire in 1 day")),
+        Some(days) => format!(
+            " {}",
+            trf(
+                "and will expire in {0}",
+                &[&plural(days.unsigned_abs(), "{0} day", "{0} days")]
+            )
+        ),
         None => String::new(),
     }
 }
@@ -426,11 +462,8 @@ fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [one, rest @ ..] => {
-            let others = if rest.len() == 1 { "other" } else { "others" };
-            format!("{one} and {} {others}", rest.len())
-        }
+        [one, two] => trf("{0} and {1}", &[one, two]),
+        [one, rest @ ..] => trf("{0} and {1}", &[one, &others(rest.len())]),
     }
 }
 
@@ -449,17 +482,21 @@ fn listed_spans(names: &[(String, bool)]) -> Vec<Span> {
         [one] => name(one),
         [one, two] => {
             let mut spans = name(one);
-            spans.push(Span::Text(" and ".to_owned()));
+            spans.push(Span::Text(format!(" {} ", tr("and"))));
             spans.extend(name(two));
             spans
         }
         [one, rest @ ..] => {
-            let others = if rest.len() == 1 { "other" } else { "others" };
             let mut spans = name(one);
-            spans.push(Span::Text(format!(" and {} {others}", rest.len())));
+            spans.push(Span::Text(format!(" {} {}", tr("and"), others(rest.len()))));
             spans
         }
     }
+}
+
+/// "1 other", "3 others": the people a list names after its first.
+fn others(count: usize) -> String {
+    plural(count as u64, "{0} other", "{0} others")
 }
 
 /// `singular` for one person (`plural` for the account alone, or several).
@@ -476,7 +513,7 @@ fn member_names(members: &Members, names: &dyn Naming) -> Vec<Span> {
         .iter()
         .map(|member| {
             let name = if names.is_me(&member.mri) {
-                "You".to_owned()
+                tr("You").to_owned()
             } else {
                 names.name(&member.mri, member.name.as_deref())
             };
@@ -487,31 +524,46 @@ fn member_names(members: &Members, names: &dyn Naming) -> Vec<Span> {
 }
 
 /// `who` and then `rest`, after `icon`.
-fn named_line(icon: EventIcon, mut who: Vec<Span>, rest: String) -> Shown {
-    who.push(Span::Text(rest));
+fn named_line(icon: EventIcon, mut who: Vec<Span>, rest: &str) -> Shown {
+    who.push(Span::Text(format!(" {}", tr(rest))));
     Shown::Line(EventLine { icon, spans: who })
 }
 
 fn joined(members: &Members, meeting: bool, names: &dyn Naming) -> Shown {
     let who = member_names(members, names);
     if members.temporary {
-        let has = verb(members, names, "has", "have");
-        named_line(EventIcon::Joined, who, format!(" {has} temporarily joined the chat."))
+        let rest = verb(
+            members,
+            names,
+            "has temporarily joined the chat.",
+            "have temporarily joined the chat.",
+        );
+        named_line(EventIcon::Joined, who, rest)
     } else if meeting {
-        let was = verb(members, names, "was", "were");
-        named_line(EventIcon::Invited, who, format!(" {was} invited to the meeting."))
+        let rest = verb(
+            members,
+            names,
+            "was invited to the meeting.",
+            "were invited to the meeting.",
+        );
+        named_line(EventIcon::Invited, who, rest)
     } else {
-        named_line(EventIcon::Joined, who, " joined the conversation.".to_owned())
+        named_line(EventIcon::Joined, who, "joined the conversation.")
     }
 }
 
 fn left(members: &Members, meeting: bool, names: &dyn Naming) -> Shown {
     let who = member_names(members, names);
     if meeting && !members.temporary {
-        named_line(EventIcon::Left, who, " left the chat.".to_owned())
+        named_line(EventIcon::Left, who, "left the chat.")
     } else {
-        let has = verb(members, names, "has", "have");
-        named_line(EventIcon::Left, who, format!(" no longer {has} access to the chat."))
+        let rest = verb(
+            members,
+            names,
+            "no longer has access to the chat.",
+            "no longer have access to the chat.",
+        );
+        named_line(EventIcon::Left, who, rest)
     }
 }
 
@@ -528,7 +580,12 @@ fn added(activity: &ThreadActivity, names: &dyn Naming) -> Option<Shown> {
     if targets.is_empty() {
         return Some(Shown::Line(EventLine::plain(
             EventIcon::Joined,
-            format!("{} joined the conversation.", actor(names, initiator)),
+            by_actor(
+                names,
+                initiator,
+                ("You joined the conversation.", "{0} joined the conversation."),
+                &[],
+            ),
         )));
     }
     // a lone bot added: Teams shows nothing
@@ -540,11 +597,11 @@ fn added(activity: &ThreadActivity, names: &dyn Naming) -> Option<Shown> {
     let whom: Vec<String> = targets.iter().map(|target| object(names, target, None)).collect();
     Some(Shown::Line(EventLine::plain(
         EventIcon::Joined,
-        format!(
-            "{} added {} to the chat{}.",
-            actor(names, initiator),
-            listed(&whom),
-            share_clause(activity)
+        by_actor(
+            names,
+            initiator,
+            ("You added {0} to the chat{1}.", "{0} added {1} to the chat{2}."),
+            &[&listed(&whom), &share_clause(activity)],
         ),
     )))
 }
@@ -554,11 +611,17 @@ fn added(activity: &ThreadActivity, names: &dyn Naming) -> Option<Shown> {
 /// event time; nothing for anything else (a share time absent, in another form, or too close to tell).
 fn share_clause(activity: &ThreadActivity) -> String {
     match (activity.share_history_time.as_known(), activity.event_time.as_known()) {
-        (Some(0), _) => " and shared all chat history".to_owned(),
+        (Some(0), _) => format!(" {}", tr("and shared all chat history")),
         (Some(since), Some(at)) => match at.saturating_sub(*since).saturating_add(DAY_MS / 2) / DAY_MS {
             0 => String::new(),
-            1 => " and shared chat history from the past day".to_owned(),
-            days => format!(" and shared chat history from the past {days} days"),
+            1 => format!(" {}", tr("and shared chat history from the past day")),
+            days => format!(
+                " {}",
+                trf(
+                    "and shared chat history from the past {0}",
+                    &[&plural(days, "{0} day", "{0} days")]
+                )
+            ),
         },
         _ => String::new(),
     }
@@ -578,29 +641,56 @@ fn removed_line(removed: &Removed, conversation: &str, names: &dyn Naming) -> Sh
     if removed.initiator == conversation || is_thread(&removed.initiator) {
         return match whom.as_slice() {
             [] => Shown::Nothing,
-            [one] => line(EventIcon::Removed, format!("{one} was removed from the chat.")),
+            [one] => line(EventIcon::Removed, trf("{0} was removed from the chat.", &[one])),
             _ => line(
                 EventIcon::Removed,
-                format!("{} were removed from the chat.", listed(&whom)),
+                trf("{0} were removed from the chat.", &[&listed(&whom)]),
             ),
         };
     }
-    let initiator = actor(names, &removed.initiator);
+    let initiator = removed.initiator.as_str();
     if whom.is_empty() {
-        return line(EventIcon::Left, format!("{initiator} left the chat."));
+        let left = by_actor(names, initiator, ("You left the chat.", "{0} left the chat."), &[]);
+        return line(EventIcon::Left, left);
     }
     line(
         EventIcon::Removed,
-        format!("{initiator} removed {} from the chat.", listed(&whom)),
+        by_actor(
+            names,
+            initiator,
+            ("You removed {0} from the chat.", "{0} removed {1} from the chat."),
+            &[&listed(&whom)],
+        ),
     )
 }
 
 fn topic_line(update: &TopicUpdate, meeting: bool, names: &dyn Naming) -> String {
-    let initiator = actor(names, &update.initiator);
+    let initiator = update.initiator.as_str();
     match (&update.topic, meeting) {
-        (Some(topic), true) => format!("{initiator} named the meeting {topic}."),
-        (Some(topic), false) => format!("{initiator} changed the group name to {topic}."),
-        (None, _) => format!("{initiator} removed the group name for this conversation."),
+        (Some(topic), true) => by_actor(
+            names,
+            initiator,
+            ("You named the meeting {0}.", "{0} named the meeting {1}."),
+            &[topic],
+        ),
+        (Some(topic), false) => by_actor(
+            names,
+            initiator,
+            (
+                "You changed the group name to {0}.",
+                "{0} changed the group name to {1}.",
+            ),
+            &[topic],
+        ),
+        (None, _) => by_actor(
+            names,
+            initiator,
+            (
+                "You removed the group name for this conversation.",
+                "{0} removed the group name for this conversation.",
+            ),
+            &[],
+        ),
     }
 }
 
@@ -639,14 +729,16 @@ pub fn preview(message_type: &str, content: &str, conversation: &str) -> Preview
     }
     let meeting = is_meeting_chat(conversation);
     match chat_event(message_type, content) {
-        Some(ChatEvent::CallStarted(start)) if start.huddle || meeting => Preview::Said("Meeting started".to_owned()),
-        Some(ChatEvent::CallEnded(end)) if end.huddle => Preview::Said("Meeting ended".to_owned()),
+        Some(ChatEvent::CallStarted(start)) if start.huddle || meeting => {
+            Preview::Said(tr("Meeting started").to_owned())
+        }
+        Some(ChatEvent::CallEnded(end)) if end.huddle => Preview::Said(tr("Meeting ended").to_owned()),
         Some(ChatEvent::CallEnded(end)) if meeting => match end.duration.filter(|_| !end.participants.is_empty()) {
-            Some(duration) => Preview::Said(format!("Meeting ended: {}", duration_text(duration))),
+            Some(duration) => Preview::Said(format!("{} {}", tr("Meeting ended:"), duration_text(duration))),
             None => Preview::Skipped,
         },
         Some(ChatEvent::Recording(recording)) => recording_preview(&recording),
-        Some(ChatEvent::Transcript(_)) => Preview::Said("Transcript is available".to_owned()),
+        Some(ChatEvent::Transcript(_)) => Preview::Said(tr("Transcript is available").to_owned()),
         // a call's media message this build doesn't read (a deleted transcript, a recording in another state, the
         // call log's): its content is a record with ids in it, never shown as text
         None if is_call_media(message_type) => Preview::Skipped,
@@ -661,11 +753,11 @@ fn recording_preview(recording: &Recording) -> Preview {
         return Preview::Skipped;
     }
     Preview::Said(
-        match recording.status {
+        tr(match recording.status {
             RecordingStatus::Started => "Recording has started",
             RecordingStatus::Stopped => "Recording has stopped",
             RecordingStatus::Ready => "Recording is ready",
-        }
+        })
         .to_owned(),
     )
 }

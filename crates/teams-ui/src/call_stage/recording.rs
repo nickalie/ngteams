@@ -163,7 +163,7 @@ pub(super) fn record_menu(
     }
     let stage = stage.clone();
     // no icon: the kit draws a submenu's in the gutter, out of line with the items' own (Language and speech has none)
-    menu.submenu("Record and transcribe", window, cx, move |menu, _, _| {
+    menu.submenu(tr("Record and transcribe"), window, cx, move |menu, _, _| {
         let menu = recording_item(menu, &stage, tools);
         let menu = if tools.transcript { menu.separator() } else { menu };
         let menu = transcription_item(menu, &stage, tools);
@@ -402,11 +402,11 @@ impl CallStage {
         let close = icon_button(SharedString::from(format!("{prefix}-close")), Glyph::X, "Close")
             .on_click(cx.listener(|this, _, _, cx| this.close_record_dialog(cx)));
         let cancel = Button::new(SharedString::from(format!("{prefix}-cancel")))
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(|this, _, _, cx| this.close_record_dialog(cx)));
         let confirm = Button::new(SharedString::from(format!("{prefix}-confirm")))
-            .label("Confirm")
+            .label(tr("Confirm"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| this.confirm_record(cx)));
         let body = if dialog.start == Start::Recording {
@@ -428,7 +428,7 @@ impl CallStage {
                 .items_start()
                 .justify_between()
                 .gap_2()
-                .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(heading))
+                .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr(heading)))
                 .child(selected_by(format!("{prefix}-close"), close)),
         )
         .child(body)
@@ -457,7 +457,7 @@ impl CallStage {
                 .ghost()
                 .small()
                 .child(
-                    div().flex().items_center().gap_1().child("More options").child(
+                    div().flex().items_center().gap_1().child(tr("More options")).child(
                         if dialog.more {
                             Glyph::CHEVRON_UP
                         } else {
@@ -481,17 +481,15 @@ impl CallStage {
             .flex()
             .flex_col()
             .gap_1()
-            .child(
-                div()
-                    .text_sm()
-                    .child("Select the correct language to ensure the accuracy of features that process audio."),
-            )
+            .child(div().text_sm().child(tr(
+                "Select the correct language to ensure the accuracy of features that process audio.",
+            )))
             .child(
                 div()
                     .pt_1()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Spoken language"),
+                    .child(tr("Spoken language")),
             )
             .child(selected_by(format!("{prefix}-language"), picker))
             .children(more)
@@ -514,7 +512,7 @@ impl CallStage {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(label)
+                    .child(tr(label))
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
             )
             .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu: PopupMenu, _, _| {
@@ -524,7 +522,7 @@ impl CallStage {
                         PopupMenuItem::element(move |_, _| {
                             div()
                                 .debug_selector(move || format!("{prefix}-language-{code}"))
-                                .child(label)
+                                .child(tr(label))
                         })
                         .checked(code == language)
                         .on_click(move |_, _, cx| {
@@ -556,7 +554,7 @@ impl CallStage {
         };
         let transcription = prefix == "call-transcribe-stop";
         let cancel = Button::new(SharedString::from(format!("{prefix}-cancel")))
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(move |this, _, _, cx| {
                 if transcription {
@@ -566,7 +564,7 @@ impl CallStage {
                 }
             }));
         let stop = Button::new(SharedString::from(format!("{prefix}-confirm")))
-            .label("Stop")
+            .label(tr("Stop"))
             .primary()
             .on_click(cx.listener(move |this, _, _, cx| {
                 if transcription {
@@ -584,7 +582,7 @@ impl CallStage {
             palette,
         )
         .w(px(400.0))
-        .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(heading))
+        .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr(heading)))
         .child(
             div()
                 .pt_4()
@@ -617,7 +615,7 @@ impl CallStage {
                     if stopped.audio { Glyph::MIC } else { Glyph::RECORD },
                     "Recording and transcription have stopped.",
                 ),
-                SharedString::from(line),
+                SharedString::from(tr(line)),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.record.stopped = None;
@@ -628,7 +626,7 @@ impl CallStage {
         let problem = self.record.problem.map(|RecordingProblem { heading, detail }| {
             meeting::notice(
                 ("call-recording-problem", Glyph::CIRCLE_ALERT, heading),
-                SharedString::from(detail),
+                SharedString::from(tr(detail)),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.record.problem = None;
@@ -659,7 +657,7 @@ fn what_row(audio_only: bool, palette: Palette, cx: &mut Context<CallStage>) -> 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(if audio_only { "Audio only" } else { "Video and audio" })
+                .child(tr(if audio_only { "Audio only" } else { "Video and audio" }))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
         )
         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu: PopupMenu, _, _| {
@@ -671,7 +669,7 @@ fn what_row(audio_only: bool, palette: Palette, cx: &mut Context<CallStage>) -> 
                         PopupMenuItem::element(move |_, _| {
                             div()
                                 .debug_selector(move || format!("call-record-what-{key}"))
-                                .child(label)
+                                .child(tr(label))
                         })
                         .checked(audio == audio_only)
                         .on_click(move |_, _, cx| {
@@ -691,7 +689,7 @@ fn what_row(audio_only: bool, palette: Palette, cx: &mut Context<CallStage>) -> 
         .rounded_md()
         .border_1()
         .border_color(rgb(palette.border))
-        .child(div().text_sm().child("Choose what to record"))
+        .child(div().text_sm().child(tr("Choose what to record")))
         .child(selected_by("call-record-what", picker))
 }
 

@@ -1,6 +1,7 @@
 //! Payload-bearing manual triggers use the definition’s actual fields. Inputs remain native; no credential or
 //! request body goes to a service-returned callback. The engine validates the freshly read schema again before run.
 use super::*;
+use crate::l10n::trf;
 
 pub(super) struct RunField {
     key: String,
@@ -95,9 +96,11 @@ impl WorkflowDialog {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("Run {}", card.name)),
+                    .child(trf("Run {0}", &[&card.name])),
             )
-            .child("Enter this workflow’s trigger inputs. Fields marked * are required.")
+            .child(tr(
+                "Enter this workflow’s trigger inputs. Fields marked * are required.",
+            ))
             .children(self.run_fields.iter().enumerate().map(|(index, field)| {
                 let kind = field.schema.get("type").and_then(Value::as_str).unwrap_or("value");
                 let kind_help = match kind {
@@ -109,7 +112,7 @@ impl WorkflowDialog {
                     "array" => "Enter a JSON list.",
                     _ => "Enter a JSON value.",
                 };
-                let help = format!("{} {}", field.description, kind_help).trim().to_owned();
+                let help = format!("{} {}", field.description, tr(kind_help)).trim().to_owned();
                 div()
                     .flex()
                     .flex_col()
@@ -126,7 +129,7 @@ impl WorkflowDialog {
                     "workflow-run-submit",
                     Button::new("workflow-run-submit")
                         .primary()
-                        .label("Run workflow")
+                        .label(tr("Run workflow"))
                         .icon(Glyph::PLAY.icon())
                         .disabled(self.core.read_only() || self.busy || self.uncertain.is_some())
                         .on_click(cx.listener(|this, _, _, cx| this.submit_run_inputs(cx))),

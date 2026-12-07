@@ -33,6 +33,7 @@ use crate::account_picture::{AccountPictures, PictureError, Turn};
 
 use crate::app_admin::AppAdmin;
 use crate::bridge::Core;
+use crate::l10n::{tr, trf};
 use crate::models::{Account, Models};
 use crate::own_presence::OwnPresence;
 use crate::people::{Picture, Shown};
@@ -285,8 +286,8 @@ impl Accounts {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Use picture".into()),
-            title: Some("Choose a picture".into()),
+            prompt: Some(tr("Use picture").into()),
+            title: Some(tr("Choose a picture").into()),
             filters: crate::account_picture::file_filters(),
         });
         let key = key.to_owned();
@@ -354,12 +355,12 @@ impl Accounts {
             Err(error) => {
                 log::warn!("a picture for an account can't be used: {error}");
                 let why: SharedString = match error {
-                    PictureError::TooLarge(_) => "That picture is too large. Choose one smaller than 64 MB.".into(),
-                    PictureError::Unopened(error) => format!("That file can't be opened: {error}").into(),
+                    PictureError::TooLarge(_) => tr("That picture is too large. Choose one smaller than 64 MB.").into(),
+                    PictureError::Unopened(error) => trf("That file can't be opened: {0}", &[&error]).into(),
                     PictureError::Unreadable(_) => {
-                        "That file can't be used. Choose a PNG, JPEG, GIF or WebP picture.".into()
+                        tr("That file can't be used. Choose a PNG, JPEG, GIF or WebP picture.").into()
                     }
-                    PictureError::Unsaved(error) => format!("The picture can't be saved: {error}").into(),
+                    PictureError::Unsaved(error) => trf("The picture can't be saved: {0}", &[&error]).into(),
                 };
                 self.picture_problem = Some((key.to_owned(), why.clone()));
                 self.trace

@@ -26,6 +26,7 @@ use crate::draft_translate::menu::{LanguageMenu, LanguageMenuEvent, Translation}
 use crate::draft_translate::{self, Limits, MAX_DRAFT, Outcome, Request, Translating};
 use crate::editor::doc::Doc;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::local_ai::{Failure, Tools, Work};
 use crate::message_correct::draft;
 use crate::theme::{self, Palette};
@@ -217,7 +218,7 @@ impl Compose {
         let missing = matches!(failure, Failure::NotInstalled(_));
         let hint = failure.install_hint();
         self.draft_translation.state = State::Failed {
-            why: format!("Your message wasn't translated. {}{hint}", failure.message()).into(),
+            why: trf("Your message wasn't translated. {0}{1}", &[&failure.message(), &hint]).into(),
             missing,
         };
         cx.notify();
@@ -336,9 +337,9 @@ impl Compose {
         let busy = self.translating_draft();
         let language = &self.settings.read(cx).settings().draft_translate_to;
         let tip: SharedString = if busy {
-            "Stop translating".into()
+            tr("Stop translating").into()
         } else {
-            format!("Translate to {language}").into()
+            trf("Translate to {0}", &[&tr(language)]).into()
         };
         (tip, busy, self.can_translate_draft(cx))
     }
@@ -361,14 +362,14 @@ impl Compose {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let cancel = Button::new("compose-draft-translation-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .ghost()
             .with_size(Size::Small)
             .on_click(cx.listener(|this, _, window, cx| this.cancel_draft_translation(window, cx)));
         notice("compose-draft-translating", spinner(cx))
             .text_color(rgb(palette.muted_foreground))
             .child(words(
-                format!("Translating your message to {language} with {tool}…").into(),
+                trf("Translating your message to {0} with {1}…", &[&tr(language), tool]).into(),
             ))
             .child(selected_by("compose-draft-translation-cancel", cancel))
             .into_any_element()
@@ -402,7 +403,7 @@ impl Compose {
             selected_by(
                 "compose-draft-translation-settings",
                 Button::new("compose-draft-translation-settings")
-                    .label("Open settings")
+                    .label(tr("Open settings"))
                     .outline()
                     .with_size(Size::Small)
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenTranslationSettings), cx)),
@@ -425,7 +426,7 @@ impl Compose {
         selected_by(
             "compose-draft-translation-retry",
             Button::new("compose-draft-translation-retry")
-                .label(label)
+                .label(tr(label))
                 .outline()
                 .with_size(Size::Small)
                 .on_click(cx.listener(|this, _, window, cx| this.retry_draft_translation(window, cx))),
@@ -480,5 +481,5 @@ fn spinner(cx: &App) -> AnyElement {
 }
 
 fn words(text: SharedString) -> gpui::Div {
-    div().flex_1().min_w_0().child(text)
+    div().flex_1().min_w_0().child(tr_shared(text))
 }

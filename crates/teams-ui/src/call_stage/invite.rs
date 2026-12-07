@@ -30,7 +30,7 @@ impl CallStage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Finder {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr(placeholder)));
         cx.subscribe_in(
             &query,
             window,

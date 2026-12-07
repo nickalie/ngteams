@@ -1,5 +1,6 @@
 //! The channel ellipsis menu, including the account's Move to section submenu.
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::theme::Palette;
 use gpui::{App, Context, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window, div, px};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -188,12 +189,12 @@ pub fn build(
                 let folders = folders.to_vec();
                 let chosen = choose.clone();
                 let id = channel.id.clone();
-                menu = menu.submenu("Move to section", window, cx, move |submenu, window, _| {
+                menu = menu.submenu(tr("Move to section"), window, cx, move |submenu, window, _| {
                     move_menu(submenu, &folders, &id, (index, palette), window, chosen.clone())
                 });
             } else {
                 let chosen = choose.clone();
-                let label = choice.label();
+                let label = tr(choice.label());
                 let glyph = choice.glyph();
                 menu = menu.item(
                     item(format!("channel-{}-{index}", choice.key()), label, glyph, palette)
@@ -239,7 +240,7 @@ fn move_menu(
         .item(
             item(
                 format!("channel-new-section-{index}"),
-                "New section",
+                tr("New section"),
                 Glyph::PLUS,
                 palette,
             )

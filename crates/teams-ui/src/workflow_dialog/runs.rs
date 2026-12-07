@@ -1,6 +1,7 @@
 //! Run and webhook details stay service reads. Copying an address never invokes it, and run action content URLs are
 //! never followed. A returned URI cannot become a place to send the user's bearer token.
 use super::*;
+use crate::l10n::trf;
 
 impl WorkflowDialog {
     /// Teams' "Copy webhook link": a link-coloured action whose tooltip shows the address once it has been read.
@@ -19,7 +20,7 @@ impl WorkflowDialog {
                 .text_color(rgb(palette.brand))
                 .hover(gpui::Styled::underline)
                 .child(Glyph::COPY.icon().size(px(16.0)))
-                .child("Copy webhook link")
+                .child(tr("Copy webhook link"))
                 .when_some(shown, |link, shown| {
                     link.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(shown.clone()).build(window, cx)
@@ -112,19 +113,20 @@ impl WorkflowDialog {
             div()
                 .text_lg()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(format!("{} · Run details", card.name)),
+                .child(trf("{0} · Run details", &[&card.name])),
         );
-        view = view.child(format!(
-            "Status: {}",
-            run.pointer("/properties/status")
+        view = view.child(trf(
+            "Status: {0}",
+            &[&tr(run
+                .pointer("/properties/status")
                 .and_then(Value::as_str)
-                .unwrap_or("Unknown")
+                .unwrap_or("Unknown"))],
         ));
         for action in actions {
             let name = action
                 .get("name")
                 .and_then(Value::as_str)
-                .unwrap_or("Action")
+                .unwrap_or(tr("Action"))
                 .replace('_', " ");
             let status = action
                 .pointer("/properties/status")
@@ -140,7 +142,7 @@ impl WorkflowDialog {
                     .rounded_md()
                     .border_1()
                     .border_color(rgb(palette.border))
-                    .child(format!("{name} · {status} {code}")),
+                    .child(format!("{name} · {} {code}", tr(status))),
             );
         }
         view.into_any_element()

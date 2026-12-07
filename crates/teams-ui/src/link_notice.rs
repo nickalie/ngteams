@@ -10,6 +10,7 @@ use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 
 use crate::icons::selected_by;
+use crate::l10n::{tr, tr_shared};
 use crate::team_dialogs::{TeamDialogEvent, buttons, surface, title};
 use crate::theme;
 
@@ -57,13 +58,13 @@ impl Render for LinkNotice {
                     cx.emit(TeamDialogEvent::Closed);
                 }
             }))
-            .child(title(self.words.clone()))
+            .child(title(tr_shared(self.words.clone())))
             .child(
                 buttons().child(selected_by(
                     "link-notice-ok",
                     Button::new("link-notice-ok")
                         .primary()
-                        .label("OK")
+                        .label(tr("OK"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                 )),
             )

@@ -67,7 +67,7 @@ impl AdminProblem {
             Self::Other(said) if said.is_empty() => "The server couldn't do this. Try again.",
             Self::Other(said) => said,
         };
-        words.to_owned()
+        teams_l10n::tr(words).to_owned()
     }
 
     /// Its name in the trace.
@@ -218,17 +218,17 @@ impl AppProblem {
                 "This server takes no unsigned bots. Choose Signed, or ask the server's operator to allow them."
             }
             Self::InvalidPackage(said) if said.is_empty() => "This isn't a Teams app package the server takes.",
-            Self::InvalidPackage(said) => return format!("This app package can't be added: {said}"),
+            Self::InvalidPackage(said) => return teams_l10n::trf("This app package can't be added: {0}", &[said]),
             Self::PackageTooLarge => "This app package is too large. A package can be at most 5 MB.",
             Self::AppExists => "This app is on the server already.",
             Self::BotExists => "This package's bot belongs to another app on the server.",
             Self::UnknownUser => "One of the people chosen is no longer on the server. Choose again.",
             Self::NotFound => "This app no longer exists.",
-            Self::File(said) => return format!("The file can't be read: {said}"),
+            Self::File(said) => return teams_l10n::trf("The file can't be read: {0}", &[said]),
             Self::Account(AdminProblem::SignedOut) => "You're signed out of this server. Sign in again to manage apps.",
             Self::Account(problem) => return problem.words(),
         };
-        words.to_owned()
+        teams_l10n::tr(words).to_owned()
     }
 
     /// Its name in the trace.

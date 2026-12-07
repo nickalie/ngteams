@@ -4,6 +4,7 @@
 //! (its Overview) and Delete (Teams' question over the list). A click on the row opens its Overview. Edit, Turn off/on
 //! and Delete from the list come back to the list.
 use super::*;
+use crate::l10n::trf;
 use gpui_component::Sizable as _;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
@@ -17,7 +18,7 @@ pub(super) fn local_time(stamp: &str) -> Option<String> {
     let time = chrono::DateTime::parse_from_rfc3339(stamp).ok()?;
     Some(
         time.with_timezone(&chrono::Local)
-            .format("%-m/%-d/%Y %-I:%M:%S %p")
+            .format(tr("%-m/%-d/%Y %-I:%M:%S %p"))
             .to_string(),
     )
 }
@@ -86,9 +87,9 @@ impl WorkflowDialog {
         }
         let scheduled = card.properties.get("definition").and_then(markup::recurrence_trigger);
         let state = match (card.enabled(), self.next_runs.get(&card.id)) {
-            (true, Some(next)) => format!("Active: Next run: {next}"),
-            (true, None) => "Active".to_owned(),
-            (false, _) => "Inactive".to_owned(),
+            (true, Some(next)) => trf("Active: Next run: {0}", &[next]),
+            (true, None) => tr("Active").to_owned(),
+            (false, _) => tr("Inactive").to_owned(),
         };
         let acting = self.acting.as_deref() == Some(card.id.as_str());
         let opened = card.clone();
@@ -172,14 +173,14 @@ impl WorkflowDialog {
                 .items_center()
                 .gap_1p5()
                 .child(Glyph::REFRESH.icon().size(px(14.0)).text_color(rgb(palette.brand)))
-                .child("Active")
+                .child(tr("Active"))
         } else {
             div()
                 .flex()
                 .items_center()
                 .gap_1p5()
                 .child(Glyph::CIRCLE_MINUS.icon().size(px(14.0)))
-                .child("Inactive")
+                .child(tr("Inactive"))
         };
         div()
             .id(SharedString::from(id.clone()))
@@ -255,7 +256,7 @@ impl WorkflowDialog {
                                 .items_center()
                                 .gap_2()
                                 .child(glyph.icon().size(px(14.0)))
-                                .child(label)
+                                .child(tr(label))
                         })
                     };
                     let act = |action: RowAction| {

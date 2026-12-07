@@ -118,7 +118,7 @@ pub async fn hits_of<S: std::hash::BuildHasher>(
             continue;
         };
         let sender = match &hit.sender {
-            Some(mri) if mri == core.me() => SharedString::from(YOU),
+            Some(mri) if mri == core.me() => SharedString::from(crate::l10n::tr(YOU)),
             Some(mri) => {
                 if let Some(name) = senders.get(mri) {
                     name.clone()

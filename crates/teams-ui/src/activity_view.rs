@@ -59,6 +59,7 @@ use crate::bridge::Core;
 use crate::chat_list::{ChatList, ChatRow};
 use crate::clock::HourCycle;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{dates, tr};
 use crate::models::Models;
 use crate::people::{self, Picture};
 use crate::search::HitTarget;
@@ -234,7 +235,7 @@ pub struct ActivityParts {
 
 impl ActivityView {
     pub fn new(parts: ActivityParts, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(FILTER_HINT));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(FILTER_HINT)));
         let searched = cx.subscribe_in(&search, window, |this: &mut Self, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 this.selected = None;
@@ -885,7 +886,7 @@ impl ActivityView {
     #[must_use]
     pub fn place(&self, item: &ActivityItem, cx: &App) -> String {
         if matches!(item.kind, ActivityKind::MissedCall | ActivityKind::Voicemail) {
-            return TEAMS_CALL.to_owned();
+            return tr(TEAMS_CALL).to_owned();
         }
         if let Some((start, end)) = item.meeting_time {
             return meeting_span(start, end, &chrono::Local, crate::clock::cycle(cx));
@@ -971,11 +972,11 @@ pub fn chat_place(item: &ActivityItem, row: Option<&ChatRow>) -> String {
         .as_deref()
         .is_some_and(|thread| thread.ends_with("@unq.gbl.spaces"))
     {
-        return IN_CHAT_WITH_YOU.to_owned();
+        return tr(IN_CHAT_WITH_YOU).to_owned();
     }
     if let Some(row) = row {
         if let Some(names) = &row.chat_with {
-            return format!("{CHAT_WITH} {names}");
+            return format!("{} {names}", tr(CHAT_WITH));
         }
         if !row.name.is_empty() {
             return row.name.to_string();
@@ -987,7 +988,7 @@ pub fn chat_place(item: &ActivityItem, row: Option<&ChatRow>) -> String {
     if item.actor_name.is_empty() {
         return String::new();
     }
-    format!("{CHAT_WITH} {}", crate::chat_list::first_name(&item.actor_name))
+    format!("{} {}", tr(CHAT_WITH), crate::chat_list::first_name(&item.actor_name))
 }
 
 /// Whether a place's name holds the search's words, case and spaces folded (none: no).
@@ -1065,15 +1066,15 @@ where
         return String::new();
     };
     let (start, end) = (start.with_timezone(zone), end.with_timezone(zone));
-    let day = "%b %-d, ";
+    let day = format!("{}, ", tr("%b %-d"));
     let end_format = if end.date_naive() == start.date_naive() {
         cycle.time_of_day().to_owned()
     } else {
-        format!("{day}{}", cycle.time_of_day())
+        dates::localize(&format!("{day}{}", cycle.time_of_day()), &end).into_owned()
     };
     format!(
         "{} - {}",
-        start.format(&format!("{day}{}", cycle.time_of_day())),
+        start.format(&dates::localize(&format!("{day}{}", cycle.time_of_day()), &start)),
         end.format(&end_format)
     )
 }
@@ -1091,9 +1092,9 @@ where
     let format = if at.date_naive() == now.date_naive() {
         cycle.time_of_day()
     } else if at.year() == now.year() {
-        "%-m/%-d"
+        tr("%-m/%-d")
     } else {
-        "%-m/%-d/%y"
+        tr("%-m/%-d/%y")
     };
     at.format(format).to_string()
 }
@@ -1134,7 +1135,7 @@ impl ActivityView {
                     .flex_1()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(TITLE),
+                    .child(tr(TITLE)),
             )
             .child(more)
             .child(filter)
@@ -1146,7 +1147,7 @@ impl ActivityView {
         let row = crate::shell::menu_row("activity-mark-all-read", palette)
             .when(read_only, |row| row.opacity(0.5))
             .child(Glyph::EYE.icon().size(px(14.0)))
-            .child(div().flex_1().child("Mark all as read"))
+            .child(div().flex_1().child(tr("Mark all as read")))
             .child(
                 div()
                     .text_xs()
@@ -1187,7 +1188,7 @@ impl ActivityView {
                     Input::new(&self.search)
                         .appearance(false)
                         .cleanable(true)
-                        .aria_label(FILTER_HINT),
+                        .aria_label(tr(FILTER_HINT)),
                 )
         })
     }
@@ -1219,7 +1220,7 @@ impl ActivityView {
                             .hover(move |chip| chip.bg(rgb(palette.hover)))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.choose_filter(filter, cx)))
-                    .child(filter.label())
+                    .child(tr(filter.label()))
                     .into_any_element()
             })
             .collect();
@@ -1282,13 +1283,13 @@ impl ActivityView {
                     .text_color(rgb(palette.brand))
                     .child(Glyph::BELL.icon().size(px(24.0))),
             )
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title)))
             .child(
                 div()
                     .text_sm()
                     .text_center()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(words),
+                    .child(tr(words)),
             )
     }
 }

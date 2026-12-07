@@ -107,6 +107,7 @@ use crate::calls::{self, ActiveCall, Ask, CallKind, Calls, DeviceCheck, EndReaso
 use crate::chat_list::{ChatRow, RowKind};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trc, trf};
 use crate::notify::SOMEONE;
 use crate::people;
 use crate::settings::SettingsModel;
@@ -839,7 +840,8 @@ impl CallStage {
     /// The names of the devices the calls use now, in [`RESULT_DEVICES`]' order.
     fn devices_in_use(&self, cx: &App) -> [String; 3] {
         let model = self.settings.read(cx);
-        RESULT_DEVICES.map(|kind| settings_view::device_in_use(kind, model).unwrap_or_else(|| SYSTEM_DEVICE.to_owned()))
+        RESULT_DEVICES
+            .map(|kind| settings_view::device_in_use(kind, model).unwrap_or_else(|| tr(SYSTEM_DEVICE).to_owned()))
     }
 
     /// Asks `ask` of the calls, as a button does.
@@ -894,7 +896,7 @@ impl CallStage {
         let joined = || {
             let names: Vec<&str> = names.iter().map(SharedString::as_ref).collect();
             if names.is_empty() {
-                SharedString::from("Group call")
+                SharedString::from(tr("Group call"))
             } else {
                 SharedString::from(names.join(", "))
             }
@@ -981,13 +983,13 @@ impl CallStage {
             .map(|((glyph, (kind, device)), verdict)| check_row((glyph, device_label(kind), device), verdict, palette))
             .collect();
         checks.push(check_row(
-            (Glyph::WIFI, "Network", "Your connection".to_owned()),
+            (Glyph::WIFI, "Network", tr("Your connection").to_owned()),
             check.network(),
             palette,
         ));
         let passed = check.passed();
         let summary = if passed {
-            "Your devices are working.".to_owned()
+            tr("Your devices are working.").to_owned()
         } else {
             calls::end_text(&ended.end, ended.voicemail)
         };
@@ -1031,14 +1033,14 @@ impl CallStage {
         let device_settings = selected_by(
             "test-call-device-settings",
             Button::new("test-call-device-settings")
-                .label("Device settings")
+                .label(tr("Device settings"))
                 .outline()
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CallStageEvent::DeviceSettings))),
         );
         let close = selected_by(
             "test-call-close",
             Button::new("test-call-close")
-                .label("Close")
+                .label(tr("Close"))
                 .primary()
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CallStageEvent::Close))),
         );
@@ -1154,9 +1156,9 @@ impl CallStage {
                 .debug_selector(|| "call-end-duration".to_owned())
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(SharedString::from(format!(
-                    "Duration {}",
-                    calls::duration_text(lasted.as_secs())
+                .child(SharedString::from(trf(
+                    "Duration {0}",
+                    &[&calls::duration_text(lasted.as_secs())],
                 )))
         });
         let follow_up = self
@@ -1166,7 +1168,7 @@ impl CallStage {
         let close = selected_by(
             "call-end-close",
             Button::new("call-end-close")
-                .label("Close")
+                .label(tr("Close"))
                 .outline()
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(CallStageEvent::Close))),
         );
@@ -1226,7 +1228,7 @@ impl CallStage {
             let names: Vec<&str> = self.people.last().iter().map(|(_, name)| name.as_ref()).collect();
             (!names.is_empty()).then(|| SharedString::from(names.join(", ")))
         })
-        .unwrap_or_else(|| SharedString::from("Call"))
+        .unwrap_or_else(|| SharedString::from(tr("Call")))
     }
 }
 
@@ -1251,9 +1253,9 @@ impl CallStage {
                 self.with = Some(title.clone());
                 title
             }
-            (None, Some(ended)) if ended.check.is_some() => SharedString::from("Test call"),
+            (None, Some(ended)) if ended.check.is_some() => SharedString::from(tr("Test call")),
             (None, Some(ended)) => self.ended_title(ended, cx),
-            (None, None) => SharedString::from("Call"),
+            (None, None) => SharedString::from(tr("Call")),
         }
     }
 }
@@ -1378,7 +1380,7 @@ fn effects_item(selector: &'static str, stage: WeakEntity<CallStage>) -> PopupMe
             .items_center()
             .gap_2()
             .child(Glyph::SPARKLES.icon().size(px(14.0)))
-            .child("Video effects and settings")
+            .child(tr("Video effects and settings"))
     })
     .on_click(move |_, _, cx| {
         if let Some(stage) = stage.upgrade() {
@@ -1420,7 +1422,7 @@ pub(crate) fn device_items(
 /// Each row's test selector is `call-noise-<level>`.
 pub(crate) fn noise_items(mut menu: PopupMenu, model: &Entity<SettingsModel>, account: &str, cx: &App) -> PopupMenu {
     let set = model.read(cx).settings().noise_suppression_of(account);
-    menu = menu.label("Noise suppression");
+    menu = menu.label(tr("Noise suppression"));
     for level in NoiseSuppression::ALL {
         let selector = format!("call-noise-{}", level.key());
         let (model, account) = (model.clone(), account.to_owned());
@@ -1492,7 +1494,7 @@ fn calling(
         .child(
             div()
                 .text_color(rgb(palette.muted_foreground))
-                .child(SharedString::from(state.to_owned())),
+                .child(SharedString::from(tr(state).to_owned())),
         )
         .into_any_element()
 }
@@ -1572,7 +1574,7 @@ fn results_header(verdict: Verdict, summary: String, palette: Palette) -> gpui::
                     div()
                         .text_xl()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Test call results"),
+                        .child(tr("Test call results")),
                 ),
         )
         .child(
@@ -1617,7 +1619,7 @@ fn check_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(name)))
                 .child(
                     div()
                         .truncate()
@@ -1634,7 +1636,7 @@ fn check_row(
                 .gap_1()
                 .text_xs()
                 .child(verdict_mark(verdict, 14.0, palette))
-                .child(said),
+                .child(tr(said)),
         )
         .into_any_element()
 }

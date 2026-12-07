@@ -37,6 +37,7 @@ use teams_auth::refresh::{PasswordSignIn, refresh_token_key};
 use teams_auth::secrets::{Secret, SecretError, SecretStore};
 use teams_auth::signin::{SignInAnswer, SignInRequest, WindowError, WindowSignInError, sign_in_with};
 use teams_auth::token::{Authorization, EntraConfig, Scope, TokenClient, TokenError};
+use teams_l10n::{tr, trf};
 
 /// A sign-in window for one request: shows the request's page and gives its answer (blocking: it waits for the person
 /// signing in). The host gives its own; a test's answers by itself. Any such closure is one.
@@ -387,25 +388,29 @@ fn form_failure(files: &AccountFiles, account: &PersonalAccount, server: &OwnSer
     let origin = &server.origin;
     // a file that can't be read keeps own_failure's path and cause
     if matches!(error, SignInError::Personal(_)) && matches!(server.cloud(), Err(PersonalError::Account(_))) {
-        return "The file under Certificate authority file isn't a certificate authority file (PEM). Check the file \
-                under Certificate authority file, then sign in again."
-            .to_owned();
+        return tr(
+            "The file under Certificate authority file isn't a certificate authority file (PEM). Check the \
+                   file under Certificate authority file, then sign in again.",
+        )
+        .to_owned();
     }
     let Some(transport) = transport(error) else {
         return own_failure(files, account, error);
     };
     match (untrusted_certificate(transport), &account.ca_file) {
-        (false, _) => {
-            format!("{origin} can't be reached. Check the address and that the server is running, then sign in again.")
-        }
-        (true, None) => format!(
-            "{origin}'s certificate isn't trusted. If the server has its own certificate authority, enter its file \
-             under Certificate authority file, then sign in again."
+        (false, _) => trf(
+            "{0} can't be reached. Check the address and that the server is running, then sign in again.",
+            &[origin],
         ),
-        (true, Some(ca_file)) => format!(
-            "{origin}'s certificate isn't trusted by the certificate authority in {}. Check the file under \
+        (true, None) => trf(
+            "{0}'s certificate isn't trusted. If the server has its own certificate authority, enter its file under \
              Certificate authority file, then sign in again.",
-            ca_file.display()
+            &[origin],
+        ),
+        (true, Some(ca_file)) => trf(
+            "{0}'s certificate isn't trusted by the certificate authority in {1}. Check the file under Certificate \
+             authority file, then sign in again.",
+            &[origin, &ca_file.display()],
         ),
     }
 }
@@ -421,52 +426,48 @@ pub fn own_failure(files: &AccountFiles, account: &PersonalAccount, error: &Sign
         SignInError::Token(TokenError::InvalidGrant(refusal))
             if refusal.suberror.as_deref() == Some(PASSWORD_EXPIRED) =>
         {
-            PASSWORD_MUST_CHANGE.to_owned()
+            tr(PASSWORD_MUST_CHANGE).to_owned()
         }
         SignInError::Token(TokenError::InvalidGrant(refusal)) if refusal.codes.contains(&ACCOUNT_DISABLED_CODE) => {
-            ACCOUNT_TURNED_OFF.to_owned()
+            tr(ACCOUNT_TURNED_OFF).to_owned()
         }
-        SignInError::Token(TokenError::InvalidGrant(_)) => "The user name or password isn't right.".to_owned(),
+        SignInError::Token(TokenError::InvalidGrant(_)) => tr("The user name or password isn't right.").to_owned(),
         SignInError::Token(TokenError::Throttled { .. }) => {
-            "Too many attempts: wait a few minutes, then sign in again.".to_owned()
+            tr("Too many attempts: wait a few minutes, then sign in again.").to_owned()
         }
         SignInError::Token(TokenError::Http(error)) | SignInError::Authz(AuthzError::Http(error))
             if untrusted_certificate(error) =>
         {
             let file = files.paths.accounts_file();
             match &account.ca_file {
-                Some(ca_file) => format!(
-                    "{server}'s certificate isn't trusted by the certificate authority in {} (ca_file in {}). Check \
-                     that file, then sign in again.",
-                    ca_file.display(),
-                    file.display(),
+                Some(ca_file) => trf(
+                    "{0}'s certificate isn't trusted by the certificate authority in {1} (ca_file in {2}). Check that \
+                     file, then sign in again.",
+                    &[&server, &ca_file.display(), &file.display()],
                 ),
-                None => format!(
-                    "{server}'s certificate isn't trusted. For a server with its own certificate authority, add \
-                     {CA_FILE_EXAMPLE} to an [[account]] entry with this user name and server in {}, then sign in \
-                     again.",
-                    file.display(),
+                None => trf(
+                    "{0}'s certificate isn't trusted. For a server with its own certificate authority, add {1} to an \
+                     [[account]] entry with this user name and server in {2}, then sign in again.",
+                    &[&server, &CA_FILE_EXAMPLE, &file.display()],
                 ),
             }
         }
         SignInError::Token(TokenError::Http(_)) | SignInError::Authz(AuthzError::Http(_)) => {
             let file = files.paths.accounts_file();
             match &account.ca_file {
-                Some(ca_file) => format!(
-                    "{server} can't be reached. Check that the server is running and that {} is its certificate \
-                     authority (ca_file in {}), then sign in again.",
-                    ca_file.display(),
-                    file.display(),
+                Some(ca_file) => trf(
+                    "{0} can't be reached. Check that the server is running and that {1} is its certificate \
+                     authority (ca_file in {2}), then sign in again.",
+                    &[&server, &ca_file.display(), &file.display()],
                 ),
-                None => format!(
-                    "{server} can't be reached. For a server with its own certificate authority, add \
-                     {CA_FILE_EXAMPLE} to an [[account]] entry with this user name and server in {}, then sign in \
-                     again.",
-                    file.display(),
+                None => trf(
+                    "{0} can't be reached. For a server with its own certificate authority, add {1} to an \
+                     [[account]] entry with this user name and server in {2}, then sign in again.",
+                    &[&server, &CA_FILE_EXAMPLE, &file.display()],
                 ),
             }
         }
-        error => format!("the sign-in stored nothing: {error}"),
+        error => trf("the sign-in stored nothing: {0}", &[error]),
     }
 }
 
@@ -485,13 +486,12 @@ pub fn refused_host(error: &SignInError) -> Option<&str> {
 #[must_use]
 pub fn failure(files: &AccountFiles, account: &PersonalAccount, error: &SignInError) -> String {
     match refused_host(error) {
-        Some(host) => format!(
-            "the sign-in window refused {host}, your organization's sign-in page: add it to idp_hosts in the \
-             [[account]] entry of {} in {} (idp_hosts = [\"{host}\"]), then sign in again",
-            account.upn,
-            files.paths.accounts_file().display(),
+        Some(host) => trf(
+            "the sign-in window refused {0}, your organization's sign-in page: add it to idp_hosts in the [[account]] \
+             entry of {1} in {2} (idp_hosts = [\"{0}\"]), then sign in again",
+            &[&host, &account.upn, &files.paths.accounts_file().display()],
         ),
-        None => format!("the sign-in stored nothing: {error}"),
+        None => trf("the sign-in stored nothing: {0}", &[error]),
     }
 }
 

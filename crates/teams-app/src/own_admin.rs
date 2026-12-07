@@ -20,6 +20,7 @@ use teams_auth::admin::{
 use teams_auth::secrets::{Secret, SecretStore};
 use teams_auth::session::Session;
 use teams_auth::token::{SPACES_RESOURCE, TokenError};
+use teams_l10n::{tr, trf};
 use tokio::sync::watch;
 
 use crate::accounts::{OwnServer, PersonalAccount};
@@ -72,23 +73,23 @@ fn client(server: &OwnServer) -> Result<AdminClient, String> {
 fn said(server: &OwnServer, error: &AdminError) -> String {
     match error {
         AdminError::Refused { refusal, message, .. } => match refusal {
-            Refusal::SetupCode => WRONG_SETUP_CODE.to_owned(),
-            Refusal::AdminExists => ADMIN_EXISTS.to_owned(),
-            Refusal::InvalidCredentials => "The user name or password isn't right.".to_owned(),
-            Refusal::SamePassword => SAME_PASSWORD.to_owned(),
+            Refusal::SetupCode => tr(WRONG_SETUP_CODE).to_owned(),
+            Refusal::AdminExists => tr(ADMIN_EXISTS).to_owned(),
+            Refusal::InvalidCredentials => tr("The user name or password isn't right.").to_owned(),
+            Refusal::SamePassword => tr(SAME_PASSWORD).to_owned(),
             // said as the Manage users page says them
             Refusal::WeakPassword => AdminProblem::WeakPassword.words(),
             Refusal::InvalidUpn => AdminProblem::InvalidUpn.words(),
             Refusal::InvalidName => AdminProblem::InvalidName.words(),
             _ => message.clone(),
         },
-        AdminError::Throttled { .. } => "Too many attempts: wait a few minutes, then try again.".to_owned(),
-        AdminError::Http(error) if untrusted_certificate(error) => format!(
-            "{}'s certificate isn't trusted. If the server has its own certificate authority, enter its file under \
+        AdminError::Throttled { .. } => tr("Too many attempts: wait a few minutes, then try again.").to_owned(),
+        AdminError::Http(error) if untrusted_certificate(error) => trf(
+            "{0}'s certificate isn't trusted. If the server has its own certificate authority, enter its file under \
              Certificate authority file.",
-            server.origin
+            &[&server.origin],
         ),
-        AdminError::Http(_) => format!("{} can't be reached.", server.origin),
+        AdminError::Http(_) => trf("{0} can't be reached.", &[&server.origin]),
         other => other.to_string(),
     }
 }
@@ -159,7 +160,7 @@ fn token_problem(error: &TokenError) -> AdminProblem {
         TokenError::NotSignedIn { .. } | TokenError::InvalidGrant(_) => AdminProblem::SignedOut,
         other => {
             log::warn!("an own server's account had no token for Manage users: {other}");
-            AdminProblem::Other(format!("Your sign-in couldn't be read: {other}"))
+            AdminProblem::Other(trf("Your sign-in couldn't be read: {0}", &[other]))
         }
     }
 }

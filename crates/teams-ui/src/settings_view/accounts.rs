@@ -126,7 +126,7 @@ fn account_row(row: AccountRow, can_choose: bool, accounts: &Entity<Accounts>, p
                 .child(
                     div()
                         .debug_selector(move || format!("account-picture-shows-{index}-{kind}"))
-                        .child(shows),
+                        .child(tr(shows)),
                 )
         }));
     let buttons = can_choose.then(|| picture_buttons(index, &row.key, row.chosen, accounts));
@@ -172,7 +172,7 @@ fn picture_buttons(index: usize, key: &str, chosen: bool, accounts: &Entity<Acco
             format!("account-picture-change-{index}"),
             Button::new(("account-picture-change", index))
                 .icon(Glyph::IMAGE_PLUS.icon())
-                .label("Change picture")
+                .label(tr("Change picture"))
                 .outline()
                 .small()
                 .on_click(move |_, _, cx| {
@@ -186,7 +186,7 @@ fn picture_buttons(index: usize, key: &str, chosen: bool, accounts: &Entity<Acco
         selected_by(
             format!("account-picture-profile-{index}"),
             Button::new(("account-picture-profile", index))
-                .label("Use profile picture")
+                .label(tr("Use profile picture"))
                 .ghost()
                 .small()
                 .on_click(move |_, _, cx| {
@@ -215,7 +215,7 @@ fn add_account(accounts: &Entity<Accounts>, palette: Palette) -> AnyElement {
                 "settings-add-account",
                 Button::new("settings-add-account")
                     .icon(Glyph::USER_PLUS.icon())
-                    .label("Add account")
+                    .label(tr("Add account"))
                     .outline()
                     .small()
                     .on_click(move |_, _, cx| accounts.update(cx, Accounts::ask_add)),

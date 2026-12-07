@@ -41,6 +41,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use zeroize::Zeroizing;
 
 use crate::keyboard::{self, Handles};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::user_admin::MIN_PASSWORD;
 use crate::window::{KitRoot, init};
 use crate::{app_icon, theme};
@@ -837,7 +838,7 @@ impl AccountPrompt {
                 .when(!chosen, |segment| {
                     segment.hover(move |segment| segment.bg(rgb(palette.hover)))
                 })
-                .child(kind.label())
+                .child(tr(kind.label()))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(kind, window, cx)))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     this.choice_key(kind, event, window, cx);
@@ -862,7 +863,12 @@ impl AccountPrompt {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(name))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(name)),
+            )
             .child(input)
     }
 
@@ -914,7 +920,7 @@ impl AccountPrompt {
             .debug_selector(|| "account-prompt-server-line".to_owned())
             .text_sm()
             .text_color(rgb(palette.muted_foreground))
-            .child(format!("Server: {server}"))
+            .child(trf("Server: {0}", &[&server]))
     }
 
     /// A new password typed twice, the first field at Tab's place `at`.
@@ -989,7 +995,7 @@ impl AccountPrompt {
                     .debug_selector(|| "account-prompt-user-line".to_owned())
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(format!("User name: {user}")),
+                    .child(trf("User name: {0}", &[&user])),
             )
             .children(self.new_password_fields(TAB_FIELDS, palette))
     }
@@ -1069,7 +1075,7 @@ impl AccountPrompt {
                 div().debug_selector(|| "account-prompt-sign-in".to_owned()).child(
                     Button::new("account-prompt-sign-in")
                         .primary()
-                        .label(send)
+                        .label(tr(send))
                         .tab_index(TAB_SIGN_IN)
                         .disabled(self.signing_in)
                         .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
@@ -1080,7 +1086,7 @@ impl AccountPrompt {
                     div().debug_selector(|| "account-prompt-back".to_owned()).child(
                         Button::new("account-prompt-back")
                             .outline()
-                            .label("Back")
+                            .label(tr("Back"))
                             .tab_index(TAB_BACK)
                             .disabled(self.signing_in)
                             .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
@@ -1096,9 +1102,9 @@ impl Render for AccountPrompt {
         self.settle_fields(window, cx);
         let [title, words, working, send] = self.words();
         let status = if self.signing_in {
-            Some(SharedString::from(working))
+            Some(SharedString::from(tr(working)))
         } else {
-            self.problem.as_ref().map(|(problem, _)| problem.clone())
+            self.problem.as_ref().map(|(problem, _)| tr_shared(problem.clone()))
         };
         let sign_in = self.stage == Stage::SignIn || self.kind == SignInKind::Microsoft;
         let fields = match (self.kind, self.stage) {
@@ -1131,12 +1137,17 @@ impl Render for AccountPrompt {
                     .debug_selector(|| "account-prompt-title".to_owned())
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child(title),
+                    .child(tr(title)),
             )
             .when(self.own == OwnAsk::Choice && sign_in, |card| {
                 card.child(self.choice(palette, cx))
             })
-            .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(words))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(words)),
+            )
             .child(fields)
             .children(status.map(|status| {
                 div()

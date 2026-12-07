@@ -18,6 +18,7 @@ use teams_proto::chat::card::{self, InputKind};
 
 use super::WorkflowRun;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 use crate::time_picker::{parse_time, time_field};
 
@@ -160,7 +161,7 @@ fn input(item: &Value, index: usize, window: &mut Window, cx: &mut Context<Workf
             Control::Text(cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.unwrap_or_default())))
         }
         InputKind::Date { .. } => {
-            let state = cx.new(|cx| DatePickerState::new(window, cx).date_format("%B %-d, %Y"));
+            let state = cx.new(|cx| DatePickerState::new(window, cx).date_format(tr("%B %-d, %Y")));
             subscriptions.push(cx.subscribe(&state, move |this, _, event: &DatePickerEvent, cx| {
                 let DatePickerEvent::Change(picked) = event;
                 if let Some(Element::Input(input)) = this.elements.get_mut(index)
@@ -174,7 +175,7 @@ fn input(item: &Value, index: usize, window: &mut Window, cx: &mut Context<Workf
             Control::Date { state, picked: None }
         }
         InputKind::Time { .. } => {
-            Control::Time(cx.new(|cx| InputState::new(window, cx).placeholder("Select a time...")))
+            Control::Time(cx.new(|cx| InputState::new(window, cx).placeholder(tr("Select a time..."))))
         }
         InputKind::Toggle {
             title,
@@ -188,7 +189,7 @@ fn input(item: &Value, index: usize, window: &mut Window, cx: &mut Context<Workf
             value_off,
         },
         InputKind::ChoiceSet { .. } if people => {
-            let search = cx.new(|cx| InputState::new(window, cx).placeholder("Select people"));
+            let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Select people")));
             subscriptions.push(cx.subscribe(&search, move |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.search_people(index, cx);
@@ -213,7 +214,9 @@ fn input(item: &Value, index: usize, window: &mut Window, cx: &mut Context<Workf
         id: asked.id,
         label: asked.label,
         required: asked.required,
-        error_message: asked.error_message.unwrap_or_else(|| "This is required.".to_owned()),
+        error_message: asked
+            .error_message
+            .unwrap_or_else(|| tr("This is required.").to_owned()),
         missing: false,
         control,
         _subscriptions: subscriptions,
@@ -410,7 +413,7 @@ fn control(input: &Input, index: usize, busy: bool, palette: Palette, cx: &Conte
         Control::Date { state, .. } => selected_by(
             selector,
             DatePicker::new(state)
-                .placeholder("Select a date...")
+                .placeholder(tr("Select a date..."))
                 .w_full()
                 .disabled(busy),
         )

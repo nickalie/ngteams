@@ -29,6 +29,7 @@ use teams_store::Team;
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles, PopupFocus};
+use crate::l10n::{plural, tr, trf};
 use crate::shell::menu_row;
 use crate::team_menu::{self, TeamChoice};
 use crate::teams_list::TeamsList;
@@ -59,11 +60,11 @@ impl PageTab {
     }
 
     fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Teams => "Teams",
             Self::PendingInvites => "Pending invites",
             Self::Analytics => "Analytics",
-        }
+        })
     }
 }
 
@@ -92,13 +93,13 @@ impl Filter {
     }
 
     fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::All => "All",
             Self::Owned => "Teams you own",
             Self::ChannelsHidden => "Teams with channels hidden",
             Self::ChannelsShown => "Teams with channels shown",
             Self::Archived => "Archived Teams",
-        }
+        })
     }
 
     fn holds(self, team: &Team) -> bool {
@@ -145,13 +146,13 @@ impl Sort {
     }
 
     fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::AToZ => "A-Z",
             Self::ZToA => "Z-A",
             Self::Membership => "Membership Type",
             Self::TeamType => "Team type",
             Self::Visibility => "Visibility Type",
-        }
+        })
     }
 }
 
@@ -380,7 +381,7 @@ impl TeamsPage {
         if let Some(search) = &self.search {
             return search.clone();
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search teams"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search teams")));
         let typed = cx.subscribe(&search, |this: &mut Self, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.query = search.read(cx).value().to_string();
@@ -455,7 +456,7 @@ impl TeamsPage {
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
                     .truncate()
-                    .child("Your teams and channels"),
+                    .child(tr("Your teams and channels")),
             )
             .children(tabs)
             .child(div().flex_1())
@@ -491,7 +492,7 @@ impl TeamsPage {
                             cx.emit(TeamsPageEvent::CreateTeam);
                         }))
                         .child(Glyph::USERS.icon().size(px(16.0)))
-                        .child("Create team"),
+                        .child(tr("Create team")),
                     palette,
                 )
                 .row(
@@ -502,7 +503,7 @@ impl TeamsPage {
                             cx.emit(TeamsPageEvent::JoinTeam);
                         }))
                         .child(Glyph::USER_PLUS.icon().size(px(16.0)))
-                        .child("Join Team"),
+                        .child(tr("Join Team")),
                     palette,
                 )
         });
@@ -526,7 +527,7 @@ impl TeamsPage {
                     .hover(move |button| button.bg(rgb(palette.hover)))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamsPageEvent::CreateTeam)))
                     .child(Glyph::USERS.icon().size(px(18.0)))
-                    .child("Create team"),
+                    .child(tr("Create team")),
                 palette,
             ))
             .child(with_popup(
@@ -618,7 +619,7 @@ impl TeamsPage {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(format!("{} more", left.len()))
+                    .child(trf("{0} more", &[&left.len()]))
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0)))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_popup(Popup::MoreFilters, window, cx);
@@ -669,7 +670,7 @@ impl TeamsPage {
                     .cursor_pointer()
                     .hover(move |button| button.bg(rgb(palette.hover)))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_popup(Popup::Sort, window, cx)))
-                    .child(format!("Sort: {}", current.label()))
+                    .child(trf("Sort: {0}", &[&current.label()]))
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0))),
                 palette,
             ),
@@ -843,7 +844,7 @@ impl TeamsPage {
                 div()
                     .flex_none()
                     .debug_selector(move || format!("teams-row-role-{index}"))
-                    .child(role_of(team)),
+                    .child(tr(role_of(team))),
             )
             .into_any_element()
     }
@@ -948,7 +949,7 @@ impl TeamsPage {
             .child(
                 table_row(
                     ["Shared channel", "Team", "Sent by"]
-                        .map(std::borrow::ToOwned::to_owned)
+                        .map(|head| tr(head).to_owned())
                         .to_vec(),
                     palette,
                 )
@@ -974,7 +975,7 @@ impl TeamsPage {
                 .child(
                     table_row(
                         ["Name", "Active users", "Active guests", "Posts", "Replies"]
-                            .map(std::borrow::ToOwned::to_owned)
+                            .map(|head| tr(head).to_owned())
                             .to_vec(),
                         palette,
                     )
@@ -1029,7 +1030,7 @@ impl TeamsPage {
                             this.close_popup(window, cx);
                             this.read_analytics(cx);
                         }))
-                        .child(div().flex_1().child(period.label()))
+                        .child(div().flex_1().child(tr(period.label())))
                         .when(period == current, |row| row.child(Glyph::CHECK.icon().size(px(14.0)))),
                     palette,
                 );
@@ -1040,7 +1041,7 @@ impl TeamsPage {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().child("Time period"))
+            .child(div().text_sm().child(tr("Time period")))
             .child(with_popup(
                 keyboard::stop(
                     "teams-period",
@@ -1058,7 +1059,7 @@ impl TeamsPage {
                         .border_color(rgb(palette.border))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_popup(Popup::Period, window, cx)))
-                        .child(current.label())
+                        .child(tr(current.label()))
                         .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
                     palette,
                 )
@@ -1244,9 +1245,9 @@ pub(crate) fn with_popup(button: impl IntoElement, menu: Option<PopupMenu>) -> g
 /// A team's line of facts: Private, N people, N channels, its description, split by hairlines.
 pub(crate) fn team_facts(team: &Team, palette: Palette) -> gpui::Div {
     let mut facts = vec![
-        if team.about.public { "Public" } else { "Private" }.to_owned(),
-        format!("{} people", team.about.people),
-        format!("{} channels", team.channels.len()),
+        tr(if team.about.public { "Public" } else { "Private" }).to_owned(),
+        plural(u64::from(team.about.people), "{0} people", "{0} people"),
+        plural(team.channels.len() as u64, "{0} channels", "{0} channels"),
     ];
     if !team.about.description.is_empty() {
         facts.push(team.about.description.clone());
@@ -1291,7 +1292,7 @@ pub(crate) fn centered(words: &'static str, palette: Palette) -> AnyElement {
         .items_center()
         .justify_center()
         .text_color(rgb(palette.muted_foreground))
-        .child(words)
+        .child(tr(words))
         .into_any_element()
 }
 

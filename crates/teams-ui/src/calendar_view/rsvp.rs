@@ -19,6 +19,7 @@ use teams_core::{CalendarEvent, EventResponse, EventWrite, RsvpAnswer};
 
 use super::CalendarView;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 
 /// What the card says when an answer didn't go through.
@@ -83,7 +84,7 @@ impl CalendarView {
         if self.rsvp.as_ref().is_some_and(|draft| draft.event == event.id) {
             return;
         }
-        let note = cx.new(|cx| InputState::new(window, cx).placeholder("Add a message (optional)"));
+        let note = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add a message (optional)")));
         self.rsvp = Some(RsvpDraft {
             event: event.id.clone(),
             series: false,
@@ -125,13 +126,13 @@ impl CalendarView {
         } else {
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("RSVP to this event")
+                .child(tr("RSVP to this event"))
                 .into_any_element()
         };
         let tick = selected_by(
             "calendar-card-rsvp-email",
             Checkbox::new("calendar-card-rsvp-email")
-                .label("Email organizer")
+                .label(tr("Email organizer"))
                 .checked(email)
                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
                     if let Some(draft) = this.rsvp.as_mut() {
@@ -146,7 +147,7 @@ impl CalendarView {
                 format!("calendar-card-rsvp-{key}"),
                 Button::new(gpui::SharedString::from(format!("calendar-card-rsvp-{key}")))
                     .icon(glyph.icon())
-                    .label(words)
+                    .label(tr(words))
                     .outline()
                     .selected(chosen)
                     .when(chosen, |button| button.text_color(rgb(palette.brand)))
@@ -181,11 +182,11 @@ impl CalendarView {
     /// For an occurrence: what the answer is to, this event or all events in the series, as a drop-down.
     fn rsvp_scope(series: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let view = cx.entity().downgrade();
-        let words = if series {
+        let words = tr(if series {
             "RSVP to all events in the series"
         } else {
             "RSVP to this event"
-        };
+        });
         selected_by(
             "calendar-card-rsvp-scope",
             Button::new("calendar-card-rsvp-scope")
@@ -209,7 +210,7 @@ impl CalendarView {
                         let view = view.clone();
                         menu = menu.item(
                             PopupMenuItem::element(move |_, _| {
-                                div().debug_selector(move || selector.to_owned()).child(label)
+                                div().debug_selector(move || selector.to_owned()).child(tr(label))
                             })
                             .checked(whole == series)
                             .on_click(move |_, _, cx: &mut App| {

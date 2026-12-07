@@ -15,6 +15,7 @@ use gpui_component::{Sizable as _, Size};
 use super::{BAR_BUTTON, CONTEXT, ChatView, ChatViewEvent, MessageItem, SideList, TranslateSelected, measured};
 use crate::chat_translate;
 use crate::icons::{Glyph, icon_button_with_key, selected_by};
+use crate::l10n::tr;
 use crate::settings::BarItem;
 use crate::theme::Palette;
 use crate::workflow_run::menu;
@@ -34,7 +35,10 @@ impl ChatView {
         let shown = message.to_owned();
         Some(menu::opener_row(
             "action-translation",
-            (Glyph::LANGUAGES.icon().size(px(14.0)).into_any_element(), "Translation"),
+            (
+                Glyph::LANGUAGES.icon().size(px(14.0)).into_any_element(),
+                tr("Translation"),
+            ),
             (open, self.menu_keys.opener(SideList::Translation)),
             palette,
             move |event, _, cx| {
@@ -94,7 +98,7 @@ impl ChatView {
         let settings = menu::row(
             "action-translation-settings",
             Glyph::SETTINGS.icon().size(px(14.0)).into_any_element(),
-            "Settings".to_owned(),
+            tr("Settings").to_owned(),
             None,
             palette,
             move |_, _, cx| {

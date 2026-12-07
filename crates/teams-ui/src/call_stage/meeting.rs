@@ -304,7 +304,7 @@ impl CallStage {
         let cancel = selected_by(
             "call-timer-cancel",
             Button::new("call-timer-cancel")
-                .label("Cancel timer")
+                .label(tr("Cancel timer"))
                 .outline()
                 .small()
                 .disabled(active.meeting.timer.is_none() && !self.timer_draft)
@@ -313,7 +313,7 @@ impl CallStage {
         let start = selected_by(
             "call-timer-start",
             Button::new("call-timer-start")
-                .label("Start")
+                .label(trc("call", "Start"))
                 .primary()
                 .small()
                 .disabled(minutes == 0 && seconds == 0)
@@ -387,7 +387,7 @@ impl CallStage {
             };
             notice(
                 ("call-lock-notice", Glyph::LOCK, heading),
-                SharedString::from(line),
+                SharedString::from(tr(line)),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.lock_notice = None;
@@ -425,7 +425,7 @@ impl CallStage {
     /// The name of `mri` in the call: the account's own, or a participant's as the call names them.
     pub(super) fn name_of(&self, active: &ActiveCall, mri: &Mri) -> SharedString {
         if mri.as_str().eq_ignore_ascii_case(self.core.me()) {
-            return self.own_name.clone().unwrap_or_else(|| SharedString::from("You"));
+            return self.own_name.clone().unwrap_or_else(|| SharedString::from(tr("You")));
         }
         let people = self.people.of(active.id);
         active
@@ -461,14 +461,14 @@ impl CallStage {
             return None;
         }
         let cancel = Button::new("call-lock-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_lock = false;
                 cx.notify();
             }));
         let lock = Button::new("call-lock-confirm")
-            .label("Lock")
+            .label(tr("Lock"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_lock = false;
@@ -494,12 +494,12 @@ impl CallStage {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Lock the meeting?"),
+                    .child(tr("Lock the meeting?")),
             )
-            .child(div().text_sm().child(
+            .child(div().text_sm().child(tr(
                 "No one else will be able to join, but invitees can still access the meeting chat, the recording, \
                  and other meeting info.",
-            ))
+            )))
             .child(
                 div()
                     .flex()
@@ -563,11 +563,11 @@ impl CallStage {
             "call-copy-join-info",
             Button::new("call-copy-join-info")
                 .outline()
-                .label(if self.join_info_copied {
+                .label(tr(if self.join_info_copied {
                     "Join info copied"
                 } else {
                     "Copy join info"
-                })
+                }))
                 .disabled(copy_text.is_none())
                 .w(px(240.0))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -583,7 +583,7 @@ impl CallStage {
             div()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child("The meeting's join info isn't known yet.")
+                .child(tr("The meeting's join info isn't known yet."))
         });
         Some(
             people_pane::side_pane("call-meeting-info-pane", "Meeting info", close, palette)
@@ -843,7 +843,7 @@ pub(super) fn settings_submenu(
     let stage = stage.clone();
     // no icon, as Record and transcribe and Language and speech: the kit draws a submenu's in the gutter, out of line
     // with the items' own (seen live, 2026-11-06)
-    menu.submenu("Settings", window, cx, move |menu, _, _| {
+    menu.submenu(tr("Settings"), window, cx, move |menu, _, _| {
         let menu = if tools.call_health {
             menu.item(super::health::menu_item(stage.clone()))
         } else {
@@ -939,7 +939,7 @@ fn add_minutes(minutes: u64, cx: &mut Context<CallStage>) -> AnyElement {
         Button::new(SharedString::from(id))
             .ghost()
             .xsmall()
-            .label(SharedString::from(format!("+{minutes} min")))
+            .label(SharedString::from(trf("+{0} min", &[&minutes])))
             .on_click(cx.listener(move |this, _, _, cx| this.step_timer((true, 0, minutes), cx))),
     )
     .into_any_element()
@@ -954,7 +954,7 @@ fn join_details(join: &teams_proto::MeetingJoinInfo, palette: Palette) -> gpui::
             div()
                 .debug_selector(move || selector.to_owned())
                 .text_sm()
-                .child(SharedString::from(format!("{label} {value}")))
+                .child(SharedString::from(format!("{} {value}", tr(label))))
         })
     };
     let links = div()
@@ -965,7 +965,7 @@ fn join_details(join: &teams_proto::MeetingJoinInfo, palette: Palette) -> gpui::
         .children(
             join.help_link
                 .clone()
-                .map(|link| link_text("call-meeting-help", "Need help?".into(), link, palette)),
+                .map(|link| link_text("call-meeting-help", tr("Need help?").into(), link, palette)),
         )
         .when(join.help_link.is_some() && join.reference_link.is_some(), |row| {
             row.child(div().text_color(rgb(palette.muted_foreground)).child("|"))
@@ -973,7 +973,7 @@ fn join_details(join: &teams_proto::MeetingJoinInfo, palette: Palette) -> gpui::
         .children(
             join.reference_link
                 .clone()
-                .map(|link| link_text("call-meeting-reference", "System reference".into(), link, palette)),
+                .map(|link| link_text("call-meeting-reference", tr("System reference").into(), link, palette)),
         );
     div()
         .flex()
@@ -983,14 +983,14 @@ fn join_details(join: &teams_proto::MeetingJoinInfo, palette: Palette) -> gpui::
             div()
                 .text_lg()
                 .font_weight(gpui::FontWeight::BOLD)
-                .child("Microsoft Teams meeting"),
+                .child(tr("Microsoft Teams meeting")),
         )
         .child(
             div()
                 .mt_2()
                 .text_lg()
                 .font_weight(gpui::FontWeight::BOLD)
-                .child("Join:"),
+                .child(tr("Join:")),
         )
         .children(
             join.join_link
@@ -1036,7 +1036,7 @@ pub(super) fn notice(
                 .gap_2()
                 .child(glyph.icon().size(px(16.0)))
                 // a text's narrowest is its whole line in GPUI: without `min_w_0` a long heading pushes Close out
-                .child(div().flex_1().min_w_0().text_sm().child(heading))
+                .child(div().flex_1().min_w_0().text_sm().child(tr(heading)))
                 .child(selected_by(
                     close_id.clone(),
                     icon_button(SharedString::from(close_id), Glyph::X, "Close")

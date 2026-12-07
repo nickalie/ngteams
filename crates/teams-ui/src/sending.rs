@@ -26,6 +26,7 @@ use teams_core::{Command, EngineError, Reply};
 use teams_store::{OutboxEntry, OutboxKind, OutboxState};
 
 use crate::bridge::Core;
+use crate::l10n::tr;
 
 /// How often a write's row is looked at while it is still going out.
 const SETTLE_EVERY: Duration = Duration::from_millis(500);
@@ -110,7 +111,7 @@ impl RowState {
     /// What the view says.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Sending => "Sending",
             Self::Waiting => "Waiting to send",
             Self::Sent => "Sent",
@@ -118,7 +119,7 @@ impl RowState {
             Self::Failed => "Failed to send",
             Self::MayHaveArrived => "May have arrived",
             Self::EarlierSession => "Not sent (left by an earlier session)",
-        }
+        })
     }
 
     /// The trace's name for it.
@@ -206,7 +207,7 @@ impl Note {
                 return self.state.label().to_owned();
             }
         };
-        format!("{what}: {}", self.state.label())
+        format!("{}: {}", tr(what), self.state.label())
     }
 }
 

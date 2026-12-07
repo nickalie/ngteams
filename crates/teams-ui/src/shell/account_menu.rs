@@ -63,7 +63,7 @@ impl Shell {
             "status-menu-change-picture",
             menu_row("status-menu-change-picture", palette)
                 .child(Glyph::IMAGE_PLUS.icon().size(px(16.0)))
-                .child("Change picture")
+                .child(tr("Change picture"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.status_focus.closed(window, cx);
                     this.close_status_menu(cx);
@@ -76,7 +76,7 @@ impl Shell {
                 "status-menu-profile-picture",
                 menu_row("status-menu-profile-picture", palette)
                     .child(Glyph::USER.icon().size(px(16.0)))
-                    .child("Use profile picture")
+                    .child(tr("Use profile picture"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.status_focus.closed(window, cx);
                         this.close_status_menu(cx);
@@ -131,7 +131,7 @@ impl Shell {
                 menu_row("status-menu-remove-account", palette)
                     .text_color(rgb(theme::DANGER))
                     .child(Glyph::LOG_OUT.icon().size(px(16.0)))
-                    .child("Sign out and remove")
+                    .child(tr("Sign out and remove"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.status_focus.closed(window, cx);
                         this.ask_remove_account(cx);

@@ -17,6 +17,7 @@ use crate::editor::{Editor, EditorEvent, EnterMode};
 use super::combo::Combo;
 use super::markup::{self, Kind};
 use super::simple::{Choice, Choices, Field, Link, Simple};
+use crate::l10n::{Language, current, dates, trf};
 
 const DAYS: [(&str, &str); 7] = [
     ("Sunday", "S"),
@@ -27,6 +28,18 @@ const DAYS: [(&str, &str); 7] = [
     ("Friday", "F"),
     ("Saturday", "S"),
 ];
+
+/// A day's toggle face: Teams' letter, or the short weekday in another language.
+fn day_letter(day: &str, letter: &'static str) -> &'static str {
+    let from_monday = DAYS
+        .iter()
+        .zip([6, 0, 1, 2, 3, 4, 5])
+        .find_map(|((name, _), index)| (*name == day).then_some(index));
+    match (current(), from_monday) {
+        (Language::English, _) | (_, None) => letter,
+        (language, Some(index)) => dates::short_weekday(language, index),
+    }
+}
 
 impl WorkflowDialog {
     /// The controls of the field `index`, with its value in them.
@@ -47,7 +60,7 @@ impl WorkflowDialog {
                     Kind::TeamsChannel => "Type or select a channel",
                     _ => "",
                 };
-                field.combo = Some(Combo::new(index, selector, placeholder, window, cx));
+                field.combo = Some(Combo::new(index, selector, tr(placeholder), window, cx));
             }
             Kind::Interval | Kind::Text | Kind::People => {
                 let placeholder = match param.kind {
@@ -61,7 +74,11 @@ impl WorkflowDialog {
                     (_, Value::String(text)) => text.clone(),
                     _ => String::new(),
                 };
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(text));
+                let input = cx.new(|cx| {
+                    InputState::new(window, cx)
+                        .placeholder(tr(placeholder))
+                        .default_value(text)
+                });
                 field.subscriptions.push(
                     cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, _, cx| {
                         this.text_event(index, event, cx);
@@ -72,7 +89,7 @@ impl WorkflowDialog {
             Kind::Message => {
                 let text = param.text().unwrap_or_default().trim_end().to_owned();
                 let editor = cx.new(|cx| {
-                    let mut editor = Editor::new(window, cx).placeholder("Add message");
+                    let mut editor = Editor::new(window, cx).placeholder(tr("Add message"));
                     editor.set_enter_mode(EnterMode::NewLine, cx);
                     editor.set_heights(Some(px(96.0)), Some(px(240.0)), cx);
                     load_message(&mut editor, &text, cx);
@@ -107,7 +124,7 @@ impl WorkflowDialog {
         let earliest = picked.min(today);
         let date = cx.new(|cx| {
             DatePickerState::new(window, cx)
-                .date_format("%-m/%-d/%Y")
+                .date_format(tr("%-m/%-d/%Y"))
                 .disabled_matcher(move |day: &jiff::civil::Date| {
                     crate::kit_date::from_kit(*day).is_some_and(|day| day < earliest)
                 })
@@ -465,7 +482,7 @@ impl WorkflowDialog {
         let heading = simple
             .flow
             .as_ref()
-            .map_or_else(|| "Untitled workflow".to_owned(), |flow| flow.name.clone());
+            .map_or_else(|| tr("Untitled workflow").to_owned(), |flow| flow.name.clone());
         div()
             .flex()
             .flex_col()
@@ -509,7 +526,7 @@ impl WorkflowDialog {
                                     Button::new("workflow-collapse-all")
                                         .ghost()
                                         .small()
-                                        .label(if simple.expanded { "Collapse all" } else { "Expand all" })
+                                        .label(tr(if simple.expanded { "Collapse all" } else { "Expand all" }))
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_card(cx))),
                                 ))
                             })
@@ -585,9 +602,9 @@ impl WorkflowDialog {
                         .debug_selector(|| "workflow-simple-problem".to_owned())
                         .text_sm()
                         .text_color(rgb(theme::DANGER))
-                        .child(format!(
-                            "An app this workflow uses could not be connected. {}",
-                            model::problem(error)
+                        .child(trf(
+                            "An app this workflow uses could not be connected. {0}",
+                            &[&tr(model::problem(error))],
                         )),
                 )
             })
@@ -648,7 +665,7 @@ impl WorkflowDialog {
                     div()
                         .flex()
                         .gap_1()
-                        .child(param.label.clone())
+                        .child(SharedString::from(tr(&param.label).to_owned()))
                         .when(!param.optional, |label| {
                             label.child(div().text_color(rgb(theme::DANGER)).child("*"))
                         }),
@@ -663,7 +680,7 @@ impl WorkflowDialog {
                             .text_xs()
                             .text_color(rgb(theme::DANGER))
                             .child(Glyph::X.icon().size(px(12.0)))
-                            .child(problem),
+                            .child(tr(problem)),
                     )
                 })
                 .into_any_element(),
@@ -710,10 +727,10 @@ impl WorkflowDialog {
                         }
                     })
                     .tooltip({
-                        let day = (*day).to_owned();
-                        move |window, cx| gpui_component::tooltip::Tooltip::new(day.clone()).build(window, cx)
+                        let day = tr(day);
+                        move |window, cx| gpui_component::tooltip::Tooltip::new(day).build(window, cx)
                     })
-                    .child(*letter)
+                    .child(day_letter(day, letter))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_day(index, day, cx)))
             }))
             .into_any_element()
@@ -830,7 +847,7 @@ impl WorkflowDialog {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Your folders"),
+                    .child(tr("Your folders")),
             )
             .child(crumbs);
         match &field.choices {
@@ -841,9 +858,9 @@ impl WorkflowDialog {
                         .map(|folder| Self::folder_row(index, folder, selector, palette, cx)),
                 );
             }
-            Choices::Loading => list = list.child(div().px_3().py_2().child("Loading…")),
-            Choices::Failed => list = list.child(div().px_3().py_2().child("The folders could not be loaded.")),
-            _ => list = list.child(div().px_3().py_2().child("No options available")),
+            Choices::Loading => list = list.child(div().px_3().py_2().child(tr("Loading…"))),
+            Choices::Failed => list = list.child(div().px_3().py_2().child(tr("The folders could not be loaded."))),
+            _ => list = list.child(div().px_3().py_2().child(tr("No options available"))),
         }
         list.into_any_element()
     }
@@ -988,7 +1005,7 @@ impl WorkflowDialog {
                     div()
                         .px_3()
                         .py_2()
-                        .child(format!("{query} is not in your organization's directory.")),
+                        .child(trf("{0} is not in your organization's directory.", &[&query])),
                 )
                 .into_any_element();
         }
@@ -1037,7 +1054,7 @@ impl WorkflowDialog {
                 Button::new("workflow-edit-cancel")
                     .outline()
                     .min_w(px(96.0))
-                    .label("Back")
+                    .label(tr("Back"))
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, _, _, cx| this.leave_simple(cx))),
             ))
@@ -1064,7 +1081,7 @@ impl WorkflowDialog {
             Button::new("workflow-save")
                 .primary()
                 .min_w(px(96.0))
-                .label(if self.busy { "Saving" } else { "Save" })
+                .label(tr(if self.busy { "Saving" } else { "Save" }))
                 .spinning(self.busy)
                 .disabled(self.busy || unready || message_empty || self.uncertain.is_some())
                 .on_click(cx.listener(|this, _, _, cx| this.simple_save(cx))),

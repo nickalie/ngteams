@@ -26,7 +26,12 @@ impl WorkflowDialog {
                             .bg(rgb(0x00ff_ffff))
                             .child(gpui::img(art::workflows()).size(px(22.0))),
                     )
-                    .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Workflows")),
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(tr("Workflows")),
+                    ),
             )
             .child(
                 icon_button("workflow-close", Glyph::X, "Close workflows")
@@ -147,7 +152,7 @@ impl WorkflowDialog {
                 row.child(selected_by(
                     "workflow-build",
                     Button::new("workflow-build")
-                        .label("Build from scratch")
+                        .label(tr("Build from scratch"))
                         .icon(Glyph::PLUS.icon())
                         .on_click(cx.listener(|this, _, _, cx| this.start_build(cx))),
                 ))
@@ -160,7 +165,11 @@ impl WorkflowDialog {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Create a workflow"))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(tr("Create a workflow")),
+            )
             .child(
                 div()
                     .flex()
@@ -169,11 +178,11 @@ impl WorkflowDialog {
                         "workflow-all-templates",
                         Button::new("workflow-all-templates")
                             .ghost()
-                            .label(if self.all_templates {
+                            .label(tr(if self.all_templates {
                                 "Recommended templates"
                             } else {
                                 "All templates"
-                            })
+                            }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.all_templates = !this.all_templates;
                                 this.offset = 0;
@@ -258,7 +267,7 @@ impl WorkflowDialog {
                     id,
                     Button::new(id)
                         .ghost()
-                        .label(label)
+                        .label(tr(label))
                         .selected(self.tab == tab)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.tab = tab;
@@ -318,9 +327,9 @@ impl WorkflowDialog {
             if let Some(message) = self.ai_access_state(palette) {
                 return list.child(message).into_any_element();
             }
-            list = list.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(
+            list = list.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
                 "Cloud AI workflows are shown here. Copilot actions could not be loaded from the AI workflow service.",
-            ));
+            )));
         }
         if cards.is_empty() {
             list = list.child(Self::no_workflows(palette, cx));
@@ -341,7 +350,7 @@ impl WorkflowDialog {
             selected_by(
                 "workflow-load-more",
                 Button::new("workflow-load-more")
-                    .label("Load more workflows")
+                    .label(tr("Load more workflows"))
                     .disabled(self.loading.workflows)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let next = this.continuation.clone();
@@ -358,13 +367,17 @@ impl WorkflowDialog {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Your workflows"))
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(tr("Your workflows")),
+            )
             .when(see_all, |heading| {
                 heading.child(selected_by(
                     "workflow-see-all",
                     Button::new("workflow-see-all")
                         .ghost()
-                        .label("See all")
+                        .label(tr("See all"))
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Workflows { see_all: true }))),
                 ))
             })
@@ -382,7 +395,7 @@ impl WorkflowDialog {
             "workflow-view-templates",
             Button::new("workflow-view-templates")
                 .outline()
-                .label("View templates")
+                .label(tr("View templates"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.screen = Screen::Browse;
                     this.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
@@ -440,7 +453,7 @@ impl WorkflowDialog {
         selected_by(
             "workflow-reconcile",
             Button::new("workflow-reconcile")
-                .label("Check current status")
+                .label(tr("Check current status"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.screen = this.start_screen();
                     this.refresh(cx);
@@ -478,7 +491,7 @@ impl WorkflowDialog {
                     Button::new("workflow-detail-back")
                         .outline()
                         .min_w(px(96.0))
-                        .label("Back")
+                        .label(tr("Back"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.screen = this.start_screen();
@@ -492,7 +505,7 @@ impl WorkflowDialog {
                 Button::new("workflow-home")
                     .primary()
                     .when(home, |button| button.icon(Glyph::EXTERNAL_LINK.icon()))
-                    .label(if home { "Workflows Home" } else { "Back to workflows" })
+                    .label(tr(if home { "Workflows Home" } else { "Back to workflows" }))
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.error = None;
@@ -539,12 +552,12 @@ impl WorkflowDialog {
                         .debug_selector(|| "workflow-error".to_owned())
                         .p_3()
                         .text_color(rgb(theme::DANGER))
-                        .child(error.clone()),
+                        .child(SharedString::from(tr(error).to_owned())),
                 )
             })
             .when(self.uncertain.is_some(), |view| view.child(Self::reconcile_button(cx)))
             .when_some(self.notice.as_ref(), |view, notice| {
-                view.child(div().p_3().child(notice.clone()))
+                view.child(div().p_3().child(SharedString::from(tr(notice).to_owned())))
             })
     }
 }

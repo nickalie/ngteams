@@ -25,6 +25,7 @@ use teams_proto::{BusyTime, EventAttendee, EventKind, FreeBusy, PersonSchedule, 
 
 use super::{CalendarView, Shown, Span, Toggle, pane::calendar_tick};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::settings::{PersonCalendar, SettingsModel};
 use crate::theme::Palette;
 use crate::trace::TraceLine;
@@ -310,7 +311,7 @@ impl CalendarView {
 
     /// Add calendar: the dialog opens on "Add from directory", its box focused.
     pub fn open_add_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Enter a name or email address"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter a name or email address")));
         query.update(cx, |input, cx| input.focus(window, cx));
         cx.subscribe_in(&query, window, |this: &mut Self, input, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -442,7 +443,7 @@ impl CalendarView {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("People's calendars"),
+                            .child(tr("People's calendars")),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.tick_person(None, !all_ticked, cx))),
             );
@@ -570,7 +571,7 @@ impl CalendarView {
                 .debug_selector(|| "calendar-add-problem".to_owned())
                 .text_sm()
                 .text_color(rgb(crate::theme::DANGER))
-                .child(SharedString::from(problem))
+                .child(SharedString::from(tr(problem)))
         });
         let title = div()
             .flex()
@@ -580,7 +581,7 @@ impl CalendarView {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Add from directory"),
+                    .child(tr("Add from directory")),
             )
             .child(selected_by(
                 "calendar-add-close",
@@ -590,7 +591,7 @@ impl CalendarView {
             ));
         let add = Button::new("calendar-add-add")
             .primary()
-            .label("Add")
+            .label(tr("Add"))
             .disabled(adding.picked.is_none())
             .on_click(cx.listener(|this, _, _, cx| this.add_picked(cx)));
         div()
@@ -601,12 +602,9 @@ impl CalendarView {
             .flex_col()
             .gap_3()
             .child(title)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.muted_foreground))
-                    .child("Select a person from your organization's directory to view their calendar."),
-            )
+            .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
+                "Select a person from your organization's directory to view their calendar.",
+            )))
             // the person picked takes the box's place, as Teams' does: what the box finds is shown only before a
             // pick, over the Add it leaves disabled
             .child(match picked {
@@ -677,7 +675,7 @@ impl CalendarView {
                         .py_1()
                         .text_xs()
                         .text_color(rgb(palette.brand))
-                        .child("Suggested contacts"),
+                        .child(tr("Suggested contacts")),
                 )
                 .children(rows),
         )
@@ -702,7 +700,7 @@ fn person_menu(index: usize, address: &str, cx: &mut Context<CalendarView>) -> i
                 PopupMenuItem::element(move |_, _| {
                     div()
                         .debug_selector(move || format!("calendar-person-only-{index}"))
-                        .child("Show this only")
+                        .child(tr("Show this only"))
                 })
                 .on_click(move |_, _, cx: &mut App| {
                     let _ = only.update(cx, |view, cx| view.show_only(Some(&only_address), cx));
@@ -712,7 +710,7 @@ fn person_menu(index: usize, address: &str, cx: &mut Context<CalendarView>) -> i
                 PopupMenuItem::element(move |_, _| {
                     div()
                         .debug_selector(move || format!("calendar-person-remove-{index}"))
-                        .child("Remove")
+                        .child(tr("Remove"))
                 })
                 .on_click(move |_, _, cx: &mut App| {
                     let _ = remove.update(cx, |view, cx| view.remove_person(&remove_address, cx));
@@ -737,7 +735,7 @@ fn add_nav(palette: Palette) -> gpui::Div {
                 .text_lg()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .mb_2()
-                .child("Add calendar"),
+                .child(tr("Add calendar")),
         )
         .child(
             div()
@@ -750,7 +748,7 @@ fn add_nav(palette: Palette) -> gpui::Div {
                 .bg(rgb(palette.selected))
                 .text_color(rgb(palette.brand))
                 .child(Glyph::USERS.icon().size(px(16.0)))
-                .child("Add from directory"),
+                .child(tr("Add from directory")),
         )
 }
 
@@ -799,7 +797,7 @@ fn busy_shown(busy: &BusyTime, owner: &Rc<str>) -> Option<Shown> {
     let end = Local.timestamp_millis_opt(busy.end_ms).single()?.naive_local();
     let event = CalendarEvent {
         id: format!("person-{owner}-{}", busy.start_ms),
-        subject: busy.subject.clone().unwrap_or_else(|| label.to_owned()),
+        subject: busy.subject.clone().unwrap_or_else(|| tr(label).to_owned()),
         start: teams_proto::EventTime::Instant(busy.start_ms),
         end: teams_proto::EventTime::Instant(busy.end_ms),
         all_day: end - start >= Duration::hours(24) && start.time() == chrono::NaiveTime::MIN,

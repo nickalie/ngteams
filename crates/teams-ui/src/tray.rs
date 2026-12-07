@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use crate::bridge::Core;
 use crate::chat_list::{self, LIST_LIMIT};
+use crate::l10n::plural;
 use crate::models::Models;
 use crate::trace::{TraceLine, ViewTrace};
 use futures_util::future::BoxFuture;
@@ -79,8 +80,7 @@ pub trait TrayIcon: Send + Sync + 'static {
 pub fn title(app: &str, unread: u64) -> String {
     match unread {
         0 => app.to_owned(),
-        1 => format!("{app}: 1 unread chat"),
-        _ => format!("{app}: {unread} unread chats"),
+        _ => format!("{app}: {}", plural(unread, "{0} unread chat", "{0} unread chats")),
     }
 }
 

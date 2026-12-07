@@ -22,6 +22,7 @@ use super::{Pane, Post, Read, RecapView, centred, event_row, spinner};
 use crate::clock;
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{dates, plural, tr, trf};
 use crate::local_ai::{AiChoice, Backend, Failure, Tools, Work};
 use crate::recap::local_line_of;
 use crate::recap_summary::{self, Input, Made, Point, RecapSummary, State, Step, Topic, cache_key, stamp};
@@ -118,10 +119,10 @@ impl RecapView {
             .when(pane == Pane::AiSummary, |pill| {
                 pill.child(Glyph::SPARKLES.icon().size(px(14.0)))
             })
-            .child(match pane {
+            .child(tr(match pane {
                 Pane::AiSummary => "AI summary",
                 Pane::Transcript => "Transcript",
-            })
+            }))
             .on_click(cx.listener(move |this, _, _, cx| this.show_pane(pane, cx)));
         // a shown pane without a pill leaves the first pill the group's stop
         let takes_tab = chosen || (!order.contains(&shown) && order.first() == Some(&pane));
@@ -275,7 +276,7 @@ impl RecapView {
         let text = match MessageText::new(rich, std::iter::empty()) {
             Ok(text) => text,
             Err(error) => {
-                self.sending = Some(Post::Failed(format!("This summary can't be sent: {error}")));
+                self.sending = Some(Post::Failed(trf("This summary can't be sent: {0}", &[&error])));
                 cx.notify();
                 return;
             }
@@ -293,7 +294,7 @@ impl RecapView {
                         this.sending = None;
                         this.note = Some(SENT.into());
                     }
-                    Err(error) => this.sending = Some(Post::Failed(format!("The summary wasn't sent: {error}"))),
+                    Err(error) => this.sending = Some(Post::Failed(trf("The summary wasn't sent: {0}", &[&error]))),
                 }
                 cx.notify();
             });
@@ -373,7 +374,7 @@ impl RecapView {
                 "recap-summary-generate",
                 Button::new("recap-summary-generate")
                     .icon(Glyph::SPARKLES.icon())
-                    .label("Generate summary")
+                    .label(tr("Generate summary"))
                     .primary()
                     .on_click(cx.listener(|this, _, _, cx| this.summarize(cx))),
             )
@@ -381,30 +382,31 @@ impl RecapView {
             Err(_) => selected_by(
                 "recap-summary-find-tools",
                 Button::new("recap-summary-find-tools")
-                    .label("Try again")
+                    .label(tr("Try again"))
                     .outline()
                     .on_click(cx.listener(|this, _, _, cx| this.find_tools_and_summarize(cx))),
             )
             .into_any_element(),
         };
         let privacy = match &picked {
-            Ok(picked) if picked.backend.is_cli() => format!(
-                "The transcript goes to {} ({}) on this computer, which sends it to {}. Pick the tool in Settings \
+            Ok(picked) if picked.backend.is_cli() => trf(
+                "The transcript goes to {0} ({1}) on this computer, which sends it to {2}. Pick the tool in Settings \
                  > Calls.",
-                picked.backend.tool(),
-                picked.backend.label_of(Work::Summary, &choice.model),
-                picked.backend.provider()
+                &[
+                    &picked.backend.tool(),
+                    &picked.backend.label_of(Work::Summary, &choice.model),
+                    &picked.backend.provider(),
+                ],
             ),
-            Ok(picked) => format!(
-                "The transcript goes to {} ({}), which runs the model on its server. Pick the provider in Settings \
+            Ok(picked) => trf(
+                "The transcript goes to {0} ({1}), which runs the model on its server. Pick the provider in Settings \
                  > Calls.",
-                picked.name,
-                picked.backend.label_of(Work::Summary, &choice.model),
+                &[&picked.name, &picked.backend.label_of(Work::Summary, &choice.model)],
             ),
             Err(failure @ Failure::NotInstalled(None)) => format!("{}{}", failure.message(), failure.install_hint()),
-            Err(failure @ Failure::NotInstalled(_)) => format!(
-                "{} Install Claude Code (claude) or the Codex CLI (codex), then try again.",
-                failure.message()
+            Err(failure @ Failure::NotInstalled(_)) => trf(
+                "{0} Install Claude Code (claude) or the Codex CLI (codex), then try again.",
+                &[&failure.message()],
             ),
             Err(failure) => failure.message(),
         };
@@ -422,7 +424,7 @@ impl RecapView {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Summarize this meeting"),
+                    .child(tr("Summarize this meeting")),
             )
             .child(
                 div()
@@ -430,7 +432,9 @@ impl RecapView {
                     .text_center()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Get its purpose, key takeaways, the topics discussed and next steps with their owners."),
+                    .child(tr(
+                        "Get its purpose, key takeaways, the topics discussed and next steps with their owners.",
+                    )),
             )
             .child(action)
             .child(privacy_note(privacy, palette))
@@ -440,13 +444,13 @@ impl RecapView {
     /// A summary made: what made it and when, Copy, Send to chat and Regenerate, then its sections.
     fn summary_shown(&mut self, made: &Made, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let made_at = DateTime::from_timestamp_millis(made.made_at).map(|at| {
-            at.with_timezone(&Local)
-                .format(&format!("%b %-d, {}", clock::cycle(cx).time_of_day()))
-                .to_string()
+            let at = at.with_timezone(&Local);
+            let format = format!("{}, {}", tr("%b %-d"), clock::cycle(cx).time_of_day());
+            at.format(&dates::localize(&format, &at)).to_string()
         });
         let about = match made_at {
-            Some(at) => format!("Made with {} · {at}", made.made_with()),
-            None => format!("Made with {}", made.made_with()),
+            Some(at) => trf("Made with {0} · {1}", &[&made.made_with(), &at]),
+            None => trf("Made with {0}", &[&made.made_with()]),
         };
         let mut actions = vec![selected_by(
             "recap-summary-copy",
@@ -563,13 +567,13 @@ fn preview_dialog(
     cx: &mut Context<RecapView>,
 ) -> gpui::Div {
     let cancel = Button::new("recap-summary-send-cancel")
-        .label("Cancel")
+        .label(tr("Cancel"))
         .outline()
         .disabled(busy)
         .on_click(cx.listener(|this, _, _, cx| this.close_preview(cx)));
     let send = Button::new("recap-summary-send-confirm")
         .icon(Glyph::SEND.icon())
-        .label("Send")
+        .label(tr("Send"))
         .primary()
         .spinning(busy)
         .disabled(busy)
@@ -593,14 +597,11 @@ fn preview_dialog(
             div()
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child("Send the summary to the chat?"),
+                .child(tr("Send the summary to the chat?")),
         )
-        .child(
-            div()
-                .text_sm()
-                .text_color(rgb(palette.muted_foreground))
-                .child("Everyone in this meeting's chat will see this message. Check it before you send it."),
-        )
+        .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
+            "Everyone in this meeting's chat will see this message. Check it before you send it.",
+        )))
         .child(
             div()
                 .id("recap-summary-preview-body")
@@ -643,7 +644,7 @@ fn state(glyph: Glyph, words: &'static str, action: Option<AnyElement>, palette:
                 .max_w(px(340.0))
                 .text_center()
                 .text_color(rgb(palette.foreground))
-                .child(words),
+                .child(tr(words)),
         )
         .children(action)
         .into_any_element()
@@ -686,7 +687,7 @@ fn running(
 ) -> AnyElement {
     let elapsed = stamp(started.elapsed().as_secs());
     let cancel = Button::new("recap-summary-cancel")
-        .label("Cancel")
+        .label(tr("Cancel"))
         .outline()
         .on_click(cx.listener(|this, _, _, cx| this.cancel_summary(cx)));
     div()
@@ -709,13 +710,12 @@ fn running(
         .child(selected_by("recap-summary-cancel", cancel))
         .child(privacy_note(
             if backend.is_cli() {
-                format!(
-                    "The transcript is with {} on this computer, which sends it to {}.",
-                    backend.tool(),
-                    backend.provider()
+                trf(
+                    "The transcript is with {0} on this computer, which sends it to {1}.",
+                    &[&backend.tool(), &backend.provider()],
                 )
             } else {
-                format!("The transcript is with {}.", backend.tool())
+                trf("The transcript is with {0}.", &[&backend.tool()])
             },
             palette,
         ))
@@ -727,7 +727,7 @@ fn failed(failure: &Failure, palette: Palette, cx: &mut Context<RecapView>) -> A
     // a tool missing is looked for again; any other failure tries the same tool again
     let missing = matches!(failure, Failure::NotInstalled(_));
     let again = Button::new("recap-summary-retry")
-        .label("Try again")
+        .label(tr("Try again"))
         .primary()
         .on_click(cx.listener(move |this, _, _, cx| {
             if missing {
@@ -737,7 +737,7 @@ fn failed(failure: &Failure, palette: Palette, cx: &mut Context<RecapView>) -> A
             }
         }));
     let dismiss = Button::new("recap-summary-dismiss")
-        .label("Dismiss")
+        .label(tr("Dismiss"))
         .outline()
         .on_click(cx.listener(|this, _, _, cx| this.cancel_summary(cx)));
     let actions = div()
@@ -776,7 +776,7 @@ fn sections(
         rows: vec![event_row(
             "recap-summary-notice",
             Glyph::INFO,
-            recap_summary::AI_NOTICE.to_owned(),
+            tr(recap_summary::AI_NOTICE).to_owned(),
             palette,
         )],
         moments: Vec::new(),
@@ -829,8 +829,10 @@ fn sections(
                 .pt_4()
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
-                .child(format!(
-                    "The transcript was too long to read at once: it was read in {count} parts, then summarized."
+                .child(plural(
+                    u64::try_from(count).unwrap_or(u64::MAX),
+                    "The transcript was too long to read at once: it was read in {0} part, then summarized.",
+                    "The transcript was too long to read at once: it was read in {0} parts, then summarized.",
                 ))
                 .into_any_element(),
         );
@@ -853,7 +855,7 @@ fn heading(words: &'static str, key: &'static str) -> AnyElement {
         .pt_4()
         .pb_1()
         .font_weight(FontWeight::SEMIBOLD)
-        .child(words)
+        .child(tr(words))
         .into_any_element()
 }
 
@@ -927,7 +929,7 @@ impl Body<'_> {
             .rounded_sm()
             .cursor_pointer()
             .hover(move |row| row.bg(rgb(palette.hover)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(PLAY_FROM_HERE).build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr(PLAY_FROM_HERE)).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.seek_summary(at, window, cx)));
         let point = keyboard::stop(SharedString::from(key.clone()), point, palette).handle(&self.keys.get(&key, cx));
         self.rows.push(point.into_any_element());

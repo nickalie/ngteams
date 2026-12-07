@@ -15,6 +15,7 @@ use teams_proto::chat::FileKind;
 use super::Compose;
 use crate::files::{kind_colour, kind_glyph};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::theme::Palette;
 
 /// What Teams says over a channel's box when a file went to the channel's folder as a numbered copy.
@@ -87,16 +88,19 @@ impl Attachment {
 }
 
 fn not_recycled(names: &[String]) -> String {
-    format!("{} couldn't be removed from the channel's files.", names.join(", "))
+    trf(
+        "{0} couldn't be removed from the channel's files.",
+        &[&names.join(", ")],
+    )
 }
 
 fn size_label(size: u64) -> String {
     if size < 1024 {
-        format!("{size} B")
+        trf("{0} B", &[&size])
     } else if size < 1024 * 1024 {
-        format!("{} KB", size.div_ceil(1024))
+        trf("{0} KB", &[&size.div_ceil(1024)])
     } else {
-        format!("{} MB", size.div_ceil(1024 * 1024))
+        trf("{0} MB", &[&size.div_ceil(1024 * 1024)])
     }
 }
 
@@ -158,7 +162,7 @@ impl Compose {
         cx: &mut Context<Self>,
     ) {
         if !self.accepts_files() {
-            self.show_problem(format!("{} can't be attached here.", file.name), cx);
+            self.show_problem(trf("{0} can't be attached here.", &[&file.name]), cx);
             return;
         }
         if self.attachments.iter().any(|held| held.path == file.path) {
@@ -336,7 +340,7 @@ impl Compose {
                 .bg(rgb(crate::theme::mix(palette.background, crate::theme::WARNING, 0.2)))
                 .text_sm()
                 .text_color(rgb(palette.foreground))
-                .child(div().flex_1().min_w_0().child(COPY_NOTICE))
+                .child(div().flex_1().min_w_0().child(tr(COPY_NOTICE)))
                 .child(close)
                 .into_any_element(),
         )
@@ -373,7 +377,7 @@ impl Compose {
 
     fn attachment_card(index: usize, file: &Attachment, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let (status, colour) = match &file.state {
-            AttachmentState::Uploading => ("Uploading…".to_owned(), palette.brand),
+            AttachmentState::Uploading => (tr("Uploading…").to_owned(), palette.brand),
             AttachmentState::Ready(_) => (size_label(file.size), palette.muted_foreground),
             AttachmentState::Failed(error) => (error.to_string(), crate::theme::DANGER),
         };

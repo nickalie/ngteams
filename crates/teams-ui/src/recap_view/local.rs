@@ -15,6 +15,7 @@ use teams_store::CallTranscript;
 use super::{Contents, Read, RecapView, event_row, menu_row, shown_key};
 use crate::call_transcript::{self, SAVED_HERE, TranscriptsChanged};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::recap::Transcript;
 use crate::recap_summary::{self, cache_key};
 use crate::theme::Palette;
@@ -219,11 +220,11 @@ impl RecapView {
             return None;
         }
         let delete = Button::new("recap-delete-confirm")
-            .label("Delete")
+            .label(tr("Delete"))
             .danger()
             .on_click(cx.listener(|this, _, _, cx| this.delete_saved(cx)));
         let cancel = Button::new("recap-delete-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx)));
         Some(
@@ -244,7 +245,7 @@ impl RecapView {
                         .text_color(gpui::rgb(crate::theme::DANGER))
                         .child(Glyph::TRASH.icon().size(gpui::px(16.0))),
                 )
-                .child(div().flex_1().min_w_0().text_sm().child(DELETE_ASK))
+                .child(div().flex_1().min_w_0().text_sm().child(tr(DELETE_ASK)))
                 .child(selected_by("recap-delete-confirm", delete))
                 .child(selected_by("recap-delete-cancel", cancel))
                 .into_any_element(),
@@ -257,7 +258,7 @@ pub(super) fn notice_rows(palette: Palette) -> Vec<AnyElement> {
     vec![event_row(
         "recap-saved-notice",
         Glyph::MONITOR,
-        SAVED_NOTICE.to_owned(),
+        tr(SAVED_NOTICE).to_owned(),
         palette,
     )]
 }
@@ -273,6 +274,6 @@ pub(super) fn saved_mark(palette: Palette) -> AnyElement {
         .text_sm()
         .text_color(gpui::rgb(palette.muted_foreground))
         .child(Glyph::MONITOR.icon().size(gpui::px(14.0)))
-        .child(SAVED_HERE)
+        .child(tr(SAVED_HERE))
         .into_any_element()
 }

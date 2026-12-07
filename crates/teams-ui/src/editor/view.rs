@@ -116,7 +116,7 @@ impl Editor {
         let block = &self.doc.blocks[index];
         let placeholder = index == 0 && self.is_empty() && !self.placeholder.is_empty();
         let mut content = if placeholder {
-            self.placeholder.to_string()
+            crate::l10n::tr(&self.placeholder).to_owned()
         } else {
             block.text()
         };

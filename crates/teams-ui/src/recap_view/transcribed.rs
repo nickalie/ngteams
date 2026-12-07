@@ -18,6 +18,7 @@ use teams_proto::recap::RecapPart;
 
 use super::{Contents, RecapView, ellipsized};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 
 /// The note over a part transcribed and not recorded, among a call's parts, as Teams words it.
@@ -130,7 +131,7 @@ impl RecapView {
                 .text_sm()
                 .text_color(rgb(palette.foreground))
                 .child(Glyph::TRANSCRIPT.icon().size(px(16.0)).flex_none())
-                .child(div().flex_1().min_w_0().child(TRANSCRIBED_ONLY))
+                .child(div().flex_1().min_w_0().child(tr(TRANSCRIBED_ONLY)))
                 .child(selected_by("recap-transcribed-close", close))
                 .into_any_element(),
         )

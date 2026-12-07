@@ -48,6 +48,7 @@ use teams_proto::PastedFormat;
 use crate::clock;
 use crate::icons::{Glyph, icon_button_with_key, selected_by};
 use crate::inline::{PictureSource, decode_within};
+use crate::l10n::{tr, trf};
 use crate::people::{self, Face};
 use crate::theme::{self, Palette};
 use crate::window::KitRoot;
@@ -269,7 +270,7 @@ fn options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Image".into()),
+            title: Some(tr("Image").into()),
             ..TitlebarOptions::default()
         }),
         app_id: cx.try_global::<AppId>().map(|id| id.0.clone()),
@@ -612,7 +613,7 @@ impl PictureViewer {
         let folder = match downloads() {
             Ok(folder) => folder,
             Err(error) => {
-                self.say((format!("Couldn't open Downloads: {error}").into(), false), cx);
+                self.say((trf("Couldn't open Downloads: {0}", &[&error]).into(), false), cx);
                 return;
             }
         };
@@ -638,8 +639,11 @@ impl PictureViewer {
                 |name| name.to_string_lossy().into_owned(),
             );
             let note = match written {
-                Ok(()) => (SharedString::from(format!("Saved as {shown}")), true),
-                Err(error) => (SharedString::from(format!("Couldn't save {shown}: {error}")), false),
+                Ok(()) => (SharedString::from(trf("Saved as {0}", &[&shown])), true),
+                Err(error) => (
+                    SharedString::from(trf("Couldn't save {0}: {1}", &[&shown, &error])),
+                    false,
+                ),
             };
             let _ = this.update(cx, |this, cx| this.say(note, cx));
         })
@@ -850,7 +854,7 @@ impl PictureViewer {
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
                 .mr_2()
-                .child(format!("{} of {of}", at + 1))
+                .child(trf("{0} of {1}", &[&(at + 1), &of]))
         });
         let percent = div()
             .debug_selector(|| "picture-viewer-zoom".to_owned())
@@ -1048,7 +1052,7 @@ fn standing_in(glyph: Glyph, line: Option<&'static str>, palette: Palette) -> An
                 .bg(rgb(palette.hover))
                 .child(glyph.icon().size(px(24.0))),
         )
-        .children(line.map(|line| div().text_sm().child(line)))
+        .children(line.map(|line| div().text_sm().child(tr(line))))
         .into_any_element()
 }
 

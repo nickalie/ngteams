@@ -15,6 +15,7 @@ use teams_core::{CalendarEvent, ShowAs};
 
 use super::CalendarView;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 
 /// A kind of event the Filter shows or hides.
@@ -158,11 +159,11 @@ impl CalendarView {
     pub(super) fn filter_menu(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::AnyElement {
         let view = cx.entity().downgrade();
         let hidden = self.hidden;
-        let tip = if hidden.any() {
+        let tip = tr(if hidden.any() {
             "Filter applied: some events are hidden"
         } else {
             "Filter the events shown"
-        };
+        });
         selected_by(
             "calendar-filter",
             Button::new("calendar-filter")
@@ -176,7 +177,7 @@ impl CalendarView {
                         .items_center()
                         .gap_2()
                         .child(Glyph::LIST_FILTER.icon().size(px(16.0)))
-                        .when(!self.compact_toolbar(), |face| face.child("Filter"))
+                        .when(!self.compact_toolbar(), |face| face.child(tr("Filter")))
                         // "Filter applied" is told by its mark: the toolbar has no room for the longer words
                         .when(hidden.any(), |face| {
                             face.child(div().size(px(6.0)).rounded_full().bg(rgb(palette.brand)))
@@ -202,14 +203,14 @@ fn filter_items(menu: PopupMenu, view: &WeakEntity<CalendarView>, hidden: Hidden
                 .items_center()
                 .gap_2()
                 .child(Glyph::X.icon().size(px(14.0)))
-                .child("Clear filters")
+                .child(tr("Clear filters"))
         })
         .on_click(move |_, _, cx: &mut App| {
             let _ = clear.update(cx, CalendarView::clear_filters);
         }),
     );
     for (heading, kinds) in Shows::GROUPS {
-        menu = menu.separator().label(heading);
+        menu = menu.separator().label(tr(heading));
         for &(kind, key, label) in kinds {
             let view = view.clone();
             let selector = format!("calendar-filter-{key}");
@@ -231,5 +232,5 @@ fn filter_row(selector: String, label: &'static str, ticked: bool, palette: Pale
         .items_center()
         .gap_2()
         .child(super::pane::calendar_tick("calendar-filter-tick", ticked, palette))
-        .child(label)
+        .child(tr(label))
 }

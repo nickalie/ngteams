@@ -13,6 +13,8 @@ use chrono::{
 };
 use teams_core::{CalendarEvent, EventResponse, EventTime, ShowAs};
 
+use crate::l10n::{dates, tr, trf};
+
 /// How many days a view shows, as Teams' view switcher offers them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -29,12 +31,12 @@ impl Mode {
     /// Its name in the switcher.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Day => "Day",
             Self::WorkWeek => "Work week",
             Self::Week => "Week",
             Self::Month => "Month",
-        }
+        })
     }
 
     /// Its key, for selectors, the trace and the settings.
@@ -153,8 +155,10 @@ pub fn add_months(first: NaiveDate, months: i64) -> NaiveDate {
 #[must_use]
 pub fn title(anchor: NaiveDate, mode: Mode) -> String {
     match mode {
-        Mode::Day => anchor.format("%A, %B %-d, %Y").to_string(),
-        Mode::Month => anchor.format("%B %Y").to_string(),
+        Mode::Day => anchor
+            .format(&dates::localize(tr("%A, %B %-d, %Y"), &anchor))
+            .to_string(),
+        Mode::Month => anchor.format(&dates::localize("%B %Y", &anchor)).to_string(),
         Mode::WorkWeek | Mode::Week => range_title(Span::of(anchor, mode)),
     }
 }
@@ -172,12 +176,14 @@ pub fn days_title(anchor: NaiveDate, days: u8) -> String {
 /// A span's days as the toolbar says them: "October 26–30, 2026", across months or years in full.
 fn range_title(span: Span) -> String {
     let (first, last) = (span.first, span.end() - Duration::days(1));
+    let day = |date: NaiveDate, format: &str| date.format(&dates::localize(tr(format), &date)).to_string();
     if first.year() != last.year() {
-        format!("{} – {}", first.format("%B %-d, %Y"), last.format("%B %-d, %Y"))
+        format!("{} – {}", day(first, "%B %-d, %Y"), day(last, "%B %-d, %Y"))
     } else if first.month() != last.month() {
-        format!("{} – {}", first.format("%B %-d"), last.format("%B %-d, %Y"))
+        format!("{} – {}", day(first, "%B %-d"), day(last, "%B %-d, %Y"))
     } else {
-        format!("{}–{}", first.format("%B %-d"), last.format("%-d, %Y"))
+        let format = trf("%B {0}–%-d, %Y", &[&first.day()]);
+        last.format(&dates::localize(&format, &last)).to_string()
     }
 }
 
@@ -186,12 +192,12 @@ fn range_title(span: Span) -> String {
 #[must_use]
 pub fn event_title(event: &CalendarEvent) -> String {
     let subject = if event.subject.is_empty() {
-        "(No title)"
+        tr("(No title)")
     } else {
         event.subject.as_str()
     };
     if event.cancelled && !subject.to_lowercase().starts_with("canceled") {
-        format!("Canceled: {subject}")
+        trf("Canceled: {0}", &[&subject])
     } else {
         subject.to_owned()
     }

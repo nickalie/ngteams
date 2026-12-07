@@ -33,7 +33,7 @@ impl CallStage {
                 }
             }
             (None, Some(ended)) => calls::end_text(&ended.end, ended.voicemail).into(),
-            (None, None) => "Call ended".into(),
+            (None, None) => tr("Call ended").into(),
         };
         div()
             .h(px(HEADER_HEIGHT))
@@ -76,7 +76,7 @@ impl CallStage {
         if self.paging.window.0 < COMPACT_BELOW {
             ""
         } else {
-            caption
+            tr(caption)
         }
     }
 
@@ -103,8 +103,8 @@ impl CallStage {
                     "call-resume",
                     resume_button(palette, cx)
                         .icon(Glyph::PLAY.icon())
-                        .label("Resume")
-                        .tooltip("Resume the call")
+                        .label(tr("Resume"))
+                        .tooltip(tr("Resume the call"))
                         .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::ToggleHold, cx))),
                 )
                 .into_any_element(),
@@ -306,7 +306,7 @@ impl CallStage {
                 frame_button("call-leave-options", theme::current(cx), cx)
                     .xsmall()
                     .icon(Glyph::CHEVRON_DOWN.icon())
-                    .tooltip("Leave options")
+                    .tooltip(tr("Leave options"))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
                         let (leave, end) = (stage.clone(), stage.clone());
                         menu.min_w(px(180.0))
@@ -337,11 +337,11 @@ impl CallStage {
             return None;
         }
         let cancel = Button::new("call-end-meeting-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(|this, _, _, cx| this.confirm_end_meeting(false, cx)));
         let end = Button::new("call-end-meeting-end")
-            .label("End")
+            .label(trc("call", "End"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_end_meeting(false, cx);
@@ -366,9 +366,9 @@ impl CallStage {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("End the meeting?"),
+                    .child(tr("End the meeting?")),
             )
-            .child(div().text_sm().child("You'll end the meeting for everyone."))
+            .child(div().text_sm().child(tr("You'll end the meeting for everyone.")))
             .child(
                 div()
                     .pt_2()
@@ -409,7 +409,7 @@ impl CallStage {
             frame_button("call-react", palette, cx)
                 .h(px(48.0))
                 .child(tool_face(Glyph::REACT, caption))
-                .tooltip("Send a reaction")
+                .tooltip(tr("Send a reaction"))
                 .dropdown_menu_with_anchor(Anchor::TopCenter, move |menu: PopupMenu, _, _| {
                     let stage = stage.clone();
                     menu.item(PopupMenuItem::element(move |_, cx| reaction_row(&stage, cx)))
@@ -459,7 +459,7 @@ impl CallStage {
             frame_button("call-view", palette, cx)
                 .h(px(48.0))
                 .child(tool_face(Glyph::GALLERY, self.caption("View")))
-                .tooltip("Change view")
+                .tooltip(tr("Change view"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, window, cx| {
                     let pick = |chosen: Layout| {
                         let stage = stage.clone();
@@ -480,7 +480,7 @@ impl CallStage {
                                 .on_click(pick(Layout::Gallery)),
                         )
                         .item(
-                            menu_item("call-view-speaker", Some(Glyph::SPEAKER_VIEW), "Speaker")
+                            menu_item("call-view-speaker", Some(Glyph::SPEAKER_VIEW), trc("call", "Speaker"))
                                 .checked(layout == Layout::Speaker)
                                 .on_click(pick(Layout::Speaker)),
                         )
@@ -499,10 +499,10 @@ impl CallStage {
                                     let _ = first.update(cx, |stage, cx| stage.show_videos_first(!videos_first, cx));
                                 }),
                         )
-                        .submenu("Max gallery size", window, cx, move |menu, _, _| {
+                        .submenu(tr("Max gallery size"), window, cx, move |menu, _, _| {
                             gallery_sizes(menu, &sizes, size)
                         })
-                        .submenu("More options", window, cx, move |menu, window, _| {
+                        .submenu(tr("More options"), window, cx, move |menu, window, _| {
                             view_options(menu, &more, options, window.is_fullscreen())
                         })
                 }),
@@ -528,7 +528,7 @@ impl CallStage {
             frame_button("call-more", palette, cx)
                 .h(px(48.0))
                 .child(tool_face(Glyph::MORE, self.caption("More")))
-                .tooltip("More actions")
+                .tooltip(tr("More actions"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, window, cx| {
                     let menu = recording::record_menu(menu, &stage, record, window, cx);
                     let menu = meeting::more_items(menu, &stage, tools);
@@ -573,7 +573,7 @@ impl CallStage {
                 frame_button(id, palette, cx)
                     .xsmall()
                     .icon(Glyph::CHEVRON_DOWN.icon())
-                    .tooltip(tip)
+                    .tooltip(tr(tip))
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, cx| {
                         let menu = device_items(menu, kinds, &model, cx).separator();
                         if effects {
@@ -720,7 +720,7 @@ pub(super) fn menu_item(selector: &'static str, glyph: Option<Glyph>, label: &'s
             .items_center()
             .gap_2()
             .children(glyph.map(|glyph| glyph.icon().size(px(14.0))))
-            .child(label)
+            .child(tr(label))
     })
 }
 
@@ -813,7 +813,7 @@ fn reaction_row(stage: &WeakEntity<CallStage>, cx: &mut App) -> AnyElement {
                 .rounded_md()
                 .cursor_pointer()
                 .hover(|button| button.bg(gpui::black().opacity(0.06)))
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(tr(label)).build(window, cx))
                 .on_click(move |_, _, cx| {
                     let _ = stage.update(cx, |stage, cx| stage.ask(Ask::React(name.to_owned()), cx));
                 })
@@ -849,7 +849,7 @@ pub(super) fn tool(
         .when(marked, |tool| tool.bg(rgb(palette.on_frame).opacity(0.2)))
         .hover(move |tool| tool.bg(rgb(palette.on_frame).opacity(0.12)))
         .tooltip(move |window, cx| {
-            let tooltip = Tooltip::new(tip);
+            let tooltip = Tooltip::new(tr(tip));
             match &action {
                 Some(action) => tooltip.action(action.as_ref(), None).build(window, cx),
                 None => tooltip.build(window, cx),
@@ -888,6 +888,9 @@ fn resume_button(palette: Palette, cx: &App) -> Button {
         .border_1()
 }
 
+/// The widest a control's caption gets before it ellipsizes, px.
+pub(super) const CAPTION_MAX_WIDTH: f32 = 96.0;
+
 /// A toolbar control's face: its icon over its caption (none in a narrow window), in the control's own text colour.
 pub(super) fn tool_face(glyph: Glyph, caption: &'static str) -> gpui::Div {
     div()
@@ -896,5 +899,7 @@ pub(super) fn tool_face(glyph: Glyph, caption: &'static str) -> gpui::Div {
         .items_center()
         .gap_0p5()
         .child(glyph.icon().size(px(20.0)))
-        .when(!caption.is_empty(), |face| face.child(div().text_xs().child(caption)))
+        .when(!caption.is_empty(), |face| {
+            face.child(div().max_w(px(CAPTION_MAX_WIDTH)).truncate().text_xs().child(caption))
+        })
 }

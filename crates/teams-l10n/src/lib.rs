@@ -170,6 +170,26 @@ pub fn translate(language: Language, english: &str) -> &str {
     }
 }
 
+/// `english` in the language shown, in `context` (a few words naming where it stands, such as "call view"): for an
+/// English word that means different things in different places ("Speaker": a loudspeaker in the settings, the one
+/// talking in a call), the table's text for it in that context, else [`tr`]'s.
+#[must_use]
+pub fn trc<'a>(context: &str, english: &'a str) -> &'a str {
+    translate_in_context(current(), context, english)
+}
+
+/// [`trc`] in `language`.
+#[must_use]
+pub fn translate_in_context<'a>(language: Language, context: &str, english: &'a str) -> &'a str {
+    match language {
+        Language::English => english,
+        Language::Russian => russian_in_context()
+            .get(&(context, english))
+            .copied()
+            .unwrap_or_else(|| translate(language, english)),
+    }
+}
+
 /// The English template `english` in the language shown, its `{0}`, `{1}`… filled with `values` ([`fill`]).
 #[must_use]
 pub fn trf(english: &str, values: &[&dyn Display]) -> String {
@@ -234,6 +254,16 @@ fn russian() -> &'static HashMap<&'static str, &'static str> {
             table.entry(*english).or_insert(*russian);
         }
         table
+    })
+}
+
+fn russian_in_context() -> &'static HashMap<(&'static str, &'static str), &'static str> {
+    static TABLE: OnceLock<HashMap<(&'static str, &'static str), &'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ru::IN_CONTEXT
+            .iter()
+            .map(|(context, english, russian)| ((*context, *english), *russian))
+            .collect()
     })
 }
 

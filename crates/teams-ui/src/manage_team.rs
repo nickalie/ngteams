@@ -40,6 +40,7 @@ use teams_store::Team;
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles, PopupFocus};
+use crate::l10n::{plural, tr, trf};
 use crate::shell::menu_row;
 use crate::team_menu::TeamChoice;
 use crate::teams_list::TeamsList;
@@ -536,7 +537,7 @@ impl ManageTeam {
                     let read = settings.and_then(|settings| serde_json::from_str::<Value>(&settings).ok());
                     if !read.as_ref().is_some_and(Value::is_object) {
                         // shown unchecked, and never written back as a snapshot of one box ([`Self::set_setting`])
-                        this.problem = Some("We couldn't load your team's settings. Please try again.");
+                        this.problem = Some(tr("We couldn't load your team's settings. Please try again."));
                     }
                     this.settings = Some(read.unwrap_or(Value::Null));
                     cx.notify();
@@ -594,7 +595,7 @@ impl ManageTeam {
             let _ = this.update(cx, |this, cx| {
                 this.writing = None;
                 if answer.is_err() {
-                    this.problem = Some(words);
+                    this.problem = Some(tr(words));
                 }
                 this.read_tab(cx);
                 cx.notify();
@@ -669,7 +670,7 @@ impl ManageTeam {
             let _ = this.update(cx, |this, cx| {
                 this.writing = None;
                 if answer.is_err() {
-                    this.problem = Some("We couldn't update your channel list. Please try again.");
+                    this.problem = Some(tr("We couldn't update your channel list. Please try again."));
                 }
                 cx.notify();
             });
@@ -740,7 +741,7 @@ impl ManageTeam {
         if let Some(search) = &self.channel_search {
             return search.clone();
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search channels"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search channels")));
         let typed = cx.subscribe(&search, |this: &mut Self, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.channel_query = search.read(cx).value().to_lowercase();
@@ -756,7 +757,7 @@ impl ManageTeam {
         if let Some(search) = &self.member_search {
             return search.clone();
         }
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search members"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search members")));
         let typed = cx.subscribe(&search, |this: &mut Self, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.member_query = search.read(cx).value().to_lowercase();
@@ -783,7 +784,7 @@ impl ManageTeam {
                 let order = shown.clone();
                 keyboard::stop(
                     key.clone(),
-                    tab_button(key.clone(), tab.label(), chosen, palette, cx)
+                    tab_button(key.clone(), tr(tab.label()), chosen, palette, cx)
                         .on_click(cx.listener(move |this, _, _, cx| this.show_tab(tab, cx)))
                         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                             this.tab_key(&order, tab, event, window, cx);
@@ -882,7 +883,7 @@ impl ManageTeam {
             keyboard::stop(
                 key.clone(),
                 chip_base(key, this.channel_filter == filter, palette)
-                    .child(filter.label())
+                    .child(tr(filter.label()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.channel_filter = filter;
                         this.channel_more = false;
@@ -914,13 +915,13 @@ impl ManageTeam {
                             this.channel_filter = filter;
                             this.close_popups(window, cx);
                         }))
-                        .child(filter.label()),
+                        .child(tr(filter.label())),
                     palette,
                 );
             }
             menu
         });
-        (chips, format!("{} more", left.len()), more_menu)
+        (chips, plural(left.len() as u64, "{0} more", "{0} more"), more_menu)
     }
 
     /// The Channels tab's sort, A-Z or Z-A.
@@ -941,7 +942,7 @@ impl ManageTeam {
                     this.channel_z_to_a = !this.channel_z_to_a;
                     cx.notify();
                 }))
-                .child(if self.channel_z_to_a { "Sort: Z-A" } else { "Sort: A-Z" })
+                .child(tr(if self.channel_z_to_a { "Sort: Z-A" } else { "Sort: A-Z" }))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0))),
             palette,
         )
@@ -995,7 +996,7 @@ impl ManageTeam {
                     Button::new("manage-add-channel")
                         .ghost()
                         .icon(Glyph::PLUS.icon())
-                        .label("Add channel")
+                        .label(tr("Add channel"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.teams.update(cx, |teams, cx| teams.add_channel(&id, cx));
                         })),
@@ -1023,7 +1024,7 @@ impl ManageTeam {
     /// stands in the account's list.
     fn channel_rows(&self, team: &Team, read_only: bool, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(channels) = &self.channels else {
-            return centered("Loading…", palette);
+            return centered(tr("Loading…"), palette);
         };
         let mut rows: Vec<(String, String, String, String, bool, bool, bool)> = channels
             .iter()
@@ -1102,7 +1103,7 @@ impl ManageTeam {
         let toggle = (!read_only).then(|| {
             let button = Button::new(SharedString::from(format!("manage-channel-toggle-{at}")))
                 .small()
-                .label(if shown { "Hide" } else { "Show" })
+                .label(tr(if shown { "Hide" } else { "Show" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.set_channel_shown(&toggled, general, !shown, cx);
@@ -1171,7 +1172,7 @@ impl ManageTeam {
                     Button::new("manage-add-member")
                         .outline()
                         .icon(Glyph::PLUS.icon())
-                        .label("Add member")
+                        .label(tr("Add member"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.teams
                                 .update(cx, |teams, cx| teams.choose(&id, TeamChoice::AddMember, cx));
@@ -1204,7 +1205,7 @@ impl ManageTeam {
                 .flex()
                 .flex_col()
                 .child(toolbar)
-                .child(centered("Loading…", palette))
+                .child(centered(tr("Loading…"), palette))
                 .into_any_element();
         };
         let query = self.member_query.clone();
@@ -1217,7 +1218,7 @@ impl ManageTeam {
         let (owners_open, others_open) = (self.owners_open, self.others_open);
         let owners_title = Self::fold_title(
             "manage-owners",
-            format!("Owners ({})", owners.len()),
+            trf("Owners ({0})", &[&owners.len()]),
             owners_open,
             true,
             palette,
@@ -1225,7 +1226,7 @@ impl ManageTeam {
         );
         let others_title = Self::fold_title(
             "manage-others",
-            format!("Members and guests ({})", others.len()),
+            trf("Members and guests ({0})", &[&others.len()]),
             others_open,
             false,
             palette,
@@ -1309,13 +1310,13 @@ impl ManageTeam {
     fn role_cell(&self, member: &TeamMember, can_change: bool, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let mri = member.mri.clone();
         let (role_id, promote, demote) = (mri.clone(), mri.clone(), mri.clone());
-        let role_words = if member.owner {
+        let role_words = tr(if member.owner {
             "Owner"
         } else if member.guest {
             "Guest"
         } else {
             "Member"
-        };
+        });
         let open = self.role_menu.as_deref() == Some(mri.as_str());
         let menu = open.then(|| {
             popup_menu(
@@ -1333,7 +1334,7 @@ impl ManageTeam {
                         this.update_member(&promote, MemberUpdate::Promoted, cx);
                         this.popup.closed(window, cx);
                     }))
-                    .child("Owner"),
+                    .child(tr("Owner")),
                 palette,
             )
             .row(
@@ -1343,7 +1344,7 @@ impl ManageTeam {
                         this.update_member(&demote, MemberUpdate::Demoted, cx);
                         this.popup.closed(window, cx);
                     }))
-                    .child("Member"),
+                    .child(tr("Member")),
                 palette,
             )
         });
@@ -1427,7 +1428,7 @@ impl ManageTeam {
                 icon_button(
                     SharedString::from(format!("manage-remove-{mri}")),
                     Glyph::X,
-                    format!("Remove {name}"),
+                    trf("Remove {0}", &[&name]),
                 )
                 .xsmall()
                 .on_click(cx.listener(move |this, _, _, cx| this.update_member(&remove, MemberUpdate::Removed, cx)))
@@ -1438,10 +1439,10 @@ impl ManageTeam {
     /// The Pending requests tab.
     fn requests_tab(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(requests) = &self.requests else {
-            return centered("Loading…", palette);
+            return centered(tr("Loading…"), palette);
         };
         if requests.is_empty() {
-            return centered("There are no pending requests to join this team.", palette);
+            return centered(tr("There are no pending requests to join this team."), palette);
         }
         let rows: Vec<AnyElement> = requests
             .iter()
@@ -1462,7 +1463,7 @@ impl ManageTeam {
                         Button::new(SharedString::from(format!("manage-request-accept-{at}")))
                             .primary()
                             .small()
-                            .label("Accept")
+                            .label(tr("Accept"))
                             .disabled(self.core.read_only())
                             .on_click(cx.listener(move |this, _, _, cx| this.answer_request(&accepted, true, cx))),
                     ))
@@ -1471,7 +1472,7 @@ impl ManageTeam {
                         Button::new(SharedString::from(format!("manage-request-deny-{at}")))
                             .outline()
                             .small()
-                            .label("Deny")
+                            .label(tr("Deny"))
                             .disabled(self.core.read_only())
                             .on_click(cx.listener(move |this, _, _, cx| this.answer_request(&denied, false, cx))),
                     ))
@@ -1533,9 +1534,9 @@ impl ManageTeam {
                             .w(px(200.0))
                             .flex_none()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(heading),
+                            .child(tr(heading)),
                     )
-                    .child(div().flex_1().text_sm().child(about)),
+                    .child(div().flex_1().text_sm().child(tr(about))),
                 palette,
             ))
             .when(open, |section| {
@@ -1566,7 +1567,7 @@ impl ManageTeam {
                 selected_by(
                     setting.selector,
                     Checkbox::new(setting.selector)
-                        .label(setting.words)
+                        .label(tr(setting.words))
                         .checked(on)
                         .disabled(!can_write)
                         .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -1594,7 +1595,7 @@ impl ManageTeam {
             .child(selected_by(
                 "member-manage-tags-enabled",
                 Checkbox::new("member-manage-tags-enabled")
-                    .label("Allow members to create, edit, and delete tags")
+                    .label(tr("Allow members to create, edit, and delete tags"))
                     .checked(!owners_only)
                     .disabled(!can_write)
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -1621,10 +1622,10 @@ impl ManageTeam {
             .child(selected_by(
                 "mention-settings-automatic-tags",
                 Checkbox::new("mention-settings-automatic-tags")
-                    .label(
+                    .label(tr(
                         "Show members the option to @mention groups based on job title or department. This will notify \
                          everyone in that group.",
-                    )
+                    ))
                     .checked(automatic)
                     .disabled(!can_write)
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -1637,7 +1638,7 @@ impl ManageTeam {
     /// The Settings tab.
     fn settings_tab(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(settings) = self.settings.clone() else {
-            return centered("Loading…", palette);
+            return centered(tr("Loading…"), palette);
         };
         let tags = self.tags.clone().unwrap_or_default();
         let can_write = !self.core.read_only();
@@ -1651,7 +1652,7 @@ impl ManageTeam {
         let tag_toggle = selected_by(
             "tag-settings-source-toggle",
             Checkbox::new("tag-settings-source-toggle")
-                .label("Automatically apply tags from other apps. Shifts")
+                .label(tr("Automatically apply tags from other apps. Shifts"))
                 .checked(automatic)
                 .disabled(!can_write)
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -1725,7 +1726,7 @@ impl ManageTeam {
                         "manage-edit-details",
                         Button::new("manage-edit-details")
                             .primary()
-                            .label("Edit")
+                            .label(tr("Edit"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(ManageTeamEvent::EditDetails(edited.clone()));
                             })),
@@ -1737,7 +1738,7 @@ impl ManageTeam {
                     .pt_2()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Team picture"),
+                    .child(tr("Team picture")),
             )
             .child(avatar)
             .when(can_write && team.owner && team.group_id.is_some(), |details| {
@@ -1748,7 +1749,7 @@ impl ManageTeam {
                         Button::new("manage-change-picture")
                             .ghost()
                             .icon(Glyph::UPLOAD.icon())
-                            .label("Change picture")
+                            .label(tr("Change picture"))
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(ManageTeamEvent::ChangePicture(pictured.clone()));
                             })),
@@ -1779,10 +1780,10 @@ impl ManageTeam {
                             "manage-code-copy",
                             Button::new("manage-code-copy")
                                 .outline()
-                                .label("Copy")
+                                .label(tr("Copy"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                                    cx.emit(ManageTeamEvent::Toast("Copied to clipboard"));
+                                    cx.emit(ManageTeamEvent::Toast(tr("Copied to clipboard")));
                                 })),
                         ))
                         .when(can_write, |buttons| {
@@ -1791,14 +1792,14 @@ impl ManageTeam {
                                     "manage-code-reset",
                                     Button::new("manage-code-reset")
                                         .outline()
-                                        .label("Reset")
+                                        .label(tr("Reset"))
                                         .on_click(cx.listener(|this, _, _, cx| this.write_code(false, cx))),
                                 ))
                                 .child(selected_by(
                                     "manage-code-remove",
                                     Button::new("manage-code-remove")
                                         .outline()
-                                        .label("Remove")
+                                        .label(tr("Remove"))
                                         .on_click(cx.listener(|this, _, _, cx| this.write_code(true, cx))),
                                 ))
                         }),
@@ -1809,7 +1810,7 @@ impl ManageTeam {
                     "manage-code-generate",
                     Button::new("manage-code-generate")
                         .primary()
-                        .label("Generate")
+                        .label(tr("Generate"))
                         .on_click(cx.listener(|this, _, _, cx| this.write_code(false, cx))),
                 )),
             );
@@ -1819,7 +1820,7 @@ impl ManageTeam {
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Note: guests won't be able to join with a team code"),
+                    .child(tr("Note: guests won't be able to join with a team code")),
             )
             .into_any_element()
     }
@@ -1849,7 +1850,7 @@ impl ManageTeam {
                         this.close_popups(window, cx);
                         this.read_analytics(cx);
                     }))
-                    .child(div().flex_1().child(period.label()))
+                    .child(div().flex_1().child(tr(period.label())))
                     .when(period == current, |row| row.child(Glyph::CHECK.icon().size(px(14.0)))),
                 palette,
             );
@@ -1866,7 +1867,7 @@ impl ManageTeam {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().child("Time period"))
+            .child(div().text_sm().child(tr("Time period")))
             .child(with_popup(
                 keyboard::stop(
                     "manage-period",
@@ -1888,7 +1889,7 @@ impl ManageTeam {
                             this.popup_toggled(this.period_open, window, cx);
                             cx.notify();
                         }))
-                        .child(current.label())
+                        .child(tr(current.label()))
                         .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
                     palette,
                 )
@@ -1897,8 +1898,8 @@ impl ManageTeam {
             ));
         let picker = div().flex().gap_3().child(channels).child(period);
         let content: AnyElement = match &self.analytics {
-            _ if !self.analytics_read => centered("Loading…", palette),
-            None => centered("There's nothing to show for this time period yet.", palette),
+            _ if !self.analytics_read => centered(tr("Loading…"), palette),
+            None => centered(tr("There's nothing to show for this time period yet."), palette),
             Some(numbers) => analytics_boxes(numbers, palette),
         };
         div()
@@ -1938,13 +1939,13 @@ impl ManageTeam {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("This team doesn't have any tags yet"),
+                    .child(tr("This team doesn't have any tags yet")),
             )
-            .child(div().text_sm().child(if can_write {
+            .child(div().text_sm().child(tr(if can_write {
                 "Create some so you can notify a group of people all at once by @mentioning a tag."
             } else {
                 "Contact a team owner to add a tag."
-            }))
+            })))
             .children(create)
             .into_any_element()
     }
@@ -1989,7 +1990,7 @@ impl ManageTeam {
                             .child(tag.description.clone()),
                     ),
             )
-            .child(div().text_sm().child(format!("{} people", tag.members)))
+            .child(div().text_sm().child(plural(tag.members, "{0} person", "{0} people")))
             .when(can_write, |row| {
                 row.child(
                     icon_button(
@@ -2027,7 +2028,7 @@ impl ManageTeam {
     /// The Tags tab.
     fn tags_tab(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(tags) = self.tags.clone() else {
-            return centered("Loading…", palette);
+            return centered(tr("Loading…"), palette);
         };
         let can_write = !self.core.read_only() && !team.archived && (team.owner || !tags.owners_only);
         let team_id = team.id.clone();
@@ -2037,7 +2038,7 @@ impl ManageTeam {
                 "manage-create-tag",
                 Button::new("manage-create-tag")
                     .primary()
-                    .label("Create tag")
+                    .label(tr("Create tag"))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ManageTeamEvent::EditTag(team_id.clone(), None));
                     })),
@@ -2076,10 +2077,10 @@ fn member_columns(palette: Palette) -> AnyElement {
         .gap_3()
         .text_xs()
         .text_color(rgb(palette.muted_foreground))
-        .child(div().flex_1().child("Name"))
-        .child(div().flex_1().child("Title"))
-        .child(div().flex_1().child("Location"))
-        .child(div().w(px(140.0)).flex_none().child("Team role"))
+        .child(div().flex_1().child(tr("Name")))
+        .child(div().flex_1().child(tr("Title")))
+        .child(div().flex_1().child(tr("Location")))
+        .child(div().w(px(140.0)).flex_none().child(tr("Team role")))
         .child(div().w(px(32.0)).flex_none())
         .into_any_element()
 }
@@ -2130,7 +2131,12 @@ fn analytics_boxes(numbers: &TeamAnalytics, palette: Palette) -> AnyElement {
             .flex()
             .flex_col()
             .child(div().text_2xl().child(value.to_string()))
-            .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(words))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(words)),
+            )
     };
     let boxed = |heading: &'static str, tiles: Vec<gpui::Div>| {
         div()
@@ -2142,7 +2148,7 @@ fn analytics_boxes(numbers: &TeamAnalytics, palette: Palette) -> AnyElement {
             .rounded_lg()
             .border_1()
             .border_color(rgb(palette.border))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(heading))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(heading)))
             .child(div().flex().gap_3().children(tiles))
     };
     div()
@@ -2180,7 +2186,7 @@ fn analytics_boxes(numbers: &TeamAnalytics, palette: Palette) -> AnyElement {
                 .rounded_lg()
                 .border_1()
                 .border_color(rgb(palette.border))
-                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Active users"))
+                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Active users")))
                 .child(active_users_bars(numbers, palette)),
         )
         .into_any_element()
@@ -2196,7 +2202,7 @@ impl Render for ManageTeam {
                 .flex()
                 .flex_col()
                 .bg(rgb(palette.background))
-                .child(centered("This team isn't on your list anymore.", palette));
+                .child(centered(tr("This team isn't on your list anymore."), palette));
         };
         let body = match self.tab {
             ManageTab::Channels => self.channels_tab(&team, palette, window, cx),

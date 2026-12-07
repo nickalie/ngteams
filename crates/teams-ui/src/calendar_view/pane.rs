@@ -13,6 +13,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use super::{CalendarView, PANE_WIDTH, Toggle, separator};
 use crate::calendar::{self, Mode};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{Language, current, dates, plural, tr};
 use crate::theme::Palette;
 
 impl CalendarView {
@@ -36,7 +37,7 @@ impl CalendarView {
                     .items_center()
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Calendar"),
+                    .child(tr("Calendar")),
             )
             .child(self.mini_month_view(palette, cx))
             .child(self.fold_line(palette, cx))
@@ -76,7 +77,7 @@ impl CalendarView {
                 div()
                     .flex_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(month.format("%B %Y").to_string()),
+                    .child(month.format(&dates::localize("%B %Y", &month)).to_string()),
             )
             .child(selected_by(
                 "calendar-mini-previous",
@@ -121,16 +122,23 @@ impl CalendarView {
         let today = calendar::now().date_naive();
         let span = self.span();
         let first = calendar::monday(month);
-        let letters = div().flex().children(calendar::WEEKDAY_LETTERS.iter().map(|letter| {
-            div()
-                .flex_1()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .child(*letter)
-        }));
+        let language = current();
+        let letters = div()
+            .flex()
+            .children(calendar::WEEKDAY_LETTERS.iter().zip(0u32..).map(|(letter, day)| {
+                div()
+                    .flex_1()
+                    .h(px(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_sm()
+                    .child(if language == Language::English {
+                        *letter
+                    } else {
+                        dates::short_weekday(language, day)
+                    })
+            }));
         let weeks = (0..6i64)
             .map(|week| first + Duration::days(7 * week))
             .filter(|monday| !folded || calendar::monday(self.anchor) == *monday)
@@ -261,7 +269,7 @@ impl CalendarView {
         let add = row("calendar-add")
             .text_color(rgb(palette.brand))
             .child(Glyph::CALENDAR_ADD.icon().size(px(18.0)))
-            .child("Add calendar")
+            .child(tr("Add calendar"))
             .on_click(cx.listener(|this, _, window, cx| this.open_add_calendar(window, cx)));
         let open = !self.toggles.on(Toggle::MineFolded);
         let group = div()
@@ -290,14 +298,14 @@ impl CalendarView {
                     .flex_1()
                     .px_1()
                     .child(tick("calendar-mine-tick"))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("My calendars"))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("My calendars")))
                     .on_click(toggle_tick),
             );
         let own = open.then(|| {
             row("calendar-own")
                 .ml(px(30.0))
                 .child(tick("calendar-own-tick"))
-                .child("Calendar")
+                .child(tr("Calendar"))
                 .on_click(toggle_tick_too)
         });
         let others = (self.toggles.on(Toggle::ShowAll) && open).then(|| {
@@ -307,7 +315,7 @@ impl CalendarView {
                 .py_1()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child("No other calendars")
+                .child(tr("No other calendars"))
         });
         let people = self.people_group(palette, cx);
         div()
@@ -338,11 +346,11 @@ impl CalendarView {
             .cursor_pointer()
             .text_color(rgb(palette.brand))
             .hover(move |link| link.bg(rgb(palette.hover)))
-            .child(if self.toggles.on(Toggle::ShowAll) {
+            .child(tr(if self.toggles.on(Toggle::ShowAll) {
                 "Show less"
             } else {
                 "Show all"
-            })
+            }))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggles.flip(Toggle::ShowAll);
                 cx.notify();
@@ -360,23 +368,26 @@ impl CalendarView {
         };
         let today = Button::new("calendar-today")
             .icon(Glyph::CALENDAR_TODAY.icon())
-            .when(!compact, |button| button.label("Today"))
-            .tooltip("Go to today")
-            .accessibility_label("Go to today")
+            .when(!compact, |button| button.label(tr("Today")))
+            .tooltip(tr("Go to today"))
+            .accessibility_label(tr("Go to today"))
             .ghost()
             .on_click(cx.listener(|this, _, _, cx| this.today(cx)));
-        let unit = if mode == Mode::Day && self.days > 1 {
-            format!("{} days", self.days)
+        let (previous_tip, next_tip) = if mode == Mode::Day && self.days > 1 {
+            let days = u64::from(self.days);
+            (
+                plural(days, "Go to previous {0} day", "Go to previous {0} days"),
+                plural(days, "Go to next {0} day", "Go to next {0} days"),
+            )
         } else {
-            mode.unit().to_owned()
+            (
+                tr(&format!("Go to previous {}", mode.unit())).to_owned(),
+                tr(&format!("Go to next {}", mode.unit())).to_owned(),
+            )
         };
-        let previous = icon_button(
-            "calendar-previous",
-            Glyph::CHEVRON_LEFT,
-            format!("Go to previous {unit}"),
-        )
-        .on_click(cx.listener(|this, _, _, cx| this.step(false, cx)));
-        let next = icon_button("calendar-next", Glyph::CHEVRON_RIGHT, format!("Go to next {unit}"))
+        let previous = icon_button("calendar-previous", Glyph::CHEVRON_LEFT, previous_tip)
+            .on_click(cx.listener(|this, _, _, cx| this.step(false, cx)));
+        let next = icon_button("calendar-next", Glyph::CHEVRON_RIGHT, next_tip)
             .on_click(cx.listener(|this, _, _, cx| this.step(true, cx)));
         div()
             .debug_selector(|| "calendar-toolbar".to_owned())
@@ -493,7 +504,7 @@ impl CalendarView {
                     let days_view = view.clone();
                     let menu = menu.min_w(px(200.0)).submenu_with_icon(
                         Some(Glyph::CALENDAR.icon()),
-                        "Day",
+                        tr("Day"),
                         window,
                         cx,
                         move |menu, _, _| days_menu(menu, &days_view, mode, days),
@@ -523,7 +534,7 @@ impl CalendarView {
                             .items_center()
                             .gap_2()
                             .child(Glyph::REFRESH.icon().size(px(14.0)))
-                            .child("Refresh")
+                            .child(tr("Refresh"))
                     })
                     .on_click(move |_, _, cx: &mut App| {
                         let _ = view.update(cx, |view, cx| view.read(true, cx));
@@ -565,10 +576,10 @@ impl CalendarView {
                     .rounded_l_md()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .role(gpui::Role::Button)
-                    .aria_label("New event")
-                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("New event").build(window, cx))
+                    .aria_label(tr("New event"))
+                    .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("New event")).build(window, cx))
                     .child(Glyph::CALENDAR_ADD.icon().size(px(16.0)))
-                    .when(!compact, |button| button.child("New event"))
+                    .when(!compact, |button| button.child(tr("New event")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let slot = this.next_slot();
                         this.new_event(slot, false, cx);
@@ -593,7 +604,7 @@ impl CalendarView {
                     90.0,
                 ))
                 .text_color(rgb(palette.on_brand))
-                .tooltip("More ways to schedule")
+                .tooltip(tr("More ways to schedule"))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)))
                 .dropdown_menu(move |menu, _, _| {
                     menu.min_w(px(200.0))
@@ -634,7 +645,7 @@ impl CalendarView {
                 .border_color(rgb(palette.border))
                 .bg(rgb(palette.surface))
                 .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(palette.brand)))
-                .child(div().flex_1().text_sm().child(notice))
+                .child(div().flex_1().text_sm().child(tr(notice)))
                 .child(selected_by(
                     "calendar-notice-close",
                     icon_button("calendar-notice-close", Glyph::X, "Close")
@@ -658,7 +669,7 @@ impl CalendarView {
                 div()
                     .flex_1()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(month.format("%B %Y").to_string()),
+                    .child(month.format(&dates::localize("%B %Y", &month)).to_string()),
             )
             .child(selected_by(
                 "calendar-picker-previous",
@@ -754,7 +765,7 @@ fn new_item(
             .items_center()
             .gap_2()
             .child(glyph.icon().size(px(14.0)))
-            .child(label)
+            .child(tr(label))
     })
     .on_click(move |_, _, cx: &mut App| {
         let _ = view.update(cx, |view, cx| {
@@ -774,11 +785,7 @@ fn days_menu(
     (1..=7u8).fold(menu.min_w(px(140.0)), |menu, count| {
         let view = view.clone();
         let selector = format!("calendar-days-{count}");
-        let label = if count == 1 {
-            "1 day".to_owned()
-        } else {
-            format!("{count} days")
-        };
+        let label = plural(u64::from(count), "{0} day", "{0} days");
         menu.item(
             PopupMenuItem::element(move |_, _| {
                 let selector = selector.clone();
@@ -814,7 +821,7 @@ fn split_item(view: gpui::WeakEntity<CalendarView>, split: bool) -> PopupMenuIte
             .items_center()
             .gap_2()
             .child(Glyph::COLUMNS.icon().size(px(14.0)))
-            .child("Split view")
+            .child(tr("Split view"))
     })
     .checked(split)
     .on_click(move |_, _, cx: &mut App| {

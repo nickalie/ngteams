@@ -39,6 +39,7 @@ use teams_core::{FindIn, SearchScope};
 use teams_proto::{FindFilters, FindPlace, FoundFile, FoundMessage, PAGE};
 
 use crate::bridge::Core;
+use crate::l10n::tr;
 use crate::people::{self, Picture};
 use crate::search::{self, Hit, HitTarget, MAX_HITS, YOU};
 use crate::trace::{TraceLine, ViewTrace};
@@ -175,7 +176,7 @@ impl ChatFind {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(PLACEHOLDER)));
         let typed = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| match event {
             InputEvent::PressEnter { .. } => this.search(cx),
             InputEvent::Change => this.typed(cx),
@@ -893,7 +894,7 @@ async fn served(core: &dyn Core, query: &str, searched: &Searched, filters: &Fil
 fn service_hit(core: &dyn Core, message: FoundMessage, query: &str, searched: &Searched) -> FindHit {
     let me = message.sender_mri.as_deref() == Some(core.me());
     let sender: SharedString = if me {
-        YOU.into()
+        tr(YOU).into()
     } else {
         message.sender_name.clone().unwrap_or_default().into()
     };

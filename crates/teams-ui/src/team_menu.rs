@@ -13,6 +13,7 @@ use gpui::{
 use teams_store::Team;
 
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::shell::menu_row;
 use crate::teams_page::PopupButton;
 use crate::theme::Palette;
@@ -218,7 +219,7 @@ impl Panel<'_> {
                             choose(choice, window, cx);
                         })
                         .child(choice.glyph().icon().size(px(16.0)))
-                        .child(choice.label())
+                        .child(tr(choice.label()))
                         .into_any_element(),
                 );
                 at += 1;

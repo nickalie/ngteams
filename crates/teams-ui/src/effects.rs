@@ -43,6 +43,7 @@ use teams_media::video::convert::{MaxSize, to_i420};
 use teams_media::video::effects::{self, Background, BackgroundChoice, Effects, STOCK};
 
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::settings::{SettingsModel, VideoEffect};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -225,7 +226,7 @@ impl PreviewRun {
     fn run(self) {
         let mut camera = match self.devices.camera() {
             Ok(camera) => camera,
-            Err(error) => return self.fail(&format!("the camera can't be opened: {error}")),
+            Err(error) => return self.fail("the camera can't be opened: {0}", &error),
         };
         let Some(mut sink) = teams_core::VideoOutput::preview(&self.feed) else {
             return;
@@ -247,16 +248,17 @@ impl PreviewRun {
                     }
                 }
                 Ok(None) => {}
-                Err(error) => return self.fail(&format!("the camera stopped: {error}")),
+                Err(error) => return self.fail("the camera stopped: {0}", &error),
             }
         }
         self.feed.clear();
         self.feed.wake();
     }
 
-    fn fail(&self, why: &str) {
+    fn fail(&self, template: &str, error: &dyn std::fmt::Display) {
+        let why = template.replacen("{0}", &error.to_string(), 1);
         log::warn!("the camera's preview: {why}");
-        *lock(&self.failure) = Some(why.to_owned());
+        *lock(&self.failure) = Some(trf(template, &[error]));
         self.feed.clear();
         self.feed.wake();
     }
@@ -444,13 +446,13 @@ impl EffectsPicker {
                         div()
                             .text_sm()
                             .text_color(rgb(palette.foreground))
-                            .child("Smoother edges"),
+                            .child(tr("Smoother edges")),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(palette.muted_foreground))
-                            .child("Off uses less CPU"),
+                            .child(tr("Off uses less CPU")),
                     ),
             )
             .child(div().flex_none().child(selected_by("effects-smooth-edges", switch)))
@@ -482,7 +484,7 @@ impl EffectsPicker {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Add".into()),
+            prompt: Some(tr("Add").into()),
             ..PathPromptOptions::default()
         });
         self.adding = Some(cx.spawn(async move |this, cx: &mut AsyncApp| {
@@ -519,7 +521,7 @@ impl EffectsPicker {
             }
             Err(error) => {
                 log::warn!("a background picture can't be added: {error}");
-                self.problem = Some("That picture can't be used. Choose a JPEG, PNG, GIF or WebP picture.".into());
+                self.problem = Some(tr("That picture can't be used. Choose a JPEG, PNG, GIF or WebP picture.").into());
                 cx.notify();
             }
         }
@@ -661,20 +663,20 @@ impl EffectsPicker {
         let failure = preview.as_ref().and_then(CameraPreview::failure);
         let starting = self.session.is_some() || camera_on;
         let words: SharedString = if let Some(failure) = &failure {
-            format!("The preview stopped: {failure}").into()
+            trf("The preview stopped: {0}", &[failure]).into()
         } else if starting {
-            "Turning the camera on…".into()
+            tr("Turning the camera on…").into()
         } else if preview.is_some() {
-            "Your camera is off".into()
+            tr("Your camera is off").into()
         } else {
-            "There's no camera to preview".into()
+            tr("There's no camera to preview").into()
         };
         let button = (preview.is_some() && !starting).then(|| {
             selected_by(
                 "effects-preview-start",
                 Button::new("effects-preview-start")
                     .icon(Glyph::VIDEO.icon())
-                    .label("Preview")
+                    .label(tr("Preview"))
                     .outline()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| this.start_preview(cx))),
@@ -802,7 +804,7 @@ impl EffectsPicker {
                     .icon()
                     .size(px(18.0)),
             )
-            .child(div().text_xs().child("Add new"))
+            .child(div().text_xs().child(tr("Add new")))
             .into_any_element();
         tile(
             ("effect-add".to_owned(), "Add a picture of your own".into()),
@@ -900,7 +902,7 @@ fn tile(
             tile.hover(|style| style.border_color(rgb(palette.border)))
         })
         .cursor_pointer()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(crate::l10n::tr_shared(tip.clone())).build(window, cx))
         .on_click(on_click)
         .child(face)
         .into_any_element()
@@ -923,7 +925,7 @@ impl Render for EffectsPicker {
                     .text_sm()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child("Background effects"),
+                    .child(tr("Background effects")),
             )
             .child(smooth_edges)
             .child(

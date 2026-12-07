@@ -311,7 +311,7 @@ pub(super) fn mark_column(key: &str, status: Option<SendStatus>, group: bool, pa
     } else {
         palette.brand
     };
-    let tip = SharedString::from(status.tip(group));
+    let tip = SharedString::from(crate::l10n::tr(status.tip(group)));
     let selector = format!("send-status-{key}");
     column
         .child(

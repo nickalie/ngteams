@@ -111,7 +111,7 @@ fn parent() -> ComResult<Parent> {
         CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class.lpszClassName,
-            &HSTRING::from(super::TITLE),
+            &HSTRING::from(teams_l10n::tr(super::TITLE)),
             WS_OVERLAPPEDWINDOW,
             left,
             top,

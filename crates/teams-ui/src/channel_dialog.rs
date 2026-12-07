@@ -36,6 +36,7 @@ use teams_store::Team;
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles};
+use crate::l10n::{plural, tr, trf};
 use crate::teams_page::PopupButton;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -186,31 +187,31 @@ pub fn name_problem(name: &str, taken: &[String]) -> Option<String> {
     let name = name.trim();
     let lower = name.to_lowercase();
     if name.is_empty() {
-        return Some("Required.".to_owned());
+        return Some(tr("Required.").to_owned());
     }
     if name.starts_with(['_', '.']) {
-        return Some("Channel name cannot start with an underscore (_) or a period (.)".to_owned());
+        return Some(tr("Channel name cannot start with an underscore (_) or a period (.)").to_owned());
     }
     if name.ends_with('.') {
-        return Some("Channel name cannot end with a period (.)".to_owned());
+        return Some(tr("Channel name cannot end with a period (.)").to_owned());
     }
     if name.contains(|c| REFUSED.contains(c)) || name.contains("..") {
-        return Some("We don't support these characters: ~#%&*{}+/\\:<>?|'\"..".to_owned());
+        return Some(tr("We don't support these characters: ~#%&*{}+/\\:<>?|'\"..").to_owned());
     }
     if BLOCKED.contains(&name) || name == "lpt9" {
-        return Some(format!("Channel name can't be {name}. Try another name."));
+        return Some(trf("Channel name can't be {0}. Try another name.", &[&name]));
     }
     if lower == "general" {
-        return Some("The name General is reserved. Try another name.".to_owned());
+        return Some(tr("The name General is reserved. Try another name.").to_owned());
     }
     if taken.iter().any(|taken| taken.to_lowercase() == lower) {
-        return Some("Channel name is already taken.".to_owned());
+        return Some(tr("Channel name is already taken.").to_owned());
     }
     if holds_link(name) {
-        return Some("Links are not allowed in the channel name".to_owned());
+        return Some(tr("Links are not allowed in the channel name").to_owned());
     }
     if lower == "forms" {
-        return Some("The name Forms is reserved. Try another name".to_owned());
+        return Some(tr("The name Forms is reserved. Try another name").to_owned());
     }
     None
 }
@@ -241,14 +242,14 @@ fn holds_link(text: &str) -> bool {
 fn type_words(kind: NewChannelKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         NewChannelKind::Standard => (
-            "Standard",
-            "Everyone on the team has access.",
-            "Standard \u{2014} Everyone on the team has access",
+            tr("Standard"),
+            tr("Everyone on the team has access."),
+            tr("Standard \u{2014} Everyone on the team has access"),
         ),
         NewChannelKind::Private => (
-            "Private",
-            "Specific people on the team have access.",
-            "Private \u{2014} Specific people on the team have access",
+            tr("Private"),
+            tr("Specific people on the team have access."),
+            tr("Private \u{2014} Specific people on the team have access"),
         ),
     }
 }
@@ -316,12 +317,12 @@ impl ChannelDialog {
     ) -> Self {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Letters, numbers, and spaces are allowed")
+                .placeholder(tr("Letters, numbers, and spaces are allowed"))
                 .validate(|text, _| text.chars().count() <= NAME_LIMIT)
         });
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Help others find the right channel by providing a description")
+                .placeholder(tr("Help others find the right channel by providing a description"))
                 .soft_wrap(true)
                 .auto_grow(2, 2)
         });
@@ -549,7 +550,7 @@ impl ChannelDialog {
         if let Some(input) = &self.people_box {
             return input.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Type a name or email"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a name or email")));
         let typed = cx.subscribe(&input, |this: &mut Self, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().trim().to_owned();
@@ -702,7 +703,7 @@ fn label(words: &'static str, required: bool, palette: Palette) -> gpui::Div {
         .gap_1()
         .text_sm()
         .text_color(rgb(palette.foreground))
-        .child(words)
+        .child(tr(words))
         .when(required, |label| {
             label.child(div().text_color(rgb(theme::DANGER)).child("*"))
         })
@@ -715,7 +716,7 @@ fn problem_line(selector: &'static str, problem: impl Into<SharedString>) -> gpu
         .pt_1()
         .text_xs()
         .text_color(rgb(theme::DANGER))
-        .child(problem.into())
+        .child(crate::l10n::tr_shared(problem.into()))
 }
 
 /// A channel type's square mark, as Teams draws it.
@@ -907,7 +908,7 @@ impl ChannelDialog {
         );
         let (face_text, placeholder) = match self.kind {
             Some(kind) => (type_words(kind).2, false),
-            None => ("Select", true),
+            None => (tr("Select"), true),
         };
         let open = self.type_open;
         let face = div()
@@ -1077,7 +1078,7 @@ impl ChannelDialog {
             selected_by(
                 "channel-show-by-default",
                 Checkbox::new("channel-show-by-default")
-                    .label("Automatically show this channel in everyone\u{2019}s channel list")
+                    .label(tr("Automatically show this channel in everyone\u{2019}s channel list"))
                     .checked(checked)
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                         this.show_by_default = *checked;
@@ -1094,13 +1095,13 @@ impl ChannelDialog {
         let (key, title, description) = match layout {
             ChannelLayout::Threads => (
                 "threads",
-                "Threads",
-                "Looks like chat with replies on the side in threads. Good for back-and-forth discussions.",
+                tr("Threads"),
+                tr("Looks like chat with replies on the side in threads. Good for back-and-forth discussions."),
             ),
             ChannelLayout::Posts => (
                 "posts",
-                "Posts",
-                "Posts reorder by most recent reply. Good for forums and announcements.",
+                tr("Posts"),
+                tr("Posts reorder by most recent reply. Good for forums and announcements."),
             ),
         };
         let selector = format!("channel-layout-{key}");
@@ -1165,8 +1166,13 @@ impl ChannelDialog {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child("Layout"))
-            .child(div().text_sm().child("Channel owners can change this at any time"))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(tr("Layout")),
+            )
+            .child(div().text_sm().child(tr("Channel owners can change this at any time")))
             .child(
                 div()
                     .pt_1()
@@ -1184,7 +1190,7 @@ impl ChannelDialog {
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
                     .pb_3()
-                    .child("Create a channel"),
+                    .child(tr("Create a channel")),
             )
             .child(
                 div()
@@ -1211,14 +1217,14 @@ impl ChannelDialog {
                         "channel-cancel",
                         Button::new("channel-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ))
                     .child(selected_by(
                         "channel-create",
                         Button::new("channel-create")
                             .primary()
-                            .label("Create")
+                            .label(tr("Create"))
                             .disabled(!can_create)
                             // Tab passes it while it is off, as Teams' does
                             .tab_stop(can_create)
@@ -1239,7 +1245,7 @@ impl ChannelDialog {
             .gap_3()
             .text_color(rgb(palette.foreground))
             .child(Spinner::new())
-            .child(words)
+            .child(tr(words))
     }
 
     /// What went wrong, in Teams' words: a mark in a tinted circle, the words, "Try again" where it can help; Close at
@@ -1280,7 +1286,7 @@ impl ChannelDialog {
                     .text_center()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(words.message),
+                    .child(tr(words.message)),
             )
             .children(words.detail.map(|detail| {
                 div()
@@ -1288,14 +1294,14 @@ impl ChannelDialog {
                     .text_center()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(detail)
+                    .child(tr(detail))
             }))
             .when(retry, |view| {
                 view.child(selected_by(
                     "channel-try-again",
                     Button::new("channel-try-again")
                         .primary()
-                        .label("Try again")
+                        .label(tr("Try again"))
                         .on_click(cx.listener(|this, _, _, cx| this.try_again(cx))),
                 ))
             })
@@ -1336,13 +1342,11 @@ impl ChannelDialog {
                 div()
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child(format!("Add members to the {name} channel")),
+                    .child(trf("Add members to the {0} channel", &[&name])),
             )
-            .child(
-                div()
-                    .text_sm()
-                    .child("Start typing a name of a person you want to add to this private channel."),
-            )
+            .child(div().text_sm().child(tr(
+                "Start typing a name of a person you want to add to this private channel.",
+            )))
             .child(
                 div()
                     .debug_selector(|| "channel-people-box".to_owned())
@@ -1367,7 +1371,7 @@ impl ChannelDialog {
                                 .debug_selector(|| "channel-people-none".to_owned())
                                 .text_sm()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("We didn't find any matches"),
+                                .child(tr("We didn't find any matches")),
                         )
                     }),
             )
@@ -1415,7 +1419,7 @@ impl ChannelDialog {
                 icon_button(
                     SharedString::from(format!("channel-unpick-{at}")),
                     Glyph::X,
-                    format!("Remove {}", person.name),
+                    trf("Remove {0}", &[&person.name]),
                 )
                 .xsmall()
                 .on_click(cx.listener(move |this, _, _, cx| this.unpick_person(&mri, cx))),
@@ -1433,7 +1437,7 @@ impl ChannelDialog {
                 "channel-people-skip",
                 Button::new("channel-people-skip")
                     .outline()
-                    .label("Skip")
+                    .label(tr("Skip"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.finish(group.clone(), thread.clone(), cx);
                     })),
@@ -1442,7 +1446,7 @@ impl ChannelDialog {
                 "channel-people-add",
                 Button::new("channel-people-add")
                     .primary()
-                    .label("Add")
+                    .label(tr("Add"))
                     .disabled(self.picked.is_empty())
                     .on_click(cx.listener(|this, _, _, cx| this.add_people(cx))),
             ))
@@ -1457,11 +1461,11 @@ impl ChannelDialog {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let (group, thread) = (group.to_owned(), thread.cloned());
-        let words = if failed == 1 {
-            "1 person couldn't be added".to_owned()
-        } else {
-            format!("{failed} people couldn't be added")
-        };
+        let words = plural(
+            failed as u64,
+            "{0} person couldn't be added",
+            "{0} people couldn't be added",
+        );
         div()
             .debug_selector(|| "channel-people-failed".to_owned())
             .size_full()
@@ -1481,7 +1485,7 @@ impl ChannelDialog {
                 "channel-people-close",
                 Button::new("channel-people-close")
                     .outline()
-                    .label("Close")
+                    .label(tr("Close"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.finish(group.clone(), thread.clone(), cx);
                     })),

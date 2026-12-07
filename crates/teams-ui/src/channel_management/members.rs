@@ -153,7 +153,7 @@ impl ChannelManagement {
         if self.members.loading {
             return form.child(team_dialogs::waiting(
                 "channel-members-loading",
-                "Loading channel members…",
+                tr("Loading channel members…"),
                 palette,
             ));
         }
@@ -205,9 +205,9 @@ impl ChannelManagement {
             }
         }
         if !private {
-            form = form.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(
+            form = form.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
                 "Everyone on the team has access to this standard channel. Team owners are channel moderators.",
-            ));
+            )));
         }
         for (index, member) in self.members.listed.iter().enumerate() {
             form = form.child(self.member_row(index, member, palette, cx));
@@ -220,13 +220,13 @@ impl ChannelManagement {
             && !self.team.archived
             && !self.channel.about.archived;
         let private = self.channel.kind != ChannelKind::Standard;
-        let label = if member.owner {
+        let label = tr(if member.owner {
             "Owner"
         } else if member.guest {
             "Guest"
         } else {
             "Member"
-        };
+        });
         let mut row = div()
             .flex()
             .items_center()
@@ -276,11 +276,11 @@ impl ChannelManagement {
             row = row.child(selected_by(
                 format!("channel-member-moderator-{index}"),
                 Button::new(SharedString::from(format!("channel-member-moderator-{index}")))
-                    .label(if moderator {
+                    .label(tr(if moderator {
                         "Make moderator"
                     } else {
                         "Remove moderator"
-                    })
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_member(
                             ChannelChange::Moderator {
@@ -304,11 +304,11 @@ impl ChannelManagement {
                     .items_center()
                     .justify_end()
                     .gap_2()
-                    .child("Remove this person from the channel?")
+                    .child(tr("Remove this person from the channel?"))
                     .child(selected_by(
                         "channel-member-remove-cancel",
                         Button::new("channel-member-remove-cancel")
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.members.remove = None;
                                 cx.notify();
@@ -317,7 +317,7 @@ impl ChannelManagement {
                     .child(selected_by(
                         "channel-member-remove-confirm",
                         Button::new("channel-member-remove-confirm")
-                            .label("Remove")
+                            .label(tr("Remove"))
                             .danger()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.change_member(ChannelChange::RemoveMember { mri: mri.clone() }, cx);

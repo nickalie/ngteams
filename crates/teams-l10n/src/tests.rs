@@ -16,6 +16,13 @@ fn placeholders(text: &str) -> Vec<&str> {
     found
 }
 
+/// The whitespace a text starts and ends with: a fragment joined to others keeps its English's.
+fn edges(text: &str) -> (&str, &str) {
+    let start = &text[..text.len() - text.trim_start().len()];
+    let end = &text[text.trim_end().len()..];
+    (start, end)
+}
+
 #[test]
 fn english_is_the_default_and_its_text_is_the_key_itself() {
     assert_eq!(Language::default(), Language::English);
@@ -37,7 +44,11 @@ fn every_table_entry_is_whole_and_keeps_its_placeholders() {
     let mut seen: HashMap<&str, &str> = HashMap::new();
     for (english, russian) in ru::TABLES.iter().flat_map(|words| words.iter()) {
         assert!(!english.is_empty() && !russian.trim().is_empty(), "{english:?}");
-        assert_eq!(russian.trim(), *russian, "{english:?}: spaces around {russian:?}");
+        assert_eq!(
+            edges(english),
+            edges(russian),
+            "{english:?}: other spaces around {russian:?}"
+        );
         assert_eq!(
             placeholders(english),
             placeholders(russian),
@@ -56,6 +67,21 @@ fn every_table_entry_is_whole_and_keeps_its_placeholders() {
         for form in forms {
             assert!(form.contains("{0}"), "{other:?} → {form:?}");
         }
+    }
+}
+
+#[test]
+fn a_word_in_a_context_takes_that_context_s_russian_else_its_own() {
+    assert_eq!(translate_in_context(Language::Russian, "call", "Speaker"), "Докладчик");
+    assert_eq!(translate_in_context(Language::Russian, "nowhere", "Chat"), "Чат");
+    assert_eq!(translate_in_context(Language::English, "call", "Speaker"), "Speaker");
+    for (context, english, russian) in ru::IN_CONTEXT {
+        assert!(!context.is_empty() && !english.is_empty() && !russian.is_empty());
+        assert_eq!(
+            placeholders(english),
+            placeholders(russian),
+            "{english:?} in {context:?}"
+        );
     }
 }
 

@@ -44,6 +44,7 @@ pub use teams_app::admin::{AdminProblem, MIN_PASSWORD, NewAccount, SHORT_PASSWOR
 
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, trf};
 use crate::team_dialogs::{buttons, problem, surface, title};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -83,7 +84,7 @@ pub(crate) fn badge(words: &'static str, color: u32) -> gpui::Div {
         .border_color(rgb(color))
         .text_xs()
         .text_color(rgb(color))
-        .child(words)
+        .child(tr(words))
 }
 
 /// Whether `text` reads as a user name (`name@domain`, no spaces).
@@ -285,7 +286,7 @@ impl UserDialog {
                     .update(cx, |field, cx| field.set_value(password, window, cx));
                 self.problem = None;
             }
-            Err(_) => self.problem = Some("A password couldn't be made up. Type one.".into()),
+            Err(_) => self.problem = Some(tr("A password couldn't be made up. Type one.").into()),
         }
         cx.notify();
     }
@@ -349,7 +350,7 @@ impl UserDialog {
         }
         if let Some((words, kind)) = self.form_problem(cx) {
             self.trace.record(&TraceLine::new("user-admin", "failed").kind(kind));
-            self.say(words.into(), cx);
+            self.say(tr(words).into(), cx);
             return;
         }
         let (upn, display_name, typed) = self.values(cx);
@@ -454,7 +455,7 @@ impl UserDialog {
     }
 
     fn label(words: &'static str) -> gpui::Div {
-        div().text_sm().child(words)
+        div().text_sm().child(tr(words))
     }
 
     fn tick(
@@ -467,7 +468,7 @@ impl UserDialog {
         selected_by(
             id,
             Checkbox::new(id)
-                .label(words)
+                .label(tr(words))
                 .checked(checked)
                 .on_click(cx.listener(move |this, checked: &bool, _, cx| set(this, *checked, cx))),
         )
@@ -559,7 +560,7 @@ impl UserDialog {
                 .text_sm()
                 .line_clamp(3)
                 .text_ellipsis()
-                .child(format!("Give {} this password. It isn't shown again.", short(to))),
+                .child(trf("Give {0} this password. It isn't shown again.", &[&short(to)])),
             div()
                 .flex()
                 .items_center()
@@ -593,7 +594,7 @@ impl UserDialog {
             div()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child("They're signed out everywhere and sign in with the new password."),
+                .child(tr("They're signed out everywhere and sign in with the new password.")),
             Self::label("New password"),
             self.password_row(cx),
             Self::tick(
@@ -610,12 +611,12 @@ impl UserDialog {
     fn words(&self) -> (String, &'static str) {
         let name = short(&self.shown_name());
         match self.kind {
-            DialogKind::Add if self.given.is_some() => ("User added".to_owned(), "Done"),
-            DialogKind::Add => ("Add a user".to_owned(), "Add"),
-            DialogKind::Edit => (format!("Edit {name}"), "Save"),
-            DialogKind::Reset if self.given.is_some() => ("Password reset".to_owned(), "Done"),
-            DialogKind::Reset => (format!("Reset {name}'s password"), "Reset password"),
-            DialogKind::Delete => (format!("Delete {name}?"), "Delete"),
+            DialogKind::Add if self.given.is_some() => (tr("User added").to_owned(), "Done"),
+            DialogKind::Add => (tr("Add a user").to_owned(), "Add"),
+            DialogKind::Edit => (trf("Edit {0}", &[&name]), "Save"),
+            DialogKind::Reset if self.given.is_some() => (tr("Password reset").to_owned(), "Done"),
+            DialogKind::Reset => (trf("Reset {0}'s password", &[&name]), "Reset password"),
+            DialogKind::Delete => (trf("Delete {0}?", &[&name]), "Delete"),
         }
     }
 
@@ -629,7 +630,7 @@ impl UserDialog {
                 "user-dialog-reset",
                 Button::new("user-dialog-reset")
                     .outline()
-                    .label("Reset password")
+                    .label(tr("Reset password"))
                     .disabled(self.busy)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(UserDialogEvent::Open(DialogKind::Reset)))),
             ),
@@ -637,7 +638,7 @@ impl UserDialog {
                 "user-dialog-delete",
                 Button::new("user-dialog-delete")
                     .danger()
-                    .label("Delete user")
+                    .label(tr("Delete user"))
                     .disabled(self.busy)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(UserDialogEvent::Open(DialogKind::Delete)))),
             ),
@@ -647,7 +648,7 @@ impl UserDialog {
     fn footer(&self, confirm: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         let can_confirm = self.given.is_some() || self.can_confirm(cx);
         let confirming = Button::new("user-dialog-confirm")
-            .label(confirm)
+            .label(tr(confirm))
             .disabled(!can_confirm)
             .tab_stop(can_confirm)
             .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)));
@@ -664,7 +665,7 @@ impl UserDialog {
                     "user-dialog-cancel",
                     Button::new("user-dialog-cancel")
                         .outline()
-                        .label("Cancel")
+                        .label(tr("Cancel"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(UserDialogEvent::Closed))),
                 ))
@@ -691,9 +692,9 @@ impl Render for UserDialog {
                 DialogKind::Add => self.add_form(cx),
                 DialogKind::Edit => self.edit_form(cx),
                 DialogKind::Reset => self.reset_form(palette, cx),
-                DialogKind::Delete => vec![div().text_sm().child(
+                DialogKind::Delete => vec![div().text_sm().child(tr(
                     "They're signed out everywhere and can't sign in again. Their messages stay. This can't be undone.",
-                )],
+                ))],
             },
         };
         surface("user-dialog", palette, window)
@@ -788,7 +789,7 @@ impl ManageUsers {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
         let searching = cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.read_from_start(PAUSE, cx);
@@ -1092,7 +1093,7 @@ impl ManageUsers {
                 Button::new("users-add")
                     .primary()
                     .icon(Glyph::USER_PLUS.icon())
-                    .label("Add user")
+                    .label(tr("Add user"))
                     .on_click(cx.listener(|this, _, window, cx| this.open(DialogKind::Add, None, window, cx))),
             ))
     }
@@ -1117,18 +1118,18 @@ impl ManageUsers {
                     "users-retry",
                     Button::new("users-retry")
                         .outline()
-                        .label("Try again")
+                        .label(tr("Try again"))
                         .on_click(cx.listener(|this, _, _, cx| this.read_from_start(Duration::ZERO, cx))),
                 ))
                 .into_any_element();
         }
         if self.loading {
-            return note("Loading users…".into())
+            return note(tr("Loading users…").into())
                 .debug_selector(|| "users-loading".to_owned())
                 .child(Spinner::new().with_size(Size::Medium))
                 .into_any_element();
         }
-        note("No users match your search.".into())
+        note(tr("No users match your search.").into())
             .debug_selector(|| "users-none".to_owned())
             .into_any_element()
     }
@@ -1180,7 +1181,7 @@ impl ManageUsers {
                     "users-more",
                     Button::new("users-more")
                         .outline()
-                        .label("Show more")
+                        .label(tr("Show more"))
                         .disabled(self.loading)
                         .on_click(cx.listener(|this, _, _, cx| this.read_more(cx))),
                 ))
@@ -1204,7 +1205,7 @@ impl Render for ManageUsers {
                     div()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child("Add the people who use this server, and choose who can manage it."),
+                        .child(tr("Add the people who use this server, and choose who can manage it.")),
                 )
                 .child(self.toolbar(cx))
                 .child(self.list(palette, window, cx))

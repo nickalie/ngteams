@@ -170,13 +170,13 @@ impl Backend {
     /// The tool's name, as a notice says it.
     #[must_use]
     pub fn tool(self) -> &'static str {
-        match self {
+        teams_l10n::tr(match self {
             Self::Claude => "Claude Code",
             Self::Codex => "The Codex CLI",
             Self::Anthropic => "The Anthropic API",
             Self::OpenAi => "The OpenAI API",
             Self::Compatible => "The OpenAI-compatible API",
-        }
+        })
     }
 
     /// Who the tool sends what it is given to.
@@ -185,7 +185,7 @@ impl Backend {
         match self {
             Self::Claude | Self::Anthropic => "Anthropic",
             Self::Codex | Self::OpenAi => "OpenAI",
-            Self::Compatible => "the API's server",
+            Self::Compatible => teams_l10n::tr("the API's server"),
         }
     }
 

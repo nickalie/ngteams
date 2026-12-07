@@ -38,3 +38,11 @@ pub const PLURALS: &[&[(&str, [&str; 3])]] = &[
     workflows::PLURALS,
     app::PLURALS,
 ];
+
+/// Words that mean different things in different places (`crate::trc`): the place, the English and its Russian there.
+pub const IN_CONTEXT: &[(&str, &str, &str)] = &[
+    ("call", "Speaker", "Докладчик"),
+    ("call", "Start", "Запустить"),
+    ("call", "End", "Завершить"),
+    ("date range", "To", "До"),
+];

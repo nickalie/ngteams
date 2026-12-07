@@ -34,7 +34,7 @@ impl CallStage {
         let trigger = toolbar::frame_button("call-share", palette, cx)
             .h(px(48.0))
             .child(toolbar::tool_face(Glyph::SCREEN_SHARE, self.caption("Share")))
-            .tooltip_with_action("Share content", &OpenShareCall, None);
+            .tooltip_with_action(tr("Share content"), &OpenShareCall, None);
         let mut popover = Popover::new("call-share-menu")
             .appearance(false)
             .overlay_closable(false)
@@ -103,7 +103,7 @@ fn share_content(cx: &App) -> AnyElement {
             div()
                 .text_base()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Share content"),
+                .child(tr("Share content")),
         )
         .child(
             div()
@@ -126,13 +126,13 @@ fn share_content(cx: &App) -> AnyElement {
                             div()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Screen, window, or tab"),
+                                .child(tr("Screen, window, or tab")),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("Choose what you want to share"),
+                                .child(tr("Choose what you want to share")),
                         ),
                 ),
         )
@@ -166,9 +166,17 @@ fn stop_sharing(caption: &'static str, palette: Palette, cx: &mut Context<CallSt
         .cursor_pointer()
         .text_color(rgb(palette.on_frame))
         .hover(move |tool| tool.bg(rgb(palette.on_frame).opacity(0.12)))
-        .tooltip(|window, cx| Tooltip::new("Stop sharing").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new(tr("Stop sharing")).build(window, cx))
         .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::ToggleShare, cx)))
         .child(mark)
-        .when(!caption.is_empty(), |tool| tool.child(div().text_xs().child(caption)))
+        .when(!caption.is_empty(), |tool| {
+            tool.child(
+                div()
+                    .max_w(px(toolbar::CAPTION_MAX_WIDTH))
+                    .truncate()
+                    .text_xs()
+                    .child(caption),
+            )
+        })
         .into_any_element()
 }

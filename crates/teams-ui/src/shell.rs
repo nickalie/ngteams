@@ -83,6 +83,7 @@ use crate::global_search::{self, GlobalSearch, GlobalSearchEvent, Mode as Search
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
 use crate::join_team::{JoinTeam, JoinTeamEvent};
 use crate::keyboard::{self, PopupFocus};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::manage_team::{ManageTab, ManageTeam, ManageTeamEvent};
 use crate::models::{Account, Models};
 use crate::own_presence::{self, OwnPresence};
@@ -1174,7 +1175,7 @@ impl Shell {
             let read = reply.await;
             let _ = this.update(cx, |this, cx| match read {
                 Ok(Some(details)) => {
-                    let title = title.or(details.title).unwrap_or_else(|| "Meeting".to_owned());
+                    let title = title.or(details.title).unwrap_or_else(|| tr("Meeting").to_owned());
                     this.open_prejoin(
                         MeetingToJoin::Chat {
                             chat,
@@ -1632,7 +1633,7 @@ impl Shell {
             return Some(Self::meet_now_button(schedules, cx));
         }
         let button = icon_button("channel-join-meeting", Glyph::VIDEO, "Join the channel's meeting")
-            .label("Join")
+            .label(tr("Join"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| this.join_channel_meeting(cx)));
         Some(selected_by("channel-join-meeting", button).into_any_element())
@@ -1642,7 +1643,7 @@ impl Shell {
     /// now, and Schedule a meeting where the channel can hold one: `schedules`).
     fn meet_now_button(schedules: bool, cx: &mut Context<Self>) -> AnyElement {
         let meet = icon_button("channel-meet-now", Glyph::VIDEO, "Start a meeting in this channel now")
-            .label("Meet now")
+            .label(tr("Meet now"))
             .on_click(cx.listener(|this, _, _, cx| this.meet_now(cx)));
         let shell = cx.entity().downgrade();
         let caret = icon_button("channel-meet-menu", Glyph::CHEVRON_DOWN, "More ways to meet").dropdown_menu(
@@ -1699,14 +1700,14 @@ impl Shell {
             "meeting" => (
                 "chat-join-meeting",
                 icon_button_with_key("chat-join-meeting", Glyph::VIDEO, "Join the meeting", &JoinCall)
-                    .label("Join")
+                    .label(tr("Join"))
                     .primary(),
                 Self::join_call,
             ),
             "join" => (
                 "chat-join",
                 icon_button_with_key("chat-join", Glyph::PHONE, "Join the call", &JoinCall)
-                    .label("Join")
+                    .label(tr("Join"))
                     .primary(),
                 Self::join_call,
             ),
@@ -2405,7 +2406,7 @@ impl Shell {
                         .bg(rgb(palette.surface))
                         .text_color(rgb(palette.foreground))
                         .shadow_lg()
-                        .child(words.clone()),
+                        .child(tr_shared(words.clone())),
                 )
         })
     }
@@ -2425,7 +2426,7 @@ impl Shell {
             "activity-undo-app",
             Button::new("activity-undo-app")
                 .ghost()
-                .label("Undo")
+                .label(tr("Undo"))
                 .text_color(rgb(palette.brand))
                 .on_click(cx.listener(|this, _, _, cx| this.undo_activity_app(cx))),
         );
@@ -2462,7 +2463,7 @@ impl Shell {
                             .flex_1()
                             .min_w_0()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(words),
+                            .child(tr_shared(words)),
                     )
                     .child(close),
             )
@@ -2512,7 +2513,7 @@ impl Shell {
             this.dialog_return.give_back(window, cx);
             match event {
                 ShareFileEvent::Closed => {}
-                ShareFileEvent::Shared(name) => this.show_done_toast(format!("You've shared {name}").into(), cx),
+                ShareFileEvent::Shared(name) => this.show_done_toast(trf("You've shared {0}", &[name]).into(), cx),
             }
             cx.notify();
         });
@@ -3344,7 +3345,7 @@ impl Shell {
                         .bg(rgb(palette.on_frame).opacity(0.15))
                         .text_color(rgb(palette.on_frame))
                 })
-                .tooltip(|window, cx| Tooltip::new("Add an account").build(window, cx))
+                .tooltip(|window, cx| Tooltip::new(tr("Add an account")).build(window, cx))
                 .on_click(move |_, _, cx| {
                     if let Some(accounts) = &accounts {
                         accounts.update(cx, Accounts::ask_add);
@@ -3469,9 +3470,9 @@ impl Shell {
                 .pt_1()
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
-                .child(SharedString::from(format!(
-                    "Reported: {}",
-                    own_presence::reporting_label(reporting)
+                .child(SharedString::from(trf(
+                    "Reported: {0}",
+                    &[&own_presence::reporting_label(reporting)],
                 )))
         });
         let failure = self
@@ -3484,10 +3485,9 @@ impl Shell {
                     .pt_1()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(SharedString::from(format!(
-                        "Not reported ({}): {}",
-                        own_presence::kind(failure.status),
-                        failure.why
+                    .child(SharedString::from(trf(
+                        "Not reported ({0}): {1}",
+                        &[&own_presence::kind(failure.status), &failure.why],
                     )))
             });
         let parts = self.account_menu_parts(palette, cx);
@@ -3550,7 +3550,7 @@ impl Shell {
                     .filter(|(view, _)| view.read(cx).channel() == id.as_str());
                 // Teams' header: the team's tile, the channel's name; a channel the list doesn't know yet says so plainly
                 let (lead, title) = shown.filter(|(_, chosen)| !chosen.team.is_empty()).map_or_else(
-                    || (None, SharedString::from("Channel")),
+                    || (None, SharedString::from(tr("Channel"))),
                     |(_, chosen)| (self.team_face(id, palette, cx), chosen.name.clone()),
                 );
                 let join = self.channel_join_button(id, cx);
@@ -3603,7 +3603,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = self.list.read(cx).row(id);
-        let name = row.map_or_else(|| SharedString::from("Chat"), |row| row.name.clone());
+        let name = row.map_or_else(|| SharedString::from(tr("Chat")), |row| row.name.clone());
         let face = row.map(|row| crate::chat_list::chat_avatar(row, palette, Size::Small, HEADER_AVATAR));
         let chat = self.chat.clone().filter(|chat| chat.read(cx).conversation() == id);
         let presence = self.header_presence(cx).map(|availability| {
@@ -3714,16 +3714,16 @@ fn no_chat(palette: Palette, cx: &App) -> gpui::Div {
                 .text_xl()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.foreground))
-                .child("No chat open"),
+                .child(tr("No chat open")),
         )
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .child("Choose one from the list, or press")
+                .child(tr("Choose one from the list, or press"))
                 .child(Kbd::new(gpui::Keystroke::parse(secondary!("k")).unwrap_or_default()).outline())
-                .child("to find one"),
+                .child(tr("to find one")),
         );
     div()
         .size_full()
@@ -3746,7 +3746,7 @@ fn meet_menu_row(what: &'static str, glyph: Glyph, label: &'static str) -> Popup
             .items_center()
             .gap_2()
             .child(glyph.icon().size(px(14.0)))
-            .child(label)
+            .child(tr(label))
     })
 }
 

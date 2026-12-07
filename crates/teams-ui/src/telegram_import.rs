@@ -24,6 +24,7 @@ use teams_auth::secrets::Secret;
 use teams_core::telegram::token_form;
 
 use crate::icons::Glyph;
+use crate::l10n::{tr, tr_shared};
 use crate::stickers::telegram::{BotToken, set_name};
 use crate::theme::{self, Palette};
 
@@ -121,7 +122,7 @@ impl TelegramImport {
     /// The panel, its link field focused; it looks for a kept token in the background.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let link = cx.new(|cx| InputState::new(window, cx).placeholder(LINK_HINT));
-        let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("Bot token"));
+        let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(tr("Bot token")));
         let enter = |this: &mut Self,
                      _: &Entity<InputState>,
                      event: &InputEvent,
@@ -422,7 +423,7 @@ impl TelegramImport {
                                     .size(px(14.0))
                                     .text_color(rgb(palette.muted_foreground)),
                             )
-                            .child(div().flex_1().child(TOKEN_SAVED)),
+                            .child(div().flex_1().child(tr(TOKEN_SAVED))),
                     )
                     .child(div().flex().gap_2().child(replace).child(remove));
             }
@@ -497,7 +498,7 @@ impl TelegramImport {
             .text_sm()
             .bg(rgb(background))
             .text_color(rgb(foreground))
-            .child(text)
+            .child(tr(text))
             .when(primary && focused, |element| {
                 element.child(outer_ring(press.selector(), palette))
             });
@@ -528,7 +529,7 @@ impl TelegramImport {
             .border_color(ring)
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(palette.hover)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Back").build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Back")).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.press(Press::Back, window, cx)))
             .child(
                 Glyph::ARROW_LEFT
@@ -560,11 +561,14 @@ fn label(text: &'static str, palette: Palette) -> gpui::Div {
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(palette.foreground))
-        .child(text)
+        .child(tr(text))
 }
 
 fn note(text: &'static str, palette: Palette) -> gpui::Div {
-    div().text_xs().text_color(rgb(palette.muted_foreground)).child(text)
+    div()
+        .text_xs()
+        .text_color(rgb(palette.muted_foreground))
+        .child(tr(text))
 }
 
 impl Render for TelegramImport {
@@ -575,7 +579,7 @@ impl Render for TelegramImport {
             div()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.foreground))
-                .child(TITLE),
+                .child(tr(TITLE)),
         );
         let link = div().flex().flex_col().gap_1().child(label("Link", palette)).child(
             div()
@@ -588,7 +592,7 @@ impl Render for TelegramImport {
                 .debug_selector(|| "telegram-import-problem".to_owned())
                 .text_sm()
                 .text_color(rgb(theme::DANGER))
-                .child(problem)
+                .child(tr_shared(problem))
         });
         let buttons = self.buttons(window, cx);
         div()

@@ -15,6 +15,7 @@ use teams_auth::admin::{AdminApp, AdminUser, AppChanges, BotAuthMode, MAX_PACKAG
 
 use super::sdk::Sdk;
 use super::{AppAdmin, AppProblem, BotConnection, BotForm, MAX_BOT_NAME};
+use crate::l10n::tr;
 use crate::trace::{TraceLine, ViewTrace};
 
 /// How long the people search waits after the typing.
@@ -149,14 +150,14 @@ impl AppDialog {
     ) -> Self {
         let bot = app.as_ref().and_then(|app| app.bot.as_ref());
         let endpoint_value = bot.and_then(|bot| bot.endpoint.clone()).unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Made-up Helper"));
-        let description = cx.new(|cx| InputState::new(window, cx).placeholder("What the bot does"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Made-up Helper")));
+        let description = cx.new(|cx| InputState::new(window, cx).placeholder(tr("What the bot does")));
         let endpoint = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("https://bot.example.com/api/messages")
                 .default_value(endpoint_value)
         });
-        let people_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search people"));
+        let people_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search people")));
         let mut inputs: Vec<Subscription> = [&name, &description, &endpoint]
             .map(|field| {
                 cx.subscribe(field, |this: &mut Self, _, event: &InputEvent, cx| match event {
@@ -402,7 +403,7 @@ impl AppDialog {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(tr("Choose").into()),
             ..PathPromptOptions::default()
         });
         self.working = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -498,10 +499,10 @@ impl AppDialog {
                 }
             }
             DialogKind::Upload if self.package.is_none() => {
-                Some(("Choose a Teams app package (.zip) first.".into(), "no-package"))
+                Some((tr("Choose a Teams app package (.zip) first.").into(), "no-package"))
             }
             DialogKind::Access if !self.choices.everyone && self.users.is_empty() => Some((
-                "Choose at least one person, or let everyone use the app.".into(),
+                tr("Choose at least one person, or let everyone use the app.").into(),
                 "no-people",
             )),
             _ => None,

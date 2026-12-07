@@ -78,6 +78,7 @@ pub use session::{Limits, Outcome, Session, Spec};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, trf};
 use crate::local_ai::{AiChoice, Backend, Failure};
 use crate::settings::SettingsModel;
 use crate::theme::{self, Palette};
@@ -238,9 +239,9 @@ impl Offer {
     #[must_use]
     pub fn label(self) -> SharedString {
         match self {
-            Self::Translate => "Translate".into(),
+            Self::Translate => tr("Translate").into(),
             Self::SeeOriginal(from) => see_original(from).into(),
-            Self::SeeTranslation => "See translation".into(),
+            Self::SeeTranslation => tr("See translation").into(),
         }
     }
 }
@@ -248,8 +249,8 @@ impl Offer {
 /// "See original message", with the language it was written in when it is known.
 fn see_original(from: Option<&'static str>) -> String {
     from.map_or_else(
-        || "See original message".to_owned(),
-        |name| format!("See original message ({name})"),
+        || tr("See original message").to_owned(),
+        |name| trf("See original message ({0})", &[&tr(name)]),
     )
 }
 
@@ -314,16 +315,16 @@ impl Shown {
         let seeing_original = self.originals.contains(&message.id);
         match entry {
             Some(Entry::Translated { .. }) if seeing_original => Some(Mark::Original {
-                tip: format!("See translation ({target})").into(),
+                tip: trf("See translation ({0})", &[&tr(target)]).into(),
             }),
             Some(entry @ Entry::Translated { .. }) => Some(Mark::Translated {
                 tip: see_original(written_in(entry)).into(),
             }),
             Some(Entry::Original { .. }) if seeing_original => Some(Mark::Original {
-                tip: format!("See what you wrote ({target})").into(),
+                tip: trf("See what you wrote ({0})", &[&tr(target)]).into(),
             }),
             Some(Entry::Original { .. }) => Some(Mark::Translated {
-                tip: "See the message as sent".into(),
+                tip: tr("See the message as sent").into(),
             }),
             // asked for alone, Teams marks it as translated, its text as it is; a translated chat's shows unmarked
             Some(entry @ Entry::Same { .. }) if self.picked.is_some() => Some(Mark::Translated {
@@ -399,11 +400,11 @@ impl SendFailure {
     #[must_use]
     pub fn message(&self) -> String {
         match self {
-            Self::Tool(failure) => format!("Your message wasn't translated. {}", failure.message()),
-            Self::Unknown => {
-                "Your message wasn't translated: nobody else has written here yet, so the chat's language isn't known."
-                    .to_owned()
-            }
+            Self::Tool(failure) => trf("Your message wasn't translated. {0}", &[&failure.message()]),
+            Self::Unknown => tr(
+                "Your message wasn't translated: nobody else has written here yet, so the chat's language isn't known.",
+            )
+            .to_owned(),
         }
     }
 }
@@ -1541,7 +1542,7 @@ impl ChatTranslation {
         };
         let retry = model.clone();
         let again = Button::new("chat-translate-retry")
-            .label("Try again")
+            .label(tr("Try again"))
             .outline()
             .on_click(move |_, _, cx| retry.update(cx, ChatTranslation::retry));
         Some(
@@ -1564,7 +1565,7 @@ impl ChatTranslation {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(format!("This chat isn't being translated. {}", failure.message())),
+                        .child(trf("This chat isn't being translated. {0}", &[&failure.message()])),
                 )
                 .child(selected_by("chat-translate-retry", again))
                 .into_any_element(),

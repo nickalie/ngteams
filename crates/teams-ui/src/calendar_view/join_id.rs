@@ -16,6 +16,7 @@ use teams_core::{CalendarEvent, MeetingCode};
 use super::{CalendarView, CalendarViewEvent};
 use crate::calls::MeetingToJoin;
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::Palette;
 use crate::trace::TraceLine;
 
@@ -44,8 +45,8 @@ impl JoinIdForm {
 impl CalendarView {
     /// Join with an ID: the panel opens, the ID's box focused.
     pub fn open_join_id(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = cx.new(|cx| InputState::new(window, cx).placeholder("Type a meeting ID"));
-        let passcode = cx.new(|cx| InputState::new(window, cx).placeholder("Type a meeting passcode"));
+        let id = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a meeting ID")));
+        let passcode = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a meeting passcode")));
         id.update(cx, |input, cx| input.focus(window, cx));
         self.trace.record(&TraceLine::new("calendar", "join-id"));
         self.join_id = Some(JoinIdForm {
@@ -105,7 +106,7 @@ impl CalendarView {
             return;
         };
         let title = if event.subject.is_empty() {
-            "Meeting".to_owned()
+            tr("Meeting").to_owned()
         } else {
             event.subject.clone()
         };
@@ -131,13 +132,13 @@ impl CalendarView {
     /// The panel, while it is open: under the toolbar on the right, as Teams' flyout.
     pub(super) fn join_id_view(&self, palette: Palette, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
         let form = self.join_id.as_ref()?;
-        let label = |text: &'static str| div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(text);
+        let label = |text: &'static str| div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(text));
         let problem = form.problem.map(|problem| {
             div()
                 .debug_selector(|| "calendar-join-id-problem".to_owned())
                 .text_sm()
                 .text_color(rgb(crate::theme::DANGER))
-                .child(SharedString::from(problem))
+                .child(SharedString::from(tr(problem)))
         });
         Some(
             div()
@@ -165,7 +166,7 @@ impl CalendarView {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Join a meeting with an ID"),
+                                .child(tr("Join a meeting with an ID")),
                         )
                         .child(selected_by(
                             "calendar-join-id-close",
@@ -191,7 +192,7 @@ impl CalendarView {
                     div().flex().justify_end().child(selected_by(
                         "calendar-join-id-join",
                         Button::new("calendar-join-id-join")
-                            .label("Join meeting")
+                            .label(tr("Join meeting"))
                             .primary()
                             .spinning(form.finding)
                             .on_click(cx.listener(|this, _, _, cx| this.join_by_id(cx))),

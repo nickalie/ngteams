@@ -58,6 +58,7 @@ use crate::bot_card::{self, CardBot, Line};
 use crate::clock::HourCycle;
 use crate::icons::{Glyph, Spinning as _};
 use crate::inline::{PictureSource, PictureState, picture};
+use crate::l10n::{dates, tr};
 use crate::rich_text::{self, Mentions, Rendered, tint};
 use crate::theme::{self, Palette};
 
@@ -534,12 +535,12 @@ fn answer_line(draw: &Draw<'_>, path: &str, line: &Line) -> AnyElement {
 #[must_use]
 pub fn bot_line(palette: Palette, selector: String, line: &Line, in_teams: Option<&str>) -> AnyElement {
     let (glyph, text, colour) = match line {
-        Line::Note(text) => (Glyph::INFO, text.clone(), palette.muted_foreground),
-        Line::Error(text) => (Glyph::CIRCLE_ALERT, text.clone(), theme::DANGER),
-        Line::SignIn => (Glyph::LOCK, bot_card::SIGN_IN_NEEDED.to_owned(), palette.foreground),
+        Line::Note(text) => (Glyph::INFO, tr(text).to_owned(), palette.muted_foreground),
+        Line::Error(text) => (Glyph::CIRCLE_ALERT, tr(text).to_owned(), theme::DANGER),
+        Line::SignIn => (Glyph::LOCK, tr(bot_card::SIGN_IN_NEEDED).to_owned(), palette.foreground),
         Line::Dialog => (
             Glyph::OPEN_OUT,
-            bot_card::DIALOG_IN_TEAMS.to_owned(),
+            tr(bot_card::DIALOG_IN_TEAMS).to_owned(),
             palette.foreground,
         ),
     };
@@ -683,7 +684,7 @@ fn media_view(draw: &Draw<'_>, path: &str, media: &Media, cx: &mut App) -> AnyEl
         .children(picture)
         .child(play)
         .cursor_pointer()
-        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(PLAYS_IN_BROWSER).build(window, cx))
+        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr(PLAYS_IN_BROWSER)).build(window, cx))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             if let Some(link) = &link {
@@ -978,12 +979,12 @@ pub fn expanded(text: &str, cycle: HourCycle) -> String {
         .map(|part| match part {
             TextPart::Text(text) => text.to_owned(),
             TextPart::Date { at_ms, format } => local(at_ms).map_or_else(String::new, |at| {
-                at.format(match format {
+                let format = tr(match format {
                     DateFormat::Compact => "%-m/%-d/%Y",
                     DateFormat::Short => "%a, %b %-d, %Y",
                     DateFormat::Long => "%A, %B %-d, %Y",
-                })
-                .to_string()
+                });
+                at.format(&dates::localize(format, &at)).to_string()
             }),
             TextPart::Time { at_ms } => {
                 local(at_ms).map_or_else(String::new, |at| at.format(cycle.time_of_day()).to_string())
@@ -1346,7 +1347,7 @@ fn action_button(draw: &Draw<'_>, key: &str, action: &Action, set: &[String]) ->
         button = button.selected(true);
     }
     match (&action.kind, asks, draw.bot) {
-        (ActionKind::Submit(_), false, _) => button = button.tooltip(RUNS_IN_TEAMS),
+        (ActionKind::Submit(_), false, _) => button = button.tooltip(tr(RUNS_IN_TEAMS)),
         (_, true, Some(bot)) => {
             let busy = bot.shown.busy.get(&draw.at).map(String::as_str);
             button = button.spinning(busy == Some(key)).disabled(busy.is_some());

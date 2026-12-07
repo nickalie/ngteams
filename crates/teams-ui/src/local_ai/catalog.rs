@@ -45,7 +45,7 @@ impl Listed {
     #[must_use]
     pub fn label(&self) -> String {
         if self.latest {
-            format!("{} (latest)", self.name)
+            crate::l10n::trf("{0} (latest)", &[&self.name])
         } else {
             self.name.clone()
         }

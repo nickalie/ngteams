@@ -11,6 +11,8 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::PathBuf;
 
+use crate::l10n::tr;
+
 /// What the printed page shows, each line as the form shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Printable {
@@ -45,7 +47,7 @@ fn escape(text: &str) -> String {
 #[must_use]
 pub fn page(event: &Printable) -> String {
     let title = if event.title.trim().is_empty() {
-        "Untitled event".to_owned()
+        tr("Untitled event").to_owned()
     } else {
         event.title.trim().to_owned()
     };
@@ -55,7 +57,7 @@ pub fn page(event: &Printable) -> String {
         rows.push(("Where", event.location.trim().to_owned()));
     }
     if event.online {
-        rows.push(("Meeting", "Microsoft Teams meeting".to_owned()));
+        rows.push(("Meeting", tr("Microsoft Teams meeting").to_owned()));
     }
     if !event.required.is_empty() {
         rows.push(("Required", event.required.join("; ")));
@@ -69,10 +71,15 @@ pub fn page(event: &Printable) -> String {
         rows.push(("Categories", event.categories.join(", ")));
     }
     if event.private {
-        rows.push(("Private", "Yes".to_owned()));
+        rows.push((super::private_word(), tr("Yes").to_owned()));
     }
     let table = rows.iter().fold(String::new(), |mut table, (name, value)| {
-        let _ = write!(table, "<tr><th>{name}</th><td>{}</td></tr>", escape(value));
+        let _ = write!(
+            table,
+            "<tr><th>{}</th><td>{}</td></tr>",
+            escape(tr(name)),
+            escape(value)
+        );
         table
     });
     let body = match &event.body_html {

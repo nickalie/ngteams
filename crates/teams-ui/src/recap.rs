@@ -24,6 +24,7 @@ use teams_proto::transcript::{Turn, find, paragraph_at, read_vtt, turns};
 use teams_store::Message;
 
 use crate::clock::HourCycle;
+use crate::l10n::{dates, tr, trf};
 
 /// The note over a transcript, as Teams words it.
 pub const AI_NOTICE: &str = "AI-generated content may be incorrect";
@@ -42,7 +43,7 @@ where
     let (start, end) = (local(start)?, local(end)?);
     Some(format!(
         "{} {} - {}",
-        start.format("%A, %B %-d, %Y"),
+        start.format(&dates::localize(tr("%A, %B %-d, %Y"), &start)),
         start.format(cycle.time_of_day()),
         end.format(cycle.time_of_day())
     ))
@@ -113,7 +114,7 @@ pub fn local_line_of(parts: &[RecapPart], indices: &[usize], cycle: HourCycle) -
 /// A part's name in the parts' row, counted from 1.
 #[must_use]
 pub fn part_label(index: usize) -> String {
-    format!("Part {}", index + 1)
+    trf("Part {0}", &[&(index + 1)])
 }
 
 /// Whether the parts' row shows: a meeting of two parts or more.

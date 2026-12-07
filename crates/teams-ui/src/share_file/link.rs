@@ -18,6 +18,7 @@ use teams_proto::chat::onedrive_page;
 
 use super::ShareFileDialog;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 use crate::trace::TraceLine;
 
@@ -95,7 +96,7 @@ impl ShareFileDialog {
             .hover(move |row| row.bg(rgb(palette.hover)))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.share_outside(cx)))
             .child(Glyph::SHARE.icon().size(px(16.0)))
-            .child(SHARE_OUTSIDE);
+            .child(tr(SHARE_OUTSIDE));
         Some(
             div()
                 .debug_selector(|| "share-file-more-menu".to_owned())
@@ -128,7 +129,7 @@ impl ShareFileDialog {
             "share-file-link-copy",
             Button::new("share-file-link-copy")
                 .outline()
-                .label(COPY)
+                .label(tr(COPY))
                 .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.to_string()))),
         );
         let permission = self
@@ -180,7 +181,7 @@ impl ShareFileDialog {
                     .flex_1()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(LINK_CREATED),
+                    .child(tr(LINK_CREATED)),
             )
             .child(close)
             .into_any_element()
@@ -225,7 +226,7 @@ impl ShareFileDialog {
                 .hover(gpui::Styled::underline)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.share_outside(cx)))
                 .child(Glyph::SETTINGS.icon().size(px(14.0)))
-                .child(SETTINGS)
+                .child(tr(SETTINGS))
         });
         div()
             .flex()

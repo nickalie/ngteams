@@ -20,6 +20,7 @@ use teams_core::{CallHealth, CallId};
 use super::{CallStage, PANE_WIDTH, Pane};
 use crate::clock::{self, HourCycle};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{plural, tr, trf};
 use crate::theme::Palette;
 
 /// How often the open pane reads the call's health again.
@@ -210,9 +211,9 @@ impl CallStage {
         let updated = latest.map(|(_, at)| {
             div()
                 .debug_selector(|| "call-health-updated".to_owned())
-                .child(SharedString::from(format!(
-                    "Last updated at: {}",
-                    at.format(seconds_format(clock::cycle(cx)))
+                .child(SharedString::from(trf(
+                    "Last updated at: {0}",
+                    &[&at.format(seconds_format(clock::cycle(cx)))],
                 )))
         });
         let health = latest.map(|(health, _)| health);
@@ -234,7 +235,7 @@ impl CallStage {
                     .gap_1()
                     .text_xs()
                     .text_color(rgb(palette.foreground))
-                    .child(intro)
+                    .child(tr(intro))
                     .children(updated),
             )
             .children(cards)
@@ -253,7 +254,7 @@ impl CallStage {
             div()
                 .text_sm()
                 .text_color(rgb(palette.foreground))
-                .child(SharedString::from(format!("{name}: {value}")))
+                .child(SharedString::from(format!("{}: {value}", tr(name))))
         });
         let content = div()
             .p_2p5()
@@ -276,7 +277,7 @@ impl CallStage {
             .hover(|style| style.bg(rgb(palette.selected)))
             .text_sm()
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child(section.more())
+            .child(tr(section.more()))
             .child(Glyph::CHEVRON_RIGHT.icon().size(px(16.0)))
             .on_click(cx.listener(move |this, _, _, cx| this.open_health_page(Some(section), cx)));
         div()
@@ -361,7 +362,8 @@ fn frame(
                         .flex_1()
                         .text_lg()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(title),
+                        .truncate()
+                        .child(tr(title)),
                 )
                 .child(close),
         )
@@ -391,7 +393,7 @@ fn title_with_info(
             .id(SharedString::from(format!("{selector}-info")))
             .text_color(rgb(palette.foreground))
             .child(Glyph::INFO.icon().size(px(14.0)))
-            .tooltip(move |window, cx| Tooltip::new(about).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tr(about)).build(window, cx))
     });
     div()
         .flex()
@@ -400,7 +402,7 @@ fn title_with_info(
         .text_sm()
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(palette.foreground))
-        .child(name)
+        .child(tr(name))
         .children(info)
 }
 
@@ -636,7 +638,7 @@ fn mbps(value: Option<f64>) -> SharedString {
 }
 
 fn packets(stream: Option<&StreamHealth>) -> SharedString {
-    known(stream.map(|stream| format!("{} packets", stream.packets)))
+    known(stream.map(|stream| plural(stream.packets, "{0} packets", "{0} packets")))
 }
 
 fn fps(stream: Option<&StreamHealth>) -> SharedString {
@@ -663,6 +665,6 @@ fn processing(stream: Option<&StreamHealth>) -> SharedString {
     known(
         stream
             .and_then(|stream| stream.hardware)
-            .map(|hardware| if hardware { "Hardware" } else { "Software" }.to_owned()),
+            .map(|hardware| tr(if hardware { "Hardware" } else { "Software" }).to_owned()),
     )
 }

@@ -23,6 +23,7 @@ use teams_store::OutboxState;
 
 use super::super::{SettingsView, caption};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::people::{Shown, avatar};
 use crate::theme::{self, Palette};
 use crate::workflow_dialog::owners::starting_with;
@@ -319,11 +320,11 @@ impl SettingsView {
                     .gap_4()
                     .child(Glyph::CONTACT.icon().size(px(18.0)).mt_0p5().flex_none())
                     .child(
-                        div().flex_1().min_w_0().flex().flex_col().child(TITLE).child(
+                        div().flex_1().min_w_0().flex().flex_col().child(tr(TITLE)).child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child(DESCRIPTION),
+                                .child(tr(DESCRIPTION)),
                         ),
                     ),
             )
@@ -340,7 +341,7 @@ impl SettingsView {
         if !needed {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Add people"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Add people")));
         let subscription = cx.subscribe(&input, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.searched(cx);
@@ -390,18 +391,18 @@ impl SettingsView {
                         .debug_selector(|| "status-loading".to_owned())
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child("Loading…"),
+                        .child(tr("Loading…")),
                 )
                 .into_any_element(),
             Follows::Failed => list
                 .child(
                     caption("status-unread", theme::DANGER)
                         .px_0()
-                        .child("The people you follow couldn't be loaded.")
+                        .child(tr("The people you follow couldn't be loaded."))
                         .child(selected_by(
                             "status-retry",
                             gpui_component::button::Button::new("status-retry")
-                                .label("Try again")
+                                .label(tr("Try again"))
                                 .outline()
                                 .xsmall()
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -440,7 +441,7 @@ impl SettingsView {
                 icon_button(
                     SharedString::from(id),
                     Glyph::X,
-                    format!("Turn off notifications for {name}"),
+                    trf("Turn off notifications for {0}", &[&name]),
                 )
                 .small()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.unfollow(remove.clone(), cx))),
@@ -473,15 +474,17 @@ fn said_line(said: Option<&Said>, palette: Palette) -> Option<AnyElement> {
                     .size(px(14.0))
                     .text_color(rgb(theme::SUCCESS)),
             )
-            .child(SharedString::from(format!(
-                "You are now following the presence of {name}"
+            .child(SharedString::from(trf(
+                "You are now following the presence of {0}",
+                &[&name],
             ))),
         Said::Failed(name) => caption("status-failed", theme::DANGER)
             .px_0()
             .pb_0()
             .child(Glyph::CIRCLE_ALERT.icon().size(px(14.0)))
-            .child(SharedString::from(format!(
-                "The status notifications for {name} couldn't be changed. Try again."
+            .child(SharedString::from(trf(
+                "The status notifications for {0} couldn't be changed. Try again.",
+                &[&name],
             ))),
     };
     Some(line.into_any_element())
@@ -502,7 +505,7 @@ fn found_list(found: &[TeamPerson], palette: Palette, cx: &mut Context<SettingsV
         .occlude();
     if found.is_empty() {
         return list
-            .child(div().px_3().py_2().text_sm().child("No people found."))
+            .child(div().px_3().py_2().text_sm().child(tr("No people found.")))
             .into_any_element();
     }
     list.children(found.iter().take(FOUND).map(|person| {
@@ -557,6 +560,6 @@ pub(crate) fn breadcrumb(palette: Palette, cx: &mut Context<SettingsView>) -> An
                 .size(px(18.0))
                 .text_color(rgb(palette.muted_foreground)),
         )
-        .child(TITLE)
+        .child(tr(TITLE))
         .into_any_element()
 }

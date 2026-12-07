@@ -344,7 +344,7 @@ impl WorkflowDialog {
             .and_then(|simple| simple.fields.get(index))
             .map(|field| &field.choices);
         let list = if matches!(choices, Some(Choices::Loading)) {
-            list.child(div().px_3().py_2().pl(px(38.0)).child("Loading…"))
+            list.child(div().px_3().py_2().pl(px(38.0)).child(tr("Loading…")))
         } else if matches!(choices, Some(Choices::Failed)) && rows.is_empty() {
             list.child(
                 div()
@@ -352,10 +352,10 @@ impl WorkflowDialog {
                     .px_3()
                     .py_2()
                     .pl(px(38.0))
-                    .child("The options could not be loaded."),
+                    .child(tr("The options could not be loaded.")),
             )
         } else if rows.is_empty() {
-            list.child(div().px_3().py_2().pl(px(38.0)).child(empty))
+            list.child(div().px_3().py_2().pl(px(38.0)).child(tr(empty)))
         } else {
             list.children(rows.iter().map(|(value, name)| {
                 let row = format!("{selector}-{value}");
@@ -409,7 +409,7 @@ fn site_row(input: Entity<InputState>, selector: &str, palette: Palette) -> gpui
         .pl(px(38.0))
         .cursor_pointer()
         .text_color(rgb(palette.brand))
-        .child("Enter a site URL")
+        .child(tr("Enter a site URL"))
         .on_click(start)
 }
 

@@ -179,9 +179,9 @@ impl CallStage {
     ) -> AnyElement {
         let lobby = (!active.lobby.is_empty()).then(|| self.lobby_section(&active.lobby, palette, cx));
         let heading = if active.is_meeting() {
-            format!("In this meeting ({})", self.in_call_count(active))
+            trf("In this meeting ({0})", &[&self.in_call_count(active)])
         } else {
-            format!("Currently in this call ({})", self.in_call_count(active))
+            trf("Currently in this call ({0})", &[&self.in_call_count(active)])
         };
         let mute_all = self.mute_all_button(active, cx);
         let in_call = self.section_heading(Section::InCall, heading, mute_all, palette, cx);
@@ -285,7 +285,7 @@ impl CallStage {
                 .outline()
                 .small()
                 .icon(Glyph::USER_PLUS.icon())
-                .label("Share invite")
+                .label(tr("Share invite"))
                 .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu: PopupMenu, _, _| {
                     let (stage, link) = (stage.clone(), link.clone());
                     menu.min_w(px(220.0)).item(
@@ -296,7 +296,7 @@ impl CallStage {
                                 .items_center()
                                 .gap_2()
                                 .child(Glyph::LINK.icon().size(px(14.0)))
-                                .child("Copy meeting link")
+                                .child(tr("Copy meeting link"))
                         })
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
@@ -319,7 +319,7 @@ impl CallStage {
                             .debug_selector(|| "call-link-copied".to_owned())
                             .text_xs()
                             .text_color(rgb(palette.muted_foreground))
-                            .child("Link copied"),
+                            .child(tr("Link copied")),
                     )
                 })
                 .into_any_element(),
@@ -349,13 +349,13 @@ impl CallStage {
                     .on_click(cx.listener(move |this, _, _, cx| this.ask(ask.clone(), cx))),
             )
         });
-        let state = if invited.declined.is_some() {
+        let state = tr(if invited.declined.is_some() {
             "Declined"
         } else if invited.no_response {
             "No response"
         } else {
             "Calling…"
-        };
+        });
         let row = invited_key(index);
         let selector = row.clone();
         let drawn = div()
@@ -424,9 +424,9 @@ impl CallStage {
             return None;
         }
         let heading = if meeting {
-            format!("Others invited ({})", out.len())
+            trf("Others invited ({0})", &[&out.len()])
         } else {
-            format!("People added to the chat ({})", out.len())
+            trf("People added to the chat ({0})", &[&out.len()])
         };
         let folded = self.people_keys.folded(Section::Others);
         let heading = self.section_heading(Section::Others, heading, None, palette, cx);
@@ -487,7 +487,7 @@ impl CallStage {
                 Button::new(SharedString::from(id))
                     .outline()
                     .xsmall()
-                    .label("Request to join")
+                    .label(tr("Request to join"))
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                         // the keyboard follows the person to "In this meeting": a second Enter asks nobody else
                         if event.is_keyboard() {
@@ -533,7 +533,7 @@ impl CallStage {
                                 .truncate()
                                 .text_xs()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("No response"),
+                                .child(tr("No response")),
                         )
                     }),
             )
@@ -569,7 +569,7 @@ impl CallStage {
                 Button::new("call-lobby-admit-all")
                     .ghost()
                     .xsmall()
-                    .label("Admit all")
+                    .label(tr("Admit all"))
                     .text_color(rgb(palette.brand))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         for waiting in &everyone {
@@ -585,7 +585,7 @@ impl CallStage {
             )
             .into_any_element()
         });
-        let heading = format!("Waiting in lobby ({})", waiting.len());
+        let heading = trf("Waiting in lobby ({0})", &[&waiting.len()]);
         let heading = self.section_heading(Section::Lobby, heading, admit_all, palette, cx);
         let shown = !self.people_keys.folded(Section::Lobby);
         div()
@@ -706,7 +706,7 @@ impl CallStage {
             .text_color(rgb(palette.muted_foreground))
             .on_click(cx.listener(move |this, _, _, cx| this.fold_section(section, cx)))
             .child(chevron.icon().size(px(12.0)))
-            .child(SharedString::from(text));
+            .child(div().min_w_0().truncate().child(SharedString::from(text)));
         div()
             .h(px(32.0))
             .px_2()
@@ -808,7 +808,15 @@ pub(super) fn side_pane(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_lg()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(tr(title)),
+                )
                 .child(close),
         )
 }
@@ -910,7 +918,7 @@ fn name_and_role(name: SharedString, organizer: bool, palette: Palette) -> gpui:
                     .debug_selector(|| "call-roster-organizer".to_owned())
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Organizer"),
+                    .child(tr("Organizer")),
             )
         })
 }
@@ -935,7 +943,7 @@ fn self_row(
             people::avatar(name.as_ref(), Some(picture), Size::Small)
                 .debug_selector(|| "call-roster-self-picture".to_owned())
                 .into_any_element(),
-            name.unwrap_or_else(|| SharedString::from("You")),
+            name.unwrap_or_else(|| SharedString::from(tr("You"))),
         ),
         (Some(name), None) => (
             people::avatar(Some(&name), None, Size::Small)
@@ -955,7 +963,7 @@ fn self_row(
                 .text_color(rgb(palette.brand))
                 .child(Glyph::USER.icon().size(px(14.0)))
                 .into_any_element(),
-            SharedString::from("You"),
+            SharedString::from(tr("You")),
         ),
     };
     div()

@@ -255,15 +255,15 @@ fn escape(key: &str) -> String {
 }
 fn title(key: &str) -> String {
     match key {
-        "body/messageBody" => "Message".to_owned(),
-        "dataset" => "SharePoint site".to_owned(),
-        "table" => "Library or list".to_owned(),
-        "folderPath" => "Folder".to_owned(),
-        "groupId" => "Planner group".to_owned(),
-        "id" => "Plan".to_owned(),
-        "timeZone" => "Time zone".to_owned(),
-        "startTime" => "Start time".to_owned(),
-        "weekDays" => "Days of the week".to_owned(),
+        "body/messageBody" => tr("Message").to_owned(),
+        "dataset" => tr("SharePoint site").to_owned(),
+        "table" => tr("Library or list").to_owned(),
+        "folderPath" => tr("Folder").to_owned(),
+        "groupId" => tr("Planner group").to_owned(),
+        "id" => tr("Plan").to_owned(),
+        "timeZone" => tr("Time zone").to_owned(),
+        "startTime" => tr("Start time").to_owned(),
+        "weekDays" => tr("Days of the week").to_owned(),
         other => {
             let words = other.replace(['/', '_', '.'], " ");
             let mut chars = words.chars();

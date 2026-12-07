@@ -18,6 +18,7 @@ use teams_proto::chat::FileKind;
 use super::filters::{DateFilter, Kind, Person, Popup};
 use super::{ChatFind, FindHit, Found, PLACEHOLDER, Placed, WIDTH};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{dates, tr, trc, trf};
 use crate::people;
 use crate::search;
 use crate::theme::{self, Palette};
@@ -75,7 +76,7 @@ impl ChatFind {
                     .text_size(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child(self.title()),
+                    .child(tr(self.title())),
             )
             .child(close)
     }
@@ -89,9 +90,9 @@ impl ChatFind {
                 Button::new("chat-find-clear")
                     .ghost()
                     .small()
-                    .label("Clear")
+                    .label(tr("Clear"))
                     .text_color(rgb(palette.brand))
-                    .accessibility_label("Clear query")
+                    .accessibility_label(tr("Clear query"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.clear(window, cx))),
             )
             .into_any_element()
@@ -136,7 +137,7 @@ impl ChatFind {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.input).appearance(false).aria_label(PLACEHOLDER)),
+                    .child(Input::new(&self.input).appearance(false).aria_label(tr(PLACEHOLDER))),
             )
             .child(end);
         div().flex_none().px_4().pb_2().child(field)
@@ -184,7 +185,7 @@ impl ChatFind {
         };
         pill("chat-find-kind", palette, true)
             .child(glyph.icon().size(px(14.0)))
-            .child(self.filters.kind.label())
+            .child(tr(self.filters.kind.label()))
             .when(!self.searched.is_channel(), |pill| {
                 pill.child(Glyph::CHEVRON_DOWN.icon().size(px(12.0)))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_popup("kind", window, cx)))
@@ -196,7 +197,7 @@ impl ChatFind {
     fn date_pill(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(date) = self.filters.date else {
             return pill("chat-find-date", palette, false)
-                .child("Date")
+                .child(tr("Date"))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0)))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_popup("date", window, cx)))
                 .children(self.popup_panel("date", palette, cx))
@@ -221,7 +222,7 @@ impl ChatFind {
     fn sender_pill(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let Some(person) = &self.filters.from else {
             return pill("chat-find-from", palette, false)
-                .child("From")
+                .child(tr("From"))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0)))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_popup("from", window, cx)))
                 .children(self.popup_panel("from", palette, cx))
@@ -295,7 +296,7 @@ impl ChatFind {
                 palette,
                 Some(self.filters.kind == kind),
             )
-            .child(kind.label())
+            .child(tr(kind.label()))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_kind(kind, cx)))
             .into_any_element()
         });
@@ -324,10 +325,18 @@ impl ChatFind {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.muted_foreground))
+                        .child(tr(label)),
+                )
                 .child(selected_by(
                     format!("chat-find-date-{}", label.to_lowercase()),
-                    DatePicker::new(picker).placeholder("Select a date").small().w_full(),
+                    DatePicker::new(picker)
+                        .placeholder(tr("Select a date"))
+                        .small()
+                        .w_full(),
                 ))
         };
         let buttons = div()
@@ -342,7 +351,7 @@ impl ChatFind {
                 Button::new("chat-find-date-clear")
                     .small()
                     .outline()
-                    .label("Clear")
+                    .label(tr("Clear"))
                     .disabled(self.filters.date.is_none() && !self.days_picked(cx))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_date(None, cx))),
             ))
@@ -351,7 +360,7 @@ impl ChatFind {
                 Button::new("chat-find-date-apply")
                     .small()
                     .primary()
-                    .label("Apply")
+                    .label(tr("Apply"))
                     .disabled(!self.days_picked(cx))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.apply_days(cx))),
             ));
@@ -362,7 +371,7 @@ impl ChatFind {
             .children(presets)
             .child(div().my_1().h(px(1.0)).bg(rgb(palette.border)))
             .child(field("From", from))
-            .child(field("To", to))
+            .child(field(trc("date range", "To"), to))
             .child(buttons)
             .into_any_element()
     }
@@ -399,7 +408,7 @@ impl ChatFind {
                         Input::new(filter)
                             .appearance(false)
                             .small()
-                            .aria_label("Filter by person"),
+                            .aria_label(tr("Filter by person")),
                     ),
             )
             .child(div().max_h(px(240.0)).flex().flex_col().children(rows))
@@ -459,13 +468,18 @@ impl ChatFind {
     }
 
     fn start_state(&self, palette: Palette) -> AnyElement {
-        let place = if self.searched.is_channel() { "channel" } else { "chat" };
-        state(
-            Some(Glyph::SEARCH),
-            &format!("Search in this {place}"),
-            &format!("Find messages, files, and URLs shared in this {place}."),
-            palette,
-        )
+        let (title, hint) = if self.searched.is_channel() {
+            (
+                "Search in this channel",
+                "Find messages, files, and URLs shared in this channel.",
+            )
+        } else {
+            (
+                "Search in this chat",
+                "Find messages, files, and URLs shared in this chat.",
+            )
+        };
+        state(Some(Glyph::SEARCH), title, hint, palette)
     }
 
     fn no_results(&self, palette: Palette) -> AnyElement {
@@ -483,7 +497,9 @@ impl ChatFind {
                 .pt_4()
                 .text_size(px(14.0))
                 .text_color(rgb(palette.foreground))
-                .child("No results found in this chat. Check for spelling and try another keyword.")
+                .child(tr(
+                    "No results found in this chat. Check for spelling and try another keyword.",
+                ))
                 .into_any_element()
         }
     }
@@ -619,7 +635,7 @@ fn toggle_pill(
         "chat-find-mentions"
     };
     pill(selector, palette, on)
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(tip)).build(window, cx))
         .child(glyph.icon().size(px(14.0)))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             if key == "attachment" {
@@ -645,7 +661,7 @@ fn chip_remove(
         .flex_none()
         .rounded_full()
         .text_color(rgb(palette.on_brand))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(tip)).build(window, cx))
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             remove(this, cx);
@@ -707,8 +723,8 @@ fn person_row(
 
 /// A state with no results: an icon in a tinted circle, a title and a line under it.
 fn state(glyph: Option<Glyph>, title: &str, hint: &str, palette: Palette) -> AnyElement {
-    let title = SharedString::from(title.to_owned());
-    let hint = SharedString::from(hint.to_owned());
+    let title = SharedString::from(tr(title).to_owned());
+    let hint = SharedString::from(tr(hint).to_owned());
     div()
         .debug_selector(|| "chat-find-state".to_owned())
         .w_full()
@@ -777,9 +793,10 @@ pub fn month_label<Tz: chrono::TimeZone>(ms: i64, now: &DateTime<Tz>) -> String 
         return String::new();
     };
     if (at.year(), at.month()) == (now.year(), now.month()) {
-        "This month".to_owned()
+        tr("This month").to_owned()
     } else {
-        at.naive_local().format("%B %Y").to_string()
+        let day = at.naive_local();
+        day.format(&dates::localize("%B %Y", &day)).to_string()
     }
 }
 
@@ -789,7 +806,7 @@ pub fn short_day(ms: i64) -> String {
     Local
         .timestamp_millis_opt(ms)
         .single()
-        .map(|at| format!("{}/{}", at.month(), at.day()))
+        .map(|at| at.format(tr("%-m/%-d")).to_string())
         .unwrap_or_default()
 }
 
@@ -798,8 +815,8 @@ fn sender_line(hit: &FindHit) -> (Option<Glyph>, SharedString) {
     let name = hit.hit.sender.clone();
     match hit.placed {
         Placed::Chat => (None, name),
-        Placed::Posted => (Some(Glyph::MESSAGE), format!("{name} posted").into()),
-        Placed::Replied => (Some(Glyph::REPLY), format!("{name} replied").into()),
+        Placed::Posted => (Some(Glyph::MESSAGE), trf("{0} posted", &[&name]).into()),
+        Placed::Replied => (Some(Glyph::REPLY), trf("{0} replied", &[&name]).into()),
     }
 }
 

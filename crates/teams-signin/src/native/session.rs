@@ -60,7 +60,7 @@ impl Windows {
     pub fn ask(&self, config: WindowConfig) -> SignInAnswer {
         ask(config, &self.app_id).unwrap_or_else(|error| {
             log::warn!("the sign-in worker failed: {error}");
-            SignInAnswer::Failed("The sign-in window could not finish. Close it and try again.".into())
+            SignInAnswer::Failed(teams_l10n::tr("The sign-in window could not finish. Close it and try again.").into())
         })
     }
 }
@@ -100,8 +100,9 @@ fn ask(config: WindowConfig, app_id: &str) -> io::Result<SignInAnswer> {
                 continue;
             }
             wire::Event::LoadFailed(code) => {
-                return Ok(SignInAnswer::Failed(format!(
-                    "The sign-in page could not load ({ENGINE} error {code}). Check your connection and try again."
+                return Ok(SignInAnswer::Failed(teams_l10n::trf(
+                    "The sign-in page could not load ({0} error {1}). Check your connection and try again.",
+                    &[&ENGINE, &code],
                 )));
             }
             wire::Event::Closed => return Ok(refused.map_or(SignInAnswer::Closed, SignInAnswer::Refused)),
@@ -142,9 +143,11 @@ pub(super) fn worker(page: fn(&wire::Start) -> Result<(), &'static str>) {
         if start.identity != wire::identity() {
             return Err("the sign-in worker and app versions differ; restart ngteams after updating");
         }
+        teams_l10n::set(teams_l10n::Language::from_tag(&start.language).unwrap_or_default());
         page(&start)
     })();
     if let Err(reason) = result {
+        let reason = teams_l10n::tr(reason);
         let _ = wire::send(&mut io::stdout().lock(), &wire::Event::Failed(reason.into()));
     }
 }

@@ -12,6 +12,7 @@ use gpui::{
 use crate::bridge::Core;
 use crate::icons::Glyph;
 use crate::keyboard;
+use crate::l10n::tr;
 use crate::theme::Palette;
 use crate::workflow_dialog::FlowRef;
 
@@ -159,7 +160,7 @@ pub fn more_actions_row(
 ) -> AnyElement {
     opener_row(
         "message-more-actions",
-        (div().flex_none().size(px(14.0)).into_any_element(), "More actions"),
+        (div().flex_none().size(px(14.0)).into_any_element(), tr("More actions")),
         (open, handle),
         palette,
         on_click,
@@ -174,7 +175,7 @@ pub fn create_row(
     row(
         "message-create-workflows",
         Glyph::PLUS.icon().size(px(14.0)).into_any_element(),
-        "Create workflows".to_owned(),
+        tr("Create workflows").to_owned(),
         None,
         palette,
         on_click,

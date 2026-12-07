@@ -41,6 +41,7 @@ use toml::{Table, Value};
 use zip::ZipArchive;
 
 use super::SoundEvent;
+use crate::l10n::{tr, trf};
 use crate::settings::write_private;
 
 /// The manifest's file name.
@@ -110,6 +111,40 @@ pub enum PackError {
     TooManyPacks,
     #[error("The sound pack can't be saved on this computer.")]
     Storage,
+}
+
+impl PackError {
+    /// What the settings say of it, in the language shown.
+    #[must_use]
+    pub fn message(self) -> String {
+        match self {
+            Self::NoManifest => trf("That pack has no {0} file.", &[&MANIFEST]),
+            Self::BadManifest => trf(
+                "That pack's {0} can't be read. Give it a name and a [sounds] table.",
+                &[&MANIFEST],
+            ),
+            Self::UnsafePath(event) => trf(
+                "The file for \"{0}\" has an unsafe path. Use a path inside the pack.",
+                &[&event.label()],
+            ),
+            Self::Missing(event) => trf("The file for \"{0}\" is missing.", &[&event.label()]),
+            Self::TooLarge(event) => trf("The file for \"{0}\" is too large.", &[&event.label()]),
+            Self::NotSound(event) => trf(
+                "The file for \"{0}\" isn't a WAV, OGG or MP3 file this app can play.",
+                &[&event.label()],
+            ),
+            Self::BadLength(event) => trf(
+                "The sound for \"{0}\" has to last between 10 milliseconds and 30 seconds.",
+                &[&event.label()],
+            ),
+            Self::BadName => tr("That pack's name is missing or too long.").to_owned(),
+            Self::NoSounds => tr("That pack names no sounds this app plays.").to_owned(),
+            Self::BadArchive => tr("That archive can't be read. Use a .zip file of up to 64 MB.").to_owned(),
+            Self::PackTooLarge => tr("That pack is too large.").to_owned(),
+            Self::TooManyPacks => tr("There are too many sound packs. Remove one first.").to_owned(),
+            Self::Storage => tr("The sound pack can't be saved on this computer.").to_owned(),
+        }
+    }
 }
 
 /// A pack the user imported, as the settings list it.

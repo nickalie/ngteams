@@ -221,7 +221,7 @@ impl CallStage {
         let list = div()
             .id("call-caption-text")
             .role(gpui::accesskit::Role::List)
-            .aria_label("Live captions")
+            .aria_label(tr("Live captions"))
             .track_focus(&self.caption_area.lines_focus.clone().tab_stop(true))
             .on_key_down(cx.listener(|this, event, _, cx| this.caption_key(event, cx)))
             .when(keyboard_on, |list| {
@@ -298,8 +298,8 @@ impl CallStage {
             .id("call-caption-resize")
             .debug_selector(|| "call-caption-resize".to_owned())
             .role(gpui::accesskit::Role::Splitter)
-            .aria_label("Resize live captions")
-            .tooltip(|window, cx| Tooltip::new("Resize live captions").build(window, cx))
+            .aria_label(tr("Resize live captions"))
+            .tooltip(|window, cx| Tooltip::new(tr("Resize live captions")).build(window, cx))
             .track_focus(&self.caption_area.edge_focus.clone().tab_stop(true))
             .on_key_down(cx.listener(|this, event, _, cx| this.caption_edge_key(event, cx)))
             .when(keyboard_on, |edge| {

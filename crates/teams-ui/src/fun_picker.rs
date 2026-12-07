@@ -40,6 +40,7 @@ use gpui_component::{Sizable as _, Size};
 use crate::bridge::Core;
 use crate::icons::{Glyph, selected_by};
 use crate::inline::{PictureSource, PictureState};
+use crate::l10n::{plural, tr, trf};
 use crate::reaction_picker::{ReactionPicker, ReactionPickerEvent, Section};
 use crate::reactions;
 use crate::signal_import::{SignalImport, SignalImportEvent};
@@ -308,7 +309,7 @@ impl FunPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find something fun"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find something fun")));
         let teams = stickers && core.capabilities().teams_stickers;
         let pictures = PictureSource::new(Arc::clone(&core));
         let emoji = cx.new(|cx| ReactionPicker::embedded(Arc::clone(&core), window, cx));
@@ -592,7 +593,7 @@ impl FunPicker {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Import".into()),
+            prompt: Some(tr("Import").into()),
             ..PathPromptOptions::default()
         });
         cx.spawn(async move |this, cx| {
@@ -610,7 +611,7 @@ impl FunPicker {
             files: kind == ImportKind::Archive,
             directories: kind == ImportKind::Folder,
             multiple: false,
-            prompt: Some("Import".into()),
+            prompt: Some(tr("Import").into()),
             ..PathPromptOptions::default()
         });
         cx.spawn(async move |this, cx| {
@@ -1010,11 +1011,11 @@ impl FunPicker {
             (found, stickers)
         };
         lines.push(Line::Heading {
-            title: "Emoji".into(),
+            title: tr("Emoji").into(),
             actions: vec![Item::SeeAllEmoji],
         });
         if emoji.is_empty() {
-            lines.push(Line::Note("No emoji matches".into()));
+            lines.push(Line::Note(tr("No emoji matches").into()));
         }
         lines.extend(emoji.chunks(ALL_EMOJI).map(|row| Line::Cells {
             items: row.iter().map(|key| Item::Emoji(key)).collect(),
@@ -1024,14 +1025,14 @@ impl FunPicker {
             return lines;
         }
         lines.push(Line::Heading {
-            title: "Stickers".into(),
+            title: tr("Stickers").into(),
             actions: vec![Item::SeeAllStickers],
         });
         if stickers.is_empty() {
             lines.push(Line::Note(if query.is_empty() {
-                "Your sticker packs show here. Add one in Stickers.".into()
+                tr("Your sticker packs show here. Add one in Stickers.").into()
             } else {
-                "No stickers match".into()
+                tr("No stickers match").into()
             }));
         }
         lines.extend(sticker_rows(&stickers, ALL_STICKERS));
@@ -1070,7 +1071,7 @@ impl FunPicker {
         if !query.is_empty() {
             let found = self.found_stickers(cx);
             if found.is_empty() {
-                return vec![Line::Note("No stickers match".into())];
+                return vec![Line::Note(tr("No stickers match").into())];
             }
             return sticker_rows(&found, 3).collect();
         }
@@ -1092,7 +1093,7 @@ impl FunPicker {
                 let recent = self.recent(cx);
                 if !recent.is_empty() {
                     lines.push(Line::Heading {
-                        title: "Recent".into(),
+                        title: tr("Recent").into(),
                         actions: Vec::new(),
                     });
                     lines.extend(sticker_rows(&recent, 4));
@@ -1110,7 +1111,7 @@ impl FunPicker {
     fn teams_pack_lines(&self, lines: &mut Vec<Line>, id: &str) {
         let catalog = teams::catalog();
         let Some(pack) = catalog.pack(id).filter(|_| self.teams) else {
-            lines.push(Line::Note("That sticker pack isn't there anymore.".into()));
+            lines.push(Line::Note(tr("That sticker pack isn't there anymore.").into()));
             return;
         };
         let stickers: Vec<StickerRef> = catalog
@@ -1124,7 +1125,7 @@ impl FunPicker {
     /// A pack the user added: its name and menu, a rename or removal under way, then its stickers.
     fn pack_lines(&self, lines: &mut Vec<Line>, held: &Shelf, id: &str) {
         let Some(pack) = held.pack(id) else {
-            lines.push(Line::Note("That sticker pack isn't there anymore.".into()));
+            lines.push(Line::Note(tr("That sticker pack isn't there anymore.").into()));
             return;
         };
         lines.push(Line::Heading {
@@ -1139,10 +1140,10 @@ impl FunPicker {
             lines.push(Line::Renaming);
         }
         if self.panel == Panel::Removing {
-            let count = pack.stickers.len();
-            let plural = if count == 1 { "" } else { "s" };
+            let count = pack.stickers.len() as u64;
+            let stickers = plural(count, "{0} sticker", "{0} stickers");
             lines.push(Line::Removing(
-                format!("Remove \u{201c}{}\u{201d} and its {count} sticker{plural}?", pack.name).into(),
+                trf("Remove \u{201c}{0}\u{201d} and its {1}?", &[&pack.name, &stickers]).into(),
             ));
         }
         if let Some(problem) = &self.problem {
@@ -1165,7 +1166,7 @@ impl FunPicker {
             actions.push(Item::SeeAllPacks);
         }
         lines.push(Line::Heading {
-            title: "Sticker packs".into(),
+            title: tr("Sticker packs").into(),
             actions,
         });
         if self.panel == Panel::Menu {
@@ -1306,7 +1307,7 @@ impl FunPicker {
             .p_0p5()
             .rounded_md()
             .hover(move |style| style.bg(rgb(palette.hover)))
-            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tr(tip)).build(window, cx))
             .child(glyph.icon().size(px(16.0)).text_color(rgb(palette.foreground)));
         let element = if self.panel == Panel::Menu && matches!(item, Item::AddPack | Item::PackMenu) {
             element.bg(rgb(palette.selected))
@@ -1345,7 +1346,7 @@ impl FunPicker {
             .text_color(rgb(palette.foreground))
             .hover(move |style| style.bg(rgb(palette.hover)))
             .children(glyph.map(|glyph| glyph.icon().size(px(16.0))))
-            .child(text)
+            .child(tr(text))
             .children(after);
         div()
             .flex()
@@ -1369,7 +1370,7 @@ impl FunPicker {
             Item::Emoji(key) => {
                 let tip: SharedString = reactions::catalog()
                     .get(key)
-                    .map_or(*key, |(reaction, _)| reaction.description)
+                    .map_or(*key, |(reaction, _)| tr(reaction.description))
                     .into();
                 base.hover(move |style| style.bg(rgb(palette.hover)))
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -1379,12 +1380,12 @@ impl FunPicker {
                 let label: SharedString = if sticker.is_teams() {
                     teams::catalog()
                         .sticker(&sticker.file)
-                        .map_or_else(|| "Sticker".into(), |held| held.name.clone().into())
+                        .map_or_else(|| tr("Sticker").into(), |held| held.name.clone().into())
                 } else {
                     self.shelf
                         .read(cx)
                         .sticker(sticker)
-                        .map_or_else(|| "Sticker".into(), |held| held.label.clone().into())
+                        .map_or_else(|| tr("Sticker").into(), |held| held.label.clone().into())
                 };
                 let picture = self.picture(sticker, px(side - 10.0), palette, cx);
                 let editable = Self::takes_caption(sticker);
@@ -1539,7 +1540,7 @@ impl FunPicker {
             .text_color(rgb(colour))
             .hover(move |style| style.bg(rgb(palette.hover)))
             .child(glyph.icon().size(px(14.0)))
-            .child(text);
+            .child(tr(text));
         self.ringed(item, element, palette, cx)
     }
 
@@ -1566,7 +1567,7 @@ impl FunPicker {
             .text_sm()
             .bg(rgb(background))
             .text_color(rgb(foreground))
-            .child(text);
+            .child(tr(text));
         let element = if primary {
             element
         } else {
@@ -1580,13 +1581,10 @@ impl FunPicker {
         let body = match &state {
             Some(ImportState::Running(progress)) => running(*progress, self.shelf.read(cx).refused(), palette),
             Some(ImportState::Done(imported)) => {
-                let count = imported.pack.stickers.len();
-                let plural = if count == 1 { "" } else { "s" };
+                let count = imported.pack.stickers.len() as u64;
+                let stickers = plural(count, "{0} sticker", "{0} stickers");
                 summary(
-                    format!(
-                        "Added \u{201c}{}\u{201d} with {count} sticker{plural}.",
-                        imported.pack.name
-                    ),
+                    trf("Added \u{201c}{0}\u{201d} with {1}.", &[&imported.pack.name, &stickers]),
                     &imported.skipped,
                     palette,
                 )
@@ -1596,7 +1594,7 @@ impl FunPicker {
                     crate::stickers::ImportError::NoStickers(skipped) => skipped.as_slice(),
                     _ => &[],
                 };
-                summary(error.to_string(), skipped, palette).text_color(rgb(theme::DANGER))
+                summary(tr(&error.to_string()).to_owned(), skipped, palette).text_color(rgb(theme::DANGER))
             }
             None => div(),
         };
@@ -1650,7 +1648,7 @@ impl FunPicker {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child("No sticker packs yet"),
+                    .child(tr("No sticker packs yet")),
             )
             .child(
                 div()
@@ -1658,7 +1656,7 @@ impl FunPicker {
                     .text_center()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(NO_PACKS_HINT),
+                    .child(tr(NO_PACKS_HINT)),
             )
             .child(div().pt_1().flex().gap_2().child(folder).child(archive))
             .child(div().flex().gap_2().child(telegram).child(signal))
@@ -1723,7 +1721,7 @@ impl FunPicker {
                 } else {
                     palette.muted_foreground
                 }))
-                .child(tab.title());
+                .child(tr(tab.title()));
             let label = if chosen {
                 label.font_weight(FontWeight::SEMIBOLD)
             } else {
@@ -1780,7 +1778,7 @@ impl FunPicker {
             .rounded_md()
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(palette.hover)))
-            .tooltip(|window, cx| Tooltip::new("Clear search").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(tr("Clear search")).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.clear_search(window, cx)))
             .child(Glyph::X.icon().size(px(16.0)).text_color(rgb(palette.foreground)))
             .into_any_element()
@@ -1815,9 +1813,12 @@ fn broken(palette: Palette) -> AnyElement {
 /// A running import: its progress, and why a second import is refused, when one was.
 fn running(progress: crate::stickers::Progress, refused: bool, palette: Palette) -> gpui::Div {
     let text = if progress.total == 0 {
-        "Importing stickers\u{2026}".to_owned()
+        tr("Importing stickers\u{2026}").to_owned()
     } else {
-        format!("Importing stickers\u{2026} {} of {}", progress.done, progress.total)
+        trf(
+            "Importing stickers\u{2026} {0} of {1}",
+            &[&progress.done, &progress.total],
+        )
     };
     #[expect(clippy::cast_precision_loss, reason = "at most a thousand files")]
     let share = if progress.total == 0 {
@@ -1838,7 +1839,7 @@ fn running(progress: crate::stickers::Progress, refused: bool, palette: Palette)
             div()
                 .debug_selector(|| "sticker-import-busy".to_owned())
                 .text_color(rgb(palette.muted_foreground))
-                .child("Wait until this pack is imported, then add the next one.")
+                .child(tr("Wait until this pack is imported, then add the next one."))
         }))
         .child(
             div().h(px(4.0)).w_full().rounded_full().bg(rgb(palette.border)).child(
@@ -1861,22 +1862,22 @@ fn summary(headline: String, skipped: &[crate::stickers::Skipped], palette: Pale
         .child(div().font_weight(FontWeight::SEMIBOLD).child(headline));
     if !skipped.is_empty() {
         let count = skipped.len();
-        let plural = if count == 1 { "" } else { "s" };
-        lines = lines.child(format!("Skipped {count} file{plural}:"));
+        let files = plural(count as u64, "{0} file", "{0} files");
+        lines = lines.child(trf("Skipped {0}:", &[&files]));
         lines = lines.children(skipped.iter().take(SKIPPED_SHOWN).enumerate().map(|(index, skipped)| {
             div()
                 .debug_selector(move || format!("sticker-import-skipped-{index}"))
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
                 .whitespace_normal()
-                .child(format!("{skipped}"))
+                .child(format!("{} {}", skipped.name, tr(&skipped.why.to_string())))
         }));
         if count > SKIPPED_SHOWN {
             lines = lines.child(
                 div()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(format!("and {} more", count - SKIPPED_SHOWN)),
+                    .child(trf("and {0} more", &[&(count - SKIPPED_SHOWN)])),
             );
         }
     }

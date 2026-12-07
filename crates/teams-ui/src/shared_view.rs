@@ -19,6 +19,7 @@ use teams_store::{Message, PageCursor};
 use crate::bridge::Core;
 use crate::clock;
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::recap::{SharedFilter, SharedItem, filtered, shared_items};
 use crate::theme::{self, Palette};
 
@@ -77,7 +78,7 @@ pub struct SharedView {
 impl SharedView {
     /// The Shared tab of the chat `conversation`; its read starts now.
     pub fn new(core: Arc<dyn Core>, conversation: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by keyword"));
+        let keyword = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter by keyword")));
         let typed = cx.subscribe(&keyword, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -148,7 +149,7 @@ impl SharedView {
 
     fn sender(&self, item: &SharedItem) -> String {
         if item.sender.as_deref() == Some(self.core.me()) {
-            return "You".to_owned();
+            return tr("You").to_owned();
         }
         item.sender
             .as_ref()
@@ -175,7 +176,7 @@ impl Render for SharedView {
                 .debug_selector(|| "shared-empty".to_owned())
                 .p_6()
                 .text_color(rgb(palette.muted_foreground))
-                .child(NOTHING_SHARED)
+                .child(tr(NOTHING_SHARED))
                 .into_any_element(),
             Some(items) => self.table(&items, palette, cx),
         };
@@ -217,7 +218,7 @@ impl SharedView {
                 .bg(rgb(if chosen { palette.selected } else { palette.surface }))
                 .when(chosen, |pill| pill.font_weight(FontWeight::SEMIBOLD))
                 .child(glyph.icon().size(px(14.0)))
-                .child(filter.label())
+                .child(tr(filter.label()))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
         };
         div()
@@ -254,9 +255,9 @@ impl SharedView {
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .child(div().w(px(24.0)))
-            .child(div().flex_1().child("Name"))
-            .child(div().w(px(150.0)).child("Date shared"))
-            .child(div().w(px(180.0)).child("Shared by"));
+            .child(div().flex_1().child(tr("Name")))
+            .child(div().w(px(150.0)).child(tr("Date shared")))
+            .child(div().w(px(180.0)).child(tr("Shared by")));
         let rows: Vec<AnyElement> = items
             .iter()
             .enumerate()

@@ -16,6 +16,7 @@ use gpui_component::{Disableable as _, Sizable as _};
 
 use super::super::{Apply, MENU_HEIGHT, Pick, pick_item};
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, tr_shared};
 use crate::theme::{self, Palette};
 
 /// How far a box's rows sit in from its edge, past its icon, px.
@@ -41,7 +42,7 @@ pub(super) fn section(title: &'static str, boxes: Vec<AnyElement>) -> AnyElement
                 .pl_2p5()
                 .pt_2()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(title),
+                .child(tr(title)),
         )
         .children(boxes)
         .into_any_element()
@@ -91,12 +92,12 @@ pub(super) fn head(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(title)
+                .child(tr(title))
                 .children(description.map(|description| {
                     div()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(description)
+                        .child(tr(description))
                 })),
         )
         .children(control.map(|control| div().flex_none().child(control)))
@@ -111,7 +112,7 @@ pub(super) fn line(title: impl Into<SharedString>, control: impl IntoElement) ->
         .flex()
         .items_center()
         .gap_4()
-        .child(div().flex_1().min_w_0().child(title.into()))
+        .child(div().flex_1().min_w_0().child(tr_shared(title.into())))
         .child(div().flex_none().child(control))
         .into_any_element()
 }
@@ -141,7 +142,7 @@ pub(super) fn checkbox(id: &'static str, label: &'static str, checked: bool, ena
         id,
         Checkbox::new(id)
             .large()
-            .label(label)
+            .label(tr(label))
             .checked(checked)
             .disabled(!enabled)
             .on_click(move |checked: &bool, _, cx| set(*checked, cx)),
@@ -159,7 +160,7 @@ pub(super) fn toggle(id: &'static str, on: bool, enabled: bool, set: Toggle, pal
             div()
                 .text_sm()
                 .text_color(rgb(palette.foreground))
-                .child(if on { "On" } else { "Off" }),
+                .child(tr(if on { "On" } else { "Off" })),
         )
         .child(selected_by(
             id,
@@ -192,7 +193,7 @@ pub(super) fn choice(group: &'static str, picks: Vec<Pick>, enabled: bool, palet
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_left()
-                .child(shown),
+                .child(tr_shared(shown)),
         )
         .child(
             Glyph::CHEVRON_DOWN
@@ -223,7 +224,7 @@ pub(super) fn button(id: &'static str, label: &'static str, enabled: bool, press
     selected_by(
         id,
         Button::new(id)
-            .label(label)
+            .label(tr(label))
             .outline()
             .disabled(!enabled)
             .on_click(move |_, _, cx| press(cx)),
@@ -264,7 +265,7 @@ pub(super) fn tile(
                 .flex()
                 .items_center()
                 .text_sm()
-                .child(div().flex_1().child(label))
+                .child(div().flex_1().child(tr(label)))
                 .child(radio(chosen, palette)),
         )
         .on_click(move |_, _, cx| choose(cx))

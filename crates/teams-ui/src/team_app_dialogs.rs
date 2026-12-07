@@ -25,6 +25,7 @@ use teams_store::Team;
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, trf};
 use crate::manage_team::app_tile;
 use crate::team_dialogs::{TeamDialogEvent, buttons, problem, surface, title, waiting};
 use crate::teams_list::TeamsList;
@@ -108,7 +109,7 @@ impl TeamPictureDialog {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Upload".into()),
+            prompt: Some(tr("Upload").into()),
             ..PathPromptOptions::default()
         });
         self.working = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -188,7 +189,7 @@ impl TeamPictureDialog {
         }
         cx.emit(TeamDialogEvent::Changed {
             team,
-            words: "Team picture updated",
+            words: tr("Team picture updated"),
         });
     }
 
@@ -236,7 +237,7 @@ impl Render for TeamPictureDialog {
                         Button::new("team-picture-upload")
                             .ghost()
                             .icon(Glyph::UPLOAD.icon())
-                            .label("Upload")
+                            .label(tr("Upload"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.upload(cx))),
                     ))
@@ -245,7 +246,7 @@ impl Render for TeamPictureDialog {
                         Button::new("team-picture-remove")
                             .ghost()
                             .icon(Glyph::TRASH.icon())
-                            .label("Remove")
+                            .label(tr("Remove"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                     )),
@@ -257,14 +258,14 @@ impl Render for TeamPictureDialog {
                         "team-picture-close",
                         Button::new("team-picture-close")
                             .outline()
-                            .label("Close")
+                            .label(tr("Close"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                     ))
                     .child(selected_by(
                         "team-picture-save",
                         Button::new("team-picture-save")
                             .primary()
-                            .label(if self.saving { "Saving…" } else { "Save" })
+                            .label(tr(if self.saving { "Saving…" } else { "Save" }))
                             .disabled(!can_save)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )),
@@ -304,7 +305,7 @@ impl AddAppDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search apps"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search apps")));
         let typed = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         search.update(cx, |search, cx| search.focus(window, cx));
         let reply = core.app_store();
@@ -385,7 +386,7 @@ impl AddAppDialog {
         } else {
             cx.emit(TeamDialogEvent::Changed {
                 team: self.team.id.clone(),
-                words: "App added to the team",
+                words: tr("App added to the team"),
             });
         }
     }
@@ -423,7 +424,7 @@ impl AddAppDialog {
                             .text_color(rgb(palette.muted_foreground))
                             .truncate()
                             .child(if store.has_bot {
-                                format!("{} · Adds a bot to the team", store.app.developer)
+                                trf("{0} · Adds a bot to the team", &[&store.app.developer])
                             } else {
                                 store.app.developer.clone()
                             }),
@@ -436,13 +437,13 @@ impl AddAppDialog {
                         .small()
                         .when(!on_team, ButtonVariants::primary)
                         .when(on_team, Button::outline)
-                        .label(if on_team {
+                        .label(tr(if on_team {
                             "Added"
                         } else if adding {
                             "Adding…"
                         } else {
                             "Add"
-                        })
+                        }))
                         .disabled(on_team || self.adding.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| this.add(picked.clone(), cx))),
                 ))
@@ -467,7 +468,7 @@ impl Render for AddAppDialog {
                 .py_8()
                 .text_center()
                 .text_color(rgb(palette.muted_foreground))
-                .child("No apps match your search.")
+                .child(tr("No apps match your search."))
                 .into_any_element(),
             Some(_) => div()
                 .id("add-app-list")
@@ -487,7 +488,7 @@ impl Render for AddAppDialog {
                     this.done(cx);
                 }
             }))
-            .child(title(format!("Add an app to {}", self.team.name)))
+            .child(title(trf("Add an app to {0}", &[&self.team.name])))
             .child(selected_by("add-app-search", Input::new(&self.search)))
             .child(list)
             .children(self.problem.map(|words| problem("add-app-problem", words)))
@@ -496,7 +497,7 @@ impl Render for AddAppDialog {
                     "add-app-done",
                     Button::new("add-app-done")
                         .primary()
-                        .label("Done")
+                        .label(tr("Done"))
                         .on_click(cx.listener(|this, _, _, cx| this.done(cx))),
                 )),
             )

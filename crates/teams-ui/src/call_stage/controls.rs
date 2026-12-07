@@ -285,7 +285,7 @@ impl CallStage {
                 Button::new("call-mute-all")
                     .outline()
                     .xsmall()
-                    .label("Mute all")
+                    .label(tr("Mute all"))
                     .on_click(cx.listener(|this, _, _, cx| this.confirm_mute_all(true, cx))),
             )
             .into_any_element(),
@@ -298,11 +298,11 @@ impl CallStage {
             return None;
         }
         let cancel = Button::new("call-mute-all-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .on_click(cx.listener(|this, _, _, cx| this.confirm_mute_all(false, cx)));
         let mute = Button::new("call-mute-all-mute")
-            .label("Mute")
+            .label(tr("Mute"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_mute_all(false, cx);
@@ -327,9 +327,13 @@ impl CallStage {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Mute everyone?"),
+                    .child(tr("Mute everyone?")),
             )
-            .child(div().text_sm().child("This will mute everyone in the meeting but you."))
+            .child(
+                div()
+                    .text_sm()
+                    .child(tr("This will mute everyone in the meeting but you.")),
+            )
             .child(
                 div()
                     .pt_2()
@@ -368,7 +372,7 @@ impl CallStage {
             selected_by(
                 "call-muted-unmute",
                 Button::new("call-muted-unmute")
-                    .label("Unmute")
+                    .label(tr("Unmute"))
                     .primary()
                     .w_full()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -409,14 +413,14 @@ impl CallStage {
                     .items_center()
                     .gap_2()
                     .child(Glyph::MIC_OFF.icon().size(px(16.0)))
-                    .child(div().flex_1().text_sm().child("You've been muted"))
+                    .child(div().flex_1().text_sm().child(tr("You've been muted")))
                     .child(close),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("You have been muted."),
+                    .child(tr("You have been muted.")),
             )
             .children(unmute);
         Some(card.into_any_element())
@@ -448,7 +452,7 @@ fn option_rows(options: MeetingOptions, palette: Palette, cx: &mut Context<CallS
             .text_xs()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(rgb(palette.foreground))
-            .child("Allow all participants to:")
+            .child(tr("Allow all participants to:"))
             .into_any_element(),
         option_row(
             ("call-controls-present", "Present"),
@@ -526,7 +530,7 @@ fn menu_row(selector: &'static str, label: &'static str, palette: Palette) -> gp
         .rounded_md()
         .cursor_pointer()
         .hover(move |row| row.bg(rgb(palette.hover)))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().truncate().child(tr(label)))
 }
 
 /// The options' five checks alike, in Controls' order: lobby, present, chat, unmute, camera.

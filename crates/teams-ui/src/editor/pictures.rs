@@ -498,7 +498,7 @@ impl Editor {
             PictureState::Sending => Some(
                 pill()
                     .text_color(rgb(palette.brand))
-                    .child("Uploading…")
+                    .child(crate::l10n::tr("Uploading…"))
                     .into_any_element(),
             ),
             PictureState::Failed(why) => Some(

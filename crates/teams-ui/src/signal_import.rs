@@ -18,6 +18,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Sizable as _, Size};
 
 use crate::icons::Glyph;
+use crate::l10n::{tr, tr_shared};
 use crate::stickers::signal::is_pack_link;
 use crate::telegram_import::outer_ring;
 use crate::theme::{self, Palette};
@@ -231,7 +232,7 @@ impl SignalImport {
             .text_color(rgb(foreground))
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, window, cx| this.press(press, window, cx)))
-            .child(text)
+            .child(tr(text))
             .when(primary && focused, |element| {
                 element.child(outer_ring(press.selector(), palette))
             })
@@ -255,7 +256,7 @@ impl SignalImport {
             .border_color(ring)
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(palette.hover)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Back").build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Back")).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.press(Press::Back, window, cx)))
             .child(
                 Glyph::ARROW_LEFT
@@ -278,7 +279,7 @@ impl Render for SignalImport {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child(TITLE),
+                    .child(tr(TITLE)),
             );
         let link = div()
             .flex()
@@ -289,7 +290,7 @@ impl Render for SignalImport {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child("Link"),
+                    .child(tr("Link")),
             )
             .child(
                 div()
@@ -301,14 +302,14 @@ impl Render for SignalImport {
                     .debug_selector(|| "signal-import-help".to_owned())
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(HELP),
+                    .child(tr(HELP)),
             );
         let problem = self.problem.clone().map(|problem| {
             div()
                 .debug_selector(|| "signal-import-problem".to_owned())
                 .text_sm()
                 .text_color(rgb(theme::DANGER))
-                .child(problem)
+                .child(tr_shared(problem))
         });
         let buttons = div()
             .flex()

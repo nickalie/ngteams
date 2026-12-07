@@ -18,6 +18,7 @@ use teams_proto::{JoinableTeam, TeamWrite};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::people::team_initials;
 use crate::teams_page::centered;
 use crate::theme::{self, Palette};
@@ -52,8 +53,8 @@ impl EventEmitter<JoinTeamEvent> for JoinTeam {}
 impl JoinTeam {
     /// The page, its suggestions being read.
     pub fn new(core: Arc<dyn Core>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Type to search"));
-        let code_box = cx.new(|cx| InputState::new(window, cx).placeholder("Enter join code."));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type to search")));
+        let code_box = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter join code.")));
         let typed = cx.subscribe(&search, |this: &mut Self, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = search.read(cx).value().trim().to_owned();
@@ -93,14 +94,14 @@ impl JoinTeam {
     /// Join on a team's card.
     pub fn join(&mut self, group: String, cx: &mut Context<Self>) {
         self.joining = Some(group.clone());
-        self.send(TeamWrite::Join { group }, "You joined the team", cx);
+        self.send(TeamWrite::Join { group }, tr("You joined the team"), cx);
     }
 
     /// Add team, with what the code box holds.
     pub fn join_by_code(&mut self, cx: &mut Context<Self>) {
         let code = self.code.read(cx).value().trim().to_owned();
         if !code.is_empty() {
-            self.send(TeamWrite::JoinByCode { code }, "You joined the team", cx);
+            self.send(TeamWrite::JoinByCode { code }, tr("You joined the team"), cx);
         }
     }
 
@@ -116,7 +117,7 @@ impl JoinTeam {
                 if answer.is_ok() {
                     cx.emit(JoinTeamEvent::Joined(words));
                 } else {
-                    this.problem = Some("Something didn't work. Please try joining the team later.");
+                    this.problem = Some(tr("Something didn't work. Please try joining the team later."));
                 }
                 cx.notify();
             });
@@ -135,7 +136,11 @@ impl JoinTeam {
                     .truncate()
                     .child(team.name.clone()),
             )
-            .child(div().text_sm().child(if team.public { "Public" } else { "Private" }))
+            .child(
+                div()
+                    .text_sm()
+                    .child(tr(if team.public { "Public" } else { "Private" })),
+            )
             .child(
                 div()
                     .flex_1()
@@ -150,7 +155,7 @@ impl JoinTeam {
                     Button::new(SharedString::from(format!("join-card-join-{at}")))
                         .primary()
                         .small()
-                        .label(if team.public { "Join team" } else { "Request to join" })
+                        .label(tr(if team.public { "Join team" } else { "Request to join" }))
                         .disabled(joining)
                         .on_click(cx.listener(move |this, _, _, cx| this.join(group.clone(), cx))),
                 ))
@@ -219,7 +224,7 @@ impl JoinTeam {
                             .flex_1()
                             .text_lg()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child("Join a team"),
+                            .child(tr("Join a team")),
                     )
                     .when(can_join, |row| {
                         row.child(selected_by(
@@ -241,7 +246,7 @@ impl JoinTeam {
                     .py_1()
                     .rounded_md()
                     .bg(rgb(palette.selected))
-                    .child("Teams for you"),
+                    .child(tr("Teams for you")),
             )
     }
 }
@@ -257,7 +262,7 @@ impl Render for JoinTeam {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Join a team with a code"),
+                        .child(tr("Join a team with a code")),
                 )
                 .child(
                     div()
@@ -270,7 +275,7 @@ impl Render for JoinTeam {
                     "join-code-add",
                     Button::new("join-code-add")
                         .primary()
-                        .label("Add team")
+                        .label(tr("Add team"))
                         .disabled(empty)
                         .on_click(cx.listener(|this, _, _, cx| this.join_by_code(cx))),
                 ))
@@ -312,8 +317,8 @@ impl Render for JoinTeam {
                             .child(words)
                     }))
                     .child(div().flex().flex_wrap().gap_4().children(code_card).children(cards))
-                    .when(loading, |page| page.child(centered("Loading…", palette)))
-                    .when(empty, |page| page.child(centered("No teams to show", palette))),
+                    .when(loading, |page| page.child(centered(tr("Loading…"), palette)))
+                    .when(empty, |page| page.child(centered(tr("No teams to show"), palette))),
             )
     }
 }

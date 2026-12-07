@@ -18,6 +18,7 @@ use teams_proto::chat::card::{Choice, ChoiceStyle, Input, InputKind};
 use super::{BotDraw, Draw};
 use crate::bot_card::{self, CardBot, Field, error_of, field_key};
 use crate::icons::{Glyph, Spinning as _, selected_by};
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 
 /// How tall a multi-line text input is, px.
@@ -112,7 +113,7 @@ pub(super) fn sign_in_code(draw: &Draw<'_>, bot: &BotDraw<'_>, at: usize) -> Any
     let verify = selected_by(
         format!("{selector}-verify"),
         Button::new(SharedString::from(format!("{selector}-verify")))
-            .label("Verify")
+            .label(tr("Verify"))
             .primary()
             .spinning(verifying)
             .disabled(busy.is_some())
@@ -136,7 +137,7 @@ pub(super) fn sign_in_code(draw: &Draw<'_>, bot: &BotDraw<'_>, at: usize) -> Any
             div()
                 .text_sm()
                 .text_color(rgb(draw.palette.foreground))
-                .child(bot_card::CODE_LABEL),
+                .child(tr(bot_card::CODE_LABEL)),
         )
         .child(div().w_full().flex().items_center().gap_2().child(field).child(verify))
         .when(invalid, |column| {
@@ -149,7 +150,7 @@ pub(super) fn sign_in_code(draw: &Draw<'_>, bot: &BotDraw<'_>, at: usize) -> Any
                     .text_xs()
                     .text_color(rgb(theme::DANGER))
                     .child(div().pt_0p5().child(Glyph::CIRCLE_ALERT.icon().size(px(12.0))))
-                    .child(div().flex_1().min_w_0().child(bot_card::CODE_NEEDED)),
+                    .child(div().flex_1().min_w_0().child(tr(bot_card::CODE_NEEDED))),
             )
         })
         .into_any_element()
@@ -193,7 +194,7 @@ fn control(place: &Place<'_>, input: &Input, field: Option<&Field>) -> AnyElemen
         (InputKind::Date { placeholder, .. }, Some(Field::Date(state))) => selected_by(
             selector,
             DatePicker::new(state)
-                .placeholder(placeholder.clone().unwrap_or_else(|| "Select a date".to_owned()))
+                .placeholder(placeholder.clone().unwrap_or_else(|| tr("Select a date").to_owned()))
                 .w_full()
                 .disabled(place.off),
         )
@@ -293,7 +294,7 @@ fn compact(
         .map(|choice| choice.title.clone())
         .collect();
     let (face, faint) = if titles.is_empty() {
-        (placeholder.unwrap_or("Select").to_owned(), true)
+        (placeholder.unwrap_or(tr("Select")).to_owned(), true)
     } else {
         (titles.join(", "), false)
     };

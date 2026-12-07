@@ -26,6 +26,7 @@ use gpui::{Div, InteractiveElement as _, ParentElement as _, SharedString, Style
 use teams_core::Availability;
 
 use crate::bridge::Core;
+use crate::l10n::tr_shared;
 use crate::theme::Palette;
 
 /// A dot's diameter, px.
@@ -151,5 +152,5 @@ pub fn labelled(availability: &Availability, palette: Palette) -> Div {
         .font_weight(gpui::FontWeight::NORMAL)
         .text_color(rgb(palette.muted_foreground))
         .child(dot(availability, palette))
-        .child(label(availability))
+        .child(tr_shared(label(availability)))
 }

@@ -39,6 +39,7 @@ use teams_store::{Team, TeamChannel};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::team_dialogs::TeamDialogEvent;
 use crate::theme::{self, Palette};
 use connections::Binding;
@@ -252,10 +253,11 @@ impl WorkflowDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find templates"));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Workflow name"));
-        let definition = cx.new(|cx| TextareaState::new(window, cx).placeholder("Workflow definition"));
-        let owner_search = cx.new(|cx| InputState::new(window, cx).placeholder("Enter names, email or user groups"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find templates")));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Workflow name")));
+        let definition = cx.new(|cx| TextareaState::new(window, cx).placeholder(tr("Workflow definition")));
+        let owner_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter names, email or user groups")));
         let subscriptions = vec![
             cx.subscribe(&search, |_, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -671,11 +673,15 @@ fn state(title: &str, description: &str, palette: Palette) -> gpui::Div {
         .gap_2()
         .min_h(px(105.0))
         .p_4()
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title.to_owned()))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(tr(title).to_owned()),
+        )
         .child(
             div()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(description.to_owned()),
+                .child(tr(description).to_owned()),
         )
 }

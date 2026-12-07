@@ -66,6 +66,7 @@ use crate::chat_view::ChatView;
 use crate::compose::{Compose, ComposeEvent, ComposeParts};
 use crate::editor::ShiftTab;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::people::{self, Picture};
 use crate::sending::settled_row;
 use crate::shell::ShellParts;
@@ -216,7 +217,7 @@ impl EventEmitter<NewChatEvent> for NewChat {}
 impl NewChat {
     pub fn new(parts: ShellParts, list: Entity<ChatList>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         parts.trace.record(&TraceLine::new("new-chat", "opened"));
-        let to = cx.new(|cx| InputState::new(window, cx).placeholder(TO_HINT));
+        let to = cx.new(|cx| InputState::new(window, cx).placeholder(tr(TO_HINT)));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(""));
         let compose_parts = ComposeParts {
             core: Arc::clone(&parts.core),
@@ -845,7 +846,7 @@ impl NewChat {
         };
         if let Some(problem) = refused {
             let draft = self.draft.clone();
-            draft.update(cx, |draft, cx| draft.started(Err(problem.into()), window, cx));
+            draft.update(cx, |draft, cx| draft.started(Err(tr(problem).into()), window, cx));
             return;
         }
         let others: Vec<Mri> = self.people.iter().map(|person| Mri::new(&person.mri)).collect();
@@ -877,7 +878,7 @@ impl NewChat {
                     cx.emit(NewChatEvent::Open(chat));
                 } else {
                     this.outcome = Outcome::GivenBack;
-                    draft.update(cx, |draft, cx| draft.started(Err(NOT_STARTED.into()), window, cx));
+                    draft.update(cx, |draft, cx| draft.started(Err(tr(NOT_STARTED).into()), window, cx));
                 }
             });
         }));
@@ -939,12 +940,12 @@ impl NewChat {
             .gap_3()
             .border_b_2()
             .border_color(rgb(if focused { palette.brand } else { palette.border }))
-            .child(div().flex_none().text_sm().child(GROUP_NAME))
+            .child(div().flex_none().text_sm().child(tr(GROUP_NAME)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.name).appearance(false).aria_label("Group name")),
+                    .child(Input::new(&self.name).appearance(false).aria_label(tr("Group name"))),
             )
             .into_any_element()
     }
@@ -981,7 +982,7 @@ impl NewChat {
             .border_b_1()
             .border_color(rgb(palette.border));
         Self::line_keys(line, cx)
-            .child(div().flex_none().text_sm().child("To:"))
+            .child(div().flex_none().text_sm().child(tr("To:")))
             .child(
                 div()
                     .flex_1()
@@ -996,7 +997,7 @@ impl NewChat {
                             .debug_selector(|| "new-chat-to-input".to_owned())
                             .flex_1()
                             .min_w(px(160.0))
-                            .child(Input::new(&self.to).appearance(false).aria_label("To")),
+                            .child(Input::new(&self.to).appearance(false).aria_label(tr("To"))),
                     ),
             )
             .child(toggle)
@@ -1170,12 +1171,18 @@ impl NewChat {
                     .text_color(rgb(palette.brand))
                     .child(Glyph::NEW_MESSAGE.icon().size(px(44.0))),
             )
-            .child(div().mt_2().text_lg().font_weight(FontWeight::SEMIBOLD).child(STARTING))
+            .child(
+                div()
+                    .mt_2()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr(STARTING)),
+            )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(STARTING_HINT),
+                    .child(tr(STARTING_HINT)),
             )
             .into_any_element()
     }

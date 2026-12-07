@@ -34,12 +34,12 @@ pub fn file_filters() -> Vec<PathPromptFilter> {
     let shared = |items: &[&'static str]| items.iter().copied().map(SharedString::from).collect();
     vec![
         PathPromptFilter {
-            name: "Pictures (PNG, JPEG, GIF, WebP)".into(),
+            name: crate::l10n::tr("Pictures (PNG, JPEG, GIF, WebP)").into(),
             extensions: shared(&["png", "jpg", "jpeg", "gif", "webp"]),
             mime_types: shared(&["image/png", "image/jpeg", "image/gif", "image/webp"]),
         },
         PathPromptFilter {
-            name: "All files".into(),
+            name: crate::l10n::tr("All files").into(),
             extensions: Vec::new(),
             mime_types: Vec::new(),
         },

@@ -12,6 +12,7 @@
 //! - **Their clock**: their time now and how it stands to the viewer's: "Same time zone as you", "You're 2 hours
 //!   ahead", "You're 30 minutes behind"; the account's own card "Your local time".
 
+use crate::l10n::{plural, tr, tr_shared, trf};
 use chrono::{DateTime, Datelike as _, Duration, FixedOffset, NaiveDate, NaiveTime, Offset as _, TimeZone as _, Utc};
 use teams_core::{Availability, CardPresence};
 use teams_proto::{ClockTime, FreeBusyStatus, Schedule, Weekday};
@@ -43,16 +44,14 @@ pub fn ago(since_ms: i64, now_ms: i64, length: Length) -> String {
     let hours = minutes / 60;
     let days = hours / 24;
     match (length, minutes, hours, days) {
-        (_, 0, _, _) => "just now".to_owned(),
-        (Length::Long, 1, _, _) => "1 minute ago".to_owned(),
-        (Length::Long, minutes, 0, _) => format!("{minutes} minutes ago"),
-        (Length::Short, minutes, 0, _) => format!("{minutes} min ago"),
-        (Length::Long, _, 1, _) => "1 hour ago".to_owned(),
-        (Length::Long, _, hours, 0) => format!("{hours} hours ago"),
-        (Length::Short, _, hours, 0) => format!("{hours} h ago"),
-        (_, _, _, 1) => "yesterday".to_owned(),
-        (Length::Long, _, _, days) => format!("{days} days ago"),
-        (Length::Short, _, _, days) => format!("{days} d ago"),
+        (_, 0, _, _) => tr("just now").to_owned(),
+        (Length::Long, minutes, 0, _) => plural(count(minutes), "{0} minute ago", "{0} minutes ago"),
+        (Length::Short, minutes, 0, _) => trf("{0} min ago", &[&minutes]),
+        (Length::Long, _, hours, 0) => plural(count(hours), "{0} hour ago", "{0} hours ago"),
+        (Length::Short, _, hours, 0) => trf("{0} h ago", &[&hours]),
+        (_, _, _, 1) => tr("yesterday").to_owned(),
+        (Length::Long, _, _, days) => plural(count(days), "{0} days ago", "{0} days ago"),
+        (Length::Short, _, _, days) => trf("{0} d ago", &[&days]),
     }
 }
 
@@ -68,11 +67,11 @@ pub fn presence(card: Option<&CardPresence>, live: &Availability, now_ms: i64, l
     let last_seen = card.and_then(|card| card.last_active_ms);
     match (availability, last_seen) {
         (Availability::Offline | Availability::Unknown, Some(at)) => {
-            Some(format!("Last seen {}", ago(at, now_ms, length)))
+            Some(trf("Last seen {0}", &[&ago(at, now_ms, length)]))
         }
-        (Availability::Offline, None) => Some(OFFLINE.to_owned()),
+        (Availability::Offline, None) => Some(tr(OFFLINE).to_owned()),
         (Availability::Unknown, None) => None,
-        (known, _) => Some(crate::presence::label(known).to_string()),
+        (known, _) => Some(tr_shared(crate::presence::label(known)).to_string()),
     }
 }
 
@@ -129,7 +128,12 @@ impl Now<'_> {
 
 /// A date as Teams writes it on the card: "11/12".
 fn date(day: NaiveDate) -> String {
-    format!("{}/{}", day.month(), day.day())
+    day.format(tr("%-m/%-d")).to_string()
+}
+
+/// A count of minutes, hours or days, never below 0.
+fn count(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or_default()
 }
 
 fn clock_time(time: ClockTime) -> Option<NaiveTime> {
@@ -196,13 +200,13 @@ fn end_of_day(schedule: &Schedule, at: DateTime<FixedOffset>) -> Option<i64> {
 pub fn calendar(schedule: &Schedule, now: &Now<'_>) -> Option<String> {
     let theirs = now.in_zone(schedule.utc_offset_minutes.unwrap_or(now.viewer_offset));
     let until = |word: &str, at: Option<i64>| match at {
-        Some(at) => format!("{word} until {}", now.when(at)),
-        None => word.to_owned(),
+        Some(at) => trf("{0} until {1}", &[&tr(word), &now.when(at)]),
+        None => tr(word).to_owned(),
     };
     match schedule.current.as_ref()? {
         FreeBusyStatus::OutOfOffice => Some(until(OUT_OF_OFFICE, schedule.until_ms)),
         FreeBusyStatus::Unknown | FreeBusyStatus::Other(_) => None,
-        _ if !at_work(schedule, theirs) => Some(format!("Free on {}", date(next_working_day(schedule, theirs)))),
+        _ if !at_work(schedule, theirs) => Some(trf("Free on {0}", &[&date(next_working_day(schedule, theirs))])),
         FreeBusyStatus::Free => Some(until(
             "Free",
             schedule.until_ms.or_else(|| end_of_day(schedule, theirs)),
@@ -217,20 +221,17 @@ pub fn calendar(schedule: &Schedule, now: &Now<'_>) -> Option<String> {
 #[must_use]
 pub fn work_hours(schedule: &Schedule, clock: &str) -> Option<String> {
     let (start, end) = hours(schedule)?;
-    Some(format!("Work hours: {} - {}", start.format(clock), end.format(clock)))
+    Some(trf(
+        "Work hours: {0} - {1}",
+        &[&start.format(clock), &end.format(clock)],
+    ))
 }
 
 /// How far apart two offsets are, in words: "2 hours", "1 hour", "30 minutes", "5 hours 30 minutes".
 fn span(minutes: i32) -> String {
     let (hours, minutes) = (minutes / 60, minutes % 60);
-    let hours_word = match hours {
-        1 => "1 hour".to_owned(),
-        hours => format!("{hours} hours"),
-    };
-    let minutes_word = match minutes {
-        1 => "1 minute".to_owned(),
-        minutes => format!("{minutes} minutes"),
-    };
+    let hours_word = plural(u64::from(hours.unsigned_abs()), "{0} hour", "{0} hours");
+    let minutes_word = plural(u64::from(minutes.unsigned_abs()), "{0} minute", "{0} minutes");
     match (hours, minutes) {
         (0, _) => minutes_word,
         (_, 0) => hours_word,
@@ -243,9 +244,9 @@ fn span(minutes: i32) -> String {
 pub fn zone_difference(viewer_offset: i32, their_offset: i32) -> String {
     let ahead = viewer_offset - their_offset;
     match ahead.signum() {
-        0 => SAME_ZONE.to_owned(),
-        1 => format!("You're {} ahead", span(ahead)),
-        _ => format!("You're {} behind", span(-ahead)),
+        0 => tr(SAME_ZONE).to_owned(),
+        1 => trf("You're {0} ahead", &[&span(ahead)]),
+        _ => trf("You're {0} behind", &[&span(-ahead)]),
     }
 }
 
@@ -254,7 +255,7 @@ pub fn zone_difference(viewer_offset: i32, their_offset: i32) -> String {
 #[must_use]
 pub fn clock_line(their_offset: Option<i32>, own: bool, now: &Now<'_>) -> Option<String> {
     if own {
-        return Some(format!("{} - {YOUR_TIME}", now.viewer().format(now.clock)));
+        return Some(format!("{} - {}", now.viewer().format(now.clock), tr(YOUR_TIME)));
     }
     let theirs = their_offset?;
     Some(format!(

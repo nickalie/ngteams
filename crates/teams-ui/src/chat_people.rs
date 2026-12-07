@@ -50,6 +50,7 @@ use crate::bot_face::{self, BotApp};
 use crate::bridge::Core;
 use crate::chat_list::{self, ChatList, ChatRow, RowKind};
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::models::Chats;
 use crate::new_chat::Recipient;
 use crate::people::{self, Picture, Shown};
@@ -333,7 +334,7 @@ impl ChatPeople {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(QUERY_HINT));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr(QUERY_HINT)));
         let days = cx.new(|cx| InputState::new(window, cx).default_value("1"));
         let subscriptions = vec![
             cx.subscribe_in(&query, window, |this: &mut Self, _, event: &InputEvent, window, cx| {
@@ -959,7 +960,7 @@ impl ChatPeople {
                     .flex_col()
                     .child(div().text_sm().truncate().child(person.name.clone()))
                     .when(me, |lines| {
-                        lines.child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(YOU))
+                        lines.child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(tr(YOU)))
                     }),
             )
             .into_any_element()
@@ -993,7 +994,7 @@ impl ChatPeople {
                         .pb_1()
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Agents ({})", self.agents.len())),
+                        .child(trf("Agents ({0})", &[&self.agents.len()])),
                 )
                 .children(rows)
                 .into_any_element(),
@@ -1012,7 +1013,7 @@ impl ChatPeople {
             crate::shell::menu_row(id, palette)
                 .when(self.picking, |row| row.bg(rgb(palette.hover)))
                 .child(Glyph::USER_PLUS.icon().size(px(16.0)))
-                .child(div().flex_1().text_sm().child(label))
+                .child(div().flex_1().text_sm().child(tr(label)))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_picker(window, cx)))
                 .into_any_element(),
         )
@@ -1024,7 +1025,7 @@ impl ChatPeople {
         offered.then(|| {
             crate::shell::menu_row("chat-people-add-agents", palette)
                 .child(Glyph::BOT.icon().size(px(16.0)))
-                .child(div().flex_1().text_sm().child(ADD_AGENTS))
+                .child(div().flex_1().text_sm().child(tr(ADD_AGENTS)))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ChatPeopleEvent::AddAgents)))
                 .into_any_element()
         })
@@ -1033,8 +1034,8 @@ impl ChatPeople {
     /// The flyout; the picker, while it is open, hangs from under its action ([`hung_under`]).
     fn flyout(&self, picker: Option<AnyElement>, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let title = match self.of {
-            PeopleOf::OneToOne => SharedString::from("People"),
-            PeopleOf::Group | PeopleOf::Draft => format!("People ({})", self.members.len()).into(),
+            PeopleOf::OneToOne => SharedString::from(tr("People")),
+            PeopleOf::Group | PeopleOf::Draft => trf("People ({0})", &[&self.members.len()]).into(),
         };
         let rows: Vec<AnyElement> = self
             .members
@@ -1215,7 +1216,7 @@ impl ChatPeople {
                 div()
                     .flex_1()
                     .min_w(px(120.0))
-                    .child(Input::new(&self.query).appearance(false).aria_label(QUERY_HINT)),
+                    .child(Input::new(&self.query).appearance(false).aria_label(tr(QUERY_HINT))),
             )
             .into_any_element()
     }
@@ -1226,7 +1227,7 @@ impl ChatPeople {
             selected_by(
                 id,
                 Radio::new(id)
-                    .label(label)
+                    .label(tr(label))
                     .checked(chosen)
                     .small()
                     .on_click(cx.listener(move |this, _: &bool, _, cx| this.choose_history(choice, cx))),
@@ -1235,7 +1236,7 @@ impl ChatPeople {
         let days = div()
             .debug_selector(|| "chat-people-days".to_owned())
             .w(px(44.0))
-            .child(Input::new(&self.days).small().aria_label("Number of days"));
+            .child(Input::new(&self.days).small().aria_label(tr("Number of days")));
         div()
             .debug_selector(|| "chat-people-history".to_owned())
             .flex()
@@ -1272,12 +1273,12 @@ impl ChatPeople {
                 .debug_selector(|| "chat-people-problem".to_owned())
                 .text_xs()
                 .text_color(rgb(theme::DANGER))
-                .child(problem)
+                .child(tr_shared(problem))
         });
         let cancel = selected_by(
             "chat-people-cancel",
             Button::new("chat-people-cancel")
-                .label("Cancel")
+                .label(tr("Cancel"))
                 .outline()
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| this.close_picker(window, cx))),
@@ -1285,7 +1286,7 @@ impl ChatPeople {
         let confirm = selected_by(
             "chat-people-confirm",
             Button::new("chat-people-confirm")
-                .label(if busy { ADDING } else { confirm_label })
+                .label(tr(if busy { ADDING } else { confirm_label }))
                 .primary()
                 .disabled(!self.can_confirm(cx))
                 .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
@@ -1310,7 +1311,7 @@ impl ChatPeople {
             .border_color(rgb(palette.border))
             .rounded_lg()
             .shadow_lg()
-            .child(div().text_sm().child(title))
+            .child(div().text_sm().child(tr(title)))
             .child(self.query_line(focused, palette, cx))
             .children(history)
             .children(problem)

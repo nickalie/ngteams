@@ -70,6 +70,7 @@ use crate::files::{self, COPY_LINK, DOWNLOAD, OPEN_IN_BROWSER, PICTURE_RATIO};
 use crate::icons::{Glyph, selected_by};
 use crate::inline::{PictureSource, PictureState, thumbnail};
 use crate::keyboard::Handles;
+use crate::l10n::tr;
 use crate::theme;
 use crate::video::Picture;
 
@@ -891,7 +892,7 @@ impl VideoPlayer {
         control
             .track_focus(&focus)
             .role(gpui::accesskit::Role::Button)
-            .aria_label(tip)
+            .aria_label(tr(tip))
             .when(ringed, |control| {
                 let selector = format!("video-ring-{} {what}: {tip}", self.id);
                 control
@@ -1153,7 +1154,7 @@ impl VideoPlayer {
             .px_4()
             .text_sm()
             .text_color(gpui::rgb(ON_VIDEO))
-            .child(div().text_center().child(why))
+            .child(div().text_center().child(tr(why)))
             .children(open.map(|link| {
                 div()
                     .id("video-open-instead")
@@ -1166,7 +1167,7 @@ impl VideoPlayer {
                     .font_weight(FontWeight::SEMIBOLD)
                     .hover(|style| style.bg(hsla(0.0, 0.0, 1.0, 0.15)))
                     .on_click(move |_, _, cx| cx.open_url(&link))
-                    .child(OPEN_IN_BROWSER)
+                    .child(tr(OPEN_IN_BROWSER))
             }))
             .into_any_element()
     }
@@ -1412,7 +1413,7 @@ impl VideoPlayer {
             .w(px(64.0))
             .ml_1()
             .cursor_pointer()
-            .tooltip(|window, cx| Tooltip::new("Volume").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(tr("Volume")).build(window, cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -1576,7 +1577,7 @@ impl VideoPlayer {
         let button = Button::new(SharedString::from(format!("video-more-button-{id}")))
             .ghost()
             .icon(Glyph::MORE.icon().size(px(18.0)).text_color(gpui::rgb(ON_VIDEO)))
-            .tooltip("More options")
+            .tooltip(tr("More options"))
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu;
                 if let Some(open) = open.clone() {
@@ -1624,7 +1625,7 @@ fn control(
         .justify_center()
         .cursor_pointer()
         .hover(|style| style.bg(hsla(0.0, 0.0, 1.0, 0.15)))
-        .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tr(tip)).build(window, cx))
         // a press of the pointer leaves the keys where they are, as on the kit's buttons
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
@@ -1676,7 +1677,7 @@ fn menu_control(
         .text_color(gpui::rgb(ON_VIDEO))
         .hover(|style| style.bg(hsla(0.0, 0.0, 1.0, 0.15)))
         .when(!open, |button| {
-            button.tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            button.tooltip(move |window, cx| Tooltip::new(tr(tip)).build(window, cx))
         })
         // a press of the pointer leaves the keys where they are, as on the kit's buttons
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -1710,7 +1711,7 @@ fn menu_item(what: &'static str, glyph: Glyph, label: &'static str) -> PopupMenu
             .items_center()
             .gap_2()
             .child(glyph.icon().size(px(14.0)))
-            .child(label)
+            .child(tr(label))
     })
 }
 

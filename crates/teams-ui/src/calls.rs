@@ -46,6 +46,7 @@ use teams_core::{
 use teams_proto::Mri;
 
 use crate::bridge::Core;
+use crate::l10n::{tr, trf};
 use crate::trace::{TraceLine, ViewTrace};
 use crate::video::VideoFeed;
 
@@ -487,11 +488,11 @@ impl EndReason {
     /// The heading the window shows.
     #[must_use]
     pub fn heading(&self) -> &'static str {
-        match self {
+        tr(match self {
             Self::NotConnected | Self::ChatHasCall => "Couldn't connect the call",
             Self::Dropped => "Call dropped",
             _ => "Call ended",
-        }
+        })
     }
 
     /// What it says of why, `other` naming the one the call was with when the end names nobody; nothing when there is
@@ -500,14 +501,14 @@ impl EndReason {
     pub fn text(&self, other: &str) -> Option<String> {
         Some(match self {
             Self::Own | Self::Ended => return None,
-            Self::EndedBy(name) => format!("{} ended the call", name.as_deref().unwrap_or(other)),
-            Self::EndedElsewhere => "You left the call on another device".to_owned(),
-            Self::Voicemail => format!("{other} didn't pick up: the call went to voicemail"),
-            Self::NobodyJoined => "No one else joined the call".to_owned(),
-            Self::EveryoneLeft => "Everyone else left the call".to_owned(),
-            Self::ChatHasCall => "A call is already going on in this chat".to_owned(),
-            Self::Dropped => "The connection was lost".to_owned(),
-            Self::NotConnected => "Check your network and try again".to_owned(),
+            Self::EndedBy(name) => trf("{0} ended the call", &[&name.as_deref().unwrap_or(other)]),
+            Self::EndedElsewhere => tr("You left the call on another device").to_owned(),
+            Self::Voicemail => trf("{0} didn't pick up: the call went to voicemail", &[&other]),
+            Self::NobodyJoined => tr("No one else joined the call").to_owned(),
+            Self::EveryoneLeft => tr("Everyone else left the call").to_owned(),
+            Self::ChatHasCall => tr("A call is already going on in this chat").to_owned(),
+            Self::Dropped => tr("The connection was lost").to_owned(),
+            Self::NotConnected => tr("Check your network and try again").to_owned(),
         })
     }
 }
@@ -2769,35 +2770,37 @@ pub fn end_name(end: &End) -> &'static str {
 #[must_use]
 pub fn status_text(active: &ActiveCall) -> String {
     if active.voicemail {
-        return "Declined or not answered: voicemail".to_owned();
+        return tr("Declined or not answered: voicemail").to_owned();
     }
-    match &active.status {
-        CallStatus::Preparing => "Preparing…".to_owned(),
-        CallStatus::Placing if active.kind == CallKind::Meeting => "Joining…".to_owned(),
-        CallStatus::Placing => "Calling…".to_owned(),
-        CallStatus::Ringing => "Ringing…".to_owned(),
-        CallStatus::Joining => "Joining…".to_owned(),
-        CallStatus::Answering => "Answering…".to_owned(),
-        CallStatus::Declining => "Declining…".to_owned(),
-        CallStatus::Connecting => "Connecting…".to_owned(),
-        CallStatus::Connected => "Connected".to_owned(),
-        CallStatus::Reconnecting => "Reconnecting…".to_owned(),
-        CallStatus::Lobby => LOBBY_WAIT.to_owned(),
-        CallStatus::Leaving => "Leaving…".to_owned(),
-        CallStatus::Ended(end) => end_text(end, false),
-    }
+    let text = match &active.status {
+        CallStatus::Preparing => "Preparing…",
+        CallStatus::Placing if active.kind == CallKind::Meeting => "Joining…",
+        CallStatus::Placing => "Calling…",
+        CallStatus::Ringing => "Ringing…",
+        CallStatus::Joining => "Joining…",
+        CallStatus::Answering => "Answering…",
+        CallStatus::Declining => "Declining…",
+        CallStatus::Connecting => "Connecting…",
+        CallStatus::Connected => "Connected",
+        CallStatus::Reconnecting => "Reconnecting…",
+        CallStatus::Lobby => LOBBY_WAIT,
+        CallStatus::Leaving => "Leaving…",
+        CallStatus::Ended(end) => return end_text(end, false),
+    };
+    tr(text).to_owned()
 }
 
 /// What the in-call view says of how a call ended, in a few words and never with a code the service sent (the
 /// call window says why: [`Ended::reason`]).
 #[must_use]
 pub fn end_text(end: &End, voicemail: bool) -> String {
-    match end {
-        _ if voicemail => "Call ended (it went to voicemail)".to_owned(),
-        End::HungUp | End::Remote(_) => "Call ended".to_owned(),
-        End::Declined => "Call declined".to_owned(),
-        End::Failed(_) => "Call failed".to_owned(),
-    }
+    tr(match end {
+        _ if voicemail => "Call ended (it went to voicemail)",
+        End::HungUp | End::Remote(_) => "Call ended",
+        End::Declined => "Call declined",
+        End::Failed(_) => "Call failed",
+    })
+    .to_owned()
 }
 
 /// A call's duration as the in-call view shows it: `m:ss`, or `h:mm:ss` past an hour.

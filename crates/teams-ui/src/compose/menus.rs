@@ -31,6 +31,7 @@ use crate::draft_translate::menu;
 use crate::editor;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, tr_shared, trf};
 
 /// The row that opens the customize list.
 pub const CUSTOMIZE: &str = "Customize toolbar";
@@ -289,13 +290,13 @@ impl Compose {
             }
             Item::Language => {
                 let language = self.settings.read(cx).settings().draft_translate_to.clone();
-                (format!("Translation language: {language}").into(), false, false)
+                (trf("Translation language: {0}", &[&tr(&language)]).into(), false, false)
             }
             Item::Customize => (CUSTOMIZE.into(), false, self.customize.is_some()),
         };
         Row {
             item,
-            label,
+            label: tr_shared(label),
             disabled,
             checked,
         }

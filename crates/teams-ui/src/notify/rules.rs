@@ -217,7 +217,7 @@ pub fn preview(settings: &NotificationSettings, text: String) -> String {
     if settings.previews {
         text
     } else {
-        HIDDEN_PREVIEW.to_owned()
+        crate::l10n::tr(HIDDEN_PREVIEW).to_owned()
     }
 }
 

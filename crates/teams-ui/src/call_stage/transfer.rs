@@ -117,7 +117,7 @@ impl CallStage {
                 div()
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Transfer the call"),
+                    .child(tr("Transfer the call")),
             )
             .child(who)
             .children(kind)
@@ -143,7 +143,7 @@ impl CallStage {
         let cancel = selected_by(
             "call-transfer-cancel",
             Button::new("call-transfer-cancel")
-                .label("Cancel")
+                .label(tr("Cancel"))
                 .outline()
                 .on_click(cx.listener(|this, _, _, cx| this.close_transfer(cx))),
         );
@@ -151,7 +151,7 @@ impl CallStage {
         div().flex().justify_end().gap_2().child(cancel).child(selected_by(
             "call-transfer-go",
             Button::new("call-transfer-go")
-                .label("Transfer")
+                .label(tr("Transfer"))
                 .primary()
                 .disabled(!picked)
                 .on_click(cx.listener(|this, _, _, cx| this.transfer_now(cx))),
@@ -200,7 +200,7 @@ fn how(palette: Palette) -> AnyElement {
         .bg(rgb(palette.hover))
         .border_b_2()
         .border_color(rgb(palette.brand))
-        .child("Transfer to an audio call")
+        .child(tr("Transfer to an audio call"))
         .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)))
         .into_any_element()
 }

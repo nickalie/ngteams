@@ -13094,6 +13094,7 @@ dependencies = [
  "serde_json",
  "teams-app",
  "teams-auth",
+ "teams-l10n",
  "teams-log",
  "teams-platform",
  "teams-proto",

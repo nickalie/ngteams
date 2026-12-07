@@ -129,7 +129,7 @@ impl ApiTarget {
             Ok(None) => Err(Failure::NoKey(backend)),
             Err(why) => Err(Failure::Stopped(
                 backend,
-                Some(format!("the keyring could not be read: {why}")),
+                Some(crate::l10n::trf("the keyring could not be read: {0}", &[&why])),
             )),
         }
     }

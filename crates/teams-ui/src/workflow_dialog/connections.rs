@@ -121,14 +121,14 @@ impl WorkflowDialog {
         view = view.child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Connected accounts"),
+                .child(tr("Connected accounts")),
         );
         if let Some(error) = &self.connection_error {
             view = view.child(
                 div()
                     .text_sm()
                     .text_color(rgb(theme::DANGER))
-                    .child(model::problem(error)),
+                    .child(tr(model::problem(error))),
             );
         }
         for (index, binding) in self.bindings.iter().enumerate() {
@@ -146,7 +146,7 @@ impl WorkflowDialog {
             "workflow-connections-refresh",
             Button::new("workflow-connections-refresh")
                 .ghost()
-                .label("Refresh connections")
+                .label(tr("Refresh connections"))
                 .icon(Glyph::REFRESH.icon())
                 .on_click(cx.listener(|this, _, _, cx| this.load_connections(cx))),
         ))
@@ -164,7 +164,7 @@ impl WorkflowDialog {
                     connection
                         .pointer("/properties/displayName")
                         .and_then(Value::as_str)
-                        .unwrap_or("Connected account")
+                        .unwrap_or(tr("Connected account"))
                         .to_owned(),
                 ))
             })
@@ -173,7 +173,7 @@ impl WorkflowDialog {
         let label = connections
             .iter()
             .find(|(id, _)| Some(id) == selected.as_ref())
-            .map_or("Choose account", |(_, label)| label.as_str())
+            .map_or(tr("Choose account"), |(_, label)| label.as_str())
             .to_owned();
         let weak = cx.entity().downgrade();
         let connector = binding.connector.clone();
@@ -198,7 +198,7 @@ impl WorkflowDialog {
                 row.child(selected_by(
                     format!("workflow-connect-{index}"),
                     Button::new(format!("workflow-connect-{index}"))
-                        .label("Sign in")
+                        .label(tr("Sign in"))
                         .disabled(self.busy)
                         .on_click(cx.listener(move |this, _, _, cx| this.connect(&connector, cx))),
                 ))

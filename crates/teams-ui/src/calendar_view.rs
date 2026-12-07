@@ -66,6 +66,7 @@ use crate::calendar::{self, Mode, Shown, Span};
 use crate::calls::{Calls, MeetingToJoin};
 use crate::clock::HourCycle;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
@@ -1214,12 +1215,12 @@ impl Render for CalendarView {
                     div()
                         .flex_1()
                         .text_sm()
-                        .child("The calendar couldn't be read. Check the connection, then refresh."),
+                        .child(tr("The calendar couldn't be read. Check the connection, then refresh.")),
                 )
                 .child(selected_by(
                     "calendar-retry",
                     Button::new("calendar-retry")
-                        .label("Refresh")
+                        .label(tr("Refresh"))
                         .small()
                         .outline()
                         .on_click(cx.listener(|this, _, _, cx| this.read(true, cx))),

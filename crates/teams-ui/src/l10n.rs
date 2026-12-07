@@ -4,7 +4,7 @@
 //! changes at once; the UI kit's own words (its date picker's, its dialogs' buttons) follow it too.
 
 use gpui::{App, Entity, Global, SharedString, Subscription};
-pub use teams_l10n::{Choice, Language, current, dates, plural, tr, trf};
+pub use teams_l10n::{Choice, Language, current, dates, plural, tr, trc, trf};
 
 use crate::settings::SettingsModel;
 

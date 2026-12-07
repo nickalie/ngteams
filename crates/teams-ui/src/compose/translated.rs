@@ -16,6 +16,7 @@ use teams_proto::chat::{MessageText, RichText};
 use super::{Compose, Draft, Mode};
 use crate::chat_translate::{ChatTranslation, Outgoing};
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, trf};
 use crate::theme::{self, Palette};
 
 /// The box's side of a translated chat.
@@ -113,7 +114,7 @@ impl Compose {
                         original: Some(built.rich_text().clone()),
                     },
                     Err(error) => {
-                        self.translated.failed = Some(format!("Your message wasn't translated: {error}").into());
+                        self.translated.failed = Some(trf("Your message wasn't translated: {0}", &[&error]).into());
                         return cx.notify();
                     }
                 }
@@ -200,7 +201,7 @@ impl Compose {
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
                     .child(Glyph::LANGUAGES.icon().size(px(14.0)))
-                    .child("Translating your message…")
+                    .child(tr("Translating your message…"))
                     .into_any_element(),
             );
         }
@@ -212,12 +213,12 @@ impl Compose {
             .is_some_and(|model| model.read(cx).language().is_some());
         let failed = self.translated.failed.clone().filter(|_| translating)?;
         let again = Button::new("compose-translate-retry")
-            .label("Try again")
+            .label(tr("Try again"))
             .outline()
             .with_size(Size::Small)
             .on_click(cx.listener(|this, _, window, cx| this.retry_translation(window, cx)));
         let as_written = Button::new("compose-send-as-written")
-            .label("Send without translating")
+            .label(tr("Send without translating"))
             .ghost()
             .with_size(Size::Small)
             .on_click(cx.listener(|this, _, window, cx| this.send_as_written(window, cx)));

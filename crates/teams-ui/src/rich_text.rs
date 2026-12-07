@@ -1061,8 +1061,8 @@ impl<'a> Builder<'a> {
     /// An image's placeholder, with the link to the message after it ([`layout_with_web_link`]).
     fn placeholder(&mut self, alt: Option<&str>) {
         let text = match alt.map(str::trim).filter(|alt| !alt.is_empty()) {
-            Some(alt) => format!("[{IMAGE_PLACEHOLDER}: {alt}]"),
-            None => format!("[{IMAGE_PLACEHOLDER}]"),
+            Some(alt) => format!("[{}: {alt}]", crate::l10n::tr(IMAGE_PLACEHOLDER)),
+            None => format!("[{}]", crate::l10n::tr(IMAGE_PLACEHOLDER)),
         };
         self.push(
             &text,
@@ -1077,7 +1077,7 @@ impl<'a> Builder<'a> {
         {
             self.push(" ", Style::default());
             self.link = Some(web_link);
-            self.push(IMAGE_WEB_LINK, Style::default());
+            self.push(crate::l10n::tr(IMAGE_WEB_LINK), Style::default());
             self.link = None;
         }
     }

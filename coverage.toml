@@ -38,6 +38,7 @@ proto-lab = { lines = 94, functions = 93, regions = 90 }
 teams-ctl = { lines = 99, functions = 100, regions = 98 }
 ngteams-server = { lines = 93, functions = 92, regions = 90 }
 teams-media-types = { lines = 100, functions = 100, regions = 100 }
+teams-l10n = { lines = 90, functions = 90, regions = 90 }
 teams-theme = { lines = 100, functions = 100, regions = 100 }
 teams-app = { lines = 96, functions = 95, regions = 96 }
 teams-mobile = { lines = 95, functions = 95, regions = 93 }

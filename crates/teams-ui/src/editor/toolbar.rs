@@ -29,6 +29,7 @@ use super::{Bold, BulletList, Editor, Italic, NumberedList, Quote, Strikethrough
 use crate::chat_view::measured;
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
 use crate::keyboard;
+use crate::l10n::tr;
 use crate::rich_text;
 use crate::theme::{self, Palette};
 
@@ -366,12 +367,12 @@ impl FormatBar {
         };
         let text = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Text to display")
+                .placeholder(tr("Text to display"))
                 .default_value(text)
         });
         let address = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Address")
+                .placeholder(tr("Address"))
                 .default_value(address)
         });
         let events = [&text, &address]
@@ -562,7 +563,7 @@ impl FormatBar {
                 gpui::transparent_black().into()
             })
             .cursor_pointer()
-            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(name).build(window, cx))
+            .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(name)).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.act(window, cx, &choose)))
             .child(face)
             .into_any_element()
@@ -665,7 +666,7 @@ impl FormatBar {
                     .flex_none()
                     .children(glyph.map(|glyph| glyph.icon().size(px(14.0)))),
             )
-            .child(div().flex_1().child(label))
+            .child(div().flex_1().child(tr(label)))
             .when(chosen, |row| row.child(Glyph::CHECK.icon().size(px(14.0))))
     }
 
@@ -723,9 +724,9 @@ impl FormatBar {
             .gap_2()
             .text_sm()
             .text_color(rgb(palette.muted_foreground))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(NO_TABLES).build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr(NO_TABLES)).build(window, cx))
             .child(div().w(px(16.0)).child(Glyph::TABLE.icon().size(px(14.0))))
-            .child("Insert table");
+            .child(tr("Insert table"));
         let overflow = self.overflow_rows(palette, cx);
         let overflow_separator = (!overflow.is_empty()).then(separator);
         div()
@@ -828,24 +829,29 @@ impl FormatBar {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.muted_foreground))
+                        .child(tr(label)),
+                )
                 .child(Input::new(input).small())
         };
         let insert = Button::new("format-link-insert")
             .primary()
             .small()
-            .label("Insert")
+            .label(tr("Insert"))
             .on_click(cx.listener(|this, _, window, cx| this.insert_link(window, cx)));
         let cancel = Button::new("format-link-cancel")
             .ghost()
             .small()
-            .label("Cancel")
+            .label(tr("Cancel"))
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
         let remove = has_link.then(|| {
             Button::new("format-link-remove")
                 .ghost()
                 .small()
-                .label("Remove link")
+                .label(tr("Remove link"))
                 .on_click(cx.listener(|this, _, window, cx| this.act(window, cx, super::Editor::remove_link)))
         });
         Some(
@@ -858,7 +864,7 @@ impl FormatBar {
                     div()
                         .text_sm()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child("Insert link"),
+                        .child(tr("Insert link")),
                 )
                 .child(field("Text to display", &form.text))
                 .child(field("Address", &form.address))

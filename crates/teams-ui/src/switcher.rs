@@ -23,6 +23,7 @@ use gpui_component::command::{Command, CommandGroup, CommandItem, CommandState};
 
 use crate::calls::Calls;
 use crate::chat_list::{ChatList, RowKind};
+use crate::l10n::tr;
 use crate::settings::ManualStatus;
 use crate::team_menu::{self, TeamChoice};
 use crate::teams_list::TeamsList;
@@ -150,7 +151,7 @@ pub fn team_commands(teams: &[teams_store::Team], read_only: bool) -> Vec<TeamCo
                 .map(move |choice| TeamCommand {
                     team: team.id.clone(),
                     choice,
-                    name: format!("{}: {}", choice.label(), team.name).into(),
+                    name: format!("{}: {}", tr(choice.label()), team.name).into(),
                 })
         })
         .collect()
@@ -426,7 +427,7 @@ impl Switcher {
     pub fn commands(&self) -> Vec<SharedString> {
         self.matching_commands()
             .into_iter()
-            .map(|command| SharedString::from(command.name()))
+            .map(|command| SharedString::from(tr(command.name())))
             .chain(self.team_commands.iter().map(|command| command.name.clone()))
             .collect()
     }
@@ -440,7 +441,7 @@ impl Switcher {
             .map(PaletteCommand::Call)
             .chain(COMMANDS)
             .filter(|command| writes || !matches!(command, PaletteCommand::CreateTeam | PaletteCommand::JoinTeam))
-            .filter(|command| fuzzy_score(&self.query, command.name()).is_some())
+            .filter(|command| fuzzy_score(&self.query, tr(command.name())).is_some())
             .collect()
     }
 
@@ -539,10 +540,10 @@ impl Render for Switcher {
         // the sections in order (an empty one is hidden, and keeps its number)
         let command = Command::new(&self.state)
             .filterable(false)
-            .placeholder("Go to a chat or a channel, or run a command")
-            .group(CommandGroup::new().label("Chats").items(chats))
+            .placeholder(tr("Go to a chat or a channel, or run a command"))
+            .group(CommandGroup::new().label(tr("Chats")).items(chats))
             .group(
-                CommandGroup::new().label("Channels").items(
+                CommandGroup::new().label(tr("Channels")).items(
                     self.channels
                         .iter()
                         .map(|(_, name)| CommandItem::new().label(name.clone())),
@@ -550,7 +551,7 @@ impl Render for Switcher {
             )
             .group(
                 CommandGroup::new()
-                    .label("Commands")
+                    .label(tr("Commands"))
                     .items(self.commands().into_iter().map(|name| CommandItem::new().label(name))),
             )
             .on_query(move |query, _, cx| {
@@ -560,7 +561,7 @@ impl Render for Switcher {
             .on_confirm(move |index, _, cx| {
                 let _ = on_confirm.update(cx, |this, cx| this.confirm(index, cx));
             })
-            .empty(|_, _, _| div().p_2().child("No chat, channel or command matches"));
+            .empty(|_, _, _| div().p_2().child(tr("No chat, channel or command matches")));
         div()
             .debug_selector(|| "switcher".to_owned())
             .track_focus(&self.focus)

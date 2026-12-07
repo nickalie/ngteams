@@ -31,6 +31,7 @@ use teams_proto::recap::{LinkFrom, RecapPart, recap_link_from};
 use teams_store::Message;
 
 use crate::clock::HourCycle;
+use crate::l10n::{dates, plural, tr};
 use crate::system_message::{days_left, duration_text};
 
 /// The card's section label.
@@ -145,12 +146,16 @@ impl RecapCard {
     #[must_use]
     pub fn badge(&self) -> Option<String> {
         if self.saving {
-            return Some(SAVING.to_owned());
+            return Some(tr(SAVING).to_owned());
         }
         match self.recordings.as_slice() {
             [] => None,
             [one] => one.duration.map(duration_text),
-            several => Some(format!("{} recordings", several.len())),
+            several => Some(plural(
+                u64::try_from(several.len()).unwrap_or(u64::MAX),
+                "{0} recording",
+                "{0} recordings",
+            )),
         }
     }
 
@@ -159,12 +164,11 @@ impl RecapCard {
     #[must_use]
     pub fn expiry_line(&self, expires: i64, now: i64) -> String {
         if self.recordings.len() > 1 && !self.saving {
-            return SET_TO_EXPIRE.to_owned();
+            return tr(SET_TO_EXPIRE).to_owned();
         }
         match days_left(expires, now) {
-            Some(1) => "Expires in 1 day".to_owned(),
-            Some(days) => format!("Expires in {days} days"),
-            None => "Expired".to_owned(),
+            Some(days) => plural(days.unsigned_abs(), "Expires in {0} day", "Expires in {0} days"),
+            None => tr("Expired").to_owned(),
         }
     }
 
@@ -213,7 +217,7 @@ impl RecapCard {
         let (start, end) = (local(start)?, local(end)?);
         Some(format!(
             "{} {} - {}",
-            start.format("%A, %B %-d, %Y"),
+            start.format(&dates::localize(tr("%A, %B %-d, %Y"), &start)),
             start.format(cycle.time_of_day()),
             end.format(cycle.time_of_day())
         ))

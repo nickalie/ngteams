@@ -15,18 +15,18 @@ use super::{Problem, chat_id, keys};
 /// What each level says, in the settings and the call's audio menu: Teams' words, shortened.
 #[must_use]
 pub fn label(level: NoiseSuppression) -> &'static str {
-    match level {
+    teams_l10n::tr(match level {
         NoiseSuppression::Auto => "Auto (default)",
         NoiseSuppression::High => "High",
         NoiseSuppression::Low => "Low",
         NoiseSuppression::Off => "Off",
-    }
+    })
 }
 
 /// What each level does, in a line, as Teams' help says it.
 #[must_use]
 pub fn description(level: NoiseSuppression) -> &'static str {
-    match level {
+    teams_l10n::tr(match level {
         NoiseSuppression::Auto => "Best for most situations: the app picks the level of noise suppression.",
         NoiseSuppression::Low => {
             "Suppresses low, steady background noise, such as a computer fan or an air conditioner. Use it to play \
@@ -36,7 +36,7 @@ pub fn description(level: NoiseSuppression) -> &'static str {
         NoiseSuppression::Off => {
             "No noise suppression, for a high-fidelity microphone in a quiet place such as a studio."
         }
-    }
+    })
 }
 
 /// Takes the accounts' levels into `levels`: a table of level names under the account's MRI. An account whose

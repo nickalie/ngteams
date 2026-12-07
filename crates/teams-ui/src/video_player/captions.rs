@@ -60,8 +60,8 @@ impl Captions {
     #[must_use]
     pub fn label(&self) -> String {
         match &self.language {
-            Some(tag) => language_name(tag).map_or_else(|| tag.clone(), str::to_owned),
-            None => "On".to_owned(),
+            Some(tag) => language_name(tag).map_or_else(|| tag.clone(), |name| crate::l10n::tr(name).to_owned()),
+            None => crate::l10n::tr("On").to_owned(),
         }
     }
 }

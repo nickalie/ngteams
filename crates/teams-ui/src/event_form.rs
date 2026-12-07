@@ -59,6 +59,7 @@ use crate::clock;
 use crate::editor::toolbar::FormatBar;
 use crate::editor::{Editor, EditorEvent, EnterMode};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{Language, current, tr, tr_shared, trf};
 use crate::reaction_picker::ReactionPicker;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -136,12 +137,12 @@ pub fn open(core: Arc<dyn Core>, trace: Arc<ViewTrace>, seed: Seed, saved: Saved
             return;
         }
         let title: SharedString = match &seed {
-            Seed::New { .. } => "New event - Calendar".into(),
-            Seed::InChannel { .. } => "New meeting - Calendar".into(),
+            Seed::New { .. } => tr("New event - Calendar").into(),
+            Seed::InChannel { .. } => tr("New meeting - Calendar").into(),
             Seed::Change(full) | Seed::ChangeInChannel { full, .. } if !full.event.subject.trim().is_empty() => {
-                format!("{} - Calendar", full.event.subject.trim()).into()
+                trf("{0} - Calendar", &[&full.event.subject.trim()]).into()
             }
-            Seed::Change(_) | Seed::ChangeInChannel { .. } => "Event - Calendar".into(),
+            Seed::Change(_) | Seed::ChangeInChannel { .. } => tr("Event - Calendar").into(),
         };
         let bounds = Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx);
         let options = WindowOptions {
@@ -337,7 +338,7 @@ impl EventForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = |placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr(placeholder)))
         };
         let title = input("Add title", window, cx);
         let required = input("Invite required attendees", window, cx);
@@ -420,7 +421,7 @@ impl EventForm {
 
     /// The event's text editor: Enter a new line, at least 160px high; read-only in the read-only mode.
     fn body_editor(read_only: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<Editor> {
-        let body = cx.new(|cx| Editor::new(window, cx).placeholder("Type details for this new meeting"));
+        let body = cx.new(|cx| Editor::new(window, cx).placeholder(tr("Type details for this new meeting")));
         body.update(cx, |editor, cx| {
             editor.set_enter_mode(EnterMode::NewLine, cx);
             editor.set_heights(Some(px(160.0)), None, cx);
@@ -1250,12 +1251,12 @@ impl EventForm {
             Button::new("event-save")
                 .primary()
                 .icon(Glyph::SAVE.icon())
-                .label(if self.saving.is_some() { "Saving…" } else { save_label })
+                .label(tr(if self.saving.is_some() { "Saving…" } else { save_label }))
                 .disabled(!self.may_write())
                 .tooltip(if writes {
-                    concat!("Save (", ctrl!(), "+S)")
+                    trf("Save ({0})", &[&concat!(ctrl!(), "+S")])
                 } else {
-                    "Read-only: nothing is saved"
+                    tr("Read-only: nothing is saved").to_owned()
                 })
                 .on_click(cx.listener(|form, _, window, cx| form.save(window, cx))),
         );
@@ -1307,7 +1308,7 @@ impl EventForm {
             Glyph::CALENDAR_CLOCK,
             Some(model::show_as_label(show_as)),
         )
-        .tooltip("Show as")
+        .tooltip(tr("Show as"))
         .dropdown_menu(move |menu, _, _| {
             EventShowAs::ALL.iter().fold(menu.min_w(px(200.0)), |menu, choice| {
                 let (form, choice) = (form.clone(), *choice);
@@ -1327,11 +1328,11 @@ impl EventForm {
         let form = cx.entity().downgrade();
         let reminder = self.reminder;
         Self::toolbar_menu("event-reminder", Glyph::ALARM, None)
-            .tooltip(format!("Reminder: {}", model::reminder_label(reminder)))
+            .tooltip(trf("Reminder: {0}", &[&model::reminder_label(reminder)]))
             .dropdown_menu(move |menu, _, _| {
                 REMINDERS.iter().fold(menu.min_w(px(200.0)), |menu, (choice, label)| {
                     let (form, choice) = (form.clone(), *choice);
-                    menu.item(PopupMenuItem::new(*label).checked(choice == reminder).on_click(
+                    menu.item(PopupMenuItem::new(tr(label)).checked(choice == reminder).on_click(
                         move |_, _, cx: &mut App| {
                             let _ = form.update(cx, |form, cx| form.set_reminder(choice, cx));
                         },
@@ -1345,9 +1346,9 @@ impl EventForm {
         let form = cx.entity().downgrade();
         let categories = self.categories.clone();
         let tip = if categories.is_empty() {
-            "Categorize".to_owned()
+            tr("Categorize").to_owned()
         } else {
-            format!("Categories: {}", categories.join(", "))
+            trf("Categories: {0}", &[&categories.join(", ")])
         };
         Self::toolbar_menu("event-category", Glyph::TAG, None)
             .tooltip(tip)
@@ -1379,12 +1380,12 @@ impl EventForm {
         let private = self.private;
         let glyph = if private { Glyph::LOCK } else { Glyph::LOCK_OPEN };
         Self::toolbar_menu("event-privacy", glyph, None)
-            .tooltip(if private { "Private" } else { "Not private" })
+            .tooltip(if private { private_word() } else { tr("Not private") })
             .dropdown_menu(move |menu, _, _| {
                 let form = form.clone();
                 menu.min_w(px(200.0))
                     .item(
-                        PopupMenuItem::new("Private")
+                        PopupMenuItem::new(private_word())
                             .checked(private)
                             .on_click(move |_, _, cx: &mut App| {
                                 let _ = form.update(cx, Self::flip_private);
@@ -1438,7 +1439,7 @@ impl EventForm {
             let button = Button::new(id)
                 .small()
                 .icon(glyph.icon())
-                .label(label)
+                .label(tr(label))
                 .selected(chosen)
                 .when(chosen, gpui_component::button::Button::outline)
                 .when(!chosen, gpui_component::button::ButtonVariants::ghost)
@@ -1489,7 +1490,7 @@ impl EventForm {
                     .ghost()
                     .small()
                     .icon(glyph.icon())
-                    .label(label)
+                    .label(tr(label))
                     .text_color(rgb(theme::DANGER))
                     .disabled(self.saving.is_some() || self.series_read.is_some())
                     .on_click(cx.listener(move |form, _, _, cx| {
@@ -1622,7 +1623,7 @@ impl EventForm {
                 Button::new("event-attendee-options")
                     .ghost()
                     .small()
-                    .tooltip("Attendee options")
+                    .tooltip(tr("Attendee options"))
                     .child(
                         div()
                             .flex()
@@ -1633,12 +1634,13 @@ impl EventForm {
                     )
                     .dropdown_menu(move |menu, _, _| {
                         let form = form.clone();
-                        menu.min_w(px(220.0))
-                            .item(PopupMenuItem::new("Optional attendees").checked(shown).on_click(
+                        menu.min_w(px(220.0)).item(
+                            PopupMenuItem::new(tr("Optional attendees")).checked(shown).on_click(
                                 move |_, _, cx: &mut App| {
                                     let _ = form.update(cx, Self::flip_optional);
                                 },
-                            ))
+                            ),
+                        )
                     }),
             )
         });
@@ -1728,7 +1730,7 @@ impl EventForm {
                 .cursor_pointer()
                 .hover(move |row| row.bg(rgb(palette.hover)))
                 .child(Glyph::PLUS.icon().size(px(14.0)))
-                .child(format!("Invite {}", attendee.address))
+                .child(trf("Invite {0}", &[&attendee.address]))
                 .on_click(cx.listener(move |form, _, window, cx| {
                     form.invite_typed(need, window, cx);
                 }))
@@ -1803,7 +1805,7 @@ impl EventForm {
         });
         let all_day = Switch::new("event-all-day")
             .checked(slot.all_day)
-            .label("All day")
+            .label(tr("All day"))
             .on_click(cx.listener(|form, checked: &bool, _, cx| {
                 let slot = form.slot.with_all_day(*checked);
                 form.set_slot(slot, cx);
@@ -1829,13 +1831,13 @@ impl EventForm {
                     .ghost()
                     .small()
                     .icon(Glyph::CALENDAR_RANGE.icon())
-                    .label("Scheduler")
+                    .label(tr("Scheduler"))
                     .selected(self.side == Side::Scheduler)
-                    .tooltip(if self.side == Side::Scheduler {
+                    .tooltip(tr(if self.side == Side::Scheduler {
                         "Show the day"
                     } else {
                         "See when everyone is free"
-                    })
+                    }))
                     .on_click(cx.listener(|form, _, _, cx| {
                         let side = if form.side == Side::Scheduler {
                             Side::Day
@@ -1855,17 +1857,15 @@ impl EventForm {
         Button::new("event-date")
             .ghost()
             .small()
-            .tooltip("Date")
-            .label(slot.start.format("%a %-m/%-d/%Y").to_string())
+            .tooltip(tr("Date"))
+            .label(model::day_text(slot.start.date()))
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(220.0)).scrollable(true).max_h(px(420.0));
                 (0..42).fold(menu, |menu, offset| {
                     let date = Local::now().date_naive() + Duration::days(offset - 7);
                     menu.item(
-                        slot_item(form.clone(), date.format("%a %-m/%-d/%Y").to_string(), move |slot| {
-                            slot.on(date)
-                        })
-                        .checked(date == slot.start.date()),
+                        slot_item(form.clone(), model::day_text(date), move |slot| slot.on(date))
+                            .checked(date == slot.start.date()),
                     )
                 })
             })
@@ -1879,7 +1879,7 @@ impl EventForm {
         Button::new("event-start")
             .ghost()
             .small()
-            .tooltip("Start time")
+            .tooltip(tr("Start time"))
             .label(slot.start.format(cycle.time_of_day()).to_string())
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(160.0)).scrollable(true).max_h(px(420.0));
@@ -1902,7 +1902,7 @@ impl EventForm {
         Button::new("event-end")
             .ghost()
             .small()
-            .tooltip("End time")
+            .tooltip(tr("End time"))
             .label(slot.end.format(cycle.time_of_day()).to_string())
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(200.0)).scrollable(true).max_h(px(420.0));
@@ -1923,11 +1923,11 @@ impl EventForm {
         let cycle = clock::cycle(cx);
         let suggestions = self.suggestions_on_day();
         let form = cx.entity().downgrade();
-        let tip = if self.attendees.is_empty() {
+        let tip = tr(if self.attendees.is_empty() {
             "Add attendees to see suggested times"
         } else {
             "Suggested times"
-        };
+        });
         let button = Button::new("event-suggested-times")
             .ghost()
             .small()
@@ -1937,7 +1937,7 @@ impl EventForm {
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(200.0)).scrollable(true).max_h(px(360.0));
                 if suggestions.is_empty() {
-                    return menu.item(PopupMenuItem::new("No suggested times on this day").disabled(true));
+                    return menu.item(PopupMenuItem::new(tr("No suggested times on this day")).disabled(true));
                 }
                 suggestions.iter().fold(menu, |menu, start| {
                     let start = *start;
@@ -1981,7 +1981,7 @@ impl EventForm {
                 "event-online",
                 Switch::new("event-online")
                     .checked(self.online)
-                    .label("Microsoft Teams meeting")
+                    .label(tr("Microsoft Teams meeting"))
                     .disabled(fixed)
                     .on_click(cx.listener(|form, checked: &bool, _, cx| {
                         form.online = *checked;
@@ -2005,7 +2005,7 @@ impl EventForm {
                 .border_color(rgb(theme::DANGER))
                 .bg(rgb(mix(palette.surface, theme::DANGER, 120)))
                 .child(Glyph::CIRCLE_ALERT.icon().size(px(16.0)).text_color(rgb(theme::DANGER)))
-                .child(div().flex_1().text_sm().child(problem)),
+                .child(div().flex_1().text_sm().child(tr_shared(problem))),
         )
     }
 
@@ -2028,8 +2028,13 @@ impl EventForm {
             .bg(rgb(palette.surface))
             .shadow_lg()
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-            .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(text))
+            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title)))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(text)),
+            )
             .when(confirm == Confirm::Cancel, |dialog| {
                 dialog.child(Input::new(&self.cancel_note))
             })
@@ -2042,7 +2047,7 @@ impl EventForm {
                         "event-confirm-keep",
                         Button::new("event-confirm-keep")
                             .outline()
-                            .label("Don't")
+                            .label(tr("Don't"))
                             .on_click(cx.listener(|form, _, _, cx| {
                                 form.confirm = None;
                                 cx.notify();
@@ -2052,7 +2057,7 @@ impl EventForm {
                         "event-confirm-go",
                         Button::new("event-confirm-go")
                             .danger()
-                            .label(action)
+                            .label(tr(action))
                             .on_click(cx.listener(move |form, _, _, cx| form.remove(confirm, cx))),
                     )),
             );
@@ -2138,5 +2143,14 @@ impl Render for EventForm {
             .children(confirm)
             .children(custom)
             .children(self.emoji_overlay())
+    }
+}
+
+/// "Private" of an event: Russian says it of an event («Частное»), where the teams' "Private" is a team's («Частный»).
+pub(crate) fn private_word() -> &'static str {
+    if current() == Language::English {
+        "Private"
+    } else {
+        tr("Private event")
     }
 }

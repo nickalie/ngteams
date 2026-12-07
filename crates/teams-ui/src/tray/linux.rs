@@ -163,12 +163,12 @@ fn properties(id: i32, names: &[String]) -> Option<HashMap<String, OwnedValue>> 
     let all: Vec<(&str, OwnedValue)> = match id {
         0 => vec![("children-display", text("submenu"))],
         MENU_OPEN => vec![
-            ("label", text("Open Teams")),
+            ("label", text(crate::l10n::tr("Open Teams"))),
             ("enabled", OwnedValue::from(true)),
             ("visible", OwnedValue::from(true)),
         ],
         MENU_QUIT => vec![
-            ("label", text("Quit")),
+            ("label", text(crate::l10n::tr("Quit"))),
             ("enabled", OwnedValue::from(true)),
             ("visible", OwnedValue::from(true)),
         ],

@@ -87,6 +87,7 @@ use crate::trace::{TraceLine, ViewTrace};
 pub mod picture;
 pub mod rules;
 pub mod status;
+use crate::l10n::{plural, tr, trf};
 pub use picture::{BannerFiles, BannerPicture, PictureShape};
 use rules::{BannerSound, MeetingAnswer, NotificationRules};
 
@@ -173,11 +174,11 @@ impl Notice {
     /// An incoming call's answer button: a meeting's Request to join is accepted, as Teams words it.
     #[must_use]
     pub fn answer_label(&self) -> &'static str {
-        if teams_proto::is_meeting_chat_id(&self.conversation) {
+        tr(if teams_proto::is_meeting_chat_id(&self.conversation) {
             "Accept"
         } else {
             "Answer"
-        }
+        })
     }
 }
 
@@ -400,8 +401,8 @@ impl Notifier {
         let notice = Notice {
             conversation: String::new(),
             kind: NoticeKind::Message,
-            summary: TEST_TITLE.to_owned(),
-            body: rules::preview(&rules, TEST_BODY.to_owned()),
+            summary: tr(TEST_TITLE).to_owned(),
+            body: rules::preview(&rules, tr(TEST_BODY).to_owned()),
             picture: None,
             expire: Some(self.dismiss(cx)),
         };
@@ -1096,7 +1097,7 @@ async fn describe(
     let one_to_one = stored.is_none_or(|stored| stored.kind == ConversationKind::OneToOne);
     let chat: SharedString = match stored {
         Some(stored) => chat_list::chat_name(core, stored).await,
-        None => "Chat".into(),
+        None => tr("Chat").into(),
     };
     let mut notices = Vec::with_capacity(chosen.len());
     let mut pictures = Vec::with_capacity(chosen.len());
@@ -1107,9 +1108,9 @@ async fn describe(
         pictures.push(picture);
         let summary = match (one_to_one, mention) {
             (true, false) => sender,
-            (true, true) => format!("{sender} mentioned you"),
-            (false, false) => format!("{sender} in {chat}"),
-            (false, true) => format!("{sender} mentioned you in {chat}"),
+            (true, true) => trf("{0} mentioned you", &[&sender]),
+            (false, false) => trf("{0} in {1}", &[&sender, &chat]),
+            (false, true) => trf("{0} mentioned you in {1}", &[&sender, &chat]),
         };
         notices.push(Notice {
             conversation: conversation.to_owned(),
@@ -1180,11 +1181,11 @@ async fn sender_of(core: &dyn Core, message: &Message) -> (String, Option<Stored
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .unwrap_or(SOMEONE)
+            .unwrap_or(tr(SOMEONE))
             .to_owned()
     };
     let Some(sender) = message.sender.clone() else {
-        return (SOMEONE.to_owned(), None);
+        return (tr(SOMEONE).to_owned(), None);
     };
     let Ok(person) = core.person(sender).await else {
         return (carried(), None);
@@ -1198,10 +1199,15 @@ async fn sender_of(core: &dyn Core, message: &Message) -> (String, Option<Stored
 #[must_use]
 pub fn collapsed_body(count: usize, mention: bool) -> String {
     if mention {
-        format!("{count} new messages, one or more mentioning you")
+        format!("{}, {}", new_messages(count), tr("one or more mentioning you"))
     } else {
-        format!("{count} new messages")
+        new_messages(count)
     }
+}
+
+/// "N new messages", whatever N.
+fn new_messages(count: usize) -> String {
+    plural(count as u64, "{0} new messages", "{0} new messages")
 }
 
 /// A chat as its collapsed banner shows it: its id, its name and the picture it shows.

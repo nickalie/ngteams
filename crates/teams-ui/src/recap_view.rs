@@ -70,6 +70,7 @@ use crate::clock;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::PictureSource;
 use crate::keyboard;
+use crate::l10n::{Language, current, tr, tr_shared, trf};
 use crate::people;
 use crate::recap::{
     AI_NOTICE, NO_FILES, Search, SharedItem, Transcript, listed, local_line_of, part_label, recording_file_name,
@@ -212,7 +213,7 @@ impl RecapView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search_box = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
+        let search_box = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
         let typed = cx.subscribe(&search_box, |this, search_box, event, cx| {
             this.searched(&search_box, event, cx);
         });
@@ -765,7 +766,7 @@ impl RecapView {
         match crate::picture_viewer::downloads() {
             Ok(folder) => Some(folder),
             Err(error) => {
-                self.note = Some(format!("Couldn't open Downloads: {error}").into());
+                self.note = Some(trf("Couldn't open Downloads: {0}", &[&error]).into());
                 cx.notify();
                 None
             }
@@ -816,8 +817,8 @@ impl RecapView {
                 |name| name.to_string_lossy().into_owned(),
             );
             let note = match written {
-                Ok(()) => format!("Saved as {shown}"),
-                Err(error) => format!("Couldn't save {shown}: {error}"),
+                Ok(()) => trf("Saved as {0}", &[&shown]),
+                Err(error) => trf("Couldn't save {0}: {1}", &[&shown, &error]),
             };
             let _ = this.update(cx, |this, cx| {
                 this.note = Some(note.into());
@@ -865,12 +866,12 @@ impl RecapView {
     /// The recap that couldn't be read: what happened, Try again and Teams on the web.
     fn unread(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let again = Button::new("recap-retry")
-            .label("Try again")
+            .label(tr("Try again"))
             .primary()
             .on_click(cx.listener(|this, _, _, cx| this.read(cx)));
         let web = teams_proto::chat::web_chat_link(&self.conversation);
         let open = Button::new("recap-open-web")
-            .label(crate::chat_view::OPEN_ON_THE_WEB)
+            .label(tr(crate::chat_view::OPEN_ON_THE_WEB))
             .outline()
             .on_click(move |_, _, cx| cx.open_url(&web));
         let state = empty_state(Glyph::CIRCLE_ALERT, RECAP_UNREAD, palette).child(
@@ -931,7 +932,7 @@ impl RecapView {
                     .debug_selector(|| "recap-saving".to_owned())
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(SAVING)
+                    .child(tr(SAVING))
             }))
             .child(body)
             .children(self.note.clone().map(|note| {
@@ -939,7 +940,7 @@ impl RecapView {
                     .debug_selector(|| "recap-note".to_owned())
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(note)
+                    .child(tr_shared(note))
             }))
             .into_any_element()
     }
@@ -1099,7 +1100,7 @@ impl RecapView {
         if let Some(link) = link.clone() {
             let share = Button::new("recap-share")
                 .icon(Glyph::SHARE.icon())
-                .label("Share")
+                .label(tr("Share"))
                 .ghost()
                 .dropdown_menu(move |menu, _, _| {
                     let copied = link.clone();
@@ -1114,7 +1115,7 @@ impl RecapView {
         if let Some(watch) = self.part().and_then(|part| part.recording.clone()) {
             let button = Button::new("recap-watch")
                 .icon(Glyph::EXTERNAL_LINK.icon())
-                .label("Watch in browser")
+                .label(tr("Watch in browser"))
                 .ghost()
                 .on_click(move |_, _, cx| cx.open_url(&watch));
             actions.push(selected_by("recap-watch", button).into_any_element());
@@ -1199,8 +1200,8 @@ impl RecapView {
             Progress::Running {
                 written,
                 total: Some(total),
-            } => Some(format!("{} of {}", byte_size(written), byte_size(total))),
-            Progress::Running { total: None, .. } => Some("Starting\u{2026}".to_owned()),
+            } => Some(trf("{0} of {1}", &[&byte_size(written), &byte_size(total)])),
+            Progress::Running { total: None, .. } => Some(tr("Starting\u{2026}").to_owned()),
             Progress::Saved | Progress::Failed(_) => None,
         };
         let text = download_text(&progress, &name, palette);
@@ -1258,7 +1259,7 @@ impl RecapView {
                 let id = format!("recap-download-show-{index}");
                 let show = Button::new(SharedString::from(id.clone()))
                     .icon(Glyph::FOLDER.icon())
-                    .label("Show in folder")
+                    .label(tr("Show in folder"))
                     .ghost()
                     .small()
                     .on_click(move |_, _, cx| cx.reveal_path(&target));
@@ -1269,7 +1270,7 @@ impl RecapView {
                 let id = format!("recap-download-retry-{index}");
                 let link = link.to_owned();
                 let again = Button::new(SharedString::from(id.clone()))
-                    .label("Try again")
+                    .label(tr("Try again"))
                     .outline()
                     .small()
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -1301,7 +1302,7 @@ impl RecapView {
         let shown = if files.is_empty() {
             div()
                 .debug_selector(|| "recap-no-files".to_owned())
-                .child(NO_FILES)
+                .child(tr(NO_FILES))
                 .into_any_element()
         } else {
             div().flex().flex_wrap().gap_2().children(files).into_any_element()
@@ -1311,7 +1312,7 @@ impl RecapView {
             .flex_none()
             .p_4()
             .gap_2()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Shared files"))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("Shared files")))
             .child(shown)
             .into_any_element()
     }
@@ -1349,7 +1350,7 @@ impl RecapView {
                         .text_sm()
                         .text_center()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(NO_TRANSCRIPT_WHY),
+                        .child(tr(NO_TRANSCRIPT_WHY)),
                 );
                 centred(state, palette).into_any_element()
             }
@@ -1372,7 +1373,7 @@ impl RecapView {
             None | Some(Read::Reading) => centred(spinner(palette), palette).into_any_element(),
             Some(Read::Failed) => {
                 let again = Button::new("recap-transcript-retry")
-                    .label("Try again")
+                    .label(tr("Try again"))
                     .outline()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(location) = this.part().and_then(|part| part.transcript.clone()) {
@@ -1436,7 +1437,7 @@ impl RecapView {
         let me = cx.entity().downgrade();
         let download = Button::new("recap-download")
             .icon(Glyph::DOWNLOAD.icon())
-            .label("Download")
+            .label(tr("Download"))
             .ghost()
             .small()
             .dropdown_menu(move |menu, _, _| {
@@ -1462,18 +1463,18 @@ impl RecapView {
 
     /// The transcript's rows: the note, who started it, each turn, and for a transcript alone who stopped it.
     fn transcript_rows(&self, turns: &[Turn], palette: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let who = self.organizer.clone().unwrap_or_else(|| "The organizer".to_owned());
+        let who = self.organizer.clone().unwrap_or_else(|| tr("The organizer").to_owned());
         let saved = self.shows_saved();
         let only_transcript = !saved && self.part().is_some_and(|part| part.recording.is_none());
         let mut rows: Vec<AnyElement> = if saved {
             local::notice_rows(palette)
         } else {
             vec![
-                event_row("recap-ai-notice", Glyph::INFO, AI_NOTICE.to_owned(), palette),
+                event_row("recap-ai-notice", Glyph::INFO, tr(AI_NOTICE).to_owned(), palette),
                 event_row(
                     "recap-started",
                     Glyph::TRANSCRIPT,
-                    format!("{who} started transcription"),
+                    trf("{0} started transcription", &[&who]),
                     palette,
                 ),
             ]
@@ -1485,7 +1486,7 @@ impl RecapView {
             rows.push(event_row(
                 "recap-stopped",
                 Glyph::TRANSCRIPT,
-                format!("{who} stopped transcription"),
+                trf("{0} stopped transcription", &[&who]),
                 palette,
             ));
         }
@@ -1505,7 +1506,7 @@ impl RecapView {
     /// One speaker's turn, a row each (the transcript is followed by paragraph): their initials, name and time, then
     /// its paragraphs under them, each played from on a click.
     fn turn_rows(&self, index: usize, turn: &Turn, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let name = turn.speaker.clone().unwrap_or_else(|| "Speaker".to_owned());
+        let name = turn.speaker.clone().unwrap_or_else(unnamed_speaker);
         let avatar = people::avatar(
             Some(&SharedString::from(name.clone())),
             None,
@@ -1596,9 +1597,9 @@ fn highlighted(
 /// What a download does or did, by its file's name: under it why it failed, or a bar of how far it got.
 fn download_text(progress: &Progress, name: &str, palette: Palette) -> gpui::Div {
     let words = match progress {
-        Progress::Running { .. } => format!("Downloading {name}"),
-        Progress::Saved => format!("Downloaded {name}"),
-        Progress::Failed(_) => format!("Couldn't download {name}"),
+        Progress::Running { .. } => trf("Downloading {0}", &[&name]),
+        Progress::Saved => trf("Downloaded {0}", &[&name]),
+        Progress::Failed(_) => trf("Couldn't download {0}", &[&name]),
     };
     let why = match progress {
         Progress::Failed(failure) => Some(
@@ -1767,7 +1768,7 @@ fn empty_state(glyph: Glyph, words: &'static str, palette: Palette) -> gpui::Div
             div()
                 .debug_selector(move || format!("recap-state {words}"))
                 .text_color(rgb(palette.foreground))
-                .child(words),
+                .child(tr(words)),
         )
 }
 
@@ -1780,6 +1781,17 @@ pub(crate) fn menu_row(selector: &'static str, glyph: Glyph, label: &'static str
             .items_center()
             .gap_2()
             .child(glyph.icon().size(px(14.0)))
-            .child(label)
+            .child(tr(label))
     })
+}
+
+/// The name of a transcript speaker it doesn't name: "Speaker", which Russian says of a person («Говорящий»), not of
+/// the audio device Settings calls by the same English word.
+fn unnamed_speaker() -> String {
+    if current() == Language::English {
+        "Speaker"
+    } else {
+        tr("Unnamed speaker")
+    }
+    .to_owned()
 }

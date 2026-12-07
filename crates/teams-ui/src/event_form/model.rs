@@ -1,13 +1,12 @@
 //! What the scheduling form edits, apart from its views: the event's time slot and how it moves, the choices of its
 //! drop-downs, how a typed address becomes an attendee, and the draft a Save sends.
 
-use chrono::{
-    Datelike as _, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone as _, Timelike as _,
-};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset as _, TimeZone as _, Timelike as _};
 use teams_core::{EventAttendee, EventDraft, EventShowAs, Organizer, ZonedTime};
 use teams_proto::Recurrence;
 
 use crate::clock::HourCycle;
+use crate::l10n::{dates, tr, trf};
 
 /// How long a new event lasts unless its slot says otherwise.
 pub const DEFAULT_LENGTH: Duration = Duration::minutes(30);
@@ -124,14 +123,14 @@ impl Slot {
     /// day)`, one over several days both dates.
     #[must_use]
     pub fn text(self, cycle: HourCycle) -> String {
-        let date = |time: NaiveDateTime| time.format("%a %-m/%-d/%Y").to_string();
+        let date = |time: NaiveDateTime| day_text(time.date());
         let time = |time: NaiveDateTime| time.format(cycle.time_of_day()).to_string();
         if self.all_day {
             let last = self.end.date() - Duration::days(1);
             if last <= self.start.date() {
-                format!("{} (all day)", date(self.start))
+                trf("{0} (all day)", &[&date(self.start)])
             } else {
-                format!("{} - {} (all day)", date(self.start), last.format("%a %-m/%-d/%Y"))
+                trf("{0} - {1} (all day)", &[&date(self.start), &day_text(last)])
             }
         } else if self.start.date() == self.end.date() {
             format!("{} {} - {}", date(self.start), time(self.start), time(self.end))
@@ -197,13 +196,13 @@ pub fn end_times(start: NaiveDateTime) -> Vec<(NaiveDateTime, String)> {
         .map(|half| {
             let minutes = half * 30;
             let length = if minutes < 60 {
-                format!("{minutes} min")
+                trf("{0} min", &[&minutes])
             } else if minutes == 60 {
-                "1 hr".to_owned()
+                tr("1 hr").to_owned()
             } else if minutes % 60 == 0 {
-                format!("{} hrs", minutes / 60)
+                trf("{0} hrs", &[&(minutes / 60)])
             } else {
-                format!("{}.5 hrs", minutes / 60)
+                trf("{0}.5 hrs", &[&(minutes / 60)])
             };
             (start + Duration::minutes(minutes), length)
         })
@@ -228,21 +227,21 @@ pub const REMINDERS: [(Option<u32>, &str); 10] = [
 #[must_use]
 pub fn reminder_label(minutes: Option<u32>) -> String {
     REMINDERS.iter().find(|(choice, _)| *choice == minutes).map_or_else(
-        || format!("{} minutes before", minutes.unwrap_or_default()),
-        |(_, label)| (*label).to_owned(),
+        || trf("{0} minutes before", &[&minutes.unwrap_or_default()]),
+        |(_, label)| tr(label).to_owned(),
     )
 }
 
 /// Show as's label.
 #[must_use]
 pub fn show_as_label(show_as: EventShowAs) -> &'static str {
-    match show_as {
+    tr(match show_as {
         EventShowAs::Free => "Free",
         EventShowAs::WorkingElsewhere => "Working elsewhere",
         EventShowAs::Tentative => "Tentative",
         EventShowAs::Busy => "Busy",
         EventShowAs::Away => "Away",
-    }
+    })
 }
 
 /// The categories Outlook gives every mailbox, which the category drop-down offers beside the event's own.
@@ -380,13 +379,13 @@ pub fn html_text(html: &str) -> String {
 /// The day pane's title: `Tue, Oct 27, 2026`.
 #[must_use]
 pub fn day_title(date: NaiveDate) -> String {
-    format!(
-        "{}, {} {}, {}",
-        date.format("%a"),
-        date.format("%b"),
-        date.day(),
-        date.year()
-    )
+    date.format(&dates::localize(tr("%a, %b %-d, %Y"), &date)).to_string()
+}
+
+/// A day as the form's date drop-downs name it: `Tue 10/27/2026`.
+#[must_use]
+pub fn day_text(date: NaiveDate) -> String {
+    date.format(&dates::localize(tr("%a %-m/%-d/%Y"), &date)).to_string()
 }
 
 #[cfg(test)]

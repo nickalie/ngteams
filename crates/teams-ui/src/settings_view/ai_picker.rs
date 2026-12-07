@@ -32,6 +32,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 
 use super::{Pick, group, picker, row_with};
 use crate::draft_translate::menu::{self, LanguageMenu, Translation};
+use crate::l10n::{tr, trf};
 use crate::local_ai::providers::{ApiModels, Picked, ready};
 use crate::local_ai::{
     AiChoice, Backend, Catalog, Failure, Listed, Model, Provider, Providers, ToolChoice, Tools, Work,
@@ -125,10 +126,8 @@ const ON_THIS_COMPUTER: &str = "this tool on your computer and its provider";
 /// The note of an API provider named `name`: the tool's note for `work`, with the provider in the tool's place, so
 /// that the two always name the same data.
 fn api_note(work: Work, name: &str) -> String {
-    let sends = words(work)
-        .sends
-        .replacen(ON_THIS_COMPUTER, &format!("{name} with your API key"), 1);
-    format!("{sends} The model runs on its server.")
+    let sends = tr(words(work).sends).replacen(tr(ON_THIS_COMPUTER), &trf("{0} with your API key", &[&name]), 1);
+    trf("{0} The model runs on its server.", &[&sends])
 }
 
 /// The control of one work's choice (see the module docs).
@@ -316,8 +315,8 @@ impl AiPicker {
         #[cfg(feature = "test-support")]
         let button = self.language_placed(button);
         row_with(
-            translation.title().into(),
-            Some(note.into()),
+            tr(translation.title()).into(),
+            Some(tr(note).into()),
             button.child(menu::popover(&language, popover, gpui::Anchor::TopRight, face, cx)),
             palette,
         )
@@ -341,20 +340,20 @@ impl AiPicker {
             chosen: tool == choice.tool,
             apply: Self::act(cx, move |this, cx| this.choose_tool(tool.clone(), cx)),
         };
-        let mut picks = vec![pick(ToolChoice::Automatic, "Automatic".to_owned())];
+        let mut picks = vec![pick(ToolChoice::Automatic, tr("Automatic").to_owned())];
         for provider in list {
             let tool = ToolChoice::Only(provider.id.clone());
             if !provider.enabled && tool != choice.tool {
                 continue;
             }
             let label = if !provider.enabled {
-                format!("{} (off)", provider.name)
+                trf("{0} (off)", &[&provider.name])
             } else if ready(provider, &tools) {
                 provider.name.clone()
             } else if provider.kind.is_cli() {
-                format!("{} (not installed)", provider.name)
+                trf("{0} (not installed)", &[&provider.name])
             } else {
-                format!("{} (no key)", provider.name)
+                trf("{0} (no key)", &[&provider.name])
             };
             picks.push(pick(tool, label));
         }
@@ -362,27 +361,26 @@ impl AiPicker {
             && !list.iter().any(|provider| provider.id == *id)
         {
             let label = Backend::from_key(id).filter(|backend| backend.is_cli()).map_or_else(
-                || "Removed provider".to_owned(),
-                |backend| format!("{} (not installed)", backend.name()),
+                || tr("Removed provider").to_owned(),
+                |backend| trf("{0} (not installed)", &[&backend.name()]),
             );
             picks.push(pick(choice.tool.clone(), label));
         }
         let note: SharedString = match picked {
             Ok(picked) if !picked.backend.is_cli() => api_note(self.work, &picked.name).into(),
-            Ok(_) => words.sends.into(),
-            Err(failure @ Failure::NotInstalled(None)) => format!(
-                "{} Install or turn on one of the two, or turn on or add an API provider under AI providers, to {}.",
-                failure.message(),
-                words.install
+            Ok(_) => tr(words.sends).into(),
+            Err(failure @ Failure::NotInstalled(None)) => trf(
+                "{0} Install or turn on one of the two, or turn on or add an API provider under AI providers, to {1}.",
+                &[&failure.message(), &tr(words.install)],
             )
             .into(),
             Err(failure @ Failure::NotInstalled(Some(_))) => {
-                format!("{} Install it to {}.", failure.message(), words.install).into()
+                trf("{0} Install it to {1}.", &[&failure.message(), &tr(words.install)]).into()
             }
             Err(failure) => failure.message().into(),
         };
         row_with(
-            words.tool.into(),
+            tr(words.tool).into(),
             Some(note),
             picker(words.selector, picks, palette),
             palette,
@@ -409,16 +407,16 @@ impl AiPicker {
         let chosen = matches!(choice.tool, ToolChoice::Only(_));
         // the provider chosen, or the one Automatic comes to
         let recommended = picked.map_or_else(
-            || "Recommended".to_owned(),
+            || tr("Recommended").to_owned(),
             |picked| match picked.backend.recommended(work) {
-                Some(_) if picked.backend.is_cli() => format!("Recommended ({})", picked.backend.label(work)),
-                Some(model) => format!("Recommended ({model})"),
-                None => format!("Recommended ({}'s model)", picked.name),
+                Some(_) if picked.backend.is_cli() => trf("Recommended ({0})", &[&picked.backend.label(work)]),
+                Some(model) => trf("Recommended ({0})", &[&model]),
+                None => trf("Recommended ({0}'s model)", &[&picked.name]),
             },
         );
         let own = picked.filter(|_| chosen).map_or_else(
-            || "The provider's default".to_owned(),
-            |picked| format!("{}'s default", picked.name),
+            || tr("The provider's default").to_owned(),
+            |picked| trf("{0}'s default", &[&picked.name]),
         );
         let mut picks = vec![
             pick("recommended", recommended, Model::Recommended),
@@ -437,7 +435,7 @@ impl AiPicker {
         if chosen {
             picks.push(Pick {
                 key: "other".to_owned(),
-                label: "Other model\u{2026}".into(),
+                label: tr("Other model\u{2026}").into(),
                 status: None,
                 chosen: false,
                 apply: Self::act(cx, Self::type_model),
@@ -465,7 +463,7 @@ impl AiPicker {
             };
             let name = cx.new(|cx| {
                 InputState::new(window, cx)
-                    .placeholder("Model name")
+                    .placeholder(tr("Model name"))
                     .default_value(held)
             });
             self.name_events = Some(
@@ -485,12 +483,16 @@ impl AiPicker {
             });
         }
         let note: SharedString = if self.bad_name {
-            "A model's name has no spaces and doesn't start with a dash.".into()
+            tr("A model's name has no spaces and doesn't start with a dash.").into()
         } else {
-            format!("Any model {provider} takes, by an alias or its full name. Press Enter to use it.").into()
+            trf(
+                "Any model {0} takes, by an alias or its full name. Press Enter to use it.",
+                &[&provider],
+            )
+            .into()
         };
         row_with(
-            "Model name".into(),
+            tr("Model name").into(),
             Some(note),
             div()
                 .debug_selector(move || words.name_selector.to_owned())
@@ -549,11 +551,11 @@ impl Render for AiPicker {
         rows.push(self.tool_row(&choice, &list, &picked, cx));
         let picks = self.model_picks(&choice, picked.as_ref().ok(), &listed, cx);
         let model_note: SharedString = match (&picked, looking) {
-            (Ok(picked), true) => format!("Looking for the models {} offers\u{2026}", picked.name).into(),
-            _ => words.model.into(),
+            (Ok(picked), true) => trf("Looking for the models {0} offers\u{2026}", &[&picked.name]).into(),
+            _ => tr(words.model).into(),
         };
         rows.push(row_with(
-            "Model".into(),
+            tr("Model").into(),
             Some(model_note),
             picker(words.model_selector, picks, palette),
             palette,

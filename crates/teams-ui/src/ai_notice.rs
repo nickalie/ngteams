@@ -16,6 +16,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::settings::SettingsModel;
 use crate::theme::{self, Palette};
 
@@ -84,14 +85,14 @@ impl AiNotice {
                     .text_color(rgb(palette.muted_foreground))
                     .child(glyph.icon().size(px(16.0))),
             )
-            .child(div().flex_1().min_w_0().text_sm().child(words))
+            .child(div().flex_1().min_w_0().text_sm().child(tr(words)))
             .into_any_element()
     }
 
     /// One of the two answers, its test selector its id.
     fn answer(id: &'static str, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let button = Button::new(id)
-            .label(if on { KEEP_ON } else { TURN_OFF })
+            .label(tr(if on { KEEP_ON } else { TURN_OFF }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.model.update(cx, |model, cx| model.set_ai_features(on, cx));
                 cx.emit(Answered);
@@ -192,7 +193,7 @@ impl AiNotice {
                             .debug_selector(|| "ai-notice-later".to_owned())
                             .text_xs()
                             .text_color(rgb(palette.muted_foreground))
-                            .child(LATER),
+                            .child(tr(LATER)),
                     ),
             )
             .child(scrollbar)
@@ -217,6 +218,6 @@ impl AiNotice {
                     .text_color(rgb(palette.brand))
                     .child(Glyph::SPARKLES.icon().size(px(18.0))),
             )
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(TITLE))
+            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(TITLE)))
     }
 }

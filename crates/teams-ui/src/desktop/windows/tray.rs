@@ -466,11 +466,11 @@ impl State {
         }
         // SAFETY: a live owned menu and terminated label.
         unsafe {
-            AppendMenuW(menu, MF_STRING, 1, wide("Open Teams").as_ptr());
+            AppendMenuW(menu, MF_STRING, 1, wide(crate::l10n::tr("Open Teams")).as_ptr());
         }
         // SAFETY: a live owned menu and terminated label.
         unsafe {
-            AppendMenuW(menu, MF_STRING, 2, wide("Quit").as_ptr());
+            AppendMenuW(menu, MF_STRING, 2, wide(crate::l10n::tr("Quit")).as_ptr());
         }
         // SAFETY: item 1 is present in the menu.
         unsafe {

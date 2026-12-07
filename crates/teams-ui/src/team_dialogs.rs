@@ -34,6 +34,7 @@ use crate::bridge::Core;
 use crate::channel_dialog::name_problem;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles, PopupFocus};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::shell::menu_row;
 use crate::teams_page::{popup_menu, with_popup};
 use crate::theme::{self, Palette};
@@ -163,7 +164,10 @@ pub(crate) fn surface(id: &'static str, palette: Palette, window: &Window) -> gp
 }
 
 pub(crate) fn title(words: impl Into<SharedString>) -> gpui::Div {
-    div().text_xl().font_weight(gpui::FontWeight::BOLD).child(words.into())
+    div()
+        .text_xl()
+        .font_weight(gpui::FontWeight::BOLD)
+        .child(tr_shared(words.into()))
 }
 
 pub(crate) fn label(words: &'static str, required: bool, palette: Palette) -> gpui::Div {
@@ -171,7 +175,7 @@ pub(crate) fn label(words: &'static str, required: bool, palette: Palette) -> gp
         .flex()
         .gap_1()
         .text_sm()
-        .child(words)
+        .child(tr(words))
         .when(required, |label| {
             label.child(div().text_color(rgb(theme::DANGER)).child("*"))
         })
@@ -183,7 +187,7 @@ pub(crate) fn problem(selector: &'static str, words: impl Into<SharedString>) ->
         .debug_selector(move || selector.to_owned())
         .text_xs()
         .text_color(rgb(theme::DANGER))
-        .child(words.into())
+        .child(tr_shared(words.into()))
 }
 
 pub(crate) fn waiting(selector: &'static str, words: &'static str, palette: Palette) -> gpui::Div {
@@ -197,7 +201,7 @@ pub(crate) fn waiting(selector: &'static str, words: &'static str, palette: Pale
         .gap_3()
         .text_color(rgb(palette.muted_foreground))
         .child(Spinner::new())
-        .child(words)
+        .child(tr(words))
 }
 
 pub(crate) fn buttons() -> gpui::Div {
@@ -268,14 +272,14 @@ impl EventEmitter<TeamDialogEvent> for CreateTeamDialog {}
 impl CreateTeamDialog {
     /// The dialog, its name box focused.
     pub fn new(core: Arc<dyn Core>, trace: Arc<ViewTrace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Give your team a name"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Give your team a name")));
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Let people know what this team is all about")
+                .placeholder(tr("Let people know what this team is all about"))
                 .soft_wrap(true)
                 .auto_grow(3, 3)
         });
-        let first_channel = cx.new(|cx| InputState::new(window, cx).placeholder("Name your channel"));
+        let first_channel = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Name your channel")));
         let touched = [
             cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&description, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -411,7 +415,7 @@ impl CreateTeamDialog {
             // made, by its answer's 2xx, without an answer that names it: it comes with the next read of the teams
             cx.emit(TeamDialogEvent::Changed {
                 team: String::new(),
-                words: "Nice work! You successfully created a team.",
+                words: tr("Nice work! You successfully created a team."),
             });
             return;
         };
@@ -436,7 +440,7 @@ impl CreateTeamDialog {
             .flex_wrap()
             .gap_1()
             .text_sm()
-            .child("You're creating a team from scratch.")
+            .child(tr("You're creating a team from scratch."))
             .child(keyboard::stop(
                 "create-team-more",
                 div()
@@ -446,7 +450,7 @@ impl CreateTeamDialog {
                     .underline()
                     .cursor_pointer()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::MoreOptions)))
-                    .child("More create team options"),
+                    .child(tr("More create team options")),
                 palette,
             ))
     }
@@ -499,7 +503,7 @@ impl CreateTeamDialog {
                                     .icon()
                                     .size(px(16.0)),
                             )
-                            .child(if self.public { "Public" } else { "Private" }),
+                            .child(tr(if self.public { "Public" } else { "Private" })),
                         palette,
                     )
                     .edge()
@@ -517,14 +521,14 @@ impl CreateTeamDialog {
                         "create-team-cancel",
                         Button::new("create-team-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ))
                     .child(selected_by(
                         "create-team-create",
                         Button::new("create-team-create")
                             .primary()
-                            .label("Create")
+                            .label(tr("Create"))
                             .disabled(!can_create)
                             .tab_stop(can_create)
                             .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
@@ -563,7 +567,7 @@ impl CreateTeamDialog {
                             .update(cx, |input, cx| input.set_value("General".to_owned(), window, cx));
                         cx.notify();
                     }))
-                    .child("Set name to General"),
+                    .child(tr("Set name to General")),
                 palette,
             )
         });
@@ -629,8 +633,8 @@ impl CreateTeamDialog {
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
-                        .child(div().text_sm().child(about)),
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(name)))
+                        .child(div().text_sm().child(tr(about))),
                 );
             keyboard::stop(id, card, palette)
                 .edge()
@@ -641,7 +645,7 @@ impl CreateTeamDialog {
             .flex_col()
             .gap_2()
             .child(title("What kind of team will this be?"))
-            .child(div().text_sm().child("Privacy"))
+            .child(div().text_sm().child(tr("Privacy")))
             .child(card(
                 "create-team-private",
                 Glyph::LOCK,
@@ -664,7 +668,7 @@ impl CreateTeamDialog {
                     Button::new("create-team-back")
                         .ghost()
                         .icon(Glyph::CHEVRON_LEFT.icon())
-                        .label("Back")
+                        .label(tr("Back"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.step = CreateStep::Form;
                             this.kind_focus.focus(window, cx);
@@ -687,13 +691,13 @@ impl CreateTeamDialog {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("We ran into a problem creating your team"),
+                    .child(tr("We ran into a problem creating your team")),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Please try again later."),
+                    .child(tr("Please try again later.")),
             )
             .child(
                 buttons()
@@ -701,14 +705,14 @@ impl CreateTeamDialog {
                         "create-team-close",
                         Button::new("create-team-close")
                             .outline()
-                            .label("Close")
+                            .label(tr("Close"))
                             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ))
                     .child(selected_by(
                         "create-team-retry",
                         Button::new("create-team-retry")
                             .primary()
-                            .label("Try again")
+                            .label(tr("Try again"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.step = CreateStep::Form;
                                 cx.notify();
@@ -807,7 +811,7 @@ impl AddMembersDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let people_box = cx.new(|cx| InputState::new(window, cx).placeholder("Type a name or email"));
+        let people_box = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a name or email")));
         let typed = cx.subscribe(&people_box, |this: &mut Self, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = input.read(cx).value().trim().to_owned();
@@ -961,7 +965,7 @@ impl AddMembersDialog {
             };
             cx.emit(TeamDialogEvent::Changed {
                 team: self.team.id.clone(),
-                words,
+                words: tr(words),
             });
             return;
         }
@@ -1011,7 +1015,7 @@ impl AddMembersDialog {
                         this.set_role(at, role, cx);
                         this.role_popup.closed(window, cx);
                     }))
-                    .child(words),
+                    .child(tr(words)),
                 palette,
             );
         }
@@ -1022,10 +1026,10 @@ impl AddMembersDialog {
         let mri = picked.person.mri.clone();
         let open = self.role_menu == Some(at);
         let menu = open.then(|| self.role_menu_of(at, palette, cx));
-        let role_words = match picked.role {
+        let role_words = tr(match picked.role {
             TeamRole::Member => "Member",
             TeamRole::Owner => "Owner",
-        };
+        });
         let role = (!self.sends_request()).then(|| {
             with_popup(
                 selected_by(
@@ -1074,7 +1078,7 @@ impl AddMembersDialog {
                 icon_button(
                     SharedString::from(format!("add-members-remove-{at}")),
                     Glyph::X,
-                    format!("Remove {}", picked.person.name),
+                    trf("Remove {0}", &[&picked.person.name]),
                 )
                 .xsmall()
                 .on_click(cx.listener(move |this, _, _, cx| this.unpick(&mri, cx))),
@@ -1107,15 +1111,17 @@ impl AddMembersDialog {
     fn picking(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let (heading, about): (String, &'static str) = if self.sends_request() {
             (
-                format!("Send a request to add people to the {} team", self.team.name),
-                "Start typing a name or email.",
+                trf("Send a request to add people to the {0} team", &[&self.team.name]),
+                tr("Start typing a name or email."),
             )
         } else {
             (
-                format!("Add members to {}", self.team.name),
-                "Start typing a name, distribution list, or security group to add to your team. You can also add \
+                trf("Add members to {0}", &[&self.team.name]),
+                tr(
+                    "Start typing a name, distribution list, or security group to add to your team. You can also add \
                  people outside your organization as guests by typing their email addresses. People outside your org \
                  will get an email letting them know they've been added.",
+                ),
             )
         };
         let found: Vec<_> = self
@@ -1155,7 +1161,7 @@ impl AddMembersDialog {
                                 .debug_selector(|| "add-members-none".to_owned())
                                 .text_sm()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("We didn't find any matches"),
+                                .child(tr("We didn't find any matches")),
                         )
                     }),
             )
@@ -1166,14 +1172,14 @@ impl AddMembersDialog {
                         "add-members-cancel",
                         Button::new("add-members-cancel")
                             .outline()
-                            .label(if self.after_create { "Skip" } else { "Cancel" })
+                            .label(tr(if self.after_create { "Skip" } else { "Cancel" }))
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ))
                     .child(selected_by(
                         "add-members-add",
                         Button::new("add-members-add")
                             .primary()
-                            .label(if self.sends_request() { "Send request" } else { "Add" })
+                            .label(tr(if self.sends_request() { "Send request" } else { "Add" }))
                             .disabled(self.picked.is_empty())
                             .tab_stop(!self.picked.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
@@ -1207,10 +1213,11 @@ impl AddMembersDialog {
             .flex()
             .flex_col()
             .gap_3()
-            .child(title(format!("{added} of {asked} members were added")))
-            .child(div().text_sm().child("Looks like there was an issue."))
-            .child(div().text_sm().child(format!(
-                "Try adding the remaining {remaining} people. If it doesn't work, ask your IT admin to add them."
+            .child(title(trf("{0} of {1} members were added", &[&added, &asked])))
+            .child(div().text_sm().child(tr("Looks like there was an issue.")))
+            .child(div().text_sm().child(trf(
+                "Try adding the remaining {0} people. If it doesn't work, ask your IT admin to add them.",
+                &[&remaining],
             )))
             .children(left)
             .child(
@@ -1219,14 +1226,14 @@ impl AddMembersDialog {
                         "add-members-close",
                         Button::new("add-members-close")
                             .outline()
-                            .label("Close")
+                            .label(tr("Close"))
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ))
                     .child(selected_by(
                         "add-members-retry",
                         Button::new("add-members-retry")
                             .primary()
-                            .label("Try again")
+                            .label(tr("Try again"))
                             .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                     )),
             )
@@ -1415,7 +1422,7 @@ impl EditTeamDialog {
                         this.set_public(false, cx);
                         this.privacy_popup.closed(window, cx);
                     }))
-                    .child(PRIVATE),
+                    .child(tr(PRIVATE)),
                 palette,
             )
             .row(
@@ -1425,7 +1432,7 @@ impl EditTeamDialog {
                         this.set_public(true, cx);
                         this.privacy_popup.closed(window, cx);
                     }))
-                    .child(PUBLIC),
+                    .child(tr(PUBLIC)),
                 palette,
             )
         });
@@ -1453,7 +1460,7 @@ impl EditTeamDialog {
                         }
                         cx.notify();
                     }))
-                    .child(if self.public { PUBLIC } else { PRIVATE })
+                    .child(tr(if self.public { PUBLIC } else { PRIVATE }))
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
                 palette,
             )
@@ -1478,11 +1485,11 @@ impl Render for EditTeamDialog {
                     cx.emit(TeamDialogEvent::Closed);
                 }
             }))
-            .child(title(format!("Edit {} team details", self.team.name)))
-            .child(div().text_sm().child(
+            .child(title(trf("Edit {0} team details", &[&self.team.name])))
+            .child(div().text_sm().child(tr(
                 "Collaborate closely with a group of people inside your organization based on project, initiative, or \
                  common interest.",
-            ))
+            )))
             .child(label("Team name", true, palette))
             .child(selected_by_full("edit-team-name", Input::new(&self.name)))
             .children(team_name_problem(&name).map(|words| problem("edit-team-name-problem", words)))
@@ -1508,14 +1515,14 @@ impl Render for EditTeamDialog {
                         "edit-team-cancel",
                         Button::new("edit-team-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                     ))
                     .child(selected_by(
                         "edit-team-done",
                         Button::new("edit-team-done")
                             .primary()
-                            .label("Done")
+                            .label(tr("Done"))
                             .disabled(!can_save)
                             .tab_stop(can_save)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
@@ -1676,19 +1683,19 @@ impl ConfirmDialog {
         cx.emit(match self.kind {
             Confirm::HideAll => TeamDialogEvent::Changed {
                 team,
-                words: "We are hiding all channels",
+                words: tr("We are hiding all channels"),
             },
             Confirm::Archive => TeamDialogEvent::Changed {
                 team,
-                words: "Your team is archived",
+                words: tr("Your team is archived"),
             },
             Confirm::Leave => TeamDialogEvent::Gone {
                 team,
-                words: "You left the team",
+                words: tr("You left the team"),
             },
             Confirm::Delete => TeamDialogEvent::Gone {
                 team,
-                words: "The team was deleted",
+                words: tr("The team was deleted"),
             },
         });
     }
@@ -1698,40 +1705,45 @@ impl ConfirmDialog {
         let name = &self.team.name;
         match self.kind {
             Confirm::HideAll => (
-                format!("Hide all channels in {name}?"),
+                trf("Hide all channels in {0}?", &[name]),
                 Some(
-                    "Channels will be removed from custom sections they're in, and if they're shared channels, hidden \
-                     from teams they're shared with."
-                        .to_owned(),
+                    tr(
+                        "Channels will be removed from custom sections they're in, and if they're shared channels, \
+                        hidden from teams they're shared with.",
+                    )
+                    .to_owned(),
                 ),
                 None,
                 "Cancel",
                 "Hide",
             ),
             Confirm::Archive => (
-                format!("Want to archive the {name} team?"),
+                trf("Want to archive the {0} team?", &[name]),
                 Some(
-                    "This will freeze all team activity, but you'll still be able to remove members and update roles. \
-                     Go to Manage teams to restore the team."
-                        .to_owned(),
+                    tr(
+                        "This will freeze all team activity, but you'll still be able to remove members and update \
+                        roles. Go to Manage teams to restore the team.",
+                    )
+                    .to_owned(),
                 ),
                 Some("Make the SharePoint site read-only for team members"),
                 "Cancel",
                 "Archive",
             ),
             Confirm::Leave => (
-                format!("Are you sure you want to leave the {name} team?"),
+                trf("Are you sure you want to leave the {0} team?", &[name]),
                 None,
                 None,
                 "No",
                 "Yes",
             ),
             Confirm::Delete => (
-                format!("Delete the {name} team"),
-                Some(format!(
-                    "Are you sure you want to delete the {name} team? All hosted channels, conversations, files, and \
+                trf("Delete the {0} team", &[name]),
+                Some(trf(
+                    "Are you sure you want to delete the {0} team? All hosted channels, conversations, files, and \
                      the Microsoft 365 group for this team will be deleted. You'll lose access to any shared channels \
-                     that have been shared with the team."
+                     that have been shared with the team.",
+                    &[name],
                 )),
                 Some("I understand that everything will be deleted"),
                 "Cancel",
@@ -1762,7 +1774,7 @@ impl Render for ConfirmDialog {
                 selected_by_full(
                     "team-confirm-tick",
                     Checkbox::new("team-confirm-tick")
-                        .label(tick)
+                        .label(tr(tick))
                         .checked(ticked)
                         .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_ticked(*checked, cx))),
                 )
@@ -1779,12 +1791,12 @@ impl Render for ConfirmDialog {
                         "team-confirm-cancel",
                         Button::new("team-confirm-cancel")
                             .outline()
-                            .label(cancel)
+                            .label(tr(cancel))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                     ))
                     .child(selected_by("team-confirm-ok", {
                         let button = Button::new("team-confirm-ok")
-                            .label(confirm)
+                            .label(tr(confirm))
                             .disabled(!self.can_confirm())
                             .tab_stop(self.can_confirm())
                             .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)));
@@ -1833,17 +1845,17 @@ impl TagDialog {
         });
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Letters, numbers, spaces and emojis are allowed")
+                .placeholder(tr("Letters, numbers, spaces and emojis are allowed"))
                 .default_value(shown_name)
         });
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Let people know what this tag is all about")
+                .placeholder(tr("Let people know what this tag is all about"))
                 .default_value(shown_description)
                 .soft_wrap(true)
                 .auto_grow(2, 2)
         });
-        let member_box = cx.new(|cx| InputState::new(window, cx).placeholder("Enter name"));
+        let member_box = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Enter name")));
         let touched = [
             cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&description, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -1996,7 +2008,7 @@ impl TagDialog {
                         icon_button(
                             SharedString::from(format!("tag-unpick-{at}")),
                             Glyph::X,
-                            format!("Remove {name}"),
+                            trf("Remove {0}", &[&name]),
                         )
                         .xsmall()
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2041,7 +2053,7 @@ impl Render for TagDialog {
                     cx.emit(TeamDialogEvent::Closed);
                 }
             }))
-            .child(title(if editing { "Edit tag" } else { "Create a new tag" }))
+            .child(title(tr(if editing { "Edit tag" } else { "Create a new tag" })))
             .child(
                 div()
                     .flex()
@@ -2071,14 +2083,14 @@ impl Render for TagDialog {
                         "tag-cancel",
                         Button::new("tag-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                     ))
                     .child(selected_by(
                         "tag-save",
                         Button::new("tag-save")
                             .primary()
-                            .label(if editing { "Save" } else { "Create" })
+                            .label(tr(if editing { "Save" } else { "Create" }))
                             .disabled(!can_save)
                             .tab_stop(can_save)
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
