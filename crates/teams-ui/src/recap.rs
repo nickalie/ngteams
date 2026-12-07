@@ -24,7 +24,7 @@ use teams_proto::transcript::{Turn, find, paragraph_at, read_vtt, turns};
 use teams_store::Message;
 
 use crate::clock::HourCycle;
-use crate::l10n::{Language, current, dates, tr, trf};
+use crate::l10n::{Language, current, dates, trf};
 use teams_l10n::translate;
 
 /// The note over a transcript, as Teams words it.

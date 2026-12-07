@@ -24,7 +24,6 @@ use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
 use crate::keyboard;
 use crate::l10n::{dates, plural, tr, trf};
 use crate::local_ai::{AiChoice, Backend, Failure, Tools, Work};
-use crate::recap::local_line_of;
 use crate::recap_summary::{self, Input, Made, Point, RecapSummary, State, Step, Topic, cache_key, stamp};
 use crate::rich_text::{self, Mentions};
 use crate::theme::Palette;
