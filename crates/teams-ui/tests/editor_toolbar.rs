@@ -212,6 +212,8 @@ fn document(editor: &Entity<Editor>, cx: &mut VisualTestContext, lines: &[&str])
     draw(cx);
 }
 
+// Control+Home and End are Linux's and Windows' (macOS leaves them to window tiling: `platform_keys.rs`)
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn keyboard_navigation_selects_characters_words_lines_and_the_whole_document() {
     let (host, cx) = window();

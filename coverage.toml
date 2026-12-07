@@ -744,12 +744,12 @@ sha256 = "f8695424981879c878659211b5b8b47c7cec742923f8ef5a61bc44e04f6a7fef"
 reason = "macOS-only AppKit/WebKit sign-in window; no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/desktop/macos.rs"]
-sha256 = "74e18ebe4327311a704d9eab1456e11379aef11253fed3a2141c7ae7227153a0"
-reason = "macOS-only notifications (posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
+sha256 = "078a9f10fe5ddb35e556e77de2db1527480431d3297328c7f43a5be4f8d9ef7d"
+reason = "macOS-only notifications (permission asked at start, posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
 
 [unmapped_sources."crates/ngteams/src/mac_app.rs"]
-sha256 = "ca7205193019c311cc07aed95f99fbf38cbac54419c2f7616bad215e85fcc82f"
-reason = "macOS-only menu bar, Dock reopen and AppKit terminate routing; no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
+sha256 = "4a1745015a0ae8b209601581b70ce2a3a51702d27da833ec1554f3a047fe614b"
+reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the user's tool folders added to PATH at start (their merge unit-tested natively); no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
 sha256 = "baffb6f4158dd5fb7ee14de9a669c0a4e05548406bbd6d8e3497ad7e30132def"
