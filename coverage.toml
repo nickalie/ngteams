@@ -748,8 +748,53 @@ sha256 = "872249f4be8ed1d0e82aecffc2e397a0652310a35d8cdcc71518a62f8733bcc5"
 reason = "macOS-only notifications (permission asked at start, posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
 
 [unmapped_sources."crates/ngteams/src/mac_app.rs"]
-sha256 = "f531da1274887e646cab4f2b7bfe81c03e9467c276bc349765335a0eb059e094"
+sha256 = "a137780df740f317ab4bbd65c1c351e2c1b11e8ce6b3b3c1c9f579bcbe6182e2"
 reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the user's tool folders added to PATH at start (their merge unit-tested natively); no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
+
+[unmapped_sources."crates/teams-l10n/src/ru.rs"]
+sha256 = "09c46bd6c87d1608c010a3bb4e972fc544f5e4948c140472a48ad2df91481b35"
+reason = "module declarations, documentation and the Russian table list constant only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/app.rs"]
+sha256 = "f70ee3c34acaae4434c42fc38b923b834a0cd027cf18b5fcc17f78db30b69956"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/calendar.rs"]
+sha256 = "e3d5111a9c4db073d7d58e72b33211bf52f7e6996e37ab85ef5689a8126a6f5c"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/calls.rs"]
+sha256 = "d27c25e387b1371dcbf39b24cf1c952bbcd058a5b2773db742b3d2370d84a16e"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/chat.rs"]
+sha256 = "a991c1ac2ce3b597caa5711ca9ea6c6156ea3d1dd41d0a860547660ac0b50371"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/common.rs"]
+sha256 = "5bcfa3e5c3fd4f2aef28601169cf9c28202f11019faf3635a0cce3799e095e85"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/settings.rs"]
+sha256 = "eea57bac51e3d830e296eb0f5dd14fa1ee0877f613167bf767c5b4df4ca03dcb"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/shell.rs"]
+sha256 = "92554553055ddfcce91244cfeb6856c22e999da36f4608e8dcc525b25d5d8853"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/teams.rs"]
+sha256 = "427e33712be7a5eb1d34753bb935d7ab55ad4af609dff0d4048661fc521525f4"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/ru/workflows.rs"]
+sha256 = "47d4dcfb4309628fed9db777015d94e62f6de544e841f591f885a4b77dbf111a"
+reason = "a constant table of English to Russian interface strings and documentation only; no executable bodies"
+
+[unmapped_sources."crates/teams-l10n/src/tests.rs"]
+sha256 = "5de34ef01c15396f2efd9bd6d76db834cb378c6e42b2c6cf84033197e313039f"
+reason = "unit-test module included only by lib.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
+context = { "crates/teams-l10n/src/lib.rs" = "2e100224be7d78f53b7954a939011c45508814e480fac54d4f7199440fbee724" }
 
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
 sha256 = "baffb6f4158dd5fb7ee14de9a669c0a4e05548406bbd6d8e3497ad7e30132def"

@@ -137,7 +137,7 @@ const TOOL_DIRS: [&str; 8] = [
 pub fn user_tools_path() {
     let current = std::env::var_os("PATH").unwrap_or_default();
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    if let Some(path) = with_tool_dirs(&current, home.as_deref(), |dir| dir.is_dir()) {
+    if let Some(path) = with_tool_dirs(&current, home.as_deref(), std::path::Path::is_dir) {
         // SAFETY: `main` calls this before it starts any thread, so nothing reads the environment meanwhile
         unsafe { std::env::set_var("PATH", path) };
     }
