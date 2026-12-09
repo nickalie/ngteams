@@ -1,10 +1,8 @@
 //! Each English text that the app's sources give to `tr`, `trf`, `trc` or `plural` has a Russian row. The check
-//! reads the sources: a string literal in a translated place, a string constant there, a literal that a helper
-//! function passes on to a translated place (such as `row("Follow the system language", …)`), and the literals of a
-//! function without parameters that a translated place calls (`filter.label()`). A method call names no type, so it
-//! counts as read only when every method of its name in the workspace is one the check reads in a related file. Each
-//! translated argument it cannot read is in `ru_rows_unread.txt`, with its count in the file, so a new one fails the
-//! check until someone looks at it.
+//! reads a text only where a call spells it: a string literal, a string constant of the file, or an `if` or a `match`
+//! whose every branch is one of those, also when a helper function passes it on to a translated place (such as
+//! `row("Follow the system language", …)`). Each other translated argument (a variable, a field, a call's result) is
+//! in `ru_rows_unread.txt`, with its count in the file, so a new one fails the check until someone looks at it.
 
 #![cfg(test)]
 
@@ -316,6 +314,44 @@ fn without_borrow(argument: &[Token]) -> &[Token] {
     }
 }
 
+/// The string constants that a file's arguments can name: its own, and those of the files that its `use` items or
+/// a path name.
+struct Constants<'a> {
+    sources: &'a [Source<'a>],
+    index: &'a Index<'a>,
+    crates: &'a HashSet<String>,
+    by_file: &'a [HashMap<String, String>],
+    from: usize,
+}
+
+impl Constants<'_> {
+    /// The text of the constant at `path` (`NAME`, `module::NAME`, `crate::module::NAME`).
+    fn get(&self, path: &[String]) -> Option<String> {
+        let source = &self.sources[self.from];
+        let (name, parents) = path.split_last()?;
+        let file = match parents {
+            [] if self.by_file[self.from].contains_key(name) => self.from,
+            [] => {
+                let (krate, module) = source.imports.get(name)?;
+                *self.index.by_module.get(&(krate.as_str(), module.as_slice()))?
+            }
+            [first, rest @ ..] => {
+                let (krate, module) = match source.imports.get(first) {
+                    Some((krate, module)) => {
+                        let mut module = module.clone();
+                        module.push(first.clone());
+                        module.extend(rest.iter().cloned());
+                        (krate.clone(), module)
+                    }
+                    None => resolve_use(path, source.krate, &source.module, self.crates)?.0,
+                };
+                *self.index.by_module.get(&(krate.as_str(), module.as_slice()))?
+            }
+        };
+        self.by_file[file].get(name).cloned()
+    }
+}
+
 /// `.as_ref()`, `.into()` and the other conversions that keep a text as it is.
 fn only_conversions(rest: &[Token]) -> bool {
     rest.chunks(4).all(|chunk| {
@@ -324,14 +360,28 @@ fn only_conversions(rest: &[Token]) -> bool {
     }) && rest.len().is_multiple_of(4)
 }
 
-/// The literal text an argument gives, as such or through a constant of `constants`.
-fn literal(argument: &[Token], constants: &HashMap<String, String>) -> Option<String> {
+/// A path (`a::b::NAME`) and the tokens after it.
+fn path(tokens: &[Token]) -> Option<(Vec<String>, &[Token])> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(Token::Ident(name)) = tokens.get(at) {
+        found.push(name.clone());
+        if tokens.get(at + 1..at + 3) != Some(&[Token::Punct(':'), Token::Punct(':')]) {
+            return Some((found, &tokens[at + 1..]));
+        }
+        at += 3;
+    }
+    None
+}
+
+/// The literal text an argument gives, as such or through a string constant.
+fn literal(argument: &[Token], constants: &Constants<'_>) -> Option<String> {
     match without_borrow(argument) {
         [Token::Ident(word), Token::Punct('('), inner @ .., Token::Punct(')')] if word == "Some" => {
             literal(inner, constants)
         }
+        [Token::Punct('{'), inner @ .., Token::Punct('}')] => literal(inner, constants),
         [Token::Str(text), rest @ ..] if only_conversions(rest) => Some(text.clone()),
-        [Token::Ident(name), rest @ ..] if only_conversions(rest) => constants.get(name).cloned(),
         [
             Token::Ident(kind),
             Token::Punct(':'),
@@ -341,101 +391,83 @@ fn literal(argument: &[Token], constants: &HashMap<String, String>) -> Option<St
             Token::Str(text),
             Token::Punct(')'),
         ] if kind == "SharedString" || kind == "String" => Some(text.clone()),
-        [Token::Ident(_), Token::Punct(':'), Token::Punct(':'), path @ ..] => literal(path, constants),
-        _ => None,
+        tokens => {
+            let (path, rest) = path(tokens)?;
+            only_conversions(rest).then(|| constants.get(&path)).flatten()
+        }
     }
-}
-
-/// `argument` without the conversions it ends with.
-fn without_conversions(argument: &[Token]) -> &[Token] {
-    let mut end = argument.len();
-    while end >= 4 && only_conversions(&argument[end - 4..end]) {
-        end -= 4;
-    }
-    &argument[..end]
 }
 
 fn names_parameter(argument: &[Token], parameter: &str) -> bool {
     matches!(without_borrow(argument), [Token::Ident(name), rest @ ..] if name == parameter && only_conversions(rest))
 }
 
-/// What a file's arguments can name: its crate's constants; the texts that the functions without parameters of the
-/// file, of its child modules and of the modules it imports from give, by name; those files; and where the
-/// workspace's functions without parameters are, by name, with whether the check can read each one's texts.
-struct Known<'a> {
-    constants: &'a HashMap<String, String>,
-    results: &'a HashMap<String, Vec<String>>,
-    related: &'a [usize],
-    methods: &'a HashMap<&'a str, Vec<(usize, bool)>>,
-}
-
-/// The texts an argument gives: a literal text; each arm's text of an `if` or a `match` that it is, or that a `let`
-/// before it in `tokens` (the file, the call at `at`) gives its variable; or the texts of the function without
-/// parameters that it calls (`filter.label()`). It is `false` when the argument can also give a text that the check
-/// cannot read: a method call names no type, so it is whole only when each method of its name in the workspace is
-/// one of `known.results`.
-fn texts(argument: &[Token], tokens: &[Token], at: usize, known: &Known<'_>) -> (Vec<String>, bool) {
-    let texts = plain_texts(argument, tokens, at, known);
-    let whole = match without_conversions(argument) {
-        [
-            ..,
-            Token::Punct('.'),
-            Token::Ident(name),
-            Token::Punct('('),
-            Token::Punct(')'),
-        ] => known.methods.get(name.as_str()).is_some_and(|definitions| {
-            definitions
-                .iter()
-                .all(|(source, readable)| *readable && known.related.contains(source))
-        }),
-        _ => true,
-    };
-    let whole = whole && !texts.is_empty();
-    (texts, whole)
-}
-
-/// [`texts`] of an argument that is no method call.
-fn plain_texts(argument: &[Token], tokens: &[Token], at: usize, known: &Known<'_>) -> Vec<String> {
-    if let Some(text) = literal(argument, known.constants) {
-        return vec![text];
-    }
-    if let [.., Token::Ident(name), Token::Punct('('), Token::Punct(')')] = without_conversions(argument) {
-        return known.results.get(name).cloned().unwrap_or_default();
+/// The texts an argument gives when the call spells each one: a literal, a string constant, or an `if` or a `match`
+/// whose every branch is one of those. `None` for any other argument: a token scan cannot know what a variable, a
+/// field or a call's result holds.
+fn texts(argument: &[Token], constants: &Constants<'_>) -> Option<Vec<String>> {
+    if let Some(text) = literal(argument, constants) {
+        return Some(vec![text]);
     }
     match without_borrow(argument) {
-        [Token::Ident(word), ..] if word == "if" || word == "match" => {
-            arm_texts(without_borrow(argument), known.constants)
+        [Token::Ident(word), rest @ ..] if word == "if" => if_texts(rest, constants),
+        [Token::Ident(word), rest @ ..] if word == "match" => {
+            let open = block(rest)?;
+            (closing(rest, open) + 1 == rest.len()).then_some(())?;
+            arm_texts(&rest[open + 1..rest.len() - 1], constants)
         }
-        [Token::Ident(variable), rest @ ..] if only_conversions(rest) => (0..at)
-            .rev()
-            .take(400)
-            .find(|&i| {
-                matches!(&tokens[i], Token::Ident(word) if word == "let")
-                    && matches!(&tokens[i + 1..], [Token::Ident(name), Token::Punct('='), ..] if name == variable)
-            })
-            .map(|i| {
-                let end = (i..at).find(|&j| tokens[j] == Token::Punct(';')).unwrap_or(at);
-                match &tokens[i + 3..end] {
-                    value @ [Token::Ident(word), ..] if word == "if" || word == "match" => {
-                        arm_texts(value, known.constants)
-                    }
-                    value => literal(value, known.constants).into_iter().collect(),
-                }
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
+        _ => None,
     }
 }
 
-/// The texts that the arms of an `if` or a `match` give as their whole value, as literals or constants.
-fn arm_texts(tokens: &[Token], constants: &HashMap<String, String>) -> Vec<String> {
-    (1..tokens.len().saturating_sub(1))
-        .filter_map(|i| match (&tokens[i - 1], &tokens[i], &tokens[i + 1]) {
-            (Token::Punct('>' | '{'), Token::Str(text), Token::Punct(',' | '}')) => Some(text.clone()),
-            (Token::Punct('>' | '{'), Token::Ident(name), Token::Punct(',' | '}')) => constants.get(name).cloned(),
-            _ => None,
-        })
-        .collect()
+/// The index of the first `{` outside brackets: the block after an `if`'s condition or a `match`'s value.
+fn block(tokens: &[Token]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Punct('{') if depth == 0 => return Some(at),
+            Token::Punct('(' | '[') => depth += 1,
+            Token::Punct(')' | ']') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The texts of `<condition> { … } else …` after an `if`, when each branch is a literal or a string constant.
+fn if_texts(rest: &[Token], constants: &Constants<'_>) -> Option<Vec<String>> {
+    let open = block(rest)?;
+    let close = closing(rest, open);
+    let mut found = vec![literal(&rest[open..=close], constants)?];
+    match rest.get(close + 1..)? {
+        [Token::Ident(word), Token::Ident(next), more @ ..] if word == "else" && next == "if" => {
+            found.extend(if_texts(more, constants)?);
+        }
+        [Token::Ident(word), last @ ..] if word == "else" => found.push(literal(last, constants)?),
+        _ => return None,
+    }
+    Some(found)
+}
+
+/// The texts of a `match`'s arms (`pattern => value`), when each value is a literal or a string constant.
+fn arm_texts(arms: &[Token], constants: &Constants<'_>) -> Option<Vec<String>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < arms.len() {
+        let arrow = at
+            + arms[at..]
+                .windows(2)
+                .position(|pair| pair == [Token::Punct('='), Token::Punct('>')])?;
+        let start = arrow + 2;
+        let end = if arms.get(start) == Some(&Token::Punct('{')) {
+            closing(arms, start) + 1
+        } else {
+            start + arguments(arms, start.wrapping_sub(1), arms.len(), false).first()?.len()
+        };
+        found.push(literal(&arms[start..end], constants)?);
+        at = end + usize::from(arms.get(end) == Some(&Token::Punct(',')));
+    }
+    Some(found)
 }
 
 /// A call: the function's name, the path word before it (`Self`, `super`, a module), whether it is a method, and the
@@ -481,20 +513,6 @@ struct Function<'a> {
     calls: Vec<Call<'a>>,
 }
 
-impl Function<'_> {
-    /// The texts the function gives as its whole value: one literal, or each arm's of an `if` or a `match`.
-    fn result(&self, tokens: &[Token], constants: &HashMap<String, String>) -> Vec<String> {
-        if !self.parameters.is_empty() {
-            return Vec::new();
-        }
-        match &tokens[self.body.start + 1..self.body.end] {
-            [Token::Str(text)] => vec![text.clone()],
-            value @ [Token::Ident(word), ..] if word == "if" || word == "match" => arm_texts(value, constants),
-            _ => Vec::new(),
-        }
-    }
-}
-
 fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
     let mut found = Vec::new();
     for at in 0..tokens.len().saturating_sub(2) {
@@ -538,9 +556,9 @@ fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
     found
 }
 
-/// Each `const NAME: &str = "…";` of a file.
+/// Each `const NAME: &str = "…";` of a file, without a name that the file gives two texts.
 fn constants(tokens: &[Token]) -> HashMap<String, String> {
-    let mut found = HashMap::new();
+    let mut found: HashMap<String, Option<String>> = HashMap::new();
     for window in tokens.windows(8) {
         if let [
             Token::Ident(word),
@@ -555,10 +573,20 @@ fn constants(tokens: &[Token]) -> HashMap<String, String> {
             && word == "const"
             && kind == "str"
         {
-            found.insert(name.clone(), text.clone());
+            found
+                .entry(name.clone())
+                .and_modify(|known| {
+                    if known.as_ref() != Some(text) {
+                        *known = None;
+                    }
+                })
+                .or_insert_with(|| Some(text.clone()));
         }
     }
     found
+        .into_iter()
+        .filter_map(|(name, text)| Some((name, text?)))
+        .collect()
 }
 
 /// The module path of a source file in its crate: `crates/c/src/a/b.rs` and `crates/c/src/a/b/mod.rs` are `a::b`.
@@ -647,7 +675,10 @@ fn resolve_use(
     module: &[String],
     crates: &HashSet<String>,
 ) -> Option<((String, Vec<String>), String)> {
-    let (name, parents) = path.split_last()?;
+    let (name, parents) = match path.split_last()? {
+        (last, parents) if last == "self" => parents.split_last()?,
+        split => split,
+    };
     let (first, rest) = parents.split_first()?;
     let mut target = module.to_vec();
     let source = match first.as_str() {
@@ -880,6 +911,30 @@ impl Scan {
     fn unread(&mut self, line: String) {
         *self.unread.entry(line).or_default() += 1;
     }
+
+    /// Records the texts of `call`'s translated `argument`, or the argument as unread.
+    fn argument(
+        &mut self,
+        source: &Source<'_>,
+        call: &Call<'_>,
+        argument: &[Token],
+        (kind, context): (Kind, Option<String>),
+        constants: &Constants<'_>,
+    ) {
+        let Some(texts) = texts(argument, constants) else {
+            if !names_a_parameter(argument, call.at, &source.functions) && !translated_already(argument) {
+                self.unread(format!("{}: {}({})", source.place, call.name, shown(argument)));
+            }
+            return;
+        };
+        for text in texts {
+            let label = context
+                .as_ref()
+                .map_or(text.clone(), |context| format!("{context}\u{1f}{text}"));
+            self.found
+                .push((kind, label, format!("{} ({})", source.place, call.name)));
+        }
+    }
 }
 
 /// The English texts that `files` (crate, path under `crates/<crate>/src`, tokens) translate.
@@ -901,24 +956,18 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
         .collect();
     let index = Index::new(&sources);
     let reached = reached(&sources, &index);
-    let mut constants_by_crate: HashMap<&str, HashMap<String, String>> = HashMap::new();
-    for (krate, _, tokens) in files {
-        constants_by_crate.entry(krate).or_default().extend(constants(tokens));
-    }
     let mut scan = Scan {
         found: Vec::new(),
         unread: BTreeMap::new(),
     };
-    let results_by_file = results_by_file(files, &sources, &constants_by_crate);
-    let methods = methods(files, &sources, &constants_by_crate);
+    let by_file: Vec<HashMap<String, String>> = files.iter().map(|(_, _, tokens)| constants(tokens)).collect();
     for (from, ((_, _, tokens), source)) in files.iter().zip(&sources).enumerate() {
-        let related = related(&sources, from);
-        let results = results_in(&sources, from, &related, &results_by_file);
-        let known = Known {
-            constants: &constants_by_crate[source.krate],
-            results: &results,
-            related: &related,
-            methods: &methods,
+        let constants = Constants {
+            sources: &sources,
+            index: &index,
+            crates: &crates,
+            by_file: &by_file,
+            from,
         };
         for call in calls(tokens) {
             for (index, kind) in places_of(&index.resolve(&call, from, &sources), &reached) {
@@ -927,18 +976,8 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
                 };
                 let context = context_argument(call.name)
                     .and_then(|at| call.arguments.get(at))
-                    .and_then(|argument| literal(argument, known.constants));
-                let (texts, whole) = texts(argument, tokens, call.at, &known);
-                if !whole && !names_a_parameter(argument, call.at, &source.functions) && !translated_already(argument) {
-                    scan.unread(format!("{}: {}({})", source.place, call.name, shown(argument)));
-                }
-                for text in texts {
-                    let label = context
-                        .as_ref()
-                        .map_or(text.clone(), |context| format!("{context}\u{1f}{text}"));
-                    scan.found
-                        .push((kind, label, format!("{} ({})", source.place, call.name)));
-                }
+                    .and_then(|argument| literal(argument, &constants));
+                scan.argument(source, &call, argument, (kind, context), &constants);
             }
         }
         for name in passed_as_values(tokens, &index, from, &sources) {
@@ -946,94 +985,6 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
         }
     }
     scan
-}
-
-/// The texts that each file's functions without parameters give, by name.
-fn results_by_file<'a>(
-    files: &[(String, PathBuf, Vec<Token>)],
-    sources: &'a [Source<'a>],
-    constants_by_crate: &HashMap<&str, HashMap<String, String>>,
-) -> Vec<Vec<(&'a str, Vec<String>)>> {
-    files
-        .iter()
-        .zip(sources)
-        .map(|((_, _, tokens), source)| {
-            let constants = &constants_by_crate[source.krate];
-            source
-                .functions
-                .iter()
-                .map(|function| (function.name, function.result(tokens, constants)))
-                .filter(|(_, result)| !result.is_empty())
-                .collect()
-        })
-        .collect()
-}
-
-/// The source of each function without parameters of `sources`, by name, with whether the check can read its texts.
-fn methods<'a>(
-    files: &[(String, PathBuf, Vec<Token>)],
-    sources: &'a [Source<'a>],
-    constants_by_crate: &HashMap<&str, HashMap<String, String>>,
-) -> HashMap<&'a str, Vec<(usize, bool)>> {
-    let mut methods: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
-    for (from, ((_, _, tokens), source)) in files.iter().zip(sources).enumerate() {
-        let constants = &constants_by_crate[source.krate];
-        for function in source
-            .functions
-            .iter()
-            .filter(|function| function.parameters.is_empty())
-        {
-            let readable = !function.result(tokens, constants).is_empty();
-            methods.entry(function.name).or_default().push((from, readable));
-        }
-    }
-    methods
-}
-
-/// The texts that the functions without parameters which file `from` can call give, by name ([`related`]).
-fn results_in(
-    sources: &[Source<'_>],
-    from: usize,
-    related: &[usize],
-    results_by_file: &[Vec<(&str, Vec<String>)>],
-) -> HashMap<String, Vec<String>> {
-    let mut results: HashMap<String, Vec<String>> = HashMap::new();
-    for &related in related {
-        for (name, result) in &results_by_file[related] {
-            // a function of the file's own hides the others of its name
-            if related == from || !sources[from].functions.iter().any(|function| function.name == *name) {
-                results
-                    .entry((*name).to_owned())
-                    .or_default()
-                    .extend(result.iter().cloned());
-            }
-        }
-    }
-    results
-}
-
-/// The file `from`, its child modules and the modules it imports from, in its crate.
-fn related(sources: &[Source<'_>], from: usize) -> Vec<usize> {
-    let source = &sources[from];
-    let imported: Vec<Vec<String>> = source
-        .imports
-        .iter()
-        .filter(|(_, (krate, _))| krate == source.krate)
-        .flat_map(|(name, (_, module))| {
-            let mut inner = module.clone();
-            inner.push(name.clone());
-            [module.clone(), inner]
-        })
-        .collect();
-    (0..sources.len())
-        .filter(|&other| {
-            let module = &sources[other].module;
-            sources[other].krate == source.krate
-                && (other == from
-                    || module.len() == source.module.len() + 1 && module.starts_with(&source.module)
-                    || imported.contains(module))
-        })
-        .collect()
 }
 
 /// Whether `argument` gives no text (`None`) or one a translating call of its own gives, which the scan reads there.
@@ -1198,25 +1149,6 @@ const SYNTHETIC: &str = r#"
         use crate::l10n::{tr, trc};
         use teams_l10n::translate;
         const NOTE: &str = "A note with no Russian row";
-        enum Filter { All, Unread }
-        impl Filter {
-            fn name(self) -> &'static str {
-                match self {
-                    Self::All => "Chat",
-                    Self::Unread => "A method's text with no Russian row",
-                }
-            }
-        }
-        impl Tab {
-            fn title(self) -> &'static str {
-                "A tab's text with no Russian row"
-            }
-        }
-        impl Period {
-            fn title(&self) -> String {
-                self.0.clone()
-            }
-        }
         fn in_call(text: &str) -> &str {
             trc("call", text)
         }
@@ -1229,13 +1161,18 @@ const SYNTHETIC: &str = r#"
         fn page() {
             row("Settings", Some(NOTE));
             label("A label with no Russian row");
-            tr(if wide { "Chat" } else { "A branch with no Russian row" });
+            tr(if wide { "Chat" } else if narrow { "A branch with no Russian row" } else { NOTE });
+            tr(match filter {
+                Filter::All => "Chat",
+                Filter::Unread => "An arm with no Russian row",
+            });
+            tr(match filter { Filter::All => "Chat", Filter::Unread => other() });
             tr(filter.name());
             tr(segment.label);
             tr(segment.label);
-            tr(tab.title());
             translate(language, "A language's text with no Russian row");
             in_call("Speaker");
+            [1].map(tr);
         }
         #[cfg(test)]
         mod tests {
@@ -1259,9 +1196,8 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
             "A branch with no Russian row",
             "A label with no Russian row",
             "A language's text with no Russian row",
-            "A method's text with no Russian row",
             "A note with no Russian row",
-            "A tab's text with no Russian row",
+            "An arm with no Russian row",
         ]),
         "{found:?}"
     );
@@ -1274,8 +1210,14 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
     assert_eq!(
         scan.unread,
         BTreeMap::from([
+            ("crates/synthetic/src/page.rs: tr as a value".to_owned(), 1),
+            (
+                "crates/synthetic/src/page.rs: tr(match filter{Filter::All=>\"Chat\",Filter::Unread=>other()})"
+                    .to_owned(),
+                1
+            ),
+            ("crates/synthetic/src/page.rs: tr(filter.name())".to_owned(), 1),
             ("crates/synthetic/src/page.rs: tr(segment.label)".to_owned(), 2),
-            ("crates/synthetic/src/page.rs: tr(tab.title())".to_owned(), 1),
         ])
     );
 }
