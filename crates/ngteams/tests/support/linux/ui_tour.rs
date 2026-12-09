@@ -1897,6 +1897,28 @@ const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
         });
         show_page(shell, Page::General, cx);
     }),
+    // the General page's Language group with the switch off, as browser Teams shows it, in Teams Light and Dark; before
+    // any call, whose bar over the page would move the list from where the click below finds it
+    ("settings-language", |shell, _, cx| {
+        show_language(shell, teams_ui::theme::LIGHT_KEY, cx);
+    }),
+    ("settings-language-dark", |shell, _, cx| {
+        show_language(shell, teams_ui::theme::DARK_KEY, cx);
+    }),
+    // the "App language" list opened (where the step before drew it), each language over its English name
+    ("settings-language-list-dark", |_, window, cx| {
+        click_at(gpui::point(px(1042.0), px(674.0)), window, cx);
+    }),
+    // the switch on: the list shows the language in use and is not usable
+    ("settings-language-follow", |shell, window, cx| {
+        // a click on the page's empty right side closes the list first
+        click_at(gpui::point(px(1220.0), px(300.0)), window, cx);
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+        let model = shell.read(cx).settings().clone();
+        model.update(cx, |model, cx| {
+            model.change(|settings| settings.language = teams_ui::l10n::Choice::System, cx);
+        });
+    }),
     ("chat-12-hour", |shell, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.show_chats(window, cx);
@@ -3354,27 +3376,6 @@ const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
     ("initials-call-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
-    // the General page's Language group with the switch off, as browser Teams shows it, in Teams Light and Dark
-    ("settings-language", |shell, _, cx| {
-        show_language(shell, teams_ui::theme::LIGHT_KEY, cx);
-    }),
-    ("settings-language-dark", |shell, _, cx| {
-        show_language(shell, teams_ui::theme::DARK_KEY, cx);
-    }),
-    // the "App language" list opened (where the step before drew it), each language over its English name
-    ("settings-language-list-dark", |_, window, cx| {
-        click_at(gpui::point(px(1042.0), px(674.0)), window, cx);
-    }),
-    // the switch on: the list shows the language in use and is not usable
-    ("settings-language-follow", |shell, window, cx| {
-        // a click on the page's empty right side closes the list first
-        click_at(gpui::point(px(1220.0), px(300.0)), window, cx);
-        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
-        let model = shell.read(cx).settings().clone();
-        model.update(cx, |model, cx| {
-            model.change(|settings| settings.language = teams_ui::l10n::Choice::System, cx);
-        });
-    }),
 ];
 
 /// The mock's organization app (a personal bot and page) and its chats-and-teams app.
@@ -4814,6 +4815,26 @@ fn side_by_side(sandbox: &Sandbox, file: &str) -> SandboxResult<PathBuf> {
     sandbox.screenshot(file, false)
 }
 
+/// The first step after the call window's that shoots the main window: the call window kept niri's focus since
+/// [`SIDE_BY_SIDE`], so the parent focuses the main window again and puts its column back to the whole screen width.
+const MAIN_BACK: &str = "live-people-group";
+
+/// The main window, the oldest one, focused in a column of the whole screen width, and the screen shot into `file`.
+fn main_back(sandbox: &Sandbox, file: &str) -> SandboxResult<PathBuf> {
+    let text = sandbox.niri_msg(&["-j", "windows"])?;
+    let windows: serde_json::Value = serde_json::from_str(&text)?;
+    let main = windows
+        .as_array()
+        .and_then(|list| list.iter().filter_map(|window| window["id"].as_u64()).min())
+        .ok_or_else(|| format!("no windows: {text}"))?;
+    sandbox.niri_msg(&["action", "focus-window", "--id", &main.to_string()])?;
+    thread::sleep(Duration::from_millis(600));
+    sandbox.niri_msg(&["action", "set-column-width", "100%"])?;
+    // niri's columns move into place and the main window draws at its new width
+    thread::sleep(SETTLE);
+    sandbox.screenshot(file, true)
+}
+
 /// How far above the Calls page's end its Smoother edges switch shows, px.
 const SMOOTH_EDGES_ABOVE: f32 = 640.0;
 
@@ -4890,6 +4911,8 @@ fn tour(sandbox: &Sandbox) -> SandboxResult {
         let file = format!("tour-{name}.png");
         let png = if name == SIDE_BY_SIDE {
             side_by_side(sandbox, &file)?
+        } else if name == MAIN_BACK {
+            main_back(sandbox, &file)?
         } else {
             sandbox.screenshot(&file, true)?
         };
