@@ -165,6 +165,29 @@ fn sent(rig: &Rig) -> MessageText {
     }
 }
 
+/// The box's card as Teams draws it: 460 px wide, its close mark 28 px at its top right, and the toolbar on the text's
+/// line, the card under it.
+fn card_as_teams_draws_it(cx: &mut VisualTestContext) {
+    let card = cx.debug_bounds("compose-link-preview").expect("the card in the box");
+    assert_eq!(card.size.height, px(teams_ui::link_preview::CARD_HEIGHT));
+    assert_eq!(card.size.width, px(teams_ui::link_preview::CARD_MAX_WIDTH));
+    assert!(cx.debug_bounds("link-preview-title-compose").is_some());
+    let close = cx.debug_bounds("compose-link-preview-remove").expect("its close mark");
+    assert_eq!(close.size.width, px(teams_ui::link_preview::CLOSE_MARK));
+    assert!(
+        close.right() <= card.right() && close.top() >= card.top(),
+        "{close:?} {card:?}"
+    );
+    // the toolbar stays on the text's line, the card under it
+    let toolbar = cx.debug_bounds("compose-toolbar").expect("the toolbar");
+    let surface = cx.debug_bounds("compose-box").expect("the box");
+    assert!(toolbar.bottom() <= card.top(), "{toolbar:?} {card:?}");
+    assert!(
+        toolbar.top() < surface.top() + px(16.0),
+        "on the box's first line: {toolbar:?} {surface:?}"
+    );
+}
+
 #[test]
 fn a_typed_link_shows_its_preview_in_the_box_and_the_send_carries_it() {
     let rig = rig();
@@ -175,10 +198,7 @@ fn a_typed_link_shows_its_preview_in_the_box_and_the_send_carries_it() {
     keys(cx, "space");
     assert_eq!(asked(&rig), [SITE]);
     assert_eq!(shown(&compose, cx), Some(site_preview()));
-    let card = cx.debug_bounds("compose-link-preview").expect("the card in the box");
-    assert_eq!(card.size.height, px(teams_ui::link_preview::CARD_HEIGHT));
-    assert!(cx.debug_bounds("link-preview-title-compose").is_some());
-    assert!(cx.debug_bounds("compose-link-preview-remove").is_some());
+    card_as_teams_draws_it(cx);
     assert!(
         rig.core.asked.lock().unwrap().contains(&"message_picture"),
         "its picture is asked of the engine"

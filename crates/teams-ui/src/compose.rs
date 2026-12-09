@@ -2697,12 +2697,7 @@ impl Compose {
         let send_to =
             (self.writes == Writes::Thread && !matches!(self.mode, Mode::Edit { .. })).then(|| send_to_line(palette));
         let fit = self.fit(cx);
-        if self.expanded
-            || !self.attachments.is_empty()
-            || !self.apps.cards.is_empty()
-            || self.shown_link_preview().is_some()
-            || fit.stacked
-        {
+        if self.expanded || !self.attachments.is_empty() || !self.apps.cards.is_empty() || fit.stacked {
             return surface
                 .flex()
                 .flex_col()
@@ -2744,6 +2739,11 @@ impl Compose {
             .overflow_hidden()
             .children(send_to.map(gpui::Styled::pt_1))
             .child(line)
+            // a link's card goes under the text's line, its toolbar staying on that line as in Teams
+            .children(
+                self.link_preview_card(palette, cx)
+                    .map(|card| self.tools.before(div().pt_1().pb(px(BOX_PADDING)).child(card))),
+            )
             .child(measured(&self.box_at))
             .children(accent)
             .into_any_element()

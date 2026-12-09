@@ -296,6 +296,10 @@ fn flows(
         picture_read(runtime, mock)?;
         say(&format!("box preview: {}", state["box_title"]));
         user.shot(&format!("1-box-{theme}"))?;
+        if theme == "light" {
+            let shot = user.look()?;
+            close_mark(&shot, *pictures(&shot).last().ok_or("no card in the box")?)?;
+        }
         user.keys(&["enter"])?;
         let state = user.until("the sent message shows the card", |state| {
             state["box_preview"].is_null()
@@ -305,6 +309,10 @@ fn flows(
         })?;
         say(&format!("sent cards: {}", state["cards"]));
         user.shot(&format!("2-sent-{theme}"))?;
+        if theme == "light" {
+            let shot = user.look()?;
+            close_mark(&shot, *pictures(&shot).last().ok_or("no sent card on the screen")?)?;
+        }
         let body = posted(runtime, mock, words)?;
         let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
         ensure(links == fixture["sent"]["on"], || format!("the post's links: {links}"))?;
@@ -361,9 +369,10 @@ fn pictures(shot: &image::RgbImage) -> Vec<(u32, u32, u32, u32)> {
 }
 
 /// The close mark of the card whose picture is `picture`: in Teams Light, the dark pixels right of the title in the
-/// card's top band.
+/// card's top band. As Teams draws them, the × is about 13 px across and the card 460 px wide, its × about 15 px in
+/// from its right edge.
 fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxResult<(u32, u32)> {
-    let (_, top, right, _) = picture;
+    let (left, top, right, _) = picture;
     let ink: Vec<(u32, u32)> = (top + 2..top + 30)
         .flat_map(|y| (right + 1..(right + 341).min(WIDTH - 30)).map(move |x| (x, y)))
         .filter(|&(x, y)| {
@@ -372,9 +381,17 @@ fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxR
         })
         .collect();
     let edge = ink.iter().map(|&(x, _)| x).max().ok_or("no close mark on the card")?;
-    let mark: Vec<&(u32, u32)> = ink.iter().filter(|&&(x, _)| x + 12 > edge).collect();
+    let mark: Vec<&(u32, u32)> = ink.iter().filter(|&&(x, _)| x + 18 > edge).collect();
     let count = u32::try_from(mark.len())?;
     ensure(count > 0, || "no close mark on the card".to_owned())?;
+    let across = edge - mark.iter().map(|&&(x, _)| x).min().unwrap_or(edge) + 1;
+    ensure((11..=16).contains(&across), || {
+        format!("the close mark is {across} px across")
+    })?;
+    let card = edge + 16 - left;
+    ensure((455..=466).contains(&card), || {
+        format!("the card is about {card} px wide")
+    })?;
     let x = mark.iter().map(|&&(x, _)| x).sum::<u32>() / count;
     let y = mark.iter().map(|&&(_, y)| y).sum::<u32>() / count;
     Ok((x, y))

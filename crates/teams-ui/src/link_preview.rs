@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px, rgb,
 };
-use gpui_component::Sizable as _;
+use gpui_component::{Sizable as _, Size};
 use teams_proto::chat::{LinkPreview, link_previews};
 
 use crate::icons::{Glyph, icon_button, selected_by};
@@ -33,6 +33,9 @@ pub const PICTURE_WIDTH: f32 = 120.0;
 
 /// The widest a card is drawn.
 pub const CARD_MAX_WIDTH: f32 = 460.0;
+
+/// The size of a card's close mark: its 21 px glyph draws the × about 13 px across, as Teams does.
+pub const CLOSE_MARK: f32 = 28.0;
 
 /// The tooltip and accessible name of a card's close mark (Teams' "Remove URL Preview").
 pub const REMOVE_PREVIEW: &str = "Remove URL preview";
@@ -95,6 +98,9 @@ pub fn cards(
     Some(
         div()
             .debug_selector(move || format!("link-previews-{message}"))
+            // as wide as Teams draws a card, however short the text over it: the bubble widens to it
+            .w(px(CARD_MAX_WIDTH))
+            .max_w_full()
             .pt_2()
             .flex()
             .flex_col()
@@ -113,18 +119,21 @@ fn removable(id: &str, card: Card, remove: RemovePreview) -> AnyElement {
         .w_full()
         .max_w(px(CARD_MAX_WIDTH))
         .child(card)
-        .child(
-            div().absolute().top_2().right_2().child(selected_by(
-                button.clone(),
-                icon_button(SharedString::from(button), Glyph::X, REMOVE_PREVIEW)
-                    .xsmall()
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        (remove.0)(&url, window, cx);
-                    }),
-            )),
-        )
+        .child(close_mark(selected_by(
+            button.clone(),
+            icon_button(SharedString::from(button), Glyph::X, REMOVE_PREVIEW)
+                .with_size(Size::Size(px(CLOSE_MARK)))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    (remove.0)(&url, window, cx);
+                }),
+        )))
         .into_any_element()
+}
+
+/// `mark` (a card's close mark) placed at the card's top right, where Teams has it.
+pub fn close_mark(mark: impl IntoElement) -> AnyElement {
+    div().absolute().top_1().right_2().child(mark).into_any_element()
 }
 
 /// The card of `preview`, named `link-preview-<id>` among the cards drawn; its picture asked of `source`.

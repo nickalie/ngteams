@@ -10,7 +10,7 @@ use std::sync::Arc;
 use gpui::{Bounds, Entity, Modifiers, Pixels, VisualTestContext, px};
 use serde_json::Value;
 use teams_store::{Message, OutboxEntry, OutboxKind, OutboxState};
-use teams_ui::link_preview::{CARD_HEIGHT, CARD_MAX_WIDTH, PICTURE_WIDTH};
+use teams_ui::link_preview::{CARD_HEIGHT, CARD_MAX_WIDTH, CLOSE_MARK, PICTURE_WIDTH};
 
 use teams_core::Action;
 use teams_ui::chat_view::{ChatView, MessageAction};
@@ -70,7 +70,13 @@ fn a_link_s_preview_is_drawn_as_its_card_under_the_text_and_opens_the_link() {
         "in the bubble: {card:?} {bubble:?}"
     );
     assert_eq!(card.size.height, px(CARD_HEIGHT), "{card:?}");
-    assert!(card.size.width <= px(CARD_MAX_WIDTH), "{card:?}");
+    // as wide as Teams draws it, however short the text, and the bubble as wide as the card
+    assert_eq!(card.size.width, px(CARD_MAX_WIDTH), "{card:?}");
+    assert_eq!(
+        card.left() - bubble.left(),
+        bubble.right() - card.right(),
+        "{card:?} {bubble:?}"
+    );
     let shown = bounds(cx, &format!("link-preview-picture-{ID}-0")).expect("its picture, asked of the engine");
     assert_eq!(
         (shown.size.width, shown.size.height),
@@ -111,6 +117,7 @@ fn the_close_mark_on_an_own_card_asks_the_engine_to_take_its_preview_off() {
         close.right() <= card.right() && close.left() > card.center().x && close.bottom() < card.center().y,
         "at the card's top right: {close:?} {card:?}"
     );
+    assert_eq!(close.size.width, px(CLOSE_MARK), "as big as Teams draws it: {close:?}");
     assert!(rig.core.actions.lock().unwrap().is_empty());
 
     cx.simulate_click(close.center(), Modifiers::none());

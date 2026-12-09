@@ -202,14 +202,12 @@ impl Compose {
                 .w(gpui::px(crate::link_preview::CARD_MAX_WIDTH))
                 .max_w_full()
                 .child(crate::link_preview::card("compose", shown, Some(source), palette))
-                .child(
-                    div().absolute().top_2().right_2().child(selected_by(
-                        "compose-link-preview-remove",
-                        icon_button("compose-link-preview-remove", Glyph::X, REMOVE_PREVIEW)
-                            .xsmall()
-                            .on_click(cx.listener(|this, _, _, cx| this.remove_link_preview(cx))),
-                    )),
-                )
+                .child(crate::link_preview::close_mark(selected_by(
+                    "compose-link-preview-remove",
+                    icon_button("compose-link-preview-remove", Glyph::X, REMOVE_PREVIEW)
+                        .with_size(gpui_component::Size::Size(gpui::px(crate::link_preview::CLOSE_MARK)))
+                        .on_click(cx.listener(|this, _, _, cx| this.remove_link_preview(cx))),
+                )))
                 .into_any_element(),
         )
     }
