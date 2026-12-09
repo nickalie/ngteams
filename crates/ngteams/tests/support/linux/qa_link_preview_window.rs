@@ -9,7 +9,9 @@
 //! - a click on the box card's close mark: the post carries the preview turned off, and its message shows no card;
 //! - a click on the close mark of an own sent card: the `PUT …/properties?name=links` reaches the mock and the card
 //!   goes away;
-//! - after a restart of the app on the same store, that message still shows no card.
+//! - after a restart of the app on the same store, that message still shows no card;
+//! - Edit on an own message with a card: the box shows its card, and the edit carries the preview on;
+//! - in a narrow window, the cards and their close marks stay in the window, in Teams Light and Teams Dark.
 //!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1209-*.png`. Without weston 15, niri or
 //! `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
@@ -42,6 +44,7 @@ const SETTLE: Duration = Duration::from_millis(700);
 const STEP: Duration = Duration::from_millis(120);
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 800;
+const NARROW: u32 = 760;
 
 pub(super) fn main() -> ExitCode {
     let outcome = if std::env::var(child::CHILD_ENV).is_ok() {
@@ -68,15 +71,19 @@ fn ensure(holds: bool, what: impl FnOnce() -> String) -> SandboxResult {
     if holds { Ok(()) } else { Err(what().into()) }
 }
 
-fn parent() -> SandboxResult {
+fn sandbox_of(width: u32) -> SandboxResult<Option<Sandbox>> {
     let options = SandboxOptions {
-        width: WIDTH,
+        width,
         height: HEIGHT,
         niri_extra: NIRI_FULL_WINDOW,
         fill_output: true,
         ..SandboxOptions::default()
     };
-    let Some(sandbox) = sandbox_or_skip("qa_link_preview_window", &options)? else {
+    sandbox_or_skip("qa_link_preview_window", &options)
+}
+
+fn parent() -> SandboxResult {
+    let Some(sandbox) = sandbox_of(WIDTH)? else {
         return Ok(());
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -101,18 +108,37 @@ fn parent() -> SandboxResult {
             mock.token(LAB_A).ok_or("the mock's token")?,
         ),
     ];
-    let mut user = User::start(&sandbox, root.path(), &env)?;
-    let outcome = flows(&mut user, &runtime, &mock, &fixture)
-        .and_then(|()| box_close(&mut user, &runtime, &mock, &fixture))
-        .and_then(|()| card_close(&mut user, &runtime, &mock));
-    let removed = user.removed.take();
-    user.finish(outcome)?;
-    let mut user = User::start(&sandbox, root.path(), &env)?;
-    let outcome = after_restart(&mut user, removed.as_deref().ok_or("no card was removed")?);
+    wide(&sandbox, root.path(), &env, &runtime, &mock, &fixture)?;
+    drop(sandbox);
+    let narrow_root = tempfile::tempdir()?;
+    let sandbox = sandbox_of(NARROW)?.ok_or("no sandbox for the narrow window")?;
+    let mut user = User::start(&sandbox, narrow_root.path(), &env)?;
+    let outcome = narrow(&mut user, &runtime, &mock);
     user.finish(outcome)?;
     drop(trouter);
     say("qa_link_preview_window: ok");
     Ok(())
+}
+
+/// The flows in the window [`WIDTH`] px wide, and a restart on the same store.
+fn wide(
+    sandbox: &Sandbox,
+    root: &Path,
+    env: &[(String, String)],
+    runtime: &tokio::runtime::Runtime,
+    mock: &ChatServiceMock,
+    fixture: &Value,
+) -> SandboxResult {
+    let mut user = User::start(sandbox, root, env)?;
+    let outcome = flows(&mut user, runtime, mock, fixture)
+        .and_then(|()| edit(&mut user, runtime, mock))
+        .and_then(|()| box_close(&mut user, runtime, mock, fixture))
+        .and_then(|()| card_close(&mut user, runtime, mock));
+    let removed = user.removed.take();
+    user.finish(outcome)?;
+    let mut user = User::start(sandbox, root, env)?;
+    let outcome = after_restart(&mut user, removed.as_deref().ok_or("no card was removed")?);
+    user.finish(outcome)
 }
 
 // --- the user ---
@@ -296,10 +322,8 @@ fn flows(
         picture_read(runtime, mock)?;
         say(&format!("box preview: {}", state["box_title"]));
         user.shot(&format!("1-box-{theme}"))?;
-        if theme == "light" {
-            let shot = user.look()?;
-            close_mark(&shot, *pictures(&shot).last().ok_or("no card in the box")?)?;
-        }
+        let shot = user.look()?;
+        teams_size(close_mark(&shot, *pictures(&shot).last().ok_or("no card in the box")?)?)?;
         user.keys(&["enter"])?;
         let state = user.until("the sent message shows the card", |state| {
             state["box_preview"].is_null()
@@ -309,10 +333,11 @@ fn flows(
         })?;
         say(&format!("sent cards: {}", state["cards"]));
         user.shot(&format!("2-sent-{theme}"))?;
-        if theme == "light" {
-            let shot = user.look()?;
-            close_mark(&shot, *pictures(&shot).last().ok_or("no sent card on the screen")?)?;
-        }
+        let shot = user.look()?;
+        teams_size(close_mark(
+            &shot,
+            *pictures(&shot).last().ok_or("no sent card on the screen")?,
+        )?)?;
         let body = posted(runtime, mock, words)?;
         let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
         ensure(links == fixture["sent"]["on"], || format!("the post's links: {links}"))?;
@@ -368,16 +393,34 @@ fn pictures(shot: &image::RgbImage) -> Vec<(u32, u32, u32, u32)> {
     found
 }
 
-/// The close mark of the card whose picture is `picture`: in Teams Light, the dark pixels right of the title in the
-/// card's top band. As Teams draws them, the × is about 13 px across and the card 460 px wide, its × about 15 px in
-/// from its right edge.
-fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxResult<(u32, u32)> {
+/// The close mark of a card, as the screen shows it.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    /// Its centre.
+    at: (u32, u32),
+    /// The width of its ×.
+    across: u32,
+    /// The right edge of its ×.
+    edge: u32,
+    /// The width of its card, from the left of the picture to the × and its 16 px of margin.
+    card: u32,
+}
+
+/// The close mark of the card whose picture is `picture`: the ink right of the title in the card's top band, ink
+/// being the pixels far from the card's own colour, so that the search works in Teams Light and Teams Dark.
+fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxResult<Mark> {
     let (left, top, right, _) = picture;
+    let ground = shot.get_pixel(right + 6, top + 3).0;
     let ink: Vec<(u32, u32)> = (top + 2..top + 30)
-        .flat_map(|y| (right + 1..(right + 341).min(WIDTH - 30)).map(move |x| (x, y)))
+        .flat_map(|y| (right + 1..(right + 341).min(shot.width() - 30)).map(move |x| (x, y)))
         .filter(|&(x, y)| {
-            let [r, g, b] = shot.get_pixel(x, y).0;
-            u32::from(r) + u32::from(g) + u32::from(b) < 300
+            let pixel = shot.get_pixel(x, y).0;
+            pixel
+                .iter()
+                .zip(ground)
+                .map(|(&a, b)| u32::from(a.abs_diff(b)))
+                .sum::<u32>()
+                > 465
         })
         .collect();
     let edge = ink.iter().map(|&(x, _)| x).max().ok_or("no close mark on the card")?;
@@ -385,16 +428,27 @@ fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxR
     let count = u32::try_from(mark.len())?;
     ensure(count > 0, || "no close mark on the card".to_owned())?;
     let across = edge - mark.iter().map(|&&(x, _)| x).min().unwrap_or(edge) + 1;
-    ensure((11..=16).contains(&across), || {
-        format!("the close mark is {across} px across")
-    })?;
-    let card = edge + 16 - left;
-    ensure((455..=466).contains(&card), || {
-        format!("the card is about {card} px wide")
-    })?;
     let x = mark.iter().map(|&&(x, _)| x).sum::<u32>() / count;
     let y = mark.iter().map(|&&(_, y)| y).sum::<u32>() / count;
-    Ok((x, y))
+    let found = Mark {
+        at: (x, y),
+        across,
+        edge,
+        card: edge + 16 - left,
+    };
+    say(&format!("close mark: {found:?}"));
+    Ok(found)
+}
+
+/// The mark as Teams draws it: the × about 13 px across, on a card 460 px wide.
+fn teams_size(mark: Mark) -> SandboxResult<(u32, u32)> {
+    ensure((11..=16).contains(&mark.across), || {
+        format!("the close mark is {} px across", mark.across)
+    })?;
+    ensure((455..=466).contains(&mark.card), || {
+        format!("the card is about {} px wide", mark.card)
+    })?;
+    Ok(mark.at)
 }
 
 /// The user types a link, clicks the close mark of the box's card and sends: the post carries the preview turned off,
@@ -419,8 +473,7 @@ fn box_close(
     ensure(in_box.1 > HEIGHT / 2, || {
         format!("the lowest card is not in the box: {in_box:?}")
     })?;
-    let mark = close_mark(&shot, in_box)?;
-    say(&format!("box close mark at {mark:?}"));
+    let mark = teams_size(close_mark(&shot, in_box)?)?;
     user.click(mark)?;
     user.until("the box shows no card", |state| state["box_preview"].is_null())?;
     user.shot("3-box-removed-light")?;
@@ -449,8 +502,7 @@ fn card_close(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &Cha
     let before = user.until("the sent cards", |state| card_count(state) == 2)?;
     let shot = user.look()?;
     let first = *pictures(&shot).first().ok_or("no sent card on the screen")?;
-    let mark = close_mark(&shot, first)?;
-    say(&format!("card close mark at {mark:?}"));
+    let mark = teams_size(close_mark(&shot, first)?)?;
     user.click(mark)?;
     let after = user.stays("one card went away", |state| card_count(state) == 1)?;
     let gone: Vec<String> = ids(&before, "card_ids")
@@ -496,6 +548,105 @@ fn after_restart(user: &mut User<'_>, removed: &str) -> SandboxResult {
     Ok(())
 }
 
+/// The message's Edit action on the newest own card: the box shows the card, the edit carries the preview on and the
+/// message keeps its card. Up in the empty box does not reach it: the mock dates its own messages after the new posts.
+fn edit(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock) -> SandboxResult {
+    const WORDS: &str = "made-up edit";
+    user.ask("theme light")?;
+    let before = user.until("the box is empty", |state| {
+        state["box_preview"].is_null() && state["focused"] == true
+    })?;
+    let message = ids(&before, "card_ids").pop().ok_or("no sent card to edit")?;
+    user.ask(&format!("edit {message}"))?;
+    user.until("the edit shows the message's card", |state| {
+        state["box_preview"].as_str() == Some(SITE)
+    })?;
+    user.shot("7-edit-light")?;
+    let shot = user.look()?;
+    let in_box = *pictures(&shot).last().ok_or("no card in the box")?;
+    ensure(in_box.1 > HEIGHT / 2, || {
+        format!("the lowest card is not in the box: {in_box:?}")
+    })?;
+    teams_size(close_mark(&shot, in_box)?)?;
+    user.keys(&["ctrl+End"])?;
+    user.type_text(&format!(" {WORDS}"))?;
+    user.keys(&["enter"])?;
+    let start = Instant::now();
+    let body = loop {
+        let found = runtime
+            .block_on(mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() == "PUT")
+            .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+            .find(|body| body.contains(WORDS));
+        match found {
+            Some(body) => break serde_json::from_str::<Value>(&body)?,
+            None if start.elapsed() > WAIT => return Err("the edit never reached the mock".into()),
+            None => thread::sleep(POLL),
+        }
+    };
+    let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links in the edit")?)?;
+    ensure(
+        links[0]["url"].as_str().is_some_and(|url| url.starts_with(SITE)) && links[0]["previewenabled"] == true,
+        || format!("the edit's links: {links}"),
+    )?;
+    user.stays("the edited message keeps its card", |state| {
+        state["box_preview"].is_null() && card_count(state) == card_count(&before)
+    })?;
+    user.shot("7-edited-light")?;
+    Ok(())
+}
+
+/// In a window [`NARROW`] px wide, the box's card and the sent card, with their close marks, stay in the window.
+fn narrow(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock) -> SandboxResult {
+    const WORDS: &str = "Made-up narrow check";
+    user.ask("theme light")?;
+    user.ask("open")?;
+    user.until("the a-b chat and its box", |state| {
+        state["chat"] == AB_CHAT && state["focused"] == true
+    })?;
+    user.type_text(&format!("{WORDS} {SITE}"))?;
+    user.keys(&["space"])?;
+    user.until("the box shows the link's preview", |state| {
+        state["box_preview"].as_str() == Some(SITE)
+    })?;
+    user.shot("8-narrow-box-light")?;
+    let shot = user.look()?;
+    in_window(
+        &shot,
+        close_mark(&shot, *pictures(&shot).last().ok_or("no card in the box")?)?,
+    )?;
+    user.keys(&["enter"])?;
+    let start = Instant::now();
+    while posted(runtime, mock, WORDS).is_err() {
+        ensure(start.elapsed() < WAIT, || {
+            "the narrow post never reached the mock".to_owned()
+        })?;
+        thread::sleep(POLL);
+    }
+    user.stays("the box is empty", |state| state["box_preview"].is_null())?;
+    for theme in ["light", "dark"] {
+        user.ask(&format!("theme {theme}"))?;
+        user.shot(&format!("8-narrow-sent-{theme}"))?;
+        let shot = user.look()?;
+        in_window(
+            &shot,
+            close_mark(&shot, *pictures(&shot).last().ok_or("no sent card on the screen")?)?,
+        )?;
+    }
+    Ok(())
+}
+
+/// The mark is Teams' size and in the window, with its card's right edge.
+fn in_window(shot: &image::RgbImage, mark: Mark) -> SandboxResult {
+    ensure((11..=16).contains(&mark.across), || {
+        format!("the close mark is {} px across", mark.across)
+    })?;
+    ensure(mark.edge + 16 < shot.width(), || {
+        format!("the card leaves the window: {mark:?}")
+    })
+}
+
 /// Waits until a's app read the card's picture from the gateway's thumbnail, at most [`WAIT`].
 fn picture_read(runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock) -> SandboxResult {
     let start = Instant::now();
@@ -516,7 +667,7 @@ fn picture_read(runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock) -> Sa
 mod child {
     //! The child: the real app (`ngteams::app::launch`) in the sandbox, with mock account a on the parent's mock chat
     //! service, async gateway and Trouter. It answers the parent's questions through a file in the sandbox dir
-    //! (`<n> <verb>`; the answer is `re <n> <answer>` on stdout): the state, open the a-b chat, a theme, quit.
+    //! (`<n> <verb>`; the answer is `re <n> <answer>` on stdout): the state, open the a-b chat, edit a message, a theme, quit.
 
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex, PoisonError};
@@ -684,6 +835,14 @@ mod child {
                 if let Some(chat) = shell.read(cx).chat().cloned() {
                     let compose = chat.read(cx).compose().clone();
                     compose.update(cx, |compose, cx| compose.focus(window, cx));
+                }
+                "ok".to_owned()
+            }
+            "edit" => {
+                if let Some(chat) = shell.read(cx).chat().cloned() {
+                    chat.update(cx, |chat, cx| {
+                        chat.act(teams_ui::chat_view::MessageAction::Edit, rest, window, cx);
+                    });
                 }
                 "ok".to_owned()
             }
