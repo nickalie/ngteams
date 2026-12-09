@@ -72,6 +72,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("You mute", "Вы отключаете звук"),
     ("You unmute", "Вы включаете звук"),
     // the AI tools, as a sentence names them
+    ("Claude Code", "Claude Code"),
     ("The Codex CLI", "Codex CLI"),
     ("The Anthropic API", "API Anthropic"),
     ("The OpenAI API", "API OpenAI"),

@@ -14,7 +14,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Choose", "Выбрать"),
     (
         "Outgoing webhooks allow you to send commands to services that respond with messages and rich cards. While you control whether data is sent to or received from third parties, Microsoft recommends that you only integrate with trusted systems.",
-        "Исходящие веб-перехватчики позволяют отправлять команды службам, которые отвечают сообщениями и форматированными карточками. Вы сами решаете, отправлять ли данные третьим сторонам и получать ли их от них, но корпорация Майкрософт рекомендует выполнять интеграцию только с надежными системами.",
+        "Исходящий веб-перехватчик передает команды внешней службе, а она отвечает сообщением или карточкой. Данные уходят к третьей стороне только по вашему выбору: подключайте лишь те службы, которым доверяете.",
     ),
     ("Click to learn more", "Щелкните здесь"),
     ("Error submitting webhook!", "Ошибка при отправке веб-перехватчика!"),
@@ -335,7 +335,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Build in Power Automate", "Создание в Power Automate"),
     (
         "You'll be taken to Power Automate to see the full catalog of triggers and actions you can use to build your workflow. After your workflow is created, you'll see it in your list of workflows, but it will only be editable in Power Automate.",
-        "Вы перейдете в Power Automate, где доступен полный каталог триггеров и действий для создания рабочего процесса. После создания рабочий процесс появится в вашем списке рабочих процессов, но изменять его можно будет только в Power Automate.",
+        "Откроется Power Automate со всеми триггерами и действиями для рабочего процесса. Готовый процесс будет виден в вашем списке, а менять его можно только в Power Automate.",
     ),
     ("Go to Power Automate", "Перейти в Power Automate"),
     ("No options available", "Нет доступных вариантов"),
@@ -581,7 +581,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Add a co-owner", "Добавить совладельца"),
     (
         "Adding an owner gives them full control of this flow. They'll be able to add or remove other users as owners, access the run history, and can update, edit or delete this flow.",
-        "Добавленный владелец получает полный контроль над этим потоком. Он сможет добавлять и удалять других владельцев, просматривать журнал запусков, а также обновлять, изменять и удалять этот поток.",
+        "Новый владелец получит все права на этот поток: назначать и снимать владельцев, смотреть журнал запусков, менять и удалять поток.",
     ),
     ("Learn more", "Подробнее"),
     ("%-m/%-d/%Y %-I:%M:%S %p", "%d.%m.%Y %H:%M:%S"),

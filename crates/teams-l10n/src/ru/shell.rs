@@ -118,7 +118,8 @@ pub const WORDS: &[(&str, &str)] = &[
         "Ваша учетная запись и состояние (последняя передача не удалась)",
     ),
     ("Workflows", "Рабочие процессы"),
-    ("More apps", "Другие приложения"),
+    // the rail is too narrow for «Другие приложения»
+    ("More apps", "Еще"),
     // the sidebar and the chat list
     ("Read-only", "Только чтение"),
     (
@@ -700,6 +701,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ),
     ("Reaction", "Реакция"),
     ("Taking a reaction back", "Отмена реакции"),
+    ("Removing a link preview", "Удаление предварительного просмотра ссылки"),
 ];
 
 /// A count's words (see the parent module's `PLURALS`).

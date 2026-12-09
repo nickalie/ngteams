@@ -92,6 +92,8 @@ use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResu
 const TEAM: &str = "19:channel0001@thread.tacv2";
 /// The post of the mock's team channel (`channel-messages.json`) with replies under it.
 const CHANNEL_POST: &str = "1760000300000";
+/// The language the app starts in (`ru`); empty or unset, the settings' default.
+const LANGUAGE_ENV: &str = "NGTEAMS_TOUR_LANGUAGE";
 /// Which mode the child runs in.
 const CHILD_ENV: &str = "NGTEAMS_TOUR_TEST";
 /// The child's view trace descriptor.
@@ -4886,6 +4888,7 @@ fn tour(sandbox: &Sandbox) -> SandboxResult {
     let (reader, writer) = io::pipe()?;
     let fd = writer.as_raw_fd().to_string();
     let filter = std::env::var("NGTEAMS_TOUR_FILTER").unwrap_or_default();
+    let language = std::env::var(LANGUAGE_ENV).unwrap_or_default();
     let child = sandbox.spawn_with_fds(
         &std::env::current_exe()?,
         &[],
@@ -4893,6 +4896,7 @@ fn tour(sandbox: &Sandbox) -> SandboxResult {
             (CHILD_ENV, "window"),
             (TRACE_FD_ENV, &fd),
             ("NGTEAMS_TOUR_FILTER", &filter),
+            (LANGUAGE_ENV, &language),
         ],
         &[writer.as_fd()],
     )?;
@@ -7215,13 +7219,25 @@ fn seed_mentions(mock: &ChatServiceMock) -> SandboxResult {
     Ok(())
 }
 
+/// With `NGTEAMS_TOUR_LANGUAGE` set (`ru`), the app starts with that language in its settings file.
+fn start_language(path: &Path) -> SandboxResult {
+    let language = std::env::var(LANGUAGE_ENV).unwrap_or_default();
+    if !language.is_empty() {
+        fs::create_dir_all(path.parent().ok_or("the settings file has no directory")?)?;
+        fs::write(path, format!("language = \"{language}\"\n"))?;
+    }
+    Ok(())
+}
+
 fn child_window() -> SandboxResult {
     ngteams::read_only::window_allowed_here()?;
     let fd: RawFd = std::env::var(TRACE_FD_ENV)?.parse()?;
     let trace = teams_ui::ViewTrace::new(adopt_trace(fd)?);
     let (lab, engine) = MockLab::start()?;
     let first = support::started(Alias::A, engine)?;
-    let settings = teams_ui::SettingsFile::new(lab.dir.path().join("ui").join("a.toml"));
+    let settings_path = lab.dir.path().join("ui").join("a.toml");
+    start_language(&settings_path)?;
+    let settings = teams_ui::SettingsFile::new(settings_path);
     seed_sticker_packs(&lab.dir.path().join("ui").join(teams_ui::stickers::store::DIR))?;
     let runner = support::runner(lab.dir.path())?;
     let failed = Arc::new(Mutex::new(None));

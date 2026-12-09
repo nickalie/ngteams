@@ -651,7 +651,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Add members to {0}", "Добавить участников в команду {0}"),
     (
         "Start typing a name, distribution list, or security group to add to your team. You can also add people outside your organization as guests by typing their email addresses. People outside your org will get an email letting them know they've been added.",
-        "Начните вводить имя, список рассылки или группу безопасности, чтобы добавить их в команду. Можно также добавить пользователей не из вашей организации в качестве гостей, введя их адреса электронной почты. Пользователи не из вашей организации получат письмо о том, что их добавили.",
+        "Введите имя человека, список рассылки или группу безопасности. Людей из других организаций можно пригласить гостями по адресу электронной почты: им придет письмо о приглашении.",
     ),
     ("Send request", "Отправить запрос"),
     ("{0} of {1} members were added", "Добавлено участников: {0} из {1}"),
@@ -702,7 +702,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Delete the {0} team", "Удалить команду {0}"),
     (
         "Are you sure you want to delete the {0} team? All hosted channels, conversations, files, and the Microsoft 365 group for this team will be deleted. You'll lose access to any shared channels that have been shared with the team.",
-        "Действительно удалить команду {0}? Все размещенные каналы, беседы, файлы и группа Microsoft 365 этой команды будут удалены. Вы потеряете доступ ко всем общим каналам, к которым предоставлен доступ команде.",
+        "Удалить команду {0}? Вместе с ней исчезнут ее каналы, беседы, файлы и группа Microsoft 365, а также доступ к общим каналам, открытым для этой команды.",
     ),
     (
         "I understand that everything will be deleted",

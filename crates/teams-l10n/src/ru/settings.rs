@@ -36,6 +36,11 @@ pub const WORDS: &[(&str, &str)] = &[
         "Проверьте микрофон, динамик и камеру: Echo воспроизведет сообщение, запишет ваше и воспроизведет его.",
     ),
     ("Follow the system ({0})", "Как в системе ({0})"),
+    ("Follow the system language", "Использовать язык системы"),
+    (
+        "Show the app in the language of your system. If the app does not have that language, it shows English.",
+        "Приложение показывается на языке системы. Если такого языка в приложении нет, оно показывается на английском.",
+    ),
     ("{0} (not connected)", "{0} (не подключено)"),
     ("Microphone", "Микрофон"),
     ("Speaker", "Динамик"),
