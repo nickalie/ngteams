@@ -1012,12 +1012,16 @@ fn no_notice_after_restart(user: &mut User<'_>) -> SandboxResult {
     Ok(())
 }
 
-/// Where "Use AI features" is drawn on the General page at 1280 × 800 while AI is off (the last box).
-const AI_SWITCH: (u32, u32) = (1134, 610);
+/// Where "Use AI features" is drawn on the General page at 1280 × 800 while AI is off (the last box), scrolled to its end.
+const AI_SWITCH: (u32, u32) = (1134, 721);
 
-/// Settings > General with the keyboard: Tab from the pages until the focus ring is on the switch, then Space.
+/// Settings > General with the keyboard: Tab from the pages until the focus ring is on the switch, then Space. The page
+/// is scrolled to its end first: the switch is below the Language group, and a Tab does not scroll the page.
 fn keyboard_turns_the_switch_on(user: &mut User<'_>) -> SandboxResult {
     user.ok("open-settings general")?;
+    thread::sleep(SETTLE);
+    user.input.scroll(740, 400, 40)?;
+    user.park()?;
     thread::sleep(SETTLE);
     user.ok("focus-pages")?;
     user.shot("settings-general-before-tab")?;
