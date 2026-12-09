@@ -1,7 +1,7 @@
 # The translated arguments that `ru_rows.rs` cannot read a text from: a variable, a field, a call's result, a method
 # call, a constant that is not a literal, a translating function passed as a value, and each argument of a helper that
-# the scan can find only by its name (`of an unknown helper`). Before you add a line, make sure that each text the
-# argument can give has a Russian row. One line per argument: `<file>: <function>(<argument>)`, with ` ×<n>` when the
+# the scan can find only by its name, or that passes it on to such a helper (`of an unknown helper`). Before you add a
+# line, make sure that each text the argument can give has a Russian row. One line per argument: `<file>: <function>(<argument>)`, with ` ×<n>` when the
 # file has it n times.
 crates/ngteams/src/app.rs: tr(hint)
 crates/teams-app/src/admin.rs: tr(words) ×2
@@ -35,9 +35,6 @@ crates/teams-ui/src/app_admin/forms.rs: tr(segment.label)
 crates/teams-ui/src/app_admin/forms.rs: tr(settings.place)
 crates/teams-ui/src/app_dialog.rs: tr_shared(SharedString::from(error))
 crates/teams-ui/src/app_dialog.rs: tr_shared(SharedString::from(problem.clone()))
-crates/teams-ui/src/apps_flyout.rs: note("apps-flyout-empty") of an unknown helper
-crates/teams-ui/src/apps_flyout.rs: note("apps-flyout-loading") of an unknown helper
-crates/teams-ui/src/apps_flyout.rs: note("apps-flyout-no-match") of an unknown helper
 crates/teams-ui/src/apps_flyout.rs: tr(words)
 crates/teams-ui/src/apps_flyout.rs: tr_shared(SharedString::from(words))
 crates/teams-ui/src/apps_page.rs: icon_button(tip)
@@ -65,8 +62,6 @@ crates/teams-ui/src/calendar_view/card.rs: trf(words)
 crates/teams-ui/src/calendar_view/filter.rs: filter_row(label)
 crates/teams-ui/src/calendar_view/filter.rs: tr(heading)
 crates/teams-ui/src/calendar_view/grid.rs: tr(name)
-crates/teams-ui/src/calendar_view/join_id.rs: label("Meeting ID") of an unknown helper
-crates/teams-ui/src/calendar_view/join_id.rs: label("Meeting passcode") of an unknown helper
 crates/teams-ui/src/calendar_view/join_id.rs: tr(problem)
 crates/teams-ui/src/calendar_view/join_id.rs: tr(text)
 crates/teams-ui/src/calendar_view/meet_now.rs: tr(problem)
@@ -96,7 +91,6 @@ crates/teams-ui/src/call_stage/controls.rs: menu_row(label)
 crates/teams-ui/src/call_stage/gallery.rs: calling(&state)
 crates/teams-ui/src/call_stage/gallery.rs: tr(label)
 crates/teams-ui/src/call_stage/health.rs: frame(title)
-crates/teams-ui/src/call_stage/health.rs: menu_item("Call health") of an unknown helper
 crates/teams-ui/src/call_stage/health.rs: title_with_info(Some(about))
 crates/teams-ui/src/call_stage/health.rs: title_with_info(name)
 crates/teams-ui/src/call_stage/health.rs: title_with_info(section.about())
@@ -196,7 +190,6 @@ crates/teams-ui/src/compose/menus.rs: icon_button(tip)
 crates/teams-ui/src/compose/menus.rs: tr(&language)
 crates/teams-ui/src/compose/menus.rs: tr_shared(label)
 crates/teams-ui/src/create_team_more.rs: problem(words) ×3
-crates/teams-ui/src/create_team_more.rs: tick(people) of an unknown helper
 crates/teams-ui/src/desktop/macos.rs: tr(label)
 crates/teams-ui/src/draft_translate.rs: tr(name)
 crates/teams-ui/src/draft_translate/menu.rs: tr(name)
@@ -221,10 +214,6 @@ crates/teams-ui/src/event_form.rs: tr(title)
 crates/teams-ui/src/event_form.rs: tr_shared(problem)
 crates/teams-ui/src/event_form/body.rs: icon_button(format_tip)
 crates/teams-ui/src/event_form/body.rs: icon_button(tip)
-crates/teams-ui/src/event_form/body.rs: unavailable("Attaching files isn't available yet") of an unknown helper
-crates/teams-ui/src/event_form/body.rs: unavailable("Loop components aren't available yet") of an unknown helper
-crates/teams-ui/src/event_form/body.rs: unavailable("Pictures aren't available yet") of an unknown helper
-crates/teams-ui/src/event_form/body.rs: unavailable("The accessibility checker isn't available yet") of an unknown helper
 crates/teams-ui/src/event_form/model.rs: tr(label)
 crates/teams-ui/src/event_form/print.rs: tr(name)
 crates/teams-ui/src/event_form/repeat.rs: plural(other.)
@@ -270,7 +259,6 @@ crates/teams-ui/src/policy_notice.rs: tr(words(notice,own))
 crates/teams-ui/src/prejoin.rs: tr(words)
 crates/teams-ui/src/presence.rs: tr_shared(label(availability))
 crates/teams-ui/src/profile_card/draw.rs: field(label) ×2
-crates/teams-ui/src/profile_card/draw.rs: heading(super::reporting(&name,organization.directs.len())) of an unknown helper
 crates/teams-ui/src/profile_card/draw.rs: icon_button(super::back_tip(&name))
 crates/teams-ui/src/profile_card/draw.rs: tr(text)
 crates/teams-ui/src/profile_card/words.rs: tr(word) ×2
@@ -281,9 +269,6 @@ crates/teams-ui/src/reaction_picker.rs: tr(reaction.description)
 crates/teams-ui/src/reaction_picker.rs: tr(self.flavour.nothing_found)
 crates/teams-ui/src/reaction_picker.rs: tr(title)
 crates/teams-ui/src/reactions.rs: tr(reaction.description)
-crates/teams-ui/src/recap.rs: item(file.name) of an unknown helper
-crates/teams-ui/src/recap.rs: item(link.clone()) of an unknown helper
-crates/teams-ui/src/recap.rs: item(name) of an unknown helper
 crates/teams-ui/src/recap_view.rs: empty_state(words)
 crates/teams-ui/src/recap_view.rs: tr_shared(note)
 crates/teams-ui/src/recap_view/summary.rs: state(words)
@@ -319,10 +304,6 @@ crates/teams-ui/src/settings_view/notifications.rs: row(Some("A reminder with Jo
 crates/teams-ui/src/settings_view/notifications/sections.rs: head(title)
 crates/teams-ui/src/settings_view/notifications/sections.rs: label(*value) of an unknown helper
 crates/teams-ui/src/settings_view/notifications/sections.rs: line(title) ×2
-crates/teams-ui/src/settings_view/notifications/sections.rs: row("New invites, updates and cancellations sent to me") of an unknown helper
-crates/teams-ui/src/settings_view/notifications/sections.rs: row("When people forward meetings I’ve organized") of an unknown helper
-crates/teams-ui/src/settings_view/notifications/sections.rs: row("notifications-calendar-forwards") of an unknown helper
-crates/teams-ui/src/settings_view/notifications/sections.rs: row("notifications-calendar-invites") of an unknown helper
 crates/teams-ui/src/settings_view/notifications/sections.rs: tile(position.label())
 crates/teams-ui/src/settings_view/notifications/sections.rs: tile(size.label())
 crates/teams-ui/src/settings_view/notifications/sections.rs: tr(label(*value))
@@ -336,7 +317,9 @@ crates/teams-ui/src/share_file.rs: tr_shared(words)
 crates/teams-ui/src/share_file/message.rs: icon_button(tip)
 crates/teams-ui/src/shared_view.rs: tr(filter.label())
 crates/teams-ui/src/shell.rs: activity_app_toast(words.clone())
+crates/teams-ui/src/shell.rs: chat_pane(cx) of an unknown helper
 crates/teams-ui/src/shell.rs: header_button(cx) of an unknown helper ×2
+crates/teams-ui/src/shell.rs: main_pane(cx) of an unknown helper ×2
 crates/teams-ui/src/shell.rs: tr(item.label)
 crates/teams-ui/src/shell.rs: tr_shared(words.clone())
 crates/teams-ui/src/shell/channel_details.rs: tr(label)
@@ -350,8 +333,6 @@ crates/teams-ui/src/sidebar.rs: tr(text)
 crates/teams-ui/src/signal_import.rs: tr_shared(problem)
 crates/teams-ui/src/switcher.rs: tr(choice.label())
 crates/teams-ui/src/switcher.rs: tr(command.name()) ×2
-crates/teams-ui/src/system_message.rs: line(EventIcon::Left) of an unknown helper
-crates/teams-ui/src/system_message.rs: line(EventIcon::Removed) of an unknown helper ×3
 crates/teams-ui/src/system_message.rs: named_line(rest) ×3
 crates/teams-ui/src/system_message.rs: tr(policy_line(policy))
 crates/teams-ui/src/system_message.rs: tr(words)
@@ -414,16 +395,11 @@ crates/teams-ui/src/workflow_dialog/overview.rs: tr(status)
 crates/teams-ui/src/workflow_dialog/overview.rs: tr(text)
 crates/teams-ui/src/workflow_dialog/owners.rs: tr(TEXT.trim_end())
 crates/teams-ui/src/workflow_dialog/owners.rs: tr(model::problem(error))
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::LIST) of an unknown helper
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::OPEN_OUT) of an unknown helper
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::PENCIL) of an unknown helper
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::PLAY) of an unknown helper
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::POWER) of an unknown helper
-crates/teams-ui/src/workflow_dialog/rows.rs: item(Glyph::TRASH) of an unknown helper
 crates/teams-ui/src/workflow_dialog/rows.rs: tr(label)
 crates/teams-ui/src/workflow_dialog/run_inputs.rs: tr(kind_help)
 crates/teams-ui/src/workflow_dialog/runs.rs: tr(run.pointer("/properties/status").and_then(Value::as_str).unwrap_or("Unknown"))
 crates/teams-ui/src/workflow_dialog/runs.rs: tr(status)
+crates/teams-ui/src/workflow_dialog/view.rs: app_page(palette) of an unknown helper
 crates/teams-ui/src/workflow_dialog/view.rs: state(model::problem(error)) ×3
 crates/teams-ui/src/workflow_dialog/view.rs: tr(error)
 crates/teams-ui/src/workflow_dialog/view.rs: tr(label)

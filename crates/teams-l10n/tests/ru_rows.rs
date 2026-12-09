@@ -3,8 +3,9 @@
 //! `use` or path, or an `if` or a `match` whose every branch is one of those, also when a helper function passes it on
 //! to a translated place (such as `row("Follow the system language", …)`) that the call names through its file, a
 //! `use` item, a glob import or a path. Each other translated argument (a variable, a field, a call's result, an
-//! argument of a helper found only by its name or of helpers that do not agree) is in `ru_rows_unread.txt`, with its
-//! count in the file, so a new one fails the check until someone looks at it.
+//! argument of a helper found only by its name, of helpers that do not agree, or of a helper that passes it on to
+//! one of those) is in `ru_rows_unread.txt`, with its count in the file, so a new one fails the check until someone
+//! looks at it.
 
 #![cfg(test)]
 
@@ -290,6 +291,7 @@ fn closing(tokens: &[Token], open: usize) -> usize {
 fn arguments(tokens: &[Token], open: usize, close: usize, angles: bool) -> Vec<&[Token]> {
     let mut split = Vec::new();
     let mut depth = 0isize;
+    let mut angle = 0usize;
     let mut start = open + 1;
     let mut bars = false;
     for at in open + 1..close {
@@ -304,9 +306,15 @@ fn arguments(tokens: &[Token], open: usize, close: usize, angles: bool) -> Vec<&
         match &tokens[at] {
             Token::Punct('(' | '[' | '{') => depth += 1,
             Token::Punct(')' | ']' | '}') => depth -= 1,
-            Token::Punct('<') if angles => depth += 1,
-            Token::Punct('>') if angles && !matches!(tokens[at - 1], Token::Punct('-' | '=')) => depth -= 1,
-            Token::Punct(',') if depth == 0 => {
+            Token::Punct('<')
+                if angles
+                    || angle > 0
+                    || tokens.get(at.wrapping_sub(2)..at) == Some(&[Token::Punct(':'), Token::Punct(':')]) =>
+            {
+                angle += 1;
+            }
+            Token::Punct('>') if angle > 0 && !matches!(tokens[at - 1], Token::Punct('-' | '=')) => angle -= 1,
+            Token::Punct(',') if depth == 0 && angle == 0 => {
                 split.push(&tokens[start..at]);
                 start = at + 1;
             }
@@ -331,7 +339,6 @@ fn without_borrow(argument: &[Token]) -> &[Token] {
 struct Constants<'a> {
     sources: &'a [Source<'a>],
     index: &'a Index<'a>,
-    crates: &'a HashSet<String>,
     by_file: &'a [HashMap<String, String>],
     from: usize,
 }
@@ -347,16 +354,8 @@ impl Constants<'_> {
                 let (krate, module) = source.imports.get(name)?;
                 *self.index.by_module.get(&(krate.as_str(), module.as_slice()))?
             }
-            [first, rest @ ..] => {
-                let (krate, module) = match source.imports.get(first) {
-                    Some((krate, module)) => {
-                        let mut module = module.clone();
-                        module.push(first.clone());
-                        module.extend(rest.iter().cloned());
-                        (krate.clone(), module)
-                    }
-                    None => resolve_use(path, source.krate, &source.module, self.crates)?.0,
-                };
+            parents => {
+                let (krate, module) = path_module(source, parents, self.index.crates)?;
                 *self.index.by_module.get(&(krate.as_str(), module.as_slice()))?
             }
         };
@@ -482,11 +481,11 @@ fn arm_texts(arms: &[Token], constants: &Constants<'_>) -> Option<Vec<String>> {
     Some(found)
 }
 
-/// A call: the function's name, the path word before it (`Self`, `super`, a module), whether it is a method, and the
+/// A call: the function's name, the path before it (`Self`, `super::a`, a module), whether it is a method, and the
 /// token ranges of its arguments.
 struct Call<'a> {
     name: &'a str,
-    qualifier: Option<&'a str>,
+    path: Vec<String>,
     method: bool,
     at: usize,
     arguments: Vec<&'a [Token]>,
@@ -499,15 +498,19 @@ fn calls(tokens: &[Token]) -> Vec<Call<'_>> {
             if matches!(&tokens[at - 1], Token::Ident(word) if word == "fn") {
                 continue;
             }
-            let qualifier = match tokens.get(at.wrapping_sub(3)..at) {
-                Some([Token::Ident(word), Token::Punct(':'), Token::Punct(':')]) => Some(word.as_str()),
-                _ => None,
-            };
+            let mut path = Vec::new();
+            let mut start = at;
+            while let Some([Token::Ident(word), Token::Punct(':'), Token::Punct(':')]) =
+                tokens.get(start.wrapping_sub(3)..start)
+            {
+                path.insert(0, word.clone());
+                start -= 3;
+            }
             let method = tokens[at - 1] == Token::Punct('.');
             let close = closing(tokens, at + 1);
             found.push(Call {
                 name,
-                qualifier,
+                path,
                 method,
                 at,
                 arguments: arguments(tokens, at + 1, close, false),
@@ -518,7 +521,8 @@ fn calls(tokens: &[Token]) -> Vec<Call<'_>> {
 }
 
 /// A function's parameters (without `self`), whether it takes `self`, its body's token range in its file, the calls
-/// in its body and the names its body binds again, each with the index in its file from where the binding holds.
+/// in its body, and the names its body binds again and those it binds to a closure, each with the index in its file
+/// from where the binding holds.
 struct Function<'a> {
     name: &'a str,
     parameters: Vec<Option<&'a str>>,
@@ -526,6 +530,7 @@ struct Function<'a> {
     body: std::ops::Range<usize>,
     calls: Vec<Call<'a>>,
     bound: Vec<(&'a str, usize)>,
+    closures: Vec<(&'a str, usize)>,
 }
 
 impl Function<'_> {
@@ -541,8 +546,8 @@ impl Function<'_> {
 }
 
 /// The names that a body (from index `start` of its file) binds, each with the index from where it holds: after a
-/// `let` statement, a `for`, a closure's bars or a `match` arm's `=>`. A `let x = x.into();` or an `x.map(|x| …)`
-/// keeps the same text, and is no new binding.
+/// `let` statement, at the block of an `if let` or a `while let`, after a `for`, a closure's bars or a `match` arm's
+/// `=>`. A `let x = x.into();` or an `x.map(|x| …)` keeps the same text, and is no new binding.
 fn bound(body: &[Token], start: usize) -> Vec<(&str, usize)> {
     let mut found = Vec::new();
     for (at, token) in body.iter().enumerate() {
@@ -553,13 +558,16 @@ fn bound(body: &[Token], start: usize) -> Vec<(&str, usize)> {
                 };
                 let end = statement_end(body, equals);
                 let pattern = &body[at + 1..equals];
-                if let [Token::Ident(name), ..] = pattern
+                if matches!(body.get(at.wrapping_sub(1)), Some(Token::Ident(word)) if word == "if" || word == "while") {
+                    (pattern, equals + block(&body[equals..]).unwrap_or(0))
+                } else if let [Token::Ident(name), ..] = pattern
                     && body[equals] == Token::Punct('=')
                     && names_parameter(&body[equals + 1..end], name)
                 {
                     continue;
+                } else {
+                    (pattern, end)
                 }
-                (pattern, end)
             }
             Token::Ident(word) if word == "for" => {
                 let end = (at..body.len())
@@ -580,6 +588,7 @@ fn bound(body: &[Token], start: usize) -> Vec<(&str, usize)> {
                     && at >= 4
                     && matches!(&body[at - 4..at - 1], [Token::Ident(receiver), Token::Punct('.'), Token::Ident(_)]
                         if receiver == name)
+                    && body.get(at.wrapping_sub(5)) != Some(&Token::Punct('.'))
                 {
                     continue;
                 }
@@ -610,18 +619,69 @@ fn statement_end(tokens: &[Token], from: usize) -> usize {
     tokens.len()
 }
 
-/// The pattern of the `match` arm whose `=>` follows `before`: back to the `{`, `,` or `}` that starts the arm.
+/// The pattern of the `match` arm whose `=>` follows `before`, without its guard: back to the `{` or `,` that starts
+/// the arm, or the `}` of the arm before it.
 fn arm_pattern(before: &[Token]) -> &[Token] {
     let mut depth = 0usize;
+    let mut start = 0;
     for at in (0..before.len()).rev() {
         match before[at] {
-            Token::Punct(')' | ']') => depth += 1,
-            Token::Punct('(' | '[') => depth = depth.saturating_sub(1),
-            Token::Punct('{' | ',' | '}') if depth == 0 => return &before[at + 1..],
+            Token::Punct('}') if depth == 0 && ends_arm_block(before, at) => {
+                start = at + 1;
+                break;
+            }
+            Token::Punct(')' | ']' | '}') => depth += 1,
+            Token::Punct('{' | ',') if depth == 0 => {
+                start = at + 1;
+                break;
+            }
+            Token::Punct('(' | '[' | '{') => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
-    before
+    let pattern = &before[start..];
+    let guard = pattern
+        .iter()
+        .position(|token| *token == Token::Ident("if".to_owned()))
+        .unwrap_or(pattern.len());
+    &pattern[..guard]
+}
+
+/// Whether the `}` at `close` ends an arm's block (`=> { … }`), not a struct pattern (`Kind::Named { label }`).
+fn ends_arm_block(tokens: &[Token], close: usize) -> bool {
+    let mut depth = 0usize;
+    for at in (0..=close).rev() {
+        match tokens[at] {
+            Token::Punct(')' | ']' | '}') => depth += 1,
+            Token::Punct('(' | '[' | '{') => {
+                depth -= 1;
+                if depth == 0 {
+                    return tokens.get(at.wrapping_sub(2)..at) == Some(&[Token::Punct('='), Token::Punct('>')]);
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// The names that `let NAME = |…|` binds to a closure in a body (from index `start` of its file), each with the index
+/// from where it holds.
+fn closures(body: &[Token], start: usize) -> Vec<(&str, usize)> {
+    body.windows(4)
+        .enumerate()
+        .filter_map(|(at, window)| match window {
+            [
+                Token::Ident(word),
+                Token::Ident(name),
+                Token::Punct('='),
+                Token::Punct('|') | Token::Ident(_),
+            ] if word == "let" && (window[3] == Token::Punct('|') || window[3] == Token::Ident("move".to_owned())) => {
+                Some((name.as_str(), start + at))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
@@ -668,6 +728,7 @@ fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
             body: body..end,
             calls: calls(&tokens[body..end]),
             bound: bound(&tokens[body..end], body),
+            closures: closures(&tokens[body..end], body),
         });
     }
     found
@@ -836,6 +897,17 @@ fn resolve_use(
     Some(((source, target), name.clone()))
 }
 
+/// The module that the path `parents` names in `source`: through a `use` item of its first word, else as a `use`
+/// path reads it.
+fn path_module(source: &Source<'_>, parents: &[String], crates: &HashSet<String>) -> Option<Module> {
+    let first = parents.first()?;
+    if let Some((krate, module)) = source.imports.get(first) {
+        return Some((krate.clone(), [module.as_slice(), parents].concat()));
+    }
+    let path = [parents, &[String::new()]].concat();
+    Some(resolve_use(&path, source.krate, &source.module, crates)?.0)
+}
+
 /// A source file with what the check needs of it.
 struct Source<'a> {
     krate: &'a str,
@@ -854,14 +926,15 @@ enum Target {
     Guessed(Vec<(usize, usize)>),
 }
 
-/// Where the definitions are: each function name of a crate, and each file by its crate and module.
+/// Where the definitions are: each function name of a crate, each file by its crate and module, and the crates.
 struct Index<'a> {
     by_name: HashMap<(&'a str, &'a str), Vec<(usize, usize)>>,
     by_module: HashMap<(&'a str, &'a [String]), usize>,
+    crates: &'a HashSet<String>,
 }
 
 impl<'a> Index<'a> {
-    fn new(sources: &'a [Source<'a>]) -> Self {
+    fn new(sources: &'a [Source<'a>], crates: &'a HashSet<String>) -> Self {
         let mut by_name: HashMap<(&str, &str), Vec<(usize, usize)>> = HashMap::new();
         let mut by_module = HashMap::new();
         for (from, source) in sources.iter().enumerate() {
@@ -876,7 +949,11 @@ impl<'a> Index<'a> {
                     .push((from, index));
             }
         }
-        Self { by_name, by_module }
+        Self {
+            by_name,
+            by_module,
+            crates,
+        }
     }
 
     /// The definitions in source `from` that `call` can name.
@@ -901,8 +978,8 @@ impl<'a> Index<'a> {
         self.in_file(sources, from, call)
     }
 
-    /// The definitions that `call` names in source `from`: its own, one of its `use` items, or one that a glob import
-    /// brings in, `depth` globs deep.
+    /// The definitions that `call` names in source `from`: its own, else those of the module that its `use` item of
+    /// the name names, else one that a glob import brings in, `depth` globs deep.
     fn visible(
         &self,
         sources: &[Source<'_>],
@@ -911,31 +988,58 @@ impl<'a> Index<'a> {
         depth: usize,
     ) -> Option<Vec<(usize, usize)>> {
         let source = &sources[from];
-        self.in_file(sources, from, call)
-            .or_else(|| {
-                let (krate, module) = source.imports.get(call.name)?;
-                self.in_module(sources, (krate, module), call)
-            })
-            .or_else(|| {
-                source
-                    .globs
-                    .iter()
-                    .take(usize::from(depth > 0) * source.globs.len())
-                    .find_map(|(krate, module)| {
-                        let glob = *self.by_module.get(&(krate.as_str(), module.as_slice()))?;
-                        self.visible(sources, glob, call, depth - 1)
-                    })
-            })
+        if let Some(found) = self.in_file(sources, from, call) {
+            return Some(found);
+        }
+        if let Some((krate, module)) = source.imports.get(call.name) {
+            return self.in_module(sources, (krate, module), call);
+        }
+        let next = depth.checked_sub(1)?;
+        source.globs.iter().find_map(|(krate, module)| {
+            let glob = *self.by_module.get(&(krate.as_str(), module.as_slice()))?;
+            self.visible(sources, glob, call, next)
+        })
     }
 
-    /// What `call` in source `from` can mean. A definition in the call's own file, or one that its `use` items, its
-    /// glob imports or its path name, comes first; else each definition of the name in the crate.
-    fn resolve(&self, call: &Call<'_>, from: usize, sources: &[Source<'_>]) -> Target {
+    /// The module that the path of `call` in source `from` names: as its `use` items or a `use` path read it, else,
+    /// for a path from a name, as it reads in the module of a glob import.
+    fn module_of_path(&self, sources: &[Source<'_>], from: usize, call: &Call<'_>) -> Option<Module> {
+        let exists = |(krate, module): &Module| self.by_module.contains_key(&(krate.as_str(), module.as_slice()));
         let source = &sources[from];
+        path_module(source, &call.path, self.crates).filter(exists).or_else(|| {
+            if call
+                .path
+                .first()
+                .is_some_and(|first| ["crate", "self", "super"].contains(&first.as_str()))
+            {
+                return None;
+            }
+            source.globs.iter().find_map(|(krate, module)| {
+                let glob = *self.by_module.get(&(krate.as_str(), module.as_slice()))?;
+                path_module(&sources[glob], &call.path, self.crates).filter(exists)
+            })
+        })
+    }
+
+    /// What `call` at index `at` of source `from` can mean. A closure that its function binds is no helper. A
+    /// definition in the call's own file, or one that its `use` items, its glob imports or its path name, comes first;
+    /// else each definition of the name in the crate.
+    fn resolve(&self, call: &Call<'_>, (from, at): (usize, usize), sources: &[Source<'_>]) -> Target {
+        let source = &sources[from];
+        let closure = |function: &Function<'_>| {
+            function.body.contains(&at)
+                && function
+                    .closures
+                    .iter()
+                    .any(|&(name, bound)| name == call.name && bound <= at)
+        };
+        if !call.method && call.path.is_empty() && source.functions.iter().any(closure) {
+            return Target::Named(Vec::new());
+        }
         if let Some(place) = base_places(call.name)
             && !call.method
-            && match call.qualifier {
-                Some(path) => is_l10n(path),
+            && match call.path.last() {
+                Some(word) => is_l10n(word),
                 None => {
                     source.imports.get(call.name).is_some_and(|(krate, module)| {
                         krate == "teams-l10n" || module.last().is_some_and(|last| is_l10n(last))
@@ -945,33 +1049,13 @@ impl<'a> Index<'a> {
         {
             return Target::Base(Places::from([place]));
         }
-        let in_module = |(krate, module): &Module| self.in_module(sources, (krate, module), call);
-        let chosen = match call.qualifier {
+        let chosen = match call.path.as_slice() {
             _ if call.method => self.in_file(sources, from, call),
-            Some("Self" | "self") | None => self.visible(sources, from, call, 2),
-            Some("super") => in_module(&(
-                source.krate.to_owned(),
-                source.module[..source.module.len().saturating_sub(1)].to_vec(),
-            )),
-            Some(qualifier) => {
-                let child = [source.module.as_slice(), &[qualifier.to_owned()]].concat();
-                let imported = source
-                    .imports
-                    .get(qualifier)
-                    .map(|(krate, module)| (krate.clone(), [module.as_slice(), &[qualifier.to_owned()]].concat()));
-                let through_globs = source
-                    .globs
-                    .iter()
-                    .map(|(krate, module)| (krate.clone(), [module.as_slice(), &[qualifier.to_owned()]].concat()));
-                imported
-                    .into_iter()
-                    .chain(through_globs)
-                    .chain([
-                        (source.krate.to_owned(), child),
-                        (source.krate.to_owned(), vec![qualifier.to_owned()]),
-                    ])
-                    .find_map(|module| in_module(&module))
-            }
+            [] => self.visible(sources, from, call, 2),
+            [word] if word == "Self" || word == "self" => self.visible(sources, from, call, 2),
+            _ => self
+                .module_of_path(sources, from, call)
+                .and_then(|(krate, module)| self.in_module(sources, (&krate, &module), call)),
         };
         chosen.map_or_else(
             || {
@@ -995,8 +1079,9 @@ impl<'a> Index<'a> {
 /// call a function without `self`.
 fn fits(call: &Call<'_>, function: &Function<'_>) -> bool {
     let by_type = call
-        .qualifier
-        .is_some_and(|qualifier| qualifier.starts_with(char::is_uppercase));
+        .path
+        .last()
+        .is_some_and(|word| word.starts_with(char::is_uppercase));
     let receiver_argument = usize::from(function.receiver && !call.method);
     function.parameters.len() + receiver_argument == call.arguments.len()
         && if call.method {
@@ -1007,13 +1092,15 @@ fn fits(call: &Call<'_>, function: &Function<'_>) -> bool {
 }
 
 /// The places of a call: those that each definition it names translates; and the arguments that only some of them
-/// translate, or that a guessed definition translates, which the scan cannot tell.
+/// translate, that a guessed definition translates, or that a definition passes on to such a place, which the scan
+/// cannot tell. Both by the call's arguments, also the receiver of a call by a type's path (`Row::f(&row, …)`).
+#[derive(Clone, Default)]
 struct Resolved {
     common: Places,
     disputed: BTreeSet<usize>,
 }
 
-fn places_of(target: &Target, reached: &[Vec<Places>]) -> Resolved {
+fn places_of(call: &Call<'_>, target: &Target, sources: &[Source<'_>], reached: &[Vec<Resolved>]) -> Resolved {
     let definitions = match target {
         Target::Base(places) => {
             return Resolved {
@@ -1023,33 +1110,49 @@ fn places_of(target: &Target, reached: &[Vec<Places>]) -> Resolved {
         }
         Target::Named(definitions) | Target::Guessed(definitions) => definitions,
     };
-    let mut each = definitions.iter().map(|&(source, index)| &reached[source][index]);
-    let mut common = each.next().cloned().unwrap_or_default();
-    let mut all = common.clone();
-    for places in each {
-        common.retain(|place| places.contains(place));
+    let mut common: Option<Places> = None;
+    let mut all = Places::new();
+    let mut disputed = BTreeSet::new();
+    for &(source, index) in definitions {
+        let shift = usize::from(sources[source].functions[index].receiver && !call.method);
+        let reach = &reached[source][index];
+        let places: Places = reach.common.iter().map(|&(at, kind)| (at + shift, kind)).collect();
+        disputed.extend(reach.disputed.iter().map(|at| at + shift));
         all.extend(places.iter().copied());
+        common = Some(match common {
+            Some(common) => common.intersection(&places).copied().collect(),
+            None => places,
+        });
     }
+    let mut common = common.unwrap_or_default();
     if matches!(target, Target::Guessed(_)) {
         common.clear();
     }
-    let disputed = all.difference(&common).map(|&(argument, _)| argument).collect();
+    disputed.extend(all.difference(&common).map(|&(argument, _)| argument));
     Resolved { common, disputed }
 }
 
 /// The parameters of `function` that `call` passes to its places `reached`.
-fn passed_on(function: &Function<'_>, call: &Call<'_>, reached: &Places) -> Vec<(usize, Kind)> {
-    reached
-        .iter()
-        .filter_map(|(argument, kind)| {
-            let at = function.body.start + call.at;
-            Some((function.parameter(call.arguments.get(*argument)?, at)?, *kind))
-        })
-        .collect()
+fn passed_on(function: &Function<'_>, call: &Call<'_>, reached: &Resolved) -> Resolved {
+    let at = function.body.start + call.at;
+    let parameter = |argument: usize| function.parameter(call.arguments.get(argument)?, at);
+    Resolved {
+        common: reached
+            .common
+            .iter()
+            .filter_map(|&(argument, kind)| Some((parameter(argument)?, kind)))
+            .collect(),
+        disputed: reached
+            .disputed
+            .iter()
+            .filter_map(|&argument| parameter(argument))
+            .collect(),
+    }
 }
 
-/// The parameters of each function that reach a translated place, through helpers too, until no more do.
-fn reached(sources: &[Source<'_>], index: &Index<'_>) -> Vec<Vec<Places>> {
+/// The parameters of each function that reach a translated place, through helpers too, until no more do; and those
+/// that reach a place the scan cannot tell.
+fn reached(sources: &[Source<'_>], index: &Index<'_>) -> Vec<Vec<Resolved>> {
     let targets: Vec<Vec<Vec<Target>>> = sources
         .iter()
         .enumerate()
@@ -1061,28 +1164,32 @@ fn reached(sources: &[Source<'_>], index: &Index<'_>) -> Vec<Vec<Places>> {
                     function
                         .calls
                         .iter()
-                        .map(|call| index.resolve(call, from, sources))
+                        .map(|call| index.resolve(call, (from, function.body.start + call.at), sources))
                         .collect()
                 })
                 .collect()
         })
         .collect();
-    let mut reached: Vec<Vec<Places>> = sources
+    let mut reached: Vec<Vec<Resolved>> = sources
         .iter()
-        .map(|source| vec![Places::new(); source.functions.len()])
+        .map(|source| vec![Resolved::default(); source.functions.len()])
         .collect();
     loop {
         let mut more = false;
         for (from, source) in sources.iter().enumerate() {
             for (at, function) in source.functions.iter().enumerate() {
-                let places: Vec<(usize, Kind)> = function
+                let passed: Vec<Resolved> = function
                     .calls
                     .iter()
                     .zip(&targets[from][at])
-                    .flat_map(|(call, target)| passed_on(function, call, &places_of(target, &reached).common))
+                    .map(|(call, target)| passed_on(function, call, &places_of(call, target, sources, &reached)))
                     .collect();
-                for place in places {
-                    more |= reached[from][at].insert(place);
+                let reach = &mut reached[from][at];
+                for Resolved { common, disputed } in passed {
+                    let before = (reach.common.len(), reach.disputed.len());
+                    reach.common.extend(common);
+                    reach.disputed.extend(disputed);
+                    more |= before != (reach.common.len(), reach.disputed.len());
                 }
             }
         }
@@ -1161,7 +1268,7 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
             }
         })
         .collect();
-    let index = Index::new(&sources);
+    let index = Index::new(&sources, &crates);
     let reached = reached(&sources, &index);
     let mut scan = Scan {
         found: Vec::new(),
@@ -1172,12 +1279,16 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
         let constants = Constants {
             sources: &sources,
             index: &index,
-            crates: &crates,
             by_file: &by_file,
             from,
         };
         for call in calls(tokens) {
-            let places = places_of(&index.resolve(&call, from, &sources), &reached);
+            let places = places_of(
+                &call,
+                &index.resolve(&call, (from, call.at), &sources),
+                &sources,
+                &reached,
+            );
             for argument in places.disputed.iter().filter_map(|&at| call.arguments.get(at)) {
                 if !translated_already(argument) {
                     scan.unread(format!(
@@ -1245,12 +1356,12 @@ fn passed_as_values(tokens: &[Token], index: &Index<'_>, from: usize, sources: &
             };
             let call = Call {
                 name,
-                qualifier: None,
+                path: Vec::new(),
                 method: false,
                 at,
                 arguments: Vec::new(),
             };
-            matches!(index.resolve(&call, from, sources), Target::Base(_)).then(|| name.clone())
+            matches!(index.resolve(&call, (from, at), sources), Target::Base(_)).then(|| name.clone())
         })
         .collect()
 }
@@ -1462,8 +1573,8 @@ fn the_scan_reads_every_translated_argument_but_the_listed_ones() {
     );
 }
 
-/// Synthetic files for the helpers that a call names through a glob import or only by a guess, and for a parameter
-/// that a `let` binds again.
+/// Synthetic files for the helpers that a call names through a glob import, a path or only by a guess, for a
+/// parameter that a `let`, an `if let`, a struct pattern or a closure binds again, and for a local closure.
 const PARENT: &str = r#"
         use crate::l10n::tr;
         const OFF: &str = "Off";
@@ -1478,11 +1589,41 @@ const PARENT: &str = r#"
             let tip = tip.into();
             tr(&tip)
         }
+        fn alt(label: &str, other: Option<&str>) -> String {
+            if let Some(label) = other { tr(label) } else { String::new() }
+        }
+        fn named(kind: Kind, name: &str) -> String {
+            match kind { Kind::Named { name } => tr(name), Kind::Plain => String::new() }
+        }
+        fn field(item: &Item, caption: &str) -> Option<String> {
+            item.caption.map(|caption| tr(caption))
+        }
+        fn wrap(text: &str) -> String {
+            note(text)
+        }
         fn page() {
             shadowed("Not read", true);
             kept("A kept text with no Russian row");
+            alt("Not read", Some("Not read either"));
+            named(kind, "Not read");
+            field(item, "Not read");
+            wrap("A wrapped text");
+            state(items.collect::<HashMap<_, _>>());
+            people::mark("A child module's text with no Russian row");
+            crate::people::mark("Not translated");
+            let state = |words| tr(words);
+            state("Not a helper's");
         }
     "#;
+
+const CHILD_PEOPLE: &str = r"
+        use crate::l10n::tr;
+        pub fn mark(text: &str) -> String { tr(text) }
+    ";
+
+const ROOT_PEOPLE: &str = r"
+        pub fn mark(text: &str) -> String { text.to_owned() }
+    ";
 
 const CHILD: &str = r#"
         use super::*;
@@ -1492,6 +1633,7 @@ const CHILD: &str = r#"
             fn draw(&self) {
                 state("A child's text with no Russian row");
                 self.caption("Share");
+                Stage::caption(self, "Typed");
             }
         }
     "#;
@@ -1501,6 +1643,7 @@ const OTHER: &str = r"
         impl Stage {
             fn caption(&self, words: &str) -> String { tr(words) }
         }
+        fn note(words: &str) -> String { tr(words) }
     ";
 
 #[test]
@@ -1516,22 +1659,36 @@ fn a_helper_is_read_through_a_glob_import_and_listed_when_only_its_name_is_known
         file("page.rs", PARENT),
         file("page/child.rs", CHILD),
         file("other.rs", OTHER),
+        file("page/people.rs", CHILD_PEOPLE),
+        file("people.rs", ROOT_PEOPLE),
     ]);
     let read: BTreeSet<&str> = scan.found.iter().map(|(_, label, _)| label.as_str()).collect();
     assert_eq!(
         read,
-        BTreeSet::from(["A child's text with no Russian row", "A kept text with no Russian row"]),
+        BTreeSet::from([
+            "A child module's text with no Russian row",
+            "A child's text with no Russian row",
+            "A kept text with no Russian row",
+        ]),
         "{:?}",
         scan.found
     );
     assert_eq!(
         scan.unread,
-        BTreeMap::from([
-            ("crates/synthetic/src/page.rs: tr(hint)".to_owned(), 1),
-            (
-                "crates/synthetic/src/page/child.rs: caption(\"Share\") of an unknown helper".to_owned(),
-                1
-            ),
-        ])
+        [
+            "page.rs: note(text) of an unknown helper",
+            "page.rs: state(items.collect::<HashMap<_,_>>())",
+            "page.rs: tr(caption)",
+            "page.rs: tr(hint)",
+            "page.rs: tr(label)",
+            "page.rs: tr(name)",
+            "page.rs: tr(words)",
+            "page.rs: wrap(\"A wrapped text\") of an unknown helper",
+            "page/child.rs: caption(\"Share\") of an unknown helper",
+            "page/child.rs: caption(\"Typed\") of an unknown helper",
+        ]
+        .into_iter()
+        .map(|line| (format!("crates/synthetic/src/{line}"), 1))
+        .collect::<BTreeMap<_, _>>()
     );
 }
