@@ -8,8 +8,8 @@
 //!   quotes), the reactions (`like 2 heart 1`, Teams' `{{emotion}} {{emotionCount}}`), each link preview's title and
 //!   description and each file's name. A card a bot posted copies its message's text (Teams' "Card - access it on
 //!   …" for a card alone). A system line (Teams' "control" item: a call's end, a member added) copies its header and
-//!   its row's words, then `\r\n`. A deleted message copies its header alone. A recording's or a transcript's card
-//!   and a channel's meeting copy nothing.
+//!   its row's words (an empty line for a system line this build does not show), then `\r\n`. A deleted message
+//!   copies its header alone. A recording's or a transcript's card and a channel's meeting copy nothing.
 //! - **Plain text** is Teams' `innerText` of its copy: the parts of a message a line each (a list's items without
 //!   their markers, which `innerText` leaves out), then a line of one space (its no-break space); **HTML** is each
 //!   message as a `span` of paragraphs and lists with a no-break space after it, all in a `<span data-teams="true">`.

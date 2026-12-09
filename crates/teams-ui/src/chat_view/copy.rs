@@ -5,8 +5,8 @@
 //! What each row gives is what Teams' copy reads of the item it is: a text message, a card and a message this build
 //! does not show are Teams' "message" items (a card's and an unshown message's words are their message's sanitized
 //! text); a system line is a "control" item (its row's words, an app's added line with its buttons' titles after
-//! them); a deleted message gives its header alone; a recording's or a transcript's card and a channel's meeting give
-//! nothing.
+//! them, or an empty line for one this build does not show); a deleted message gives its header alone; a recording's or
+//! a transcript's card and a channel's meeting give nothing.
 
 use chrono::{DateTime, Local};
 use gpui::App;

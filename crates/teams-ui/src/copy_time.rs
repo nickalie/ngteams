@@ -17,7 +17,7 @@ use icu_locale_core::Locale;
 
 use crate::clock::HourCycle;
 
-/// The locale a copy's times are formatted in when the environment names none that CLDR reads.
+/// The locale a copy's times are formatted in when the environment names none, or one that is not a valid locale tag.
 const FALLBACK: &str = "en-US";
 
 /// Teams' word for the day before today.
