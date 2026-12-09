@@ -300,6 +300,12 @@ pub struct Settings {
     /// The clock times are shown on, the app's for every account.
     pub time_format: TimeFormat,
     /// The language the interface is shown in (`language`): the system's by default, or English or Russian.
+    ///
+    /// Browser Teams keeps this under Settings → General → "Language and regional formats": a "Follow Microsoft 365
+    /// account language" switch, on by default, and an "App language" list, usable only with the switch off, that
+    /// names each language in its own words above its English name ("Русский (Россия)" / "Russian (Russia)").
+    /// "Save and restart" applies it. [`LanguageChoice::System`] stands for the switch, with the system's language as
+    /// the account's: the app reads no account language.
     pub language: LanguageChoice,
     /// The language live captions are translated into on this computer (`translate`), by its code in
     /// [`crate::languages::TARGET_LANGUAGES`]; `None`: not translated (the default: nothing goes to a tool until the
