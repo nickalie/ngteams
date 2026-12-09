@@ -2902,6 +2902,34 @@ fn a_link_preview_removal_before_an_edit_of_its_message_is_out_of_date() {
 }
 
 #[test]
+fn a_link_preview_removal_before_another_removal_on_its_message_is_out_of_date() {
+    let mine = message(NOON, LAB_A, "<p>mine</p>");
+    let rig = rig_with(vec![mine.clone()]);
+    let removal = |url: &str| Command::RemoveLinkPreview {
+        conversation: AB.to_owned(),
+        message_id: mine.id.clone(),
+        url: url.to_owned(),
+        links: serde_json::json!([]),
+    };
+    // each removal sends all the links: sent again, the older would turn the newer one's link on again
+    *rig.core.unsettled.lock().unwrap() = vec![row(1, &removal("https://www.example.org"), OutboxState::Failed)];
+    rig.send(Event::Outbox(row(
+        2,
+        &removal("https://www.example.com"),
+        OutboxState::Sent,
+    )));
+    let (view, cx, _) = chat_window(&rig, no_receipts());
+
+    assert!(
+        notes_on(&view, cx, &mine.id).is_empty(),
+        "the older removal is out of date"
+    );
+    cx.update(|_, cx| view.update(cx, |view, cx| view.send_again(1, cx)));
+    draw(cx);
+    assert!(rig.core.resent.lock().unwrap().is_empty(), "never sent again");
+}
+
+#[test]
 fn escape_in_the_list_closes_a_clicked_menu_before_the_delete_s_confirmation() {
     let mine = message(NOON, LAB_A, "<p>mine</p>");
     let rig = rig_with(vec![mine.clone()]);

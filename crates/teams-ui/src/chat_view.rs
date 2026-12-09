@@ -1327,6 +1327,9 @@ pub struct ChatView {
     earlier: HashSet<i64>,
     /// This session's message posts told sent whose message was found in the store, by row id: never shown pending.
     stored_posts: HashSet<i64>,
+    /// Per message, the links whose preview a known removal takes off that the store may not show yet
+    /// ([`sending::removals_on_their_way`]).
+    removing_previews: HashMap<String, HashSet<String>>,
     /// Whether the chat is shown (not hidden behind the settings): read receipts go only while it is.
     shown: Visibility,
     /// Rendered text of the pending message posts, per row id.
@@ -1568,6 +1571,7 @@ impl ChatView {
             unsettled: Vec::new(),
             earlier: HashSet::new(),
             stored_posts: HashSet::new(),
+            removing_previews: HashMap::new(),
             shown: Visibility::Shown,
             pending_rendered: HashMap::new(),
             seen_by: seen::SeenBy::default(),
@@ -1969,9 +1973,12 @@ impl ChatView {
     /// What the close mark of `item`'s link preview cards calls: only on the account's own message in a chat that
     /// takes writes, as Teams draws it.
     fn preview_remover(&self, item: &MessageItem, cx: &Context<Self>) -> Option<link_preview::RemovePreview> {
-        // the removal sends the stored links, so it waits for an edit on its way to be stored
-        let editing = item.outbox.iter().any(|note| note.kind == OutboxKind::Edit);
-        if !item.own || item.writes != ChatWrites::Taken || item.links.is_empty() || editing || self.core.read_only() {
+        if !item.own
+            || item.writes != ChatWrites::Taken
+            || item.links.is_empty()
+            || self.core.read_only()
+            || self.links_changing(item, cx)
+        {
             return None;
         }
         let view = cx.entity().downgrade();
@@ -1979,6 +1986,19 @@ impl ChatView {
         Some(link_preview::RemovePreview::new(move |url, _, cx| {
             let _ = view.update(cx, |this, cx| this.remove_link_preview(&message, url, cx));
         }))
+    }
+
+    /// Whether a write on `item`'s links may not be stored yet: an edit in the box or not sent, or a removal whose link
+    /// the message still shows. A removal sends the links as stored, so it would undo that write.
+    fn links_changing(&self, item: &MessageItem, cx: &App) -> bool {
+        let in_box =
+            matches!(self.compose.read(cx).mode(), compose::Mode::Edit { message_id, .. } if *message_id == item.id);
+        let edit_unsent = item.outbox.iter().any(|note| note.kind == OutboxKind::Edit);
+        let removal_unstored = self
+            .removing_previews
+            .get(&item.id)
+            .is_some_and(|urls| item.links.iter().any(|link| urls.contains(&link.url)));
+        in_box || edit_unsent || removal_unstored
     }
 
     /// Takes the preview of `url` off the account's own `message` at once, as Teams' "Remove URL Preview" does.
@@ -2511,19 +2531,6 @@ impl ChatView {
             .update(cx, |compose, cx| compose.reply_to(quoted, window, cx));
     }
 
-    /// The links of `message` whose preview removal this session wrote: the stored message may still show them on.
-    fn removing_previews(&self, message: &str, cx: &App) -> HashSet<String> {
-        self.known_rows(cx)
-            .values()
-            .filter(|row| row.kind == OutboxKind::RemoveLinkPreview)
-            .filter_map(sending::command_of)
-            .filter_map(|command| match command {
-                Command::RemoveLinkPreview { message_id, url, .. } if message_id == message => Some(url),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Starts editing the account's `message` in the compose box: its text loaded back, its mentions by MRI.
     fn edit(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(held) = self.held_message(message) else { return };
@@ -2532,9 +2539,9 @@ impl ChatView {
         // else from the text as sent, also when the message shows translated alone (the edit goes out as written)
         let shown = self.translated.0.language.and_then(|_| self.translated.0.text_of(held));
         let text = shown.map_or_else(|| compose::rich_text_of(held), |shown| shown.as_ref().clone());
-        let removing = self.removing_previews(message, cx);
+        let removing = self.removing_previews.get(message);
         let link_preview = compose::link_preview_of(held, &text).map(|(preview, enabled)| {
-            let enabled = enabled && !removing.contains(&preview.url);
+            let enabled = enabled && !removing.is_some_and(|urls| urls.contains(&preview.url));
             (preview, enabled)
         });
         let loaded = compose::load(&text, &mentioned).map(|loaded| compose::Loaded { link_preview, ..loaded });
@@ -4097,6 +4104,7 @@ impl ChatView {
         let now_ms = Utc::now().timestamp_millis();
         let known = self.known_rows(cx);
         let notes = self.message_notes(&known, now_ms);
+        self.removing_previews = sending::removals_on_their_way(known.values());
         let messages = std::mem::take(&mut self.messages);
         if self.place.in_channel() {
             self.looks.read(&messages);

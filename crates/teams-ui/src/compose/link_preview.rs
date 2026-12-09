@@ -12,7 +12,8 @@
 //!   first link in an edit has no preview.
 //! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box is
 //!   sent, cleared or its edit called off. Such a link that comes back as the first link is sent with its preview off.
-//! - **A refused send** gives its preview back with the draft, on or off as it was sent.
+//! - **A refused send** gives an edit's preview back as it was sent. A new post's or a reply's preview the user removed
+//!   stays off; one left on is read again.
 //!
 //! [`Core::link_preview`]: crate::bridge::Core::link_preview
 

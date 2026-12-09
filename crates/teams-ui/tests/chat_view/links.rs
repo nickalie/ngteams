@@ -7,14 +7,15 @@
 
 use std::sync::Arc;
 
-use gpui::{Bounds, Modifiers, Pixels, VisualTestContext, px};
+use gpui::{Bounds, Entity, Modifiers, Pixels, VisualTestContext, px};
 use serde_json::Value;
-use teams_store::Message;
+use teams_store::{Message, OutboxEntry, OutboxKind, OutboxState};
 use teams_ui::link_preview::{CARD_HEIGHT, CARD_MAX_WIDTH, PICTURE_WIDTH};
 
 use teams_core::Action;
+use teams_ui::chat_view::{ChatView, MessageAction};
 
-use super::common::{LAB_A, LAB_B};
+use super::common::{LAB_A, LAB_B, Rig};
 use super::{AB, NOON, chat_window, draw, message, rig_with, trace};
 
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/chatsvc/link-preview.json");
@@ -150,5 +151,58 @@ fn an_own_card_has_no_close_mark_while_an_edit_of_its_message_is_on_its_way() {
     let (_view, cx) = chat_window(&rig, written_trace);
     assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
     // the removal sends the stored links, which the edit is about to change
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}
+
+/// The fixture's message as the account's own, with `rows` in the outbox.
+fn own_card(rows: Vec<OutboxEntry>) -> (Rig, Entity<ChatView>, &'static mut VisualTestContext) {
+    let (mut stored, _) = link_message();
+    stored.sender = Some(LAB_A.to_owned());
+    stored.sender_name = None;
+    let rig = rig_with(vec![stored]);
+    *rig.core.unsettled.lock().unwrap() = rows;
+    let (written_trace, _) = trace();
+    let (view, cx) = chat_window(&rig, written_trace);
+    (rig, view, cx)
+}
+
+fn removal_row(id: i64, url: &str, state: OutboxState) -> OutboxEntry {
+    let removal = teams_core::Command::RemoveLinkPreview {
+        conversation: AB.to_owned(),
+        message_id: ID.to_owned(),
+        url: url.to_owned(),
+        links: serde_json::json!([]),
+    };
+    let mut row = super::common::outbox_row(id, OutboxKind::RemoveLinkPreview, state);
+    row.conversation_id = Some(AB.to_owned());
+    row.payload = serde_json::to_string(&removal).unwrap();
+    row
+}
+
+#[test]
+fn an_own_card_has_no_close_mark_while_a_removal_the_message_does_not_show_yet_is_on_its_way() {
+    // sent, but the store still shows the preview on: another removal would send it on again
+    let (_rig, _view, cx) = own_card(vec![removal_row(1, "http://made-up.example.test", OutboxState::Sent)]);
+    assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}
+
+#[test]
+fn an_own_card_keeps_its_close_mark_after_a_refused_removal_or_one_the_message_shows() {
+    let rows = vec![
+        removal_row(1, "http://made-up.example.test", OutboxState::Failed),
+        // the fixture's second link, whose preview the message already shows off
+        removal_row(2, "https://off.example.test/", OutboxState::Sent),
+    ];
+    let (_rig, _view, cx) = own_card(rows);
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_some());
+}
+
+#[test]
+fn an_own_card_has_no_close_mark_while_the_box_edits_its_message() {
+    let (_rig, view, cx) = own_card(Vec::new());
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_some());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.act(MessageAction::Edit, ID, window, cx)));
+    // the edit's send keeps the preview on, so it would undo a removal made now
     assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
 }
