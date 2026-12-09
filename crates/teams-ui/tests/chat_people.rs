@@ -1134,3 +1134,28 @@ fn a_chat_left_offers_remove_chat_history_from_its_header() {
     );
     assert_eq!(main(&shell, cx), Main::Nothing);
 }
+
+/// Opens the chat list row menu of `chat`, the row `selector` names.
+fn row_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext, chat: &str, selector: &str) {
+    cx.update(|window, cx| {
+        let list = shell.read(cx).list().clone();
+        list.update(cx, |list, cx| list.open_row_menu(chat, selector, false, window, cx));
+    });
+    draw(cx);
+}
+
+#[test]
+fn a_group_chat_s_row_menu_offers_leave_and_a_one_to_one_chat_s_does_not() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    row_menu(&shell, cx, AB, "chat-row-0");
+    assert!(cx.debug_bounds("chat-row-mark-unread").is_some());
+    assert!(cx.debug_bounds("chat-row-leave").is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    row_menu(&shell, cx, TALK, "chat-row-1");
+    click(cx, "chat-row-leave");
+    assert!(leave_dialog(cx));
+    assert!(rig.core.actions.lock().unwrap().is_empty(), "the dialog asks first");
+}
