@@ -119,7 +119,6 @@ use teams_store::{ChannelKind, Message};
 pub use correction::{CorrectDraft, CorrectionStatus, KeepOriginal, SendCorrection, UseCorrection};
 pub use customize::{CustomizeClose, CustomizeDown, CustomizeToggle, CustomizeUp, SHOW_IN_TOOLBAR};
 pub use draft_translation::{DraftTranslationStatus, OpenTranslationSettings, TranslateDraft};
-pub use link_preview::REMOVE_PREVIEW;
 pub use menus::{CUSTOMIZE, MenuKind};
 
 pub use crate::editor::Editor;
@@ -688,8 +687,8 @@ fn empty_file_text() -> Result<MessageText, ComposeError> {
 struct Draft {
     doc: Doc,
     mode: Mode,
-    /// An edit's preview as it started, and whether it is on.
-    edit_link_preview: Option<(teams_proto::UrlPreview, bool)>,
+    /// The preview the send carried, and whether it is on: an edit's as it started, else the one read.
+    link_preview: Option<(teams_proto::UrlPreview, bool)>,
     attachments: Vec<attachments::Attachment>,
     cards: Vec<teams_proto::chat::AppCard>,
 }
@@ -1693,7 +1692,11 @@ impl Compose {
         let from = Draft {
             doc,
             mode: self.mode.clone(),
-            edit_link_preview: self.edit_link_preview(),
+            link_preview: if self.editing() {
+                self.edit_link_preview()
+            } else {
+                self.link_preview_to_send()
+            },
             attachments: self.attachments.clone(),
             cards,
         };
@@ -1913,7 +1916,9 @@ impl Compose {
         if self.mode == Mode::New {
             self.mode = draft.mode;
             if self.editing() {
-                self.link_preview_of_edit(draft.edit_link_preview, cx);
+                self.link_preview_of_edit(draft.link_preview, cx);
+            } else {
+                self.link_preview_given_back(draft.link_preview, cx);
             }
         }
         for mut file in draft.attachments {

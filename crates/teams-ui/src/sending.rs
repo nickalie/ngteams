@@ -10,10 +10,10 @@
 //!   or a reaction too (a later change to the message may have gone out since, in a session whose rows the view
 //!   doesn't know). A row recorded as denied is not offered resend.
 //! - **Out of date** ([`superseded`]): a write on a message that a newer one on the same thing follows (an edit or a
-//!   delete after an edit, anything before a delete, the same reaction set or taken back again) isn't shown, so it is
-//!   never sent again over the newer one.
+//!   delete after an edit, anything before a delete, the same reaction set or taken back again, a link preview's
+//!   removal before an edit) isn't shown, so it is never sent again over the newer one.
 //! - **Where**: a message post shows as a pending message of its own until its message is in the store; an edit, a
-//!   delete or a reaction shows on the message it acts on. Read receipts and a new chat's creation aren't shown.
+//!   delete, a reaction or a link preview's removal shows on the message it acts on. Read receipts and a new chat's creation aren't shown.
 //! - **Waiting on one** ([`settled_row`]): a view that needs a write's outcome (a new chat made, people added) watches
 //!   its row until the outbox settles it, never writing it again; a watch no view owns ends once the engine stopped.
 
@@ -239,7 +239,7 @@ fn changes(command: &Command) -> Option<(&str, Changes)> {
 
 /// The ids of the rows of `rows` that a newer row (a larger id) on the same message makes out of date, in any state:
 /// an edit or a delete after an edit or a delete, a delete after a reaction, the same reaction key set or taken back
-/// after it was set or taken back. Sent again, one would undo the newer write.
+/// after it was set or taken back, an edit after a link preview's removal. Sent again, one would undo the newer write.
 #[must_use]
 pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSet<i64> {
     let mut commands: Vec<(i64, Command)> = rows
@@ -249,17 +249,26 @@ pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSe
     commands.sort_by_key(|(id, _)| Reverse(*id));
     let mut later: HashSet<(String, Changes)> = HashSet::new();
     let mut deleted: HashSet<String> = HashSet::new();
+    let mut edited: HashSet<String> = HashSet::new();
     let mut out = HashSet::new();
     for (id, command) in &commands {
         let Some((message, change)) = changes(command) else {
             continue;
         };
+        // a removal sends the links as they were before the edit, so sent again it would undo the edit's links
+        let removal_edited = matches!(change, Changes::LinkPreview(_)) && edited.contains(message);
         let key = (message.to_owned(), change);
-        if deleted.contains(message) || later.contains(&key) {
+        if deleted.contains(message) || later.contains(&key) || removal_edited {
             out.insert(*id);
         }
-        if matches!(command, Command::Delete { .. }) {
-            deleted.insert(message.to_owned());
+        match command {
+            Command::Delete { .. } => {
+                deleted.insert(message.to_owned());
+            }
+            Command::Edit { .. } => {
+                edited.insert(message.to_owned());
+            }
+            _ => {}
         }
         later.insert(key);
     }

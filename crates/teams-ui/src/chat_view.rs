@@ -1969,7 +1969,9 @@ impl ChatView {
     /// What the close mark of `item`'s link preview cards calls: only on the account's own message in a chat that
     /// takes writes, as Teams draws it.
     fn preview_remover(&self, item: &MessageItem, cx: &Context<Self>) -> Option<link_preview::RemovePreview> {
-        if !item.own || item.writes != ChatWrites::Taken || item.links.is_empty() || self.core.read_only() {
+        // the removal sends the stored links, so it waits for an edit on its way to be stored
+        let editing = item.outbox.iter().any(|note| note.kind == OutboxKind::Edit);
+        if !item.own || item.writes != ChatWrites::Taken || item.links.is_empty() || editing || self.core.read_only() {
             return None;
         }
         let view = cx.entity().downgrade();
@@ -1980,7 +1982,7 @@ impl ChatView {
     }
 
     /// Takes the preview of `url` off the account's own `message` at once, as Teams' "Remove URL Preview" does.
-    pub fn remove_link_preview(&mut self, message: &str, url: &str, cx: &mut Context<Self>) {
+    fn remove_link_preview(&mut self, message: &str, url: &str, cx: &mut Context<Self>) {
         let action = Action::RemoveLinkPreview {
             conversation: self.conversation.clone(),
             message_id: message.to_owned(),
@@ -2509,6 +2511,19 @@ impl ChatView {
             .update(cx, |compose, cx| compose.reply_to(quoted, window, cx));
     }
 
+    /// The links of `message` whose preview removal this session wrote: the stored message may still show them on.
+    fn removing_previews(&self, message: &str, cx: &App) -> HashSet<String> {
+        self.known_rows(cx)
+            .values()
+            .filter(|row| row.kind == OutboxKind::RemoveLinkPreview)
+            .filter_map(sending::command_of)
+            .filter_map(|command| match command {
+                Command::RemoveLinkPreview { message_id, url, .. } if message_id == message => Some(url),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Starts editing the account's `message` in the compose box: its text loaded back, its mentions by MRI.
     fn edit(&mut self, message: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(held) = self.held_message(message) else { return };
@@ -2517,10 +2532,12 @@ impl ChatView {
         // else from the text as sent, also when the message shows translated alone (the edit goes out as written)
         let shown = self.translated.0.language.and_then(|_| self.translated.0.text_of(held));
         let text = shown.map_or_else(|| compose::rich_text_of(held), |shown| shown.as_ref().clone());
-        let loaded = compose::load(&text, &mentioned).map(|loaded| compose::Loaded {
-            link_preview: compose::link_preview_of(held, &text),
-            ..loaded
+        let removing = self.removing_previews(message, cx);
+        let link_preview = compose::link_preview_of(held, &text).map(|(preview, enabled)| {
+            let enabled = enabled && !removing.contains(&preview.url);
+            (preview, enabled)
         });
+        let loaded = compose::load(&text, &mentioned).map(|loaded| compose::Loaded { link_preview, ..loaded });
         let bots = rich_text::mentioned_bots(held.properties.as_deref());
         let id = held.id.clone();
         self.compose.update(cx, |compose, cx| match loaded {
@@ -3940,7 +3957,8 @@ impl ChatView {
         rows
     }
 
-    /// The notes shown on messages: per message id, the account's edits, deletes and reactions on it that aren't sent
+    /// The notes shown on messages: per message id, the account's edits, deletes, reactions and link preview removals on
+    /// it that aren't sent
     /// and that no newer write on the same thing made out of date, the oldest first.
     fn message_notes(&self, rows: &BTreeMap<i64, OutboxEntry>, now_ms: i64) -> HashMap<String, Vec<Note>> {
         let superseded = sending::superseded(rows.values());
@@ -6844,8 +6862,6 @@ fn muted(text: &'static str, palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// Whether the message's translation mark stands on its own line over its bubble: a follow-up's, with no header to
-/// hold it.
 /// The line of its own over the bubble that holds `item`'s translation mark when it has no header.
 fn mark_line(item: &MessageItem, mark: Option<AnyElement>) -> Option<gpui::Div> {
     mark.filter(|_| follow_up_marked(item)).map(|mark| {
@@ -6858,6 +6874,8 @@ fn mark_line(item: &MessageItem, mark: Option<AnyElement>) -> Option<gpui::Div> 
     })
 }
 
+/// Whether the message's translation mark stands on its own line over its bubble: a follow-up's, with no header to
+/// hold it.
 fn follow_up_marked(item: &MessageItem) -> bool {
     !item.header && item.email.is_none() && item.translation.is_some()
 }

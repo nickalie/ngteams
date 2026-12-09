@@ -52,6 +52,7 @@ pub use html::{
     SpanStyle, Sticker, Table, TableCell, ThreadActivity, parse as parse_html, thread_activity,
 };
 pub use links::{HYPERLINK_TYPE, LinkPreview, edit_link_preview, link_previews};
+pub(crate) use links::{entries as link_entries, is_entry_of as is_link_entry_of};
 pub use model::{
     AppConsumptionHorizon, ConsumptionHorizon, Conversation, ConversationKind, ConversationList, EVERYONE_MENTION_NAME,
     Field, Forwarded, Malformed, MemberHorizon, MemberList, Mention, MentionKind, Message, MessagePage, MessageType,

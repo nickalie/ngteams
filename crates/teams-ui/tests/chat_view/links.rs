@@ -124,3 +124,31 @@ fn the_close_mark_on_an_own_card_asks_the_engine_to_take_its_preview_off() {
     );
     assert_eq!(cx.opened_url(), None, "the click doesn't open the link");
 }
+
+#[test]
+fn an_own_card_has_no_close_mark_while_an_edit_of_its_message_is_on_its_way() {
+    let (mut stored, _) = link_message();
+    stored.sender = Some(LAB_A.to_owned());
+    stored.sender_name = None;
+    let rig = rig_with(vec![stored]);
+    let edit = teams_core::Command::Edit {
+        conversation: AB.to_owned(),
+        message_id: ID.to_owned(),
+        text: teams_proto::chat::MessageText::plain("made-up words").unwrap(),
+        original: teams_core::Sent {
+            client_message_id: "1".to_owned(),
+            compose_time_ms: NOON,
+            arrival_time_ms: NOON,
+            attachment_properties: None,
+        },
+    };
+    let mut row = super::common::outbox_row(1, teams_store::OutboxKind::Edit, teams_store::OutboxState::Pending);
+    row.conversation_id = Some(AB.to_owned());
+    row.payload = serde_json::to_string(&edit).unwrap();
+    *rig.core.unsettled.lock().unwrap() = vec![row];
+    let (written_trace, _) = trace();
+    let (_view, cx) = chat_window(&rig, written_trace);
+    assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
+    // the removal sends the stored links, which the edit is about to change
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}

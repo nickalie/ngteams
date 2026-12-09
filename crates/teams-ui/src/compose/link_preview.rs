@@ -10,11 +10,13 @@
 //! - **An edit** reads no preview: it shows and sends again the one its message was sent with
 //!   ([`super::Loaded::link_preview`]), on or off as it was, while its link stays the text's first web link. Another
 //!   first link in an edit has no preview.
-//! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box empties.
+//! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box is
+//!   sent, cleared or its edit called off. Such a link that comes back as the first link is sent with its preview off.
+//! - **A refused send** gives its preview back with the draft, on or off as it was sent.
 //!
 //! [`Core::link_preview`]: crate::bridge::Core::link_preview
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gpui::{
@@ -27,9 +29,8 @@ use teams_proto::chat::{LinkPreview, first_web_link};
 use super::Compose;
 use crate::editor::convert;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::link_preview::REMOVE_PREVIEW;
 use crate::theme::Palette;
-
-pub use crate::link_preview::REMOVE_PREVIEW;
 
 /// Where the box's preview stands.
 #[derive(Default)]
@@ -49,8 +50,8 @@ pub(super) struct LinkPreviewBox {
     /// The first web link the box holds.
     url: Option<String>,
     state: State,
-    /// The links whose preview the user removed, until the box empties.
-    removed: BTreeSet<String>,
+    /// The links whose preview the user removed, with that preview, until the box is sent, cleared or called off.
+    removed: BTreeMap<String, UrlPreview>,
     /// The preview the edited message was sent with.
     edited: Option<UrlPreview>,
 }
@@ -68,10 +69,13 @@ impl Compose {
                 Some(edited) if edited.url == url => State::Read(Some(edited.clone())),
                 _ => State::None,
             },
-            Some(url) if !self.link_preview.removed.contains(&url) => State::Reading {
-                _read: self.read_link_preview(url, cx),
+            Some(url) => match self.link_preview.removed.get(&url) {
+                Some(kept) => State::Read(Some(kept.clone())),
+                None => State::Reading {
+                    _read: self.read_link_preview(url, cx),
+                },
             },
-            _ => State::None,
+            None => State::None,
         };
     }
 
@@ -81,7 +85,7 @@ impl Compose {
         self.forget_link_preview();
         if let Some((preview, enabled)) = preview {
             if !enabled {
-                self.link_preview.removed.insert(preview.url.clone());
+                self.link_preview.removed.insert(preview.url.clone(), preview.clone());
             }
             self.link_preview.url = Some(preview.url.clone());
             self.link_preview.edited = Some(preview.clone());
@@ -93,7 +97,7 @@ impl Compose {
     /// The preview the edit started with, and whether it is on now.
     pub(super) fn edit_link_preview(&self) -> Option<(UrlPreview, bool)> {
         let edited = self.link_preview.edited.clone()?;
-        let enabled = !self.link_preview.removed.contains(&edited.url);
+        let enabled = !self.link_preview.removed.contains_key(&edited.url);
         Some((edited, enabled))
     }
 
@@ -124,26 +128,39 @@ impl Compose {
         let State::Read(Some(preview)) = &self.link_preview.state else {
             return None;
         };
-        Some((preview.clone(), !self.link_preview.removed.contains(&preview.url)))
+        Some((preview.clone(), !self.link_preview.removed.contains_key(&preview.url)))
     }
 
     /// The preview whose card the box shows: read, on, and with more than a title.
     #[must_use]
     pub fn shown_link_preview(&self) -> Option<&UrlPreview> {
         match &self.link_preview.state {
-            State::Read(Some(preview)) if preview.has_card() && !self.link_preview.removed.contains(&preview.url) => {
+            State::Read(Some(preview))
+                if preview.has_card() && !self.link_preview.removed.contains_key(&preview.url) =>
+            {
                 Some(preview)
             }
             _ => None,
         }
     }
 
-    /// Takes the shown preview off: the send carries it turned off, and the link isn't read again until the box empties.
-    pub fn remove_link_preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(url) = self.shown_link_preview().map(|preview| preview.url.clone()) {
-            self.link_preview.removed.insert(url);
+    /// Takes the shown preview off: the send carries it turned off, and the link isn't read again until the box is sent,
+    /// cleared or called off.
+    pub(crate) fn remove_link_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(preview) = self.shown_link_preview().cloned() {
+            self.link_preview.removed.insert(preview.url.clone(), preview);
             cx.notify();
         }
+    }
+
+    /// A refused new post or reply came back with `preview`, the one it was sent with: a preview it sent off stays off.
+    pub(super) fn link_preview_given_back(&mut self, preview: Option<(UrlPreview, bool)>, cx: &mut Context<Self>) {
+        let Some((preview, false)) = preview else { return };
+        self.link_preview.removed.insert(preview.url.clone(), preview);
+        // the text given back may not be a change the editor tells
+        self.link_preview.url = None;
+        self.link_preview_follows_draft(cx);
+        cx.notify();
     }
 
     /// The box emptied: what it read and what the user removed go.

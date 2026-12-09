@@ -1462,7 +1462,12 @@ fn no_link_preview_is_removed_without_an_entry_of_the_link_with_its_preview_on()
             None,
             "{links:?}"
         );
+        assert!(!RemoveLinkPreview::removes(links.as_ref(), url), "{links:?}");
     }
+    assert!(RemoveLinkPreview::removes(
+        Some(&two_links()),
+        "https://www.example.net "
+    ));
 }
 
 // --- a link's preview kept through an edit ---

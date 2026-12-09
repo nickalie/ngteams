@@ -892,7 +892,8 @@ Seen live on 2026-12-05 (`team-manage` steps, lab a in its 1:1 chat with b, b's 
   preview read. On the account's own sent message each card has the close mark (`teams_ui::link_preview`); its click
   is `Action::RemoveLinkPreview`, an outbox row that sends `teams_proto::RemoveLinkPreview`. The row keeps
   `properties.links` as the store had it at the click, so every attempt sends the same list. Each entry of the link
-  with its preview on changes. The keys in the sent string are in sorted order, not in Teams' order; the values are
+  with its preview on changes. The key order in the sent string can be different from Teams' order (the stored
+  order, or sorted, as the build's `serde_json` keeps it; `previewmeta` can come last in `preview`); the values are
   the same. The sync after the write brings the message back without the card. The box does not show an app's card
   for a link: the invoke sends the person's token in its body, and nothing shows that the app works without it.
 

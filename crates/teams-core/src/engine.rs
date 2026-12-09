@@ -3634,7 +3634,7 @@ where
             .as_deref()
             .and_then(|text| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text).ok())
             .and_then(|mut properties| properties.remove("links"))
-            .filter(|links| teams_proto::RemoveLinkPreview::new("", "", Some(links), &url).is_some())
+            .filter(|links| teams_proto::RemoveLinkPreview::removes(Some(links), &url))
             .ok_or_else(|| EngineError::Unknown {
                 message: message_id.clone(),
                 missing: "link preview",

@@ -70,10 +70,10 @@ pub fn link_previews(value: Option<&Value>) -> Vec<LinkPreview> {
 pub fn edit_link_preview(value: Option<&Value>, url: &str) -> Option<(UrlPreview, bool)> {
     let url = url.trim();
     let list = entries(value);
-    let entry = list.iter().filter_map(Value::as_object).find(|entry| {
-        entry.get("@type").and_then(Value::as_str) == Some(HYPERLINK_TYPE)
-            && entry.get("url").and_then(Value::as_str).map(str::trim) == Some(url)
-    })?;
+    let entry = list
+        .iter()
+        .filter_map(Value::as_object)
+        .find(|entry| is_entry_of(entry, url))?;
     let preview = entry.get("preview")?.as_object()?;
     let sent = |key: &str| {
         let text = preview.get(key)?.as_str()?;
@@ -103,8 +103,14 @@ fn is_gateway_picture(picture: &str) -> bool {
             .is_some_and(|cloud| LinkPreviewPicture::of_in(&cloud, picture).is_some())
 }
 
+/// Whether `entry` of `properties.links` is the link entry of `url`.
+pub(crate) fn is_entry_of(entry: &Map<String, Value>, url: &str) -> bool {
+    entry.get("@type").and_then(Value::as_str) == Some(HYPERLINK_TYPE)
+        && entry.get("url").and_then(Value::as_str).map(str::trim) == Some(url.trim())
+}
+
 /// The entries of `properties.links`: a JSON string of a list, or a list; none for anything else.
-fn entries(value: Option<&Value>) -> Vec<Value> {
+pub(crate) fn entries(value: Option<&Value>) -> Vec<Value> {
     match value {
         Some(Value::Array(list)) => list.clone(),
         Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {

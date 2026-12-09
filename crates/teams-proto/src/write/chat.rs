@@ -391,14 +391,7 @@ impl RemoveLinkPreview {
         links: Option<&Value>,
         url: &str,
     ) -> Option<Self> {
-        let mut list = match links? {
-            Value::Array(list) => list.clone(),
-            Value::String(text) => match serde_json::from_str::<Value>(text).ok()? {
-                Value::Array(list) => list,
-                _ => return None,
-            },
-            _ => return None,
-        };
+        let mut list = crate::chat::link_entries(links);
         let mut changed = false;
         for entry in list.iter_mut().filter_map(Value::as_object_mut) {
             if !previews(entry, url) {
@@ -417,6 +410,16 @@ impl RemoveLinkPreview {
         })
     }
 
+    /// Whether `links` (a message's `properties.links`) has an entry of `url` with its preview on, so that
+    /// [`RemoveLinkPreview::new`] gives a write.
+    #[must_use]
+    pub fn removes(links: Option<&Value>, url: &str) -> bool {
+        crate::chat::link_entries(links)
+            .iter()
+            .filter_map(Value::as_object)
+            .any(|entry| previews(entry, url))
+    }
+
     /// The message's `properties.links` as sent: the list as a JSON string.
     #[must_use]
     pub fn links(&self) -> &str {
@@ -426,9 +429,7 @@ impl RemoveLinkPreview {
 
 /// Whether `entry` is a link entry of `url` whose preview is on.
 fn previews(entry: &Map<String, Value>, url: &str) -> bool {
-    entry.get("@type").and_then(Value::as_str) == Some(crate::chat::HYPERLINK_TYPE)
-        && entry.get("url").and_then(Value::as_str).map(str::trim) == Some(url.trim())
-        && entry.get("previewenabled") != Some(&Value::Bool(false))
+    crate::chat::is_link_entry_of(entry, url) && entry.get("previewenabled") != Some(&Value::Bool(false))
 }
 
 impl Prepared for RemoveLinkPreview {

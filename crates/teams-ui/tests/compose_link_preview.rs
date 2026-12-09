@@ -1,8 +1,8 @@
 //! The preview of a link in the compose box (`teams_ui::compose`'s `link_preview`), on GPUI's test context and the fake
 //! core: a typed link is read once its space makes it a link, its card is drawn in the box with "Remove URL preview",
 //! and the send carries the preview on, off once removed, or as read for a page with a title alone (no card). An edit
-//! reads no preview: it shows and sends again the one its message was sent with. An emptied box forgets what was
-//! removed. Every site, title and id is made up.
+//! reads no preview: it shows and sends again the one its message was sent with. A sent box forgets what was removed;
+//! a refused send or the removed link typed again keeps it off. Every site, title and id is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -14,12 +14,12 @@ mod parts;
 
 use std::sync::Arc;
 
-use common::{LAB_A, LAB_B, Rig};
+use common::{LAB_A, LAB_B, Rig, outbox_row};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
-use teams_core::Action;
+use teams_core::{Action, Command};
 use teams_proto::UrlPreview;
 use teams_proto::chat::MessageText;
-use teams_store::{Member, Message};
+use teams_store::{Member, Message, OutboxKind, OutboxState};
 use teams_ui::ViewTrace;
 use teams_ui::chat_view::{ChatView, MessageAction};
 use teams_ui::compose::Compose;
@@ -365,4 +365,62 @@ fn a_refused_edit_gives_its_card_back_as_the_user_left_it() {
     keys(cx, "enter");
     assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
     assert!(asked(&rig).is_empty());
+}
+
+#[test]
+fn a_refused_post_keeps_the_preview_the_user_removed_off() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    click(cx, "compose-link-preview-remove");
+    // the engine refuses before it makes a row (here: stopped)
+    *rig.core.stopped.lock().unwrap() = true;
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&site_preview(), false)));
+    assert!(shown(&compose, cx).is_none(), "it stays removed");
+    *rig.core.stopped.lock().unwrap() = false;
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&site_preview(), false)));
+    assert_eq!(asked(&rig), [SITE], "a removed preview isn't read again");
+}
+
+#[test]
+fn a_removed_link_typed_again_sends_its_preview_off() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    click(cx, "compose-link-preview-remove");
+    keys(cx, "ctrl-a backspace");
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    assert!(shown(&compose, cx).is_none());
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&site_preview(), false)));
+    assert_eq!(asked(&rig), [SITE]);
+}
+
+#[test]
+fn an_edit_after_a_removal_on_its_way_keeps_the_preview_off() {
+    let rig = rig_with(own_linked_message(true));
+    let removal = Command::RemoveLinkPreview {
+        conversation: AB.to_owned(),
+        message_id: NOON.to_string(),
+        url: SITE.to_owned(),
+        links: serde_json::json!([]),
+    };
+    let mut row = outbox_row(1, OutboxKind::RemoveLinkPreview, OutboxState::Pending);
+    row.conversation_id = Some(AB.to_owned());
+    row.payload = serde_json::to_string(&removal).unwrap();
+    *rig.core.unsettled.lock().unwrap() = vec![row];
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    // the stored message still has its preview on: the sync after the removal didn't come yet
+    start_edit(&view, cx);
+    assert!(shown(&compose, cx).is_none());
+    keys(cx, "enter");
+    assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
 }
