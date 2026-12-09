@@ -701,7 +701,7 @@ fn person_row(
         Size::Size(px(24.0)),
     ))
     .child(div().min_w_0().truncate().child(person.listed()))
-    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_from(&mri, cx)))
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.pick_sender(&mri, cx)))
     .into_any_element()
 }
 

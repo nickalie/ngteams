@@ -310,7 +310,7 @@ impl ChatFind {
     }
 
     /// Picks the person of `mri` the From menu lists.
-    pub fn pick_from(&mut self, mri: &str, cx: &mut Context<Self>) {
+    pub fn pick_sender(&mut self, mri: &str, cx: &mut Context<Self>) {
         let person = self.people.iter().find(|person| person.mri == mri).cloned();
         self.set_from(person, cx);
     }

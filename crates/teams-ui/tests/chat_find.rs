@@ -528,7 +528,7 @@ fn a_sender_s_filter_reads_each_page_once_and_an_empty_list_reads_on() {
     }
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = open_find(&shell, cx);
-    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_sender(LAB_B, cx)));
     cx.simulate_input("airship");
     cx.simulate_keystrokes("enter");
     draw(cx);
@@ -561,7 +561,7 @@ fn a_list_too_short_to_scroll_reads_on_by_itself() {
     }
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = open_find(&shell, cx);
-    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_sender(LAB_B, cx)));
     cx.simulate_input("airship");
     cx.simulate_keystrokes("enter");
     draw(cx);
@@ -883,7 +883,7 @@ fn files_kind_asks_the_chat_s_files_and_opens_one() {
     }];
     let (shell, cx) = shell_on(&rig, Arc::new(ViewTrace::off()), AB);
     let find = find_for(&shell, cx, "zeppelin");
-    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_from(LAB_B, cx)));
+    cx.update(|_, cx| find.update(cx, |find, cx| find.pick_sender(LAB_B, cx)));
     draw(cx);
     click(cx, "chat-find-kind");
     click(cx, "chat-find-kind-files");
@@ -1120,12 +1120,41 @@ fn a_chat_s_header_keeps_its_buttons_and_truncates_its_name_beside_the_pane() {
         for chat in [AB, TRIO, LONG] {
             let rig = seeded();
             rig.core.conversations.lock().unwrap().push(conversation_long());
-            let (_shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
+            let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
             cx.simulate_keystrokes("ctrl-f");
             draw(cx);
             header_whole(cx, wide, chat);
+            if chat != AB {
+                pencil_whole_and_opens(&shell, cx, wide, chat);
+            }
         }
     }
+}
+
+/// A group chat's pencil and apps follow its cut name whole, before the header's buttons; the pencil opens "Name group
+/// chat".
+fn pencil_whole_and_opens(shell: &Entity<Shell>, cx: &mut VisualTestContext, wide: f32, chat: &str) {
+    let title = cx.debug_bounds("pane-header-title").expect("the name");
+    let pencil = cx
+        .debug_bounds("chat-header-rename")
+        .unwrap_or_else(|| panic!("the pencil of {chat} at {wide} px"));
+    let find = cx.debug_bounds("chat-header-find").expect("the Find button");
+    let first = cx.debug_bounds("chat-translate").unwrap_or(find);
+    assert!(
+        pencil.left() >= title.right() && pencil.right() <= first.left() && pencil.size.width > px(20.0),
+        "the pencil of {chat} at {pencil:?} between the name {title:?} and the buttons {first:?}, {wide} px wide"
+    );
+    // beside the pane, a 1024 px window's column has room for the name's first letter and the pencil only
+    let apps = cx.debug_bounds("chat-apps").expect("the chat's apps");
+    assert!(
+        wide < 1280.0 || (apps.left() >= pencil.right() && apps.right() <= first.left() && apps.size.width > px(20.0)),
+        "the apps of {chat} at {apps:?} between the pencil {pencil:?} and the buttons {first:?}, {wide} px wide"
+    );
+    click(cx, "chat-header-rename");
+    assert!(
+        cx.update(|_, cx| shell.read(cx).rename().is_some()),
+        "the pencil of {chat} opens the popup at {wide} px"
+    );
 }
 
 /// A group chat whose made-up name is much longer than its header.

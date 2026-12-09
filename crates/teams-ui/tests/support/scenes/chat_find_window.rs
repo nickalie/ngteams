@@ -4,7 +4,9 @@
 //! ("channel"), the date's and the sender's menus ("date", "from") and a channel's details ("details"). QA of task 1195
 //! adds a channel's search with no hits and one that fails ("channel-none", "channel-failed"), and the chips of the
 //! filters that are on ("chips"). Its fixes add a found reply's thread opened beside the pane ("channel-thread") and a
-//! channel whose team has no group id, with no store answer ("channel-nogroup-failed"). Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
+//! channel whose team has no group id, with no store answer ("channel-nogroup-failed"). A group chat's header in a
+//! window 640 px wide, the pane closed and open ("narrow-closed", "narrow-open"), keeps its rename pencil.
+//! Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
 #[expect(
     dead_code,
     clippy::unwrap_used,
@@ -52,6 +54,9 @@ const PAGES: [&str; 14] = [
     "channel-thread",
     "channel-nogroup-failed",
 ];
+/// The pages in a window 640 px wide.
+const NARROW_PAGES: [&str; 2] = ["narrow-closed", "narrow-open"];
+const NARROW: (u32, u32) = (640, 800);
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
 const CHANNEL: &str = "19:channel0001@thread.tacv2";
@@ -95,6 +100,15 @@ fn parent() -> SandboxResult {
     };
     for (theme, name) in [(LIGHT_KEY, "light"), (DARK_KEY, "dark")] {
         for page in PAGES {
+            shot(&sandbox, theme, name, page).map_err(|error| format!("{error}{}", sandbox.logs()))?;
+        }
+    }
+    drop(sandbox);
+    let Some(sandbox) = fixture::sized_sandbox_or_skip("chat find narrow", Some(NARROW))? else {
+        return Ok(());
+    };
+    for (theme, name) in [(LIGHT_KEY, "light"), (DARK_KEY, "dark")] {
+        for page in NARROW_PAGES {
             shot(&sandbox, theme, name, page).map_err(|error| format!("{error}{}", sandbox.logs()))?;
         }
     }
@@ -366,12 +380,14 @@ fn step(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
     shell.update(cx, |shell, cx| {
         if page.starts_with("channel") || page == "details" {
             shell.open_channel_id(CHANNEL.to_owned(), window, cx);
+        } else if page.starts_with("narrow") {
+            shell.open_chat(GROUP.to_owned(), window, cx);
         } else {
             shell.open_chat(AB.to_owned(), window, cx);
         }
         if page == "details" {
             shell.toggle_channel_details(CHANNEL, cx);
-        } else {
+        } else if page != "narrow-closed" {
             shell.find_in_chat(window, cx);
         }
     });
@@ -383,7 +399,7 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
         return;
     };
     let query = match page {
-        "empty" | "details" => return,
+        "empty" | "details" | "narrow-open" => return,
         "none" | "channel-none" => "zeppelin",
         _ => "launch",
     };
@@ -410,7 +426,7 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
     if page == "chips" {
         find.update(cx, |find, cx| {
             find.set_date(Some(teams_ui::chat_find::DateFilter::ThisMonth), cx);
-            find.pick_from(LAB_B, cx);
+            find.pick_sender(LAB_B, cx);
             find.toggle_attachment(cx);
         });
     }

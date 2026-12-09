@@ -3627,13 +3627,15 @@ impl Shell {
             .bot_header(id, palette, cx)
             .or_else(|| self.partner_header(id, &name, palette, cx))
             .unwrap_or_else(|| pane_header_start(face.map(IntoElement::into_any_element), pane_title(name)));
-        let after = pane_header_after()
-            .children(rename)
-            .children(tabs)
-            .children(presence)
-            .children(apps);
+        // an empty box would still take its padding and a gap
+        let after =
+            (tabs.is_some() || presence.is_some()).then(|| pane_header_after().children(tabs).children(presence));
+        let start = start
+            .children(rename.map(pane_header_kept))
+            .children(after)
+            .children(apps.map(pane_header_kept));
         let header = pane_header_row(palette)
-            .child(start.child(after))
+            .child(start)
             .child(div().flex_1())
             .children(translate)
             .child(self.find_header_button(id, false, cx))
@@ -3773,6 +3775,9 @@ pub(crate) fn pane_title(title: impl Into<SharedString>) -> gpui::Div {
 
 const PANE_HEADER_HEIGHT: f32 = 48.0;
 
+/// The least width of a header's title: its first letter and the ellipsis.
+const PANE_TITLE_LEAST: f32 = 28.0;
+
 /// How far gpui-component draws a button's focus ring outside its border.
 const FOCUS_RING_ROOM: f32 = 3.0;
 
@@ -3791,11 +3796,12 @@ pub(crate) fn pane_header_row(palette: Palette) -> gpui::Div {
 }
 
 /// A pane header's lead and title, which give their room to the header's buttons in a narrow pane: what follows the
-/// title ([`pane_header_after`]) is cut first, then the title is ellipsized.
+/// title ([`pane_header_after`]) is cut first, then the title is ellipsized to its least width, then the clip cuts the
+/// kept buttons ([`pane_header_kept`]) from the right.
 pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl IntoElement) -> gpui::Div {
     let title = div()
         .debug_selector(|| "pane-header-title".to_owned())
-        .min_w_0()
+        .min_w(px(PANE_TITLE_LEAST))
         .flex_shrink(1.0)
         .overflow_hidden()
         .child(title);
@@ -3810,6 +3816,17 @@ pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl Into
         .gap_3()
         .children(lead.map(|lead| div().flex_none().child(lead)))
         .child(title)
+}
+
+/// A button of a header's start (a group chat's pencil, a chat's apps) that keeps its room: the title is ellipsized
+/// first.
+pub(crate) fn pane_header_kept(button: impl IntoElement) -> gpui::Div {
+    // the padding keeps the focus ring in the start's clip, the margins keep the button where it was
+    div()
+        .flex_none()
+        .mx(px(-FOCUS_RING_ROOM))
+        .px(px(FOCUS_RING_ROOM))
+        .child(button)
 }
 
 /// What follows a header's title (a bot's tabs, a chat's presence), cut before the title when the header is narrow.
