@@ -181,7 +181,7 @@ sha256 = "e2211827155b0495a515cf517e26f130e2dcf8404c5dd72b0c7ab6afb31ec4a7"
 reason = "module declarations, documentation and an integer constant only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/lib.rs"]
-sha256 = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd"
+sha256 = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b"
 reason = "module declarations, re-exports, documentation and the `ctrl!` hint and `secondary!` keystroke macros (a string literal per platform) only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/sounds.rs"]
@@ -327,11 +327,11 @@ sha256 = "109eb478053a60252c242550ece0a118c0648e9c1c8d0c067d0a35bbcf345c33"
 reason = "Windows-only host-local adapter for the test-support TURN fixture; exercised by native audio, video and screen-share relay contracts; absent from Linux compilation and production builds"
 
 [unmapped_sources."crates/teams-signin/src/native/browser.rs"]
-sha256 = "e94bca6fba4c7d26e0be6644dbfea59704bcd251907ec75af7bac6f2efa4949e"
+sha256 = "1c23bd5d1b55493fa9270f6240e96ce11b6f096996c6689c927fc81ae0e3193b"
 reason = "Windows-only native sign-in worker, COM request/response restrictions, private IPC, policy checks and profile cleanup; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and offline native unit tests; native whole-task coverage is a final port gate."
 
 [unmapped_sources."crates/teams-signin/src/native/mod.rs"]
-sha256 = "5d08de78189de66d08e26df67e3bb4bee75eb25f02556b913a9d6a5a1449f379"
+sha256 = "de8b93e6625dd2e82c1b7b5132f58bf172ef3cd6d09b05073205012be7b2f1b9"
 reason = "Windows-only native sign-in worker, COM request/response restrictions, private IPC, policy checks and profile cleanup; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and offline native unit tests; native whole-task coverage is a final port gate."
 
 [unmapped_sources."crates/teams-signin/src/native/policy.rs"]
@@ -347,11 +347,11 @@ sha256 = "8fe598cd65385a7aad4a60ab6c908e7ce80bdea1a2bffb0d7a4a0d1d0b532d18"
 reason = "Windows-only native sign-in worker, COM request/response restrictions, private IPC, policy checks and profile cleanup; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and offline native unit tests; native whole-task coverage is a final port gate."
 
 [unmapped_sources."crates/teams-signin/src/native/session.rs"]
-sha256 = "42be5a5ecd0e9c6b5286ec31bbc10ad08b91d8cf4781655da51c780427349133"
+sha256 = "f00d672b92f6f8dffba5c669a0875cf4c4a1c2b1dce7fcc044cbef941adadc96"
 reason = "Windows and macOS only: the native sign-in service, its config and the guard's loop over the worker's private pipe, shared by the WebView2 and WKWebView modules; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and on the Mac console"
 
 [unmapped_sources."crates/teams-signin/src/native/wire.rs"]
-sha256 = "9605f6f0a4656e5a9696ee415cd716b3f8c54e11890c9d9e01d5376781521d91"
+sha256 = "6c2da4811c56002b8134303b4b61aa19f2fa1932b056501e573d99002d5873c9"
 reason = "Windows-only native sign-in worker, COM request/response restrictions, private IPC, policy checks and profile cleanup; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and offline native unit tests; native whole-task coverage is a final port gate."
 
 [unmapped_sources."crates/teams-platform/src/windows_command.rs"]
@@ -383,11 +383,11 @@ sha256 = "2d9947ba59d53b94bd258189c605789af95a0d26bdc31a09ef7f9a140800c702"
 reason = "Windows-only native shell integration with no Linux LLVM mapping. The authorized console fixture exercises visible body/Answer/Decline COM activation, stale/foreign arguments, toast history and native tray/taskbar primitives without an account. Native whole-application coverage remains a final port gate."
 
 [unmapped_sources."crates/teams-ui/src/desktop/windows/toasts.rs"]
-sha256 = "13dedeaf556b89d17a00dc77c2187e79092a1c62afd2b1bd2584f2957a25faa7"
+sha256 = "4321987102862156336c5bafcfcc03c007a4bb9f236f316b82b73e7ce4957c28"
 reason = "Windows-only native shell integration with no Linux LLVM mapping. The authorized console fixture exercises visible body/Answer/Decline COM activation, stale/foreign arguments, toast history and native tray/taskbar primitives without an account. Native whole-application coverage remains a final port gate."
 
 [unmapped_sources."crates/teams-ui/src/desktop/windows/tray.rs"]
-sha256 = "98fcd9d659848ba6b7fd456331414273b9797b9691a3624f069565a6aa9da383"
+sha256 = "07384511f9e116edf11bf2a3ff78576847ad0a64d0a65c5833a9243ba57cf5c1"
 reason = "Windows-only native shell message loop with no Linux LLVM mapping. The authorized VM synthetic GPUI fixture exercises sent restart broadcasts restoring a withdrawn icon, actual tray/menu input, window recreation and unread taskbar overlays. Native whole-application coverage remains a final port gate."
 
 [unmapped_sources."crates/ngteams/src/app/windows.rs"]
@@ -736,19 +736,19 @@ sha256 = "b145f1f47c64b4623b80ae53931ede2ee29160da284ec0eca16aac5ba3b0a35e"
 reason = "macOS-only lab keychain (the ngteams-lab items outside the login keychain); no Linux LLVM mapping. Measured natively by the macOS portability workflow (teams-auth's floors): a temporary lab keychain's round trip, read back by another program"
 
 [unmapped_sources."crates/teams-signin/src/macos/mod.rs"]
-sha256 = "999f212093b641938a6760ecaad5f550d11fc8535ab299090a908d7d5349b249"
+sha256 = "e97a61fbbe4b51534525151f5cd911b6e0dcb2d7de88f0c1efcba574632dd95e"
 reason = "macOS-only sign-in worker host (WKWebView worker on the shared guard and host gate); no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-signin/src/macos/worker.rs"]
-sha256 = "f8695424981879c878659211b5b8b47c7cec742923f8ef5a61bc44e04f6a7fef"
+sha256 = "7436700ced28d39f620477d641f35d85bd6beeaa16b6f1a8834b36df74936bcb"
 reason = "macOS-only AppKit/WebKit sign-in window; no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/desktop/macos.rs"]
-sha256 = "971b9337d0bfac255784eca31e6e4081263da37a52450461dd7c1685c882102d"
+sha256 = "77eb866385c396fa302ffd1667fc7ca95af2dd5f3881ab0c41590ec0392f5e7e"
 reason = "macOS-only notifications (permission asked at start, posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
 
 [unmapped_sources."crates/ngteams/src/mac_app.rs"]
-sha256 = "af59552d3453808f0ad7e01e50db8271599bb54e7968bd8615e7083cf40fba1e"
+sha256 = "85a72e3ddb8865a497b061d6d027586b0b527b72a0afb92bbb7326186fc98218"
 reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the user's tool folders added to PATH at start (their merge unit-tested natively by the macOS portability workflow); no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
