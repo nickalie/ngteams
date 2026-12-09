@@ -266,6 +266,11 @@ name = "qa_theme_settings_window"
 harness = false
 
 [[test]]
+# QA of task 1400: the app language switch and list, and the settings file across restarts, in the UI sandbox
+name = "qa_language_settings_window"
+harness = false
+
+[[test]]
 # QA of task 525: a message with several files, its grid of file cards, their actions and odd shapes, in the UI sandbox
 name = "qa_file_grid_window"
 harness = false
