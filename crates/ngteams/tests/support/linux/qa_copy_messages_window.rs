@@ -14,9 +14,9 @@
 //!   replies).
 //! - **Select all** (Ctrl+A) in the message list, then Ctrl+C.
 //!
-//! Every name, id and text is made up, and all messages are from earlier days (the mock's clock). Screenshots are kept
-//! under `target/ui-shots/qa1192-*.png`; `QA1192_EVIDENCE` names a directory that gets a copy of each, each copy and
-//! the results. Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
+//! Every name, id and text is made up, and all messages are from earlier days (the mock's clock), except one of the
+//! times chat from today. Screenshots are kept under `target/ui-shots/qa1192-*.png`; `QA1192_EVIDENCE` names a
+//! directory that gets a copy of each, each copy and the results. Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
 use std::fmt::Write as _;
 use std::io::{self, Write as _};

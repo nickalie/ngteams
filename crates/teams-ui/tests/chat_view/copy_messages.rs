@@ -298,30 +298,46 @@ fn a_call_s_end_a_card_and_a_member_added_copy_as_teams_copies_them() {
     assert!(!html.contains("Swift") && !html.contains("b64"), "{html}");
 }
 
+/// A message of a kind this build can't show: from b (`unsupported`), or from the thread itself (`unsupported-event`).
+fn unsupported(id: &str, at: i64, kind: &str) -> teams_store::Message {
+    let mut unsupported = message(id, LAB_B, "", at);
+    unsupported.message_type = kind.to_owned();
+    unsupported
+}
+
 #[test]
 fn the_rows_with_no_selectable_text_show_as_selected_while_all_of_them_is() {
+    let mut deleted = message("5", LAB_B, "<p>gone</p>", NOON + 4 * MINUTE);
+    deleted.delete_time = Some(NOON + 5 * MINUTE);
     let rig = rig_with(vec![
         message("1", LAB_B, "<p>before</p>", NOON),
         call_ended("2", NOON + MINUTE),
         card("3", NOON + 2 * MINUTE),
-        added("4", NOON + 150_000),
-        message("5", LAB_B, "<p>after</p>", NOON + 3 * MINUTE),
+        added("4", NOON + 3 * MINUTE),
+        deleted,
+        unsupported("6", NOON + 5 * MINUTE, "Event/MadeUpKind"),
+        unsupported("7", NOON + 6 * MINUTE, "ThreadActivity/MadeUpKind"),
+        message("8", LAB_B, "<p>after</p>", NOON + 7 * MINUTE),
     ]);
     let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
     let selection = cx.update(|_, cx| view.read(cx).text_selection().clone());
     let shown = |cx: &mut VisualTestContext| {
         draw(cx);
         [
-            cx.debug_bounds("selected-words-2").is_some(),
-            cx.debug_bounds("selected-over-3").is_some(),
-            cx.debug_bounds("selected-words-4").is_some(),
+            "selected-words-2",
+            "selected-over-3",
+            "selected-words-4",
+            "selected-words-5",
+            "selected-over-6",
+            "selected-over-7",
         ]
+        .map(|selector| cx.debug_bounds(selector).is_some())
     };
-    assert_eq!(shown(cx), [false; 3]);
-    selection.select(spot("1", NOON, &[0], 2), spot("5", NOON + 3 * MINUTE, &[0], 2));
-    assert_eq!(shown(cx), [true; 3]);
+    assert_eq!(shown(cx), [false; 6]);
+    selection.select(spot("1", NOON, &[0], 2), spot("8", NOON + 7 * MINUTE, &[0], 2));
+    assert_eq!(shown(cx), [true; 6]);
     selection.select(spot("1", NOON, &[0], 2), spot("3", NOON + 2 * MINUTE, &[], 0));
-    assert_eq!(shown(cx), [true, false, false]);
+    assert_eq!(shown(cx), [true, false, false, false, false, false]);
 }
 
 #[test]
@@ -357,5 +373,26 @@ fn a_list_copies_as_a_list_in_the_html() {
     assert_eq!(
         html,
         "<span data-teams=\"true\"><ul><li><b>wo</b></li></ul><ol start=\"3\"><li>three</li><li>fo</li></ol></span>"
+    );
+}
+
+#[test]
+fn an_item_with_no_text_keeps_the_numbers_after_it() {
+    let rig = rig_with(vec![
+        message("1", LAB_B, "<p>before</p>", NOON),
+        message(
+            "2",
+            LAB_B,
+            "<ol><li>a</li><li><hr></li><li>c</li><li><hr></li></ol>",
+            NOON + MINUTE,
+        ),
+    ]);
+    let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
+    let selection = cx.update(|_, cx| view.read(cx).text_selection().clone());
+    selection.select(spot("1", NOON, &[0], 2), spot("2", NOON + MINUTE, &[0, 2, 0], 1));
+    let (_, html) = copy(&view, cx);
+    assert!(
+        html.contains("<ol><li>a</li><li></li><li>c</li></ol>&nbsp;</span>"),
+        "{html}"
     );
 }

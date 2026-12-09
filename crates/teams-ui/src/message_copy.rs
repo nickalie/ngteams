@@ -1,7 +1,7 @@
 //! What a copy of selected message text puts on the clipboard, as Teams puts it: plain text and HTML.
 //!
 //! - **A selection inside one message** copies only the selected text ([`crate::selection::TextSelection::copied`]),
-//!   each unit's part a line, and the same parts as HTML paragraphs.
+//!   each unit's part a line, and the same parts as HTML paragraphs (a list's items as a `ul` or `ol`).
 //! - **A selection over several messages** copies each message from the first to the last whole, as Teams does:
 //!   a header line `[<time>] <name>` (Teams' `[{{timestamp}}] {{name}}`, the time in Teams' locale formats,
 //!   `crate::copy_time`), a channel post's subject, the text (a reply's quote as its sender's name over what it
@@ -10,9 +10,9 @@
 //!   …" for a card alone). A system line (Teams' "control" item: a call's end, a member added) copies its header and
 //!   its row's words, then `\r\n`. A deleted message copies its header alone. A recording's or a transcript's card
 //!   and a channel's meeting copy nothing.
-//! - **Plain text** is Teams' `innerText` of its copy: the parts of a message a line each, then a line of one space
-//!   (its no-break space); **HTML** is each message as a `span` of paragraphs with a no-break space after it, all in
-//!   a `<span data-teams="true">`.
+//! - **Plain text** is Teams' `innerText` of its copy: the parts of a message a line each (a list's items without
+//!   their markers, which `innerText` leaves out), then a line of one space (its no-break space); **HTML** is each
+//!   message as a `span` of paragraphs and lists with a no-break space after it, all in a `<span data-teams="true">`.
 //! - **Only the sanitized model is read**: the HTML is written from `rich_text`'s laid-out blocks, its text escaped and
 //!   only the model's own links (`http`, `https` or `mailto`) kept, never from a message's raw content.
 
@@ -23,7 +23,7 @@ use std::ops::Range;
 use gpui::ClipboardItem;
 use teams_proto::chat::Marks;
 
-use crate::rich_text::{self, Block, ListBlock, Rendered, TextBlock, Unit};
+use crate::rich_text::{self, ListBlock, Rendered, Shape, TextBlock, Unit};
 
 /// The clipboard's MIME type of the HTML form, the key it has in the clipboard item's metadata (as GPUI's Linux
 /// clipboard reads another program's HTML).
@@ -103,7 +103,7 @@ impl WholeMessage<'_> {
         })
     }
 
-    /// It as HTML: a `span` of paragraphs and a no-break space after them.
+    /// It as HTML: a `span` of paragraphs and lists and a no-break space after them.
     fn html(&self) -> String {
         let mut html = String::from("<span>");
         paragraph(&mut html, &escape(&self.header));
@@ -111,7 +111,7 @@ impl WholeMessage<'_> {
             paragraph(&mut html, &format!("<b>{}</b>", escape(subject)));
         }
         if let Some(rendered) = self.rendered {
-            html.push_str(&blocks_html(&rendered.blocks, &|unit| {
+            html.push_str(&shapes_html(&rich_text::shapes(rendered), &|unit| {
                 let quoted_by = unit.quoted_by.map(|name| format!("<strong>{}</strong>", escape(name)));
                 quoted_by.into_iter().chain([unit.copied_html(0..unit.len())]).collect()
             }));
@@ -174,11 +174,11 @@ enum Part {
     List(String),
 }
 
-/// `blocks` (a message's, laid out) as HTML: each unit's paragraphs as `unit_html` gives them, and a list as a list
+/// `shapes` (a message's, laid out) as HTML: each unit's paragraphs as `unit_html` gives them, and a list as a list
 /// (Teams' copy renders a message's own content, so a list stays `ul` or `ol` with its items).
 #[must_use]
-pub fn blocks_html(blocks: &[Block], unit_html: &UnitHtml<'_>) -> String {
-    parts_html(&block_parts(blocks, &mut Vec::new(), unit_html))
+pub fn shapes_html(shapes: &[Shape<'_>], unit_html: &UnitHtml<'_>) -> String {
+    parts_html(&shape_parts(shapes, unit_html))
 }
 
 fn parts_html(parts: &[Part]) -> String {
@@ -192,50 +192,43 @@ fn parts_html(parts: &[Part]) -> String {
     html
 }
 
-/// The parts of `blocks` at `path` among the message's blocks (as `rich_text::units` places them).
-fn block_parts(blocks: &[Block], path: &mut Vec<usize>, unit_html: &UnitHtml<'_>) -> Vec<Part> {
+fn shape_parts(shapes: &[Shape<'_>], unit_html: &UnitHtml<'_>) -> Vec<Part> {
     let mut parts = Vec::new();
-    for (at, block) in blocks.iter().enumerate() {
-        path.push(at);
-        match block {
-            Block::List(list) => parts.extend(list_html(list, path, unit_html).map(Part::List)),
-            Block::Forward(forward) => parts.extend(block_parts(&forward.blocks, path, unit_html)),
-            _ => {
-                for unit in rich_text::block_units(block, path) {
-                    parts.extend(unit_html(&unit).into_iter().map(Part::Paragraph));
-                }
-            }
+    for shape in shapes {
+        match shape {
+            Shape::Unit(unit) => parts.extend(unit_html(unit).into_iter().map(Part::Paragraph)),
+            Shape::List { list, items } => parts.extend(list_html(list, items, unit_html).map(Part::List)),
         }
-        path.pop();
     }
     parts
 }
 
-/// `list` as `ul` or `ol` of the items that give anything, numbered from its first such item; `None` without any.
-fn list_html(list: &ListBlock, path: &mut Vec<usize>, unit_html: &UnitHtml<'_>) -> Option<String> {
-    let mut first = None;
-    let mut items = String::new();
-    for (index, item) in list.items.iter().enumerate() {
-        path.push(index);
-        let parts = block_parts(item, path, unit_html);
-        path.pop();
-        let inner = match parts.as_slice() {
-            [] => continue,
-            [Part::Paragraph(inner)] => inner.clone(),
-            parts => parts_html(parts),
-        };
-        first.get_or_insert(index);
-        let _ = write!(items, "<li>{inner}</li>");
+/// `list` as `ul` or `ol` of its items from the first to the last that gives anything, numbered from the first of
+/// them; `None` without any. An item between them that gives nothing (a picture) stays as an empty item, so the
+/// numbers after it are the drawn ones.
+fn list_html(list: &ListBlock, items: &[Vec<Shape<'_>>], unit_html: &UnitHtml<'_>) -> Option<String> {
+    let inners: Vec<Option<String>> = items
+        .iter()
+        .map(|item| match shape_parts(item, unit_html).as_slice() {
+            [] => None,
+            [Part::Paragraph(inner)] => Some(inner.clone()),
+            parts => Some(parts_html(parts)),
+        })
+        .collect();
+    let from = inners.iter().position(Option::is_some)?;
+    let to = inners.iter().rposition(Option::is_some)?;
+    let mut html = String::new();
+    for inner in inners.get(from..=to).unwrap_or_default() {
+        let _ = write!(html, "<li>{}</li>", inner.as_deref().unwrap_or_default());
     }
-    let first = first?;
     if !list.ordered {
-        return Some(format!("<ul>{items}</ul>"));
+        return Some(format!("<ul>{html}</ul>"));
     }
-    let start = u64::from(list.start) + u64::try_from(first).unwrap_or(u64::MAX);
+    let start = u64::from(list.start) + u64::try_from(from).unwrap_or(u64::MAX);
     Some(if start == 1 {
-        format!("<ol>{items}</ol>")
+        format!("<ol>{html}</ol>")
     } else {
-        format!("<ol start=\"{start}\">{items}</ol>")
+        format!("<ol start=\"{start}\">{html}</ol>")
     })
 }
 

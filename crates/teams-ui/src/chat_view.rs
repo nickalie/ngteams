@@ -6637,7 +6637,12 @@ fn selected_words(words: AnyElement, item: &MessageItem, selection: &TextSelecti
 }
 
 /// `content` under the selection's colour while all of `item` is selected (a card draws its own background).
-fn selected_over(content: AnyElement, item: &MessageItem, selection: &TextSelection, palette: Palette) -> AnyElement {
+pub(super) fn selected_over(
+    content: AnyElement,
+    item: &MessageItem,
+    selection: &TextSelection,
+    palette: Palette,
+) -> AnyElement {
     if !selection.covers(&message_key(item)) {
         return content;
     }

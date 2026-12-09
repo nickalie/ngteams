@@ -309,7 +309,7 @@ impl TextSelection {
             return None;
         }
         let lines: Vec<String> = units.iter().map(|(unit, range)| unit.copied(range.clone())).collect();
-        let html = message_copy::blocks_html(&rendered.blocks, &|unit| {
+        let html = message_copy::shapes_html(&rich_text::shapes(rendered), &|unit| {
             units
                 .iter()
                 .filter(|(selected, _)| selected.path == unit.path)

@@ -225,22 +225,25 @@ impl ChatView {
                     self.meeting_join(&item.id, call, cx),
                 ))
                 .into_any_element(),
-            Body::UnsupportedEvent(_) => div()
-                .w_full()
-                .py_2()
-                .flex()
-                .justify_center()
-                .text_xs()
-                .text_color(rgb(palette.muted_foreground))
-                .debug_selector(selector)
-                .child(web_line(
+            Body::UnsupportedEvent(_) => {
+                let line = web_line(
                     &format!("unsupported-{}", item.id),
                     UNSUPPORTED,
                     &item.id,
                     web_chat_link(&self.conversation),
                     palette,
-                ))
-                .into_any_element(),
+                );
+                div()
+                    .w_full()
+                    .py_2()
+                    .flex()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(palette.muted_foreground))
+                    .debug_selector(selector)
+                    .child(super::selected_over(line, item, &self.text_selection, palette))
+                    .into_any_element()
+            }
             Body::Text(_) | Body::Deleted | Body::Cards(_) | Body::Meeting(_) | Body::Unsupported(_) => {
                 div().into_any_element()
             }

@@ -529,71 +529,106 @@ impl Unit<'_> {
 #[must_use]
 pub fn units(rendered: &Rendered) -> Vec<Unit<'_>> {
     let mut units = Vec::new();
-    collect_units(&rendered.blocks, &mut Vec::new(), &mut units);
+    flatten(shapes(rendered), &mut units);
     units
 }
 
-/// The units of `block` at `path` among its message's blocks, in reading order (see [`units`]).
+/// A part of a message's units with its lists kept, as a copy's HTML lays them out ([`shapes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shape<'r> {
+    Unit(Unit<'r>),
+    /// A list and each of its items' shapes, an item that gives no unit (a picture) as an empty one.
+    List {
+        list: &'r ListBlock,
+        items: Vec<Vec<Shape<'r>>>,
+    },
+}
+
+/// The units of `rendered` as [`units`] gives them, each list's items kept in the list.
 #[must_use]
-pub fn block_units<'r>(block: &'r Block, path: &[usize]) -> Vec<Unit<'r>> {
-    let mut units = Vec::new();
-    collect_block_units(block, &mut path.to_vec(), &mut units);
-    units
+pub fn shapes(rendered: &Rendered) -> Vec<Shape<'_>> {
+    let mut shapes = Vec::new();
+    collect_shapes(&rendered.blocks, &mut Vec::new(), &mut shapes);
+    shapes
 }
 
-/// `blocks`' units into `units`, their paths as [`blocks`] places them.
-fn collect_units<'r>(blocks: &'r [Block], path: &mut Vec<usize>, units: &mut Vec<Unit<'r>>) {
+fn flatten<'r>(shapes: Vec<Shape<'r>>, units: &mut Vec<Unit<'r>>) {
+    for shape in shapes {
+        match shape {
+            Shape::Unit(unit) => units.push(unit),
+            Shape::List { items, .. } => items.into_iter().for_each(|item| flatten(item, units)),
+        }
+    }
+}
+
+fn first_unit<'s, 'r>(shapes: &'s mut [Shape<'r>]) -> Option<&'s mut Unit<'r>> {
+    shapes.iter_mut().find_map(|shape| match shape {
+        Shape::Unit(unit) => Some(unit),
+        Shape::List { items, .. } => items.iter_mut().find_map(|item| first_unit(item)),
+    })
+}
+
+/// `blocks`' shapes into `shapes`, their units' paths as [`blocks`] places them.
+fn collect_shapes<'r>(blocks: &'r [Block], path: &mut Vec<usize>, shapes: &mut Vec<Shape<'r>>) {
     for (at, block) in blocks.iter().enumerate() {
         path.push(at);
-        collect_block_units(block, path, units);
+        collect_block_shapes(block, path, shapes);
         path.pop();
     }
 }
 
-/// `block`'s units into `units`, `path` its own.
-fn collect_block_units<'r>(block: &'r Block, path: &mut Vec<usize>, units: &mut Vec<Unit<'r>>) {
+/// `block`'s shapes into `shapes`, `path` its own.
+fn collect_block_shapes<'r>(block: &'r Block, path: &mut Vec<usize>, shapes: &mut Vec<Shape<'r>>) {
     match block {
-        Block::Text(text) => units.push(Unit {
+        Block::Text(text) => shapes.push(Shape::Unit(Unit {
             path: path.clone(),
             quoted_by: None,
             text: UnitText::Paragraph(text),
-        }),
+        })),
         Block::Quote(QuoteBlock {
             blocks, sender_name, ..
         }) => {
-            let first = units.len();
-            collect_units(blocks, path, units);
-            if let Some(unit) = units.get_mut(first) {
+            let first = shapes.len();
+            collect_shapes(blocks, path, shapes);
+            if let Some(unit) = shapes.get_mut(first..).and_then(first_unit) {
                 unit.quoted_by = sender_name.as_deref();
             }
         }
-        Block::Forward(ForwardBlock { blocks }) => collect_units(blocks, path, units),
+        Block::Forward(ForwardBlock { blocks }) => collect_shapes(blocks, path, shapes),
         Block::List(list) => {
-            for (index, item) in list.items.iter().enumerate() {
-                path.push(index);
-                collect_units(item, path, units);
-                path.pop();
-            }
+            let items = list
+                .items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    path.push(index);
+                    let mut item_shapes = Vec::new();
+                    collect_shapes(item, path, &mut item_shapes);
+                    path.pop();
+                    item_shapes
+                })
+                .collect();
+            shapes.push(Shape::List { list, items });
         }
         Block::Table(table) => {
             for (index, row) in table.rows.iter().enumerate() {
                 path.push(index);
                 for (column, cell) in row.iter().enumerate() {
                     path.push(column);
-                    collect_units(&cell.blocks, path, units);
+                    collect_shapes(&cell.blocks, path, shapes);
                     path.pop();
                 }
                 path.pop();
             }
         }
-        Block::Code(code) => units.extend(code.lines.iter().enumerate().map(|(index, line)| {
+        Block::Code(code) => shapes.extend(code.lines.iter().enumerate().map(|(index, line)| {
             let mut path = path.clone();
             path.push(index);
-            Unit {
+            Shape::Unit(Unit {
                 path,
                 quoted_by: None,
                 text: UnitText::Code(line.shown().0),
-            }
+            })
         })),
         Block::Picture(_) | Block::Rule => {}
     }

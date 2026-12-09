@@ -161,7 +161,7 @@ fn a_drag_selects_across_runs_paragraphs_and_messages() {
     redraw(cx);
     assert_eq!(
         copied(&selection, &messages).as_deref(),
-        Some("[1] Lab A\nplain bold link x = 1\nsecond line\n\n[2] Lab A\nnext message")
+        Some("[1] Lab A\nplain bold link x = 1\nsecond line\n \n[2] Lab A\nnext message\n ")
     );
     // a click elsewhere lets it go
     cx.simulate_click(next, Modifiers::none());
