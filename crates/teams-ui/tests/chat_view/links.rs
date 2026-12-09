@@ -98,8 +98,14 @@ fn someone_else_s_card_has_no_close_mark() {
     let rig = rig_with(vec![stored]);
     let (written_trace, _) = trace();
     let (_view, cx) = chat_window(&rig, written_trace);
-    assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
+    let card = bounds(cx, &format!("link-preview-{ID}-0")).expect("the preview's card");
     assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+    let title = bounds(cx, &format!("link-preview-title-{ID}-0")).expect("its title");
+    assert_eq!(
+        card.right() - title.right(),
+        px(12.0),
+        "with no mark, the title keeps the full width: {title:?} {card:?}"
+    );
 }
 
 #[test]

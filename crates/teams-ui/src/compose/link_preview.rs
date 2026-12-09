@@ -203,7 +203,7 @@ impl Compose {
                     crate::link_preview::card("compose", shown, Some(source), palette).removable(
                         "compose-link-preview-remove",
                         RemovePreview::new(move |_, _, cx| {
-                            compose.update(cx, Compose::remove_link_preview).ok();
+                            let _ = compose.update(cx, Compose::remove_link_preview);
                         }),
                     ),
                 )

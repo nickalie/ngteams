@@ -40,7 +40,7 @@ pub const CLOSE_MARK: f32 = 28.0;
 /// The tooltip and accessible name of a card's close mark (Teams' "Remove URL Preview").
 pub const REMOVE_PREVIEW: &str = "Remove URL preview";
 
-/// What a card's close mark calls with the card's link: the view that drew it asks the engine to take the preview off.
+/// What a card's close mark calls with the card's link: the view that drew it takes the preview off.
 #[derive(Clone)]
 pub struct RemovePreview(Rc<Remove>);
 
