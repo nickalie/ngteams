@@ -78,7 +78,7 @@ pub(super) fn teams_time(ms: i64, locale: &str, cycle: HourCycle) -> String {
     let british = locale.starts_with("en_GB");
     let (hour, minute) = (at.hour(), at.minute());
     let time = if matches!(cycle, HourCycle::TwentyFour) {
-        format!("{hour}:{minute:02}")
+        format!("{hour:02}:{minute:02}")
     } else {
         let half = if hour < 12 { "AM" } else { "PM" };
         let half = if british { half.to_lowercase() } else { half.to_owned() };
