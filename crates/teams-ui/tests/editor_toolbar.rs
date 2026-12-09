@@ -8,7 +8,7 @@ use gpui::{
 };
 use teams_proto::chat::{FontSize, Marks, Rgb};
 use teams_ui::editor::Editor;
-use teams_ui::editor::doc::{Block, Doc, Kind, Pos};
+use teams_ui::editor::doc::{Block, Doc, Kind};
 use teams_ui::editor::toolbar::{FONT_COLOURS, FormatBar, FormatBarEvent, HIGHLIGHTS};
 
 struct Host {
@@ -224,7 +224,10 @@ fn keyboard_navigation_selects_characters_words_lines_and_the_whole_document() {
     cx.simulate_keystrokes("left ctrl-left ctrl-shift-right");
     assert_eq!(cx.update(|_, cx| editor.read(cx).selected_text()), "alpha");
     cx.simulate_keystrokes("ctrl-home ctrl-right");
-    assert_eq!(cx.update(|_, cx| editor.read(cx).selection().head), Pos::new(0, 5));
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).selection().head),
+        teams_ui::editor::doc::Pos::new(0, 5)
+    );
     cx.simulate_keystrokes("ctrl-home down shift-end");
     assert_eq!(cx.update(|_, cx| editor.read(cx).selected_text()), "гамма delta");
     cx.simulate_keystrokes("right shift-home");
