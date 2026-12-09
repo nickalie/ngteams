@@ -653,7 +653,7 @@ reason = "Linux-only D-Bus camera and screen-cast portal boundary, selected by c
 context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4" }
 
 [unmapped_sources_windows."crates/teams-signin/src/engine.rs"]
-sha256 = "4770ca42f017d9a03fe9782ba5b624a7eef7f67d8831178a0a3eb6cd0fd22c8b"
+sha256 = "9237253883fb4cb137fcfae816a6df87a2d867ab7e571552709550bfb9fe2111"
 reason = "Linux-only WPE/GPUI sign-in source selected by the cfg(target_os = \"linux\") module roots; absent from native Windows compilation and still required by the Linux source inventory."
 context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df53846b0374dd01e253d50b69d5f4e8d91e47" }
 
@@ -668,24 +668,24 @@ reason = "Linux-only WPE/GPUI sign-in source selected by the cfg(target_os = \"l
 context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df53846b0374dd01e253d50b69d5f4e8d91e47" }
 
 [unmapped_sources_windows."crates/teams-signin/src/view.rs"]
-sha256 = "11e821afb953b4609bc90d9f1e473cd491f147db74b8dbd8970655078dad90d2"
+sha256 = "24eb4d86077378f043f17e4a1483edc5efd951be302af79c92cfb63b0cb5e579"
 reason = "Linux-only WPE/GPUI sign-in source selected by the cfg(target_os = \"linux\") module roots; absent from native Windows compilation and still required by the Linux source inventory."
 context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df53846b0374dd01e253d50b69d5f4e8d91e47" }
 
 [unmapped_sources_windows."crates/teams-signin/src/window.rs"]
-sha256 = "92f8e8f9180cf0eedc7496093005a4bd9708c8430fa5494d3224fbe2734207f4"
+sha256 = "4744b69074bd7a0458b758b9e15e6dc20833ca1703f0538d6070de9c6be93bda"
 reason = "Linux-only WPE/GPUI sign-in source selected by the cfg(target_os = \"linux\") module roots; absent from native Windows compilation and still required by the Linux source inventory."
 context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df53846b0374dd01e253d50b69d5f4e8d91e47" }
 
 [unmapped_sources_windows."crates/teams-ui/src/notify/linux.rs"]
-sha256 = "8f370417b25e70bf049a4c8d5179f60cfa75883041eab9ead9c08117cbc47b13"
+sha256 = "bb68f1d1edbd80c24d20621a24b2feb9962bd78426a225ba3a7f58ef64016eac"
 reason = "Linux-only freedesktop notification D-Bus transport; notify.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd", "crates/teams-ui/src/notify.rs" = "2a6cf6e92ebfacc6fb404b74d6bdc822ae7727d85c7c8bed11fc7f94d1f7b310" }
+context = { "crates/teams-ui/src/lib.rs" = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b", "crates/teams-ui/src/notify.rs" = "662b601c7316eeee90b49b2aba9918c53d0c6bb503ebd564ce8720d44af09cc1" }
 
 [unmapped_sources_windows."crates/teams-ui/src/tray/linux.rs"]
-sha256 = "ceed6565f30d059be5e8b6c0901fcba714248fe4ba0998e40c912d90db539ade"
+sha256 = "54d33b118d8468d4f17afb72d7acb8b6d0e32b6a51704b2970935db6c1947def"
 reason = "Linux-only StatusNotifierItem, D-Bus menu and launcher unread transport; tray.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "22ddc224fc4e28995be10ecca16562f602d38c9ef758336a9f6ff9422702a6fd", "crates/teams-ui/src/tray.rs" = "761e00a9301f59539a3edca854dfd467ac83a8f68dcd509ef18e4eaa07d7a1ab" }
+context = { "crates/teams-ui/src/lib.rs" = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b", "crates/teams-ui/src/tray.rs" = "30a48678d4dce2ab872fd9d7328700db0c15f83df2c9daeb09cbf970e28f994d" }
 
 [unmapped_sources_windows."crates/ngteams/src/ctl/socket/unix.rs"]
 sha256 = "ea79c3378f2968223f72f282f2514e5cd6cb8ff57c9d0dc46b9130aa2b7bc50e"
@@ -754,17 +754,17 @@ reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the use
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
 sha256 = "baffb6f4158dd5fb7ee14de9a669c0a4e05548406bbd6d8e3497ad7e30132def"
 reason = "unit-test module included only by meeting_alert.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-ui/src/meeting_alert.rs" = "aee79f9868945318bcc1ccfa4ef128bd0f5a338b69a293de42b9d940e6244e9a" }
+context = { "crates/teams-ui/src/meeting_alert.rs" = "2b228491f39c158b5a64a4ba5168410f2706c7b2d835badbba5d77e1f5a0cde3" }
 
 [unmapped_sources."crates/teams-ui/src/notify/rules/tests.rs"]
 sha256 = "cea3feac6dc770dd6a6cb41536c775a839890be015a15d8d1482b24b1707918d"
 reason = "unit-test module included only by notify/rules.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-ui/src/notify/rules.rs" = "b2c4ea3cc23facbe28841137d3a3a844d195489de2621e4113917bbfc4a49500" }
+context = { "crates/teams-ui/src/notify/rules.rs" = "5e01cfa0f0c04854b8e50fcbe1582f0edb55bc3dd2410d689f025fee61bd3cbc" }
 
 [unmapped_sources."crates/teams-ui/src/meeting_reminder/tests.rs"]
 sha256 = "7a7955ca3a4b8cce2c254bac771408a408d195007d02e6f4fa8ff5ebd76fe04d"
 reason = "unit-test module included only by meeting_reminder.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-ui/src/meeting_reminder.rs" = "ff2e42cbd54ea5a317d18cf9f1cb732d16306911291ff343a11b43a3c822b987" }
+context = { "crates/teams-ui/src/meeting_reminder.rs" = "036bb1dfb8cc64dc0e7bf4689cff13e37bb0a69e03598adead2c456ff890c446" }
 
 [unmapped_sources."crates/teams-proto/src/http/cloud_tests.rs"]
 sha256 = "5ac2530800da410d6459929bb5acf88521f5abc93ef795964589f788805904c8"
