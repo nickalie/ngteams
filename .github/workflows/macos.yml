@@ -79,7 +79,8 @@ jobs:
         run: >-
           cargo test --locked -p ngteams --lib accounts_file::paths && cargo test --locked -p ngteams --test lab_mode
       - name: The user's tool folders added to PATH at start
-        run: cargo test --locked -p ngteams --lib mac_app::
+        run: >-
+          cargo test --locked -p ngteams --lib mac_app::
       - name: Sign-in guard and worker protocol, without a window
         run: cargo test --locked -p teams-signin --lib --test gate -- --test-threads=1
       - name: The sign-in bound's request rules, host list and host gate
