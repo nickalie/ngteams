@@ -71,8 +71,8 @@ const LANGUAGE_LIST: (u32, u32) = (1042, 674);
 /// The list's "Русский" row, with the list open.
 const RUSSIAN_ROW: (u32, u32) = (980, 752);
 
-/// A settings file of a release before the app language (main at 93fbcdd4a), with no `language` key and a value
-/// other than the default for some settings. `first_run` and `ai_features` keep the first-run dialogs away.
+/// A settings file with no `language` key, as releases before the language setting wrote it, and a value other than
+/// the default for some settings. `first_run` and `ai_features` keep the first-run dialogs away.
 const OLD_FILE: &str = r#"send_typing = false
 first_run = "confirmed"
 ai_features = false
