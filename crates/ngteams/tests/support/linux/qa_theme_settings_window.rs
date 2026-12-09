@@ -108,6 +108,7 @@ dark_theme = "high-contrast"
 font_size = 17
 animations = false
 time_format = "24-hour"
+language = "en"
 caption_translate_to = "de"
 caption_translator = { tool = "codex", model = "qa929-captions" }
 recap_summarizer = { tool = "claude", model = "default" }
