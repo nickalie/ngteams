@@ -4109,6 +4109,20 @@ impl ChatView {
         replies
     }
 
+    /// Gives the text selection the keys of the messages the rows show, in order.
+    fn select_among_rows(&mut self) {
+        self.text_selection.set_messages(
+            self.items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Message(message) => Some(message_key(message)),
+                    Item::Pending(pending) => Some(pending_key(pending)),
+                    _ => None,
+                })
+                .collect(),
+        );
+    }
+
     /// Builds the rows again and tells the list which changed.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.translated.0 = self.translation.read(cx).shown();
@@ -4164,16 +4178,7 @@ impl ChatView {
             anchor.restore(&self.list, &items);
         }
         self.items = items;
-        self.text_selection.set_messages(
-            self.items
-                .iter()
-                .filter_map(|item| match item {
-                    Item::Message(message) => Some(message_key(message)),
-                    Item::Pending(pending) => Some(pending_key(pending)),
-                    _ => None,
-                })
-                .collect(),
-        );
+        self.select_among_rows();
         self.note_newest_own(cx);
         if let Some(selected) = &self.selected
             && !self.message_items().any(|item| &item.id == selected)
