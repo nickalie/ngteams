@@ -1000,8 +1000,13 @@ impl Walk<'_> {
         self.run.ok("tab-messages")?;
         let results = self
             .run
-            .until("search", "the search's results", |results| {
-                wanted.iter().all(|(chat, _)| hit(results, chat).is_some())
+            // a translated chat's hit turns to the reader's words only after its store read and translation lookup
+            .until("search", "the search's results in the reader's words", |results| {
+                wanted.iter().all(|(chat, word)| {
+                    hit(results, chat)
+                        .and_then(|hit| hit["snippet"].as_str())
+                        .is_some_and(|snippet| snippet.contains(word))
+                })
             })
             .or_else(|_| self.run.json("search"))?;
         save_text(&format!("{name}.json"), &results.to_string())?;
