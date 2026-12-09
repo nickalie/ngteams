@@ -1278,6 +1278,22 @@ fn a_snippet_loses_its_paragraph_s_blank_ends() {
 }
 
 #[test]
+fn a_snippet_of_several_paragraphs_is_one_line() {
+    let snippet = format!("{MATCH_START}Everyone{MATCH_END}\n\u{a0}\nDas Setup ist {MATCH_START}fertig{MATCH_END}.");
+    let (text, matched) = split_snippet(&snippet);
+    assert_eq!(text, "Everyone Das Setup ist fertig.");
+    let parts: Vec<&str> = matched.iter().map(|range| &text[range.clone()]).collect();
+    assert_eq!(parts, ["Everyone", "fertig"]);
+    // a match across a line break keeps one space; one that is only white space marks nothing
+    let (text, matched) = split_snippet(&format!(
+        "a {MATCH_START}b\n\nc{MATCH_END} {MATCH_START} \n{MATCH_END} d"
+    ));
+    assert_eq!(text, "a b c d");
+    let parts: Vec<&str> = matched.iter().map(|range| &text[range.clone()]).collect();
+    assert_eq!(parts, ["b c"]);
+}
+
+#[test]
 fn a_translated_chat_s_found_message_shows_in_its_language() {
     let rig = seeded();
     {
