@@ -1,7 +1,7 @@
 //! The interface's languages, without a UI kit: English, the text the code is written in and the default, and Russian.
 //!
 //! - **Words by their English text**: a view says what it shows in English and asks [`tr`] for it in the language
-//!   shown; a language's table maps the English text to its own ([`ru`]). A text a table lacks stays English, so a
+//!   shown; a language's table maps the English text to its own (`ru`). A text a table lacks stays English, so a
 //!   missing translation shows the English words rather than nothing. Only the interface's own words are looked up:
 //!   people's names, messages and what Teams sends are never.
 //! - **Words with values**: [`trf`] fills `{0}`, `{1}`… of a template after translating it, so a language may put the
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 pub mod dates;
 mod plurals;
-pub mod ru;
+mod ru;
 
 pub use plurals::{Form, russian_form};
 

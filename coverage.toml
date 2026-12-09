@@ -38,7 +38,7 @@ proto-lab = { lines = 94, functions = 93, regions = 90 }
 teams-ctl = { lines = 99, functions = 100, regions = 98 }
 ngteams-server = { lines = 93, functions = 92, regions = 90 }
 teams-media-types = { lines = 100, functions = 100, regions = 100 }
-teams-l10n = { lines = 90, functions = 90, regions = 90 }
+teams-l10n = { lines = 98, functions = 97, regions = 98 }
 teams-theme = { lines = 100, functions = 100, regions = 100 }
 teams-app = { lines = 96, functions = 95, regions = 96 }
 teams-mobile = { lines = 95, functions = 95, regions = 93 }
@@ -827,6 +827,6 @@ sha256 = "1eb3c51012be3fa12b3305dce6f57c8da97bd71e7b96f1fa731020992bf9b089"
 reason = "documentation and constant tables of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/tests.rs"]
-sha256 = "5de34ef01c15396f2efd9bd6d76db834cb378c6e42b2c6cf84033197e313039f"
+sha256 = "705afe7d81a279e7f1e96ca0c7af9c2e2d271aac51a0d6edc162a357d4051202"
 reason = "unit-test module included only by lib.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-l10n/src/lib.rs" = "2e100224be7d78f53b7954a939011c45508814e480fac54d4f7199440fbee724" }
+context = { "crates/teams-l10n/src/lib.rs" = "68a0b1b81c491ad622fc115f5b7e774bbfc8b03e00c4fce1f36587e4f1ce97f2" }

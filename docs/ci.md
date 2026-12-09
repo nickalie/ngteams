@@ -445,7 +445,7 @@ The [Android check workflow](../.github/workflows/android.yml) has two jobs, `an
 to `main` as the portability workflows, on pull requests, on merge groups, and on each push to a `team/android-*`
 branch. It runs `cargo ndk -t arm64-v8a -t x86_64 -P 29 check` over the Android library (`teams-mobile`) and the
 crates that it links: `teams-sdp`, `teams-platform`, `teams-log`, `teams-store`, `teams-auth`, `teams-proto`,
-`teams-call`, `teams-trouter`, `teams-core`, `teams-media-types`, `teams-theme` and `teams-app`. `teams-core` builds
+`teams-call`, `teams-trouter`, `teams-core`, `teams-media-types`, `teams-theme`, `teams-l10n` and `teams-app`. `teams-core` builds
 with no default features: without `calls` it links no `teams-media`, thus no libwebrtc, GStreamer or GPU code. The
 workspace takes `teams-core` without default features too, and each desktop crate that makes calls turns `calls` on.
 A second step checks the calls build of the library (`teams-mobile` with feature `calls`) for x86_64: `teams-media`

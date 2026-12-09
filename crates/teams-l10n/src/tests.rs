@@ -208,8 +208,16 @@ fn russian_dates_leave_other_directives_and_english_alone() {
         " 3 мая, воскресенье"
     );
     assert_eq!(dates::localize_in(Language::English, "%-d %B", &day), "%-d %B");
-    assert_eq!(dates::month_name(Language::Russian, 11), "Декабрь");
-    assert_eq!(dates::month_name(Language::English, 11), "December");
     assert_eq!(dates::short_weekday(Language::Russian, 6), "вс");
     assert_eq!(dates::short_weekday(Language::English, 0), "Mon");
+}
+
+#[test]
+fn russian_dates_find_the_day_in_every_spelling() {
+    let day = NaiveDate::from_ymd_opt(2026, 12, 7).expect("a Monday");
+    let ru = |format| dates::localize_in(Language::Russian, format, &day).into_owned();
+    for format in ["%d %B", "%_d %B", "%0e %B", "%-e %B", "%_e %B"] {
+        assert!(ru(format).ends_with(" декабря"), "{format}");
+    }
+    assert_eq!(ru("%%d %B"), "%%d декабрь");
 }
