@@ -448,6 +448,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ),
     ("Enter your password to sign in.", "Введите пароль, чтобы войти."),
     ("Own server", "Свой сервер"),
+    ("Microsoft 365", "Microsoft 365"),
     ("Server address", "Адрес сервера"),
     ("User name", "Имя пользователя"),
     ("Password", "Пароль"),

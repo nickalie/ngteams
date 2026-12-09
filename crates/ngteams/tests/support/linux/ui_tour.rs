@@ -1948,7 +1948,12 @@ const STEPS: [Step; 5 + 403 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
             model.change(|settings| settings.language = teams_ui::l10n::Choice::System, cx);
         });
     }),
+    // back in the tour's language after the language steps
     ("chat-12-hour", |shell, window, cx| {
+        let model = shell.read(cx).settings().clone();
+        model.update(cx, |model, cx| {
+            model.change(|settings| settings.language = tour_language(), cx);
+        });
         shell.update(cx, |shell, cx| {
             shell.show_chats(window, cx);
             shell.open_chat(AB_CHAT.to_owned(), window, cx);
@@ -3650,17 +3655,30 @@ fn close_ai_chat(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     type_in_compose(shell, "", window, cx);
 }
 
-/// The General page in the theme `key`, the app language set to English: the language list is usable.
+/// The General page in the theme `key`, the app language set to the tour's (English by default): the language list
+/// is usable.
 fn show_language(shell: &Entity<Shell>, key: &'static str, cx: &mut App) {
     fixed_theme(shell, Some(key), cx);
+    let language = match tour_language() {
+        teams_ui::l10n::Choice::System => teams_ui::l10n::Language::English,
+        teams_ui::l10n::Choice::Fixed(language) => language,
+    };
     let model = shell.read(cx).settings().clone();
     model.update(cx, |model, cx| {
         model.change(
-            |settings| settings.language = teams_ui::l10n::Choice::Fixed(teams_ui::l10n::Language::English),
+            |settings| settings.language = teams_ui::l10n::Choice::Fixed(language),
             cx,
         );
     });
     show_page(shell, Page::General, cx);
+}
+
+/// The language the tour started in: `NGTEAMS_TOUR_LANGUAGE`'s, else the settings' default.
+fn tour_language() -> teams_ui::l10n::Choice {
+    std::env::var(LANGUAGE_ENV)
+        .ok()
+        .and_then(|tag| teams_ui::l10n::Language::from_tag(&tag))
+        .map_or(teams_ui::l10n::Choice::System, teams_ui::l10n::Choice::Fixed)
 }
 
 /// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).

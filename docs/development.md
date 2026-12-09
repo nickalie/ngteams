@@ -1116,7 +1116,7 @@ python3 -B -m unittest discover -s scripts -p test_run_lab.py
 ```
 
 The UI tour accepts `NGTEAMS_TOUR_FILTER=<comma-separated-step-names>` for a focused set of screenshots; include
-any steps that set up the selected views. The `window` sandbox test accepts `NGTEAMS_STARTUP_DEVICES=blocking` or
+any steps that set up the selected views. `NGTEAMS_TOUR_LANGUAGE=ru` runs the tour's app in that language. The `window` sandbox test accepts `NGTEAMS_STARTUP_DEVICES=blocking` or
 `deferred` to time eager versus background native device discovery around the same mock-engine startup and first
 window. Each run supplies a fresh empty `GST_REGISTRY` file; append `-slow` to either mode to add a synthetic
 three-second discovery delay.
