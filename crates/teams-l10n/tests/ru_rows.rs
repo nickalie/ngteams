@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use teams_l10n::ru;
@@ -520,17 +521,18 @@ fn calls(tokens: &[Token]) -> Vec<Call<'_>> {
     found
 }
 
-/// A function's parameters (without `self`), whether it takes `self`, its body's token range in its file, the calls
-/// in its body, and the names its body binds again and those it binds to a closure, each with the index in its file
-/// from where the binding holds.
+/// A function or a closure that a `let` names: its parameters (without `self`), whether it takes `self`, its body's
+/// token range in its file, the calls in its body, and the names its body binds again, each with the index in its
+/// file from where the binding holds. A closure has the token range where its name holds: from the end of its `let`
+/// to the end of the block that holds it.
 struct Function<'a> {
     name: &'a str,
     parameters: Vec<Option<&'a str>>,
     receiver: bool,
-    body: std::ops::Range<usize>,
+    body: Range<usize>,
     calls: Vec<Call<'a>>,
     bound: Vec<(&'a str, usize)>,
-    closures: Vec<(&'a str, usize)>,
+    scope: Option<Range<usize>>,
 }
 
 impl Function<'_> {
@@ -546,8 +548,9 @@ impl Function<'_> {
 }
 
 /// The names that a body (from index `start` of its file) binds, each with the index from where it holds: after a
-/// `let` statement, at the block of an `if let` or a `while let`, after a `for`, a closure's bars or a `match` arm's
-/// `=>`. A `let x = x.into();` or an `x.map(|x| …)` keeps the same text, and is no new binding.
+/// `let` statement, at the block of a `let` in a condition (`if let`, `while let`, `&& let`), after a `for`, a
+/// closure's bars or a `match` arm's `=>`. A `let x = x.into();` or an `x.map(|x| …)` keeps the same text, and is no
+/// new binding.
 fn bound(body: &[Token], start: usize) -> Vec<(&str, usize)> {
     let mut found = Vec::new();
     for (at, token) in body.iter().enumerate() {
@@ -558,7 +561,10 @@ fn bound(body: &[Token], start: usize) -> Vec<(&str, usize)> {
                 };
                 let end = statement_end(body, equals);
                 let pattern = &body[at + 1..equals];
-                if matches!(body.get(at.wrapping_sub(1)), Some(Token::Ident(word)) if word == "if" || word == "while") {
+                if !matches!(
+                    body.get(at.wrapping_sub(1)),
+                    None | Some(Token::Punct(';' | '{' | '}' | ']'))
+                ) {
                     (pattern, equals + block(&body[equals..]).unwrap_or(0))
                 } else if let [Token::Ident(name), ..] = pattern
                     && body[equals] == Token::Punct('=')
@@ -665,27 +671,74 @@ fn ends_arm_block(tokens: &[Token], close: usize) -> bool {
     false
 }
 
-/// The names that `let NAME = |…|` binds to a closure in a body (from index `start` of its file), each with the index
-/// from where it holds.
-fn closures(body: &[Token], start: usize) -> Vec<(&str, usize)> {
-    body.windows(4)
-        .enumerate()
-        .filter_map(|(at, window)| match window {
-            [
-                Token::Ident(word),
-                Token::Ident(name),
-                Token::Punct('='),
-                Token::Punct('|') | Token::Ident(_),
-            ] if word == "let" && (window[3] == Token::Punct('|') || window[3] == Token::Ident("move".to_owned())) => {
-                Some((name.as_str(), start + at))
+/// The parameter names of a parameter list: `name: Type`, `mut name: Type`, a closure's bare `name`; `None` for a
+/// pattern.
+fn parameter_names(parameters: Vec<&[Token]>) -> Vec<Option<&str>> {
+    parameters
+        .into_iter()
+        .map(|parameter| match parameter {
+            [Token::Ident(word), Token::Ident(name)]
+            | [Token::Ident(word), Token::Ident(name), Token::Punct(':'), ..]
+                if word == "mut" =>
+            {
+                Some(name.as_str())
             }
+            [Token::Ident(name)] | [Token::Ident(name), Token::Punct(':'), ..] if name != "_" => Some(name.as_str()),
             _ => None,
         })
         .collect()
 }
 
-fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
+/// Each closure that `let NAME = |…| …;` or `let NAME = move |…| …;` binds in a file.
+fn closures(tokens: &[Token]) -> Vec<Function<'_>> {
     let mut found = Vec::new();
+    for at in 0..tokens.len() {
+        let [Token::Ident(word), Token::Ident(name), Token::Punct('='), next, ..] = &tokens[at..] else {
+            continue;
+        };
+        let bar = if *next == Token::Ident("move".to_owned()) {
+            at + 4
+        } else {
+            at + 3
+        };
+        if word != "let" || tokens.get(bar) != Some(&Token::Punct('|')) {
+            continue;
+        }
+        let Some(close) = (bar + 1..tokens.len()).find(|&i| tokens[i] == Token::Punct('|')) else {
+            continue;
+        };
+        let end = statement_end(tokens, at);
+        let body = close..end;
+        found.push(Function {
+            name,
+            parameters: parameter_names(arguments(tokens, bar, close, true)),
+            receiver: false,
+            calls: calls(&tokens[body.clone()]),
+            bound: bound(&tokens[body.clone()], body.start),
+            body,
+            scope: Some(end..block_end(tokens, end)),
+        });
+    }
+    found
+}
+
+/// The index of the bracket that closes the block that holds index `from`.
+fn block_end(tokens: &[Token], from: usize) -> usize {
+    let mut depth = 0usize;
+    for (at, token) in tokens.iter().enumerate().skip(from) {
+        match token {
+            Token::Punct('(' | '[' | '{') => depth += 1,
+            Token::Punct(')' | ']' | '}') if depth == 0 => return at,
+            Token::Punct(')' | ']' | '}') => depth -= 1,
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// Each function and each closure that a `let` names in a file.
+fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
+    let mut found = closures(tokens);
     for at in 0..tokens.len().saturating_sub(2) {
         let (Token::Ident(word), Token::Ident(name)) = (&tokens[at], &tokens[at + 1]) else {
             continue;
@@ -705,15 +758,12 @@ fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
         let receiver = arguments(tokens, open, close, true)
             .first()
             .is_some_and(|first| is_receiver(first));
-        let parameters = arguments(tokens, open, close, true)
-            .into_iter()
-            .filter(|parameter| !is_receiver(parameter))
-            .map(|parameter| match parameter {
-                [Token::Ident(word), Token::Ident(name), Token::Punct(':'), ..] if word == "mut" => Some(name.as_str()),
-                [Token::Ident(name), Token::Punct(':'), ..] => Some(name.as_str()),
-                _ => None,
-            })
-            .collect();
+        let parameters = parameter_names(
+            arguments(tokens, open, close, true)
+                .into_iter()
+                .filter(|parameter| !is_receiver(parameter))
+                .collect(),
+        );
         let Some(body) = (close..tokens.len()).find(|&i| matches!(tokens[i], Token::Punct('{' | ';'))) else {
             continue;
         };
@@ -728,7 +778,7 @@ fn functions(tokens: &[Token]) -> Vec<Function<'_>> {
             body: body..end,
             calls: calls(&tokens[body..end]),
             bound: bound(&tokens[body..end], body),
-            closures: closures(&tokens[body..end], body),
+            scope: None,
         });
     }
     found
@@ -943,6 +993,9 @@ impl<'a> Index<'a> {
                 .entry((source.krate, source.module.as_slice()))
                 .or_insert(from);
             for (index, function) in source.functions.iter().enumerate() {
+                if function.scope.is_some() {
+                    continue;
+                }
                 by_name
                     .entry((source.krate, function.name))
                     .or_default()
@@ -1021,20 +1074,24 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// What `call` at index `at` of source `from` can mean. A closure that its function binds is no helper. A
-    /// definition in the call's own file, or one that its `use` items, its glob imports or its path name, comes first;
+    /// What `call` at index `at` of source `from` can mean: the innermost closure of the name whose scope holds the
+    /// call; else a definition in the call's own file, or one that its `use` items, its glob imports or its path name;
     /// else each definition of the name in the crate.
     fn resolve(&self, call: &Call<'_>, (from, at): (usize, usize), sources: &[Source<'_>]) -> Target {
         let source = &sources[from];
-        let closure = |function: &Function<'_>| {
-            function.body.contains(&at)
-                && function
-                    .closures
-                    .iter()
-                    .any(|&(name, bound)| name == call.name && bound <= at)
-        };
-        if !call.method && call.path.is_empty() && source.functions.iter().any(closure) {
-            return Target::Named(Vec::new());
+        let closure = source
+            .functions
+            .iter()
+            .enumerate()
+            .filter(|(_, function)| {
+                function.name == call.name && function.scope.as_ref().is_some_and(|scope| scope.contains(&at))
+            })
+            .max_by_key(|(_, function)| function.body.start);
+        if let Some((index, _)) = closure
+            && !call.method
+            && call.path.is_empty()
+        {
+            return Target::Named(vec![(from, index)]);
         }
         if let Some(place) = base_places(call.name)
             && !call.method
@@ -1574,7 +1631,8 @@ fn the_scan_reads_every_translated_argument_but_the_listed_ones() {
 }
 
 /// Synthetic files for the helpers that a call names through a glob import, a path or only by a guess, for a
-/// parameter that a `let`, an `if let`, a struct pattern or a closure binds again, and for a local closure.
+/// parameter that a `let`, an `if let`, a let chain, a struct pattern or a closure binds again, and for the scope of a
+/// local closure.
 const PARENT: &str = r#"
         use crate::l10n::tr;
         const OFF: &str = "Off";
@@ -1592,6 +1650,16 @@ const PARENT: &str = r#"
         fn alt(label: &str, other: Option<&str>) -> String {
             if let Some(label) = other { tr(label) } else { String::new() }
         }
+        fn chained(label: &str, on: bool, other: Option<&str>) -> String {
+            if on && let Some(label) = other { tr(label) } else { String::new() }
+        }
+        fn scoped(on: bool) {
+            if on {
+                let state = |words: &str| words.len();
+                state("Not read");
+            }
+            state("A text after a closure's block with no Russian row");
+        }
         fn named(kind: Kind, name: &str) -> String {
             match kind { Kind::Named { name } => tr(name), Kind::Plain => String::new() }
         }
@@ -1605,14 +1673,15 @@ const PARENT: &str = r#"
             shadowed("Not read", true);
             kept("A kept text with no Russian row");
             alt("Not read", Some("Not read either"));
+            chained("Not read", true, Some("Not read either"));
             named(kind, "Not read");
             field(item, "Not read");
             wrap("A wrapped text");
             state(items.collect::<HashMap<_, _>>());
             people::mark("A child module's text with no Russian row");
             crate::people::mark("Not translated");
-            let state = |words| tr(words);
-            state("Not a helper's");
+            let state = |words| state(words);
+            state("A closure's text with no Russian row");
         }
     "#;
 
@@ -1627,6 +1696,7 @@ const ROOT_PEOPLE: &str = r"
 
 const CHILD: &str = r#"
         use super::*;
+        use crate::other::kept;
         struct Stage;
         impl Stage {
             fn state(&self) -> bool { true }
@@ -1634,6 +1704,8 @@ const CHILD: &str = r#"
                 state("A child's text with no Russian row");
                 self.caption("Share");
                 Stage::caption(self, "Typed");
+                kept("An imported name's text");
+                people::mark("Not read");
             }
         }
     "#;
@@ -1661,6 +1733,7 @@ fn a_helper_is_read_through_a_glob_import_and_listed_when_only_its_name_is_known
         file("other.rs", OTHER),
         file("page/people.rs", CHILD_PEOPLE),
         file("people.rs", ROOT_PEOPLE),
+        file("page/child/people.rs", ROOT_PEOPLE),
     ]);
     let read: BTreeSet<&str> = scan.found.iter().map(|(_, label, _)| label.as_str()).collect();
     assert_eq!(
@@ -1668,7 +1741,9 @@ fn a_helper_is_read_through_a_glob_import_and_listed_when_only_its_name_is_known
         BTreeSet::from([
             "A child module's text with no Russian row",
             "A child's text with no Russian row",
+            "A closure's text with no Russian row",
             "A kept text with no Russian row",
+            "A text after a closure's block with no Russian row",
         ]),
         "{:?}",
         scan.found
@@ -1680,15 +1755,15 @@ fn a_helper_is_read_through_a_glob_import_and_listed_when_only_its_name_is_known
             "page.rs: state(items.collect::<HashMap<_,_>>())",
             "page.rs: tr(caption)",
             "page.rs: tr(hint)",
-            "page.rs: tr(label)",
             "page.rs: tr(name)",
-            "page.rs: tr(words)",
             "page.rs: wrap(\"A wrapped text\") of an unknown helper",
             "page/child.rs: caption(\"Share\") of an unknown helper",
             "page/child.rs: caption(\"Typed\") of an unknown helper",
+            "page/child.rs: kept(\"An imported name's text\") of an unknown helper",
         ]
         .into_iter()
         .map(|line| (format!("crates/synthetic/src/{line}"), 1))
+        .chain([("crates/synthetic/src/page.rs: tr(label)".to_owned(), 2)])
         .collect::<BTreeMap<_, _>>()
     );
 }
