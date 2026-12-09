@@ -1,33 +1,55 @@
 //! The Russian interface: each English text the views show and its Russian, as Microsoft Teams' Russian interface
-//! words it («Чат», «Команды», «Календарь»…). A text in two tables takes the first's. A template keeps the English's
-//! `{0}`, `{1}`… (`crate::trf`); a count's words are in [`PLURALS`].
+//! words it («Чат», «Команды», «Календарь»…). A table per area of the app; a text in two tables takes the first's.
+//! A template keeps the English's `{0}`, `{1}`… (`crate::trf`); a count's words are in [`PLURALS`].
 
-/// The words every part of the app shares: the rail's places and common templates.
-const WORDS: &[(&str, &str)] = &[
-    ("Chat", "Чат"),
-    ("Teams", "Команды"),
-    ("Calendar", "Календарь"),
-    ("Settings", "Параметры"),
-    ("Follow the system", "Как в системе"),
-    ("{0} of {1}", "{0} из {1}"),
-];
-
-/// A count's words shared by the app.
-const COUNTS: &[(&str, [&str; 3])] = &[
-    ("{0} minutes", ["{0} минута", "{0} минуты", "{0} минут"]),
-    ("{0} messages", ["{0} сообщение", "{0} сообщения", "{0} сообщений"]),
-];
+mod app;
+mod calendar;
+mod calls;
+mod chat;
+mod common;
+mod settings;
+mod shell;
+mod teams;
+mod workflows;
 
 /// Every table, the first one's text winning.
-pub const TABLES: &[&[(&str, &str)]] = &[WORDS];
+pub const TABLES: &[&[(&str, &str)]] = &[
+    common::WORDS,
+    shell::WORDS,
+    chat::WORDS,
+    settings::WORDS,
+    calendar::WORDS,
+    calls::WORDS,
+    teams::WORDS,
+    workflows::WORDS,
+    app::WORDS,
+];
 
 /// Every table of a count's words: the English `other` form [`crate::plural`] is given, and Russian's one, few and
 /// many forms; the first one's forms winning.
-pub const PLURALS: &[&[(&str, [&str; 3])]] = &[COUNTS];
+pub const PLURALS: &[&[(&str, [&str; 3])]] = &[
+    common::PLURALS,
+    shell::PLURALS,
+    chat::PLURALS,
+    settings::PLURALS,
+    calendar::PLURALS,
+    calls::PLURALS,
+    teams::PLURALS,
+    workflows::PLURALS,
+    app::PLURALS,
+];
 
 /// Words that mean different things in different places (`crate::trc`): the place, the English and its Russian there.
 pub const IN_CONTEXT: &[(&str, &str, &str)] = &[
     ("call", "Speaker", "Докладчик"),
+    ("call", "Start", "Запустить"),
+    ("call", "End", "Завершить"),
+    ("date range", "To", "До"),
+    // the UI kit's date pickers format with `jiff`, which names months and weekdays in English only: numbers instead
+    ("date picker", "%a %-m/%-d/%Y", "%d.%m.%Y"),
+    ("date picker", "%-m/%-d/%Y", "%d.%m.%Y"),
+    ("date picker", "%B %-d, %Y", "%d.%m.%Y"),
+    ("date picker", "%A, %B %-d, %Y", "%d.%m.%Y"),
     ("transcript", "Speaker", "Говорящий"),
     ("event", "Private", "Частное"),
     ("recurrence", "On", "Дни недели"),

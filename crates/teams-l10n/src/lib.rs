@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 pub mod dates;
 mod plurals;
-mod ru;
+pub mod ru;
 
 pub use plurals::{Form, russian_form};
 
