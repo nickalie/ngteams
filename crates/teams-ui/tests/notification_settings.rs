@@ -524,6 +524,40 @@ fn manage_status_notifications_lists_follows_adds_and_removes_them() {
 }
 
 #[test]
+fn manage_status_notifications_and_back_open_at_their_top() {
+    let rig = Rig::start();
+    rig.core.status_follows.lock().unwrap().extend((0..40).map(|n| {
+        follow(
+            &format!("8:orgid:00000000-0000-4000-8000-{n:012}"),
+            &format!("contact-{n}"),
+        )
+    }));
+    let mut page = opened(&rig);
+    page.cx.simulate_resize(size(px(1400.0), px(300.0)));
+    let view = page.view.clone();
+    let scrolled = |page: &mut Opened| {
+        page.settle();
+        page.cx.read(|cx| view.read(cx).page_scroll_top())
+    };
+    page.cx.read(|cx| page.view.read(cx).scroll_to_end());
+    assert!(scrolled(&mut page) > 0.0, "the page is taller than the window");
+    page.cx
+        .update(|_, cx| page.view.update(cx, SettingsView::open_status_page));
+    assert!(
+        scrolled(&mut page).abs() < f32::EPSILON,
+        "the sub-page opens at its top"
+    );
+    page.cx.read(|cx| page.view.read(cx).scroll_to_end());
+    assert!(scrolled(&mut page) > 0.0, "the sub-page is taller than the window");
+    page.cx
+        .update(|_, cx| page.view.update(cx, SettingsView::close_status_page));
+    assert!(
+        scrolled(&mut page).abs() < f32::EPSILON,
+        "the page opens at its top again"
+    );
+}
+
+#[test]
 fn the_follows_that_could_not_be_read_offer_try_again() {
     let rig = Rig::start();
     *rig.core.status_follows_unread.lock().unwrap() = true;

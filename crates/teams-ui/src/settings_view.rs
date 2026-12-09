@@ -694,9 +694,13 @@ impl SettingsView {
         }
     }
 
-    /// All pages share one scroll handle, so a page opens at its top only when the handle goes back there.
     fn turn_to(&mut self, page: Page) {
         self.page = page;
+        self.to_top();
+    }
+
+    /// All pages and sub-pages share one scroll handle, so each opens at its top only when the handle goes back there.
+    fn to_top(&self) {
         self.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 

@@ -74,6 +74,7 @@ impl SettingsView {
             found: None,
             said: None,
         });
+        self.to_top();
         self.read_follows(cx);
         cx.notify();
     }
@@ -83,6 +84,7 @@ impl SettingsView {
         if let Some(page) = self.notifications.as_mut()
             && page.status.take().is_some()
         {
+            self.to_top();
             cx.notify();
         }
     }
