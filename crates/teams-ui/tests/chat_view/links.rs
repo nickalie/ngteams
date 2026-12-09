@@ -232,3 +232,44 @@ fn a_removal_queued_in_another_view_turns_the_preview_of_the_box_s_edit_off() {
     // the edit's send would else turn the removed preview on again
     assert!(cx.update(|_, cx| compose.read(cx).shown_link_preview().is_none()));
 }
+
+#[test]
+fn the_read_only_app_draws_an_own_card_without_its_close_mark() {
+    let (mut stored, _) = link_message();
+    stored.sender = Some(LAB_A.to_owned());
+    stored.sender_name = None;
+    let rig = rig_with(vec![stored]);
+    *rig.core.read_only.lock().unwrap() = true;
+    let (written_trace, _) = trace();
+    let (_view, cx) = chat_window(&rig, written_trace);
+    assert!(bounds(cx, &format!("link-preview-{ID}-0")).is_some());
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}
+
+#[test]
+fn a_card_whose_page_has_no_picture_is_drawn_without_one() {
+    let links = serde_json::json!([{
+        "@type": "http://schema.skype.com/HyperLink",
+        "itemid": "0",
+        "url": "https://news.example.org",
+        "previewenabled": true,
+        "preview": {"previewurl": "", "title": "Made-up News", "description": "A made-up page without a picture."}
+    }]);
+    let mut stored = message(
+        ID,
+        LAB_B,
+        "<p><a href=\"https://news.example.org\">https://news.example.org</a></p>",
+        NOON,
+    );
+    stored.properties = Some(serde_json::json!({"links": links.to_string()}).to_string());
+    let rig = rig_with(vec![stored]);
+    let (written_trace, _) = trace();
+    let (_view, cx) = chat_window(&rig, written_trace);
+    let card = bounds(cx, &format!("link-preview-{ID}-0")).expect("the preview's card");
+    assert_eq!(card.size.height, px(CARD_HEIGHT), "{card:?}");
+    assert!(bounds(cx, &format!("link-preview-title-{ID}-0")).is_some());
+    assert!(
+        bounds(cx, &format!("link-preview-picture-{ID}-0")).is_none(),
+        "no picture"
+    );
+}

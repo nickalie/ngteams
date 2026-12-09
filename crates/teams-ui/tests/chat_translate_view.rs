@@ -671,6 +671,57 @@ fn a_translated_send_keeps_the_apps_cards_of_the_box() {
     assert_eq!(cx.update(|_, cx| compose.read(cx).app_cards().to_vec()), [later]);
 }
 
+#[test]
+fn a_translated_send_keeps_the_link_preview_of_the_box() {
+    let rig = Rig::start();
+    let dir = tempfile::tempdir().unwrap();
+    let fake = tool(dir.path(), "claude", FAKE_CLAUDE);
+    rig.cx
+        .update(|cx| cx.set_global(Tools::with(vec![(Backend::Claude, fake)])));
+    let preview = teams_proto::UrlPreview {
+        url: "https://www.example.org".to_owned(),
+        title: "A Made-up Example Site".to_owned(),
+        description: Some("A made-up description of a made-up site.".to_owned()),
+        picture: None,
+    };
+    rig.core
+        .link_previews
+        .lock()
+        .unwrap()
+        .insert(preview.url.clone(), preview.clone());
+    let (view, cx) = translated_chat(&rig);
+    cx.update(|window, _| window.activate_window());
+    let compose = cx.update(|_, cx| view.read(cx).compose().clone());
+    cx.update(|window, cx| compose.update(cx, |compose, cx| compose.focus(window, cx)));
+    draw(cx);
+    cx.simulate_input("Hallo https://www.example.org");
+    cx.simulate_keystrokes("space");
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| compose.read(cx).shown_link_preview().cloned()),
+        Some(preview.clone())
+    );
+    cx.update(|window, cx| compose.update(cx, |compose, cx| compose.send(window, cx)));
+    until(cx, |_| !sent_texts(&rig).is_empty());
+    assert!(sent_texts(&rig)[0].starts_with("EN Hallo"), "{:?}", sent_texts(&rig));
+    let previews: Vec<_> = rig
+        .core
+        .actions
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|action| match action {
+            Action::Send { text, .. } => Some(text.link_preview().map(|(shown, on)| (shown.clone(), on))),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        previews,
+        [Some((preview, true))],
+        "the translation goes with the preview"
+    );
+}
+
 /// The a–b chat of [`translated_chat`], not translated, in a window of its own.
 fn plain_chat(rig: &Rig) -> (Entity<ChatView>, &'static mut VisualTestContext) {
     let (view, _, cx) = plain_chat_and_settings(rig);

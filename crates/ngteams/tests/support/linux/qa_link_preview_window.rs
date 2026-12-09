@@ -5,7 +5,11 @@
 //! - it types a message with the site's address and a space, and the box shows the link's preview card;
 //! - Enter sends it: the post's `properties.links` carries the preview as Teams' box sends it, and the sent message
 //!   shows the card;
-//! - the same in Teams Dark.
+//! - the same in Teams Dark;
+//! - a click on the box card's close mark: the post carries the preview turned off, and its message shows no card;
+//! - a click on the close mark of an own sent card: the `PUT …/properties?name=links` reaches the mock and the card
+//!   goes away;
+//! - after a restart of the app on the same store, that message still shows no card.
 //!
 //! Every name, id and text is made up. Screenshots go to `target/ui-shots/qa1209-*.png`. Without weston 15, niri or
 //! `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
@@ -18,7 +22,7 @@ use std::{fs, thread};
 
 use serde_json::Value;
 use teams_mock::{AB_CHAT, ChatServiceMock, LAB_A, LAB_B};
-use ui_sandbox::input::VirtualInput;
+use ui_sandbox::input::{VirtualInput, keys};
 use ui_sandbox::{NIRI_FULL_WINDOW, Running, Sandbox, SandboxOptions, SandboxResult, sandbox_or_skip};
 
 #[path = "../window.rs"]
@@ -98,7 +102,13 @@ fn parent() -> SandboxResult {
         ),
     ];
     let mut user = User::start(&sandbox, root.path(), &env)?;
-    let outcome = flows(&mut user, &runtime, &mock, &fixture);
+    let outcome = flows(&mut user, &runtime, &mock, &fixture)
+        .and_then(|()| box_close(&mut user, &runtime, &mock, &fixture))
+        .and_then(|()| card_close(&mut user, &runtime, &mock));
+    let removed = user.removed.take();
+    user.finish(outcome)?;
+    let mut user = User::start(&sandbox, root.path(), &env)?;
+    let outcome = after_restart(&mut user, removed.as_deref().ok_or("no card was removed")?);
     user.finish(outcome)?;
     drop(trouter);
     say("qa_link_preview_window: ok");
@@ -113,6 +123,9 @@ struct User<'a> {
     running: Option<Running>,
     input: VirtualInput,
     asked: u32,
+    looks: u32,
+    /// The message whose sent card the user took off.
+    removed: Option<String>,
 }
 
 impl<'a> User<'a> {
@@ -130,6 +143,8 @@ impl<'a> User<'a> {
             running: Some(running),
             input: sandbox.input()?,
             asked: 0,
+            looks: 0,
+            removed: None,
         };
         thread::sleep(SETTLE);
         Ok(user)
@@ -201,6 +216,35 @@ impl<'a> User<'a> {
         Ok(())
     }
 
+    fn click(&mut self, (x, y): (u32, u32)) -> SandboxResult {
+        self.input.click(x, y, keys::BTN_LEFT)?;
+        thread::sleep(STEP);
+        Ok(())
+    }
+
+    /// The screen as it is now, kept nowhere.
+    fn look(&mut self) -> SandboxResult<image::RgbImage> {
+        self.input.move_to(30, HEIGHT - 60)?;
+        thread::sleep(SETTLE);
+        self.looks += 1;
+        let png = self.sandbox.screenshot(&format!("look-{}.png", self.looks), false)?;
+        let shot = image::open(&png)?.to_rgb8();
+        fs::remove_file(png)?;
+        Ok(shot)
+    }
+
+    /// Asks the state until `wanted` holds for [`SETTLE`] times three, so that a change that comes late fails it.
+    fn stays(&mut self, what: &str, wanted: impl Fn(&Value) -> bool) -> SandboxResult<Value> {
+        let state = self.until(what, &wanted)?;
+        let start = Instant::now();
+        while start.elapsed() < SETTLE * 3 {
+            let now: Value = serde_json::from_str(&self.ask("state")?)?;
+            ensure(wanted(&now), || format!("{what}: changed after it held: {now}"))?;
+            thread::sleep(POLL);
+        }
+        Ok(state)
+    }
+
     /// A screenshot as `qa1209-<name>.png`, under `target/ui-shots/`.
     fn shot(&mut self, name: &str) -> SandboxResult<PathBuf> {
         self.input.move_to(30, HEIGHT - 60)?;
@@ -261,17 +305,177 @@ fn flows(
         })?;
         say(&format!("sent cards: {}", state["cards"]));
         user.shot(&format!("2-sent-{theme}"))?;
-        let posted = runtime.block_on(mock.received_requests());
-        let body = posted
-            .iter()
-            .filter(|request| request.method.as_str() == "POST" && request.url.path().ends_with("/messages"))
-            .map(|request| String::from_utf8_lossy(&request.body).into_owned())
-            .find(|body| body.contains(words))
-            .ok_or("the post never reached the mock")?;
-        let body: Value = serde_json::from_str(&body)?;
+        let body = posted(runtime, mock, words)?;
         let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
         ensure(links == fixture["sent"]["on"], || format!("the post's links: {links}"))?;
     }
+    Ok(())
+}
+
+/// The post whose text holds `words`, as the mock got it.
+fn posted(runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock, words: &str) -> SandboxResult<Value> {
+    let body = runtime
+        .block_on(mock.received_requests())
+        .iter()
+        .filter(|request| request.method.as_str() == "POST" && request.url.path().ends_with("/messages"))
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .find(|body| body.contains(words))
+        .ok_or("the post never reached the mock")?;
+    Ok(serde_json::from_str(&body)?)
+}
+
+fn card_count(state: &Value) -> usize {
+    state["cards"].as_array().map_or(0, Vec::len)
+}
+
+fn ids(state: &Value, key: &str) -> Vec<String> {
+    state[key]
+        .as_array()
+        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// The pixels of the made-up picture of the cards, as one box (left, top, right, bottom) for each card, from top to
+/// bottom. The cards are one under another, so each run of rows with the picture's colour is one card.
+fn pictures(shot: &image::RgbImage) -> Vec<(u32, u32, u32, u32)> {
+    let mut found: Vec<(u32, u32, u32, u32)> = Vec::new();
+    for y in 0..shot.height() {
+        let row: Vec<u32> = (0..shot.width())
+            .filter(|&x| shot.get_pixel(x, y).0 == [206, 66, 43])
+            .collect();
+        let (Some(&left), Some(&right)) = (row.first(), row.last()) else {
+            continue;
+        };
+        match found.last_mut() {
+            Some(last) if last.3 + 1 == y => {
+                last.0 = last.0.min(left);
+                last.2 = last.2.max(right);
+                last.3 = y;
+            }
+            _ => found.push((left, y, right, y)),
+        }
+    }
+    // the list clips a card at the bottom of the chat's header (y 96): its close mark can be out of sight
+    found.retain(|&(left, top, right, bottom)| right - left > 60 && bottom - top > 60 && top > 100);
+    found
+}
+
+/// The close mark of the card whose picture is `picture`: in Teams Light, the dark pixels right of the title in the
+/// card's top band.
+fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxResult<(u32, u32)> {
+    let (_, top, right, _) = picture;
+    let ink: Vec<(u32, u32)> = (top + 2..top + 30)
+        .flat_map(|y| (right + 1..(right + 341).min(WIDTH - 30)).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, b] = shot.get_pixel(x, y).0;
+            u32::from(r) + u32::from(g) + u32::from(b) < 300
+        })
+        .collect();
+    let edge = ink.iter().map(|&(x, _)| x).max().ok_or("no close mark on the card")?;
+    let mark: Vec<&(u32, u32)> = ink.iter().filter(|&&(x, _)| x + 12 > edge).collect();
+    let count = u32::try_from(mark.len())?;
+    ensure(count > 0, || "no close mark on the card".to_owned())?;
+    let x = mark.iter().map(|&&(x, _)| x).sum::<u32>() / count;
+    let y = mark.iter().map(|&&(_, y)| y).sum::<u32>() / count;
+    Ok((x, y))
+}
+
+/// The user types a link, clicks the close mark of the box's card and sends: the post carries the preview turned off,
+/// and the message shows no card.
+fn box_close(
+    user: &mut User<'_>,
+    runtime: &tokio::runtime::Runtime,
+    mock: &ChatServiceMock,
+    fixture: &Value,
+) -> SandboxResult {
+    const WORDS: &str = "Made-up removed check";
+    user.ask("theme light")?;
+    let before = user.until("the box is empty", |state| state["box_preview"].is_null())?;
+    let cards = card_count(&before);
+    user.type_text(&format!("{WORDS} {SITE}"))?;
+    user.keys(&["space"])?;
+    user.until("the box shows the link's preview", |state| {
+        state["box_preview"].as_str() == Some(SITE)
+    })?;
+    let shot = user.look()?;
+    let in_box = *pictures(&shot).last().ok_or("no card in the box")?;
+    ensure(in_box.1 > HEIGHT / 2, || {
+        format!("the lowest card is not in the box: {in_box:?}")
+    })?;
+    let mark = close_mark(&shot, in_box)?;
+    say(&format!("box close mark at {mark:?}"));
+    user.click(mark)?;
+    user.until("the box shows no card", |state| state["box_preview"].is_null())?;
+    user.shot("3-box-removed-light")?;
+    user.keys(&["enter"])?;
+    let start = Instant::now();
+    let body = loop {
+        match posted(runtime, mock, WORDS) {
+            Ok(body) => break body,
+            Err(error) if start.elapsed() > WAIT => return Err(error),
+            Err(_) => thread::sleep(POLL),
+        }
+    };
+    let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
+    ensure(links == fixture["sent"]["removed"], || {
+        format!("the post's links: {links}")
+    })?;
+    user.stays("the sent message shows no card", |state| {
+        card_count(state) == cards && ids(state, "message_ids").len() > ids(&before, "message_ids").len()
+    })?;
+    user.shot("4-box-removed-sent-light")?;
+    Ok(())
+}
+
+/// The user clicks the close mark of an own sent card: the links' `PUT` reaches the mock and the card goes away.
+fn card_close(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock) -> SandboxResult {
+    let before = user.until("the sent cards", |state| card_count(state) == 2)?;
+    let shot = user.look()?;
+    let first = *pictures(&shot).first().ok_or("no sent card on the screen")?;
+    let mark = close_mark(&shot, first)?;
+    say(&format!("card close mark at {mark:?}"));
+    user.click(mark)?;
+    let after = user.stays("one card went away", |state| card_count(state) == 1)?;
+    let gone: Vec<String> = ids(&before, "card_ids")
+        .into_iter()
+        .filter(|id| !ids(&after, "card_ids").contains(id))
+        .collect();
+    let [removed] = gone.as_slice() else {
+        return Err(format!("not one card went away: {before} {after}").into());
+    };
+    ensure(ids(&after, "message_ids").contains(removed), || {
+        format!("the message {removed} went away with its card: {after}")
+    })?;
+    let put = runtime.block_on(mock.received_requests()).into_iter().find(|request| {
+        request.method.as_str() == "PUT"
+            && request.url.path().ends_with(&format!("/messages/{removed}/properties"))
+            && request.url.query().is_some_and(|query| query.contains("name=links"))
+    });
+    let put = put.ok_or("the links' PUT never reached the mock")?;
+    let body: Value = serde_json::from_slice(&put.body)?;
+    let links: Value = serde_json::from_str(body["links"].as_str().ok_or("no links in the PUT")?)?;
+    ensure(links[0]["previewenabled"] == false, || {
+        format!("the PUT's links: {links}")
+    })?;
+    say(&format!("removed the card of {removed}"));
+    user.shot("5-card-removed-light")?;
+    user.removed = Some(removed.clone());
+    Ok(())
+}
+
+/// After a restart on the same store, the message whose card the user took off still shows none.
+fn after_restart(user: &mut User<'_>, removed: &str) -> SandboxResult {
+    user.ask("theme light")?;
+    user.ask("open")?;
+    let state = user.stays("the removed card stays away", |state| {
+        ids(state, "message_ids").iter().any(|id| id == removed)
+            && card_count(state) == 1
+            && !ids(state, "card_ids").iter().any(|id| id == removed)
+    })?;
+    say(&format!("after the restart: {state}"));
+    user.shot("6-restart-light")?;
+    user.ask("theme dark")?;
+    user.shot("6-restart-dark")?;
     Ok(())
 }
 
@@ -500,12 +704,20 @@ mod child {
             .message_items()
             .flat_map(|item| item.links.iter().map(|card| card.title.clone()))
             .collect();
+        let card_ids: Vec<&str> = chat
+            .message_items()
+            .filter(|item| !item.links.is_empty())
+            .map(|item| item.id.as_str())
+            .collect();
+        let message_ids: Vec<&str> = chat.message_items().map(|item| item.id.as_str()).collect();
         json!({
             "chat": chat.conversation(),
             "focused": compose.focused(window, cx),
             "box_preview": preview.map(|preview| preview.url.clone()),
             "box_title": preview.map(|preview| preview.title.trim().to_owned()),
             "cards": cards,
+            "card_ids": card_ids,
+            "message_ids": message_ids,
         })
     }
 

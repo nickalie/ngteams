@@ -30,6 +30,7 @@ const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-800
 const NOON: i64 = 1_767_268_800_000;
 const SITE: &str = "https://www.example.org";
 const DOCS: &str = "https://docs.example.org";
+const NEWS: &str = "https://news.example.org";
 const THUMBNAIL: &str = "https://us-prod.asyncgw.teams.microsoft.com/urlp/v1/url/image/Thumbnail?url=https%3a%2f%2fwww.example.org%2fstatic%2fmade-up-social.jpg";
 
 fn site_preview() -> UrlPreview {
@@ -50,6 +51,15 @@ fn docs_preview() -> UrlPreview {
     }
 }
 
+fn news_preview() -> UrlPreview {
+    UrlPreview {
+        url: NEWS.to_owned(),
+        title: "Made-up News".to_owned(),
+        description: Some("A made-up page without a picture.".to_owned()),
+        picture: None,
+    }
+}
+
 /// The rig with the a–b chat, its members a and b, and the made-up sites' previews.
 fn rig() -> Rig {
     let rig = Rig::start();
@@ -66,6 +76,7 @@ fn rig() -> Rig {
     let mut previews = rig.core.link_previews.lock().unwrap();
     previews.insert(SITE.to_owned(), site_preview());
     previews.insert(DOCS.to_owned(), docs_preview());
+    previews.insert(NEWS.to_owned(), news_preview());
     drop(previews);
     rig.cx.update(teams_ui::window::init);
     rig
@@ -423,4 +434,36 @@ fn an_edit_after_a_removal_on_its_way_keeps_the_preview_off() {
     assert!(shown(&compose, cx).is_none());
     keys(cx, "enter");
     assert_eq!(edited(&rig).link_preview(), Some((&site_preview(), false)));
+}
+
+#[test]
+fn a_page_without_a_picture_shows_its_card_without_one_and_the_send_carries_it() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "https://news.example.org");
+    keys(cx, "space");
+    assert_eq!(shown(&compose, cx), Some(news_preview()));
+    let card = cx.debug_bounds("compose-link-preview").expect("the card in the box");
+    assert_eq!(card.size.height, px(teams_ui::link_preview::CARD_HEIGHT));
+    assert!(cx.debug_bounds("link-preview-title-compose").is_some());
+    assert!(cx.debug_bounds("link-preview-picture-compose").is_none(), "no picture");
+    assert!(cx.debug_bounds("compose-link-preview-remove").is_some());
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&news_preview(), true)));
+}
+
+#[test]
+fn of_two_links_the_box_reads_shows_and_sends_the_first_link_s_preview_only() {
+    let rig = rig();
+    let (view, cx) = chat_window(&rig);
+    let compose = compose(&view, cx);
+    type_text(cx, "Two made-up links https://www.example.org");
+    keys(cx, "space");
+    type_text(cx, "and https://news.example.org");
+    keys(cx, "space");
+    assert_eq!(asked(&rig), [SITE], "the second link is not read");
+    assert_eq!(shown(&compose, cx), Some(site_preview()));
+    keys(cx, "enter");
+    assert_eq!(sent(&rig).link_preview(), Some((&site_preview(), true)));
 }
