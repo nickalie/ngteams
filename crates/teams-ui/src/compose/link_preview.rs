@@ -12,12 +12,14 @@
 //!   first link in an edit has no preview.
 //! - **Not read**: in an edit, in read-only mode, or for a link the user removed the preview of, until the box is
 //!   sent, cleared or its edit called off. Such a link that comes back as the first link is sent with its preview off.
+//! - **A removal on its way** of the edited message's preview, from the message's card in any view, turns the edit's
+//!   preview off.
 //! - **A refused send** gives an edit's preview back as it was sent. A new post's or a reply's preview the user removed
 //!   stays off; one left on is read again.
 //!
 //! [`Core::link_preview`]: crate::bridge::Core::link_preview
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use gpui::{
@@ -93,6 +95,18 @@ impl Compose {
             self.link_preview.state = State::Read(Some(preview));
         }
         cx.notify();
+    }
+
+    /// A removal of a preview of the edited message is on its way (from another view too): the edit sends it off, so
+    /// that it does not turn the preview on again.
+    pub(crate) fn edit_link_previews_removed(&mut self, urls: &HashSet<String>, cx: &mut Context<Self>) {
+        let Some(edited) = &self.link_preview.edited else {
+            return;
+        };
+        if urls.contains(&edited.url) && !self.link_preview.removed.contains_key(&edited.url) {
+            self.link_preview.removed.insert(edited.url.clone(), edited.clone());
+            cx.notify();
+        }
     }
 
     /// The preview the edit started with, and whether it is on now.

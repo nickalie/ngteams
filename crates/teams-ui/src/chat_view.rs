@@ -2001,6 +2001,17 @@ impl ChatView {
         in_box || edit_unsent || removal_unstored
     }
 
+    /// A removal queued in any view of the edited message goes into the box's edit, which would else undo it.
+    fn removals_into_edit(&self, cx: &mut Context<Self>) {
+        let compose::Mode::Edit { message_id, .. } = self.compose.read(cx).mode() else {
+            return;
+        };
+        if let Some(urls) = self.removing_previews.get(message_id.as_str()).cloned() {
+            self.compose
+                .update(cx, |compose, cx| compose.edit_link_previews_removed(&urls, cx));
+        }
+    }
+
     /// Takes the preview of `url` off the account's own `message` at once, as Teams' "Remove URL Preview" does.
     fn remove_link_preview(&mut self, message: &str, url: &str, cx: &mut Context<Self>) {
         let action = Action::RemoveLinkPreview {
@@ -4105,6 +4116,7 @@ impl ChatView {
         let known = self.known_rows(cx);
         let notes = self.message_notes(&known, now_ms);
         self.removing_previews = sending::removals_on_their_way(known.values());
+        self.removals_into_edit(cx);
         let messages = std::mem::take(&mut self.messages);
         if self.place.in_channel() {
             self.looks.read(&messages);

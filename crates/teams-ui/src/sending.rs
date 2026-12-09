@@ -275,16 +275,17 @@ pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSe
 }
 
 /// Per message, the links whose preview a removal in `rows` takes off that the store may not show yet: the removal is
-/// on its way or sent. A refused one changed nothing.
+/// on its way, sent, or failed with an unknown outcome. A refused one changed nothing.
 #[must_use]
 pub fn removals_on_their_way<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashMap<String, HashSet<String>> {
     let mut removals: HashMap<String, HashSet<String>> = HashMap::new();
     let on_their_way = rows.into_iter().filter(|row| {
         row.kind == OutboxKind::RemoveLinkPreview
-            && matches!(
-                row.state,
-                OutboxState::Pending | OutboxState::Sending | OutboxState::Sent
-            )
+            && match row.state {
+                OutboxState::Pending | OutboxState::Sending | OutboxState::Sent => true,
+                OutboxState::Failed => teams_core::outcome_unknown(row),
+                OutboxState::Denied => false,
+            }
     });
     for command in on_their_way.filter_map(command_of) {
         if let Command::RemoveLinkPreview { message_id, url, .. } = command {

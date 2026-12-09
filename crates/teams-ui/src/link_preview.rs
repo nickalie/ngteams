@@ -3,8 +3,8 @@
 //! description (12 px, two lines at most) and the site (12 px, muted), on a surface a shade off the bubble's; a click
 //! opens the link through GPUI's `open_url`. The compose box draws the same card for the link it holds.
 //!
-//! On the account's own message each card has "Remove URL preview" (×) at its top right at all times, as Teams has it;
-//! someone else's message has none. Its click goes to the view at once, with no dialog ([`RemovePreview`]).
+//! On the account's own message each card has "Remove URL preview" (×) at its top right, drawn without hover as Teams
+//! has it, except while a write on the message's links is not stored yet; someone else's message has none. Its click goes to the view at once, with no dialog ([`RemovePreview`]).
 //!
 //! The previews are read from the message's `properties.links` (`teams_proto::chat::link_previews`), never fetched by
 //! the view: the picture is asked of the engine by the entry's `previewurl` as a message's picture is

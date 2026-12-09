@@ -206,3 +206,28 @@ fn an_own_card_has_no_close_mark_while_the_box_edits_its_message() {
     // the edit's send keeps the preview on, so it would undo a removal made now
     assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
 }
+
+#[test]
+fn an_own_card_has_no_close_mark_while_a_removal_of_unknown_outcome_may_have_taken_its_preview_off() {
+    let mut row = removal_row(1, "http://made-up.example.test", OutboxState::Failed);
+    row.unreadable_seen_at = Some(NOON);
+    let (_rig, _view, cx) = own_card(vec![row]);
+    assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
+}
+
+#[test]
+fn a_removal_queued_in_another_view_turns_the_preview_of_the_box_s_edit_off() {
+    let (rig, view, cx) = own_card(Vec::new());
+    cx.update(|window, cx| view.update(cx, |view, cx| view.act(MessageAction::Edit, ID, window, cx)));
+    let compose = cx.update(|_, cx| view.read(cx).compose().clone());
+    assert!(cx.update(|_, cx| compose.read(cx).shown_link_preview().is_some()));
+    rig.send(teams_core::Event::Outbox(removal_row(
+        1,
+        "http://made-up.example.test",
+        OutboxState::Pending,
+    )));
+    draw(cx);
+    cx.run_until_parked();
+    // the edit's send would else turn the removed preview on again
+    assert!(cx.update(|_, cx| compose.read(cx).shown_link_preview().is_none()));
+}
