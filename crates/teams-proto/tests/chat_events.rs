@@ -420,3 +420,18 @@ fn an_addition_reads_how_far_back_history_was_shared() {
         Field::Absent
     );
 }
+
+#[test]
+fn the_leave_fixtures_message_reads_as_the_account_leaving_by_itself() {
+    let fixture = include_str!("../../../tests/fixtures/chatsvc/leave.json").replace("<guid:a>", &ANN[8..]);
+    let fixture: serde_json::Value = serde_json::from_str(&fixture).expect("the leave fixture");
+    let message = &fixture["left_message"]["resource"];
+    let (kind, content) = (message["messagetype"].as_str(), message["content"].as_str());
+    assert_eq!(
+        chat_event(kind.expect("a type"), content.expect("a content")),
+        Some(ChatEvent::MembersRemoved(Removed {
+            initiator: ANN.to_owned(),
+            targets: Vec::new()
+        }))
+    );
+}

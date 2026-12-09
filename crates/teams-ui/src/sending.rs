@@ -198,6 +198,8 @@ impl Note {
             | OutboxKind::AddMembers
             | OutboxKind::RenameChat
             | OutboxKind::MuteChat
+            | OutboxKind::LeaveChat
+            | OutboxKind::ClearHistory
             | OutboxKind::ActivityRead
             | OutboxKind::FeedRead
             | OutboxKind::ActivityTurnOffApp

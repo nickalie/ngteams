@@ -529,6 +529,84 @@ pub(crate) fn add_members(state: &mut State, call: &Call<'_>, id: &str) -> Respo
     status(200)
 }
 
+/// `DELETE v1/threads/<id>/members/<member>` (`docs/protocol/chat-service.md`, "Leaving a group chat"): a member of
+/// the group chat `id` takes `member` out, the caller itself when it leaves. The thread's `ThreadActivity/DeleteMember`
+/// goes to every member, the one gone too, then the thread's `ThreadUpdate` without them to those left; the roster
+/// version stays where it was, as the service left it. Answered 200; someone not in the chat is no change (200). A
+/// 1:1 chat keeps its two people (400).
+pub(crate) fn remove_member(state: &mut State, call: &Call<'_>, id: &str, member: &str) -> ResponseTemplate {
+    let kind = match member_of(state, id, &call.caller) {
+        Ok(conversation) => conversation.kind,
+        Err(code) => return status(code),
+    };
+    if kind != Kind::Group {
+        return status(400);
+    }
+    if !state
+        .conversation(id)
+        .is_some_and(|conversation| conversation.is_member(member))
+    {
+        return status(200);
+    }
+    let arrival = state.tick();
+    let base = state.chat_base();
+    let Some(conversation) = state.conversation(id) else {
+        return status(404);
+    };
+    let message = removed_line(&base, conversation, &call.caller, member, arrival);
+    store(state, id, id, None, message, arrival);
+    let Some(conversation) = state.conversation_mut(id) else {
+        return status(404);
+    };
+    conversation.members.retain(|kept| kept != member);
+    conversation.version = arrival;
+    let Some(conversation) = state.conversation(id) else {
+        return status(404);
+    };
+    let thread = thread_body(state, conversation);
+    state.queue(id, id, EventKind::ThreadUpdate, &thread);
+    status(200)
+}
+
+/// The thread's `ThreadActivity/DeleteMember` line in `conversation`: `initiator` took `target` out (itself: it left).
+fn removed_line(base: &str, conversation: &world::Conversation, initiator: &str, target: &str, arrival: u64) -> Value {
+    let id = &conversation.id;
+    json!({
+        "sequenceId": conversation.next_sequence(),
+        "conversationid": id,
+        "conversationLink": format!("{base}/v1/users/ME/conversations/{id}"),
+        "type": "Message",
+        "id": arrival.to_string(),
+        "version": arrival.to_string(),
+        "messagetype": "ThreadActivity/DeleteMember",
+        "content": format!(
+            "<deletemember><eventtime>{arrival}</eventtime><initiator>{initiator}</initiator><target>{target}</target></deletemember>"
+        ),
+        "from": format!("{base}/v1/users/ME/contacts/{id}"),
+        "composetime": iso_time(arrival, 7),
+        "originalarrivaltime": iso_time(arrival, 7),
+        "properties": {},
+    })
+}
+
+/// `PUT v1/users/ME/conversations/<chat>/properties?name=clearHistoryTime` with `{"clearHistoryTime": <ms>}` (a
+/// number): the caller's own property of a chat it is, or was, in, kept as given; answered 200. A chat the mock doesn't
+/// know is 404, a body of another form 400.
+pub(crate) fn clear_history(state: &mut State, call: &Call<'_>, chat: &str) -> ResponseTemplate {
+    if state.conversation(chat).is_none() {
+        return status(404);
+    }
+    let Some(time) = call.object().and_then(|body| body.get("clearHistoryTime")?.as_i64()) else {
+        return status(400);
+    };
+    state
+        .own_properties
+        .entry((call.caller.clone(), chat.to_owned()))
+        .or_default()
+        .insert("clearHistoryTime".to_owned(), json!(time));
+    status(200)
+}
+
 /// `PUT v1/threads/<id>/properties?name=topic` (`docs/protocol/chat-service.md`, "Naming a group chat"):
 /// `{"topic": <name>}` from a member of the group chat `id`. The name is kept (an empty one takes it off), the chat's
 /// version and its thread version (`threadProperties.version`) move on, the thread's `ThreadUpdate` at that version

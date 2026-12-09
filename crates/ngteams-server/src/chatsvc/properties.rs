@@ -12,6 +12,27 @@ use crate::app::App;
 
 type Params = HashMap<String, String>;
 
+/// Whether a conversation property's write names a property a caller may set, with no other query.
+fn known_query(query: &Params, name: &str) -> bool {
+    let allowed = |key: &String| key == "name" || key == "requirePermanentJoinedState";
+    query.keys().all(allowed)
+        && query
+            .get("requirePermanentJoinedState")
+            .is_none_or(|value| value == "true" || value == "false")
+        && matches!(
+            name,
+            "consumptionhorizon"
+                | "favorite"
+                | "lastTimeFavorited"
+                | "alerts"
+                | "channelNotificationSettings"
+                | "followAllRc"
+                | "notifyAllRc"
+                | "isGeneralChannelFavorite"
+                | "consumptionHorizonBookmark"
+        )
+}
+
 pub(super) async fn set_conversation(
     State(app): State<Arc<App>>,
     caller: Caller,
@@ -24,27 +45,12 @@ pub(super) async fn set_conversation(
     if matches!(chat, streams::FEED | streams::MENTIONS | streams::CALL_LOG) {
         streams::ensure(&app.db, chat, &caller.id).await?;
     }
-    let (found, _) = member_of(&app, &caller, chat).await?;
     let name = query.get("name").map(String::as_str).ok_or(Error::BadRequest)?;
-    if query
-        .keys()
-        .any(|key| key != "name" && key != "requirePermanentJoinedState")
-        || query
-            .get("requirePermanentJoinedState")
-            .is_some_and(|value| value != "true" && value != "false")
-        || !matches!(
-            name,
-            "consumptionhorizon"
-                | "favorite"
-                | "lastTimeFavorited"
-                | "alerts"
-                | "channelNotificationSettings"
-                | "followAllRc"
-                | "notifyAllRc"
-                | "isGeneralChannelFavorite"
-                | "consumptionHorizonBookmark"
-        )
-    {
+    if name == "clearHistoryTime" && query.len() == 1 {
+        return clear_history(&app, &caller, chat, body).await;
+    }
+    let (found, _) = member_of(&app, &caller, chat).await?;
+    if !known_query(&query, name) {
         return Err(Error::BadRequest);
     }
     let Json(body) = body.map_err(|_| Error::BadRequest)?;
@@ -76,6 +82,34 @@ pub(super) async fn set_conversation(
         &caller,
         "ConversationUpdate",
         &json!({"id": chat, "propertiesUpdated": [name], "properties": body}),
+    )
+    .await;
+    Ok(StatusCode::OK)
+}
+
+/// "Remove chat history" (`docs/protocol/chat-service.md`, "Leaving a group chat"): `{"clearHistoryTime": <ms>}` from
+/// someone with a seat in the chat, gone from it too; kept as their own property, which their conversation list then
+/// carries, and told to their own clients.
+async fn clear_history(
+    app: &App,
+    caller: &Caller,
+    chat: &str,
+    body: Result<Json<Value>, JsonRejection>,
+) -> Result<StatusCode, Error> {
+    let found = super::reader_of(app, caller, chat).await?;
+    let Json(body) = body.map_err(|_| Error::BadRequest)?;
+    let time = body
+        .as_object()
+        .filter(|body| body.len() == 1)
+        .and_then(|body| body.get("clearHistoryTime")?.as_i64())
+        .filter(|time| *time >= 0)
+        .ok_or(Error::BadRequest)?;
+    property_repo::set_cleared_history(&app.db, &found.id, &caller.id, time).await?;
+    events::own(
+        app,
+        caller,
+        "ConversationUpdate",
+        &json!({"id": chat, "propertiesUpdated": ["clearHistoryTime"], "properties": body}),
     )
     .await;
     Ok(StatusCode::OK)

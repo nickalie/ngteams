@@ -29,6 +29,36 @@ pub(super) async fn conversation(db: &Db, chat: &str, user: &str) -> Result<Map<
     decode(body)
 }
 
+/// Keeps `user`'s `clearHistoryTime` of `chat` (a number of milliseconds), whether or not they are still in it: a chat
+/// left keeps its place in their list, and its history is removed from there. The chat's version stays.
+pub(super) async fn set_cleared_history(db: &Db, chat: &str, user: &str, time: i64) -> Result<(), DbError> {
+    with_conn!(db, |conn| conn
+        .transaction::<_, DbError, _>(async |conn| {
+            let body = chat_properties::table
+                .find((chat, user))
+                .select(chat_properties::body)
+                .first(conn)
+                .await
+                .optional()?;
+            let mut properties = decode(body)?;
+            properties.insert("clearHistoryTime".into(), time.into());
+            let body = serde_json::to_string(&properties).map_err(|_| corrupt())?;
+            diesel::insert_into(chat_properties::table)
+                .values((
+                    chat_properties::chat_id.eq(chat),
+                    chat_properties::user_id.eq(user),
+                    chat_properties::body.eq(&body),
+                ))
+                .on_conflict((chat_properties::chat_id, chat_properties::user_id))
+                .do_update()
+                .set(chat_properties::body.eq(&body))
+                .execute(conn)
+                .await?;
+            Ok(())
+        })
+        .await)
+}
+
 /// Sets one of `user`'s own properties of a thread they are in: the people in the thread as the write found them,
 /// or `None` when `user` isn't one of them.
 pub(super) async fn set_conversation(

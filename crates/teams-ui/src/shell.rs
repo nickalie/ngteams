@@ -112,7 +112,7 @@ mod bot_chat;
 mod channel_details;
 mod channel_management;
 mod chat_find;
-mod chat_more;
+mod chat_leave;
 mod chat_people;
 mod chat_rename;
 mod meeting_cards;
@@ -439,6 +439,8 @@ pub struct Shell {
     people: chat_people::State,
     /// The chat header's "Name group chat" popup, while it is open, and where its pencil was last drawn.
     rename: chat_rename::State,
+    /// The chat header's "More chat options" menu, while it is open.
+    header_more: chat_leave::More,
     /// The window's profile card, while one is open, and the pointer's way over faces and names.
     cards: profile_card::State,
     _subscriptions: [Subscription; 14],
@@ -557,6 +559,7 @@ impl Shell {
             kept_new: Vec::new(),
             people: chat_people::State::default(),
             rename: chat_rename::State::default(),
+            header_more: chat_leave::More::default(),
             finds: std::collections::HashMap::new(),
             channel_details: None,
             _subscriptions: [
@@ -776,6 +779,7 @@ impl Shell {
     fn opened(list: &Entity<ChatList>, window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         cx.subscribe_in(list, window, |this: &mut Self, _, event, window, cx| match event {
             ChatListEvent::Opened(id) => this.open_chat(id.clone(), window, cx),
+            ChatListEvent::Leave(id) => this.open_leave(id.clone(), crate::chat_leave::LeaveKind::Leave, window, cx),
         })
     }
 
@@ -2351,6 +2355,7 @@ impl Shell {
                     TeamDialogEvent::AppCard { conversation, card } => {
                         this.app_card_to_compose(conversation, card.as_ref().clone(), window, cx);
                     }
+                    TeamDialogEvent::ChatHidden(chat) => this.chat_hidden(chat, window, cx),
                     TeamDialogEvent::Gone { team, words } => {
                         this.show_toast(words, cx);
                         if this.main == Main::ManageTeam(team.clone()) {
@@ -3648,6 +3653,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // a group chat the account left takes no message
+        let left = self.list.read(cx).row(id).is_some_and(|row| row.left);
+        if let Some(chat) = self.chat.clone().filter(|chat| chat.read(cx).conversation() == id) {
+            let compose = chat.read(cx).compose().clone();
+            compose.update(cx, |compose, cx| compose.set_not_member(left, cx));
+        }
         let row = self.list.read(cx).row(id);
         let name = row.map_or_else(|| SharedString::from(tr("Chat")), |row| row.name.clone());
         let face = row.map(|row| crate::chat_list::listed_avatar(row, palette, Size::Small, HEADER_AVATAR));
@@ -3657,6 +3668,7 @@ impl Shell {
         });
         let call = self.call_header_button(cx);
         let people = self.people_header_button(id, cx);
+        let more = self.header_more_button(id, cx);
         let flyout = self.people_layer(id, cx);
         let rename = self.rename_header_button(id, cx);
         let renaming = self.rename_layer(id, cx);
@@ -3688,7 +3700,7 @@ impl Shell {
             .child(self.find_header_button(id, false, cx))
             .children(call)
             .children(people)
-            .children(self.chat_more_button(id, cx))
+            .children(more)
             .debug_selector(|| "chat-header".to_owned());
         let body = self.meeting_tab_body().map_or_else(
             || div().flex_1().min_h_0().children(chat),

@@ -958,6 +958,110 @@ impl Prepared for SetChatTopic {
     }
 }
 
+/// Takes one member out of a group chat: `DELETE v1/threads/<chat>/members/<mri>`, no body, answered 200. With the
+/// account's own MRI it is Teams' "Leave" (2026-12-09, `docs/protocol/chat-service.md`, "Leaving a group chat"):
+/// every member, the account too, gets the thread's `ThreadUpdate` and a `ThreadActivity/DeleteMember` message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoveChatMember {
+    conversation: String,
+    member: Mri,
+}
+
+impl RemoveChatMember {
+    /// `member` taken out of `conversation`.
+    #[must_use]
+    pub fn new(conversation: impl Into<String>, member: Mri) -> Self {
+        Self {
+            conversation: conversation.into(),
+            member,
+        }
+    }
+
+    /// The chat they leave.
+    #[must_use]
+    pub fn conversation(&self) -> &str {
+        &self.conversation
+    }
+
+    /// Who leaves.
+    #[must_use]
+    pub fn member(&self) -> &Mri {
+        &self.member
+    }
+}
+
+impl Prepared for RemoveChatMember {
+    fn wire(&self) -> Option<Wire> {
+        Some(Wire {
+            raw: None,
+            service: Service::ChatService,
+            headers: Vec::new(),
+            method: Method::Delete,
+            endpoint: Endpoint::new([
+                "v1",
+                "threads",
+                self.conversation.as_str(),
+                "members",
+                self.member.as_str(),
+            ]),
+            body: None,
+        })
+    }
+}
+
+/// Removes a chat's history for the account alone: `PUT v1/users/ME/conversations/<chat>/properties?name=
+/// clearHistoryTime` with `{"clearHistoryTime": <ms>}` (a number), answered 200, as Teams' "Remove chat history" sent
+/// it after the account left the chat (2026-12-09). Teams sent the time of the chat's newest message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClearChatHistory {
+    conversation: String,
+    time: i64,
+}
+
+impl ClearChatHistory {
+    /// `conversation`'s history removed up to `time` (epoch milliseconds).
+    #[must_use]
+    pub fn new(conversation: impl Into<String>, time: i64) -> Self {
+        Self {
+            conversation: conversation.into(),
+            time,
+        }
+    }
+
+    /// The chat whose history goes.
+    #[must_use]
+    pub fn conversation(&self) -> &str {
+        &self.conversation
+    }
+
+    /// Up to when, in epoch milliseconds.
+    #[must_use]
+    pub fn time(&self) -> i64 {
+        self.time
+    }
+}
+
+impl Prepared for ClearChatHistory {
+    fn wire(&self) -> Option<Wire> {
+        Some(Wire {
+            raw: None,
+            service: Service::ChatService,
+            headers: Vec::new(),
+            method: Method::Put,
+            endpoint: Endpoint::new([
+                "v1",
+                "users",
+                "ME",
+                "conversations",
+                self.conversation.as_str(),
+                "properties",
+            ])
+            .with_query("name", "clearHistoryTime"),
+            body: Some(json!({"clearHistoryTime": self.time})),
+        })
+    }
+}
+
 /// `v1/users/ME/conversations/<chat>/messages`.
 fn messages(conversation: &str) -> Endpoint {
     Endpoint::new(["v1", "users", "ME", "conversations", conversation, "messages"])

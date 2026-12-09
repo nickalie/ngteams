@@ -737,3 +737,19 @@ fn a_conversation_update_keeps_the_bookmark_beside_its_seen_horizon() {
         Some(1000)
     );
 }
+
+#[test]
+fn the_leave_fixtures_thread_update_keeps_its_roster_version_and_names_the_chat() {
+    let fixture = filled(include_str!("../../../tests/fixtures/chatsvc/leave.json")).to_string();
+    let fixture: Value =
+        serde_json::from_str(&fixture.replace("<guid:c>", "00000000-0000-4000-8000-00000000000c")).unwrap();
+    assert_eq!(
+        ChatEvent::from_body(&fixture["thread_update"].to_string()),
+        ChatEvent::ThreadUpdate {
+            thread: "19:<group>@thread.v2".to_owned(),
+            version: Some(1_767_225_720_000),
+            roster_version: Some(1_767_225_600_000),
+            topic: ThreadTopic::Named("Made-up leave trio".to_owned())
+        }
+    );
+}

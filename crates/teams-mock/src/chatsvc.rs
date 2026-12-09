@@ -88,6 +88,11 @@ enum Route {
     AddMembers {
         id: String,
     },
+    /// `DELETE v1/threads/<id>/members/<mri>`: someone taken out of a group chat, the caller itself when it leaves.
+    RemoveMember {
+        id: String,
+        member: String,
+    },
     /// `PUT v1/threads/<id>/properties?name=topic`: a group chat named.
     Topic {
         id: String,
@@ -128,6 +133,10 @@ impl Route {
             ("GET", ["threads", id, "consumptionhorizons"]) => Self::Horizons { id: text(id) },
             ("POST", ["threads"]) => Self::CreateChat,
             ("PUT", ["threads", id, "members"]) => Self::AddMembers { id: text(id) },
+            ("DELETE", ["threads", id, "members", member]) => Self::RemoveMember {
+                id: text(id),
+                member: text(member),
+            },
             ("PUT", ["threads", id, "properties"]) => Self::Topic { id: text(id) },
             ("POST", ["agents", bot, "invoke"]) => Self::BotInvoke { bot: text(bot) },
             (method, ["users", "ME", "conversations", chat, rest @ ..]) => return Self::of_chat(method, chat, rest),
@@ -291,6 +300,7 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
             Some("channelNotificationSettings" | "followAllRc" | "alerts" | "consumptionHorizonBookmark") => {
                 writes::own_property(state, call, &chat)
             }
+            Some("clearHistoryTime") => writes::clear_history(state, call, &chat),
             _ => writes::read_horizon(state, call, &chat),
         },
         Route::ReplyChainMark { chat, post } => writes::reply_chain_mark(state, call, &chat, &post),
@@ -298,6 +308,7 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
         Route::UserProperties { write } => user_properties(state, call, write),
         Route::CreateChat => writes::create_chat(state, call),
         Route::AddMembers { id } => writes::add_members(state, call, &id),
+        Route::RemoveMember { id, member } => writes::remove_member(state, call, &id, &member),
         Route::Topic { id } => writes::topic(state, call, &id),
         Route::BotInvoke { bot } => crate::bots::invoke(state, call, &bot),
     }
@@ -421,6 +432,13 @@ mod tests {
             route("PUT", "threads/19:x@thread.v2/members"),
             Some(Route::AddMembers {
                 id: "19:x@thread.v2".to_owned()
+            })
+        );
+        assert_eq!(
+            route("DELETE", "threads/19:x@thread.v2/members/8:orgid:a"),
+            Some(Route::RemoveMember {
+                id: "19:x@thread.v2".to_owned(),
+                member: "8:orgid:a".to_owned()
             })
         );
         assert_eq!(

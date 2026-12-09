@@ -618,6 +618,8 @@ pub const NO_LOOP: &str = "Loop components aren't available in this app";
 
 /// What every box says in the app's read-only mode ([`crate::Core::read_only`]): nothing is sent from it.
 pub const READ_ONLY_APP: &str = "Read-only: this window sends nothing";
+/// What a group chat's box says once the account left the chat, as Teams words it.
+pub const NOT_A_MEMBER: &str = "You can't send messages because you are not a member of the chat.";
 /// What the box says when a reply or an edit is started while the message sent is translated.
 pub const TRANSLATING_FIRST: &str = "Wait for your message to be translated and sent first.";
 /// What the box says when an edit is started while one of Teams' stickers is still read into it.
@@ -1493,10 +1495,31 @@ impl Compose {
         self.editor.read(cx).text().into()
     }
 
-    /// Whether the box takes no text: the app's read-only mode ([`READ_ONLY_APP`]).
+    /// A group chat the account left takes nothing ([`NOT_A_MEMBER`] in the text area's place), as Teams' box; one it is
+    /// in again writes. The app's read-only mode stays as it is.
+    pub fn set_not_member(&mut self, gone: bool, cx: &mut Context<Self>) {
+        if self.core.read_only() {
+            return;
+        }
+        let note = gone.then_some(NOT_A_MEMBER);
+        if self.read_only != note {
+            self.read_only = note;
+            self.editor
+                .update(cx, |editor, _| editor.set_takes_pictures(note.is_none()));
+            cx.notify();
+        }
+    }
+
+    /// Whether the box takes no text: the app's read-only mode ([`READ_ONLY_APP`]) or a chat left ([`NOT_A_MEMBER`]).
     #[must_use]
     pub fn is_read_only(&self) -> bool {
         self.read_only.is_some()
+    }
+
+    /// What the box says in its text area's place, while it takes no text.
+    #[must_use]
+    pub fn read_only_note(&self) -> Option<&'static str> {
+        self.read_only
     }
 
     /// Gives the box the focus; a read-only one has nothing to take it.
@@ -2920,7 +2943,10 @@ fn read_only_view(palette: Palette, note: &'static str) -> AnyElement {
                 .bg(rgb(palette.surface))
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(Glyph::INFO.icon().size(px(14.0)))
+                // Teams' box of a chat left has its words alone
+                .when(note != NOT_A_MEMBER, |line| {
+                    line.child(Glyph::INFO.icon().size(px(14.0)))
+                })
                 .child(tr(note)),
         )
         .into_any_element()

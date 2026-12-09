@@ -322,6 +322,12 @@ pub enum Action {
     /// The account's notifications of the stored chat `conversation` muted (Teams' Mute) or on again (Unmute); only
     /// the account's own setting, nobody is told.
     MuteChat { conversation: String, muted: bool },
+    /// The account leaves a group chat it is in (Teams' "Leave"). Once it went, the chat stays in the list, its stored
+    /// people without the account; the chat can't be read or written any more.
+    LeaveChat { conversation: String },
+    /// The chat's history removed for the account alone (Teams' "Remove chat history"), up to its newest message. Once
+    /// it went, the store forgets the chat: it leaves the list and the search.
+    RemoveChatHistory { conversation: String },
     /// An item of the account's activity feed ([`activity::FEED`]), by its feed message's id, marked read or unread.
     ActivityRead { item: String, read: bool },
     /// The Activity pane was opened: the feed's own horizon moves to its newest item, which clears the rail's count of
@@ -625,6 +631,9 @@ pub enum EngineError {
     /// Only a stored chat is muted or unmuted: no channel, none of the account's own streams.
     #[error("{conversation} isn't a chat the store knows, so it can't be muted or unmuted")]
     NotMutable { conversation: String },
+    /// Only a member leaves a chat.
+    #[error("the account isn't in {conversation}, so it can't leave it")]
+    NotAMember { conversation: String },
     /// A group chat's name is longer than Teams' "Group name" box takes.
     #[error(
         "a group chat's name can't be longer than {} characters",
@@ -741,6 +750,7 @@ impl EngineError {
             Self::NotMutable { .. } => "not mutable",
             Self::NotAddable { .. } => "not addable",
             Self::NameTooLong => "name too long",
+            Self::NotAMember { .. } => "not a member",
             Self::NoEndpoint => "no endpoint",
             Self::Runtime(_) => "runtime",
             Self::Thread(_) => "thread",
@@ -3327,6 +3337,8 @@ where
             } => self.add_members(conversation, &members, history)?,
             Action::RenameChat { conversation, topic } => self.rename_chat(conversation, &topic)?,
             Action::MuteChat { conversation, muted } => self.mute_chat(conversation, muted)?,
+            Action::LeaveChat { conversation } => self.leave_chat(conversation)?,
+            Action::RemoveChatHistory { conversation } => self.remove_chat_history(conversation)?,
             Action::ActivityUndoTurnOffApp { row } => self.activity_undo_command(row)?,
             Action::NotificationSetting { change } => Command::NotificationSetting { change },
             Action::StatusUnfollow { follow } => Command::StatusUnfollow {
@@ -3645,6 +3657,35 @@ where
         Ok(Command::MuteChat { conversation, muted })
     }
 
+    /// The command taking the account out of the stored group chat `conversation`, while the store lists it there (or
+    /// lists nobody yet).
+    fn leave_chat(&self, conversation: String) -> Result<Command, EngineError> {
+        let group = self
+            .store
+            .conversation(&conversation)?
+            .is_some_and(|stored| stored.kind == ConversationKind::Group);
+        if !group {
+            return Err(EngineError::NotAGroupChat { conversation });
+        }
+        let members = self.store.members(&conversation)?;
+        if !members.is_empty() && !members.iter().any(|member| member.mri == self.me()) {
+            return Err(EngineError::NotAMember { conversation });
+        }
+        Ok(Command::LeaveChat { conversation })
+    }
+
+    /// The command removing the stored chat's history for the account, up to the time of its newest message that
+    /// counts (as Teams sent it), else its last activity, else now.
+    fn remove_chat_history(&self, conversation: String) -> Result<Command, EngineError> {
+        let stored = self.store.conversation(&conversation)?.ok_or(EngineError::NotAChat)?;
+        let newest = self
+            .store
+            .newest_countable(&conversation)?
+            .map(|message| message.arrival_time);
+        let time = newest.or(stored.last_activity).unwrap_or_else(crate::outbox::now_ms);
+        Ok(Command::ClearHistory { conversation, time })
+    }
+
     /// The command adding `members` to the stored group chat `conversation`: nobody already in it, not the account,
     /// none twice.
     fn add_members(&self, conversation: String, members: &[Mri], history: ChatHistory) -> Result<Command, EngineError> {
@@ -3748,7 +3789,13 @@ where
         }
         let conversation = match row.kind {
             _ if row.state != OutboxState::Sent => None,
-            OutboxKind::ReadReceipt | OutboxKind::FeedRead | OutboxKind::UnreadMark | OutboxKind::MuteChat => None,
+            // a chat left, or its history removed, can't be read
+            OutboxKind::ReadReceipt
+            | OutboxKind::FeedRead
+            | OutboxKind::UnreadMark
+            | OutboxKind::MuteChat
+            | OutboxKind::LeaveChat
+            | OutboxKind::ClearHistory => None,
             OutboxKind::CreateChat => row.message_id.clone(),
             // a reply posted to a post's chain is stored with its channel's messages
             _ => row
@@ -3767,6 +3814,12 @@ where
         if row.kind == OutboxKind::MuteChat && row.state == OutboxState::Sent {
             self.muted(row);
         }
+        if row.state == OutboxState::Sent
+            && matches!(row.kind, OutboxKind::LeaveChat | OutboxKind::ClearHistory)
+            && let Some(conversation) = row.conversation_id.clone()
+        {
+            self.left(row.kind, conversation);
+        }
         // people added: the chat's roster as it now stands, for its people and its name
         if row.kind == OutboxKind::AddMembers
             && let Some(conversation) = conversation.as_deref()
@@ -3775,6 +3828,24 @@ where
             self.missed("the members' read after people were added", error);
         }
         self.emit(Event::Outbox(row.clone()));
+    }
+
+    /// The account's leave went through: the chat's stored people lose the account, which can no longer read them. Its
+    /// history removed: the chat is forgotten, so it leaves the list and the search.
+    fn left(&mut self, kind: OutboxKind, conversation: String) {
+        let changed = if kind == OutboxKind::LeaveChat {
+            let me = self.me().to_owned();
+            self.store.remove_member(&conversation, &me)
+        } else {
+            self.store
+                .forget_conversation(&conversation)
+                .map(|forgot| forgot.stored)
+        };
+        match changed {
+            Ok(true) => self.emit(Event::ConversationChanged { conversation }),
+            Ok(false) => {}
+            Err(error) => self.missed("storing a chat the account left", error),
+        }
     }
 
     /// The account's rename went through: the chat is called by the name it gave at once, before any push says so.
@@ -4153,8 +4224,40 @@ where
             self.missed("recovering a blocked message's copy", error);
         }
         self.brought(source);
+        self.on_member_event(&conversation, message).await;
         if added && let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
             self.missed("syncing a delivery's new conversation", error);
+        }
+    }
+
+    /// Someone left a stored group chat, or was added or removed: its people are read again, as the push of the thread
+    /// may not move its roster version. The account itself gone (it left, or was removed) is only taken out of the
+    /// stored people: it can't read them any more.
+    async fn on_member_event(&mut self, conversation: &str, message: &chat::Message) {
+        let kind = message.message_type.as_str();
+        if !matches!(kind, "ThreadActivity/DeleteMember" | "ThreadActivity/AddMember") {
+            return;
+        }
+        match self.store.conversation(conversation) {
+            Ok(Some(stored)) if stored.kind == ConversationKind::Group => {}
+            Ok(_) => return,
+            Err(error) => return self.missed("reading a member event's chat", error),
+        }
+        let me = self.me().to_owned();
+        if let Some(chat::ChatEvent::MembersRemoved(removed)) = chat::chat_event(kind, &message.content)
+            && ((removed.initiator == me && removed.targets.is_empty()) || removed.targets.contains(&me))
+        {
+            match self.store.remove_member(conversation, &me) {
+                Ok(true) => self.emit(Event::ConversationChanged {
+                    conversation: conversation.to_owned(),
+                }),
+                Ok(false) => {}
+                Err(error) => self.missed("storing a chat the account left", error),
+            }
+            return;
+        }
+        if let Err(error) = self.catch_up.reread_members(&mut self.store, conversation).await {
+            self.missed("reading a chat's people after a member event", error);
         }
     }
 

@@ -5591,3 +5591,116 @@ async fn a_mark_set_on_another_client_arrives_over_the_push_channel() {
     assert_eq!(b.handle.unread_count(&chat).await.unwrap(), 1);
     b.shutdown();
 }
+
+/// The leave fixture's `ThreadActivity/DeleteMember` push (`tests/fixtures/chatsvc/leave.json`) for `chat`, its
+/// initiator and target `who`.
+fn left_delivery(chat: &str, who: &str) -> Value {
+    let inner = chat.trim_start_matches("19:").trim_end_matches("@thread.v2");
+    let text = include_str!("../../../tests/fixtures/chatsvc/leave.json")
+        .replace("8:orgid:<guid:a>", who)
+        .replace("<group>", inner);
+    let fixture: Value = serde_json::from_str(&text).unwrap();
+    fixture["left_message"].clone()
+}
+
+#[tokio::test]
+async fn a_group_chat_left_keeps_its_row_without_the_account_and_its_others_read_their_people_again() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let mut b = native(&lab, LAB_B, How::default());
+    b.ready().await;
+    assert_eq!(members_of(&b, &chat).await.len(), 3);
+
+    // only a stored group chat is left
+    let refused = a
+        .handle
+        .write(Action::LeaveChat {
+            conversation: AB_CHAT.to_owned(),
+        })
+        .await;
+    assert!(matches!(refused, Err(EngineError::NotAGroupChat { .. })), "{refused:?}");
+
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(
+        (left.kind, left.state),
+        (OutboxKind::LeaveChat, OutboxState::Sent),
+        "{left:?}"
+    );
+    a.event(|event| {
+        matches!(event, Event::ConversationChanged { conversation } if *conversation == chat).then_some(())
+    })
+    .await;
+    // the chat stays, its people without a; a second leave is refused
+    let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];
+    others.sort();
+    assert_eq!(members_of(&a, &chat).await, others);
+    assert!(topic_of(&a, &chat).await.is_some());
+    let again = a
+        .handle
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert!(matches!(again, Err(EngineError::NotAMember { .. })), "{again:?}");
+
+    // b is told by the thread's event; the roster version stayed, yet b reads the people again and takes them
+    lab.trouter.deliver_chat(LAB_B, &left_delivery(&chat, LAB_A));
+    b.event(|event| {
+        matches!(event, Event::ConversationChanged { conversation } if *conversation == chat).then_some(())
+    })
+    .await;
+    assert_eq!(members_of(&b, &chat).await, others);
+
+    a.shutdown();
+    b.shutdown();
+}
+
+#[tokio::test]
+async fn the_history_of_a_chat_left_is_removed_with_its_newest_message_s_time_and_the_store_forgets_it() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let sent = a.write(send(&chat, "made-up last words")).await;
+    assert_eq!(sent.state, OutboxState::Sent, "{sent:?}");
+    let newest = a
+        .handle
+        .messages(&chat, None, 10)
+        .await
+        .unwrap()
+        .messages
+        .iter()
+        .filter(|message| message.message_type == "RichText/Html" || message.message_type == "Text")
+        .map(|message| message.arrival_time)
+        .max()
+        .unwrap();
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+
+    let removed = a
+        .write(Action::RemoveChatHistory {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(
+        (removed.kind, removed.state),
+        (OutboxKind::ClearHistory, OutboxState::Sent),
+        "{removed:?}"
+    );
+    let command: Value = serde_json::from_str(&removed.payload).unwrap();
+    assert_eq!(command["time"].as_i64(), Some(newest));
+    a.drain().await;
+    let stored = a.handle.conversations(100).await.unwrap();
+    assert!(stored.iter().all(|conversation| conversation.id != chat), "forgotten");
+    a.shutdown();
+}

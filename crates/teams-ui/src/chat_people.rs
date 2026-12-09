@@ -24,6 +24,9 @@
 //!   says what went wrong and keeps the people. A new group chat not made yet takes them into its people
 //!   ([`ChatPeopleEvent::AddToDraft`]).
 //!
+//! - **Leave** (a group chat's, last under its actions): the shell asks "Leave this chat?" ([`crate::chat_leave`]). A
+//!   chat the account left lists its people alone, with no action, as Teams shows it.
+//!
 //! Escape or a press outside closes the picker, then the flyout. Traced: `chat-people opened`, `picked` (a count),
 //! `added` (the chat), never a name.
 
@@ -34,9 +37,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, AsyncWindowContext, Bounds, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px, rgb,
+    AnyElement, App, AppContext as _, AsyncWindowContext, Bounds, ClickEvent, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Backspace, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -69,6 +72,8 @@ pub const START_GROUP: &str = "Start a group chat";
 pub const ADD_PEOPLE: &str = "Add people";
 /// The flyout's row that adds an app's agent to the chat.
 pub const ADD_AGENTS: &str = "Add agents";
+/// A group chat's flyout's last row: the account leaves the chat.
+pub const LEAVE: &str = "Leave";
 /// A group chat's picker's title.
 pub const ADD_TITLE: &str = "Add";
 /// The picker's box's hint.
@@ -215,6 +220,8 @@ pub enum ChatPeopleEvent {
     OpenChat(Recipient),
     /// "Add agents": the Store, whose "Add to a chat" picks a chat to add an app to.
     AddAgents,
+    /// A group chat's "Leave": the shell asks "Leave this chat?" ([`crate::chat_leave`]).
+    Leave(String),
 }
 
 /// The flyout and its picker (see the module docs).
@@ -1001,8 +1008,13 @@ impl ChatPeople {
         )
     }
 
+    /// Whether the account left this group chat: its flyout lists the people and offers nothing.
+    fn left(&self, cx: &App) -> bool {
+        self.list.read(cx).row(&self.chat).is_some_and(|row| row.left)
+    }
+
     fn action_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.core.read_only() {
+        if self.core.read_only() || self.left(cx) {
             return None;
         }
         let (id, label) = match self.of {
@@ -1021,12 +1033,25 @@ impl ChatPeople {
 
     /// "Add agents" under the people action, as Teams offers it in a made chat while the cloud serves apps.
     fn add_agents_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let offered = self.core.capabilities().apps && !self.core.read_only() && self.of != PeopleOf::Draft;
+        let offered =
+            self.core.capabilities().apps && !self.core.read_only() && self.of != PeopleOf::Draft && !self.left(cx);
         offered.then(|| {
             crate::shell::menu_row("chat-people-add-agents", palette)
                 .child(Glyph::BOT.icon().size(px(16.0)))
                 .child(div().flex_1().text_sm().child(tr(ADD_AGENTS)))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ChatPeopleEvent::AddAgents)))
+                .into_any_element()
+        })
+    }
+
+    /// A group chat's "Leave", under its other actions, as Teams offers it; none in the read-only mode.
+    fn leave_row(&self, palette: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let offered = self.of == PeopleOf::Group && !self.core.read_only() && !self.left(cx);
+        offered.then(|| {
+            crate::shell::menu_row("chat-people-leave", palette)
+                .child(Glyph::USER_LEFT.icon().size(px(16.0)))
+                .child(div().flex_1().text_sm().child(tr(LEAVE)))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| cx.emit(ChatPeopleEvent::Leave(this.chat.clone()))))
                 .into_any_element()
         })
     }
@@ -1046,6 +1071,7 @@ impl ChatPeople {
         let agents = self.agents_section(palette);
         let action = self.action_row(palette, cx);
         let add_agents = self.add_agents_row(palette, cx);
+        let leave = self.leave_row(palette, cx);
         div()
             .id("chat-people")
             .debug_selector(|| "chat-people".to_owned())
@@ -1079,6 +1105,7 @@ impl ChatPeople {
                     .child(action)
                     .children(picker.map(hung_under))
                     .children(add_agents)
+                    .children(leave)
             })
             .into_any_element()
     }

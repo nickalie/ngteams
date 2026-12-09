@@ -71,6 +71,7 @@ use teams_store::Store;
 use teams_trouter::{Options, Trouter, TrouterCredentials};
 use teams_ui::VideoFeed;
 use teams_ui::call_stage::CallStage;
+use teams_ui::chat_leave::LeaveKind;
 use teams_ui::chat_people::{ChatPeople, HistoryChoice, Picked};
 use teams_ui::chat_view::{Item, MessageAction};
 use teams_ui::compose::Compose;
@@ -1879,9 +1880,42 @@ const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     ("chat-rename-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
+    // the a–b–c chat's people again: "Leave" under the adds, in Teams Light
+    ("chat-people-leave", |shell, window, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+        shell.update(cx, |shell, cx| {
+            shell.toggle_rename(window, cx);
+            shell.toggle_people(window, cx);
+        });
+    }),
+    // the header's "More chat options": Mark as read or unread, Mute, then Leave under a rule
+    ("chat-header-more", |shell, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.toggle_people(window, cx);
+            shell.toggle_header_more(window, cx);
+        });
+    }),
+    // "Leave this chat?" with its "Remove chat history" box, in Teams Light and Dark
+    ("chat-leave", |shell, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.toggle_header_more(window, cx);
+            shell.open_leave(ABC_CHAT.to_owned(), LeaveKind::Leave, window, cx);
+        });
+    }),
+    ("chat-leave-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // "Remove chat history?", the header's entry on a chat left
+    ("chat-remove-history-dark", |shell, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.close_team_dialog(cx);
+            shell.open_leave(ABC_CHAT.to_owned(), LeaveKind::RemoveHistory, window, cx);
+        });
+    }),
     // the a–b chat in Teams Dark: the frame, the sheet, its own bubbles' tint and the reply's quote card
     ("chat-ab-dark", |shell, window, cx| {
         shell.update(cx, |shell, cx| {
+            shell.close_team_dialog(cx);
             shell.show_chats(window, cx);
             shell.open_chat(AB_CHAT.to_owned(), window, cx);
         });

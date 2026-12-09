@@ -1,7 +1,9 @@
 //! A chat row's "More chat options" menu, as Teams' chat list has it: "Mark as read" while the chat is unread, else
 //! "Mark as unread" (`docs/protocol/chat.md`, "Mark as unread"), first in the menu with Teams' glasses; then "Mute"
-//! with a crossed-out bell, or "Unmute" with a bell while the chat is muted (`docs/protocol/chat.md`, "Mute"). The
-//! menu offers nothing that writes in read-only mode, so it isn't drawn there; a channel's row has its own menu.
+//! with a crossed-out bell, or "Unmute" with a bell while the chat is muted (`docs/protocol/chat.md`, "Mute"). A group
+//! chat the account is in offers "Leave" last, under a rule, as Teams' row menu does; the shell asks "Leave this
+//! chat?". A chat the account left offers no Mute. The menu offers nothing that writes in read-only mode, so it isn't
+//! drawn there; a channel's row has its own menu.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -12,7 +14,7 @@ use gpui_component::Sizable as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use teams_core::Action;
 
-use super::{ChatList, ChatRow, RowKind};
+use super::{ChatList, ChatListEvent, ChatRow, RowKind};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::l10n::tr;
 use crate::theme::{self, Palette};
@@ -126,10 +128,13 @@ impl ChatList {
         let weak = cx.entity().downgrade();
         let return_focus = window.focused(cx);
         let chosen = id.to_owned();
-        let muted = self.row(id).and_then(ChatRow::mute_state);
+        let row = self.row(id);
+        let muted = row.filter(|row| !row.left).and_then(ChatRow::mute_state);
+        let leave = row.is_some_and(|row| row.kind == RowKind::Group && !row.left);
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
             let (marking, marked) = (weak.clone(), chosen.clone());
             let (muting, mute_chosen) = (weak.clone(), chosen.clone());
+            let gone = (weak.clone(), chosen.clone());
             let menu = menu
                 .min_w(px(200.0))
                 .item(mark_item("chat-row", unread).on_click(move |_, _, cx| {
@@ -139,6 +144,12 @@ impl ChatList {
                     menu.item(mute_item("chat-row", muted).on_click(move |_, _, cx| {
                         let _ = muting.update(cx, |this, cx| this.mute(&mute_chosen, !muted, cx));
                     }))
+                })
+                .when(leave, move |menu| {
+                    let (weak, chosen) = gone;
+                    let leave = item("chat-row-leave".to_owned(), crate::chat_people::LEAVE, Glyph::USER_LEFT);
+                    menu.separator()
+                        .item(leave.on_click(move |_, _, cx| leave_chosen(&weak, &chosen, cx)))
                 });
             match return_focus.clone() {
                 Some(focus) => menu.action_context(focus),
@@ -227,4 +238,13 @@ fn item(id: String, label: &'static str, glyph: Glyph) -> PopupMenuItem {
             .child(glyph.icon().size(px(16.0)))
             .child(tr(label))
     })
+}
+
+/// The row menu's "Leave" on `chosen`: the menu closes and the shell asks "Leave this chat?".
+fn leave_chosen(list: &gpui::WeakEntity<ChatList>, chosen: &str, cx: &mut gpui::App) {
+    let _ = list.update(cx, |this, cx| {
+        this.row_menu = None;
+        cx.emit(ChatListEvent::Leave(chosen.to_owned()));
+        cx.notify();
+    });
 }

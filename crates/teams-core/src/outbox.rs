@@ -88,9 +88,10 @@ use teams_call::Tracker;
 use teams_proto::Mri;
 use teams_proto::chat::MessageText;
 use teams_proto::{
-    ACTIVITY_FEED, AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DEFAULT_RETRY_WAIT, DeleteMessage, EditMessage,
-    HttpError, MarkFeedRead, Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Request, Response, SendMessage,
-    SetActivityRead, SetChatAlerts, SetChatTopic, SetReaction, SharedHistory, ThreadUnreadMark, Transport, UnreadMark,
+    ACTIVITY_FEED, AddChatMembers, Author, CHAT_TOPIC_MOST, ClearChatHistory, CreateChat, DEFAULT_RETRY_WAIT,
+    DeleteMessage, EditMessage, HttpError, MarkFeedRead, Original, ReadReceipt, RemoveChatMember, RemoveLinkPreview,
+    RemoveReaction, Request, Response, SendMessage, SetActivityRead, SetChatAlerts, SetChatTopic, SetReaction,
+    SharedHistory, ThreadUnreadMark, Transport, UnreadMark,
 };
 use teams_store::{
     Applied, AttemptOutcome, CheckFailed, Message, NewOutboxEntry, OutboxEntry, OutboxKind, OutboxState, Reaction,
@@ -205,6 +206,10 @@ pub enum Command {
     /// Mutes the chat `conversation` for the account (`muted`), or turns its notifications on again, as Teams' Mute
     /// and Unmute ([`SetChatAlerts`]).
     MuteChat { conversation: String, muted: bool },
+    /// Takes the account out of the group chat `conversation`, as Teams' "Leave".
+    LeaveChat { conversation: String },
+    /// Removes the history of `conversation` up to `time` (ms) for the account alone, as Teams' "Remove chat history".
+    ClearHistory { conversation: String, time: i64 },
     /// Marks an item of the account's activity feed ([`ACTIVITY_FEED`]) read or unread.
     ActivityRead { item: String, read: bool },
     /// Marks the whole activity feed read as of the row's time ("Mark all as read").
@@ -261,6 +266,8 @@ pub enum Lane<'a> {
     Alerts { conversation: &'a str },
     /// The unread mark of one thread in a channel: it moves no read horizon, so it waits only for its own thread.
     ThreadMark { conversation: &'a str, post: &'a str },
+    /// The account's place in a chat: its history is removed only after its leave went.
+    Membership { conversation: &'a str },
 }
 
 /// What an edit sends again of the message it changes, as the store had it when the edit was asked for: its
@@ -328,6 +335,8 @@ impl Command {
             Self::AddMembers { .. } => OutboxKind::AddMembers,
             Self::RenameChat { .. } => OutboxKind::RenameChat,
             Self::MuteChat { .. } => OutboxKind::MuteChat,
+            Self::LeaveChat { .. } => OutboxKind::LeaveChat,
+            Self::ClearHistory { .. } => OutboxKind::ClearHistory,
             Self::ActivityRead { .. } => OutboxKind::ActivityRead,
             Self::FeedRead => OutboxKind::FeedRead,
             Self::ActivityTurnOffApp { .. } => OutboxKind::ActivityTurnOffApp,
@@ -352,7 +361,9 @@ impl Command {
             | Self::UnreadMark { conversation, .. }
             | Self::AddMembers { conversation, .. }
             | Self::RenameChat { conversation, .. }
-            | Self::MuteChat { conversation, .. } => Some(conversation),
+            | Self::MuteChat { conversation, .. }
+            | Self::LeaveChat { conversation }
+            | Self::ClearHistory { conversation, .. } => Some(conversation),
             Self::ActivityRead { .. } | Self::FeedRead => Some(ACTIVITY_FEED),
             Self::CreateChat { .. }
             | Self::ActivityTurnOffApp { .. }
@@ -401,6 +412,9 @@ impl Command {
             }
             Self::RenameChat { conversation, .. } => Some(Lane::Topic { conversation }),
             Self::MuteChat { conversation, .. } => Some(Lane::Alerts { conversation }),
+            Self::LeaveChat { conversation } | Self::ClearHistory { conversation, .. } => {
+                Some(Lane::Membership { conversation })
+            }
             Self::ActivityRead { item, .. } => Some(Lane::Message {
                 conversation: ACTIVITY_FEED,
                 message_id: item,
@@ -431,6 +445,8 @@ impl Command {
             | Self::AddMembers { .. }
             | Self::RenameChat { .. }
             | Self::MuteChat { .. }
+            | Self::LeaveChat { .. }
+            | Self::ClearHistory { .. }
             | Self::FeedRead
             | Self::ActivityTurnOffApp { .. }
             | Self::ActivityRestoreApp { .. }
@@ -1264,17 +1280,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 self.deliver(request).await
             }
             command @ Command::RemoveLinkPreview { .. } => self.remove_link_preview(command).await,
-            command @ (Command::RenameChat { .. } | Command::MuteChat { .. }) => self.attempt_chat(command).await,
-            command @ (Command::CreateChat { .. }
-            | Command::AddMembers { .. }
-            | Command::UnreadMark { .. }
-            | Command::ActivityRead { .. }
-            | Command::FeedRead
-            | Command::ActivityTurnOffApp { .. }
-            | Command::ActivityRestoreApp { .. }
-            | Command::NotificationSetting { .. }
-            | Command::StatusFollow { .. }
-            | Command::StatusUnfollow { .. }) => self.attempt_more(command, at, row.id).await,
+            command => self.attempt_more(command, at, row.id).await,
         }
     }
 
@@ -1295,41 +1301,16 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
         }
     }
 
-    /// [`Outbox::attempt`]'s chat renamed, muted or unmuted.
-    async fn attempt_chat(&self, command: Command) -> Tried {
-        match command {
-            Command::RenameChat { conversation, topic } => match SetChatTopic::new(conversation, &topic) {
-                Some(request) => self.deliver(request).await,
-                None => Tried::NotSent(format!("the name is longer than {CHAT_TOPIC_MOST} characters")),
-            },
-            Command::MuteChat { conversation, muted } => match SetChatAlerts::new(conversation, !muted) {
-                Some(request) => self.deliver(request).await,
-                None => Tried::NotSent("the chat has no id".to_owned()),
-            },
-            _ => Tried::NotSent("not a command of this kind".to_owned()),
-        }
-    }
-
-    /// [`Outbox::attempt`]'s new chat, people added to a chat, the activity feed's writes, a conversation's unread
-    /// mark and the setting writes.
+    /// [`Outbox::attempt`]'s group chat writes, the activity feed's writes, a conversation's unread mark and the
+    /// setting writes.
     async fn attempt_more(&self, command: Command, at: i64, row: i64) -> Tried {
         match command {
-            Command::CreateChat { others, topic } => match create_chat(self.me.mri(), &others, topic.as_deref()) {
-                Some(request) => self.deliver(request).await,
-                None => Tried::NotSent("the chat's members don't make a chat".to_owned()),
-            },
-            Command::AddMembers {
-                conversation,
-                members,
-                share_history_time,
-            } => {
-                let members = members.iter().map(Mri::new).collect();
-                let history = SharedHistory::from_share_history_time(share_history_time);
-                match AddChatMembers::new(conversation, members, history) {
-                    Some(request) => self.deliver(request).await,
-                    None => Tried::NotSent("nobody to add".to_owned()),
-                }
-            }
+            command @ (Command::CreateChat { .. }
+            | Command::AddMembers { .. }
+            | Command::RenameChat { .. }
+            | Command::MuteChat { .. }
+            | Command::LeaveChat { .. }
+            | Command::ClearHistory { .. }) => self.attempt_chat(command).await,
             Command::ActivityRead { item, read } => match SetActivityRead::new(&item, read) {
                 Some(request) => self.deliver(request).await,
                 None => Tried::NotSent("the activity item's id can't be read".to_owned()),
@@ -1366,6 +1347,45 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 Some(request) => self.deliver(request.at(at)).await,
                 None => Tried::NotSent("the message's id isn't an arrival number".to_owned()),
             },
+            _ => Tried::NotSent("not a command of this kind".to_owned()),
+        }
+    }
+
+    /// [`Outbox::attempt`]'s new chat, people added to a chat, a chat renamed, muted, unmuted or left, and its history
+    /// removed.
+    async fn attempt_chat(&self, command: Command) -> Tried {
+        match command {
+            Command::CreateChat { others, topic } => match create_chat(self.me.mri(), &others, topic.as_deref()) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the chat's members don't make a chat".to_owned()),
+            },
+            Command::AddMembers {
+                conversation,
+                members,
+                share_history_time,
+            } => {
+                let members = members.iter().map(Mri::new).collect();
+                let history = SharedHistory::from_share_history_time(share_history_time);
+                match AddChatMembers::new(conversation, members, history) {
+                    Some(request) => self.deliver(request).await,
+                    None => Tried::NotSent("nobody to add".to_owned()),
+                }
+            }
+            Command::RenameChat { conversation, topic } => match SetChatTopic::new(conversation, &topic) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent(format!("the name is longer than {CHAT_TOPIC_MOST} characters")),
+            },
+            Command::MuteChat { conversation, muted } => match SetChatAlerts::new(conversation, !muted) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the chat has no id".to_owned()),
+            },
+            Command::LeaveChat { conversation } => {
+                self.deliver(RemoveChatMember::new(conversation, self.me.mri().clone()))
+                    .await
+            }
+            Command::ClearHistory { conversation, time } => {
+                self.deliver(ClearChatHistory::new(conversation, time)).await
+            }
             _ => Tried::NotSent("not a command of this kind".to_owned()),
         }
     }
@@ -1706,6 +1726,8 @@ fn answered_id(row: &OutboxEntry, answer: &Response) -> Option<String> {
         | OutboxKind::AddMembers
         | OutboxKind::RenameChat
         | OutboxKind::MuteChat
+        | OutboxKind::LeaveChat
+        | OutboxKind::ClearHistory
         | OutboxKind::FeedRead
         | OutboxKind::ActivityTurnOffApp
         | OutboxKind::ActivityRestoreApp

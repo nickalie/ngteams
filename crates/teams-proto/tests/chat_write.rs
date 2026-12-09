@@ -17,9 +17,9 @@ use teams_proto::chat::{
     Sticker, edit_link_preview, parse_html, sticker_message,
 };
 use teams_proto::{
-    AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, Credentials, DeleteMessage, EditMessage, HttpTransport,
-    Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Response, SendMessage, SetChatTopic, SetReaction,
-    SharedHistory, Transport, Typing,
+    AddChatMembers, Author, CHAT_TOPIC_MOST, ClearChatHistory, CreateChat, Credentials, DeleteMessage, EditMessage,
+    HttpTransport, Original, ReadReceipt, RemoveChatMember, RemoveLinkPreview, RemoveReaction, Response, SendMessage,
+    SetChatTopic, SetReaction, SharedHistory, Transport, Typing,
 };
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -50,6 +50,7 @@ fn fixture(name: &str) -> TestResult<Value> {
         .replace("<region>", "amer")
         .replace("<guid:a>", oid(LAB_A))
         .replace("<guid:b>", oid(LAB_B))
+        .replace("<guid:c>", oid(LAB_C))
         .replace("<guid:x>", oid(OUTSIDER))
         .replace("<group>", group_inner());
     Ok(serde_json::from_str(&text)?)
@@ -148,6 +149,8 @@ enum ChatWrite {
     Add(AddChatMembers),
     Topic(SetChatTopic),
     Links(RemoveLinkPreview),
+    Remove(RemoveChatMember),
+    Clear(ClearChatHistory),
 }
 
 impl ChatWrite {
@@ -165,6 +168,8 @@ impl ChatWrite {
             Self::Add(request) => transport.deliver(request).await,
             Self::Topic(request) => transport.deliver(request).await,
             Self::Links(request) => transport.deliver(request).await,
+            Self::Remove(request) => transport.deliver(request).await,
+            Self::Clear(request) => transport.deliver(request).await,
         }
     }
 }
@@ -1102,6 +1107,33 @@ async fn adding_people_to_a_group_chat_puts_them_with_the_history_chosen() -> Te
     // a time before the epoch is no time: the history from its start, never "none" by accident
     assert_eq!(SharedHistory::Since(0).share_history_time(), 1);
     assert_eq!(SharedHistory::from_share_history_time(-5), SharedHistory::None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn leaving_a_group_chat_deletes_the_own_member_entry_as_the_leave_fixture() -> TestResult {
+    let leave = fixture("leave.json")?;
+    let request = RemoveChatMember::new(ABC_CHAT, mri(LAB_A));
+    assert_eq!(request.conversation(), ABC_CHAT);
+    assert_eq!(request.member(), &mri(LAB_A));
+
+    let sent = sent(ChatWrite::Remove(request)).await?;
+
+    assert_eq!(sent, recorded(&leave["request"])?);
+    assert_eq!(sent.body, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn removing_a_chats_history_puts_the_clear_history_time_as_a_number() -> TestResult {
+    let leave = fixture("leave.json")?;
+    let request = ClearChatHistory::new(ABC_CHAT, NEW_YEAR_MS + 60_000);
+    assert_eq!(request.conversation(), ABC_CHAT);
+    assert_eq!(request.time(), NEW_YEAR_MS + 60_000);
+
+    let sent = sent(ChatWrite::Clear(request)).await?;
+
+    assert_eq!(sent, recorded(&leave["clear_history"])?);
     Ok(())
 }
 

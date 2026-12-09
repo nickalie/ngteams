@@ -225,13 +225,55 @@ requests only):
   the past days the time of the click less that many days in epoch milliseconds (31 days gave the time 31 days
   before). Held back, Teams said "Something went wrong. Please try again." and kept the chat as it was.
 - **Remove and Leave**: the member's × asked "Remove <name> from the conversation? They'll still have access to the
-  chat history." (Cancel, Remove) and sent `DELETE v1/threads/<chat>/members/<mri>` with no body; Leave asked "Leave
-  this chat?" with a "Remove chat history" box (not sent). ngteams doesn't offer these yet
-  ([backlog](../backlog/chat-people-remove-and-leave.md)).
+  chat history." (Cancel, Remove) and sent `DELETE v1/threads/<chat>/members/<mri>` with no body. ngteams doesn't
+  offer Remove yet ([backlog](../backlog/chat-people-remove-and-leave.md)). Leave is
+  [below](#leaving-a-group-chat).
 
 ngteams follows this: `Action::AddMembers` (one outbox row, `AddChatMembers`; the history's start is worked out when
 the user asks, so every attempt sends the same; an attempt whose outcome is unknown is failed, never sent twice), and
 after it went through the chat's members are read again as a thread.
+
+### Leaving a group chat
+
+Seen 2026-12-09 in browser Teams with lab account a (`proto-lab run team-manage` steps) in a new group chat of a, b
+and c alone, made for it; the leave and the history removal were sent:
+
+- **Where**: a group chat's people flyout lists "Leave" last, under "Add people" and "Add agents"; the chat list row's
+  menu (right click or its "...") has "Leave" over "Hide", under a rule; the header's "More chat options" has
+  "Leave" last, under a rule. A 1:1 chat offers none.
+- **The dialog**: "Leave this chat?", "This chat will stay in your list but you can hide it anytime or remove chat
+  history now.", a "Remove chat history" box (off) with "This will remove the chat from your list and search. It
+  affects you only." under it, then Cancel and Leave (filled).
+- **Leave** closed the dialog at once and sent `DELETE v1/threads/<chat>/members/<own MRI>` with no body, answered
+  200. Held back (`net::ERR_BLOCKED_BY_CLIENT`), the web client tried the same request three times and then showed
+  nothing: no error, and the chat stayed as it was.
+- **What every member gets**, the account too: the thread's `ThreadUpdate`, its `members` without the account and its
+  `rosterVersion` unchanged (still the time the chat was made), then a `ThreadActivity/DeleteMember` message whose
+  initiator and only target are the account
+  (`<deletemember><eventtime>…</eventtime><initiator><mri></initiator><target><mri></target></deletemember>`), and
+  `ConversationUpdate`s. The line reads "<name> left the chat."
+- **After it**, for the account: the chat stays in the list where it was. The header has no pencil and no "Meet now",
+  and its people button counts the others ("2"); the flyout lists them with no action. The compose box is replaced by
+  "You can't send messages because you are not a member of the chat.", its tools greyed. The header's "More chat
+  options" then has "Mark as unread", "Move to section", "Copy link" and, under a rule, "Remove chat history".
+- **Remove chat history** asked "Remove chat history?", "This will remove the chat from your list and search. It
+  affects you only.", Cancel and Remove. Remove sent `PUT v1/users/ME/conversations/<chat>/properties?name=
+  clearHistoryTime` with `{"clearHistoryTime": <ms>}` (a number, not a string), answered 200. The time was that of
+  the chat's newest message, not of the leave event after it. The chat left the list, and the web client opened the
+  next chat in the list by itself (which sent a read receipt there). The box in the leave dialog was not sent in a
+  capture; it stands for the same property after the leave.
+- **The list after**: the web bundle hides a conversation whose own `properties.clearHistoryTime` is not before its
+  newest message (read from the bundle, not from a capture of the list).
+
+ngteams follows this: the flyout's, the row menu's and the header menu's "Leave" (the header's menu offers only
+"Mark as read"/"Mark as unread" with it), the dialog, `Action::LeaveChat` (one outbox row, `RemoveChatMember` on the
+account's own MRI), then with the box `Action::RemoveChatHistory` (one row, `ClearChatHistory`, the time of the newest
+stored message that counts). Once the leave went through, the store takes the account out of the chat's people, and
+the chat shows the not-a-member box. Once the history went, the store forgets the chat, and a later listing that
+carries its `clearHistoryTime` doesn't bring it back while nothing newer came; no other chat opens by itself. Unlike
+Teams, the dialog stays open until the outbox settles the row, and says so when it failed. Another member's client
+reads the chat's people again on a `DeleteMember` or `AddMember` message, and takes a roster of the same
+`rosterVersion` that names other people.
 
 ### Naming a group chat
 

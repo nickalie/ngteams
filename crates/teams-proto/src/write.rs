@@ -50,9 +50,9 @@ pub use channel::{
     channel_error_code,
 };
 pub use chat::{
-    AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DeleteMessage, EditMessage, Original, ReadReceipt,
-    RemoveLinkPreview, RemoveReaction, SendMessage, SetChatTopic, SetMeetingTitle, SetReaction, SharedHistory,
-    ThreadUnreadMark, Typing, UnreadMark,
+    AddChatMembers, Author, CHAT_TOPIC_MOST, ClearChatHistory, CreateChat, DeleteMessage, EditMessage, Original,
+    ReadReceipt, RemoveChatMember, RemoveLinkPreview, RemoveReaction, SendMessage, SetChatTopic, SetMeetingTitle,
+    SetReaction, SharedHistory, ThreadUnreadMark, Typing, UnreadMark,
 };
 pub use meeting_options::{MeetingOption, MeetingOptions, MeetingOptionsRead, OptionsOf, SetMeetingOption};
 pub use team::{

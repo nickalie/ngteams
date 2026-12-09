@@ -409,6 +409,7 @@ impl NewChat {
             bot: None,
             faces,
             members: self.people.len() + 1,
+            left: false,
             chat_with: None,
             team: None,
             preview: SharedString::default(),
@@ -499,7 +500,11 @@ impl NewChat {
                             None => this.start_with(person.clone(), window, cx),
                         }
                     }
-                    ChatPeopleEvent::Close | ChatPeopleEvent::StartGroup(_) | ChatPeopleEvent::AddAgents => {}
+                    // a chat not made yet has nobody to leave
+                    ChatPeopleEvent::Close
+                    | ChatPeopleEvent::StartGroup(_)
+                    | ChatPeopleEvent::AddAgents
+                    | ChatPeopleEvent::Leave(_) => {}
                 }
                 this.people_flyout = None;
                 cx.notify();

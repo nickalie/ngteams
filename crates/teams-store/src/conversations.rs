@@ -331,6 +331,52 @@ impl Store {
         roster_version: i64,
         members: &[Member],
     ) -> Result<Applied, StoreError> {
+        self.put_members(conversation_id, roster_version, members, false)
+    }
+
+    /// [`Store::replace_members`], but a roster of the stored `rosterVersion` replaces the stored one too when its
+    /// people differ: the chat service leaves the version where it was when someone leaves a group chat (browser
+    /// Teams, 2026-12-09), so a member event read again is the only sign.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::UnknownConversation`] when the conversation isn't stored, [`StoreError::Sqlite`] when the
+    /// write fails.
+    pub fn refresh_members(
+        &mut self,
+        conversation_id: &str,
+        roster_version: i64,
+        members: &[Member],
+    ) -> Result<Applied, StoreError> {
+        let mut wanted: Vec<&str> = members.iter().map(|member| member.mri.as_str()).collect();
+        wanted.sort_unstable();
+        let stored = self.members(conversation_id)?;
+        let mut have: Vec<&str> = stored.iter().map(|member| member.mri.as_str()).collect();
+        have.sort_unstable();
+        self.put_members(conversation_id, roster_version, members, wanted != have)
+    }
+
+    /// Takes `mri` out of the stored members of `conversation_id`, its roster version kept: the account itself after
+    /// its leave went through, whose chat can no longer be read. Whether it was there.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the write fails.
+    pub fn remove_member(&mut self, conversation_id: &str, mri: &str) -> Result<bool, StoreError> {
+        let removed = self.conn.execute(
+            "DELETE FROM members WHERE conversation_id = ?1 AND mri = ?2",
+            params![conversation_id, mri],
+        )?;
+        Ok(removed > 0)
+    }
+
+    fn put_members(
+        &mut self,
+        conversation_id: &str,
+        roster_version: i64,
+        members: &[Member],
+        same_version_applies: bool,
+    ) -> Result<Applied, StoreError> {
         let tx = self.conn.transaction()?;
         let stored: Option<Option<i64>> = tx
             .query_row(
@@ -343,6 +389,7 @@ impl Store {
             None => return Err(StoreError::UnknownConversation(conversation_id.to_owned())),
             Some(None) => Applied::Inserted,
             Some(Some(version)) if roster_version > version => Applied::Updated,
+            Some(Some(version)) if same_version_applies && roster_version == version => Applied::Updated,
             Some(Some(_)) => return Ok(Applied::Ignored),
         };
         tx.execute("DELETE FROM members WHERE conversation_id = ?1", [conversation_id])?;

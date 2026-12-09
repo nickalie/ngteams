@@ -734,3 +734,48 @@ async fn malformed_roster_and_feed_requests_are_refused_and_a_threads_own_event_
     guest.engine.shutdown();
     trio.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_who_left_removes_the_chats_history_and_their_list_hides_it_while_nothing_newer_came() {
+    for backend in backends() {
+        let trio = Trio::start(backend).await;
+        let (a, c) = (&trio.pair.a, &trio.c);
+        let group = trio.group.as_str();
+        let ([own, _, cora], [_, _, c_mri]) = seats(&trio).await;
+        send(a, group, plain("before cora goes")).await;
+        assert!(c.sync().await.unwrap().failed.is_empty());
+
+        // Teams' Leave is the own member's DELETE; the others' roster loses her
+        let left = c
+            .write(Action::LeaveChat {
+                conversation: group.into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+        let (people, _) = roster(&own, group).await;
+        assert!(!people.contains(&c_mri), "{people:?}");
+
+        // then her history: kept as her own property, a number, that her list carries
+        let removed = c
+            .write(Action::RemoveChatHistory {
+                conversation: group.into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(removed.state, OutboxState::Sent, "{removed:?}");
+        let listed = ChatReads::new(&cora).conversations().await.unwrap();
+        let entry = listed.conversations.iter().find(|entry| entry.id == group).unwrap();
+        assert!(entry.properties["clearHistoryTime"].is_i64(), "{:?}", entry.properties);
+        // a's list carries none of it
+        let theirs = ChatReads::new(&own).conversations().await.unwrap();
+        let entry = theirs.conversations.iter().find(|entry| entry.id == group).unwrap();
+        assert!(!entry.properties.contains_key("clearHistoryTime"));
+
+        // her catch-up doesn't bring the chat back
+        assert!(c.sync().await.unwrap().failed.is_empty());
+        let stored = c.conversations(100).await.unwrap();
+        assert!(stored.iter().all(|conversation| conversation.id != group));
+        trio.stop().await;
+    }
+}

@@ -1,0 +1,69 @@
+{
+  "_synthetic": "Written synthetic-from-capture, made-up values: lab a's Leave of a group chat of a, b and c in browser Teams, team-manage runs of 2026-12-09 (read locally, never copied). Leave sent one DELETE of a's own member entry with no body, answered 200 with no body. The header menu's Remove chat history (offered after the leave) sent one PUT of the account's clearHistoryTime property, a number: the time of the chat's newest message. Every member, a too, then got the thread's ThreadUpdate, whose members no longer list a and whose rosterVersion did not move, and the thread's ThreadActivity/DeleteMember message with a as initiator and target. <guid:a>, <guid:b>, <guid:c> are lab accounts' object ids and <group> the group chat's; tests fill them in. See docs/protocol/chat-service.md, Leaving a group chat.",
+  "request": {
+    "method": "DELETE",
+    "path": "/api/chatsvc/<region>/v1/threads/19%3A<group>%40thread.v2/members/8:orgid:<guid:a>",
+    "body": null
+  },
+  "response": {
+    "status": 200,
+    "body_text": ""
+  },
+  "clear_history": {
+    "method": "PUT",
+    "path": "/api/chatsvc/<region>/v1/users/ME/conversations/19%3A<group>%40thread.v2/properties",
+    "query": "name=clearHistoryTime",
+    "body": {"clearHistoryTime": 1767225660000}
+  },
+  "thread_update": {
+    "time": "2026-01-01T00:02:00.0000000Z",
+    "type": "EventMessage",
+    "resourceType": "ThreadUpdate",
+    "resource": {
+      "id": "19:<group>@thread.v2",
+      "messages": "https://notifications.skype.net/v1/users/ME/conversations/19:<group>@thread.v2/messages",
+      "version": 1767225720000,
+      "type": "Thread",
+      "properties": {
+        "topic": "Made-up leave trio",
+        "createdat": "1767225600000",
+        "creator": "8:orgid:<guid:a>",
+        "historydisclosed": "false",
+        "threadType": "chat",
+        "tenantid": "00000000-0000-0000-0000-000000000000"
+      },
+      "rosterVersion": 1767225600000,
+      "members": [
+        {"id": "8:orgid:<guid:b>", "secondaryId": null, "role": "Admin"},
+        {"id": "8:orgid:<guid:c>", "secondaryId": null, "role": "Admin"}
+      ]
+    },
+    "isactive": true
+  },
+  "left_message": {
+    "time": "2026-01-01T00:02:00.0000000Z",
+    "type": "EventMessage",
+    "resourceLink": "https://notifications.skype.net/v1/users/ME/conversations/19:<group>@thread.v2/messages/1767225720000",
+    "resourceType": "NewMessage",
+    "resource": {
+      "clientmessageid": null,
+      "content": "<deletemember><eventtime>1767225720050</eventtime><initiator>8:orgid:<guid:a></initiator><target>8:orgid:<guid:a></target></deletemember>",
+      "from": "https://notifications.skype.net/v1/users/ME/contacts/19:<group>@thread.v2",
+      "imdisplayname": null,
+      "id": "1767225720000",
+      "messagetype": "ThreadActivity/DeleteMember",
+      "originalarrivaltime": "2026-01-01T00:02:00.0000000Z",
+      "properties": {"importance": "", "subject": ""},
+      "sequenceId": 4,
+      "version": "1767225720000",
+      "composetime": "2026-01-01T00:02:00.0000000Z",
+      "type": "Message",
+      "conversationLink": "https://notifications.skype.net/v1/users/ME/conversations/19:<group>@thread.v2",
+      "to": "19:<group>@thread.v2",
+      "threadtype": "chat",
+      "isactive": false,
+      "threadtopic": "Made-up leave trio"
+    },
+    "isactive": true
+  }
+}

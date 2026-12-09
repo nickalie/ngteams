@@ -195,6 +195,9 @@ pub struct ChatRow {
     /// How many people the store lists in the chat, the account among them and its bots not (0 when it lists none: a
     /// channel, the account's notes); a group chat's header counts them.
     pub members: usize,
+    /// A group chat the account left (Teams' "Leave"): the store lists its people, and the account isn't among them. It
+    /// stays in the list, but nothing can be sent there.
+    pub left: bool,
     /// A group chat without a topic: its other members' first names as Teams' Activity says where an item happened
     /// ("Chat with Dmitry, Nikita"); none for any other chat.
     pub chat_with: Option<SharedString>,
@@ -710,6 +713,7 @@ pub async fn notes_row(core: &dyn Core) -> ChatRow {
         bot: None,
         faces: Vec::new(),
         members: 0,
+        left: false,
         chat_with: None,
         team: None,
         preview,
@@ -741,6 +745,7 @@ pub async fn channel_row(core: &dyn Core, team: &Team, channel: &TeamChannel, la
         bot: None,
         faces: Vec::new(),
         members: 0,
+        left: false,
         chat_with: None,
         team: Some(team.name.clone().into()),
         preview,
@@ -876,6 +881,9 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
             .iter()
             .filter(|member| !crate::bot_face::is_bot(&member.mri))
             .count(),
+        left: conversation.kind == ConversationKind::Group
+            && !members.is_empty()
+            && !members.iter().any(|member| member.mri == core.me()),
         chat_with,
         team: None,
         preview,
@@ -893,6 +901,8 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
 pub enum ChatListEvent {
     /// A chat was opened from the list.
     Opened(String),
+    /// A group chat's row menu's "Leave": the shell asks "Leave this chat?".
+    Leave(String),
 }
 
 /// A row built, and what it was built from.
@@ -1114,7 +1124,7 @@ impl ChatList {
     #[must_use]
     pub fn can_call(&self, id: &str) -> bool {
         match self.row(id) {
-            Some(row) if row.bot.is_some() || row.kind == RowKind::Meeting => false,
+            Some(row) if row.bot.is_some() || row.kind == RowKind::Meeting || row.left => false,
             row => one_to_one_partner(id, self.core.me()).is_some() || row.is_some_and(|row| row.members > 1),
         }
     }

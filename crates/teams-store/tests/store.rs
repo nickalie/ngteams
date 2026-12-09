@@ -622,6 +622,45 @@ fn members_are_replaced_only_by_a_newer_roster() {
 }
 
 #[test]
+fn a_roster_of_the_same_version_with_other_people_refreshes_them_and_the_account_can_be_taken_out() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir).expect("open the store");
+    store
+        .upsert_conversation(&conversation(GROUP, ConversationKind::Group, 1))
+        .expect("chat");
+    let three = [
+        Member::new(ME, Some("Admin")),
+        Member::new(PEER, Some("Admin")),
+        Member::new(THIRD, Some("Admin")),
+    ];
+    store.replace_members(GROUP, 5, &three).expect("first roster");
+    // the same people at the same version are no change; someone gone at the same version is
+    assert_eq!(
+        store.refresh_members(GROUP, 5, &three).expect("same roster"),
+        Applied::Ignored
+    );
+    let two = [Member::new(ME, Some("Admin")), Member::new(PEER, Some("Admin"))];
+    assert_eq!(store.replace_members(GROUP, 5, &two).expect("plain"), Applied::Ignored);
+    assert_eq!(
+        store.refresh_members(GROUP, 5, &two).expect("someone left"),
+        Applied::Updated
+    );
+    assert_eq!(store.members(GROUP).expect("members"), two.to_vec());
+    assert_eq!(
+        store.refresh_members(GROUP, 4, &three).expect("older"),
+        Applied::Ignored
+    );
+    // the account's own leave: it alone goes, the version stays
+    assert!(store.remove_member(GROUP, ME).expect("leave"));
+    assert!(!store.remove_member(GROUP, ME).expect("again"));
+    assert_eq!(
+        store.members(GROUP).expect("members"),
+        vec![Member::new(PEER, Some("Admin"))]
+    );
+    assert_eq!(store.roster_version(GROUP).expect("roster version"), Some(5));
+}
+
+#[test]
 fn the_group_chat_of_exactly_some_people_is_the_one_whose_roster_came_last() {
     const OLDER: &str = "19:synthetic-abc-older@thread.v2";
     const LARGER: &str = "19:synthetic-abcd@thread.v2";

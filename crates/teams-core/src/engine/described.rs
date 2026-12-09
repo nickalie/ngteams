@@ -55,6 +55,8 @@ pub(super) fn action(action: &Action) -> String {
             conversation,
             muted: false,
         } => format!("{conversation} unmuted"),
+        Action::LeaveChat { conversation } => format!("leaving {conversation}"),
+        Action::RemoveChatHistory { conversation } => format!("the history of {conversation} removed"),
         Action::ActivityRead { item, read: true } => format!("activity item {item} marked read"),
         Action::ActivityRead { item, read: false } => format!("activity item {item} marked unread"),
         Action::ActivitySeen => "activity seen".to_owned(),

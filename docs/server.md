@@ -2074,6 +2074,10 @@ are added (400). Someone already in the chat is no change (200).
   included, and nothing written or changed after it; their thread and member reads and every write answer 403. The
   chat stays in their conversation list at the version it had when they left and never moves again. Added back,
   they read from where the new add says.
+- **Removing the history.** `PUT v1/users/ME/conversations/<chat>/properties?name=clearHistoryTime` with
+  `{"clearHistoryTime": <ms>}` (a number) from someone with a seat in the chat, gone from it too, keeps the time as
+  their own property of the chat: their conversation list carries it, and the client hides the chat while nothing
+  newer came. It is told to their own clients as a `ConversationUpdate`; the chat's version stays.
 - **Events.** Each change writes the thread's own message (`ThreadActivity/AddMember` with each target's
   `sharehistorytime`, `ThreadActivity/DeleteMember`), moves the thread's `rosterVersion`, and publishes the message
   (`NewMessage`) and the thread (`ThreadUpdate`) to the people in the chat after the change; each running client

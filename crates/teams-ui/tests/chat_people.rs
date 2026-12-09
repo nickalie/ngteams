@@ -994,3 +994,143 @@ fn a_group_chat_s_bot_is_an_agent_not_one_of_its_people() {
 fn people_closed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| shell.read(cx).people().is_none())
 }
+
+/// The leave dialog the shell shows, if one is.
+fn leave_dialog(cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds("chat-leave-dialog").is_some()
+}
+
+/// a's own leave of `TALK` went through: the store has b and c alone, and the chat is told changed.
+fn left_talk(rig: &Rig, cx: &mut VisualTestContext) {
+    let people = [LAB_B, LAB_C].iter().map(|mri| Member::new(mri, None)).collect();
+    rig.core.members.lock().unwrap().insert(TALK.to_owned(), people);
+    rig.send(teams_core::Event::ConversationChanged {
+        conversation: TALK.to_owned(),
+    });
+    draw(cx);
+}
+
+#[test]
+fn a_group_chat_s_flyout_leaves_it_after_the_dialog_and_the_chat_stays_without_its_box() {
+    let rig = seeded();
+    let left = common::outbox_row(7, OutboxKind::LeaveChat, OutboxState::Sent);
+    rig.core.write_answers.lock().unwrap().push_back(left);
+    let (shell, cx) = shell_window(&rig);
+    // a 1:1 chat offers no Leave
+    open(&shell, cx, AB);
+    click(cx, "chat-header-people");
+    assert!(cx.debug_bounds("chat-people-leave").is_none());
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    // the flyout closes for Teams' dialog; Cancel sends nothing
+    assert!(cx.update(|_, cx| shell.read(cx).people().is_none()));
+    assert!(leave_dialog(cx));
+    assert!(cx.debug_bounds("chat-leave-tick").is_some());
+    click(cx, "chat-leave-cancel");
+    assert!(!leave_dialog(cx));
+    assert!(rig.core.actions.lock().unwrap().is_empty());
+
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    click(cx, "chat-leave-ok");
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(
+        matches!(actions.as_slice(), [Action::LeaveChat { conversation }] if conversation == TALK),
+        "the box off: the leave alone, {actions:?}"
+    );
+    assert!(!leave_dialog(cx));
+    assert_eq!(main(&shell, cx), Main::Chat(TALK.to_owned()));
+
+    left_talk(&rig, cx);
+    shows_talk_left(&shell, cx);
+}
+
+/// The store took a out of `TALK`: the chat stays open, its box says why it takes nothing, no pencil, no Leave again.
+fn shows_talk_left(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    assert_eq!(main(shell, cx), Main::Chat(TALK.to_owned()));
+    let note = cx.update(|_, cx| {
+        let chat = shell.read(cx).chat().expect("the chat stays open").clone();
+        let compose = chat.read(cx).compose().clone();
+        compose.read(cx).read_only_note()
+    });
+    assert_eq!(note, Some(teams_ui::compose::NOT_A_MEMBER));
+    assert!(cx.debug_bounds("chat-header-rename").is_none());
+    click(cx, "chat-header-people");
+    assert!(cx.debug_bounds("chat-people-leave").is_none());
+    assert!(cx.debug_bounds("chat-people-add").is_none());
+}
+
+#[test]
+fn the_box_ticked_removes_the_history_too_and_the_chat_leaves_the_pane() {
+    let rig = seeded();
+    for (id, kind) in [(7, OutboxKind::LeaveChat), (8, OutboxKind::ClearHistory)] {
+        let row = common::outbox_row(id, kind, OutboxState::Sent);
+        rig.core.write_answers.lock().unwrap().push_back(row);
+    }
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-more");
+    click(cx, "chat-header-leave");
+    assert!(leave_dialog(cx));
+    click(cx, "chat-leave-tick");
+    click(cx, "chat-leave-ok");
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(
+        matches!(
+            actions.as_slice(),
+            [Action::LeaveChat { conversation }, Action::RemoveChatHistory { conversation: removed }]
+                if conversation == TALK && removed == TALK
+        ),
+        "{actions:?}"
+    );
+    assert!(!leave_dialog(cx));
+    // no other chat opens by itself
+    assert_eq!(main(&shell, cx), Main::Nothing);
+}
+
+#[test]
+fn a_leave_that_did_not_go_keeps_the_dialog_and_says_so() {
+    let rig = seeded();
+    let failed = common::outbox_row(7, OutboxKind::LeaveChat, OutboxState::Failed);
+    rig.core.write_answers.lock().unwrap().push_back(failed);
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    click(cx, "chat-leave-tick");
+    click(cx, "chat-leave-ok");
+    assert!(leave_dialog(cx));
+    assert!(cx.debug_bounds("chat-leave-problem").is_some());
+    // the history is never removed of a chat not left
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(matches!(actions.as_slice(), [Action::LeaveChat { .. }]), "{actions:?}");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!leave_dialog(cx));
+    assert_eq!(main(&shell, cx), Main::Chat(TALK.to_owned()));
+}
+
+#[test]
+fn a_chat_left_offers_remove_chat_history_from_its_header() {
+    let rig = seeded();
+    let removed = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Sent);
+    rig.core.write_answers.lock().unwrap().push_back(removed);
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    left_talk(&rig, cx);
+    click(cx, "chat-header-more");
+    assert!(cx.debug_bounds("chat-header-leave").is_none());
+    click(cx, "chat-header-remove-history");
+    assert!(cx.debug_bounds("chat-leave-tick").is_none(), "Remove asks no more");
+    click(cx, "chat-leave-ok");
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(
+        matches!(actions.as_slice(), [Action::RemoveChatHistory { conversation }] if conversation == TALK),
+        "{actions:?}"
+    );
+    assert_eq!(main(&shell, cx), Main::Nothing);
+}

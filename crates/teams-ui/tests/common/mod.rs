@@ -525,7 +525,9 @@ fn conversation_of(action: &Action) -> Option<String> {
         | Action::MarkThreadUnread { conversation, .. }
         | Action::AddMembers { conversation, .. }
         | Action::RenameChat { conversation, .. }
-        | Action::MuteChat { conversation, .. } => Some(conversation.clone()),
+        | Action::MuteChat { conversation, .. }
+        | Action::LeaveChat { conversation }
+        | Action::RemoveChatHistory { conversation } => Some(conversation.clone()),
         Action::ActivityRead { .. } | Action::ActivitySeen | Action::ActivityAllRead => {
             Some(teams_core::activity::FEED.to_owned())
         }

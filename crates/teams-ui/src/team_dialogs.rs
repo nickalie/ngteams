@@ -71,6 +71,9 @@ pub enum TeamDialogEvent {
     Changed { team: String, words: &'static str },
     /// The team is gone for the account: a page on it closes.
     Gone { team: String, words: &'static str },
+    /// A chat's history was removed for the account ([`crate::chat_leave`]): it left the list, and the chat pane on it
+    /// shows no chat.
+    ChatHidden(String),
     /// "More create team options": a team from a template, another team or a group.
     MoreOptions,
     /// A channel's notification settings' "Go to Settings": the settings' Notifications page opens.

@@ -44,7 +44,7 @@ impl Shell {
     /// The header's pencil for chat `id`: a group chat's only, and none in the read-only mode.
     pub(super) fn rename_header_button(&self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = self.list.read(cx).row(id)?;
-        if row.kind != RowKind::Group || self.core.read_only() {
+        if row.kind != RowKind::Group || row.left || self.core.read_only() {
             return None;
         }
         let button = icon_button("chat-header-rename", Glyph::PENCIL, NAME_TIP)

@@ -771,7 +771,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             None => self.waiting(store, reads.conversations()).await?,
         };
         let sync_link = list.sync_state().map(str::to_owned).or(kept);
-        let mut conversations = listed_chats(&mut list);
+        let (mut conversations, hidden) = listed_chats(&mut list);
+        self.forget_hidden(store, &hidden)?;
         let mut report = CatchUpReport {
             skipped: list.unreadable.len(),
             ..CatchUpReport::default()
@@ -784,7 +785,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             }
             list = self.waiting(store, reads.conversations_from(&next)).await?;
             pages += 1;
-            let mut page = listed_chats(&mut list);
+            let (mut page, hidden) = listed_chats(&mut list);
+            self.forget_hidden(store, &hidden)?;
             self.stage_listed(store, &page)?;
             conversations.append(&mut page);
             report.skipped += list.unreadable.len();
@@ -1710,6 +1712,41 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         Ok(Some(applied))
     }
 
+    /// Forgets each stored chat of `hidden`, told as a change so the views drop it: its history was removed, maybe from
+    /// another device.
+    fn forget_hidden(&self, store: &mut Store, hidden: &[String]) -> Result<(), CatchUpError> {
+        for id in hidden {
+            let forgot = store.forget_conversation(id)?;
+            if forgot.stored {
+                self.changed(|changes| changes.conversation(id));
+            }
+            self.outbox.forgotten(forgot.unsent);
+        }
+        Ok(())
+    }
+
+    /// A group chat's members read again after a push said someone joined or left it: the service may leave its
+    /// `rosterVersion` where it was, so a roster of the same version that names other people replaces the stored one.
+    ///
+    /// # Errors
+    ///
+    /// [`CatchUpError::Read`] when the read fails, [`CatchUpError::Store`] when the store does.
+    pub(crate) async fn reread_members(&self, store: &mut Store, id: &str) -> Result<(), CatchUpError> {
+        let reads = ChatReads::new(&self.client);
+        let thread = self.waiting(store, reads.thread(id)).await?;
+        let Some(roster) = known_i64(&thread.roster_version) else {
+            return Ok(());
+        };
+        let members: Vec<Member> = thread
+            .members
+            .iter()
+            .map(|member| Member::new(&member.id, member.role.as_deref()))
+            .collect();
+        let applied = store.refresh_members(&thread.id, roster, &members)?;
+        self.conversation_changed(&thread.id, applied);
+        Ok(())
+    }
+
     /// A chat's members read again as a thread, now: after the account added people to it.
     ///
     /// # Errors
@@ -1855,10 +1892,29 @@ fn still_forgotten(store: &Store, listed: &chat::Conversation, version: Option<i
 
 /// The conversations a list page brought, without the service's stream of blocked messages' copies
 /// ([`chat::GENERIC_STREAM`]): no chat, and its thread can't be read.
-fn listed_chats(list: &mut chat::ConversationList) -> Vec<chat::Conversation> {
+/// The chats whose history the account removed are handed back apart, by id ([`history_removed`]).
+fn listed_chats(list: &mut chat::ConversationList) -> (Vec<chat::Conversation>, Vec<String>) {
     let mut conversations = std::mem::take(&mut list.conversations);
     conversations.retain(|conversation| !chat::is_generic_stream(&conversation.id));
-    conversations
+    let (hidden, shown): (Vec<_>, Vec<_>) = conversations.into_iter().partition(history_removed);
+    (shown, hidden.into_iter().map(|conversation| conversation.id).collect())
+}
+
+/// Whether the account removed `listed`'s history ("Remove chat history") and nothing that counts came after: its
+/// `clearHistoryTime` property is at or after its last message, or that message is the account's own leave event.
+/// Teams' web client hides such a chat from its list in the same way (`docs/protocol/chat-service.md`).
+fn history_removed(listed: &chat::Conversation) -> bool {
+    let Some(cleared) = listed.properties.get("clearHistoryTime").and_then(|time| {
+        time.as_i64()
+            .or_else(|| time.as_str().and_then(|text| text.parse().ok()))
+    }) else {
+        return false;
+    };
+    let Some(last) = listed.last_message() else {
+        return true;
+    };
+    last.message_type.as_str() == "ThreadActivity/DeleteMember"
+        || last.arrival_time_ms().is_none_or(|arrived| arrived <= cleared)
 }
 
 /// Whether `state` is the mark of a conversation the account couldn't read and no sync ever read
@@ -2029,4 +2085,43 @@ fn written_bound(state: &SyncState) -> i64 {
 
 fn known_i64(field: &Field<u64>) -> Option<i64> {
     field.as_known().and_then(|value| i64::try_from(*value).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A listed group chat: its own `properties`, and its last message, if any (synthetic).
+    fn listed(properties: serde_json::Value, last: Option<(&str, &str)>) -> chat::Conversation {
+        let last = last.map_or_else(
+            || json!({}),
+            |(kind, arrived)| {
+                json!({"id": "1767225660000", "messagetype": kind, "content": "", "originalarrivaltime": arrived,
+                    "conversationid": "19:made-up@thread.v2", "type": "Message"})
+            },
+        );
+        let value = json!({"id": "19:made-up@thread.v2", "properties": properties, "lastMessage": last,
+            "threadProperties": {"threadType": "chat"}});
+        serde_json::from_value(value).unwrap_or_else(|error| unreachable!("{error}"))
+    }
+
+    #[test]
+    fn a_chat_whose_history_was_removed_is_hidden_until_something_newer_comes() {
+        let at = "2026-01-01T00:01:00.000Z";
+        let cleared = json!({"clearHistoryTime": 1_767_225_660_000_i64});
+        assert!(!history_removed(&listed(json!({}), Some(("RichText/Html", at)))));
+        assert!(history_removed(&listed(cleared.clone(), Some(("RichText/Html", at)))));
+        assert!(history_removed(&listed(cleared.clone(), None)));
+        // the leave's own event after the removed messages keeps it hidden; a message after them shows it again
+        let later = "2026-01-01T00:02:00.000Z";
+        assert!(history_removed(&listed(
+            cleared.clone(),
+            Some(("ThreadActivity/DeleteMember", later))
+        )));
+        assert!(!history_removed(&listed(cleared, Some(("RichText/Html", later)))));
+        let as_text = json!({"clearHistoryTime": "1767225660000"});
+        assert!(history_removed(&listed(as_text, Some(("Text", at)))));
+    }
 }

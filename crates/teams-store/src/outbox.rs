@@ -45,6 +45,10 @@ pub enum OutboxKind {
     RenameChat,
     /// A chat muted or unmuted for the account.
     MuteChat,
+    /// The account left a group chat.
+    LeaveChat,
+    /// The account removed a chat's history for itself.
+    ClearHistory,
     /// An item of the account's activity feed marked read or unread.
     ActivityRead,
     /// The whole activity feed marked read.
@@ -120,6 +124,8 @@ text_enum!(OutboxKind {
     AddMembers => "add_members",
     RenameChat => "rename_chat",
     MuteChat => "mute_chat",
+    LeaveChat => "leave_chat",
+    ClearHistory => "clear_history",
     ActivityRead => "activity_read",
     FeedRead => "feed_read",
     ActivityTurnOffApp => "activity_turn_off_app",

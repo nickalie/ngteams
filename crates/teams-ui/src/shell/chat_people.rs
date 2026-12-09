@@ -107,6 +107,7 @@ impl Shell {
                 self.people.open = None;
                 self.open_apps(window, cx);
             }
+            ChatPeopleEvent::Leave(chat) => self.open_leave(chat, crate::chat_leave::LeaveKind::Leave, window, cx),
             // a new group chat's own flyout is New message's
             ChatPeopleEvent::AddToDraft(_) => {}
         }
