@@ -1,20 +1,19 @@
 //! The pieces the Teams notification page is drawn from, as Teams draws them: a section's title over its boxes, a box
-//! with its icon and title on top, rows under the title, a checkbox row, a switch with "On" or "Off" before it, a
-//! dropdown, and the picture tiles of the position and the size.
+//! with its icon and title on top, rows under the title, a checkbox row, a dropdown, and the picture tiles of the
+//! position and the size. The switch with "On" or "Off" before it is the settings view's own `toggle`.
 
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Anchor, AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::button::Button;
 use gpui_component::checkbox::Checkbox;
 use gpui_component::menu::DropdownMenu as _;
-use gpui_component::switch::Switch;
 use gpui_component::{Disableable as _, Sizable as _};
 
-use super::super::{Apply, MENU_HEIGHT, Pick, pick_item};
+use super::super::{Apply, MENU_HEIGHT, Pick, Toggle, pick_item};
 use crate::icons::{Glyph, selected_by};
 use crate::l10n::{tr, tr_shared};
 use crate::theme::{self, Palette};
@@ -27,9 +26,6 @@ const CHOICE_WIDTH: f32 = 250.0;
 const TILE_WIDTH: f32 = 170.0;
 /// A tile's picture height, px.
 const TILE_PICTURE: f32 = 80.0;
-
-/// What a switch or a checkbox does with its new value.
-pub(in crate::settings_view) type Toggle = Rc<dyn Fn(bool, &mut App)>;
 
 /// A section: its title, then its boxes.
 pub(super) fn section(title: &'static str, boxes: Vec<AnyElement>) -> AnyElement {
@@ -148,37 +144,6 @@ pub(super) fn checkbox(id: &'static str, label: &'static str, checked: bool, ena
             .on_click(move |checked: &bool, _, cx| set(*checked, cx)),
     )
     .into_any_element()
-}
-
-/// A switch with "On" or "Off" before it, as Teams draws it; its test selector `id`, the word's `<id>-on` or
-/// `<id>-off`.
-pub(in crate::settings_view) fn toggle(
-    id: &'static str,
-    on: bool,
-    enabled: bool,
-    set: Toggle,
-    palette: Palette,
-) -> AnyElement {
-    let state = format!("{id}-{}", if on { "on" } else { "off" });
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .child(
-            div()
-                .debug_selector(move || state.clone())
-                .text_sm()
-                .text_color(rgb(palette.foreground))
-                .child(tr(if on { "On" } else { "Off" })),
-        )
-        .child(selected_by(
-            id,
-            Switch::new(id)
-                .checked(on)
-                .disabled(!enabled)
-                .on_click(move |on: &bool, _, cx| set(*on, cx)),
-        ))
-        .into_any_element()
 }
 
 /// A dropdown of `picks` showing the one chosen; its test selector `group`, each of its rows' `<group>-<key>`.

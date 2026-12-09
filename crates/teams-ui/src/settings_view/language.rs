@@ -12,8 +12,7 @@ use gpui_component::Disableable as _;
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
-use super::notifications::controls::{Toggle, toggle};
-use super::{Apply, LANGUAGE_NOTE, SettingsView, group, row};
+use super::{Apply, LANGUAGE_NOTE, SettingsView, Toggle, group, row, toggle};
 use crate::icons::{Glyph, selected_by};
 use crate::l10n::{self, Choice, Language, tr};
 use crate::settings::Settings;

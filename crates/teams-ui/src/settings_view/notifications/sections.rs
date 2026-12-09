@@ -5,7 +5,8 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use teams_proto::{AlertSound, EmailDelay, Level, MeetingChat, NotificationChange, NotificationSettings, UrgentSound};
 
-use super::controls::{self, Toggle, button, checkbox, choice, head, lead, line, panel, section, tile, toggle};
+use super::super::{Toggle, toggle};
+use super::controls::{self, button, checkbox, choice, head, lead, line, panel, section, tile};
 use super::on_view;
 use gpui_component::Sizable as _;
 

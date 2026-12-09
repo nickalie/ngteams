@@ -112,6 +112,9 @@ const MENU_HEIGHT: f32 = 320.0;
 /// What a choice's control does when it is chosen.
 type Apply = Rc<dyn Fn(&mut App)>;
 
+/// What a switch or a checkbox does with its new value.
+type Toggle = Rc<dyn Fn(bool, &mut App)>;
+
 /// Whether the Calls page offers its test call now, as the shell tells it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TestCallOffer {
@@ -2106,6 +2109,31 @@ fn warning_box(selector: &'static str, lines: impl IntoIterator<Item = AnyElemen
         .text_sm()
         .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(theme::DANGER)))
         .child(div().flex_1().min_w_0().flex().flex_col().gap_1().children(lines))
+        .into_any_element()
+}
+
+/// A switch with "On" or "Off" before it, as Teams draws it; its test selector `id`, the word's `<id>-on` or
+/// `<id>-off`.
+fn toggle(id: &'static str, on: bool, enabled: bool, set: Toggle, palette: Palette) -> AnyElement {
+    let state = format!("{id}-{}", if on { "on" } else { "off" });
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .debug_selector(move || state.clone())
+                .text_sm()
+                .text_color(rgb(palette.foreground))
+                .child(tr(if on { "On" } else { "Off" })),
+        )
+        .child(selected_by(
+            id,
+            Switch::new(id)
+                .checked(on)
+                .disabled(!enabled)
+                .on_click(move |on: &bool, _, cx| set(*on, cx)),
+        ))
         .into_any_element()
 }
 
