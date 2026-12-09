@@ -11,6 +11,7 @@ members = [
     "crates/teams-call",
     "crates/teams-core",
     "crates/teams-ctl",
+    "crates/teams-l10n",
     "crates/teams-log",
     "crates/teams-media",
     "crates/teams-media-types",
@@ -48,6 +49,7 @@ default-members = [
     "crates/teams-call",
     "crates/teams-core",
     "crates/teams-ctl",
+    "crates/teams-l10n",
     "crates/teams-log",
     "crates/teams-media",
     "crates/teams-media-types",
@@ -122,6 +124,8 @@ teams-signin-protocol = { path = "crates/teams-signin-protocol" }
 teams-store = { path = "crates/teams-store" }
 # the theme catalog without GPUI: the palettes, the themes and the user's appearance choice
 teams-theme = { path = "crates/teams-theme" }
+# the interface's languages (English, Russian), shared by the desktop and the settings file
+teams-l10n = { path = "crates/teams-l10n" }
 teams-trouter = { path = "crates/teams-trouter" }
 # the GPUI views and models over the engine
 teams-ui = { path = "crates/teams-ui" }
@@ -152,6 +156,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 # the scheduling form's start and end time zones: the IANA zones and their offsets at a time (no logging of its own,
 # so nothing of it reaches the compile-time log cap)
 chrono-tz = { version = "0.10.4", default-features = false, features = ["std"] }
+# the system's preferred interface languages (the version GPUI already links; MIT OR Apache-2.0, no logging)
+sys-locale = "0.3.2"
 # the UI kit's date pickers take and give `jiff::civil` dates: the version the kit links, converted from and to
 # Chrono at the kit's boundary (teams-ui's `kit_date`); jiff logs nothing (its `logging` feature stays off)
 jiff = { version = "1.0.3", default-features = false, features = ["std"] }

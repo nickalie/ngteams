@@ -12913,6 +12913,7 @@ dependencies = [
  "teams-app",
  "teams-auth",
  "teams-core",
+ "teams-l10n",
  "teams-log",
  "teams-media-types",
  "teams-platform",
@@ -13040,6 +13041,14 @@ dependencies = [
  "tokio",
  "widestring",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "teams-l10n"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "sys-locale",
 ]
 
 [[package]]
