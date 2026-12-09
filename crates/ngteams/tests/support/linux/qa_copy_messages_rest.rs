@@ -41,11 +41,9 @@ const CARD_WORDS: &str = "Card - access it on https://go.skype.com/cards.unsuppo
 const RECORDING_LINK: &str = "https://contoso-my.sharepoint.com/personal/made_up_user_contoso_test/Recording1204.mp4";
 const KINDS_FIRST: &str = "Start of the made-up kinds";
 const KINDS_LAST: &str = "End of the made-up kinds";
-/// The lists message as the service sends it, and the lists that its HTML copy must keep.
+/// The lists message as the service sends it, which its HTML copy must keep unchanged.
 const LISTS_HTML: &str = "<p>Made-up steps:</p><ul><li>Bring the made-up plan</li><li><b>Check</b> the made-up \
                           notes</li></ul><ol><li>First made-up step</li><li>Second made-up step</li></ol>";
-const LISTS_KEPT: &str = "<ul><li>Bring the made-up plan</li><li><b>Check</b> the made-up notes</li></ul><ol><li>First \
-                          made-up step</li><li>Second made-up step</li></ol>";
 /// The lines of the lists message in a plain copy: one line for each item, with no bullet or number.
 const LISTS_LINES: &str =
     "Made-up steps:\nBring the made-up plan\nCheck the made-up notes\nFirst made-up step\nSecond made-up step";
@@ -649,7 +647,7 @@ impl Walk<'_> {
         );
         check(
             "lists HTML: the bulleted list is a ul and the numbered list an ol, each item an li",
-            copy.html.contains(&format!("<p>Made-up steps:</p>{LISTS_KEPT}")),
+            copy.html.contains(LISTS_HTML),
             || copy.html.clone(),
         );
         Ok(())
