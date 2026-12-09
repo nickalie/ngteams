@@ -135,7 +135,8 @@ fn mark(image: &RgbImage, (start, end): (u32, u32), (top, bottom): (u32, u32), b
 }
 
 /// The pencil after the chat's name: the mark right before the widest gap of the header (the actions sit far right).
-/// When the header shows "Apps in this chat" (`apps`), that "+" is the mark before the gap, and the pencil is before it.
+/// When the account offers "Apps in this chat" (`apps`) and the header has room for its "+", that "+" is the mark
+/// before the gap, and the pencil is before it.
 pub fn pencil(image: &RgbImage, border: Rgb, apps: bool) -> Option<Blob> {
     let marks = header_marks(image, border)?;
     if marks.len() < 3 {
@@ -146,9 +147,21 @@ pub fn pencil(image: &RgbImage, border: Rgb, apps: bool) -> Option<Blob> {
         .enumerate()
         .max_by_key(|(_, pair)| pair[1].x0 - pair[0].x1)
         .map(|(index, _)| index)?;
-    let at = widest.checked_sub(usize::from(apps))?;
+    let at = widest.checked_sub(usize::from(apps && plus(image, marks[widest])))?;
     // past the avatar and the name at the least
     (at >= 2).then(|| marks[at])
+}
+
+/// Whether `blob` is a "+": ink down its middle column and across its middle row (a pencil is a slant).
+fn plus(image: &RgbImage, blob: Blob) -> bool {
+    let background = at(image, blob.x0.saturating_sub(GAP / 2), blob.y0);
+    let ink = |x: u32, y: u32| distance(at(image, x, y), background) > INK;
+    let (mid_x, mid_y) = (blob.x0.midpoint(blob.x1), blob.y0.midpoint(blob.y1));
+    let near = |a: u32, b: u32| a.saturating_sub(1)..=b + 1;
+    let down = (blob.y0..=blob.y1).filter(|&y| near(mid_x, mid_x).any(|x| ink(x, y)));
+    let across = (blob.x0..=blob.x1).filter(|&x| near(mid_y, mid_y).any(|y| ink(x, y)));
+    let most = |count: usize, of: u32| u32::try_from(count).is_ok_and(|count| count * 5 >= of * 4);
+    most(down.count(), blob.height()) && most(across.count(), blob.width())
 }
 
 /// `blob`'s pixels.

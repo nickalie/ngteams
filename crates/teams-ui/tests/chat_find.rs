@@ -1120,40 +1120,64 @@ fn a_chat_s_header_keeps_its_buttons_and_truncates_its_name_beside_the_pane() {
         for chat in [AB, TRIO, LONG] {
             let rig = seeded();
             rig.core.conversations.lock().unwrap().push(conversation_long());
-            let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
+            let (_shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
             cx.simulate_keystrokes("ctrl-f");
             draw(cx);
             header_whole(cx, wide, chat);
-            if chat != AB {
-                pencil_whole_and_opens(&shell, cx, wide, chat);
+        }
+    }
+}
+
+#[test]
+fn a_group_chat_s_pencil_stays_whole_in_a_narrow_header_at_each_font() {
+    // at 640 px the open pane leaves the chat no column, so that window is checked with the pane closed; at a 20 px
+    // font the pane leaves a 1024 px window's header room for the chat's face and name only
+    let looks: [(f32, bool, &[f32]); 3] = [
+        (640.0, false, &[14.0, 20.0]),
+        (1024.0, true, &[14.0]),
+        (1280.0, true, &[14.0, 20.0]),
+    ];
+    for (wide, find, fonts) in looks {
+        for &font in fonts {
+            for chat in [TRIO, LONG] {
+                let rig = seeded();
+                rig.core.conversations.lock().unwrap().push(conversation_long());
+                let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
+                cx.update(|window, _| window.set_rem_size(px(font)));
+                if find {
+                    cx.simulate_keystrokes("ctrl-f");
+                }
+                draw(cx);
+                pencil_whole_and_opens(&shell, cx, (wide, font), chat);
             }
         }
     }
 }
 
-/// A group chat's pencil and apps follow its cut name whole, before the header's buttons; the pencil opens "Name group
-/// chat".
-fn pencil_whole_and_opens(shell: &Entity<Shell>, cx: &mut VisualTestContext, wide: f32, chat: &str) {
-    let title = cx.debug_bounds("pane-header-title").expect("the name");
+/// How far a button's focus ring reaches outside it (`shell::FOCUS_RING_ROOM`).
+const FOCUS_RING: f32 = 3.0;
+
+/// A group chat's pencil is whole with its focus ring in the header's start, which clips it, and opens "Name group
+/// chat"; the chat's apps are whole too, or hidden whole below the start.
+fn pencil_whole_and_opens(shell: &Entity<Shell>, cx: &mut VisualTestContext, (wide, font): (f32, f32), chat: &str) {
+    let start = cx.debug_bounds("pane-header-start").expect("the header's start");
     let pencil = cx
         .debug_bounds("chat-header-rename")
-        .unwrap_or_else(|| panic!("the pencil of {chat} at {wide} px"));
-    let find = cx.debug_bounds("chat-header-find").expect("the Find button");
-    let first = cx.debug_bounds("chat-translate").unwrap_or(find);
+        .unwrap_or_else(|| panic!("the pencil of {chat} at {wide} px, font {font}"));
     assert!(
-        pencil.left() >= title.right() && pencil.right() <= first.left() && pencil.size.width > px(20.0),
-        "the pencil of {chat} at {pencil:?} between the name {title:?} and the buttons {first:?}, {wide} px wide"
+        pencil.size.width > px(20.0) && pencil.right() + px(FOCUS_RING) <= start.right(),
+        "the pencil of {chat} at {pencil:?} is whole in the start {start:?}, {wide} px wide, font {font}"
     );
-    // beside the pane, a 1024 px window's column has room for the name's first letter and the pencil only
     let apps = cx.debug_bounds("chat-apps").expect("the chat's apps");
+    let shown = apps.left() >= pencil.right() && apps.right() + px(FOCUS_RING) <= start.right();
     assert!(
-        wide < 1280.0 || (apps.left() >= pencil.right() && apps.right() <= first.left() && apps.size.width > px(20.0)),
-        "the apps of {chat} at {apps:?} between the pencil {pencil:?} and the buttons {first:?}, {wide} px wide"
+        (shown && apps.bottom() <= start.bottom()) || apps.top() >= start.bottom(),
+        "the apps of {chat} at {apps:?} are whole or hidden in the start {start:?}, {wide} px wide, font {font}"
     );
     click(cx, "chat-header-rename");
     assert!(
         cx.update(|_, cx| shell.read(cx).rename().is_some()),
-        "the pencil of {chat} opens the popup at {wide} px"
+        "the pencil of {chat} opens the popup at {wide} px, font {font}"
     );
 }
 

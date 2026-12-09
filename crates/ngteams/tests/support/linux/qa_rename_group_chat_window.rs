@@ -888,12 +888,9 @@ fn narrow_flows(user: &mut User<'_>) -> SandboxResult {
     let mut cut = Vec::new();
     for (theme, font) in [("light", 14), ("dark", 14), ("light", 20)] {
         user.ask(&format!("theme {theme}"))?;
-        user.ask("font 14")?;
-        thread::sleep(SETTLE);
-        // at 20 px the header has no room for the pencil beside the Find button: the user opens it at 14 px
-        user.open_popup(ABC_CHAT, "A made-up name long enough to fill the box of the popup")?;
         user.ask(&format!("font {font}"))?;
         thread::sleep(SETTLE);
+        user.open_popup(ABC_CHAT, "A made-up name long enough to fill the box of the popup")?;
         // each look is shot and checked before the scene fails
         if let Err(error) = popup_whole(user, &format!("22-narrow-popup-{theme}-{font}")) {
             note(&format!("FINDING {error}"));

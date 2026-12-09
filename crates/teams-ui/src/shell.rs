@@ -53,7 +53,7 @@ use gpui::{
     AnyElement, AnyView, App, AppContext as _, AsyncApp, Context, Entity, EventEmitter, FocusHandle, Focusable as _,
     Global, InteractiveElement as _, IntoElement, KeyBinding, MouseDownEvent, MouseMoveEvent, ParentElement as _,
     Render, ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity,
-    Window, actions, div, prelude::FluentBuilder as _, px, rgb,
+    Window, actions, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::avatar::Avatar;
@@ -3630,13 +3630,14 @@ impl Shell {
         // an empty box would still take its padding and a gap
         let after =
             (tabs.is_some() || presence.is_some()).then(|| pane_header_after().children(tabs).children(presence));
+        // the start fills the row in the spacer's place, so a narrow header has no gap to spare
         let start = start
+            .flex_grow(1.0)
             .children(rename.map(pane_header_kept))
             .children(after)
-            .children(apps.map(pane_header_kept));
+            .children(apps.map(pane_header_spare));
         let header = pane_header_row(palette)
             .child(start)
-            .child(div().flex_1())
             .children(translate)
             .child(self.find_header_button(id, false, cx))
             .children(call)
@@ -3775,8 +3776,8 @@ pub(crate) fn pane_title(title: impl Into<SharedString>) -> gpui::Div {
 
 const PANE_HEADER_HEIGHT: f32 = 48.0;
 
-/// The least width of a header's title: its first letter and the ellipsis.
-const PANE_TITLE_LEAST: f32 = 28.0;
+/// The least width of a header's title, in rems: about its ellipsis, so a narrow header keeps its pencil.
+const PANE_TITLE_LEAST: f32 = 0.75;
 
 /// How far gpui-component draws a button's focus ring outside its border.
 const FOCUS_RING_ROOM: f32 = 3.0;
@@ -3796,17 +3797,18 @@ pub(crate) fn pane_header_row(palette: Palette) -> gpui::Div {
 }
 
 /// A pane header's lead and title, which give their room to the header's buttons in a narrow pane: what follows the
-/// title ([`pane_header_after`]) is cut first, then the title is ellipsized to its least width, then the clip cuts the
-/// kept buttons ([`pane_header_kept`]) from the right.
+/// title ([`pane_header_after`]) is cut first, then the title is ellipsized down to [`PANE_TITLE_LEAST`], then a spare
+/// button ([`pane_header_spare`]) is hidden whole, then the clip cuts the kept buttons ([`pane_header_kept`]).
 pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl IntoElement) -> gpui::Div {
     let title = div()
         .debug_selector(|| "pane-header-title".to_owned())
-        .min_w(px(PANE_TITLE_LEAST))
+        .min_w(rems(PANE_TITLE_LEAST))
         .flex_shrink(1.0)
         .overflow_hidden()
         .child(title);
     // the row's whole height, not its content box above the border, so a tab's underline is not clipped
     div()
+        .debug_selector(|| "pane-header-start".to_owned())
         .h(px(PANE_HEADER_HEIGHT))
         .min_w_0()
         .flex_shrink(1.0)
@@ -3821,11 +3823,31 @@ pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl Into
 /// A button of a header's start (a group chat's pencil, a chat's apps) that keeps its room: the title is ellipsized
 /// first.
 pub(crate) fn pane_header_kept(button: impl IntoElement) -> gpui::Div {
-    // the padding keeps the focus ring in the start's clip, the margins keep the button where it was
+    // the padding keeps the focus ring in the start's clip, the margin keeps the button where it was
     div()
         .flex_none()
-        .mx(px(-FOCUS_RING_ROOM))
+        .ml(px(-FOCUS_RING_ROOM))
         .px(px(FOCUS_RING_ROOM))
+        .child(button)
+}
+
+/// A button of a header's start (a chat's apps) that is hidden whole before the title is ellipsized, when the start
+/// has no room for it.
+pub(crate) fn pane_header_spare(button: impl IntoElement) -> gpui::Div {
+    // a shrink so small against the title's that the box keeps its width to the last bit until the title is at its
+    // least; once the box is narrower than the button, the button wraps under the empty first line, which has the
+    // row's height, and the clip hides it whole
+    div()
+        .h(px(PANE_HEADER_HEIGHT))
+        .ml(px(-FOCUS_RING_ROOM))
+        .px(px(FOCUS_RING_ROOM))
+        .min_w_0()
+        .flex_shrink(1e-9)
+        .overflow_hidden()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .child(div().h_full())
         .child(button)
 }
 

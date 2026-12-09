@@ -5,7 +5,8 @@
 //! adds a channel's search with no hits and one that fails ("channel-none", "channel-failed"), and the chips of the
 //! filters that are on ("chips"). Its fixes add a found reply's thread opened beside the pane ("channel-thread") and a
 //! channel whose team has no group id, with no store answer ("channel-nogroup-failed"). A group chat's header in a
-//! window 640 px wide, the pane closed and open ("narrow-closed", "narrow-open"), keeps its rename pencil.
+//! window 640 px wide, the pane closed ("narrow-closed"), keeps its rename pencil; the open pane leaves that window's
+//! chat no column.
 //! Screenshots go to `target/ui-shots/chat-find-*.png`. Never reaches a tenant.
 #[expect(
     dead_code,
@@ -54,8 +55,8 @@ const PAGES: [&str; 14] = [
     "channel-thread",
     "channel-nogroup-failed",
 ];
-/// The pages in a window 640 px wide.
-const NARROW_PAGES: [&str; 2] = ["narrow-closed", "narrow-open"];
+/// The page in a window 640 px wide.
+const NARROW_PAGE: &str = "narrow-closed";
 const NARROW: (u32, u32) = (640, 800);
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 const GROUP: &str = "19:00000000000000000000000000000group@thread.v2";
@@ -108,9 +109,7 @@ fn parent() -> SandboxResult {
         return Ok(());
     };
     for (theme, name) in [(LIGHT_KEY, "light"), (DARK_KEY, "dark")] {
-        for page in NARROW_PAGES {
-            shot(&sandbox, theme, name, page).map_err(|error| format!("{error}{}", sandbox.logs()))?;
-        }
+        shot(&sandbox, theme, name, NARROW_PAGE).map_err(|error| format!("{error}{}", sandbox.logs()))?;
     }
     Ok(())
 }
@@ -387,7 +386,7 @@ fn step(shell: &Entity<Shell>, page: &str, window: &mut Window, cx: &mut App) {
         }
         if page == "details" {
             shell.toggle_channel_details(CHANNEL, cx);
-        } else if page != "narrow-closed" {
+        } else if page != NARROW_PAGE {
             shell.find_in_chat(window, cx);
         }
     });
@@ -399,7 +398,7 @@ fn then((shell, core): (&Entity<Shell>, &Arc<FakeCore>), page: &str, window: &mu
         return;
     };
     let query = match page {
-        "empty" | "details" | "narrow-open" => return,
+        "empty" | "details" => return,
         "none" | "channel-none" => "zeppelin",
         _ => "launch",
     };
