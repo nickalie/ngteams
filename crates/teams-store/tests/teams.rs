@@ -255,6 +255,59 @@ fn a_conversation_is_empty_only_as_the_service_last_said() -> Result<(), StoreEr
 }
 
 #[test]
+fn a_chat_is_muted_as_the_service_last_said_and_the_mute_goes_with_the_chat() -> Result<(), StoreError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&store_path(&dir))?;
+    store.upsert_conversation(&conversation(CHAT, ConversationKind::OneToOne))?;
+    assert!(store.muted_chats()?.is_empty());
+    assert!(!store.chat_muted(CHAT)?, "never said: not muted");
+    assert!(store.set_chat_muted(CHAT, true)?);
+    assert!(!store.set_chat_muted(CHAT, true)?, "no change");
+    assert!(
+        !store.set_chat_muted("19:unknown@thread.v2", true)?,
+        "an unknown chat keeps nothing"
+    );
+    assert!(!store.chat_muted("19:unknown@thread.v2")?);
+    assert_eq!(store.muted_chats()?, [CHAT]);
+    assert!(store.chat_muted(CHAT)?);
+    drop(store);
+    let mut store = Store::open(&store_path(&dir))?;
+    assert!(store.chat_muted(CHAT)?, "kept across runs");
+    assert!(store.set_chat_muted(CHAT, false)?);
+    assert!(store.muted_chats()?.is_empty());
+    assert!(store.set_chat_muted(CHAT, true)?);
+    store.forget_conversation(CHAT)?;
+    store.upsert_conversation(&conversation(CHAT, ConversationKind::OneToOne))?;
+    assert!(!store.chat_muted(CHAT)?, "a forgotten chat's mute went with it");
+    Ok(())
+}
+
+#[test]
+fn the_chat_alerts_migration_has_the_conversation_list_read_whole_again() -> Result<(), StoreError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = Store::open(&store_path(&dir))?;
+    store.upsert_conversation(&conversation(CHAT, ConversationKind::OneToOne))?;
+    store.set_conversation_list_sync_link(Some("https://chat.example.test/sync?state=1"), 5_000)?;
+    drop(store);
+    // the store as schema 30 left it
+    let raw = rusqlite::Connection::open(store_path(&dir)).expect("open directly");
+    raw.execute_batch("DROP TABLE chat_alerts; PRAGMA user_version = 30;")
+        .expect("back to schema 30");
+    drop(raw);
+
+    let mut store = Store::open(&store_path(&dir))?;
+    assert_eq!(store.schema_version()?, SCHEMA_VERSION);
+    assert_eq!(
+        store.conversation_list_sync_link()?,
+        None,
+        "the list is read whole again"
+    );
+    assert!(store.muted_chats()?.is_empty());
+    assert!(store.set_chat_muted(CHAT, true)?);
+    Ok(())
+}
+
+#[test]
 fn the_favourites_migration_keeps_the_teams_but_has_them_read_again() -> Result<(), StoreError> {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = Store::open(&store_path(&dir))?;

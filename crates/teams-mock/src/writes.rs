@@ -361,7 +361,9 @@ pub(crate) fn read_horizon(state: &mut State, call: &Call<'_>, chat: &str) -> Re
 
 /// `PUT …/conversations/<chat>/properties?name=<channelNotificationSettings|followAllRc|alerts>`: one of the caller's
 /// own channel preferences (`alerts` `false`: a channel the classic client muted), its text value kept for the caller's own read of the conversation, answered 200
-/// (`docs/protocol/channels.md`). Nobody else is told.
+/// (`docs/protocol/channels.md`). Nobody else is told. A chat's Mute or Unmute (`alerts`) moves the conversation's
+/// version and is pushed to the caller's own endpoints as a `ConversationUpdate` with the property, as the service
+/// does (`docs/protocol/chat.md`, "Mute").
 pub(crate) fn own_property(state: &mut State, call: &Call<'_>, chat: &str) -> ResponseTemplate {
     if let Err(code) = member_of(state, chat, &call.caller) {
         return status(code);
@@ -375,8 +377,8 @@ pub(crate) fn own_property(state: &mut State, call: &Call<'_>, chat: &str) -> Re
     else {
         return status(400);
     };
-    // A bookmark is returned by the changed-conversation listing as well as the direct read.
-    if name == "consumptionHorizonBookmark" {
+    // A bookmark or a mute is returned by the changed-conversation listing as well as the direct read.
+    if matches!(name, "consumptionHorizonBookmark" | "alerts") {
         let version = state.tick();
         if let Some(conversation) = state.conversation_mut(chat) {
             conversation.version = version;
@@ -386,7 +388,21 @@ pub(crate) fn own_property(state: &mut State, call: &Call<'_>, chat: &str) -> Re
         .own_properties
         .entry((call.caller.clone(), chat.to_owned()))
         .or_default()
-        .insert(name.to_owned(), Value::String(value));
+        .insert(name.to_owned(), Value::String(value.clone()));
+    if name == "alerts" {
+        let resource = json!({"id": chat, "properties": {"alerts": value}, "propertiesUpdated": ["alerts"]});
+        state
+            .events
+            .entry(call.caller.clone())
+            .or_default()
+            .push(crate::ChatEvent {
+                conversation: chat.to_owned(),
+                from: chat.to_owned(),
+                kind: crate::EventKind::ConversationUpdate,
+                resource,
+            });
+        state.changed();
+    }
     status(200)
 }
 

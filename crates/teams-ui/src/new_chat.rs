@@ -415,6 +415,7 @@ impl NewChat {
             previewed: None,
             last_activity: None,
             unread: 0,
+            muted: false,
         }
     }
 

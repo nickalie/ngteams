@@ -181,6 +181,20 @@ fn a_conversation_is_empty_only_as_the_service_says_it_in_its_captured_form() ->
 }
 
 #[test]
+fn a_conversation_s_alerts_are_read_only_in_the_form_mute_and_unmute_write() -> TestResult {
+    let alerts = |properties: Value| -> TestResult<Option<bool>> {
+        let listed: Conversation = serde_json::from_value(json!({"id": AB_CHAT, "properties": properties}))?;
+        Ok(listed.alerts())
+    };
+    assert_eq!(alerts(json!({"alerts": "false"}))?, Some(false));
+    assert_eq!(alerts(json!({"alerts": "true"}))?, Some(true));
+    for other in [json!({}), json!({"alerts": false}), json!({"alerts": "False"})] {
+        assert_eq!(alerts(other.clone())?, None, "{other}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_conversation_kind_this_build_does_not_name_is_kept_and_read_only() {
     let kind = ConversationKind::of("19:meeting_abc@thread.v2", Some("chat"));
     assert_eq!(kind, ConversationKind::Unknown("chat".to_owned()));

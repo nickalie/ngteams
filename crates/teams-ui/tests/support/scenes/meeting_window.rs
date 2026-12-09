@@ -365,6 +365,7 @@ fn seed(core: &FakeCore) {
     *locked(&core.listing) = ChatListing {
         favorites: None,
         empty: Vec::new(),
+        muted: Vec::new(),
     };
 }
 

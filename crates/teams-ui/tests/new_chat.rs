@@ -108,6 +108,7 @@ fn seeded() -> Rig {
     *core.listing.lock().unwrap() = ChatListing {
         favorites: None,
         empty: vec![CALL.to_owned()],
+        muted: Vec::new(),
     };
     let mut names = core.names.lock().unwrap();
     names.insert(LAB_B.to_owned(), "Lab Bee".to_owned());

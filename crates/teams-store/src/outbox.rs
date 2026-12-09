@@ -43,6 +43,8 @@ pub enum OutboxKind {
     AddMembers,
     /// A group chat named, renamed or unnamed.
     RenameChat,
+    /// A chat muted or unmuted for the account.
+    MuteChat,
     /// An item of the account's activity feed marked read or unread.
     ActivityRead,
     /// The whole activity feed marked read.
@@ -117,6 +119,7 @@ text_enum!(OutboxKind {
     CreateChat => "create_chat",
     AddMembers => "add_members",
     RenameChat => "rename_chat",
+    MuteChat => "mute_chat",
     ActivityRead => "activity_read",
     FeedRead => "feed_read",
     ActivityTurnOffApp => "activity_turn_off_app",

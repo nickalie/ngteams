@@ -12,6 +12,8 @@
 //!   app's start until the push channel first goes down, then the moment it was last known to deliver before it last
 //!   went down (when its socket last heard from the service, as the engine tells it: a socket gone silent in a suspend
 //!   is noticed only later), less [`CLOCK_SKEW_MS`], since the service's times are compared with this machine's;
+//! - a chat the account muted (its "Mute", [`ChatListing::muted`](teams_core::ChatListing::muted)) notifies only a
+//!   mention of the account by name, as Teams' Activity tells only that one;
 //! - in a team's channel a mention of the account notifies, and a post or a reply by the channel's own choice, by
 //!   "Posts in all shown channels", or in a thread the account follows (channels are the sidebar's teams section's).
 //!
@@ -859,6 +861,7 @@ async fn choose(
     let mut chosen = Vec::new();
     for candidate in candidates {
         let mention = rules::mention_scope(&candidate.message, core.me(), channel)
+            .filter(|scope| !chat.muted || *scope == rules::MentionScope::Personal)
             .is_some_and(|scope| rules::mention_banner(rules, scope));
         if !mention && !chat.shows(&candidate.message.id) {
             continue;
@@ -903,6 +906,9 @@ enum Horizon {
 struct ChatRules {
     /// A chat's messages show one.
     messages: bool,
+    /// The account muted the chat: only a mention of the account by name shows a banner, as Teams' feed tells only
+    /// that one.
+    muted: bool,
     /// A channel's rules, for a channel.
     channel: Option<ChannelRules>,
 }
@@ -920,16 +926,24 @@ impl ChatRules {
             let channel = ChannelRules::read(core, conversation, rules).await?;
             return Some(Self {
                 messages: false,
+                muted: false,
                 channel: Some(channel),
             });
         }
-        let messages = if is_meeting_chat_id(conversation) {
+        let muted = core
+            .chat_listing()
+            .await
+            .is_ok_and(|listing| listing.muted.iter().any(|id| id == conversation));
+        let messages = if muted {
+            false
+        } else if is_meeting_chat_id(conversation) {
             meeting_chat_shows(core, conversation, rules).await
         } else {
             rules::chat_banner(rules)
         };
         Some(Self {
             messages,
+            muted,
             channel: None,
         })
     }

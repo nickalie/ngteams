@@ -507,6 +507,31 @@ fn a_mention_is_marked_and_chat_messages_off_shows_only_mentions() {
 }
 
 #[test]
+fn a_muted_chat_shows_only_a_mention_of_the_account_by_name() {
+    let n = Notifying::start_with(Settings::default(), |rig| {
+        rig.core.listing.lock().unwrap().muted = vec![TRIO.to_owned()];
+    });
+    n.arrive(message(TRIO, "1", LAB_B, "<p>no mention</p>", 5_000), Source::Delivery);
+    let mut everyone = message(TRIO, "2", LAB_C, "<p>all of you</p>", 5_001);
+    everyone.properties = Some(r#"{"mentions":"[{\"@type\":\"http://schema.skype.com/Mention\",\"itemid\":\"0\",\"mri\":\"19:0000000000000000000000000000trio@thread.v2\",\"mentionType\":\"everyone\",\"displayName\":\"Everyone\"}]"}"#.to_owned());
+    n.arrive(everyone, Source::Delivery);
+    n.arrive(
+        mentioning(message(TRIO, "3", LAB_B, "<p>see this</p>", 5_002), LAB_A),
+        Source::Delivery,
+    );
+    // the 1:1 chat isn't muted: its message notifies as ever
+    n.arrive(message(AB, "4", LAB_B, "<p>hello</p>", 5_003), Source::Delivery);
+    n.settle();
+    let shown = n.server.shown();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert_eq!(
+        (shown[0].kind, shown[0].summary.as_str(), shown[0].body.as_str()),
+        (NoticeKind::Mention, "Bee mentioned you in Lab trio", "see this")
+    );
+    assert_eq!((shown[1].kind, shown[1].body.as_str()), (NoticeKind::Message, "hello"));
+}
+
+#[test]
 fn test_notification_shows_one_of_no_chat() {
     let n = Notifying::start(Settings::default());
     n.rig.cx.update(|cx| {

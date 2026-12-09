@@ -1,6 +1,7 @@
 //! A chat row's "More chat options" menu, as Teams' chat list has it: "Mark as read" while the chat is unread, else
-//! "Mark as unread" (`docs/protocol/chat.md`, "Mark as unread"), first in the menu with Teams' glasses. The menu
-//! offers nothing that writes in read-only mode, so it isn't drawn there; a channel's row has its own menu.
+//! "Mark as unread" (`docs/protocol/chat.md`, "Mark as unread"), first in the menu with Teams' glasses; then "Mute"
+//! with a crossed-out bell, or "Unmute" with a bell while the chat is muted (`docs/protocol/chat.md`, "Mute"). The
+//! menu offers nothing that writes in read-only mode, so it isn't drawn there; a channel's row has its own menu.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -20,6 +21,10 @@ use crate::theme::{self, Palette};
 pub const MARK_READ: &str = "Mark as read";
 /// The row menu's entry on a read chat, as Teams words it.
 pub const MARK_UNREAD: &str = "Mark as unread";
+/// The menus' entry on a chat that notifies, as Teams words it.
+pub const MUTE: &str = "Mute";
+/// The menus' entry on a muted chat, as Teams words it.
+pub const UNMUTE: &str = "Unmute";
 /// How much of the row's right end the "..." covers while shown, px: the time and the count under it, as Teams shows
 /// the "..." in their place.
 const COVER: f32 = 72.0;
@@ -121,17 +126,17 @@ impl ChatList {
         let weak = cx.entity().downgrade();
         let return_focus = window.focused(cx);
         let chosen = id.to_owned();
+        let muted = self.row(id).is_some_and(|row| row.muted);
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            let (key, label, glyph) = if unread {
-                ("mark-read", MARK_READ, Glyph::GLASSES)
-            } else {
-                ("mark-unread", MARK_UNREAD, Glyph::GLASSES_OFF)
-            };
-            let (weak, chosen) = (weak.clone(), chosen.clone());
+            let (marking, marked) = (weak.clone(), chosen.clone());
+            let (muting, mute_chosen) = (weak.clone(), chosen.clone());
             let menu = menu
                 .min_w(px(200.0))
-                .item(item(format!("chat-row-{key}"), label, glyph).on_click(move |_, _, cx| {
-                    let _ = weak.update(cx, |this, cx| this.mark(&chosen, unread, cx));
+                .item(mark_item("chat-row", unread).on_click(move |_, _, cx| {
+                    let _ = marking.update(cx, |this, cx| this.mark(&marked, unread, cx));
+                }))
+                .item(mute_item("chat-row", muted).on_click(move |_, _, cx| {
+                    let _ = muting.update(cx, |this, cx| this.mute(&mute_chosen, !muted, cx));
                 }));
             match return_focus.clone() {
                 Some(focus) => menu.action_context(focus),
@@ -169,6 +174,37 @@ impl ChatList {
         // the row comes back as the engine's events
         drop(self.core.write(action));
         cx.notify();
+    }
+
+    /// The menu's "Mute" (`muted`) or "Unmute" on the chat `id`; the row changes as the engine tells it.
+    pub fn mute(&mut self, id: &str, muted: bool, cx: &mut Context<Self>) {
+        self.row_menu = None;
+        drop(self.core.write(Action::MuteChat {
+            conversation: id.to_owned(),
+            muted,
+        }));
+        cx.notify();
+    }
+}
+
+/// "Mark as read" on an `unread` chat, else "Mark as unread", its test selector `<place>-mark-read` or
+/// `<place>-mark-unread`.
+#[must_use]
+pub fn mark_item(place: &str, unread: bool) -> PopupMenuItem {
+    if unread {
+        item(format!("{place}-mark-read"), MARK_READ, Glyph::GLASSES)
+    } else {
+        item(format!("{place}-mark-unread"), MARK_UNREAD, Glyph::GLASSES_OFF)
+    }
+}
+
+/// "Mute" on a chat that notifies, "Unmute" on a `muted` one, its test selector `<place>-mute` or `<place>-unmute`.
+#[must_use]
+pub fn mute_item(place: &str, muted: bool) -> PopupMenuItem {
+    if muted {
+        item(format!("{place}-unmute"), UNMUTE, Glyph::BELL)
+    } else {
+        item(format!("{place}-mute"), MUTE, Glyph::BELL_OFF)
     }
 }
 

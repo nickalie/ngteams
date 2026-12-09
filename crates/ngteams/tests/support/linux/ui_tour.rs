@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
+const STEPS: [Step; 5 + 403 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -721,6 +721,33 @@ const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
         fixed_theme(shell, None, cx);
         let list = shell.read(cx).list().clone();
         list.update(cx, |list, cx| list.mark(AB_CHAT, true, cx));
+    }),
+    // the row menu's "Mute": the crossed-out bell in the picture's place, in the row and in the header
+    ("chat-muted", |shell, _, cx| {
+        let list = shell.read(cx).list().clone();
+        list.update(cx, |list, cx| list.mute(AB_CHAT, true, cx));
+    }),
+    ("chat-muted-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // the muted chat's row menu offers "Unmute" (opened in Teams Dark: the light shot follows a frame later)
+    ("chat-row-menu-muted-dark", |shell, window, cx| {
+        let list = shell.read(cx).list().clone();
+        let at = list.read(cx).rows().iter().position(|row| row.id == AB_CHAT);
+        if let Some(at) = at {
+            list.update(cx, |list, cx| {
+                list.open_row_menu(AB_CHAT, &format!("chat-row-{at}"), false, window, cx);
+            });
+        }
+    }),
+    ("chat-row-menu-muted", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+    }),
+    // "Unmute" chosen: the chat's picture again
+    ("chat-unmuted", |shell, _, cx| {
+        fixed_theme(shell, None, cx);
+        let list = shell.read(cx).list().clone();
+        list.update(cx, |list, cx| list.mute(AB_CHAT, false, cx));
     }),
     // one message translated alone: the chat's last, its More options open on Translation's list
     ("message-translate-menu", |shell, _, cx| {

@@ -225,6 +225,18 @@ impl Conversation {
         }
     }
 
+    /// Whether the account's notifications of the conversation are on (`properties.alerts`, `"true"`) or muted
+    /// (`"false"`), as its Mute and Unmute set them (`docs/protocol/chat.md`, "Mute"). `None` when it is absent or in
+    /// another form.
+    #[must_use]
+    pub fn alerts(&self) -> Option<bool> {
+        match self.properties.get("alerts").and_then(Value::as_str) {
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            _ => None,
+        }
+    }
+
     /// The account's own read horizon (`properties.consumptionhorizon`), when it has read anything.
     #[must_use]
     pub fn consumption_horizon(&self) -> Option<ConsumptionHorizon> {

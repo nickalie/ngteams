@@ -4835,6 +4835,142 @@ async fn a_thread_update_of_a_stored_group_chat_reads_its_people_again_unless_it
     b.shutdown();
 }
 
+/// The chats `native` shows muted, sorted.
+async fn muted_of(native: &Native) -> Vec<String> {
+    let mut muted = native.handle.chat_listing().await.unwrap().muted;
+    muted.sort();
+    muted
+}
+
+/// The `alerts` the mock got for `chat` (`PUT …/conversations/<chat>/properties?name=alerts`), in order.
+async fn alerts_sent(lab: &Lab, chat: &str) -> Vec<Value> {
+    let path = format!("/api/chatsvc/amer/v1/users/ME/conversations/{chat}/properties");
+    lab.mock
+        .received_requests()
+        .await
+        .iter()
+        .filter(|request| {
+            request.method.as_str() == "PUT"
+                && decoded(request.url.path()) == path
+                && request.url.query() == Some("name=alerts")
+        })
+        .map(|request| request.body_json().unwrap())
+        .collect()
+}
+
+/// Another client's Mute (`on` false) or Unmute of `chat`, pushed to the account's endpoints (synthetic, in the shape
+/// of the own server's: the property set and its name).
+fn alerts_delivery(chat: &str, on: bool) -> Value {
+    let alerts = if on { "true" } else { "false" };
+    let resource = json!({"id": chat, "properties": {"alerts": alerts}, "propertiesUpdated": ["alerts"]});
+    json!({"type": "EventMessage", "resourceType": "ConversationUpdate", "resource": resource})
+}
+
+/// Waits until `native` shows `chat` muted (`muted`) or not.
+async fn muted_as(native: &mut Native, chat: &str, muted: bool) {
+    while muted_of(native).await.iter().any(|id| id == chat) != muted {
+        native
+            .event(|event| {
+                matches!(event, Event::ConversationChanged { conversation } if conversation == chat).then_some(())
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn a_chat_muted_shows_muted_at_once_and_the_account_s_other_clients_learn_it_from_the_list_and_a_push() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Lab trio 41", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    // a takes no pushes: only its own write can mute the chat in its store; the list's mutes come with CSA's teams
+    let quiet = How {
+        push: false,
+        csa: true,
+        ..How::default()
+    };
+    let mut a = native(&lab, LAB_A, quiet);
+    let report = a.handle.sync().await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    assert!(muted_of(&a).await.is_empty());
+
+    let muted = a
+        .write(Action::MuteChat {
+            conversation: chat.clone(),
+            muted: true,
+        })
+        .await;
+    assert_eq!(muted.state, OutboxState::Sent, "{muted:?}");
+    assert_eq!(muted.kind, OutboxKind::MuteChat);
+    muted_as(&mut a, &chat, true).await;
+    assert_eq!(alerts_sent(&lab, &chat).await, [json!({"alerts": "false"})]);
+    assert_eq!(lab.posts_to(&chat).await, 0, "nobody is told");
+
+    // the account's other client reads the list whole and finds the chat muted
+    let mut other = native(
+        &lab,
+        LAB_A,
+        How {
+            csa: true,
+            ..How::default()
+        },
+    );
+    other.ready().await;
+    assert_eq!(muted_of(&other).await, std::slice::from_ref(&chat));
+
+    // Unmute on the first one; the other learns it from the push alone, then a Mute again the same way
+    let unmuted = a
+        .write(Action::MuteChat {
+            conversation: chat.clone(),
+            muted: false,
+        })
+        .await;
+    assert_eq!(unmuted.state, OutboxState::Sent, "{unmuted:?}");
+    muted_as(&mut a, &chat, false).await;
+    assert_eq!(
+        alerts_sent(&lab, &chat).await,
+        [json!({"alerts": "false"}), json!({"alerts": "true"})]
+    );
+    lab.trouter.deliver_chat(LAB_A, &alerts_delivery(&chat, true));
+    muted_as(&mut other, &chat, false).await;
+    lab.trouter.deliver_chat(LAB_A, &alerts_delivery(&chat, false));
+    muted_as(&mut other, &chat, true).await;
+    // a delivery that says nothing of the alerts (a read horizon's) keeps the mute
+    lab.trouter
+        .deliver_chat(LAB_A, &conversation_delivery(&chat, Some("1;2;0")));
+    after_what_came_before(&lab, &mut other, &chat).await;
+    assert_eq!(muted_of(&other).await, std::slice::from_ref(&chat));
+    a.shutdown();
+    other.shutdown();
+}
+
+#[tokio::test]
+async fn neither_a_channel_nor_a_chat_the_store_does_not_know_is_muted() {
+    let lab = Lab::start().await;
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    for conversation in ["19:unknown@thread.v2", "48:notifications"] {
+        let refused = a
+            .handle
+            .write(Action::MuteChat {
+                conversation: conversation.to_owned(),
+                muted: true,
+            })
+            .await;
+        assert!(
+            matches!(refused, Err(EngineError::NotMutable { .. })),
+            "{conversation}: {refused:?}"
+        );
+    }
+    assert!(
+        lab.mock
+            .received_requests()
+            .await
+            .iter()
+            .all(|request| request.method.as_str() != "PUT"
+                || request.url.query().is_none_or(|query| query != "name=alerts"))
+    );
+    a.shutdown();
+}
+
 /// The name `native`'s store calls `chat` by.
 async fn topic_of(native: &Native, chat: &str) -> Option<String> {
     let conversations = native.handle.conversations(100).await.unwrap();

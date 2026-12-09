@@ -47,6 +47,8 @@
 //!   changes; the list draws what the presence model holds, again on each change of it. A row below them shows
 //!   unknown unless another view asked about its person.
 //! - **Unread** is the store's count (`unread_count`), by Teams' rules for what makes a chat unread.
+//! - **A muted chat** ([`ChatListing::muted`]) shows a crossed-out bell in its avatar's place; unread, it stays bold
+//!   but shows no count, and the rail's count leaves it out, as Teams draws it (`docs/protocol/chat.md`, "Mute").
 //! - **A translated chat** ([`crate::chat_translate`]) shows its preview in its language once its translation is known
 //!   ([`Previews`]): a row drawn asks for it, so a chat scrolled past or below See more asks nothing; the account's own
 //!   message shows as it was written.
@@ -88,7 +90,7 @@ use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
 mod row_menu;
-pub use row_menu::{MARK_READ, MARK_UNREAD, MORE_CHAT_OPTIONS};
+pub use row_menu::{MARK_READ, MARK_UNREAD, MORE_CHAT_OPTIONS, MUTE, UNMUTE, mark_item, mute_item};
 
 /// The most chats the tray counts and the notifications look through.
 pub const LIST_LIMIT: usize = 500;
@@ -206,6 +208,8 @@ pub struct ChatRow {
     /// Milliseconds.
     pub last_activity: Option<i64>,
     pub unread: u64,
+    /// The account muted the chat: Teams draws a crossed-out bell in its avatar's place, in the list and the header.
+    pub muted: bool,
 }
 
 /// The bot a 1:1 chat is with: its MRI, and its app when the engine found one.
@@ -700,6 +704,7 @@ pub async fn notes_row(core: &dyn Core) -> ChatRow {
         previewed,
         last_activity: None,
         unread: 0,
+        muted: false,
     }
 }
 
@@ -730,6 +735,7 @@ pub async fn channel_row(core: &dyn Core, team: &Team, channel: &TeamChannel, la
         previewed,
         last_activity: last_activity.or_else(|| page.iter().map(|message| message.arrival_time).max()),
         unread,
+        muted: false,
         id,
     }
 }
@@ -786,8 +792,13 @@ pub struct Arranged {
 #[must_use]
 pub fn arrange(rows: Vec<ChatRow>, listing: &ChatListing, mut notes: Option<ChatRow>, opened: &[String]) -> Arranged {
     let empty: HashSet<&str> = listing.empty.iter().map(String::as_str).collect();
+    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
     let (mut rows, mut hidden): (Vec<ChatRow>, Vec<ChatRow>) = rows
         .into_iter()
+        .map(|mut row| {
+            row.muted = row.kind != RowKind::Channel && muted.contains(row.id.as_str());
+            row
+        })
         .partition(|row| !(empty.contains(row.id.as_str()) && row.preview.is_empty() && row.unread == 0));
     for id in opened {
         if let Some(at) = hidden.iter().position(|row| &row.id == id) {
@@ -859,6 +870,7 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
         previewed,
         last_activity: conversation.last_activity,
         unread,
+        muted: false,
         id,
     };
     (row, people)
@@ -1051,11 +1063,11 @@ impl ChatList {
     }
 
     /// How many chats hold anything unread, as Teams' Chat in its rail counts them: each listed chat once, however
-    /// many of its messages are unread, a favourite channel not.
+    /// many of its messages are unread, neither a favourite channel nor a muted chat.
     #[must_use]
     pub fn unread_chats(&self) -> usize {
         self.all_rows()
-            .filter(|row| row.unread > 0 && row.kind != RowKind::Channel)
+            .filter(|row| row.unread > 0 && row.kind != RowKind::Channel && !row.muted)
             .count()
     }
 
@@ -1389,10 +1401,11 @@ impl ChatList {
     }
 
     /// The row's avatar ([`chat_avatar`]), with its person's presence badge at its corner (a 1:1 chat's other member, the
-    /// account's own on its notes) when it is known, ringed in the row's `background`.
+    /// account's own on its notes) when it is known, ringed in the row's `background`; a muted chat's bell has none.
     fn avatar(&self, row: &ChatRow, background: u32, palette: Palette, cx: &App) -> AnyElement {
-        let badge = self
-            .presence_of(row, cx)
+        let badge = Some(row)
+            .filter(|row| !row.muted)
+            .and_then(|row| self.presence_of(row, cx))
             .and_then(|availability| presence_badge::badge(&availability, AVATAR_BADGE, palette));
         let Some(badge) = badge else {
             return chat_avatar(row, palette, Size::Size(px(AVATAR)), "avatar");
@@ -1427,6 +1440,14 @@ impl ChatList {
 #[must_use]
 pub fn chat_avatar(row: &ChatRow, palette: Palette, size: Size, place: &'static str) -> AnyElement {
     let across = side(size);
+    if row.muted {
+        return mark_avatar(
+            Glyph::BELL_OFF,
+            (rgb(palette.hover).into(), palette.muted_foreground),
+            across,
+            (place, "muted"),
+        );
+    }
     match (row.kind, row.faces.as_slice()) {
         (RowKind::Meeting, _) => mark_avatar(
             Glyph::CALENDAR,
@@ -1645,8 +1666,8 @@ fn row_text(row: &ChatRow, line: &SharedString, palette: Palette, cycle: HourCyc
         .text_color(rgb(palette.muted_foreground))
         .child(line.clone());
     let mut bottom = div().flex().gap_2().items_center().child(preview);
-    // a channel's unread posts make it bold, uncounted (see the module docs)
-    if row.unread > 0 && row.kind != RowKind::Channel {
+    // a channel's unread posts make it bold, uncounted (see the module docs), and so do a muted chat's
+    if row.unread > 0 && row.kind != RowKind::Channel && !row.muted {
         bottom = bottom.child(
             div()
                 .min_w(px(18.0))

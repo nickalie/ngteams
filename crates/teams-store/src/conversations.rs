@@ -439,6 +439,54 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Keeps whether the account muted the stored chat `conversation` (its `alerts` property); whether that changed
+    /// what was stored. An unknown conversation keeps nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the write fails.
+    pub fn set_chat_muted(&mut self, conversation: &str, muted: bool) -> Result<bool, StoreError> {
+        let changed = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO chat_alerts (conversation_id, muted)
+                 SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM conversations WHERE id = ?1)
+                 ON CONFLICT (conversation_id) DO UPDATE SET muted = excluded.muted WHERE muted IS NOT excluded.muted",
+            )?
+            .execute(params![conversation, muted])?;
+        Ok(changed > 0)
+    }
+
+    /// The chats the account muted, by id, in no set order.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the read fails.
+    pub fn muted_chats(&self) -> Result<Vec<String>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT conversation_id FROM chat_alerts WHERE muted = 1")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether the account muted the chat `conversation`, as last stored; an unknown one isn't.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the read fails.
+    pub fn chat_muted(&self, conversation: &str) -> Result<bool, StoreError> {
+        let muted = self
+            .conn
+            .query_row(
+                "SELECT muted FROM chat_alerts WHERE conversation_id = ?1",
+                [conversation],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(muted.unwrap_or(false))
+    }
+
     /// The `rosterVersion` the stored members are at; none before the first roster (or for an unknown conversation).
     ///
     /// # Errors

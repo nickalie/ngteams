@@ -1477,7 +1477,18 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         if store.set_conversation_empty(&listed.id, listed.is_empty_conversation())? {
             self.changed(|changes| changes.conversation(&listed.id));
         }
+        // the list names every property the conversation has: without `alerts`, it was never muted
+        self.store_alerts(store, &listed.id, listed.alerts().unwrap_or(true))?;
         self.store_horizon(store, listed)
+    }
+
+    /// Whether the account's notifications of the chat `id` are `on` or muted (its `alerts`), as the list or a delivery
+    /// says.
+    pub(crate) fn store_alerts(&self, store: &mut Store, id: &str, on: bool) -> Result<(), CatchUpError> {
+        if store.set_chat_muted(id, !on)? {
+            self.changed(|changes| changes.conversation(id));
+        }
+        Ok(())
     }
 
     /// The account's own notes ([`NOTES`]), which no conversation list brings (when `listed` does, they were synced

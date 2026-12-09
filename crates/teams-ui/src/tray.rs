@@ -259,10 +259,16 @@ async fn count(this: WeakEntity<Tray>, cx: &mut AsyncApp) {
             let _ = this.update(cx, |tray, _| tray.counting = false);
             return;
         };
+        // a muted chat is no unread chat of the rail's count, nor of the tray's
+        let muted = core
+            .chat_listing()
+            .await
+            .map(|listing| listing.muted)
+            .unwrap_or_default();
         let mut chats = Vec::new();
         for conversation in conversations
             .iter()
-            .filter(|conversation| chat_list::listed(conversation))
+            .filter(|conversation| chat_list::listed(conversation) && !muted.contains(&conversation.id))
         {
             let at = cx.update(|cx| models.chats.read(cx).changed_at(&conversation.id));
             let counted = match known.get(&conversation.id) {

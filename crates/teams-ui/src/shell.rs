@@ -112,6 +112,7 @@ mod bot_chat;
 mod channel_details;
 mod channel_management;
 mod chat_find;
+mod chat_more;
 mod chat_people;
 mod chat_rename;
 mod meeting_cards;
@@ -3642,6 +3643,7 @@ impl Shell {
             .child(self.find_header_button(id, false, cx))
             .children(call)
             .children(people)
+            .children(self.chat_more_button(id, cx))
             .debug_selector(|| "chat-header".to_owned());
         let body = self.meeting_tab_body().map_or_else(
             || div().flex_1().min_h_0().children(chat),

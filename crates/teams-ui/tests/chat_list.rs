@@ -13,6 +13,9 @@ mod common;
 // a chat row's "More chat options": Mark as read or unread
 #[path = "chat_list/row_menu.rs"]
 mod row_menu;
+// a chat muted and unmuted: the row's and the header's menus, the crossed-out bell
+#[path = "chat_list/mute.rs"]
+mod mute;
 
 use std::sync::Arc;
 
@@ -221,6 +224,7 @@ fn seed(core: &FakeCore) {
             "19:not-stored@thread.v2".to_owned(),
         ]),
         empty: vec![QUIET.to_owned(), A_BOT.to_owned()],
+        muted: Vec::new(),
     };
 }
 
@@ -663,10 +667,12 @@ fn arranging_keeps_a_chat_called_empty_once_it_has_text_or_unread() {
         previewed: None,
         last_activity: None,
         unread,
+        muted: false,
     };
     let listing = ChatListing {
         favorites: None,
         empty: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
+        muted: Vec::new(),
     };
     let arranged = arrange(
         vec![row("a", "", 0), row("b", "hi", 0), row("c", "", 1)],
@@ -701,10 +707,12 @@ fn an_empty_chat_opened_is_listed_after_the_others_in_the_order_they_were_opened
         previewed: None,
         last_activity: Some(last),
         unread: 0,
+        muted: false,
     };
     let listing = ChatListing {
         favorites: None,
         empty: vec!["call-1".to_owned(), "call-2".to_owned(), "call-3".to_owned()],
+        muted: Vec::new(),
     };
     // newer than the chat with text, the call-only chats are still listed after it, as Teams lists them once opened
     let rows = vec![row("call-1", 30), row("call-2", 20), row("text", 10), row("call-3", 5)];
@@ -966,6 +974,7 @@ fn plain_row(id: &str) -> ChatRow {
         previewed: None,
         last_activity: None,
         unread: 0,
+        muted: false,
     }
 }
 

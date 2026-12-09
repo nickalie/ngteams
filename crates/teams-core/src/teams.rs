@@ -71,6 +71,8 @@ pub struct ChatListing {
     pub favorites: Option<Vec<String>>,
     /// The conversations the chat service last called empty (`isemptyconversation`): Teams lists none of them.
     pub empty: Vec<String>,
+    /// The chats the account muted (their `alerts` property): Teams draws a crossed-out bell for each.
+    pub muted: Vec<String>,
 }
 
 /// What one read of the teams gave: the teams, and the favourites (chats and channels) when the answer's folders could
@@ -400,6 +402,7 @@ pub(crate) fn stored_listing(store: &Store) -> Result<ChatListing, StoreError> {
     Ok(ChatListing {
         favorites: store.favorites()?,
         empty: store.empty_conversations()?,
+        muted: store.muted_chats()?,
     })
 }
 

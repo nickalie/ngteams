@@ -523,7 +523,8 @@ fn conversation_of(action: &Action) -> Option<String> {
         | Action::MarkRead { conversation }
         | Action::EndUnreadMark { conversation }
         | Action::AddMembers { conversation, .. }
-        | Action::RenameChat { conversation, .. } => Some(conversation.clone()),
+        | Action::RenameChat { conversation, .. }
+        | Action::MuteChat { conversation, .. } => Some(conversation.clone()),
         Action::ActivityRead { .. } | Action::ActivitySeen | Action::ActivityAllRead => {
             Some(teams_core::activity::FEED.to_owned())
         }

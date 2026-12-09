@@ -307,6 +307,7 @@ fn seed(core: &FakeCore) {
     *locked(&core.listing) = ChatListing {
         favorites: Some(vec![NOTES.to_owned()]),
         empty: vec![QUIET.to_owned()],
+        muted: Vec::new(),
     };
 }
 

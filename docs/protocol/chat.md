@@ -131,8 +131,8 @@ What Teams v2's list shows above and in its "Chats" section, as the native clien
   older form of the same; the native client reads only the folder. Pinning, unpinning and reordering are CSA writes
   no capture shows; the native client sends none. Fixture: `tests/fixtures/csa/folders.json`.
 - **Muted chats**: CSA's `chats` (the same answer) carry `isMuted` and `alerts` only on some meeting chats
-  (`false`/`true`); a chat Teams draws muted had neither, and neither had any chat that isn't a meeting's. No
-  readable field says a chat is muted, so the native client shows none as muted.
+  (`false`/`true`), so the native client does not read them there. The chat service's conversation list says it in
+  each conversation's own `properties.alerts` ([Mute](#mute)).
 - **Empty chats**: the conversation list's `properties.isemptyconversation` (`"True"`/`"False"`) is `True` for a chat
   nobody wrote in: the 1:1 chat a test call creates with the echo service (its call events don't count), and a
   meeting's chat nobody wrote in. Teams lists neither; CSA's `chats[].isEmptyConversation` agrees. Its `hidden` is no
@@ -233,6 +233,37 @@ in a lab team's General channel. Each write is the account's own property: nobod
 - Not seen: the push delivery of a bookmark to the account's other endpoints (the own server sends a
   `ConversationUpdate` naming `consumptionHorizonBookmark`; the native client stores a bookmark from any
   `ConversationUpdate`), and a channel row's or a thread's own mark.
+
+## Mute
+
+Seen in browser Teams (`proto-lab run team-manage`, lab account b, 2026-12-09) in b's 1:1 chat with lab account a.
+Each write is the account's own property: nobody else is told.
+
+- **Where**: the chat list row's "More chat options" ("..." on hover) has Mute third, after "Mark as read" (or "Mark
+  as unread") and "Move to section". The chat header's "..." is "More chat options" too: Schedule meeting, Share
+  screen, then "Mark as read" (or "Mark as unread"), Move to section, Mute, Copy link, and Remove chat history. Mute
+  has a crossed-out bell; on a muted chat both menus say "Unmute" with a plain bell in its place.
+- **The write**: `PUT v1/users/ME/conversations/<chat>/properties?name=alerts` with `{"alerts": "false"}` (Mute) or
+  `{"alerts": "true"}` (Unmute), answered 200, from the web client's worker. Nothing else is written.
+- **Sync**: the account's endpoints get a `ConversationUpdate` for each, the whole conversation with its
+  `properties.alerts` now `"false"` or `"true"` (Unmute keeps the property, as `"true"`), `propertiesUpdated`, and a new
+  conversation `version`; the conversation list gives the same `properties.alerts` (`view=msnp24Equivalent`). A
+  conversation that never was muted has no `alerts`.
+- **How a muted chat looks**: a light grey circle with a grey crossed-out bell in place of the chat's picture (also
+  of a 1:1 chat's person, with no presence), in the list and in the header. The chat keeps its place in the list. An
+  unread muted chat keeps its bold name, but its unread dot goes, and the rail's Chat count leaves it out (5 went
+  to 4 at Mute, back to 5 at Unmute). The web client's own badge count looks at `properties.alerts` too.
+- **Notifications**: the web client lists a muted conversation among the reasons not to notify
+  ([calendar.md](calendar.md#turning-a-meetings-alerts-off)). The own server's activity rules tell a muted chat's
+  member only of a mention by name ([server.md](../server.md)); the native client's desktop banners do the same.
+- **The native client** reads `properties.alerts` from the list and from a `ConversationUpdate` that carries it (one
+  without it changes nothing), keeps it in the store (`chat_alerts`), and offers Mute and Unmute in the row's menu and
+  in the header's "..." (with Mark as read or unread). It sends `SetChatAlerts` through the outbox
+  (`Command::MuteChat`), and shows the chat muted when the service took it. A muted chat draws the bell, shows no
+  unread count, is left out of the rail's and the tray's count, and shows no banner but for a mention of the account
+  by name. Fixture: none; the tests' frames are synthetic, in the own server's shape.
+- Not done: Move to section, Notify when available, Manage apps, Set workflows, Copy link, Remove chat history and
+  Hide in these menus, and Schedule meeting and Share screen in the header's.
 
 ## The account's own notes
 

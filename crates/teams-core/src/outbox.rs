@@ -85,7 +85,7 @@ use teams_proto::chat::MessageText;
 use teams_proto::{
     ACTIVITY_FEED, AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DEFAULT_RETRY_WAIT, DeleteMessage, EditMessage,
     HttpError, MarkFeedRead, Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Request, Response, SendMessage,
-    SetActivityRead, SetChatTopic, SetReaction, SharedHistory, Transport, UnreadMark,
+    SetActivityRead, SetChatAlerts, SetChatTopic, SetReaction, SharedHistory, Transport, UnreadMark,
 };
 use teams_store::{
     Applied, AttemptOutcome, CheckFailed, Message, NewOutboxEntry, OutboxEntry, OutboxKind, OutboxState, Reaction,
@@ -197,6 +197,9 @@ pub enum Command {
     },
     /// Names the group chat `conversation` `topic` (trimmed; empty takes the name off), as Teams' "Name group chat".
     RenameChat { conversation: String, topic: String },
+    /// Mutes the chat `conversation` for the account (`muted`), or turns its notifications on again, as Teams' Mute
+    /// and Unmute ([`SetChatAlerts`]).
+    MuteChat { conversation: String, muted: bool },
     /// Marks an item of the account's activity feed ([`ACTIVITY_FEED`]) read or unread.
     ActivityRead { item: String, read: bool },
     /// Marks the whole activity feed read as of the row's time ("Mark all as read").
@@ -246,6 +249,8 @@ pub enum Lane<'a> {
     ReadHorizon { conversation: &'a str },
     /// A group chat's name: an older rename sent after a newer one would bring the old name back.
     Topic { conversation: &'a str },
+    /// A chat's mute: an older Mute sent after a newer Unmute would mute it again.
+    Alerts { conversation: &'a str },
 }
 
 /// What an edit sends again of the message it changes, as the store had it when the edit was asked for: its
@@ -312,6 +317,7 @@ impl Command {
             Self::CreateChat { .. } => OutboxKind::CreateChat,
             Self::AddMembers { .. } => OutboxKind::AddMembers,
             Self::RenameChat { .. } => OutboxKind::RenameChat,
+            Self::MuteChat { .. } => OutboxKind::MuteChat,
             Self::ActivityRead { .. } => OutboxKind::ActivityRead,
             Self::FeedRead => OutboxKind::FeedRead,
             Self::ActivityTurnOffApp { .. } => OutboxKind::ActivityTurnOffApp,
@@ -335,7 +341,8 @@ impl Command {
             | Self::ReadReceipt { conversation, .. }
             | Self::UnreadMark { conversation, .. }
             | Self::AddMembers { conversation, .. }
-            | Self::RenameChat { conversation, .. } => Some(conversation),
+            | Self::RenameChat { conversation, .. }
+            | Self::MuteChat { conversation, .. } => Some(conversation),
             Self::ActivityRead { .. } | Self::FeedRead => Some(ACTIVITY_FEED),
             Self::CreateChat { .. }
             | Self::ActivityTurnOffApp { .. }
@@ -378,6 +385,7 @@ impl Command {
                 Some(Lane::ReadHorizon { conversation })
             }
             Self::RenameChat { conversation, .. } => Some(Lane::Topic { conversation }),
+            Self::MuteChat { conversation, .. } => Some(Lane::Alerts { conversation }),
             Self::ActivityRead { item, .. } => Some(Lane::Message {
                 conversation: ACTIVITY_FEED,
                 message_id: item,
@@ -407,6 +415,7 @@ impl Command {
             | Self::CreateChat { .. }
             | Self::AddMembers { .. }
             | Self::RenameChat { .. }
+            | Self::MuteChat { .. }
             | Self::FeedRead
             | Self::ActivityTurnOffApp { .. }
             | Self::ActivityRestoreApp { .. }
@@ -1219,10 +1228,10 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 self.deliver(request).await
             }
             command @ Command::RemoveLinkPreview { .. } => self.remove_link_preview(command).await,
+            command @ (Command::RenameChat { .. } | Command::MuteChat { .. }) => self.attempt_chat(command).await,
             command @ (Command::CreateChat { .. }
             | Command::AddMembers { .. }
             | Command::UnreadMark { .. }
-            | Command::RenameChat { .. }
             | Command::ActivityRead { .. }
             | Command::FeedRead
             | Command::ActivityTurnOffApp { .. }
@@ -1250,8 +1259,23 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
         }
     }
 
-    /// [`Outbox::attempt`]'s new chat, people added to a chat, a chat renamed, the activity feed's writes, a
-    /// conversation's unread mark and the setting writes.
+    /// [`Outbox::attempt`]'s chat renamed, muted or unmuted.
+    async fn attempt_chat(&self, command: Command) -> Tried {
+        match command {
+            Command::RenameChat { conversation, topic } => match SetChatTopic::new(conversation, &topic) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent(format!("the name is longer than {CHAT_TOPIC_MOST} characters")),
+            },
+            Command::MuteChat { conversation, muted } => match SetChatAlerts::new(conversation, !muted) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the chat has no id".to_owned()),
+            },
+            _ => Tried::NotSent("not a command of this kind".to_owned()),
+        }
+    }
+
+    /// [`Outbox::attempt`]'s new chat, people added to a chat, the activity feed's writes, a conversation's unread
+    /// mark and the setting writes.
     async fn attempt_more(&self, command: Command, at: i64, row: i64) -> Tried {
         match command {
             Command::CreateChat { others, topic } => match create_chat(self.me.mri(), &others, topic.as_deref()) {
@@ -1270,10 +1294,6 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                     None => Tried::NotSent("nobody to add".to_owned()),
                 }
             }
-            Command::RenameChat { conversation, topic } => match SetChatTopic::new(conversation, &topic) {
-                Some(request) => self.deliver(request).await,
-                None => Tried::NotSent(format!("the name is longer than {CHAT_TOPIC_MOST} characters")),
-            },
             Command::ActivityRead { item, read } => match SetActivityRead::new(&item, read) {
                 Some(request) => self.deliver(request).await,
                 None => Tried::NotSent("the activity item's id can't be read".to_owned()),
@@ -1630,6 +1650,7 @@ fn answered_id(row: &OutboxEntry, answer: &Response) -> Option<String> {
         OutboxKind::ReadReceipt
         | OutboxKind::AddMembers
         | OutboxKind::RenameChat
+        | OutboxKind::MuteChat
         | OutboxKind::FeedRead
         | OutboxKind::ActivityTurnOffApp
         | OutboxKind::ActivityRestoreApp

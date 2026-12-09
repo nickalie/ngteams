@@ -47,6 +47,14 @@ pub(super) fn action(action: &Action) -> String {
         } => format!("{} people added to {conversation}", members.len()),
         // the name is the user's text: never logged
         Action::RenameChat { conversation, .. } => format!("a new name for {conversation}"),
+        Action::MuteChat {
+            conversation,
+            muted: true,
+        } => format!("{conversation} muted"),
+        Action::MuteChat {
+            conversation,
+            muted: false,
+        } => format!("{conversation} unmuted"),
         Action::ActivityRead { item, read: true } => format!("activity item {item} marked read"),
         Action::ActivityRead { item, read: false } => format!("activity item {item} marked unread"),
         Action::ActivitySeen => "activity seen".to_owned(),

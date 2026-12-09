@@ -1974,7 +1974,8 @@ Their own endpoints receive a `ConversationUpdate` with `propertiesUpdated` and 
 members get an internal `ReadReceipt` resource (`id`, `mri`, `consumptionhorizon`); that is separate from the own
 horizon update, which must never mark another member's conversation read. A conversation's
 `consumptionHorizonBookmark` ("Mark as unread" and its end) is kept the same way, per `(chat, account)`: its listing
-and its own endpoints only, and other members are told nothing.
+and its own endpoints only, and other members are told nothing. A chat's `alerts` (Mute `"false"`, Unmute `"true"`,
+`docs/protocol/chat.md` "Mute") is kept the same way, and moves the conversation's version as Teams does.
 
 Own user properties persist `userGraphSettings` and `userPersonalSettings` (the notification settings,
 `docs/protocol/notification-settings.md`) as their native JSON text, and `appConsumptionHorizon` as JSON text

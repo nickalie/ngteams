@@ -310,6 +310,9 @@ pub enum Action {
     /// A group chat named `topic` (Teams' "Name group chat": trimmed, at most [`teams_proto::CHAT_TOPIC_MOST`]
     /// characters; an empty one takes the name off, and the chat is called by its people again).
     RenameChat { conversation: String, topic: String },
+    /// The account's notifications of the stored chat `conversation` muted (Teams' Mute) or on again (Unmute); only
+    /// the account's own setting, nobody is told.
+    MuteChat { conversation: String, muted: bool },
     /// An item of the account's activity feed ([`activity::FEED`]), by its feed message's id, marked read or unread.
     ActivityRead { item: String, read: bool },
     /// The Activity pane was opened: the feed's own horizon moves to its newest item, which clears the rail's count of
@@ -610,6 +613,9 @@ pub enum EngineError {
     /// People are added only to a stored group chat.
     #[error("{conversation} isn't a group chat the store knows, so nobody can be added to it")]
     NotAGroupChat { conversation: String },
+    /// Only a stored chat is muted or unmuted: no channel, none of the account's own streams.
+    #[error("{conversation} isn't a chat the store knows, so it can't be muted or unmuted")]
+    NotMutable { conversation: String },
     /// A group chat's name is longer than Teams' "Group name" box takes.
     #[error(
         "a group chat's name can't be longer than {} characters",
@@ -723,6 +729,7 @@ impl EngineError {
             Self::Unknown { .. } => "unknown field",
             Self::NotAChat => "not a chat",
             Self::NotAGroupChat { .. } => "not a group chat",
+            Self::NotMutable { .. } => "not mutable",
             Self::NotAddable { .. } => "not addable",
             Self::NameTooLong => "name too long",
             Self::NoEndpoint => "no endpoint",
@@ -3304,6 +3311,7 @@ where
                 history,
             } => self.add_members(conversation, &members, history)?,
             Action::RenameChat { conversation, topic } => self.rename_chat(conversation, &topic)?,
+            Action::MuteChat { conversation, muted } => self.mute_chat(conversation, muted)?,
             Action::ActivityUndoTurnOffApp { row } => self.activity_undo_command(row)?,
             Action::NotificationSetting { change } => Command::NotificationSetting { change },
             Action::StatusUnfollow { follow } => Command::StatusUnfollow {
@@ -3575,6 +3583,18 @@ where
         Ok(Command::RenameChat { conversation, topic })
     }
 
+    /// The command muting or unmuting the stored chat `conversation`: a 1:1, group or meeting chat, never a channel or
+    /// one of the account's own streams.
+    fn mute_chat(&self, conversation: String, muted: bool) -> Result<Command, EngineError> {
+        let chat = self.store.conversation(&conversation)?.is_some_and(|stored| {
+            matches!(stored.kind, ConversationKind::OneToOne | ConversationKind::Group) || stored.kind.is_meeting()
+        });
+        if !chat {
+            return Err(EngineError::NotMutable { conversation });
+        }
+        Ok(Command::MuteChat { conversation, muted })
+    }
+
     /// The command adding `members` to the stored group chat `conversation`: nobody already in it, not the account,
     /// none twice.
     fn add_members(&self, conversation: String, members: &[Mri], history: ChatHistory) -> Result<Command, EngineError> {
@@ -3678,7 +3698,7 @@ where
         }
         let conversation = match row.kind {
             _ if row.state != OutboxState::Sent => None,
-            OutboxKind::ReadReceipt | OutboxKind::FeedRead | OutboxKind::UnreadMark => None,
+            OutboxKind::ReadReceipt | OutboxKind::FeedRead | OutboxKind::UnreadMark | OutboxKind::MuteChat => None,
             OutboxKind::CreateChat => row.message_id.clone(),
             // a reply posted to a post's chain is stored with its channel's messages
             _ => row
@@ -3693,6 +3713,9 @@ where
         }
         if row.kind == OutboxKind::RenameChat && row.state == OutboxState::Sent {
             self.renamed(row);
+        }
+        if row.kind == OutboxKind::MuteChat && row.state == OutboxState::Sent {
+            self.muted(row);
         }
         // people added: the chat's roster as it now stands, for its people and its name
         if row.kind == OutboxKind::AddMembers
@@ -3715,6 +3738,18 @@ where
             Ok(true) => self.emit(Event::ConversationChanged { conversation }),
             Ok(false) => {}
             Err(error) => self.missed("storing a chat's new name", error),
+        }
+    }
+
+    /// The account's Mute or Unmute went through: the chat shows it at once, before any push says so.
+    fn muted(&mut self, row: &OutboxEntry) {
+        let Ok(Command::MuteChat { conversation, muted }) = serde_json::from_str::<Command>(&row.payload) else {
+            return;
+        };
+        match self.store.set_chat_muted(&conversation, muted) {
+            Ok(true) => self.emit(Event::ConversationChanged { conversation }),
+            Ok(false) => {}
+            Err(error) => self.missed("storing a chat's mute", error),
         }
     }
 
@@ -3942,6 +3977,12 @@ where
                 self.on_conversation(conversation.id.clone()).await;
                 if let Err(error) = self.catch_up.store_horizon(&mut self.store, &conversation) {
                     self.missed("storing a conversation's horizons", error);
+                }
+                // another client's Mute or Unmute; a delivery without `alerts` says nothing of them
+                if let Some(on) = conversation.alerts()
+                    && let Err(error) = self.catch_up.store_alerts(&mut self.store, &conversation.id, on)
+                {
+                    self.missed("storing a chat's mute", error);
                 }
                 self.brought(source);
             }
