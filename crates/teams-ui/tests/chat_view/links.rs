@@ -210,7 +210,8 @@ fn an_own_card_has_no_close_mark_while_the_box_edits_its_message() {
 #[test]
 fn an_own_card_has_no_close_mark_while_a_removal_of_unknown_outcome_may_have_taken_its_preview_off() {
     let mut row = removal_row(1, "http://made-up.example.test", OutboxState::Failed);
-    row.unreadable_seen_at = Some(NOON);
+    // as the outbox fails a removal whose answer was lost: it has no `clientmessageid` to look for
+    row.last_error = Some("made-up error; whether it arrived is unknown, so it isn't sent again".to_owned());
     let (_rig, _view, cx) = own_card(vec![row]);
     assert!(bounds(cx, &format!("link-preview-remove-{ID}-0")).is_none());
 }

@@ -275,7 +275,8 @@ pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSe
 }
 
 /// Per message, the links whose preview a removal in `rows` takes off that the store may not show yet: the removal is
-/// on its way, sent, or failed with an unknown outcome. A refused one changed nothing.
+/// on its way, sent, or failed with an unknown outcome. A refused one changed nothing. A failed one of unknown outcome
+/// that did not arrive stays here, so the store shows its preview on until an edit of the message sends it off.
 #[must_use]
 pub fn removals_on_their_way<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashMap<String, HashSet<String>> {
     let mut removals: HashMap<String, HashSet<String>> = HashMap::new();
