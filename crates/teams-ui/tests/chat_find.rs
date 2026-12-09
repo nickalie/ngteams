@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use chrono::{NaiveDate, TimeZone as _, Utc};
 use common::{LAB_A, LAB_B, Rig, Written};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
 use teams_core::{Action, FindIn, SearchScope};
 use teams_proto::{FindPlace, FoundFile, FoundMessage};
 use teams_store::{ChannelKind, Conversation, ConversationKind, Member, Message, Team, TeamChannel};
@@ -1128,27 +1128,45 @@ fn a_chat_s_header_keeps_its_buttons_and_truncates_its_name_beside_the_pane() {
     }
 }
 
+/// Whether a button of a header's start is whole, or hidden whole below the start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shown {
+    Whole,
+    Hidden,
+}
+
 #[test]
-fn a_group_chat_s_pencil_stays_whole_in_a_narrow_header_at_each_font() {
+fn a_group_chat_s_pencil_and_apps_are_whole_or_hidden_whole_in_a_narrow_header_at_each_font() {
     // at 640 px the open pane leaves the chat no column, so that window is checked with the pane closed; at a 20 px
     // font the pane leaves a 1024 px window's header room for the chat's face and name only
-    let looks: [(f32, bool, &[f32]); 3] = [
-        (640.0, false, &[14.0, 20.0]),
-        (1024.0, true, &[14.0]),
-        (1280.0, true, &[14.0, 20.0]),
+    let looks = [
+        (640.0, false, 14.0, Shown::Whole, Shown::Whole),
+        (640.0, false, 20.0, Shown::Whole, Shown::Hidden),
+        (1024.0, true, 14.0, Shown::Whole, Shown::Whole),
+        (1024.0, true, 20.0, Shown::Hidden, Shown::Hidden),
+        (1280.0, true, 14.0, Shown::Whole, Shown::Whole),
+        (1280.0, true, 20.0, Shown::Whole, Shown::Whole),
     ];
-    for (wide, find, fonts) in looks {
-        for &font in fonts {
-            for chat in [TRIO, LONG] {
-                let rig = seeded();
-                rig.core.conversations.lock().unwrap().push(conversation_long());
-                let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
-                cx.update(|window, _| window.set_rem_size(px(font)));
-                if find {
-                    cx.simulate_keystrokes("ctrl-f");
-                }
-                draw(cx);
-                pencil_whole_and_opens(&shell, cx, (wide, font), chat);
+    for (wide, find, font, pencil, apps) in looks {
+        for chat in [TRIO, LONG] {
+            let rig = seeded();
+            rig.core.conversations.lock().unwrap().push(conversation_long());
+            let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));
+            cx.update(|window, _| window.set_rem_size(px(font)));
+            if find {
+                cx.simulate_keystrokes("ctrl-f");
+            }
+            draw(cx);
+            let look = format!("{chat} at {wide} px, font {font}");
+            let start = cx.debug_bounds("pane-header-start").expect("the header's start");
+            assert_eq!(shown(cx, "chat-header-rename", start), pencil, "the pencil of {look}");
+            assert_eq!(shown(cx, "chat-apps", start), apps, "the apps of {look}");
+            if pencil == Shown::Whole {
+                click(cx, "chat-header-rename");
+                assert!(
+                    cx.update(|_, cx| shell.read(cx).rename().is_some()),
+                    "the pencil of {look} opens the popup"
+                );
             }
         }
     }
@@ -1157,28 +1175,22 @@ fn a_group_chat_s_pencil_stays_whole_in_a_narrow_header_at_each_font() {
 /// How far a button's focus ring reaches outside it (`shell::FOCUS_RING_ROOM`).
 const FOCUS_RING: f32 = 3.0;
 
-/// A group chat's pencil is whole with its focus ring in the header's start, which clips it, and opens "Name group
-/// chat"; the chat's apps are whole too, or hidden whole below the start.
-fn pencil_whole_and_opens(shell: &Entity<Shell>, cx: &mut VisualTestContext, (wide, font): (f32, f32), chat: &str) {
-    let start = cx.debug_bounds("pane-header-start").expect("the header's start");
-    let pencil = cx
-        .debug_bounds("chat-header-rename")
-        .unwrap_or_else(|| panic!("the pencil of {chat} at {wide} px, font {font}"));
+/// Whether a button is whole with its focus ring in the header's start, which clips it, or hidden whole below it.
+fn shown(cx: &mut VisualTestContext, button: &'static str, start: Bounds<Pixels>) -> Shown {
+    let bounds = cx
+        .debug_bounds(button)
+        .unwrap_or_else(|| panic!("the bounds of {button}"));
+    if bounds.top() >= start.bottom() {
+        return Shown::Hidden;
+    }
     assert!(
-        pencil.size.width > px(20.0) && pencil.right() + px(FOCUS_RING) <= start.right(),
-        "the pencil of {chat} at {pencil:?} is whole in the start {start:?}, {wide} px wide, font {font}"
+        bounds.size.width > px(20.0)
+            && bounds.left() - px(FOCUS_RING) >= start.left()
+            && bounds.right() + px(FOCUS_RING) <= start.right()
+            && bounds.bottom() <= start.bottom(),
+        "{button} at {bounds:?} is whole in the start {start:?}"
     );
-    let apps = cx.debug_bounds("chat-apps").expect("the chat's apps");
-    let shown = apps.left() >= pencil.right() && apps.right() + px(FOCUS_RING) <= start.right();
-    assert!(
-        (shown && apps.bottom() <= start.bottom()) || apps.top() >= start.bottom(),
-        "the apps of {chat} at {apps:?} are whole or hidden in the start {start:?}, {wide} px wide, font {font}"
-    );
-    click(cx, "chat-header-rename");
-    assert!(
-        cx.update(|_, cx| shell.read(cx).rename().is_some()),
-        "the pencil of {chat} opens the popup at {wide} px, font {font}"
-    );
+    Shown::Whole
 }
 
 /// A group chat whose made-up name is much longer than its header.
