@@ -598,13 +598,14 @@ fn narrow(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatSer
     const WORDS: &str = "Made-up narrow check";
     user.ask("theme light")?;
     user.ask("open")?;
-    let before = user.until("the a-b chat and its box", |state| {
+    user.until("the a-b chat and its box", |state| {
         state["chat"] == AB_CHAT && state["focused"] == true
     })?;
     user.type_text(&format!("{WORDS} {SITE}"))?;
     user.keys(&["space"])?;
-    user.until("the box shows the link's preview", |state| {
-        state["box_preview"].as_str() == Some(SITE)
+    // The new sandbox loads the history late; the wide run's cards in it mark it loaded.
+    let before = user.until("the box shows the link's preview over the history", |state| {
+        state["box_preview"].as_str() == Some(SITE) && card_count(state) > 0
     })?;
     user.shot("8-narrow-box-light")?;
     let shot = user.look()?;
