@@ -1271,8 +1271,9 @@ impl EngineRequests {
     }
 
     /// What the chat list shows besides the stored conversations ([`ChatListing`]): the favourites (chats and channels)
-    /// as CSA's teams read last listed them, and the conversations the chat service calls empty. A read of the teams
-    /// starts as [`Self::teams`] starts it, and a change of the favourites comes as [`Event::Teams`].
+    /// as CSA's teams read last listed them, the conversations the chat service calls empty and the chats the account
+    /// muted. A read of the teams starts as [`Self::teams`] starts it; a change of the favourites comes as
+    /// [`Event::Teams`], a mute or unmute as [`Event::ConversationChanged`].
     pub fn chat_listing(&self) -> Reply<ChatListing> {
         self.ask(Request::ChatListing)
     }
@@ -3979,7 +3980,7 @@ where
                     self.missed("storing a conversation's horizons", error);
                 }
                 // another client's Mute or Unmute; a delivery without `alerts` says nothing of them
-                if let Some(on) = conversation.alerts()
+                if let Some(on) = conversation.alerts().known()
                     && let Err(error) = self.catch_up.store_alerts(&mut self.store, &conversation.id, on)
                 {
                     self.missed("storing a chat's mute", error);

@@ -3605,7 +3605,7 @@ impl Shell {
     ) -> AnyElement {
         let row = self.list.read(cx).row(id);
         let name = row.map_or_else(|| SharedString::from(tr("Chat")), |row| row.name.clone());
-        let face = row.map(|row| crate::chat_list::chat_avatar(row, palette, Size::Small, HEADER_AVATAR));
+        let face = row.map(|row| crate::chat_list::listed_avatar(row, palette, Size::Small, HEADER_AVATAR));
         let chat = self.chat.clone().filter(|chat| chat.read(cx).conversation() == id);
         let presence = self.header_presence(cx).map(|availability| {
             presence::labelled(&availability, palette).debug_selector(|| "chat-header-presence".to_owned())

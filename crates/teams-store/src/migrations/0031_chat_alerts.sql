@@ -1,5 +1,5 @@
 -- Schema 31: whether the account muted a chat (the conversation's own property `alerts`, `"false"` while muted): a
--- row only while the chat service said so. Rows go with their conversation. `IF NOT EXISTS`, as a test that moves a
+-- row per stored chat the list or a push gave its alerts for. Rows go with their conversation. `IF NOT EXISTS`, as a test that moves a
 -- store back to an older schema keeps this table.
 CREATE TABLE IF NOT EXISTS chat_alerts (
     conversation_id TEXT PRIMARY KEY REFERENCES conversations (id) ON DELETE CASCADE,

@@ -1453,8 +1453,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         Ok(synced)
     }
 
-    /// What the list says of a conversation it brought: its row at the listed version, whether it is empty, the
-    /// account's read horizon.
+    /// What the list says of a conversation it brought: its row at the listed version, whether it is empty, whether the
+    /// account muted it, the account's read horizon.
     fn store_listing(
         &self,
         store: &mut Store,
@@ -1478,7 +1478,13 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             self.changed(|changes| changes.conversation(&listed.id));
         }
         // the list names every property the conversation has: without `alerts`, it was never muted
-        self.store_alerts(store, &listed.id, listed.alerts().unwrap_or(true))?;
+        let on = match listed.alerts() {
+            Field::Absent => Some(true),
+            alerts => alerts.known(),
+        };
+        if let Some(on) = on {
+            self.store_alerts(store, &listed.id, on)?;
+        }
         self.store_horizon(store, listed)
     }
 

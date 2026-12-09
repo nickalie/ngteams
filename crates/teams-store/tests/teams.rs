@@ -259,26 +259,23 @@ fn a_chat_is_muted_as_the_service_last_said_and_the_mute_goes_with_the_chat() ->
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = Store::open(&store_path(&dir))?;
     store.upsert_conversation(&conversation(CHAT, ConversationKind::OneToOne))?;
-    assert!(store.muted_chats()?.is_empty());
-    assert!(!store.chat_muted(CHAT)?, "never said: not muted");
+    assert!(store.muted_chats()?.is_empty(), "never said: not muted");
     assert!(store.set_chat_muted(CHAT, true)?);
     assert!(!store.set_chat_muted(CHAT, true)?, "no change");
     assert!(
         !store.set_chat_muted("19:unknown@thread.v2", true)?,
         "an unknown chat keeps nothing"
     );
-    assert!(!store.chat_muted("19:unknown@thread.v2")?);
     assert_eq!(store.muted_chats()?, [CHAT]);
-    assert!(store.chat_muted(CHAT)?);
     drop(store);
     let mut store = Store::open(&store_path(&dir))?;
-    assert!(store.chat_muted(CHAT)?, "kept across runs");
+    assert_eq!(store.muted_chats()?, [CHAT], "kept across runs");
     assert!(store.set_chat_muted(CHAT, false)?);
     assert!(store.muted_chats()?.is_empty());
     assert!(store.set_chat_muted(CHAT, true)?);
     store.forget_conversation(CHAT)?;
     store.upsert_conversation(&conversation(CHAT, ConversationKind::OneToOne))?;
-    assert!(!store.chat_muted(CHAT)?, "a forgotten chat's mute went with it");
+    assert!(store.muted_chats()?.is_empty(), "a forgotten chat's mute went with it");
     Ok(())
 }
 

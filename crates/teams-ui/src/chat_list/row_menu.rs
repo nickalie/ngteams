@@ -126,7 +126,7 @@ impl ChatList {
         let weak = cx.entity().downgrade();
         let return_focus = window.focused(cx);
         let chosen = id.to_owned();
-        let muted = self.row(id).is_some_and(|row| row.muted);
+        let muted = self.row(id).and_then(ChatRow::mute_state);
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
             let (marking, marked) = (weak.clone(), chosen.clone());
             let (muting, mute_chosen) = (weak.clone(), chosen.clone());
@@ -135,9 +135,11 @@ impl ChatList {
                 .item(mark_item("chat-row", unread).on_click(move |_, _, cx| {
                     let _ = marking.update(cx, |this, cx| this.mark(&marked, unread, cx));
                 }))
-                .item(mute_item("chat-row", muted).on_click(move |_, _, cx| {
-                    let _ = muting.update(cx, |this, cx| this.mute(&mute_chosen, !muted, cx));
-                }));
+                .when_some(muted, |menu, muted| {
+                    menu.item(mute_item("chat-row", muted).on_click(move |_, _, cx| {
+                        let _ = muting.update(cx, |this, cx| this.mute(&mute_chosen, !muted, cx));
+                    }))
+                });
             match return_focus.clone() {
                 Some(focus) => menu.action_context(focus),
                 None => menu,

@@ -12,7 +12,7 @@ impl Shell {
             return None;
         }
         let row = self.list.read(cx).row(id)?;
-        let (unread, muted) = (row.unread > 0, row.muted);
+        let (unread, muted) = (row.unread > 0, row.mute_state());
         let (list, chat) = (self.list.downgrade(), id.to_owned());
         let button = icon_button("chat-header-more", Glyph::ELLIPSIS, MORE_CHAT_OPTIONS)
             .small()
@@ -23,9 +23,11 @@ impl Shell {
                     .item(mark_item("chat-header", unread).on_click(move |_, _, cx| {
                         let _ = marking.update(cx, |list, cx| list.mark(&marked, unread, cx));
                     }))
-                    .item(mute_item("chat-header", muted).on_click(move |_, _, cx| {
-                        let _ = muting.update(cx, |list, cx| list.mute(&mute_chosen, !muted, cx));
-                    }))
+                    .when_some(muted, |menu, muted| {
+                        menu.item(mute_item("chat-header", muted).on_click(move |_, _, cx| {
+                            let _ = muting.update(cx, |list, cx| list.mute(&mute_chosen, !muted, cx));
+                        }))
+                    })
             });
         Some(selected_by("chat-header-more", button).into_any_element())
     }

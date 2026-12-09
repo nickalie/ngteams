@@ -249,7 +249,7 @@ pub enum Lane<'a> {
     ReadHorizon { conversation: &'a str },
     /// A group chat's name: an older rename sent after a newer one would bring the old name back.
     Topic { conversation: &'a str },
-    /// A chat's mute: an older Mute sent after a newer Unmute would mute it again.
+    /// A chat's Mute and Unmute rows: an older Mute sent after a newer Unmute would mute it again.
     Alerts { conversation: &'a str },
 }
 

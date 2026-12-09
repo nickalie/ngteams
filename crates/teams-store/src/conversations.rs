@@ -470,23 +470,6 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Whether the account muted the chat `conversation`, as last stored; an unknown one isn't.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlite`] when the read fails.
-    pub fn chat_muted(&self, conversation: &str) -> Result<bool, StoreError> {
-        let muted = self
-            .conn
-            .query_row(
-                "SELECT muted FROM chat_alerts WHERE conversation_id = ?1",
-                [conversation],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Ok(muted.unwrap_or(false))
-    }
-
     /// The `rosterVersion` the stored members are at; none before the first roster (or for an unknown conversation).
     ///
     /// # Errors

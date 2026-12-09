@@ -212,6 +212,18 @@ pub struct ChatRow {
     pub muted: bool,
 }
 
+impl ChatRow {
+    /// Whether the chat is muted, for a chat the engine lets the account mute (a 1:1, group or meeting chat); `None`
+    /// for the notes, a channel or a kind this build doesn't name, whose menus offer no Mute.
+    #[must_use]
+    pub const fn mute_state(&self) -> Option<bool> {
+        match self.kind {
+            RowKind::OneToOne | RowKind::Group | RowKind::Meeting => Some(self.muted),
+            RowKind::Notes | RowKind::Channel | RowKind::Other => None,
+        }
+    }
+}
+
 /// The bot a 1:1 chat is with: its MRI, and its app when the engine found one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatBot {
@@ -1408,12 +1420,12 @@ impl ChatList {
             .and_then(|row| self.presence_of(row, cx))
             .and_then(|availability| presence_badge::badge(&availability, AVATAR_BADGE, palette));
         let Some(badge) = badge else {
-            return chat_avatar(row, palette, Size::Size(px(AVATAR)), "avatar");
+            return listed_avatar(row, palette, Size::Size(px(AVATAR)), "avatar");
         };
         div()
             .relative()
             .flex_none()
-            .child(chat_avatar(row, palette, Size::Size(px(AVATAR)), "avatar"))
+            .child(listed_avatar(row, palette, Size::Size(px(AVATAR)), "avatar"))
             .child(
                 badge
                     .border_color(rgb(background))
@@ -1433,6 +1445,21 @@ impl ChatList {
     }
 }
 
+/// A chat's avatar in its row and its header: Teams' crossed-out bell while the account muted it (test selector
+/// `<place>-muted`), else its face ([`chat_avatar`]).
+#[must_use]
+pub fn listed_avatar(row: &ChatRow, palette: Palette, size: Size, place: &'static str) -> AnyElement {
+    if !row.muted {
+        return chat_avatar(row, palette, size, place);
+    }
+    mark_avatar(
+        Glyph::BELL_OFF,
+        (rgb(palette.hover).into(), palette.muted_foreground),
+        side(size),
+        (place, "muted"),
+    )
+}
+
 /// A chat's avatar `size` across, by the one rule every place that draws a chat follows (its row, its header, search,
 /// New message, its call's window), as Teams draws it: a meeting's calendar, a channel's team, the Workflows app, a
 /// bot's head, a group's two members split, else the picture, else the initials of its name (not of an MRI), else a
@@ -1440,14 +1467,6 @@ impl ChatList {
 #[must_use]
 pub fn chat_avatar(row: &ChatRow, palette: Palette, size: Size, place: &'static str) -> AnyElement {
     let across = side(size);
-    if row.muted {
-        return mark_avatar(
-            Glyph::BELL_OFF,
-            (rgb(palette.hover).into(), palette.muted_foreground),
-            across,
-            (place, "muted"),
-        );
-    }
     match (row.kind, row.faces.as_slice()) {
         (RowKind::Meeting, _) => mark_avatar(
             Glyph::CALENDAR,
@@ -1694,8 +1713,8 @@ fn row_text(row: &ChatRow, line: &SharedString, palette: Palette, cycle: HourCyc
     }
 }
 
-/// What a load read: the rows it kept or built, the ones it built, the favourites and the empty chats, and the
-/// account's own notes' row when they are one of the favourites.
+/// What a load read: the rows it kept or built, the ones it built, the favourites, the empty and the muted chats, and
+/// the account's own notes' row when they are one of the favourites.
 struct Loaded {
     rows: Vec<ChatRow>,
     built: Vec<Built>,

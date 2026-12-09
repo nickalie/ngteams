@@ -16,7 +16,7 @@ impl Shell {
         let (lead, name, has_app) = if let Some(row) = self.list.read(cx).row(id) {
             let bot = row.bot.as_ref()?;
             // the list's rule: the Workflows bot keeps its own icon
-            let lead = crate::chat_list::chat_avatar(row, palette, Size::Size(px(TILE)), HEADER_AVATAR);
+            let lead = crate::chat_list::listed_avatar(row, palette, Size::Size(px(TILE)), HEADER_AVATAR);
             (lead, row.name.clone(), bot.app.is_some())
         } else {
             let app = self.unlisted_bots.get(id)?;

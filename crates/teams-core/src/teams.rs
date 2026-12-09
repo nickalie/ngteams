@@ -253,8 +253,8 @@ impl<C: Credentials + 'static> Teams<C> {
     }
 
     /// What the chat list needs besides the conversations: the stored favourite chats and channels (`None` before a
-    /// read could read them) and the conversations the chat service calls empty; a read starts when the teams are due
-    /// one, as [`Self::teams`] starts it.
+    /// read could read them), the conversations the chat service calls empty and the chats the account muted; a read
+    /// starts when the teams are due one, as [`Self::teams`] starts it.
     pub(crate) fn chat_listing(&mut self, store: &Store) -> Result<ChatListing, StoreError> {
         self.read_if_due(store)?;
         stored_listing(store)

@@ -1446,6 +1446,38 @@ async fn a_later_read_receipt_waits_for_an_earlier_throttled_one() {
     assert_eq!(requests_at(&setup, PROPERTIES).await.len(), 3);
 }
 
+fn mute(muted: bool) -> Command {
+    Command::MuteChat {
+        conversation: CHAT.to_owned(),
+        muted,
+    }
+}
+
+#[tokio::test]
+async fn an_unmute_waits_for_an_earlier_throttled_mute_so_the_chat_ends_unmuted() {
+    let setup = setup().await;
+    throttled_once(&setup, "PUT", PROPERTIES).await;
+    let mut store = setup.open_store();
+    let earlier = enqueue(&mut store, &mute(true)).unwrap();
+    assert_eq!(send(&setup, &mut store, &earlier).await.state, OutboxState::Pending);
+    let later = enqueue(&mut store, &mute(false)).unwrap();
+
+    let waiting = send(&setup, &mut store, &later).await;
+    assert_eq!((waiting.state, waiting.attempts), (OutboxState::Pending, 0));
+    assert_eq!(requests_at(&setup, PROPERTIES).await.len(), 1);
+
+    setup.advance(Duration::from_secs(7));
+    let done = setup.outbox.send_due(&mut store, &setup.sync).await.unwrap();
+    let settled: Vec<i64> = done.rows.iter().map(|row| row.id).collect();
+    assert_eq!(settled, [earlier.id, later.id]);
+    let bodies: Vec<Value> = requests_at(&setup, PROPERTIES)
+        .await
+        .into_iter()
+        .map(|(_, body)| body)
+        .collect();
+    assert_eq!(bodies.last(), Some(&json!({"alerts": "true"})));
+}
+
 #[tokio::test]
 async fn writes_on_anything_else_dont_wait_for_a_throttled_reaction() {
     let setup = setup().await;

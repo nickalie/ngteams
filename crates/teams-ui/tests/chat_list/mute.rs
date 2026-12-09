@@ -9,7 +9,7 @@ use teams_ui::chat_list::{MUTE, UNMUTE};
 use teams_ui::shell::Shell;
 
 use super::common::Rig;
-use super::{AB, GROUP, drawn, list_of, seeded, shell_window};
+use super::{AB, GROUP, NOTES, drawn, list_of, seeded, shell_window};
 
 fn selector(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
@@ -110,6 +110,21 @@ fn the_header_menu_mutes_a_chat_that_notifies_and_its_avatar_stays_until_the_eng
     click(cx, "chat-header-mute");
     assert_eq!(mutes(&rig), [mute(GROUP, true)]);
     assert!(!drawn(cx, "chat-header-avatar-muted"), "muted once the engine tells it");
+}
+
+#[test]
+fn the_notes_offer_no_mute_as_the_engine_mutes_only_chats() {
+    let rig = seeded();
+    rig.core.listing.lock().unwrap().favorites = Some(vec![NOTES.to_owned()]);
+    let (_shell, cx) = shell_window(&rig);
+    row_more(cx, "favorite-row-0");
+    assert!(drawn(cx, "chat-row-mark-unread"), "the menu is open");
+    assert!(!drawn(cx, "chat-row-mute") && !drawn(cx, "chat-row-unmute"));
+    cx.simulate_keystrokes("escape");
+    click(cx, "favorite-row-0");
+    click(cx, "chat-header-more");
+    assert!(drawn(cx, "chat-header-mark-unread"), "the header's menu is open");
+    assert!(!drawn(cx, "chat-header-mute") && !drawn(cx, "chat-header-unmute"));
 }
 
 #[test]

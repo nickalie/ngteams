@@ -226,14 +226,15 @@ impl Conversation {
     }
 
     /// Whether the account's notifications of the conversation are on (`properties.alerts`, `"true"`) or muted
-    /// (`"false"`), as its Mute and Unmute set them (`docs/protocol/chat.md`, "Mute"). `None` when it is absent or in
-    /// another form.
+    /// (`"false"`), as its Mute and Unmute set them (`docs/protocol/chat.md`, "Mute"). Any other form is kept as it
+    /// came.
     #[must_use]
-    pub fn alerts(&self) -> Option<bool> {
-        match self.properties.get("alerts").and_then(Value::as_str) {
-            Some("true") => Some(true),
-            Some("false") => Some(false),
-            _ => None,
+    pub fn alerts(&self) -> Field<bool> {
+        match self.properties.get("alerts") {
+            None => Field::Absent,
+            Some(Value::String(on)) if on == "true" => Field::Known(true),
+            Some(Value::String(on)) if on == "false" => Field::Known(false),
+            Some(other) => Field::Unknown(other.clone()),
         }
     }
 

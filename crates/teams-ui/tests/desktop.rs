@@ -108,6 +108,20 @@ fn unread_chats(rig: &Rig, tray: &Entity<Tray>) -> Vec<(String, u64)> {
 }
 
 #[test]
+fn the_tray_leaves_a_muted_chat_out_of_its_count_as_the_rail_does() {
+    let rig = seeded();
+    rig.core.listing.lock().unwrap().muted = vec![TRIO.to_owned()];
+    let written = Written::default();
+    let trace = Arc::new(ViewTrace::new(written.clone()));
+    let core = rig.cx.read(|cx| rig.bridge.read(cx).core());
+    let models = rig.models.clone();
+    let tray = rig.cx.update(|cx| cx.new(|cx| Tray::new(core, models, trace, cx)));
+    count(&rig);
+    assert_eq!(unread_chats(&rig, &tray), [(AB.to_owned(), 2)]);
+    assert_eq!(rig.cx.read(|cx| tray.read(cx).total()), Some(1));
+}
+
+#[test]
 fn the_tray_shows_the_unread_total_of_the_listed_chats_as_they_change() {
     let rig = seeded();
     let written = Written::default();
