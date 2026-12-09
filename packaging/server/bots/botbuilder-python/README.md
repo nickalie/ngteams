@@ -12,7 +12,8 @@ group chat or a channel, where a bot gets only the messages that @mention it, it
 text gets no answer. Every name in it is synthetic.
 
 Pinned: `botbuilder-core` and `botbuilder-integration-aiohttp` 4.16.2 and every package under them (`requirements.txt`),
-Python 3.12. Not 4.17.1: its aiohttp adapter serializes an invoke's answer a second time and answers every Teams invoke
+Python 3.12. aiohttp is 3.14.4, not the `==3.10.5` that `botbuilder-integration-aiohttp` declares: the image installs
+with `--no-deps`, so `pip check` reports that conflict. Not 4.17.1: its aiohttp adapter serializes an invoke's answer a second time and answers every Teams invoke
 with a 500.
 
 ## Its setup for an own server

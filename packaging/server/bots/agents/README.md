@@ -10,7 +10,7 @@ search command `search` (two results with the query in their titles) and an acti
 bot gets only the messages that @mention it, it answers `mentioned in <groupChat|channel> from agents-sdk: <text>`.
 A message with only an app card and no text gets no answer. Every name in it is synthetic.
 
-Pinned: `@microsoft/agents-hosting` and `@microsoft/agents-hosting-express` 1.10.1, `@azure/msal-node` 5.6.0
+Pinned: `@microsoft/agents-hosting` and `@microsoft/agents-hosting-express` 1.10.2, `@azure/msal-node` 7.1.1
 (`package-lock.json`), Node 22.
 
 ## Its setup for an own server
