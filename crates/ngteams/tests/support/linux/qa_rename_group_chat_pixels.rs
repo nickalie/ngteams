@@ -156,7 +156,7 @@ pub fn pencil(image: &RgbImage, border: Rgb, apps: bool) -> Option<Blob> {
 fn plus(image: &RgbImage, blob: Blob) -> bool {
     let background = at(image, blob.x0.saturating_sub(GAP / 2), blob.y0);
     let ink = |x: u32, y: u32| distance(at(image, x, y), background) > INK;
-    let (mid_x, mid_y) = (blob.x0.midpoint(blob.x1), blob.y0.midpoint(blob.y1));
+    let (mid_x, mid_y) = blob.centre();
     let near = |a: u32, b: u32| a.saturating_sub(1)..=b + 1;
     let down = (blob.y0..=blob.y1).filter(|&y| near(mid_x, mid_x).any(|x| ink(x, y)));
     let across = (blob.x0..=blob.x1).filter(|&x| near(mid_y, mid_y).any(|y| ink(x, y)));
