@@ -12,7 +12,7 @@ use ngteams::accounts_file::{self, PersonalAccount, PersonalPaths};
 use ngteams::own_admin::{self, ADMIN_EXISTS, AdminService, NewAdmin, WRONG_SETUP_CODE};
 use ngteams::secrets::AppSecrets;
 use ngteams::setup::Setup;
-use ngteams::signin::PASSWORD_MUST_CHANGE;
+use ngteams::signin::OwnRefused;
 use teams_auth::admin::UserChanges;
 use teams_auth::authz::{AuthzClient, Region};
 use teams_auth::secrets::Secret;
@@ -220,7 +220,7 @@ fn a_password_that_must_change_is_replaced_before_the_sign_in() -> TestResult {
 
     let (given, chosen) = (Secret::new(GIVEN), Secret::new(CHOSEN));
     let refused = accounts::add_own(&setup, DANA, &at(&server), &given).unwrap_err();
-    assert_eq!(refused, PASSWORD_MUST_CHANGE);
+    assert_eq!(refused, OwnRefused::PasswordMustChange);
     // nothing of the account is kept by a sign-in that stored nothing
     assert_eq!(PersonalAccount::load_all(&setup.paths)?.len(), 1);
 

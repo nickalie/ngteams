@@ -13,6 +13,7 @@ use ngteams::own_admin::AdminService;
 use ngteams::own_prompt::{OwnPrompt, PASSWORD_CHANGED, SignIns};
 use ngteams::secrets::AppSecrets;
 use ngteams::setup::Setup;
+use ngteams::signin::OwnRefused;
 use teams_auth::authz::{AuthzClient, Region};
 use teams_auth::secrets::Secret;
 use teams_auth::session::Session;
@@ -149,11 +150,11 @@ fn busy_once_changed(
     upn: &str,
     server: &accounts_file::OwnServer,
     password: &Secret,
-) -> Result<PersonalAccount, String> {
+) -> Result<PersonalAccount, OwnRefused> {
     if password.expose() == GIVEN {
         accounts::add_own(setup, upn, server, password)
     } else {
-        Err(BUSY.to_owned())
+        Err(OwnRefused::Said(BUSY.to_owned()))
     }
 }
 

@@ -18,9 +18,9 @@ use teams_signin::window::{self, Bound, WindowConfig, Windows};
 use crate::setup::Setup;
 
 pub use teams_app::signin::{
-    ACCOUNT_DISABLED_CODE, ACCOUNT_TURNED_OFF, CA_FILE_EXAMPLE, PASSWORD_MUST_CHANGE, SignInClients, SignInError,
-    SignInWindow, add, add_own, failure, own_failure, ready, refused_host, region_again, sign_in, sign_in_own,
-    sign_in_own_again, untrusted_certificate,
+    ACCOUNT_DISABLED_CODE, ACCOUNT_TURNED_OFF, CA_FILE_EXAMPLE, OwnRefused, PASSWORD_MUST_CHANGE, SignInClients,
+    SignInError, SignInWindow, add, add_own, failure, own_failure, ready, refused_host, region_again, sign_in,
+    sign_in_own, sign_in_own_again, untrusted_certificate,
 };
 
 /// A sign-in window for one request: shows the request's page and gives its answer (blocking: it waits for the person

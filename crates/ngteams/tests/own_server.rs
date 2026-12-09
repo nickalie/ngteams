@@ -183,7 +183,9 @@ fn an_unreachable_server_with_a_ca_file_names_that_file() -> TestResult {
     let store = MemorySecretStore::new();
     let other = OwnServer::start()?;
     let wrong_ca = accounts_file::OwnServer::parse(&server.origin, &other.ca_file.display().to_string())?;
-    let said = block_on(signin::add_own(setup, UPN, &wrong_ca, &Secret::new(PASSWORD), &store)).unwrap_err();
+    let said = block_on(signin::add_own(setup, UPN, &wrong_ca, &Secret::new(PASSWORD), &store))
+        .unwrap_err()
+        .to_string();
     assert!(
         said.contains("certificate isn't trusted")
             && said.contains(&other.ca_file.display().to_string())
@@ -222,7 +224,8 @@ fn an_empty_ca_field_names_the_held_entrys_ca_file() -> TestResult {
         &Secret::new(PASSWORD),
         &store,
     ))
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(
         said.contains("certificate isn't trusted") && said.contains(&other.ca_file.display().to_string()),
         "{said}"
@@ -243,7 +246,9 @@ fn a_ca_file_written_while_the_screen_is_open_is_used_by_the_next_sign_in() -> T
     // an entry written by hand without the server's certificate authority, as the screen read it
     let shown = PersonalAccount::pending_on(UPN, &at(&server, false))?;
     shown.save(&setup.paths)?;
-    let said = block_on(signin::sign_in_own_again(&setup, &shown, &password, &store)).unwrap_err();
+    let said = block_on(signin::sign_in_own_again(&setup, &shown, &password, &store))
+        .unwrap_err()
+        .to_string();
     // the screen asks the password alone: where the certificate authority goes is the entry
     assert!(
         said.contains("certificate isn't trusted") && said.contains(signin::CA_FILE_EXAMPLE),
@@ -267,7 +272,9 @@ fn a_ca_file_written_while_the_screen_is_open_is_used_by_the_next_sign_in() -> T
         ..signed
     }
     .save(&setup.paths)?;
-    let said = block_on(signin::sign_in_own_again(&setup, &shown, &password, &store)).unwrap_err();
+    let said = block_on(signin::sign_in_own_again(&setup, &shown, &password, &store))
+        .unwrap_err()
+        .to_string();
     assert!(said.contains(&other.ca_file.display().to_string()), "{said}");
     Ok(())
 }
@@ -323,7 +330,7 @@ fn an_entry_written_by_hand_stays(setup: &Setup, server: &OwnServer, store: &Mem
         &Secret::new("not it"),
         store,
     ));
-    assert_eq!(wrong.unwrap_err(), "The user name or password isn't right.");
+    assert_eq!(wrong.unwrap_err().to_string(), "The user name or password isn't right.");
     let kept = PersonalAccount::load_all(&setup.paths)?;
     assert_eq!(kept.len(), 1, "the entry written by hand holds its CA file");
     assert!(!kept[0].is_signed_in() && kept[0].ca_file.is_some());
@@ -346,7 +353,7 @@ fn a_sign_in_that_stores_nothing_says_why_and_leaves_only_what_the_user_wrote() 
         &Secret::new("not it"),
         &store,
     ));
-    assert_eq!(wrong.unwrap_err(), "The user name or password isn't right.");
+    assert_eq!(wrong.unwrap_err().to_string(), "The user name or password isn't right.");
     let unknown = block_on(signin::add_own(
         &setup,
         "nobody@own.example.test",
@@ -354,7 +361,10 @@ fn a_sign_in_that_stores_nothing_says_why_and_leaves_only_what_the_user_wrote() 
         &Secret::new(PASSWORD),
         &store,
     ));
-    assert_eq!(unknown.unwrap_err(), "The user name or password isn't right.");
+    assert_eq!(
+        unknown.unwrap_err().to_string(),
+        "The user name or password isn't right."
+    );
     // an entry the failed attempt itself made goes with it, the CA file typed for it too; nothing is stored
     assert!(PersonalAccount::load_all(&setup.paths)?.is_empty());
     assert!(block_on(store.get(&refresh_token_key(&format!("{}/{UPN}", server.origin))))?.is_none());
@@ -370,7 +380,7 @@ fn a_sign_in_that_stores_nothing_says_why_and_leaves_only_what_the_user_wrote() 
         &Secret::new(PASSWORD),
         &store,
     ));
-    let said = untrusted.unwrap_err();
+    let said = untrusted.unwrap_err().to_string();
     assert!(
         said.contains("certificate isn't trusted") && said.contains("Certificate authority file"),
         "{said}"

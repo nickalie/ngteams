@@ -13,7 +13,7 @@ use crate::engine::{self, PersonalEngine};
 use crate::forget::{self, Forgot};
 use crate::secrets::AppSecrets;
 use crate::setup::Setup;
-use crate::signin::{self, SignInClients};
+use crate::signin::{self, OwnRefused, SignInClients};
 
 /// An account's engine, started: over the selected desktop or lab store in the app, or a test's own store.
 pub struct Started<S = AppSecrets> {
@@ -195,8 +195,8 @@ pub fn add(setup: &Setup, upn: &str, windows: &Windows) -> Result<PersonalAccoun
 /// Adds the own server `server`'s account `upn` and signs it in with `password` (blocking), as [`signin::add_own`].
 ///
 /// # Errors
-/// Why it wasn't added, as the user is told it ([`signin::own_failure`]).
-pub fn add_own(setup: &Setup, upn: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, String> {
+/// Why it wasn't added ([`signin::own_failure`]).
+pub fn add_own(setup: &Setup, upn: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
     let store = setup.secrets();
     runtime()?.block_on(async {
         let signed = signin::add_own(setup, upn, server, password, &store).await?;
@@ -218,8 +218,8 @@ pub fn needs_admin(server: &OwnServer) -> Result<Option<bool>, String> {
 /// in `accounts.toml` is read again first.
 ///
 /// # Errors
-/// Why the sign-in stored nothing, as the user is told it ([`signin::own_failure`]).
-pub fn sign_in_own(setup: &Setup, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, String> {
+/// Why the sign-in stored nothing ([`signin::own_failure`]).
+pub fn sign_in_own(setup: &Setup, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
     let store = setup.secrets();
     runtime()?.block_on(signin::sign_in_own_again(setup, account, password, &store))
 }

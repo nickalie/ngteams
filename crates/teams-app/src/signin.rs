@@ -81,6 +81,30 @@ pub enum SignInError {
 /// asks for a new one instead of saying it.
 pub const PASSWORD_MUST_CHANGE: &str = "Your password must be changed before you sign in.";
 
+/// Why an own server's sign-in stored nothing: the sign-in screen acts on [`OwnRefused::PasswordMustChange`] and
+/// shows the words of the other refusals.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OwnRefused {
+    /// The server took the password only to have it replaced ([`PASSWORD_MUST_CHANGE`]).
+    #[error("{}", tr(PASSWORD_MUST_CHANGE))]
+    PasswordMustChange,
+    /// What the user is told.
+    #[error("{0}")]
+    Said(String),
+}
+
+impl From<String> for OwnRefused {
+    fn from(words: String) -> Self {
+        Self::Said(words)
+    }
+}
+
+impl From<OwnRefused> for String {
+    fn from(refused: OwnRefused) -> Self {
+        refused.to_string()
+    }
+}
+
 /// The server's word for a password that must change, in its refusal of the password grant.
 const PASSWORD_EXPIRED: &str = "user_password_expired";
 
@@ -310,13 +334,13 @@ pub async fn region_again<S: SecretStore>(
 /// now ([`AccountFiles::as_held`]): a `ca_file` the user wrote into it while the sign-in screen was open is used at once.
 ///
 /// # Errors
-/// What the user is told ([`own_failure`], of the entry as read now).
+/// Why it stored nothing ([`own_failure`], of the entry as read now).
 pub async fn sign_in_own_again<S: SecretStore>(
     files: &AccountFiles,
     account: &PersonalAccount,
     password: &Secret,
     store: &S,
-) -> Result<PersonalAccount, String> {
+) -> Result<PersonalAccount, OwnRefused> {
     let account = files.as_held(account).map_err(|error| error.to_string())?;
     sign_in_own(files, &account, password, store)
         .await
@@ -356,14 +380,14 @@ pub async fn add<S: SecretStore, W: SignInWindow>(
 /// whatever it holds.
 ///
 /// # Errors
-/// What the user is told ([`form_failure`]).
+/// Why it stored nothing ([`form_failure`]).
 pub async fn add_own<S: SecretStore>(
     files: &AccountFiles,
     upn: &str,
     server: &OwnServer,
     password: &Secret,
     store: &S,
-) -> Result<PersonalAccount, String> {
+) -> Result<PersonalAccount, OwnRefused> {
     let origin = Some(server.origin.as_str());
     let held = files
         .accounts()
@@ -384,20 +408,27 @@ pub async fn add_own<S: SecretStore>(
 
 /// [`own_failure`] said on the sign-in form, which has the address and the certificate authority's field: a server
 /// not reached or not trusted, or a readable file that holds no certificate authority, points there, not at `accounts.toml`.
-fn form_failure(files: &AccountFiles, account: &PersonalAccount, server: &OwnServer, error: &SignInError) -> String {
+fn form_failure(
+    files: &AccountFiles,
+    account: &PersonalAccount,
+    server: &OwnServer,
+    error: &SignInError,
+) -> OwnRefused {
     let origin = &server.origin;
     // a file that can't be read keeps own_failure's path and cause
     if matches!(error, SignInError::Personal(_)) && matches!(server.cloud(), Err(PersonalError::Account(_))) {
-        return tr(
-            "The file under Certificate authority file isn't a certificate authority file (PEM). Check the \
+        return OwnRefused::Said(
+            tr(
+                "The file under Certificate authority file isn't a certificate authority file (PEM). Check the \
                    file under Certificate authority file, then sign in again.",
-        )
-        .to_owned();
+            )
+            .to_owned(),
+        );
     }
     let Some(transport) = transport(error) else {
         return own_failure(files, account, error);
     };
-    match (untrusted_certificate(transport), &account.ca_file) {
+    OwnRefused::Said(match (untrusted_certificate(transport), &account.ca_file) {
         (false, _) => trf(
             "{0} can't be reached. Check the address and that the server is running, then sign in again.",
             &[origin],
@@ -412,22 +443,29 @@ fn form_failure(files: &AccountFiles, account: &PersonalAccount, server: &OwnSer
              authority file, then sign in again.",
             &[origin, &ca_file.display()],
         ),
-    }
+    })
 }
 
-/// What the user is told when an own server's sign-in stored nothing: a password that must change
-/// ([`PASSWORD_MUST_CHANGE`]), an account turned off ([`ACCOUNT_TURNED_OFF`]), a wrong user name or password, a wait
+/// Why an own server's sign-in stored nothing: a password that must change ([`OwnRefused::PasswordMustChange`]), or
+/// what the user is told for an account turned off ([`ACCOUNT_TURNED_OFF`]), a wrong user name or password, a wait
 /// the server asked for, a certificate that isn't trusted or a server that can't be reached (with where a self-signed
 /// deployment's certificate authority goes, or the one its entry names already), else the error.
 #[must_use]
-pub fn own_failure(files: &AccountFiles, account: &PersonalAccount, error: &SignInError) -> String {
-    let server = account.server.as_deref().unwrap_or_default();
+pub fn own_failure(files: &AccountFiles, account: &PersonalAccount, error: &SignInError) -> OwnRefused {
     match error {
         SignInError::Token(TokenError::InvalidGrant(refusal))
             if refusal.suberror.as_deref() == Some(PASSWORD_EXPIRED) =>
         {
-            tr(PASSWORD_MUST_CHANGE).to_owned()
+            OwnRefused::PasswordMustChange
         }
+        error => OwnRefused::Said(own_words(files, account, error)),
+    }
+}
+
+/// What the user is told for an own server's refusal other than a password that must change.
+fn own_words(files: &AccountFiles, account: &PersonalAccount, error: &SignInError) -> String {
+    let server = account.server.as_deref().unwrap_or_default();
+    match error {
         SignInError::Token(TokenError::InvalidGrant(refusal)) if refusal.codes.contains(&ACCOUNT_DISABLED_CODE) => {
             tr(ACCOUNT_TURNED_OFF).to_owned()
         }

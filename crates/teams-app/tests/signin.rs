@@ -12,7 +12,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::{Value, json};
 use teams_app::accounts::{AccountFiles, OwnServer, PersonalAccount, PersonalPaths};
 use teams_app::signin::{
-    self, ACCOUNT_TURNED_OFF, PASSWORD_MUST_CHANGE, SignInClients, SignInError, untrusted_certificate,
+    self, ACCOUNT_TURNED_OFF, OwnRefused, PASSWORD_MUST_CHANGE, SignInClients, SignInError, untrusted_certificate,
 };
 use teams_auth::authz::{AuthzClient, skypetoken_key};
 use teams_auth::refresh::refresh_token_key;
@@ -285,7 +285,7 @@ async fn an_own_server_account_signs_in_with_its_password_and_asks_its_region_ag
     let password = Secret::new("made-up password");
 
     let wrong = signin::add_own(&files, UPN, &server, &Secret::new("wrong"), &store).await;
-    assert_eq!(wrong.unwrap_err(), "The user name or password isn't right.");
+    assert_eq!(wrong.unwrap_err().to_string(), "The user name or password isn't right.");
     assert!(files.accounts().unwrap().is_empty(), "an entry this attempt made goes");
 
     let signed = signin::add_own(&files, UPN, &server, &password, &store).await.unwrap();
@@ -311,11 +311,17 @@ async fn an_own_server_s_refusals_are_said_in_the_user_s_words() {
     let authority = authority();
     let ca = ca_file(&dir, "ca.pem", &authority);
     for (refusal, said) in [
-        (grant_refused(&[], Some("user_password_expired")), PASSWORD_MUST_CHANGE),
-        (grant_refused(&[50_057], None), ACCOUNT_TURNED_OFF),
+        (
+            grant_refused(&[], Some("user_password_expired")),
+            OwnRefused::PasswordMustChange,
+        ),
+        (
+            grant_refused(&[50_057], None),
+            OwnRefused::Said(ACCOUNT_TURNED_OFF.to_owned()),
+        ),
         (
             ResponseTemplate::new(429).insert_header("retry-after", "30"),
-            "Too many attempts: wait a few minutes, then sign in again.",
+            OwnRefused::Said("Too many attempts: wait a few minutes, then sign in again.".to_owned()),
         ),
     ] {
         let backend = own_backend(refusal).await;
@@ -329,7 +335,8 @@ async fn an_own_server_s_refusals_are_said_in_the_user_s_words() {
     let server = OwnServer::parse(&tls_front(&authority, &backend).await, &ca).unwrap();
     let account = files.ask_for_on(UPN, &server).unwrap();
     let refused = signin::sign_in_own_again(&files, &account, &Secret::new("wrong"), &store).await;
-    assert!(refused.is_err_and(|said| said.starts_with("the sign-in stored nothing")));
+    assert!(refused.is_err_and(|said| said.to_string().starts_with("the sign-in stored nothing")));
+    assert_eq!(OwnRefused::PasswordMustChange.to_string(), PASSWORD_MUST_CHANGE);
 }
 
 #[tokio::test]
@@ -354,20 +361,23 @@ async fn an_own_server_not_trusted_or_not_reached_points_to_its_certificate_auth
         let server = OwnServer::parse(&origin, ca).unwrap();
         let refused = signin::add_own(&files, UPN, &server, &password, &store)
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains(said), "{refused}");
     }
     let closed = OwnServer::parse("https://localhost:1", "").unwrap();
     let refused = signin::add_own(&files, UPN, &closed, &password, &store)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("can't be reached. Check the address"), "{refused}");
     let not_pem = dir.path().join("notes.txt");
     std::fs::write(&not_pem, "made-up notes, not a certificate").unwrap();
     let server = OwnServer::parse(&origin, &not_pem.display().to_string()).unwrap();
     let refused = signin::add_own(&files, UPN, &server, &password, &store)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert_eq!(
         refused,
         "The file under Certificate authority file isn't a certificate authority file (PEM). Check the file under \
@@ -377,7 +387,8 @@ async fn an_own_server_not_trusted_or_not_reached_points_to_its_certificate_auth
     let server = OwnServer::parse(&origin, &missing.display().to_string()).unwrap();
     let refused = signin::add_own(&files, UPN, &server, &password, &store)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(refused.contains("can't read"), "{refused}");
     assert!(refused.contains(&missing.display().to_string()), "{refused}");
     assert!(files.accounts().unwrap().is_empty());
@@ -399,7 +410,8 @@ async fn an_own_server_not_trusted_or_not_reached_points_to_its_certificate_auth
         let account = files.ask_for_on(UPN, &server).unwrap();
         let refused = signin::sign_in_own_again(&files, &account, &password, &store)
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .to_string();
         assert!(refused.contains(said), "{refused}");
         assert!(refused.contains(&accounts_file), "{refused}");
         PersonalAccount::remove(&files.paths, &account.id()).unwrap();

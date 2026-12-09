@@ -6,7 +6,7 @@
 //!   asked says nothing here: the sign-in says why.
 //! - **A sign-in**: the same question first for an account being added (a person who filled in the sign-in form on a
 //!   new server gets the form, not "wrong password"), then the sign-in with the password, on that server alone. A
-//!   password the server takes only to have it replaced ([`crate::signin::PASSWORD_MUST_CHANGE`]) turns the screen to
+//!   password the server takes only to have it replaced ([`crate::signin::OwnRefused::PasswordMustChange`]) turns the screen to
 //!   its new-password form.
 //! - **The first administrator**: created ([`crate::own_admin::create_first_admin`]), then signed in as any account.
 //! - **A new password**: replaced on the server ([`crate::own_admin::change_password`]) the account's entry names
@@ -28,6 +28,7 @@ use crate::accounts;
 use crate::accounts_file::{OwnServer, PersonalAccount};
 use crate::own_admin;
 use crate::setup::Setup;
+use crate::signin::OwnRefused;
 
 pub use teams_app::own_prompt::PASSWORD_CHANGED;
 
@@ -40,9 +41,9 @@ pub type Signed = Rc<dyn Fn(PersonalAccount, Entity<AccountPrompt>, &mut App)>;
 #[derive(Clone, Copy, Debug)]
 pub struct SignIns {
     /// [`accounts::add_own`].
-    pub add_own: fn(&Setup, &str, &OwnServer, &Secret) -> Result<PersonalAccount, String>,
+    pub add_own: fn(&Setup, &str, &OwnServer, &Secret) -> Result<PersonalAccount, OwnRefused>,
     /// [`accounts::sign_in_own`].
-    pub sign_in_own: fn(&Setup, &PersonalAccount, &Secret) -> Result<PersonalAccount, String>,
+    pub sign_in_own: fn(&Setup, &PersonalAccount, &Secret) -> Result<PersonalAccount, OwnRefused>,
     /// [`own_admin::needs_admin`].
     pub needs_admin: fn(&OwnServer) -> Result<Option<bool>, String>,
 }
@@ -228,11 +229,11 @@ impl OwnAccounts for Work {
         (self.sign_ins.needs_admin)(server)
     }
 
-    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, String> {
+    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         (self.sign_ins.add_own)(&self.setup, user, server, password)
     }
 
-    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, String> {
+    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         (self.sign_ins.sign_in_own)(&self.setup, account, password)
     }
 }

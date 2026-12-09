@@ -123,28 +123,28 @@ pub(super) mod accounts {
         upn: &str,
         server: &ngteams::accounts_file::OwnServer,
         password: &teams_auth::secrets::Secret,
-    ) -> Result<PersonalAccount, String> {
+    ) -> Result<PersonalAccount, ngteams::signin::OwnRefused> {
         record("add-own", &format!("{}/{upn}", server.origin));
         assert_eq!(password.expose(), super::OWN_PASSWORD);
         if std::env::var(CASE).unwrap().ends_with("error") {
-            return Err("synthetic own sign-in failure".to_owned());
+            return Err("synthetic own sign-in failure".to_owned().into());
         }
         if std::env::var(CASE).unwrap().ends_with("unserved") {
             // signed in on a server whose authz named no chat service
             return Ok(super::signed_own_as(setup, upn));
         }
-        setup.ask_for_on(upn, server).map_err(|error| error.to_string())
+        Ok(setup.ask_for_on(upn, server).map_err(|error| error.to_string())?)
     }
 
     pub fn sign_in_own(
         _: &Setup,
         account: &PersonalAccount,
         password: &teams_auth::secrets::Secret,
-    ) -> Result<PersonalAccount, String> {
+    ) -> Result<PersonalAccount, ngteams::signin::OwnRefused> {
         record("sign-in-own", &account.id());
         assert_eq!(password.expose(), super::OWN_PASSWORD);
         if std::env::var(CASE).unwrap().ends_with("error") {
-            return Err("synthetic own reauthentication failure".to_owned());
+            return Err("synthetic own reauthentication failure".to_owned().into());
         }
         Ok(account.clone())
     }

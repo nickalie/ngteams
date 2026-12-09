@@ -530,7 +530,7 @@ pub fn child_said(is_dark: bool) -> SandboxResult {
                     let signing =
                         cx.background_spawn(async move { accounts::sign_in_own(&setup, &account, &password) });
                     cx.spawn(async move |cx: &mut AsyncApp| {
-                        let reason = signing.await.err().unwrap_or_else(|| "signed in".to_owned());
+                        let reason = signing.await.err().map_or_else(|| "signed in".to_owned(), String::from);
                         cx.update(|cx| prompt.update(cx, |prompt, cx| prompt.failed(reason, cx)));
                     })
                     .detach();

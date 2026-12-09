@@ -13,7 +13,7 @@ use serde_json::json;
 use teams_app::accounts::{AccountFiles, OwnServer, PersonalAccount, PersonalPaths};
 use teams_app::own_admin::{ADMIN_EXISTS, NewAdmin, WRONG_SETUP_CODE};
 use teams_app::own_prompt::{Ended, OwnAccounts, OwnSteps, PASSWORD_CHANGED};
-use teams_app::signin::PASSWORD_MUST_CHANGE;
+use teams_app::signin::OwnRefused;
 use teams_auth::secrets::Secret;
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -35,7 +35,7 @@ static RT: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 struct Stand {
     files: AccountFiles,
     needs_admin: Result<Option<bool>, String>,
-    signed: Result<(), String>,
+    signed: Result<(), OwnRefused>,
     asked_server: Cell<u32>,
     added: Cell<u32>,
     again: Cell<u32>,
@@ -56,7 +56,7 @@ impl Stand {
         }
     }
 
-    fn signed(&self, user: &str, server: &OwnServer) -> Result<PersonalAccount, String> {
+    fn signed(&self, user: &str, server: &OwnServer) -> Result<PersonalAccount, OwnRefused> {
         self.signed.clone()?;
         Ok(self.files.ask_for_on(user, server).unwrap())
     }
@@ -72,12 +72,12 @@ impl OwnAccounts for Stand {
         self.needs_admin.clone()
     }
 
-    fn add_own(&self, user: &str, server: &OwnServer, _password: &Secret) -> Result<PersonalAccount, String> {
+    fn add_own(&self, user: &str, server: &OwnServer, _password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         self.added.set(self.added.get() + 1);
         self.signed(user, server)
     }
 
-    fn sign_in_own(&self, account: &PersonalAccount, _password: &Secret) -> Result<PersonalAccount, String> {
+    fn sign_in_own(&self, account: &PersonalAccount, _password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         self.again.set(self.again.get() + 1);
         self.signed(&account.upn, &account.own_server().unwrap())
     }
@@ -171,7 +171,7 @@ fn a_sign_in_ends_signed_asked_for_a_new_password_or_failed() {
     let dir = tempfile::tempdir().unwrap();
     let password = Secret::new("made-up password");
     let mut stand = Stand::new(&dir);
-    stand.signed = Err(PASSWORD_MUST_CHANGE.to_owned());
+    stand.signed = Err(OwnRefused::PasswordMustChange);
     let added = steps(stand, None);
     assert_eq!(added.signed_in(&server(), DANA, &password), Ended::MustChangePassword);
     assert_eq!(
@@ -180,7 +180,7 @@ fn a_sign_in_ends_signed_asked_for_a_new_password_or_failed() {
     );
 
     let mut stand = Stand::new(&dir);
-    stand.signed = Err("The user name or password isn't right.".to_owned());
+    stand.signed = Err(OwnRefused::Said("The user name or password isn't right.".to_owned()));
     let added = steps(stand, None);
     assert_eq!(
         added.signed_in(&server(), DANA, &password),
@@ -226,11 +226,11 @@ fn the_first_administrator_is_created_then_signed_in() {
 
     // the account exists from here: a sign-in that fails leaves the setup form
     let mut stand = Stand::new(&dir);
-    stand.signed = Err("made-up failure".to_owned());
+    stand.signed = Err(OwnRefused::Said("made-up failure".to_owned()));
     let failed = steps(stand, None).create_admin(&own.server(), new(None)).unwrap_err();
     assert_eq!((failed.words.as_str(), failed.admin_exists), ("made-up failure", true));
     let mut stand = Stand::new(&dir);
-    stand.signed = Err(PASSWORD_MUST_CHANGE.to_owned());
+    stand.signed = Err(OwnRefused::PasswordMustChange);
     let failed = steps(stand, None).create_admin(&own.server(), new(None)).unwrap_err();
     assert_eq!((failed.words.as_str(), failed.admin_exists), (ADMIN_EXISTS, true));
 }

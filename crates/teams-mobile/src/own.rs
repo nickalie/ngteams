@@ -7,7 +7,7 @@ use std::sync::Arc;
 use teams_app::accounts::{AccountFiles, OwnServer, PersonalAccount};
 use teams_app::own_admin::{self, NewAdmin, SetupFailed};
 use teams_app::own_prompt::{Ended, OwnAccounts, OwnSteps};
-use teams_app::signin;
+use teams_app::signin::{self, OwnRefused};
 use teams_auth::secrets::Secret;
 use teams_auth::secrets::sealed::{SealedFileStore, Sealer};
 
@@ -119,7 +119,7 @@ impl Own {
         )?)
     }
 
-    fn blocking<T>(&self, run: impl AsyncFnOnce(&SealedFileStore) -> Result<T, String>) -> Result<T, String> {
+    fn blocking<T, E: From<String>>(&self, run: impl AsyncFnOnce(&SealedFileStore) -> Result<T, E>) -> Result<T, E> {
         let store = self.store().map_err(|error| error.to_string())?;
         signin::runtime()?.block_on(run(&store))
     }
@@ -195,11 +195,11 @@ impl OwnAccounts for Own {
         own_admin::needs_admin(server)
     }
 
-    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, String> {
+    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         self.blocking(async |store| signin::add_own(&self.files, user, server, password, store).await)
     }
 
-    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, String> {
+    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, OwnRefused> {
         self.blocking(async |store| signin::sign_in_own_again(&self.files, account, password, store).await)
     }
 }

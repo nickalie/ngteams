@@ -4,7 +4,7 @@
 //! - **A sign-in** ([`OwnSteps::sign_in`]): for an account being added, the server is asked first whether it still
 //!   needs its first administrator (a person who filled in the sign-in form on a new server gets the form, not "wrong
 //!   password"); then the sign-in with the password, on that server alone. A password the server takes only to have
-//!   it replaced ([`crate::signin::PASSWORD_MUST_CHANGE`]) ends in [`Ended::MustChangePassword`].
+//!   it replaced ([`OwnRefused::PasswordMustChange`]) ends in [`Ended::MustChangePassword`].
 //! - **The first administrator** ([`OwnSteps::create_admin`]): created, then signed in as any account.
 //! - **A new password** ([`OwnSteps::change_password`]): replaced on the server the account's entry names (its CA file
 //!   too), then the sign-in with it ([`OwnSteps::signed_in_after_change`]).
@@ -16,7 +16,7 @@ use teams_l10n::tr;
 
 use crate::accounts::{AccountFiles, OwnServer, PersonalAccount};
 use crate::own_admin::{self, ADMIN_EXISTS, NewAdmin, SetupFailed};
-use crate::signin::PASSWORD_MUST_CHANGE;
+use crate::signin::OwnRefused;
 
 /// Said after what kept the sign-in from going through once a password that had to change was replaced.
 pub const PASSWORD_CHANGED: &str = "Your new password is set: sign in with it.";
@@ -34,13 +34,13 @@ pub trait OwnAccounts {
     /// Adds `user` of `server`, signed in with `password`.
     ///
     /// # Errors
-    /// Why it wasn't, as the user is told it.
-    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, String>;
+    /// Why it wasn't.
+    fn add_own(&self, user: &str, server: &OwnServer, password: &Secret) -> Result<PersonalAccount, OwnRefused>;
     /// Signs `account` in again with `password`.
     ///
     /// # Errors
-    /// Why it wasn't, as the user is told it.
-    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, String>;
+    /// Why it wasn't.
+    fn sign_in_own(&self, account: &PersonalAccount, password: &Secret) -> Result<PersonalAccount, OwnRefused>;
 }
 
 /// How a sign-in from the screen ended.
@@ -91,8 +91,8 @@ impl<A: OwnAccounts> OwnSteps<A> {
         };
         match signed {
             Ok(account) => Ended::Signed(account),
-            Err(error) if error == tr(PASSWORD_MUST_CHANGE) => Ended::MustChangePassword,
-            Err(error) => Ended::Failed(error),
+            Err(OwnRefused::PasswordMustChange) => Ended::MustChangePassword,
+            Err(OwnRefused::Said(words)) => Ended::Failed(words),
         }
     }
 
