@@ -297,3 +297,65 @@ fn a_call_s_end_a_card_and_a_member_added_copy_as_teams_copies_them() {
     );
     assert!(!html.contains("Swift") && !html.contains("b64"), "{html}");
 }
+
+#[test]
+fn the_rows_with_no_selectable_text_show_as_selected_while_all_of_them_is() {
+    let rig = rig_with(vec![
+        message("1", LAB_B, "<p>before</p>", NOON),
+        call_ended("2", NOON + MINUTE),
+        card("3", NOON + 2 * MINUTE),
+        added("4", NOON + 150_000),
+        message("5", LAB_B, "<p>after</p>", NOON + 3 * MINUTE),
+    ]);
+    let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
+    let selection = cx.update(|_, cx| view.read(cx).text_selection().clone());
+    let shown = |cx: &mut VisualTestContext| {
+        draw(cx);
+        [
+            cx.debug_bounds("selected-words-2").is_some(),
+            cx.debug_bounds("selected-over-3").is_some(),
+            cx.debug_bounds("selected-words-4").is_some(),
+        ]
+    };
+    assert_eq!(shown(cx), [false; 3]);
+    selection.select(spot("1", NOON, &[0], 2), spot("5", NOON + 3 * MINUTE, &[0], 2));
+    assert_eq!(shown(cx), [true; 3]);
+    selection.select(spot("1", NOON, &[0], 2), spot("3", NOON + 2 * MINUTE, &[], 0));
+    assert_eq!(shown(cx), [true, false, false]);
+}
+
+#[test]
+fn a_list_copies_as_a_list_in_the_html() {
+    let rig = rig_with(vec![
+        message("1", LAB_B, "<p>before</p>", NOON),
+        message(
+            "2",
+            LAB_B,
+            "<p>Steps:</p><ul><li>one</li><li><b>two</b></li></ul><ol start=\"3\"><li>three</li><li>four</li></ol>",
+            NOON + MINUTE,
+        ),
+    ]);
+    let (view, cx) = chat_window(&rig, std::sync::Arc::new(ViewTrace::off()));
+    let selection = cx.update(|_, cx| view.read(cx).text_selection().clone());
+    selection.select(spot("1", NOON, &[0], 2), spot("2", NOON + MINUTE, &[2, 1, 0], 2));
+    let (plain, html) = copy(&view, cx);
+    assert!(
+        html.contains(
+            "<p>Steps:</p><ul><li>one</li><li><b>two</b></li></ul><ol start=\"3\"><li>three</li><li>four</li></ol>\
+             &nbsp;</span>"
+        ),
+        "{html}"
+    );
+    assert!(plain.ends_with("Steps:\none\ntwo\nthree\nfour\n "), "{plain:?}");
+    // inside the message: the selected items only, the numbers kept from the first of them
+    selection.select(
+        spot("2", NOON + MINUTE, &[1, 1, 0], 1),
+        spot("2", NOON + MINUTE, &[2, 1, 0], 2),
+    );
+    let (plain, html) = copy(&view, cx);
+    assert_eq!(plain, "wo\nthree\nfo");
+    assert_eq!(
+        html,
+        "<span data-teams=\"true\"><ul><li><b>wo</b></li></ul><ol start=\"3\"><li>three</li><li>fo</li></ol></span>"
+    );
+}

@@ -23,7 +23,7 @@ use std::ops::Range;
 use gpui::ClipboardItem;
 use teams_proto::chat::Marks;
 
-use crate::rich_text::{self, Rendered, TextBlock};
+use crate::rich_text::{self, Block, ListBlock, Rendered, TextBlock, Unit};
 
 /// The clipboard's MIME type of the HTML form, the key it has in the clipboard item's metadata (as GPUI's Linux
 /// clipboard reads another program's HTML).
@@ -110,11 +110,11 @@ impl WholeMessage<'_> {
         if let Some(subject) = &self.subject {
             paragraph(&mut html, &format!("<b>{}</b>", escape(subject)));
         }
-        for unit in self.rendered.map(rich_text::units).unwrap_or_default() {
-            if let Some(name) = unit.quoted_by {
-                paragraph(&mut html, &format!("<strong>{}</strong>", escape(name)));
-            }
-            paragraph(&mut html, &unit.copied_html(0..unit.len()));
+        if let Some(rendered) = self.rendered {
+            html.push_str(&blocks_html(&rendered.blocks, &|unit| {
+                let quoted_by = unit.quoted_by.map(|name| format!("<strong>{}</strong>", escape(name)));
+                quoted_by.into_iter().chain([unit.copied_html(0..unit.len())]).collect()
+            }));
         }
         if let Some(line) = self.reactions_line() {
             paragraph(&mut html, &escape(&line));
@@ -163,6 +163,80 @@ pub fn wrapped(inner: &str) -> String {
 /// `inner` as a paragraph of `html`.
 pub fn paragraph(html: &mut String, inner: &str) {
     let _ = write!(html, "<p>{inner}</p>");
+}
+
+/// The paragraphs of a unit a copy gives: each paragraph's inner HTML, none for a unit it leaves out.
+pub type UnitHtml<'a> = dyn Fn(&Unit<'_>) -> Vec<String> + 'a;
+
+/// A part of a copy's HTML: a paragraph's inner HTML, or a list whole.
+enum Part {
+    Paragraph(String),
+    List(String),
+}
+
+/// `blocks` (a message's, laid out) as HTML: each unit's paragraphs as `unit_html` gives them, and a list as a list
+/// (Teams' copy renders a message's own content, so a list stays `ul` or `ol` with its items).
+#[must_use]
+pub fn blocks_html(blocks: &[Block], unit_html: &UnitHtml<'_>) -> String {
+    parts_html(&block_parts(blocks, &mut Vec::new(), unit_html))
+}
+
+fn parts_html(parts: &[Part]) -> String {
+    let mut html = String::new();
+    for part in parts {
+        match part {
+            Part::Paragraph(inner) => paragraph(&mut html, inner),
+            Part::List(list) => html.push_str(list),
+        }
+    }
+    html
+}
+
+/// The parts of `blocks` at `path` among the message's blocks (as `rich_text::units` places them).
+fn block_parts(blocks: &[Block], path: &mut Vec<usize>, unit_html: &UnitHtml<'_>) -> Vec<Part> {
+    let mut parts = Vec::new();
+    for (at, block) in blocks.iter().enumerate() {
+        path.push(at);
+        match block {
+            Block::List(list) => parts.extend(list_html(list, path, unit_html).map(Part::List)),
+            Block::Forward(forward) => parts.extend(block_parts(&forward.blocks, path, unit_html)),
+            _ => {
+                for unit in rich_text::block_units(block, path) {
+                    parts.extend(unit_html(&unit).into_iter().map(Part::Paragraph));
+                }
+            }
+        }
+        path.pop();
+    }
+    parts
+}
+
+/// `list` as `ul` or `ol` of the items that give anything, numbered from its first such item; `None` without any.
+fn list_html(list: &ListBlock, path: &mut Vec<usize>, unit_html: &UnitHtml<'_>) -> Option<String> {
+    let mut first = None;
+    let mut items = String::new();
+    for (index, item) in list.items.iter().enumerate() {
+        path.push(index);
+        let parts = block_parts(item, path, unit_html);
+        path.pop();
+        let inner = match parts.as_slice() {
+            [] => continue,
+            [Part::Paragraph(inner)] => inner.clone(),
+            parts => parts_html(parts),
+        };
+        first.get_or_insert(index);
+        let _ = write!(items, "<li>{inner}</li>");
+    }
+    let first = first?;
+    if !list.ordered {
+        return Some(format!("<ul>{items}</ul>"));
+    }
+    let start = u64::from(list.start) + u64::try_from(first).unwrap_or(u64::MAX);
+    Some(if start == 1 {
+        format!("<ol>{items}</ol>")
+    } else {
+        format!("<ol start=\"{start}\">{items}</ol>")
+    })
 }
 
 /// `text` safe in HTML text and attribute values.

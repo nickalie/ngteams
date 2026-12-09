@@ -533,56 +533,69 @@ pub fn units(rendered: &Rendered) -> Vec<Unit<'_>> {
     units
 }
 
+/// The units of `block` at `path` among its message's blocks, in reading order (see [`units`]).
+#[must_use]
+pub fn block_units<'r>(block: &'r Block, path: &[usize]) -> Vec<Unit<'r>> {
+    let mut units = Vec::new();
+    collect_block_units(block, &mut path.to_vec(), &mut units);
+    units
+}
+
 /// `blocks`' units into `units`, their paths as [`blocks`] places them.
 fn collect_units<'r>(blocks: &'r [Block], path: &mut Vec<usize>, units: &mut Vec<Unit<'r>>) {
     for (at, block) in blocks.iter().enumerate() {
         path.push(at);
-        match block {
-            Block::Text(text) => units.push(Unit {
-                path: path.clone(),
-                quoted_by: None,
-                text: UnitText::Paragraph(text),
-            }),
-            Block::Quote(QuoteBlock {
-                blocks, sender_name, ..
-            }) => {
-                let first = units.len();
-                collect_units(blocks, path, units);
-                if let Some(unit) = units.get_mut(first) {
-                    unit.quoted_by = sender_name.as_deref();
-                }
-            }
-            Block::Forward(ForwardBlock { blocks }) => collect_units(blocks, path, units),
-            Block::List(list) => {
-                for (index, item) in list.items.iter().enumerate() {
-                    path.push(index);
-                    collect_units(item, path, units);
-                    path.pop();
-                }
-            }
-            Block::Table(table) => {
-                for (index, row) in table.rows.iter().enumerate() {
-                    path.push(index);
-                    for (column, cell) in row.iter().enumerate() {
-                        path.push(column);
-                        collect_units(&cell.blocks, path, units);
-                        path.pop();
-                    }
-                    path.pop();
-                }
-            }
-            Block::Code(code) => units.extend(code.lines.iter().enumerate().map(|(index, line)| {
-                let mut path = path.clone();
-                path.push(index);
-                Unit {
-                    path,
-                    quoted_by: None,
-                    text: UnitText::Code(line.shown().0),
-                }
-            })),
-            Block::Picture(_) | Block::Rule => {}
-        }
+        collect_block_units(block, path, units);
         path.pop();
+    }
+}
+
+/// `block`'s units into `units`, `path` its own.
+fn collect_block_units<'r>(block: &'r Block, path: &mut Vec<usize>, units: &mut Vec<Unit<'r>>) {
+    match block {
+        Block::Text(text) => units.push(Unit {
+            path: path.clone(),
+            quoted_by: None,
+            text: UnitText::Paragraph(text),
+        }),
+        Block::Quote(QuoteBlock {
+            blocks, sender_name, ..
+        }) => {
+            let first = units.len();
+            collect_units(blocks, path, units);
+            if let Some(unit) = units.get_mut(first) {
+                unit.quoted_by = sender_name.as_deref();
+            }
+        }
+        Block::Forward(ForwardBlock { blocks }) => collect_units(blocks, path, units),
+        Block::List(list) => {
+            for (index, item) in list.items.iter().enumerate() {
+                path.push(index);
+                collect_units(item, path, units);
+                path.pop();
+            }
+        }
+        Block::Table(table) => {
+            for (index, row) in table.rows.iter().enumerate() {
+                path.push(index);
+                for (column, cell) in row.iter().enumerate() {
+                    path.push(column);
+                    collect_units(&cell.blocks, path, units);
+                    path.pop();
+                }
+                path.pop();
+            }
+        }
+        Block::Code(code) => units.extend(code.lines.iter().enumerate().map(|(index, line)| {
+            let mut path = path.clone();
+            path.push(index);
+            Unit {
+                path,
+                quoted_by: None,
+                text: UnitText::Code(line.shown().0),
+            }
+        })),
+        Block::Picture(_) | Block::Rule => {}
     }
 }
 

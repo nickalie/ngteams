@@ -214,6 +214,15 @@ impl TextSelection {
         self.range().is_some_and(|(start, end)| (&start..&end).contains(&spot))
     }
 
+    /// Whether all of `message` is selected: a row with no selectable text (a card, a system line, a deleted message)
+    /// draws its words as selected then, as a page's selection over it shows them.
+    #[must_use]
+    pub fn covers(&self, message: &MessageKey) -> bool {
+        self.range().is_some_and(|(start, end)| {
+            start <= Spot::start_of(message.clone()) && Spot::end_of(message.clone()) <= end
+        })
+    }
+
     /// Selects from `anchor` to `head`.
     pub fn select(&self, anchor: Spot, head: Spot) {
         let mut state = self.0.borrow_mut();
@@ -299,12 +308,14 @@ impl TextSelection {
         if units.is_empty() {
             return None;
         }
-        let mut lines = Vec::with_capacity(units.len());
-        let mut html = String::new();
-        for (unit, range) in units {
-            lines.push(unit.copied(range.clone()));
-            message_copy::paragraph(&mut html, &unit.copied_html(range));
-        }
+        let lines: Vec<String> = units.iter().map(|(unit, range)| unit.copied(range.clone())).collect();
+        let html = message_copy::blocks_html(&rendered.blocks, &|unit| {
+            units
+                .iter()
+                .filter(|(selected, _)| selected.path == unit.path)
+                .map(|(selected, range)| selected.copied_html(range.clone()))
+                .collect()
+        });
         Some(message_copy::Copied {
             plain: lines.join("\n"),
             html: message_copy::wrapped(&html),
@@ -1113,6 +1124,19 @@ mod tests {
         assert!(selection.drag_to(spot(1, &[0], 2), "first"));
         assert!(selection.release());
         assert_eq!(selection.range(), Some((Spot::start_of(key(1)), Spot::end_of(key(4)))));
+    }
+
+    #[test]
+    fn a_message_is_covered_only_when_all_of_it_is_selected() {
+        let selection = TextSelection::default();
+        assert!(!selection.covers(&key(2)));
+        selection.select(spot(1, &[0], 3), spot(3, &[0], 2));
+        assert!(!selection.covers(&key(1)));
+        assert!(selection.covers(&key(2)));
+        assert!(!selection.covers(&key(3)));
+        selection.select(Spot::end_of(key(3)), Spot::start_of(key(1)));
+        assert!([1, 2, 3].map(key).iter().all(|message| selection.covers(message)));
+        assert!(!selection.covers(&key(4)));
     }
 
     #[test]

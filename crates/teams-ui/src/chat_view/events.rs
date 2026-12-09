@@ -311,7 +311,32 @@ impl ChatView {
                 marks += 1;
             }
         }
-        let time = time.map(|time| div().flex_none().mr_4().child(time));
+        // a page's selection over the row shows its words selected, and a copy of it gives them
+        let selected = self
+            .text_selection
+            .covers(&super::message_key(item))
+            .then(|| crate::selection::colour(palette));
+        let time = time.map(|time| {
+            let time = div().flex_none().pr_4().child(time);
+            match selected {
+                Some(colour) => time.bg(colour),
+                None => time,
+            }
+        });
+        let words = div()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .children(parts);
+        let words = match selected {
+            Some(colour) => {
+                let id = item.id.clone();
+                words.bg(colour).debug_selector(move || format!("selected-words-{id}"))
+            }
+            None => words,
+        };
         div()
             .w_full()
             .py_1p5()
@@ -328,15 +353,7 @@ impl ChatView {
                     .flex_wrap()
                     .items_center()
                     .children(time)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1()
-                            .children(parts),
-                    ),
+                    .child(words),
             )
     }
 

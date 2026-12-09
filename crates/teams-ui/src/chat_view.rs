@@ -6597,16 +6597,22 @@ fn bubble_content(
                 drawn
             }
         }
-        Body::Deleted => muted(DELETED, palette),
-        Body::Cards(cards) => cards_element(item, cards.clone(), chat, palette),
+        Body::Deleted => selected_words(muted(DELETED, palette), item, chat.selection, palette),
+        Body::Cards(cards) => {
+            let card = cards_element(item, cards.clone(), chat, palette);
+            selected_over(card, item, chat.selection, palette)
+        }
         Body::Meeting(_) => chat.meeting.take().unwrap_or_else(|| div().into_any_element()),
-        Body::Unsupported(_) => web_line(
-            &format!("unsupported-{}", item.id),
-            UNSUPPORTED,
-            &item.id,
-            chat.web_link(&item.id),
-            palette,
-        ),
+        Body::Unsupported(_) => {
+            let line = web_line(
+                &format!("unsupported-{}", item.id),
+                UNSUPPORTED,
+                &item.id,
+                chat.web_link(&item.id),
+                palette,
+            );
+            selected_over(line, item, chat.selection, palette)
+        }
         Body::Event(_)
         | Body::TimedEvent(_)
         | Body::MeetingEnded(_)
@@ -6614,6 +6620,40 @@ fn bubble_content(
         | Body::Card(_)
         | Body::UnsupportedEvent(_) => div().into_any_element(),
     }
+}
+
+/// `words` on the selection's colour while all of `item` is selected: a row with no selectable text shows itself in a
+/// selection over it, as a page's selection shows every word in its range.
+fn selected_words(words: AnyElement, item: &MessageItem, selection: &TextSelection, palette: Palette) -> AnyElement {
+    if !selection.covers(&message_key(item)) {
+        return words;
+    }
+    let id = item.id.clone();
+    div()
+        .debug_selector(move || format!("selected-words-{id}"))
+        .bg(selection::colour(palette))
+        .child(words)
+        .into_any_element()
+}
+
+/// `content` under the selection's colour while all of `item` is selected (a card draws its own background).
+fn selected_over(content: AnyElement, item: &MessageItem, selection: &TextSelection, palette: Palette) -> AnyElement {
+    if !selection.covers(&message_key(item)) {
+        return content;
+    }
+    let id = item.id.clone();
+    div()
+        .relative()
+        .child(content)
+        .child(
+            div()
+                .debug_selector(move || format!("selected-over-{id}"))
+                .absolute()
+                .inset_0()
+                .rounded_lg()
+                .bg(selection::colour(palette)),
+        )
+        .into_any_element()
 }
 
 /// `item`'s cards (its card message's, or its links' app cards), drawn with the view's card hook.
