@@ -338,23 +338,36 @@ fn flows(
             &shot,
             *pictures(&shot).last().ok_or("no sent card on the screen")?,
         )?)?;
-        let body = posted(runtime, mock, words)?;
+        let body = posted(runtime, mock, "POST", words)?;
         let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
         ensure(links == fixture["sent"]["on"], || format!("the post's links: {links}"))?;
     }
     Ok(())
 }
 
-/// The post whose text holds `words`, as the mock got it.
-fn posted(runtime: &tokio::runtime::Runtime, mock: &ChatServiceMock, words: &str) -> SandboxResult<Value> {
-    let body = runtime
-        .block_on(mock.received_requests())
-        .iter()
-        .filter(|request| request.method.as_str() == "POST" && request.url.path().ends_with("/messages"))
-        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
-        .find(|body| body.contains(words))
-        .ok_or("the post never reached the mock")?;
-    Ok(serde_json::from_str(&body)?)
+/// The first `method` request whose body holds `words`, as the mock got it, waiting for it at most [`WAIT`].
+fn posted(
+    runtime: &tokio::runtime::Runtime,
+    mock: &ChatServiceMock,
+    method: &str,
+    words: &str,
+) -> SandboxResult<Value> {
+    let start = Instant::now();
+    loop {
+        let found = runtime
+            .block_on(mock.received_requests())
+            .iter()
+            .filter(|request| request.method.as_str() == method)
+            .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+            .find(|body| body.contains(words));
+        if let Some(body) = found {
+            return Ok(serde_json::from_str(&body)?);
+        }
+        ensure(start.elapsed() < WAIT, || {
+            format!("the {method} with {words:?} never reached the mock")
+        })?;
+        thread::sleep(POLL);
+    }
 }
 
 fn card_count(state: &Value) -> usize {
@@ -398,30 +411,33 @@ fn pictures(shot: &image::RgbImage) -> Vec<(u32, u32, u32, u32)> {
 struct Mark {
     /// Its centre.
     at: (u32, u32),
-    /// The width of its ×.
-    across: u32,
-    /// The right edge of its ×.
-    edge: u32,
-    /// The width of its card, from the left of the picture to the × and its 16 px of margin.
+    /// The right edge of its card.
+    right: u32,
+    /// The width of its card.
     card: u32,
 }
 
-/// The close mark of the card whose picture is `picture`: the ink right of the title in the card's top band, ink
-/// being the pixels far from the card's own colour, so that the search works in Teams Light and Teams Dark.
+/// The close mark of the card whose picture is `picture`: the ink in the card's top band right of the title, ink
+/// being the pixels far from the card's own colour, so that the search works in Teams Light and Teams Dark. The card
+/// ends where its colour ends in the band; a card past the window's edge ends at the edge. The mark must be Teams'
+/// × (about 13 px across) in the card's top right corner: else the ink is the end of the title.
 fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxResult<Mark> {
     let (left, top, right, _) = picture;
     let ground = shot.get_pixel(right + 6, top + 3).0;
+    let far = |x: u32, y: u32| {
+        shot.get_pixel(x, y)
+            .0
+            .iter()
+            .zip(ground)
+            .map(|(&a, b)| u32::from(a.abs_diff(b)))
+            .sum::<u32>()
+    };
+    let end = (right + 6..shot.width())
+        .find(|&x| far(x, top + 3) > 12)
+        .unwrap_or(shot.width());
     let ink: Vec<(u32, u32)> = (top + 2..top + 30)
-        .flat_map(|y| (right + 1..(right + 341).min(shot.width() - 30)).map(move |x| (x, y)))
-        .filter(|&(x, y)| {
-            let pixel = shot.get_pixel(x, y).0;
-            pixel
-                .iter()
-                .zip(ground)
-                .map(|(&a, b)| u32::from(a.abs_diff(b)))
-                .sum::<u32>()
-                > 465
-        })
+        .flat_map(|y| (right + 1..end).map(move |x| (x, y)))
+        .filter(|&(x, y)| far(x, y) > 465)
         .collect();
     let edge = ink.iter().map(|&(x, _)| x).max().ok_or("no close mark on the card")?;
     let mark: Vec<&(u32, u32)> = ink.iter().filter(|&&(x, _)| x + 18 > edge).collect();
@@ -432,19 +448,19 @@ fn close_mark(shot: &image::RgbImage, picture: (u32, u32, u32, u32)) -> SandboxR
     let y = mark.iter().map(|&&(_, y)| y).sum::<u32>() / count;
     let found = Mark {
         at: (x, y),
-        across,
-        edge,
-        card: edge + 16 - left,
+        right: end,
+        card: end - left,
     };
-    say(&format!("close mark: {found:?}"));
+    let seen = format!("{found:?}, the × {across} px across, its right edge at {edge}");
+    say(&format!("close mark: {seen}"));
+    ensure((11..=16).contains(&across) && (12..=24).contains(&(end - edge)), || {
+        format!("no Teams × in the card's top right corner: {seen}")
+    })?;
     Ok(found)
 }
 
-/// The mark as Teams draws it: the × about 13 px across, on a card 460 px wide.
+/// The mark on a card as wide as Teams draws it: 460 px.
 fn teams_size(mark: Mark) -> SandboxResult<(u32, u32)> {
-    ensure((11..=16).contains(&mark.across), || {
-        format!("the close mark is {} px across", mark.across)
-    })?;
     ensure((455..=466).contains(&mark.card), || {
         format!("the card is about {} px wide", mark.card)
     })?;
@@ -478,14 +494,7 @@ fn box_close(
     user.until("the box shows no card", |state| state["box_preview"].is_null())?;
     user.shot("3-box-removed-light")?;
     user.keys(&["enter"])?;
-    let start = Instant::now();
-    let body = loop {
-        match posted(runtime, mock, WORDS) {
-            Ok(body) => break body,
-            Err(error) if start.elapsed() > WAIT => return Err(error),
-            Err(_) => thread::sleep(POLL),
-        }
-    };
+    let body = posted(runtime, mock, "POST", WORDS)?;
     let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links")?)?;
     ensure(links == fixture["sent"]["removed"], || {
         format!("the post's links: {links}")
@@ -571,20 +580,7 @@ fn edit(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatServi
     user.keys(&["ctrl+End"])?;
     user.type_text(&format!(" {WORDS}"))?;
     user.keys(&["enter"])?;
-    let start = Instant::now();
-    let body = loop {
-        let found = runtime
-            .block_on(mock.received_requests())
-            .iter()
-            .filter(|request| request.method.as_str() == "PUT")
-            .map(|request| String::from_utf8_lossy(&request.body).into_owned())
-            .find(|body| body.contains(WORDS));
-        match found {
-            Some(body) => break serde_json::from_str::<Value>(&body)?,
-            None if start.elapsed() > WAIT => return Err("the edit never reached the mock".into()),
-            None => thread::sleep(POLL),
-        }
-    };
+    let body = posted(runtime, mock, "PUT", WORDS)?;
     let links: Value = serde_json::from_str(body["properties"]["links"].as_str().ok_or("no links in the edit")?)?;
     ensure(
         links[0]["url"].as_str().is_some_and(|url| url.starts_with(SITE)) && links[0]["previewenabled"] == true,
@@ -602,7 +598,7 @@ fn narrow(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatSer
     const WORDS: &str = "Made-up narrow check";
     user.ask("theme light")?;
     user.ask("open")?;
-    user.until("the a-b chat and its box", |state| {
+    let before = user.until("the a-b chat and its box", |state| {
         state["chat"] == AB_CHAT && state["focused"] == true
     })?;
     user.type_text(&format!("{WORDS} {SITE}"))?;
@@ -612,19 +608,24 @@ fn narrow(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatSer
     })?;
     user.shot("8-narrow-box-light")?;
     let shot = user.look()?;
-    in_window(
-        &shot,
-        close_mark(&shot, *pictures(&shot).last().ok_or("no card in the box")?)?,
-    )?;
+    let in_box = *pictures(&shot).last().ok_or("no card in the box")?;
+    ensure(in_box.1 > HEIGHT / 2, || {
+        format!("the lowest card is not in the box: {in_box:?}")
+    })?;
+    in_window(&shot, close_mark(&shot, in_box)?)?;
     user.keys(&["enter"])?;
-    let start = Instant::now();
-    while posted(runtime, mock, WORDS).is_err() {
-        ensure(start.elapsed() < WAIT, || {
-            "the narrow post never reached the mock".to_owned()
-        })?;
-        thread::sleep(POLL);
-    }
-    user.stays("the box is empty", |state| state["box_preview"].is_null())?;
+    posted(runtime, mock, "POST", WORDS)?;
+    let after = user.until("the sent message shows its card", |state| {
+        state["box_preview"].is_null() && card_count(state) == card_count(&before) + 1
+    })?;
+    let new: Vec<String> = ids(&after, "message_ids")
+        .into_iter()
+        .filter(|id| !ids(&before, "message_ids").contains(id))
+        .collect();
+    ensure(
+        matches!(new.as_slice(), [id] if ids(&after, "card_ids").contains(id)),
+        || format!("the new message has no card: {before} {after}"),
+    )?;
     for theme in ["light", "dark"] {
         user.ask(&format!("theme {theme}"))?;
         user.shot(&format!("8-narrow-sent-{theme}"))?;
@@ -637,12 +638,9 @@ fn narrow(user: &mut User<'_>, runtime: &tokio::runtime::Runtime, mock: &ChatSer
     Ok(())
 }
 
-/// The mark is Teams' size and in the window, with its card's right edge.
+/// The card's right edge, with its close mark, is in the window.
 fn in_window(shot: &image::RgbImage, mark: Mark) -> SandboxResult {
-    ensure((11..=16).contains(&mark.across), || {
-        format!("the close mark is {} px across", mark.across)
-    })?;
-    ensure(mark.edge + 16 < shot.width(), || {
+    ensure(mark.right < shot.width(), || {
         format!("the card leaves the window: {mark:?}")
     })
 }
