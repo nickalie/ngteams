@@ -24,7 +24,7 @@ use teams_proto::{Recurrence, RecurrencePattern as Pattern, WeekIndex, Weekday};
 use super::EventForm;
 use super::zones::{Tz, midnight};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{Language, current, dates, plural, tr, trf};
+use crate::l10n::{Language, current, dates, plural, tr, trc, trf};
 use crate::theme::{self, Palette};
 
 /// A choice of the repeat drop-down that sets a pattern from the start's day.
@@ -385,18 +385,7 @@ fn nth_day(index: WeekIndex, day: Weekday) -> String {
 
 /// A weekday in a weekly series' list: its name; in Russian the plural that follows «по» («понедельникам»).
 fn listed_day(day: Weekday) -> &'static str {
-    if current() == Language::English {
-        return day.name();
-    }
-    tr(match day {
-        Weekday::Sunday => "Sundays",
-        Weekday::Monday => "Mondays",
-        Weekday::Tuesday => "Tuesdays",
-        Weekday::Wednesday => "Wednesdays",
-        Weekday::Thursday => "Thursdays",
-        Weekday::Friday => "Fridays",
-        Weekday::Saturday => "Saturdays",
-    })
+    trc("weekly list", day.name())
 }
 
 fn all_days(days: &[Weekday]) -> bool {
@@ -563,16 +552,16 @@ impl EventForm {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(tr("Set recurrence")),
             )
-            .child(custom_line(palette, "Starts", div().child(short(start))))
+            .child(custom_line(palette, tr("Starts"), div().child(short(start))))
             .child(custom_line(
                 palette,
-                "Repeat every",
+                tr("Repeat every"),
                 Self::interval_controls(&custom, cx),
             ))
             .children(Self::unit_details(&custom, start, palette, cx))
             .child(custom_line(
                 palette,
-                "Ends",
+                tr("Ends"),
                 div().w(px(200.0)).child(
                     DatePicker::new(&self.custom_until_picker)
                         .small()
@@ -662,12 +651,7 @@ impl EventForm {
         match custom.unit {
             Unit::Day => None,
             Unit::Week => {
-                // "On" alone is the switches' «Вкл.» in Russian
-                let name = if current() == Language::English {
-                    "On"
-                } else {
-                    "Days of the week"
-                };
+                let name = trc("recurrence", "On");
                 Some(custom_line(palette, name, Self::day_toggles(custom, palette, cx)))
             }
             Unit::Month | Unit::Year => {
@@ -773,7 +757,7 @@ fn custom_line(palette: Palette, name: &'static str, content: impl IntoElement) 
                 .flex_none()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(tr(name)),
+                .child(name),
         )
         .child(content)
 }

@@ -10,6 +10,7 @@ use super::on_view;
 use gpui_component::Sizable as _;
 
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::models::FeedEvent;
 use crate::settings::{DismissAfter, Settings, ToastPosition, ToastSize};
 use crate::settings_view::{Apply, Pick, SettingsView};
@@ -132,7 +133,7 @@ fn picks<T: Copy + PartialEq + 'static>(
         .iter()
         .map(|value| Pick {
             key: key(*value).to_owned(),
-            label: label(*value).into(),
+            label: tr(label(*value)).into(),
             status: None,
             chosen: *value == chosen,
             apply: change(set(*value)),
@@ -523,11 +524,11 @@ fn chats_boxes(shown: &NotificationSettings, (on, change): (bool, &Change), pale
         .iter()
         .map(|level| Pick {
             key: level_key(*level).to_owned(),
-            label: if *level == Level::Banner {
+            label: tr(if *level == Level::Banner {
                 "Show in banner"
             } else {
                 "Off"
-            }
+            })
             .into(),
             status: None,
             chosen: shown.chat_messages == *level,

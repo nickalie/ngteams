@@ -3620,7 +3620,6 @@ fn close_ai_chat(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     type_in_compose(shell, "", window, cx);
 }
 
-/// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).
 /// The General page in the theme `key`, the app language set to English: the language list is usable.
 fn show_language(shell: &Entity<Shell>, key: &'static str, cx: &mut App) {
     fixed_theme(shell, Some(key), cx);
@@ -3634,6 +3633,7 @@ fn show_language(shell: &Entity<Shell>, key: &'static str, cx: &mut App) {
     show_page(shell, Page::General, cx);
 }
 
+/// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).
 fn fixed_theme(shell: &Entity<Shell>, key: Option<&'static str>, cx: &mut App) {
     let model = shell.read(cx).settings().clone();
     model.update(cx, |model, cx| {

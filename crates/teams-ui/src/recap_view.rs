@@ -70,7 +70,7 @@ use crate::clock;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::PictureSource;
 use crate::keyboard;
-use crate::l10n::{Language, current, tr, tr_shared, trf};
+use crate::l10n::{tr, tr_shared, trc, trf};
 use crate::people;
 use crate::recap::{
     AI_NOTICE, NO_FILES, Search, SharedItem, Transcript, listed, local_line_of, part_label, recording_file_name,
@@ -1788,10 +1788,5 @@ pub(crate) fn menu_row(selector: &'static str, glyph: Glyph, label: &'static str
 /// The name of a transcript speaker it doesn't name: "Speaker", which Russian says of a person («Говорящий»), not of
 /// the audio device Settings calls by the same English word.
 fn unnamed_speaker() -> String {
-    if current() == Language::English {
-        "Speaker"
-    } else {
-        tr("Unnamed speaker")
-    }
-    .to_owned()
+    trc("transcript", "Speaker").to_owned()
 }

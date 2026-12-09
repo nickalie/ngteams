@@ -61,7 +61,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{plural, tr, tr_shared, trf};
+use crate::l10n::{plural, tr, trf};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -1421,7 +1421,7 @@ impl SettingsView {
             .into_iter()
             .map(|level| Pick {
                 key: level.key().to_owned(),
-                label: level_label(level).into(),
+                label: tr(level_label(level)).into(),
                 status: None,
                 chosen: settings.log_level == level,
                 apply: self.changer(move |settings| settings.log_level = level),
@@ -1799,7 +1799,7 @@ fn segmented(group: &'static str, choices: Vec<Pick>, palette: Palette) -> AnyEl
             .when(!pick.chosen, |segment| {
                 segment.hover(move |segment| segment.bg(rgb(palette.hover)))
             })
-            .child(tr_shared(pick.label))
+            .child(pick.label)
             .on_click(move |_, _, cx| apply(cx))
     });
     div()
@@ -1837,10 +1837,7 @@ fn picker(group: &'static str, picks: Vec<Pick>, palette: Palette) -> AnyElement
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .child(shown.map_or_else(
-                    || SharedString::from(tr("Choose…")),
-                    |pick| tr_shared(pick.label.clone()),
-                )),
+                .child(shown.map_or_else(|| SharedString::from(tr("Choose…")), |pick| pick.label.clone())),
         )
         .child(
             Glyph::CHEVRON_DOWN
@@ -1878,7 +1875,7 @@ fn pick_item(group: &'static str, pick: &Pick, palette: Palette) -> PopupMenuIte
             .items_center()
             .gap_2()
             .children(status.map(|status| status_mark(status, palette)))
-            .child(tr_shared(label.clone()))
+            .child(label.clone())
     })
     .checked(pick.chosen)
     .on_click(move |_, _, cx| apply(cx))

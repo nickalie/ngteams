@@ -59,7 +59,7 @@ use crate::clock;
 use crate::editor::toolbar::FormatBar;
 use crate::editor::{Editor, EditorEvent, EnterMode};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{Language, current, tr, tr_shared, trf};
+use crate::l10n::{tr, tr_shared, trc, trf};
 use crate::reaction_picker::ReactionPicker;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -2148,9 +2148,5 @@ impl Render for EventForm {
 
 /// "Private" of an event: Russian says it of an event («Частное»), where the teams' "Private" is a team's («Частный»).
 pub(crate) fn private_word() -> &'static str {
-    if current() == Language::English {
-        "Private"
-    } else {
-        tr("Private event")
-    }
+    trc("event", "Private")
 }

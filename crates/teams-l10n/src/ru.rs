@@ -26,4 +26,17 @@ pub const TABLES: &[&[(&str, &str)]] = &[WORDS];
 pub const PLURALS: &[&[(&str, [&str; 3])]] = &[COUNTS];
 
 /// Words that mean different things in different places (`crate::trc`): the place, the English and its Russian there.
-pub const IN_CONTEXT: &[(&str, &str, &str)] = &[("call", "Speaker", "Докладчик")];
+pub const IN_CONTEXT: &[(&str, &str, &str)] = &[
+    ("call", "Speaker", "Докладчик"),
+    ("transcript", "Speaker", "Говорящий"),
+    ("event", "Private", "Частное"),
+    ("recurrence", "On", "Дни недели"),
+    // the plural that follows «по»: «по понедельникам»
+    ("weekly list", "Sunday", "воскресеньям"),
+    ("weekly list", "Monday", "понедельникам"),
+    ("weekly list", "Tuesday", "вторникам"),
+    ("weekly list", "Wednesday", "средам"),
+    ("weekly list", "Thursday", "четвергам"),
+    ("weekly list", "Friday", "пятницам"),
+    ("weekly list", "Saturday", "субботам"),
+];

@@ -21,7 +21,7 @@ use gpui_component::{Disableable as _, Sizable as _};
 
 use super::{Apply, MENU_HEIGHT, Pick, SettingsView, caption, group, row, row_with};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{plural, tr, tr_shared, trf};
+use crate::l10n::{plural, tr, trf};
 use crate::settings::Settings;
 use crate::sounds::pack;
 use crate::sounds::synth::PACKS;
@@ -134,7 +134,7 @@ impl SettingsView {
             (
                 SoundSource::Builtin(pack.key),
                 pack.key.to_owned(),
-                SharedString::from(pack.name),
+                SharedString::from(tr(pack.name)),
             )
         });
         let imported = packs.iter().map(|pack| {
@@ -353,10 +353,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let picks = Rc::new(self.sound_picks(event, settings, cx));
-        let shown = picks.iter().find(|pick| pick.chosen).map_or_else(
-            || SharedString::from(tr("Pack's sound")),
-            |pick| tr_shared(pick.label.clone()),
-        );
+        let shown = picks
+            .iter()
+            .find(|pick| pick.chosen)
+            .map_or_else(|| SharedString::from(tr("Pack's sound")), |pick| pick.label.clone());
         let face = div()
             .w_full()
             .flex()
@@ -420,7 +420,7 @@ impl SettingsView {
             let source = SoundSource::Builtin(pack.key);
             Pick {
                 key: pack.key.to_owned(),
-                label: pack.name.into(),
+                label: tr(pack.name).into(),
                 status: None,
                 chosen: chosen.as_ref() == Some(&source),
                 apply: set(Some(source)),

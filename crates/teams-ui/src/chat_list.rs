@@ -180,6 +180,8 @@ pub struct ChatRow {
     pub name: SharedString,
     /// Whether `name` came from people's names or the chat's topic, not from MRIs.
     pub named: bool,
+    /// The name whose initials the avatar shows when it is not `name`: the account's own name on its notes row.
+    pub face_name: Option<SharedString>,
     /// A 1:1 chat's other member's picture, from the engine.
     pub picture: Option<Picture>,
     /// A 1:1 chat's other member (the account itself for its notes), whose presence the row shows; never a bot.
@@ -683,7 +685,10 @@ pub async fn notes_row(core: &dyn Core) -> ChatRow {
         id: NOTES.to_owned(),
         kind: RowKind::Notes,
         named: name.is_some(),
-        name: name.map_or_else(|| tr("You").into(), |name| trf("{0} (You)", &[&name]).into()),
+        name: name
+            .as_ref()
+            .map_or_else(|| tr("You").into(), |name| trf("{0} (You)", &[name]).into()),
+        face_name: name,
         picture: person.and_then(|person| person.picture),
         partner: Some(me.clone()),
         bot: None,
@@ -713,6 +718,7 @@ pub async fn channel_row(core: &dyn Core, team: &Team, channel: &TeamChannel, la
         kind: RowKind::Channel,
         name: channel.name.clone().into(),
         named: true,
+        face_name: None,
         picture: None,
         partner: None,
         bot: None,
@@ -838,6 +844,7 @@ async fn build(core: &dyn Core, conversation: &Conversation) -> (ChatRow, Vec<St
         kind: RowKind::of(&conversation.kind),
         name,
         named,
+        face_name: None,
         picture,
         partner,
         bot,
@@ -1457,13 +1464,9 @@ pub fn chat_avatar(row: &ChatRow, palette: Palette, size: Size, place: &'static 
             .debug_selector(move || format!("{place}-split"))
             .into_any_element(),
         _ => {
-            let name = row.named.then(|| match row.kind {
-                // the initials of the account's own name, not of "(You)"
-                RowKind::Notes => {
-                    SharedString::from(row.name.trim_end_matches(trf("{0} (You)", &[&""]).as_str()).to_owned())
-                }
-                _ => row.name.clone(),
-            });
+            let name = row
+                .named
+                .then(|| row.face_name.clone().unwrap_or_else(|| row.name.clone()));
             div()
                 .debug_selector(move || format!("{place}-face"))
                 .flex_none()

@@ -823,7 +823,7 @@ sha256 = "74b42607dc3b375a0b2a0f323d198f4a236e3b08c3954bedd341963113275eb3"
 reason = "wire types with derived serde, Clone, Debug, PartialEq and Default impls, and three constants only; no authored executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru.rs"]
-sha256 = "1eb3c51012be3fa12b3305dce6f57c8da97bd71e7b96f1fa731020992bf9b089"
+sha256 = "06cba5177a65abe823f8bd750d742576c51b58dab21222e62c9b4d5da4d66d2e"
 reason = "documentation and constant tables of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/tests.rs"]

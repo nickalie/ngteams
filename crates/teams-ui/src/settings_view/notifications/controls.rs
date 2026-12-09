@@ -193,7 +193,7 @@ pub(super) fn choice(group: &'static str, picks: Vec<Pick>, enabled: bool, palet
                 .text_ellipsis()
                 .whitespace_nowrap()
                 .text_left()
-                .child(tr_shared(shown)),
+                .child(shown),
         )
         .child(
             Glyph::CHEVRON_DOWN

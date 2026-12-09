@@ -403,6 +403,7 @@ impl NewChat {
             kind: RowKind::Group,
             name: chat_list::joined(&names, 0).into(),
             named: true,
+            face_name: None,
             picture: None,
             partner: None,
             bot: None,

@@ -43,7 +43,7 @@ use teams_media::video::convert::{MaxSize, to_i420};
 use teams_media::video::effects::{self, Background, BackgroundChoice, Effects, STOCK};
 
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{tr, trf};
+use crate::l10n::{fill, tr, trf};
 use crate::settings::{SettingsModel, VideoEffect};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
@@ -256,7 +256,7 @@ impl PreviewRun {
     }
 
     fn fail(&self, template: &str, error: &dyn std::fmt::Display) {
-        let why = template.replacen("{0}", &error.to_string(), 1);
+        let why = fill(template, &[error]);
         log::warn!("the camera's preview: {why}");
         *lock(&self.failure) = Some(trf(template, &[error]));
         self.feed.clear();
