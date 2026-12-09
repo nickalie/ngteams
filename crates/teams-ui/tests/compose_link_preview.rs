@@ -178,6 +178,11 @@ fn card_as_teams_draws_it(cx: &mut VisualTestContext) {
         close.right() <= card.right() && close.top() >= card.top(),
         "{close:?} {card:?}"
     );
+    let title = cx.debug_bounds("link-preview-title-compose").expect("its title");
+    assert!(
+        title.right() <= close.left(),
+        "the title stops before the mark: {title:?} {close:?}"
+    );
     // the toolbar stays on the text's line, the card under it
     let toolbar = cx.debug_bounds("compose-toolbar").expect("the toolbar");
     let surface = cx.debug_bounds("compose-box").expect("the box");
@@ -223,6 +228,7 @@ fn the_close_mark_removes_the_card_and_the_send_carries_the_preview_turned_off()
     click(cx, "compose-link-preview-remove");
     assert!(shown(&compose, cx).is_none());
     assert!(cx.debug_bounds("compose-link-preview").is_none());
+    assert_eq!(cx.opened_url(), None, "the card under the mark opens nothing");
     type_text(cx, "more");
     assert_eq!(asked(&rig), [SITE], "a removed preview isn't read again");
     keys(cx, "enter");
@@ -232,6 +238,27 @@ fn the_close_mark_removes_the_card_and_the_send_carries_the_preview_turned_off()
     type_text(cx, "again https://www.example.org");
     keys(cx, "space");
     assert_eq!(shown(&compose, cx), Some(site_preview()));
+}
+
+#[test]
+fn a_narrow_box_stacks_and_draws_the_card_inside_it_over_the_toolbar() {
+    let rig = rig();
+    let (_view, cx) = chat_window(&rig);
+    cx.simulate_resize(size(px(420.0), px(600.0)));
+    draw(cx);
+    type_text(cx, "https://www.example.org");
+    keys(cx, "space");
+    let card = cx
+        .debug_bounds("compose-link-preview")
+        .expect("the card in the stacked box");
+    let surface = cx.debug_bounds("compose-box").expect("the box");
+    let toolbar = cx.debug_bounds("compose-toolbar").expect("the toolbar");
+    assert!(card.size.width <= surface.size.width, "{card:?} {surface:?}");
+    assert!(card.right() <= surface.right(), "{card:?} {surface:?}");
+    assert!(
+        card.bottom() <= toolbar.top(),
+        "the toolbar under the card: {card:?} {toolbar:?}"
+    );
 }
 
 #[test]

@@ -25,14 +25,12 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, Task, div,
 };
-use gpui_component::Sizable as _;
 use teams_proto::UrlPreview;
 use teams_proto::chat::{LinkPreview, first_web_link};
 
 use super::Compose;
 use crate::editor::convert;
-use crate::icons::{Glyph, icon_button, selected_by};
-use crate::link_preview::REMOVE_PREVIEW;
+use crate::link_preview::RemovePreview;
 use crate::theme::Palette;
 
 /// Where the box's preview stands.
@@ -195,19 +193,20 @@ impl Compose {
             picture_size: None,
         };
         let source = crate::rich_text::PictureSource::new(Arc::clone(&self.core));
+        let compose = cx.entity().downgrade();
         Some(
             div()
                 .debug_selector(|| "compose-link-preview".to_owned())
-                .relative()
                 .w(gpui::px(crate::link_preview::CARD_MAX_WIDTH))
                 .max_w_full()
-                .child(crate::link_preview::card("compose", shown, Some(source), palette))
-                .child(crate::link_preview::close_mark(selected_by(
-                    "compose-link-preview-remove",
-                    icon_button("compose-link-preview-remove", Glyph::X, REMOVE_PREVIEW)
-                        .with_size(gpui_component::Size::Size(gpui::px(crate::link_preview::CLOSE_MARK)))
-                        .on_click(cx.listener(|this, _, _, cx| this.remove_link_preview(cx))),
-                )))
+                .child(
+                    crate::link_preview::card("compose", shown, Some(source), palette).removable(
+                        "compose-link-preview-remove",
+                        RemovePreview::new(move |_, _, cx| {
+                            compose.update(cx, Compose::remove_link_preview).ok();
+                        }),
+                    ),
+                )
                 .into_any_element(),
         )
     }

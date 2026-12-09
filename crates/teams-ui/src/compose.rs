@@ -2742,7 +2742,7 @@ impl Compose {
             // a link's card goes under the text's line, its toolbar staying on that line as in Teams
             .children(
                 self.link_preview_card(palette, cx)
-                    .map(|card| self.tools.before(div().pt_1().pb(px(BOX_PADDING)).child(card))),
+                    .map(|card| div().pt_1().pb(px(BOX_PADDING)).child(card)),
             )
             .child(measured(&self.box_at))
             .children(accent)

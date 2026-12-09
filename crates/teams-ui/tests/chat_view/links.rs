@@ -118,6 +118,11 @@ fn the_close_mark_on_an_own_card_asks_the_engine_to_take_its_preview_off() {
         "at the card's top right: {close:?} {card:?}"
     );
     assert_eq!(close.size.width, px(CLOSE_MARK), "as big as Teams draws it: {close:?}");
+    let title = bounds(cx, &format!("link-preview-title-{ID}-0")).expect("its title");
+    assert!(
+        title.right() <= close.left(),
+        "the title stops before the mark: {title:?} {close:?}"
+    );
     assert!(rig.core.actions.lock().unwrap().is_empty());
 
     cx.simulate_click(close.center(), Modifiers::none());

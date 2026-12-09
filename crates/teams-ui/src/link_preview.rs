@@ -83,16 +83,15 @@ pub fn cards(
         .enumerate()
         .map(|(at, preview)| {
             let id = format!("{message}-{at}");
-            let card = Card {
-                id: id.clone(),
+            let close = remove.map(|remove| (format!("link-preview-remove-{id}"), remove.clone()));
+            Card {
+                id,
                 preview: preview.clone(),
                 source: source.cloned(),
                 palette,
-            };
-            match remove {
-                Some(remove) => removable(&id, card, remove.clone()),
-                None => card.into_any_element(),
+                close,
             }
+            .into_any_element()
         })
         .collect();
     Some(
@@ -110,32 +109,6 @@ pub fn cards(
     )
 }
 
-/// `card` with its close mark at its top right, named `link-preview-remove-<id>`.
-fn removable(id: &str, card: Card, remove: RemovePreview) -> AnyElement {
-    let url = card.preview.url.clone();
-    let button = format!("link-preview-remove-{id}");
-    div()
-        .relative()
-        .w_full()
-        .max_w(px(CARD_MAX_WIDTH))
-        .child(card)
-        .child(close_mark(selected_by(
-            button.clone(),
-            icon_button(SharedString::from(button), Glyph::X, REMOVE_PREVIEW)
-                .with_size(Size::Size(px(CLOSE_MARK)))
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    (remove.0)(&url, window, cx);
-                }),
-        )))
-        .into_any_element()
-}
-
-/// `mark` (a card's close mark) placed at the card's top right, where Teams has it.
-pub fn close_mark(mark: impl IntoElement) -> AnyElement {
-    div().absolute().top_1().right_2().child(mark).into_any_element()
-}
-
 /// The card of `preview`, named `link-preview-<id>` among the cards drawn; its picture asked of `source`.
 #[must_use]
 pub fn card(id: &str, preview: LinkPreview, source: Option<PictureSource>, palette: Palette) -> Card {
@@ -144,6 +117,7 @@ pub fn card(id: &str, preview: LinkPreview, source: Option<PictureSource>, palet
         preview,
         source,
         palette,
+        close: None,
     }
 }
 
@@ -154,9 +128,43 @@ pub struct Card {
     preview: LinkPreview,
     source: Option<PictureSource>,
     palette: Palette,
+    /// Its close mark's name and what the mark calls; none: no mark.
+    close: Option<(String, RemovePreview)>,
 }
 
 impl Card {
+    /// The card with its close mark, named `name`, calling `remove`.
+    #[must_use]
+    pub fn removable(self, name: impl Into<String>, remove: RemovePreview) -> Self {
+        Self {
+            close: Some((name.into(), remove)),
+            ..self
+        }
+    }
+
+    /// Its close mark at its top right, where Teams has it.
+    fn close_mark(&self) -> Option<AnyElement> {
+        let (name, remove) = self.close.clone()?;
+        let url = self.preview.url.clone();
+        Some(
+            div()
+                .absolute()
+                .top_1()
+                .right_2()
+                .child(selected_by(
+                    name.clone(),
+                    icon_button(SharedString::from(name), Glyph::X, REMOVE_PREVIEW)
+                        .with_size(Size::Size(px(CLOSE_MARK)))
+                        .on_click(move |_, window, cx| {
+                            // the card under the mark opens its link on a click
+                            cx.stop_propagation();
+                            (remove.0)(&url, window, cx);
+                        }),
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// Its picture, filling its side of the card; `None` when there is none to show.
     fn picture(&self, cx: &mut App) -> Option<AnyElement> {
         let src = self.preview.picture.as_deref()?;
@@ -186,13 +194,16 @@ impl RenderOnce for Card {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = self.palette;
         let picture = self.picture(cx);
+        let close = self.close_mark();
         let id = self.id.clone();
         let url = self.preview.url.clone();
         let text = div()
             .flex_1()
             .min_w_0()
             .h_full()
-            .px_3()
+            .pl_3()
+            // the close mark keeps the title from running under it
+            .pr(px(if close.is_some() { CLOSE_MARK + 12.0 } else { 12.0 }))
             .py_2()
             .flex()
             .flex_col()
@@ -227,6 +238,7 @@ impl RenderOnce for Card {
         div()
             .id(SharedString::from(format!("link-preview-{id}")))
             .debug_selector(move || format!("link-preview-{id}"))
+            .relative()
             .w_full()
             .max_w(px(CARD_MAX_WIDTH))
             .h(px(CARD_HEIGHT))
@@ -238,6 +250,7 @@ impl RenderOnce for Card {
             .cursor_pointer()
             .children(picture)
             .child(text)
+            .children(close)
             .on_click(move |_, _, cx| {
                 if opens(&url) {
                     cx.open_url(&url);
