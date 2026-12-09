@@ -24,6 +24,7 @@ use teams_store::{Applied, Conversation, ConversationKind, Member, Message};
 use teams_trouter::{Down, Stop};
 use teams_ui::chat_list::{ChatList, DELETED, RowKind, UNKNOWN_USER, listed, one_to_one_partner, preview};
 use teams_ui::clock::{self, HourCycle};
+use teams_ui::l10n::{Choice as LanguageChoice, Language};
 use teams_ui::local_ai::{AiChoice, Backend, Catalog, Listed, Model, ToolChoice, Tools};
 use teams_ui::settings::{
     Copied, FirstRunState, LogLevel, ManualStatus, Problem, Settings, SettingsModel, TimeFormat, attach_devices,
@@ -776,6 +777,34 @@ fn the_settings_view_changes_the_settings() {
             ..Settings::default()
         }
     );
+}
+
+#[test]
+fn the_language_switch_and_list_set_the_app_language_as_browser_teams_does() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
+    cx.simulate_resize(gpui::size(px(1400.0), px(6000.0)));
+    cx.update(|_, cx| shell.update(cx, Shell::show_settings));
+    click(cx, "settings-page-general");
+    // with the switch on, the list only shows the language and opens no menu
+    click(cx, "app-language");
+    assert!(bounds(cx, "app-language-ru").is_none());
+    assert_eq!(settings_of(&shell, cx).language, LanguageChoice::System);
+    // off keeps the language shown now (a test build shows English), then the list opens
+    click(cx, "follow-system-language");
+    assert_eq!(
+        settings_of(&shell, cx).language,
+        LanguageChoice::Fixed(Language::English)
+    );
+    click(cx, "app-language");
+    assert!(bounds(cx, "app-language-en").is_some());
+    click(cx, "app-language-ru");
+    assert_eq!(
+        settings_of(&shell, cx).language,
+        LanguageChoice::Fixed(Language::Russian)
+    );
+    click(cx, "follow-system-language");
+    assert_eq!(settings_of(&shell, cx).language, LanguageChoice::System);
 }
 
 #[test]

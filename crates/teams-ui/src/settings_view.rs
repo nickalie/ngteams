@@ -4,7 +4,8 @@
 //! and its control trailing.
 //!
 //! - **General**: the account's manual status, whether its availability is reported, the idle time after which
-//!   it no longer is, the time format (following the system's locale, 12-hour or 24-hour), "Use AI features", and
+//!   it no longer is, the time format (following the system's locale, 12-hour or 24-hour), the app's language
+//!   (a switch that follows the system, and the "App language" list), "Use AI features", and
 //!   while it is on the AI providers ([`ai_providers::AiProviders`]), then the AI choices of the chats and the drafts.
 //! - **Accounts** (where the app shows its accounts, [`SettingsView::with_accounts`]): each account with its picture,
 //!   "Change picture" and "Use profile picture" ([`crate::account_picture`]), and "Add account" where the app adds
@@ -60,7 +61,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{Choice as LanguageChoice, plural, tr, tr_shared, trf};
+use crate::l10n::{plural, tr, tr_shared, trf};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -74,6 +75,7 @@ use crate::user_admin::{ManageUsers, UserAdmin};
 mod accounts;
 pub mod ai_picker;
 pub mod ai_providers;
+mod language;
 mod message_box;
 pub mod notifications;
 pub mod sounds;
@@ -853,31 +855,6 @@ impl SettingsView {
             self.date_and_time(settings, palette),
             self.language(settings, palette),
         ]
-    }
-
-    /// The interface's language: following the system's, English or Russian; each segment's test selector is
-    /// `language-<key>`.
-    fn language(&self, settings: &Settings, palette: Palette) -> AnyElement {
-        let choices = LanguageChoice::ALL
-            .into_iter()
-            .map(|choice| Pick {
-                key: choice.key().to_owned(),
-                label: choice.label().into(),
-                status: None,
-                chosen: settings.language == choice,
-                apply: self.changer(move |settings| settings.language = choice),
-            })
-            .collect();
-        group(
-            Some("Language"),
-            vec![row(
-                "App language",
-                Some(LANGUAGE_NOTE),
-                segmented("language", choices, palette),
-                palette,
-            )],
-            palette,
-        )
     }
 
     /// The time format: following the system's locale (the description says which clock that is), 12-hour or 24-hour;

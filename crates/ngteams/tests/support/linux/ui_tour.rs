@@ -205,7 +205,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
+const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -3354,6 +3354,27 @@ const STEPS: [Step; 5 + 398 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4] = [
     ("initials-call-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
+    // the General page's Language group with the switch off, as browser Teams shows it, in Teams Light and Dark
+    ("settings-language", |shell, _, cx| {
+        show_language(shell, teams_ui::theme::LIGHT_KEY, cx);
+    }),
+    ("settings-language-dark", |shell, _, cx| {
+        show_language(shell, teams_ui::theme::DARK_KEY, cx);
+    }),
+    // the "App language" list opened (where the step before drew it), each language over its English name
+    ("settings-language-list-dark", |_, window, cx| {
+        click_at(gpui::point(px(1042.0), px(674.0)), window, cx);
+    }),
+    // the switch on: the list shows the language in use and is not usable
+    ("settings-language-follow", |shell, window, cx| {
+        // a click on the page's empty right side closes the list first
+        click_at(gpui::point(px(1220.0), px(300.0)), window, cx);
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+        let model = shell.read(cx).settings().clone();
+        model.update(cx, |model, cx| {
+            model.change(|settings| settings.language = teams_ui::l10n::Choice::System, cx);
+        });
+    }),
 ];
 
 /// The mock's organization app (a personal bot and page) and its chats-and-teams app.
@@ -3600,6 +3621,19 @@ fn close_ai_chat(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
 }
 
 /// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).
+/// The General page in the theme `key`, the app language set to English: the language list is usable.
+fn show_language(shell: &Entity<Shell>, key: &'static str, cx: &mut App) {
+    fixed_theme(shell, Some(key), cx);
+    let model = shell.read(cx).settings().clone();
+    model.update(cx, |model, cx| {
+        model.change(
+            |settings| settings.language = teams_ui::l10n::Choice::Fixed(teams_ui::l10n::Language::English),
+            cx,
+        );
+    });
+    show_page(shell, Page::General, cx);
+}
+
 fn fixed_theme(shell: &Entity<Shell>, key: Option<&'static str>, cx: &mut App) {
     let model = shell.read(cx).settings().clone();
     model.update(cx, |model, cx| {
@@ -5602,8 +5636,12 @@ const TOUR_RELEASE: &str = "0.1.0.13";
 /// A left click on the title bar's update button, as a person makes it, once the step's update is over. The button
 /// sits left of the title bar's menu at the tour's window width (the update shots show it there).
 fn click_update(window: &mut Window, cx: &mut App) {
-    window.defer(cx, |window, cx| {
-        let position = gpui::point(px(1100.0), px(23.0));
+    click_at(gpui::point(px(1100.0), px(23.0)), window, cx);
+}
+
+/// A left click at `position`, as a person makes it, after the step.
+fn click_at(position: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
         window.dispatch_event(
             gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
                 position,
