@@ -29,7 +29,7 @@ const TILE_WIDTH: f32 = 170.0;
 const TILE_PICTURE: f32 = 80.0;
 
 /// What a switch or a checkbox does with its new value.
-pub(super) type Toggle = Rc<dyn Fn(bool, &mut App)>;
+pub(in crate::settings_view) type Toggle = Rc<dyn Fn(bool, &mut App)>;
 
 /// A section: its title, then its boxes.
 pub(super) fn section(title: &'static str, boxes: Vec<AnyElement>) -> AnyElement {
@@ -150,14 +150,23 @@ pub(super) fn checkbox(id: &'static str, label: &'static str, checked: bool, ena
     .into_any_element()
 }
 
-/// A switch with "On" or "Off" before it, as Teams draws it; its test selector `id`.
-pub(super) fn toggle(id: &'static str, on: bool, enabled: bool, set: Toggle, palette: Palette) -> AnyElement {
+/// A switch with "On" or "Off" before it, as Teams draws it; its test selector `id`, the word's `<id>-on` or
+/// `<id>-off`.
+pub(in crate::settings_view) fn toggle(
+    id: &'static str,
+    on: bool,
+    enabled: bool,
+    set: Toggle,
+    palette: Palette,
+) -> AnyElement {
+    let state = format!("{id}-{}", if on { "on" } else { "off" });
     div()
         .flex()
         .items_center()
         .gap_3()
         .child(
             div()
+                .debug_selector(move || state.clone())
                 .text_sm()
                 .text_color(rgb(palette.foreground))
                 .child(tr(if on { "On" } else { "Off" })),

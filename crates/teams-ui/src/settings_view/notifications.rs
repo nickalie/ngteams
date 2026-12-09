@@ -29,7 +29,7 @@ use crate::models::{FeedEvent, Models};
 use crate::settings::Settings;
 use crate::theme::{self, Palette};
 
-mod controls;
+pub(super) mod controls;
 mod sections;
 mod shown;
 pub(crate) mod status;

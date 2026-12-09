@@ -12,6 +12,7 @@ use gpui_component::Disableable as _;
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
+use super::notifications::controls::{Toggle, toggle};
 use super::{Apply, LANGUAGE_NOTE, SettingsView, group, row};
 use crate::icons::{Glyph, selected_by};
 use crate::l10n::{self, Choice, Language, tr};
@@ -54,7 +55,7 @@ impl SettingsView {
                 row(
                     "Follow the system language",
                     Some(FOLLOW_NOTE),
-                    self.switch("follow-system-language", follows, follow),
+                    self.follow_switch(follows, palette),
                     palette,
                 ),
                 row(
@@ -66,6 +67,14 @@ impl SettingsView {
             ],
             palette,
         )
+    }
+
+    /// The switch, with "On" or "Off" before it as browser Teams draws it.
+    fn follow_switch(&self, follows: bool, palette: Palette) -> AnyElement {
+        let model = self.model.clone();
+        let set: Toggle =
+            Rc::new(move |on, cx| model.update(cx, |model, cx| model.change(|settings| follow(settings, on), cx)));
+        toggle("follow-system-language", follows, true, set, palette)
     }
 
     /// The "App language" list, showing `shown`; with `usable` false it only shows it.

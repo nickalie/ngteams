@@ -786,6 +786,10 @@ fn the_language_switch_and_list_set_the_app_language_as_browser_teams_does() {
     cx.simulate_resize(gpui::size(px(1400.0), px(6000.0)));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
     click(cx, "settings-page-general");
+    // as in browser Teams, the switch says its state before it
+    let word = bounds(cx, "follow-system-language-on").expect("\"On\" shows");
+    let switch = bounds(cx, "follow-system-language").expect("the switch shows");
+    assert!(word.right() <= switch.left(), "the word is before the switch");
     // with the switch on, the list only shows the language and opens no menu
     click(cx, "app-language");
     assert!(bounds(cx, "app-language-ru").is_none());
@@ -796,6 +800,8 @@ fn the_language_switch_and_list_set_the_app_language_as_browser_teams_does() {
         settings_of(&shell, cx).language,
         LanguageChoice::Fixed(Language::English)
     );
+    assert!(bounds(cx, "follow-system-language-off").is_some(), "\"Off\" shows");
+    assert!(bounds(cx, "follow-system-language-on").is_none());
     click(cx, "app-language");
     assert!(bounds(cx, "app-language-en").is_some());
     click(cx, "app-language-ru");
@@ -820,7 +826,10 @@ fn a_settings_page_opens_at_its_top_after_another_page_was_scrolled() {
     assert!(scrolled > 0.0, "the General page is taller than the window");
     click(cx, "settings-page-notifications");
     let top = cx.update(|_, cx| shell.read(cx).settings_view().read(cx).page_scroll_top());
-    assert!(top.abs() < f32::EPSILON, "Notifications opens at its top, not {top} px down");
+    assert!(
+        top.abs() < f32::EPSILON,
+        "Notifications opens at its top, not {top} px down"
+    );
 }
 
 #[test]
