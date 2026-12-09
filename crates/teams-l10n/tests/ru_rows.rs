@@ -5,7 +5,8 @@
 //! `use` item, a glob import or a path. Each other translated argument (a variable, a field, a call's result, an
 //! argument of a helper found only by its name, of helpers that do not agree, or of a helper that passes it on to
 //! one of those) is in `ru_rows_unread.txt`, with its count in the file, so a new one fails the check until someone
-//! looks at it.
+//! looks at it. A call that names no function of the crate (an outside crate's or a local closure's) is not read or
+//! listed; only a translated site in the closure's body is listed.
 
 #![cfg(test)]
 

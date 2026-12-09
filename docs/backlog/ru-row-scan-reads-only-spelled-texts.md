@@ -10,3 +10,12 @@ each guess let some texts go unchecked without notice. A sound check needs type 
 
 Do: in a `test-support` build, record each `translate` miss for Russian, run the UI tests in Russian, and fail on a
 miss. Or move the texts of the listed `label()`-type methods to constants, which the scan reads.
+
+Two more gaps of the scan, with no case in the app today:
+
+- A helper whose parameter translates counts as "its callers give the texts". When the code only passes the helper as
+  a value (`.map(Self::problem_box)`), the helper has no call, so the scan does not read or list its texts.
+  `passed_as_values` reports only the base functions, by a bare name.
+- A `use … as alias` import keeps only the module of the item, under the alias. A call through the alias
+  (`use crate::settings_view::row as setting_row; setting_row("…")`) finds no function and is not read or listed.
+  A module alias (`self as x`) gives a wrong module path.
