@@ -232,7 +232,7 @@ impl Shell {
                     .bg(rgb(0x00ff_ffff))
                     .child(gpui::img(crate::workflow_dialog::workflows_icon()).size(px(18.0))),
             )
-            .child("Workflows")
+            .child(tr("Workflows"))
             .on_click(cx.listener(|this, _, window, cx| this.resume_workflows(window, cx)));
         Some(
             div()
@@ -274,7 +274,7 @@ impl Shell {
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("Apps"),
+                                .child(tr("Apps")),
                         )
                         .child(row),
                 )

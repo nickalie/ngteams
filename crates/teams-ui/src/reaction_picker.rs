@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::l10n::tr;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, Focusable as _,
     InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render,
@@ -237,7 +238,7 @@ impl ReactionPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(flavour.placeholder));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(flavour.placeholder)));
         let search_events = cx.subscribe_in(
             &search,
             window,
@@ -457,14 +458,14 @@ impl ReactionPicker {
 
     fn title(&self, section: Section) -> SharedString {
         match section {
-            Section::Recent => "Recent".into(),
+            Section::Recent => tr("Recent").into(),
             Section::Category(index) => reactions::catalog()
                 .categories()
                 .get(index)
-                .map_or("", |category| category.title)
+                .map_or("", |category| tr(category.title))
                 .into(),
-            Section::Found if self.found.as_ref().is_none_or(Vec::is_empty) => self.flavour.nothing_found.into(),
-            Section::Found => "Found".into(),
+            Section::Found if self.found.as_ref().is_none_or(Vec::is_empty) => tr(self.flavour.nothing_found).into(),
+            Section::Found => tr("Found").into(),
         }
     }
 
@@ -476,7 +477,7 @@ impl ReactionPicker {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let reaction = reactions::catalog().at(index)?;
-        let (id, description): (&'static str, SharedString) = (reaction.id, reaction.description.into());
+        let (id, description): (&'static str, SharedString) = (reaction.id, tr(reaction.description).into());
         let animated = (self.hovered == Some(id))
             .then(|| reactions::animation(id, &self.core, cx))
             .flatten();
@@ -522,7 +523,7 @@ impl ReactionPicker {
             .into_iter()
             .chain(categories)
             .map(|(section, title, face)| {
-                let title = SharedString::from(title);
+                let title = SharedString::from(tr(title));
                 let selector = match section {
                     Section::Category(index) => format!("reaction-category-{index}"),
                     Section::Recent | Section::Found => "reaction-recent".to_owned(),

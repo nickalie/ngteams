@@ -9,6 +9,7 @@ use gpui_component::date_picker::{DatePickerEvent, DatePickerState};
 use gpui_component::input::InputState;
 
 use super::{ChatFind, Found};
+use crate::l10n::{tr, trf};
 use crate::people::Picture;
 
 /// What the pane finds.
@@ -56,11 +57,11 @@ impl DateFilter {
     #[must_use]
     pub fn label(self) -> String {
         match self {
-            Self::Today => "Today".to_owned(),
-            Self::Yesterday => "Yesterday".to_owned(),
-            Self::ThisWeek => "This week".to_owned(),
-            Self::ThisMonth => "This month".to_owned(),
-            Self::Days(from, to) => format!("{} - {}", from.format("%m/%d/%Y"), to.format("%m/%d/%Y")),
+            Self::Today => tr("Today").to_owned(),
+            Self::Yesterday => tr("Yesterday").to_owned(),
+            Self::ThisWeek => tr("This week").to_owned(),
+            Self::ThisMonth => tr("This month").to_owned(),
+            Self::Days(from, to) => format!("{} - {}", from.format(tr("%m/%d/%Y")), to.format(tr("%m/%d/%Y"))),
         }
     }
 
@@ -128,7 +129,7 @@ impl Person {
     #[must_use]
     pub fn listed(&self) -> SharedString {
         if self.me {
-            format!("{} (You)", self.name).into()
+            trf("{0} (You)", &[&self.name]).into()
         } else {
             self.name.clone()
         }
@@ -207,7 +208,7 @@ impl ChatFind {
             "kind" => Some(Popup::Kind),
             "date" => Some(self.date_popup(window, cx)),
             "from" => {
-                let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by person"));
+                let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter by person")));
                 filter.update(cx, |filter, cx| filter.focus(window, cx));
                 Some(Popup::From { filter })
             }
@@ -218,7 +219,7 @@ impl ChatFind {
 
     fn date_popup(&self, window: &mut Window, cx: &mut Context<Self>) -> Popup {
         let picker = |window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| DatePickerState::new(window, cx).date_format("%A, %B %-d, %Y"))
+            cx.new(|cx| DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%A, %B %-d, %Y")))
         };
         let (from, to) = (picker(window, cx), picker(window, cx));
         let (start, end) = match self.filters.date {

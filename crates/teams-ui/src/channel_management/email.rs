@@ -265,7 +265,7 @@ impl ChannelManagement {
                     .debug_selector(|| "channel-email-confirm".to_owned())
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child(REMOVE_QUESTION)
+                    .child(tr(REMOVE_QUESTION))
                     .into_any_element(),
                 self.confirm_buttons(cx),
             ],
@@ -273,7 +273,7 @@ impl ChannelManagement {
                 team_dialogs::title(Mode::Email.title()).into_any_element(),
                 div()
                     .debug_selector(|| "channel-email-missing".to_owned())
-                    .child("This channel doesn't have an email address yet.")
+                    .child(tr("This channel doesn't have an email address yet."))
                     .into_any_element(),
                 self.email_buttons(None, cx),
             ],
@@ -290,9 +290,14 @@ impl ChannelManagement {
                             div()
                                 .debug_selector(move || format!("channel-email-failed-{}", failure.key()))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(headline),
+                                .child(tr(headline)),
                         )
-                        .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(words))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(palette.muted_foreground))
+                                .child(tr(words)),
+                        )
                         .into_any_element(),
                     Self::failed_buttons(cx),
                 ]
@@ -381,7 +386,7 @@ impl ChannelManagement {
                 Button::new(selector)
                     .ghost()
                     .icon(glyph.icon().size(px(16.0)))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(words))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(words)))
                     .disabled(self.working.is_some())
                     .on_click(on_click),
             ))
@@ -421,7 +426,7 @@ impl ChannelManagement {
                     } else {
                         palette.muted_foreground
                     }))
-                    .child(words),
+                    .child(tr(words)),
             )
             .when(enabled, |row| {
                 row.cursor_pointer()
@@ -487,7 +492,7 @@ impl ChannelManagement {
             "channel-management-cancel",
             Button::new("channel-management-cancel")
                 .outline()
-                .label("Close")
+                .label(tr("Close"))
                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
         let primary = save.map(|save| {
@@ -501,7 +506,7 @@ impl ChannelManagement {
                 id,
                 Button::new(id)
                     .primary()
-                    .label(words)
+                    .label(tr(words))
                     .spinning(self.working.is_some())
                     .disabled(!enabled || self.working.is_some())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -525,7 +530,7 @@ impl ChannelManagement {
                 "channel-email-remove-back",
                 Button::new("channel-email-remove-back")
                     .outline()
-                    .label("Back")
+                    .label(tr("Back"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.email.step = Step::Shown;
                         cx.notify();
@@ -535,7 +540,7 @@ impl ChannelManagement {
                 "channel-email-remove-confirm",
                 Button::new("channel-email-remove-confirm")
                     .primary()
-                    .label("Remove")
+                    .label(tr("Remove"))
                     .spinning(self.working.is_some())
                     .disabled(self.working.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.email_write(ChannelChange::RemoveEmail, cx))),
@@ -549,14 +554,14 @@ impl ChannelManagement {
                 "channel-management-reload",
                 Button::new("channel-management-reload")
                     .outline()
-                    .label("Try again")
+                    .label(tr("Try again"))
                     .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
             ))
             .child(selected_by(
                 "channel-management-cancel",
                 Button::new("channel-management-cancel")
                     .primary()
-                    .label("OK")
+                    .label(tr("OK"))
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ))
             .into_any_element()

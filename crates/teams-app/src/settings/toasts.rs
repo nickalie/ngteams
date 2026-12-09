@@ -27,7 +27,7 @@ macro_rules! choice {
             /// What the settings view calls it, in Teams' words.
             #[must_use]
             pub fn label(self) -> &'static str {
-                match self { $(Self::$variant => $label),+ }
+                teams_l10n::tr(match self { $(Self::$variant => $label),+ })
             }
 
             fn from_key(key: &str) -> Option<Self> {

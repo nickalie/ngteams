@@ -257,7 +257,7 @@ impl Shell {
                 }))
                 .when(chosen, |tab| tab.font_weight(gpui::FontWeight::SEMIBOLD))
                 .hover(move |tab| tab.text_color(rgb(palette.foreground)))
-                .child(tab.label())
+                .child(tr(tab.label()))
                 .on_click(cx.listener(move |this, _, window, cx| this.show_chat_tab(tab, window, cx)))
         });
         Some(

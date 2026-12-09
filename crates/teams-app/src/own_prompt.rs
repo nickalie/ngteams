@@ -12,6 +12,7 @@
 //! Each step blocks: the host runs it off its UI thread. Nothing here asks a Microsoft host.
 
 use teams_auth::secrets::Secret;
+use teams_l10n::tr;
 
 use crate::accounts::{AccountFiles, OwnServer, PersonalAccount};
 use crate::own_admin::{self, ADMIN_EXISTS, NewAdmin, SetupFailed};
@@ -90,7 +91,7 @@ impl<A: OwnAccounts> OwnSteps<A> {
         };
         match signed {
             Ok(account) => Ended::Signed(account),
-            Err(error) if error == PASSWORD_MUST_CHANGE => Ended::MustChangePassword,
+            Err(error) if error == tr(PASSWORD_MUST_CHANGE) => Ended::MustChangePassword,
             Err(error) => Ended::Failed(error),
         }
     }
@@ -110,7 +111,7 @@ impl<A: OwnAccounts> OwnSteps<A> {
                 admin_exists: true,
             }),
             Ended::NeedsAdmin(_) | Ended::MustChangePassword => Err(SetupFailed {
-                words: ADMIN_EXISTS.to_owned(),
+                words: tr(ADMIN_EXISTS).to_owned(),
                 code: false,
                 admin_exists: true,
             }),
@@ -139,8 +140,8 @@ impl<A: OwnAccounts> OwnSteps<A> {
     /// server asking the same of it again is said, not asked.
     pub fn signed_in_after_change(&self, server: &OwnServer, user: &str, new: &Secret) -> Ended {
         match self.signed_in(server, user, new) {
-            Ended::Failed(error) => Ended::Failed(format!("{error} {PASSWORD_CHANGED}")),
-            Ended::MustChangePassword | Ended::NeedsAdmin(_) => Ended::Failed(PASSWORD_CHANGED.to_owned()),
+            Ended::Failed(error) => Ended::Failed(format!("{error} {}", tr(PASSWORD_CHANGED))),
+            Ended::MustChangePassword | Ended::NeedsAdmin(_) => Ended::Failed(tr(PASSWORD_CHANGED).to_owned()),
             signed @ Ended::Signed(_) => signed,
         }
     }

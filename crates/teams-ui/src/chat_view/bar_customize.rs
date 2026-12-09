@@ -13,6 +13,7 @@ use super::{ChatView, Entry, MessageAction, menu_entry_parts};
 use crate::customize_list::{self, Customizable, CustomizeList, Line, Shown};
 use crate::icons::Glyph;
 use crate::keyboard;
+use crate::l10n::tr;
 use crate::reactions;
 use crate::settings::BarItem;
 use crate::theme::Palette;
@@ -81,13 +82,13 @@ fn bar_item_face(item: BarItem) -> (AnyElement, SharedString) {
         }
         BarItem::Translate => (
             Glyph::LANGUAGES.icon().size(px(14.0)).into_any_element(),
-            "Translate".into(),
+            tr("Translate").into(),
         ),
         item => {
             let action = action_of(item).unwrap_or(MessageAction::React);
             (
                 action.glyph().icon().size(px(14.0)).into_any_element(),
-                action.label().into(),
+                tr(action.label()).into(),
             )
         }
     }
@@ -199,7 +200,7 @@ impl ChatView {
                     None => (
                         "more".into(),
                         Glyph::MORE.icon().size(px(14.0)).into_any_element(),
-                        "More options".into(),
+                        tr("More options").into(),
                     ),
                 };
                 Line {
@@ -212,7 +213,7 @@ impl ChatView {
             })
             .collect();
         let shown = Shown {
-            title: SHOW_IN_BAR,
+            title: tr(SHOW_IN_BAR),
             prefix: "message-customize",
             lines,
         };
@@ -264,7 +265,7 @@ impl ChatView {
         let message = message.to_owned();
         let face = (
             Glyph::SETTINGS.icon().size(px(14.0)).into_any_element(),
-            CUSTOMIZE.into(),
+            tr(CUSTOMIZE).into(),
         );
         Some(menu_entry_parts(
             Entry::plain("action-customize".into(), face, palette),

@@ -38,6 +38,7 @@ use teams_core::EngineHandle;
 use teams_log::diagnostics::Source as DiagnosticsSource;
 use teams_ui::account_prompt::{self, AccountPrompt, AccountPromptEvent, OwnOffer, OwnSignIn};
 use teams_ui::bus::BusError;
+use teams_ui::l10n::{tr, trf};
 use teams_ui::window::{KitRoot, PERSONAL_APP_ID};
 use teams_ui::{
     AccountParts, Bridge, Core, Desktop, DesktopEvent, DesktopParts, LogLevel, Models, SettingsFile, SettingsModel,
@@ -703,8 +704,13 @@ impl Running {
         {
             return;
         }
-        let opened =
-            account_prompt::open_offering(cx, PERSONAL_APP_ID, "Add an account".into(), None, &OwnOffer::Choice);
+        let opened = account_prompt::open_offering(
+            cx,
+            PERSONAL_APP_ID,
+            tr("Add an account").into(),
+            None,
+            &OwnOffer::Choice,
+        );
         let (window, prompt) = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -756,7 +762,7 @@ impl Running {
         let added = self.bridges.iter().any(|(_, held, _)| held.eq_ignore_ascii_case(&id));
         if added {
             prompt.update(cx, |prompt, cx| {
-                prompt.failed(format!("{} is added already", own.user), cx);
+                prompt.failed(trf("{0} is added already", &[&own.user]), cx);
             });
         }
         added
@@ -789,7 +795,7 @@ impl Running {
             return;
         }
         if self.bridges.iter().any(|(_, held, _)| held.eq_ignore_ascii_case(&upn)) {
-            prompt.update(cx, |prompt, cx| prompt.failed(format!("{upn} is added already"), cx));
+            prompt.update(cx, |prompt, cx| prompt.failed(trf("{0} is added already", &[&upn]), cx));
             return;
         }
         let setup = self.runner.setup.clone();
@@ -952,7 +958,7 @@ pub fn watch_sign_out_saying(
             Err(_) => return,
         };
         let hint = if turned_off { TURNED_OFF_HINT } else { hint };
-        let Ok(stopped) = bridge.update(cx, |bridge, cx| bridge.sign_out(SharedString::from(hint), cx)) else {
+        let Ok(stopped) = bridge.update(cx, |bridge, cx| bridge.sign_out(SharedString::from(tr(hint)), cx)) else {
             return;
         };
         stopped.await;

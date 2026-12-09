@@ -490,7 +490,7 @@ fn tiles_row(title: &'static str, tiles: Vec<AnyElement>) -> AnyElement {
         .flex()
         .flex_col()
         .gap_2()
-        .child(title)
+        .child(crate::l10n::tr(title))
         .child(div().flex().flex_wrap().gap_3().children(tiles))
         .into_any_element()
 }

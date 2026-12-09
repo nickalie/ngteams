@@ -56,6 +56,7 @@ use teams_store::{OutboxEntry, OutboxState};
 use crate::bridge::Core;
 use crate::chat_list::{self, ChatList, RowKind};
 use crate::keyboard::Handles;
+use crate::l10n::{tr, trf};
 use crate::models::Models;
 use crate::new_chat::Recipient;
 use crate::people::{Picture, Shown};
@@ -99,46 +100,47 @@ const NOTE_SHOWN: Duration = Duration::from_secs(4);
 /// "Start a chat with {name}".
 #[must_use]
 pub fn chat_tip(name: &str) -> String {
-    format!("Start a chat with {name}")
+    trf("Start a chat with {0}", &[&name])
 }
 
 /// "Navigate to {name}'s org chart".
 #[must_use]
 pub fn org_tip(name: &str) -> String {
-    format!("Navigate to {name}'s org chart")
+    trf("Navigate to {0}'s org chart", &[&name])
 }
 
 /// "Start a video call with {name}".
 #[must_use]
 pub fn video_tip(name: &str) -> String {
-    format!("Start a video call with {name}")
+    trf("Start a video call with {0}", &[&name])
 }
 
 /// "Start an audio call with {name}".
 #[must_use]
 pub fn audio_tip(name: &str) -> String {
-    format!("Start an audio call with {name}")
+    trf("Start an audio call with {0}", &[&name])
 }
 
 /// "Back to {name}".
 #[must_use]
 pub fn back_tip(name: &str) -> String {
-    format!("Back to {name}")
+    trf("Back to {0}", &[&name])
 }
 
 /// The Organization tab's note when the directory names neither managers nor reports.
 #[must_use]
 pub fn no_org(name: &str) -> String {
-    format!(
-        "We don't have the necessary details to show the organization chart for {name}. Organization details are \
-         provided by your admin or human resources department."
+    trf(
+        "We don't have the necessary details to show the organization chart for {0}. Organization details are \
+         provided by your admin or human resources department.",
+        &[&name],
     )
 }
 
 /// "{name} works with".
 #[must_use]
 pub fn works_with(name: &str) -> String {
-    format!("{name} works with")
+    trf("{0} works with", &[&name])
 }
 
 /// A tile's name under its face (the Organization tab's people they work with): centered, on two lines at most and
@@ -165,7 +167,7 @@ pub fn tel_uri(number: &str) -> Option<String> {
 /// "People reporting to {name} ({n})".
 #[must_use]
 pub fn reporting(name: &str, count: usize) -> String {
-    format!("People reporting to {name} ({count})")
+    trf("People reporting to {0} ({1})", &[&name, &count])
 }
 
 /// Which card.
@@ -200,11 +202,11 @@ impl CardTab {
 
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Overview => "Overview",
             Self::Profile => "Profile",
             Self::Organization => "Organization",
-        }
+        })
     }
 }
 
@@ -479,7 +481,7 @@ impl ProfileCard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let quick = cx.new(|cx| InputState::new(window, cx).placeholder(QUICK_HINT));
+        let quick = cx.new(|cx| InputState::new(window, cx).placeholder(tr(QUICK_HINT)));
         let subscriptions = vec![
             cx.subscribe_in(
                 &quick,

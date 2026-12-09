@@ -14,6 +14,7 @@ use teams_core::LobbyPerson;
 use crate::call_stage::CallStage;
 use crate::calls::{ActiveCall, Ask};
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::people;
 use crate::theme::Palette;
 
@@ -44,7 +45,7 @@ pub(crate) fn card(
         .text_sm()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(Glyph::USERS.icon().size(px(16.0)))
-        .child("Waiting in the lobby");
+        .child(tr("Waiting in the lobby"));
     Some(
         div()
             .debug_selector(|| "call-lobby".to_owned())
@@ -96,7 +97,7 @@ fn row(
     palette: Palette,
     cx: &mut Context<CallStage>,
 ) -> AnyElement {
-    let name: SharedString = person.name.clone().unwrap_or_else(|| "Someone".to_owned()).into();
+    let name: SharedString = person.name.clone().unwrap_or_else(|| tr("Someone").to_owned()).into();
     let (deny_id, admit_id) = (
         SharedString::from(format!("call-lobby-deny-{index}")),
         SharedString::from(format!("call-lobby-admit-{index}")),
@@ -105,7 +106,7 @@ fn row(
     let deny = selected_by(
         deny_id.to_string(),
         Button::new(deny_id)
-            .label("Deny")
+            .label(tr("Deny"))
             .outline()
             .w_full()
             .on_click(cx.listener(move |stage, _, _, cx| {
@@ -122,7 +123,7 @@ fn row(
     let admit = selected_by(
         admit_id.to_string(),
         Button::new(admit_id)
-            .label("Admit")
+            .label(tr("Admit"))
             .primary()
             .w_full()
             .on_click(cx.listener(move |stage, _, _, cx| {

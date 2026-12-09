@@ -91,7 +91,14 @@ impl NotificationServer for BusNotifications {
         Box::pin(async move {
             // an incoming call's: Answer and Decline, critical, shown until it is closed (its ring ended)
             let (actions, mut hints, expires) = if call_notice {
-                let actions = vec![DEFAULT_ACTION, "Open", ANSWER_ACTION, answer, DECLINE_ACTION, "Decline"];
+                let actions = vec![
+                    DEFAULT_ACTION,
+                    tr("Open"),
+                    ANSWER_ACTION,
+                    answer,
+                    DECLINE_ACTION,
+                    tr("Decline"),
+                ];
                 let hints: HashMap<&str, Value<'_>> = HashMap::from([
                     ("urgency", Value::U8(2)),
                     ("desktop-entry", Value::from(desktop_entry.as_str())),
@@ -108,7 +115,7 @@ impl NotificationServer for BusNotifications {
                     ("urgency", Value::U8(1)),
                     ("desktop-entry", Value::from(desktop_entry.as_str())),
                 ]);
-                (vec![DEFAULT_ACTION, "Open"], hints, timed)
+                (vec![DEFAULT_ACTION, tr("Open")], hints, timed)
             };
             if let Some(image) = image {
                 hints.insert(IMAGE_DATA, image);
@@ -150,9 +157,9 @@ fn expire_ms(expire: Option<Duration>) -> i32 {
 fn meeting_actions(channel: bool) -> Vec<&'static str> {
     vec![
         DEFAULT_ACTION,
-        if channel { "" } else { "Message" },
+        if channel { "" } else { tr("Message") },
         JOIN_ACTION,
-        "Join",
+        tr("Join"),
     ]
 }
 
@@ -162,11 +169,11 @@ fn reminder_actions() -> Vec<&'static str> {
         DEFAULT_ACTION,
         "",
         JOIN_ACTION,
-        "Join",
+        tr("Join"),
         SNOOZE_ACTION,
-        "Snooze",
+        tr("Snooze"),
         DISMISS_ACTION,
-        "Dismiss",
+        tr("Dismiss"),
     ]
 }
 

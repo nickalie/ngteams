@@ -22,6 +22,7 @@ use teams_store::Team;
 use super::{FUN_BOXES, ManageTeam, ManageTeamEvent, setting_on};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, trf};
 use crate::people::team_initials;
 use crate::shell::menu_row;
 use crate::teams_page::{centered, popup_menu, with_popup};
@@ -151,7 +152,7 @@ impl ManageTeam {
         if let Some(found) = &self.app_find {
             return found.clone();
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find by name"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find by name")));
         let typed = cx.subscribe(&input, |this: &mut Self, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 input.read(cx).value().trim().clone_into(&mut this.app_query);
@@ -186,7 +187,7 @@ impl ManageTeam {
                     this.ask_remove_app(removed.clone(), cx);
                 }))
                 .child(Glyph::TRASH.icon().size(px(14.0)))
-                .child("Remove"),
+                .child(tr("Remove")),
             palette,
         )
     }
@@ -273,12 +274,12 @@ impl ManageTeam {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child(format!("Remove {}", app.name)),
+                    .child(trf("Remove {0}", &[&app.name])),
             )
             .child(
                 div()
                     .text_sm()
-                    .child(format!("Are you sure you want to remove {}?", app.name)),
+                    .child(trf("Are you sure you want to remove {0}?", &[&app.name])),
             )
             .child(
                 div()
@@ -289,14 +290,14 @@ impl ManageTeam {
                         "manage-app-remove-cancel",
                         Button::new("manage-app-remove-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.keep_app(cx))),
                     ))
                     .child(selected_by(
                         "manage-app-remove-confirm",
                         Button::new("manage-app-remove-confirm")
                             .primary()
-                            .label("Remove")
+                            .label(tr("Remove"))
                             .on_click(cx.listener(|this, _, _, cx| this.remove_app(cx))),
                     )),
             )
@@ -333,7 +334,7 @@ impl ManageTeam {
                     Button::new("manage-get-apps")
                         .outline()
                         .icon(Glyph::PLUS.icon())
-                        .label("Get more apps")
+                        .label(tr("Get more apps"))
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(ManageTeamEvent::AddApp(added.clone())))),
                 ))
             })
@@ -352,11 +353,11 @@ impl ManageTeam {
             .or_else(|| self.webhook_question(palette, cx));
         let none_at_all = self.webhooks.as_ref().is_none_or(Vec::is_empty);
         let list: AnyElement = match &self.apps {
-            None => centered("Loading…", palette),
+            None => centered(tr("Loading…"), palette),
             Some(apps) if apps.is_empty() && none_at_all => {
-                centered("No apps have been added to this team yet.", palette)
+                centered(tr("No apps have been added to this team yet."), palette)
             }
-            Some(_) if rows.is_empty() => centered("No apps match your search.", palette),
+            Some(_) if rows.is_empty() => centered(tr("No apps match your search."), palette),
             Some(_) => div().flex().flex_col().px_2().children(rows).into_any_element(),
         };
         div()
@@ -390,7 +391,7 @@ impl ManageTeam {
                 selected_by(
                     setting.selector,
                     Checkbox::new(setting.selector)
-                        .label(setting.words)
+                        .label(tr(setting.words))
                         .checked(setting_on(settings, guests, keys))
                         .disabled(!can_write)
                         .on_click(cx.listener(move |this, checked: &bool, _, cx| {
@@ -409,12 +410,12 @@ impl ManageTeam {
                 .child(
                     div()
                         .text_sm()
-                        .child("Filter out inappropriate content using one of the settings below:"),
+                        .child(tr("Filter out inappropriate content using one of the settings below:")),
                 )
                 .child(with_popup(
                     keyboard::stop(
                         "giphy-rating",
-                        picker_face("giphy-rating", words, can_write, palette).on_click(cx.listener(
+                        picker_face("giphy-rating", tr(words), can_write, palette).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.giphy_open = !this.giphy_open;
                                 this.popup_toggled(this.giphy_open, window, cx);
@@ -455,7 +456,7 @@ impl ManageTeam {
                         this.close_popups(window, cx);
                         this.set_giphy_rating(value, cx);
                     }))
-                    .child(div().flex_1().child(words))
+                    .child(div().flex_1().child(tr(words)))
                     .when(value == rating, |row| row.child(Glyph::CHECK.icon().size(px(14.0)))),
                 palette,
             );
@@ -504,7 +505,7 @@ impl ManageTeam {
             }),
         )
         .keyed(self.popup.root(), self.popup_keys(cx));
-        let mut entries = vec![(None, "All Channels".to_owned())];
+        let mut entries = vec![(None, tr("All Channels").to_owned())];
         entries.extend(
             team.channels
                 .iter()
@@ -535,7 +536,7 @@ impl ManageTeam {
         let words = self
             .analytics_channel
             .as_ref()
-            .map_or_else(|| "All Channels".to_owned(), |(_, name)| name.clone());
+            .map_or_else(|| tr("All Channels").to_owned(), |(_, name)| name.clone());
         let menu = self
             .channel_menu_open
             .then(|| team.map(|team| self.channel_menu(&team, palette, cx)))
@@ -544,7 +545,7 @@ impl ManageTeam {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().child("Select a channel"))
+            .child(div().text_sm().child(tr("Select a channel")))
             .child(with_popup(
                 keyboard::stop(
                     "manage-analytics-channel",

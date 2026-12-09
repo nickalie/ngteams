@@ -22,7 +22,7 @@ pub(super) fn more(
     if !available {
         return menu;
     }
-    menu.submenu("Language and speech", window, cx, move |menu, _, _| {
+    menu.submenu(tr("Language and speech"), window, cx, move |menu, _, _| {
         let stage = stage.clone();
         menu.item(
             PopupMenuItem::element(move |_, _| {
@@ -31,11 +31,11 @@ pub(super) fn more(
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(if visible {
+                    .child(tr(if visible {
                         "Hide live captions"
                     } else {
                         "Show live captions"
-                    })
+                    }))
                     .child(div().text_xs().child("Alt+Shift+C"))
             })
             .checked(visible)
@@ -160,17 +160,17 @@ impl CallStage {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let message = if state.phase == CaptionPhase::Starting {
-            Some("Starting live captions…".to_owned())
+            Some(tr("Starting live captions…").to_owned())
         } else if state.phase == CaptionPhase::Failed {
             state.error.clone()
         } else if state.lines.is_empty() {
-            Some(format!(
-                "Captions will be shown in {}.",
-                if language_label == "Meeting spoken language" {
+            Some(trf(
+                "Captions will be shown in {0}.",
+                &[&tr(if language_label == "Meeting spoken language" {
                     "the meeting's spoken language"
                 } else {
                     language_label
-                }
+                })],
             ))
         } else {
             None
@@ -188,7 +188,7 @@ impl CallStage {
                 .when(state.phase == CaptionPhase::Failed, |view| {
                     view.child(
                         Button::new("call-caption-retry")
-                            .label("Try again")
+                            .label(tr("Try again"))
                             .outline()
                             .on_click(cx.listener(|this, _, _, cx| this.ask(Ask::Captions(true), cx))),
                     )
@@ -213,7 +213,7 @@ impl CallStage {
                 let stage_position = stage.clone();
                 let settings_model = settings_model.clone();
                 let menu = menu.submenu(
-                    format!("Meeting spoken language: {language_label}"),
+                    trf("Meeting spoken language: {0}", &[&tr(language_label)]),
                     window,
                     cx,
                     move |mut menu, _, _| {
@@ -226,11 +226,11 @@ impl CallStage {
                 // the captions' translation runs on the user's AI: none while the AI features are off
                 let menu = if translates {
                     menu.submenu(
-                        format!(
-                            "Translate to: {}",
-                            translate_to
+                        trf(
+                            "Translate to: {0}",
+                            &[&tr(translate_to
                                 .and_then(translate::language)
-                                .map_or("Off", |(_, name)| name)
+                                .map_or("Off", |(_, name)| name))],
                         ),
                         window,
                         cx,
@@ -239,22 +239,22 @@ impl CallStage {
                 } else {
                     menu
                 };
-                menu.submenu("Caption styles", window, cx, move |mut menu, _, _| {
+                menu.submenu(tr("Caption styles"), window, cx, move |mut menu, _, _| {
                     for (size, label) in [(16.0, "Small text"), (18.0, "Medium text"), (22.0, "Large text")] {
                         let stage = stage_font.clone();
                         menu = menu.item(
-                            PopupMenuItem::element(move |_, _| div().child(label))
+                            PopupMenuItem::element(move |_, _| div().child(tr(label)))
                                 .checked((size - font).abs() < f32::EPSILON)
                                 .on_click(move |_, _, cx| pick_font(&stage, size, cx)),
                         );
                     }
                     menu
                 })
-                .submenu("Position", window, cx, move |mut menu, _, _| {
+                .submenu(tr("Position"), window, cx, move |mut menu, _, _| {
                     for (at_top, label) in [(false, "At bottom"), (true, "At top")] {
                         let stage = stage_position.clone();
                         menu = menu.item(
-                            PopupMenuItem::element(move |_, _| div().child(label))
+                            PopupMenuItem::element(move |_, _| div().child(tr(label)))
                                 .checked(at_top == top)
                                 .on_click(move |_, _, cx| pick_position(&stage, at_top, cx)),
                         );
@@ -281,7 +281,7 @@ impl CallStage {
                     .min_w_0()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Live captions")
+                    .child(tr("Live captions"))
                     .children(translated_into(self.translation.read(cx).status())),
             )
             .child(
@@ -322,10 +322,11 @@ impl CallStage {
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Is this the language that everyone is speaking?"),
+                                .child(tr("Is this the language that everyone is speaking?")),
                         )
-                        .child(SharedString::from(format!(
-                            "The spoken language that everyone is speaking will change to {label} for this meeting."
+                        .child(SharedString::from(trf(
+                            "The spoken language that everyone is speaking will change to {0} for this meeting.",
+                            &[&tr(label)],
                         ))),
                 )
                 .child(
@@ -338,7 +339,7 @@ impl CallStage {
                         .gap_2()
                         .child(
                             Button::new("call-caption-language-cancel")
-                                .label("Cancel")
+                                .label(tr("Cancel"))
                                 .outline()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.caption_language = None;
@@ -347,7 +348,7 @@ impl CallStage {
                         )
                         .child(
                             Button::new("call-caption-language-update")
-                                .label("Update")
+                                .label(tr("Update"))
                                 .primary()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(language) = this.caption_language.take() {
@@ -368,7 +369,7 @@ impl CallStage {
             return None;
         };
         let retry = Button::new("call-caption-translate-retry")
-            .label("Try again")
+            .label(tr("Try again"))
             .outline()
             .small()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -395,14 +396,14 @@ impl CallStage {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(SharedString::from(format!(
-                            "Captions can't be translated into {language}. {}",
-                            failure.message()
+                        .child(SharedString::from(trf(
+                            "Captions can't be translated into {0}. {1}",
+                            &[&tr(language), &failure.message()],
                         )))
                         .child(
                             div()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child("Showing captions as spoken."),
+                                .child(tr("Showing captions as spoken.")),
                         ),
                 )
                 .child(selected_by("call-caption-translate-retry", retry)),
@@ -422,7 +423,10 @@ fn translated_into(status: &Status) -> Option<gpui::Div> {
             .overflow_hidden()
             .text_ellipsis()
             .whitespace_nowrap()
-            .child(SharedString::from(format!("Translated into {language} by {by}"))),
+            .child(SharedString::from(trf(
+                "Translated into {0} by {1}",
+                &[&tr(language), by],
+            ))),
     )
 }
 
@@ -448,7 +452,7 @@ fn translate_item(
     PopupMenuItem::element(move |_, _| {
         div()
             .debug_selector(move || format!("call-caption-translate-{}", code.unwrap_or("off")))
-            .child(label)
+            .child(tr(label))
     })
     .checked(code == current)
     .on_click(move |_, _, cx| {
@@ -499,7 +503,7 @@ fn language_item(
     PopupMenuItem::element(move |_, _| {
         div()
             .debug_selector(move || format!("call-caption-language-{code}"))
-            .child(label)
+            .child(tr(label))
     })
     .checked(code == current)
     .on_click(move |_, _, cx| pick_language(&stage, code, cx))

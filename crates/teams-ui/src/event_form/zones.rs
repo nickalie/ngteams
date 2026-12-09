@@ -40,6 +40,7 @@ use teams_core::ZonedTime;
 use super::{EventForm, Slot, model, slot_item};
 use crate::clock;
 use crate::icons::selected_by;
+use crate::l10n::tr;
 
 /// The regions whose zones the pickers list (with UTC itself).
 const REGIONS: [&str; 9] = [
@@ -392,8 +393,8 @@ impl EventForm {
                     .small()
                     .menu_width(px(320.0))
                     .menu_max_h(px(420.0))
-                    .search_placeholder("Search for a city")
-                    .accessibility_label(if end { "End time zone" } else { "Start time zone" }),
+                    .search_placeholder(tr("Search for a city"))
+                    .accessibility_label(tr(if end { "End time zone" } else { "Start time zone" })),
             ),
         )
     }
@@ -408,13 +409,13 @@ impl EventForm {
         Button::new("event-date")
             .ghost()
             .small()
-            .tooltip("Start date")
-            .label(start.format("%a %-m/%-d/%Y").to_string())
+            .tooltip(tr("Start date"))
+            .label(model::day_text(start.date()))
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(220.0)).scrollable(true).max_h(px(420.0));
                 (0..42).fold(menu, |menu, offset| {
                     let date = Local::now().date_naive() + Duration::days(offset - 7);
-                    let item = slot_item(form.clone(), date.format("%a %-m/%-d/%Y").to_string(), move |slot| {
+                    let item = slot_item(form.clone(), model::day_text(date), move |slot| {
                         slot.starting(local_of(date.and_time(start.time()), zone))
                     });
                     menu.item(item.checked(date == start.date()))
@@ -431,13 +432,13 @@ impl EventForm {
         let button = Button::new("event-end-date")
             .ghost()
             .small()
-            .tooltip("End date")
-            .label(end.format("%a %-m/%-d/%Y").to_string())
+            .tooltip(tr("End date"))
+            .label(model::day_text(end.date()))
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(220.0)).scrollable(true).max_h(px(420.0));
                 (0..42).fold(menu, |menu, offset| {
                     let date = Local::now().date_naive() + Duration::days(offset - 7);
-                    let item = slot_item(form.clone(), date.format("%a %-m/%-d/%Y").to_string(), move |slot| {
+                    let item = slot_item(form.clone(), model::day_text(date), move |slot| {
                         slot.ending(local_of(date.and_time(end.time()), zone))
                     });
                     menu.item(item.checked(date == end.date()))
@@ -456,7 +457,7 @@ impl EventForm {
         Button::new("event-start")
             .ghost()
             .small()
-            .tooltip("Start time")
+            .tooltip(tr("Start time"))
             .label(start.format(cycle.time_of_day()).to_string())
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(160.0)).scrollable(true).max_h(px(420.0));
@@ -478,7 +479,7 @@ impl EventForm {
         Button::new("event-end")
             .ghost()
             .small()
-            .tooltip("End time")
+            .tooltip(tr("End time"))
             .label(end.format(cycle.time_of_day()).to_string())
             .dropdown_menu(move |menu, _, _| {
                 let menu = menu.min_w(px(160.0)).scrollable(true).max_h(px(420.0));
@@ -496,11 +497,11 @@ impl EventForm {
         let muted = crate::theme::current(cx).muted_foreground;
         let caption = move |text: &'static str| {
             div()
-                .w(px(44.0))
+                .min_w(px(44.0))
                 .flex_none()
                 .text_xs()
                 .text_color(gpui::rgb(muted))
-                .child(text)
+                .child(tr(text))
         };
         let start = div()
             .debug_selector(|| "event-zoned-start".to_owned())

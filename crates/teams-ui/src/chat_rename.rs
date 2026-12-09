@@ -38,6 +38,7 @@ use teams_store::OutboxState;
 use crate::bridge::Core;
 use crate::chat_people::Placed;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, tr_shared};
 use crate::sending::settled_row_unowned;
 use crate::theme;
 use crate::trace::{TraceLine, ViewTrace};
@@ -118,7 +119,7 @@ impl ChatRename {
         let check = within_limit(Rc::clone(&refused), cx.entity_id());
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(NAME_HINT)
+                .placeholder(tr(NAME_HINT))
                 .default_value(topic.to_owned())
                 .validate(check)
         });
@@ -260,7 +261,7 @@ impl ChatRename {
                 .text_xs()
                 .text_color(rgb(theme::DANGER))
                 .child(Glyph::CIRCLE_ALERT.icon().size(px(12.0)))
-                .child(words)
+                .child(tr_shared(words))
                 .into_any_element(),
         )
     }
@@ -268,13 +269,13 @@ impl ChatRename {
     fn buttons(&self, cx: &mut Context<Self>) -> gpui::Div {
         let busy = self.saving.is_some();
         let cancel = Button::new("chat-rename-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .outline()
             .w_full()
             .disabled(busy)
             .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)));
         let save = Button::new("chat-rename-save")
-            .label("Save")
+            .label(tr("Save"))
             .primary()
             .w_full()
             .disabled(busy)
@@ -336,11 +337,11 @@ impl Render for ChatRename {
             .border_color(rgb(palette.border))
             .rounded_lg()
             .shadow_lg()
-            .child(div().text_sm().child(NAME_LABEL))
+            .child(div().text_sm().child(tr(NAME_LABEL)))
             .child(
                 div()
                     .debug_selector(|| "chat-rename-box".to_owned())
-                    .child(Input::new(&self.input).aria_label(NAME_LABEL)),
+                    .child(Input::new(&self.input).aria_label(tr(NAME_LABEL))),
             )
             .children(notice)
             .child(self.buttons(cx));

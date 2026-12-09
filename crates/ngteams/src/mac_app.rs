@@ -29,6 +29,7 @@ use objc2::MainThreadMarker;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
 use objc2::sel;
 use objc2_app_kit::NSApplication;
+use teams_ui::l10n::tr;
 
 actions!(ngteams_app, [Quit, Hide, HideOthers, ShowAll, Minimize, CloseWindow]);
 
@@ -64,19 +65,20 @@ pub fn install(cx: &mut App) {
         Menu {
             name: "ngteams".into(),
             items: vec![
-                MenuItem::action("Hide ngteams", Hide),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::action("Show All", ShowAll),
+                MenuItem::action(tr("Hide ngteams"), Hide),
+                MenuItem::action(tr("Hide Others"), HideOthers),
+                MenuItem::action(tr("Show All"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit ngteams", Quit),
+                MenuItem::action(tr("Quit ngteams"), Quit),
             ],
             disabled: false,
         },
         Menu {
+            // GPUI makes it macOS's Windows menu only by this English name
             name: "Window".into(),
             items: vec![
-                MenuItem::action("Minimize", Minimize),
-                MenuItem::action("Close Window", CloseWindow),
+                MenuItem::action(tr("Minimize"), Minimize),
+                MenuItem::action(tr("Close Window"), CloseWindow),
             ],
             disabled: false,
         },

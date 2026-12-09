@@ -26,6 +26,7 @@ use teams_proto::{MessageRun, MessageSender, WorkflowFailure, WorkflowRequest};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::team_dialogs::TeamDialogEvent;
 use crate::theme::{self, Palette};
 use crate::workflow_dialog::FlowRef;
@@ -247,7 +248,7 @@ impl WorkflowRun {
                         div()
                             .text_xs()
                             .text_color(rgb(palette.muted_foreground))
-                            .child("Workflows via Power Automate"),
+                            .child(tr("Workflows via Power Automate")),
                     ),
             )
             .child(selected_by(
@@ -272,7 +273,7 @@ impl WorkflowRun {
                 .debug_selector(|| "workflow-run-failed".to_owned())
                 .py_4()
                 .text_color(rgb(theme::DANGER))
-                .child(words.clone())
+                .child(gpui::SharedString::from(tr(words).to_owned()))
                 .into_any_element(),
             Stage::Ready { .. } => div()
                 .flex()
@@ -300,7 +301,7 @@ impl WorkflowRun {
                     "workflow-run-submit",
                     Button::new("workflow-run-submit")
                         .outline()
-                        .label("Submit")
+                        .label(tr("Submit"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                 ))
@@ -351,7 +352,7 @@ impl Render for WorkflowRun {
                         .debug_selector(|| "workflow-run-error".to_owned())
                         .text_sm()
                         .text_color(rgb(theme::DANGER))
-                        .child(error.clone()),
+                        .child(gpui::SharedString::from(tr(error).to_owned())),
                 )
             })
             .children(self.footer(cx))

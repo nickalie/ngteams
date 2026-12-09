@@ -58,7 +58,7 @@ impl Shell {
                     .list
                     .read(cx)
                     .row(id)
-                    .map_or_else(|| SharedString::from("Chat"), |row| row.name.clone()),
+                    .map_or_else(|| SharedString::from(tr("Chat")), |row| row.name.clone()),
                 channel: None,
             }),
             Main::Channel(id) => {
@@ -66,7 +66,7 @@ impl Shell {
                 Some(Searched {
                     id: id.clone(),
                     name: place.as_ref().map_or_else(
-                        || SharedString::from("Channel"),
+                        || SharedString::from(tr("Channel")),
                         |(_, channel)| channel.name.clone().into(),
                     ),
                     channel: Some(place.and_then(|(team, _)| team.group_id).unwrap_or_default()),

@@ -14,6 +14,7 @@ use crate::clock::{self, HourCycle};
 use gpui_component::Sizable as _;
 
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{dates, tr, trf};
 use crate::theme::Palette;
 
 impl CalendarView {
@@ -76,7 +77,7 @@ impl CalendarView {
         if !self.toggles.on(Toggle::Hidden) {
             groups.push(Group {
                 owner: None,
-                name: "Calendar".to_owned(),
+                name: tr("Calendar").to_owned(),
                 events: (*self.visible()).clone(),
             });
         }
@@ -90,7 +91,7 @@ impl CalendarView {
         if groups.is_empty() {
             groups.push(Group {
                 owner: None,
-                name: "Calendar".to_owned(),
+                name: tr("Calendar").to_owned(),
                 events: Vec::new(),
             });
         }
@@ -352,7 +353,7 @@ impl CalendarView {
                         .py_2()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(name)
+                        .child(tr(name))
                 }),
             );
         let dates: Vec<NaiveDate> = span.dates().collect();
@@ -409,7 +410,7 @@ impl CalendarView {
                 number.text_color(rgb(palette.muted_foreground))
             })
             .child(if date.day() == 1 {
-                date.format("%b %-d").to_string()
+                date.format(&dates::localize(tr("%b %-d"), &date)).to_string()
             } else {
                 date.day().to_string()
             });
@@ -420,7 +421,7 @@ impl CalendarView {
                 .text_xs()
                 .cursor_pointer()
                 .text_color(rgb(palette.brand))
-                .child(format!("+{more} more"))
+                .child(trf("+{0} more", &[&more]))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.go_to(date, cx);
                     this.set_mode(Mode::Day, cx);
@@ -515,7 +516,7 @@ fn day_header(date: NaiveDate, today: NaiveDate, palette: Palette, cx: &mut Cont
                 } else {
                     palette.muted_foreground
                 }))
-                .child(date.format("%a").to_string()),
+                .child(date.format(&dates::localize("%a", &date)).to_string()),
         )
         .into_any_element()
 }

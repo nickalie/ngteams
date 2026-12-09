@@ -18,6 +18,7 @@ use gpui::{
 use gpui_component::tooltip::Tooltip;
 
 use super::{BarItem, ChatView, MessageAction, QUICK_EMOJI, menu_entry};
+use crate::l10n::tr;
 use crate::reactions;
 use crate::theme::Palette;
 
@@ -199,7 +200,7 @@ impl ChatView {
             "menu-react-more".to_owned(),
             (
                 MessageAction::React.glyph().icon().size(px(18.0)).into_any_element(),
-                "More reactions".into(),
+                tr("More reactions").into(),
             ),
             false,
             palette,

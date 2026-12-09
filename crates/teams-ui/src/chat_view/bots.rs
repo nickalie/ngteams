@@ -217,7 +217,7 @@ impl ChatView {
             .hover(move |row| row.bg(rgb(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| this.refresh_card(&message, cx)))
             .child(Glyph::REFRESH.icon().size(px(14.0)))
-            .child(div().flex_1().child(REFRESH_CARD));
+            .child(div().flex_1().child(crate::l10n::tr(REFRESH_CARD)));
         Some(crate::keyboard::stop("action-refresh-card", row, palette).into_any_element())
     }
 

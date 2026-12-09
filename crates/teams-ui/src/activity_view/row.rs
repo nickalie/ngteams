@@ -13,6 +13,7 @@ use teams_core::activity::{ActivityItem, ActivityKind, MeetingChange, Mention};
 use super::{AVATAR, ActivityView, ActivityViewEvent, BADGE, activity_time, menu_surface};
 use crate::clock;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::people;
 use crate::theme::{self, Palette};
 
@@ -122,7 +123,7 @@ impl ActivityView {
 
     /// The title, the preview, the place and a missed call's buttons.
     fn body(&self, item: &ActivityItem, unread: bool, palette: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let title: SharedString = item.title().into();
+        let title: SharedString = shown_title(item).into();
         let tip = title.clone();
         let title = div()
             .id(ElementId::Name(format!("activity-title-{}", item.id).into()))
@@ -162,7 +163,7 @@ impl ActivityView {
         let id = &item.id;
         let (call_item, chat_item) = (id.clone(), id.clone());
         let call_button = Button::new(ElementId::Name(format!("activity-call-{id}").into()))
-            .label("Call")
+            .label(tr("Call"))
             .small()
             .outline()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -170,7 +171,7 @@ impl ActivityView {
                 this.act_on(&call_item, Some(ActivityViewEvent::CallBack(call.clone())), cx);
             }));
         let chat_button = Button::new(ElementId::Name(format!("activity-chat-{id}").into()))
-            .label("Chat")
+            .label(tr("Chat"))
             .small()
             .outline()
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -260,21 +261,21 @@ impl ActivityView {
         };
         let mark = crate::shell::menu_row("activity-item-mark", palette)
             .child(glyph.icon().size(px(14.0)))
-            .child(words)
+            .child(tr(words))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.mark(&marked, unread, cx);
             }));
         let remove = crate::shell::menu_row("activity-item-remove", palette)
             .child(Glyph::X.icon().size(px(14.0)))
-            .child("Remove")
+            .child(tr("Remove"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.remove(&removed, cx);
             }));
         let settings = crate::shell::menu_row("activity-item-settings", palette)
             .child(Glyph::SETTINGS.icon().size(px(14.0)))
-            .child("Notification settings")
+            .child(tr("Notification settings"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.item_menu = None;
@@ -297,7 +298,7 @@ impl ActivityView {
                         .py_1()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child("This window only reads your activity"),
+                        .child(tr("This window only reads your activity")),
                 )
             })
             .when(!read_only, |menu| menu.child(mark).child(remove))
@@ -319,13 +320,13 @@ impl ActivityView {
                     .and_then(|id| self.app_names.get(id))
                     .map(String::as_str)
             })
-            .unwrap_or("app");
+            .unwrap_or(tr("app"));
         crate::shell::menu_row("activity-item-turn-off-app", palette)
             .text_color(rgb(crate::theme::DANGER))
             .child(Glyph::BAN.icon().size(px(14.0)))
-            .child(format!("Turn off {name}"))
+            .child(trf("Turn off {0}", &[&name]))
             .tooltip(|window, cx| {
-                Tooltip::new("Turn off app notifications")
+                Tooltip::new(tr("Turn off app notifications"))
                     .action(&super::TurnOffApp, None)
                     .build(window, cx)
             })
@@ -333,6 +334,36 @@ impl ActivityView {
                 cx.stop_propagation();
                 this.turn_off_app(&id, cx);
             }))
+    }
+}
+
+/// [`ActivityItem::title`] in the language shown.
+fn shown_title(item: &ActivityItem) -> String {
+    let who = match (item.actor_name.as_str(), item.others) {
+        ("", _) => tr("Someone").to_owned(),
+        (name, 0) => name.to_owned(),
+        (name, others) => format!("{name} +{others}"),
+    };
+    let with_who = |template: &str| trf(template, &[&who]);
+    match &item.kind {
+        ActivityKind::Mention(Mention::You) => with_who("{0} mentioned you"),
+        ActivityKind::Mention(Mention::Everyone) => with_who("{0} mentioned Everyone"),
+        ActivityKind::Mention(Mention::Team) => with_who("{0} mentioned your team"),
+        ActivityKind::Mention(Mention::Channel) => with_who("{0} mentioned a channel"),
+        ActivityKind::Mention(Mention::Tag) => with_who("{0} mentioned your tag"),
+        ActivityKind::Reaction(_) => with_who("{0} reacted to your message"),
+        ActivityKind::Reply => with_who("{0} replied"),
+        ActivityKind::MissedCall => with_who("Missed call from {0}"),
+        ActivityKind::Voicemail => with_who("Voicemail from {0}"),
+        ActivityKind::AddedToTeam => match &item.topic {
+            Some(team) => trf("A team owner added you to {0}", &[team]),
+            None => tr("A team owner added you to a team").to_owned(),
+        },
+        ActivityKind::Meeting(MeetingChange::Invited) => with_who("{0} invited you"),
+        ActivityKind::Meeting(MeetingChange::Updated) => with_who("{0} updated"),
+        ActivityKind::Meeting(MeetingChange::Canceled) => with_who("{0} canceled"),
+        ActivityKind::Meeting(MeetingChange::Forwarded) => with_who("{0} forwarded a meeting"),
+        ActivityKind::App | ActivityKind::Other => item.custom_title.clone().unwrap_or(who),
     }
 }
 

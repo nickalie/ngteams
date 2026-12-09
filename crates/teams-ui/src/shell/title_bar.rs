@@ -28,6 +28,7 @@ use gpui_component::{Disableable as _, Selectable as _};
 use super::{FontLarger, FontReset, FontSmaller, LIST_WIDTH, Main, RAIL_WIDTH, Shell, shown_as};
 use crate::compose::Compose;
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::people;
 use crate::presence;
 use crate::settings_view::Page;
@@ -330,7 +331,7 @@ impl Shell {
             move |menu, _, _| {
                 let place = |label: &'static str, glyph: Glyph, page: Option<Main>| {
                     let shell = shell.clone();
-                    PopupMenuItem::new(label)
+                    PopupMenuItem::new(tr(label))
                         .icon(glyph.icon())
                         .on_click(move |_, window, cx: &mut App| {
                             let _ = shell.update(cx, |shell, cx| match &page {
@@ -341,7 +342,7 @@ impl Shell {
                         })
                 };
                 menu.min_w(px(200.0))
-                    .label("Apps")
+                    .label(tr("Apps"))
                     .item(place("Chat", Glyph::MESSAGE, None))
                     .item(place("Calendar", Glyph::CALENDAR, Some(Main::Calendar)))
                     .item(place("Settings", Glyph::SETTINGS, Some(Main::Settings)))
@@ -402,7 +403,7 @@ impl Shell {
         .dropdown_menu(move |menu, _, _| {
             let act = |label: SharedString, glyph: Glyph, run: fn(&mut Shell, &mut Window, &mut Context<Shell>)| {
                 let shell = shell.clone();
-                PopupMenuItem::new(label)
+                PopupMenuItem::new(tr_shared(label))
                     .icon(glyph.icon())
                     .on_click(move |_, window, cx: &mut App| {
                         let _ = shell.update(cx, |shell, cx| run(shell, window, cx));
@@ -413,7 +414,7 @@ impl Shell {
                     shell.open_settings_page(Page::General, window, cx);
                 }))
                 .separator()
-                .label(SharedString::from(format!("Zoom: {zoom}%")))
+                .label(SharedString::from(trf("Zoom: {0}%", &[&zoom])))
                 .item(
                     act("Zoom in".into(), Glyph::ZOOM_IN, |shell, _, cx| {
                         shell.step_font(Some(1), cx);
@@ -469,9 +470,11 @@ impl Shell {
         });
         let tip: SharedString = match (&tile, failed) {
             (Some((name, detail, _)), false) => format!("{name}\n{detail}").into(),
-            (Some((name, detail, _)), true) => format!("{name}\n{detail}\nThe last status report failed").into(),
-            (None, false) => "Your account and status".into(),
-            (None, true) => "Your account and status (the last report failed)".into(),
+            (Some((name, detail, _)), true) => {
+                format!("{name}\n{detail}\n{}", tr("The last status report failed")).into()
+            }
+            (None, false) => tr("Your account and status").into(),
+            (None, true) => tr("Your account and status (the last report failed)").into(),
         };
         let open = self.status_menu && self.status_anchor == super::MenuAnchor::TitleBar;
         let avatar = div()

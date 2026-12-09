@@ -232,7 +232,7 @@ impl CodeCard {
                     .flex_1()
                     .min_w_0()
                     .text_sm()
-                    .child(self.block.label()),
+                    .child(crate::l10n::tr_shared(self.block.label().into())),
             )
             .child(selected_by("rich-code-copy", copy))
             .into_any_element()

@@ -24,6 +24,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::Shell;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::meeting_alert::{MeetingAlert, StartedCard};
 use crate::meeting_reminder::{self, MeetingReminders, ReminderCard, SNOOZE_CHOICES, Stage};
 use crate::notify::{DEFAULT_ACTION, JOIN_ACTION};
@@ -284,8 +285,8 @@ fn anchor_of(position: ToastPosition) -> Anchor {
 fn more_button(held: usize, all_shown: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let (label, show_all) = match (held, all_shown) {
         (0, false) => return None,
-        (_, true) => ("Show fewer".to_owned(), false),
-        (held, false) => (format!("+{held} more"), true),
+        (_, true) => (tr("Show fewer").to_owned(), false),
+        (held, false) => (trf("+{0} more", &[&held]), true),
     };
     Some(
         div()
@@ -401,7 +402,7 @@ fn join_button(id: &'static str, on_click: impl Fn(&mut App) + 'static) -> AnyEl
             .primary()
             .small()
             .icon(Glyph::VIDEO.icon())
-            .label("Join")
+            .label(tr("Join"))
             .on_click(move |_, _, cx| on_click(cx)),
     )
     .into_any_element()
@@ -430,7 +431,7 @@ fn started_card(card: StartedCard, alert: &Entity<MeetingAlert>, look: (Palette,
                     .outline()
                     .small()
                     .icon(Glyph::MESSAGE.icon())
-                    .label("Message")
+                    .label(tr("Message"))
                     .on_click(move |_, _, cx| open(cx)),
             )
             .into_any_element(),
@@ -478,7 +479,7 @@ fn reminder_card(
             Button::new("meeting-reminder-dismiss")
                 .outline()
                 .small()
-                .label("Dismiss")
+                .label(tr("Dismiss"))
                 .on_click(move |_, _, cx| reminders.update(cx, |reminders, cx| reminders.dismiss(&occasion, cx))),
         )
         .into_any_element()
@@ -526,7 +527,7 @@ fn snooze_button(
         Button::new("meeting-reminder-snooze")
             .outline()
             .small()
-            .label("Snooze")
+            .label(tr("Snooze"))
             .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)))
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 choices.iter().fold(menu.min_w(px(160.0)), |menu, minutes| {

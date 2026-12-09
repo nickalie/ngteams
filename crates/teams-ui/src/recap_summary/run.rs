@@ -12,6 +12,7 @@ use std::time::Duration;
 use super::{
     FIX_REQUEST, Input, Line, Made, instructions, notes_instructions, parse, sections, stamp, transcript_text,
 };
+use crate::l10n::{tr, trf};
 use crate::local_ai::{Backend, Failure, Launch, Model, Target, Tool, Work, cap};
 
 /// The longest notes kept of one section.
@@ -57,9 +58,11 @@ impl Stage {
     #[must_use]
     pub fn words(self) -> String {
         match self {
-            Self::Summarizing => "Reading the transcript\u{2026}".to_owned(),
-            Self::Condensing { section, of } => format!("Reading part {section} of {of} of the transcript\u{2026}"),
-            Self::Writing => "Writing the summary\u{2026}".to_owned(),
+            Self::Summarizing => tr("Reading the transcript\u{2026}").to_owned(),
+            Self::Condensing { section, of } => {
+                trf("Reading part {0} of {1} of the transcript\u{2026}", &[&section, &of])
+            }
+            Self::Writing => tr("Writing the summary\u{2026}").to_owned(),
         }
     }
 }

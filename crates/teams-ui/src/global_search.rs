@@ -23,7 +23,6 @@
 //!   their conversations), `search closed`; never a query or a text.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -48,6 +47,7 @@ use crate::chat_list::{ChatList, ChatRow, RowKind};
 use crate::chat_translate::{Lookup, Previews};
 use crate::clock::{self, HourCycle};
 use crate::icons::Glyph;
+use crate::l10n::{dates, tr, trf};
 use crate::people::{self, Picture};
 use crate::profile_card::{self, CardAsks, CardOf, Click};
 use crate::search::{self, Hit, HitTarget};
@@ -317,7 +317,7 @@ impl GlobalSearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(PLACEHOLDER)));
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this: &mut Self, _, event: &InputEvent, window, cx| {
                 this.on_input(event, window, cx);
@@ -483,8 +483,8 @@ impl GlobalSearch {
         if mode != self.mode {
             self.mode = mode;
             let placeholder = match mode {
-                Mode::Search => PLACEHOLDER,
-                Mode::GoTo => GOTO_PLACEHOLDER,
+                Mode::Search => tr(PLACEHOLDER),
+                Mode::GoTo => tr(GOTO_PLACEHOLDER),
             };
             self.input.update(cx, |input, cx| {
                 input.set_placeholder(placeholder, window, cx);
@@ -633,7 +633,7 @@ impl GlobalSearch {
         if self.mode == Mode::GoTo {
             self.mode = Mode::Search;
             self.input
-                .update(cx, |input, cx| input.set_placeholder(PLACEHOLDER, window, cx));
+                .update(cx, |input, cx| input.set_placeholder(tr(PLACEHOLDER), window, cx));
             self.clear_box(window, cx);
         }
         self.close_suggestions(cx);
@@ -969,11 +969,11 @@ impl GlobalSearch {
 /// A message the service found, as a hit: its chat named as the list names it (else as the service does).
 fn service_hit(message: &FoundMessage, list: &ChatList, me: &str) -> Hit {
     let chat = list.row(&message.conversation).map_or_else(
-        || SharedString::from(message.to.clone().unwrap_or_else(|| "Chat".to_owned())),
+        || SharedString::from(message.to.clone().unwrap_or_else(|| tr("Chat").to_owned())),
         |row| row.name.clone(),
     );
     let sender = match (&message.sender_mri, &message.sender_name) {
-        (Some(mri), _) if mri == me => SharedString::from(search::YOU),
+        (Some(mri), _) if mri == me => SharedString::from(tr(search::YOU)),
         (_, Some(name)) => name.clone().into(),
         _ => SharedString::default(),
     };
@@ -1251,7 +1251,7 @@ impl Render for GlobalSearch {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.input).appearance(false).aria_label("Search")),
+                    .child(Input::new(&self.input).appearance(false).aria_label(tr("Search"))),
             )
             .children(clear)
     }
@@ -1365,14 +1365,14 @@ fn suggestion_content(suggestion: &Suggestion, query: &str, palette: Palette) ->
                 .text_sm()
                 .text_color(rgb(palette.brand))
                 .child(if query.is_empty() {
-                    "Search messages, files and more".to_owned()
+                    tr("Search messages, files and more").to_owned()
                 } else {
-                    format!("Search for \u{201c}{query}\u{201d}")
+                    trf("Search for \u{201c}{0}\u{201d}", &[&query])
                 })
                 .child(div().flex_1())
-                .child("Press")
+                .child(tr("Press"))
                 .child(Kbd::new(gpui::Keystroke::parse("enter").unwrap_or_default()).outline())
-                .child("to view all results")
+                .child(tr("to view all results"))
                 .into_any_element(),
         ],
     }
@@ -1408,7 +1408,7 @@ pub fn dropdown(search: &Entity<GlobalSearch>, palette: Palette, window: &Window
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.muted_foreground))
-                    .child(label)
+                    .child(tr(label))
                     .into_any_element(),
             );
         }
@@ -1429,11 +1429,11 @@ pub fn dropdown(search: &Entity<GlobalSearch>, palette: Palette, window: &Window
                 .py_3()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(if query.is_empty() {
+                .child(tr(if query.is_empty() {
                     "Type a name or words to search for"
                 } else {
                     "No chat or channel goes by that name"
-                })
+                }))
                 .into_any_element(),
         );
     }
@@ -1485,7 +1485,7 @@ fn chips(search: &Entity<GlobalSearch>, palette: Palette) -> gpui::Div {
             .cursor_pointer()
             .hover(move |chip| chip.bg(rgb(palette.hover)))
             .on_click(move |_, _, cx| search.update(cx, |this, cx| this.show_results(tab, cx)))
-            .child(tab.label())
+            .child(tr(tab.label()))
     });
     div()
         .flex()
@@ -1634,7 +1634,7 @@ fn tabs(search: &Entity<GlobalSearch>, shown: Tab, palette: Palette) -> gpui::Di
                 }
             })
             .on_click(move |_, _, cx| search.update(cx, |this, cx| this.set_tab(tab, cx)))
-            .child(tab.label())
+            .child(tr(tab.label()))
     });
     div()
         .flex_none()
@@ -1666,13 +1666,13 @@ fn section(title: &'static str, tab: Tab, shown: Tab, search: &Entity<GlobalSear
             .cursor_pointer()
             .hover(gpui::Styled::underline)
             .on_click(move |_, _, cx| search.update(cx, |this, cx| this.set_tab(tab, cx)))
-            .child("See all")
+            .child(tr("See all"))
     });
     div()
         .pt_3()
         .flex()
         .items_center()
-        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(tr(title)))
         .children(all)
 }
 
@@ -1804,12 +1804,17 @@ fn file_row(at: usize, file: &FoundFile, palette: Palette) -> AnyElement {
         let when = file
             .modified_ms
             .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|time| time.with_timezone(&Local).format(" on %B %-d, %Y").to_string())
-            .unwrap_or_default();
+            .map(|time| {
+                let time = time.with_timezone(&Local);
+                time.format(&dates::localize(tr("%B %-d, %Y"), &time)).to_string()
+            });
         if !detail.is_empty() {
             detail.push_str(" · ");
         }
-        let _ = write!(detail, "Modified by {by}{when}");
+        detail.push_str(&match when {
+            Some(when) => trf("Modified by {0} on {1}", &[by, &when]),
+            None => trf("Modified by {0}", &[by]),
+        });
     }
     let snippet: SharedString = file.snippet.clone().into();
     card(format!("search-file-{at}"), palette)
@@ -1861,18 +1866,18 @@ fn place_row(
 /// The results while the tab has none: searching, failed, or nothing found.
 fn empty_results(loading: bool, failed: bool, query: &str, palette: Palette) -> gpui::Div {
     let (glyph, title, hint): (_, SharedString, _) = if loading {
-        (Glyph::LOADING, "Searching…".into(), "")
+        (Glyph::LOADING, tr("Searching…").into(), "")
     } else if failed {
         (
             Glyph::CIRCLE_ALERT,
-            "The search didn't answer".into(),
-            "Check the connection, then try another tab or search again",
+            tr("The search didn't answer").into(),
+            tr("Check the connection, then try another tab or search again"),
         )
     } else {
         (
             Glyph::SEARCH,
-            format!("We couldn't find any results for '{query}'").into(),
-            "Check for spelling or try searching for another term",
+            trf("We couldn't find any results for '{0}'", &[&query]).into(),
+            tr("Check for spelling or try searching for another term"),
         )
     };
     div()

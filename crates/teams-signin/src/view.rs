@@ -373,9 +373,11 @@ impl Render for SignInView {
         let note = if self.run.is_none() {
             None
         } else if let Some(problem) = &self.problem {
-            Some(format!("The sign-in page didn't load: {problem}"))
+            Some(teams_l10n::trf("The sign-in page didn't load: {0}", &[problem]))
         } else {
-            self.frame.is_none().then(|| "Loading the sign-in page…".to_owned())
+            self.frame
+                .is_none()
+                .then(|| teams_l10n::tr("Loading the sign-in page…").to_owned())
         };
         let mut root = div()
             .id("signin-page")

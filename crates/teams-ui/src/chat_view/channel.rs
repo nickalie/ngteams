@@ -28,6 +28,7 @@ use teams_store::Message;
 use crate::clock::{self, HourCycle};
 use crate::forwarded::OnOpen;
 use crate::icons::Glyph;
+use crate::l10n::{dates, plural, tr, trf};
 use crate::people::Face;
 use crate::theme::Palette;
 
@@ -163,12 +164,12 @@ impl ChannelLooks {
         let title = text("meetingtitle").or_else(|| {
             self.place
                 .as_ref()
-                .map(|(_, channel)| format!("Meeting in \"{channel}\""))
+                .map(|(_, channel)| trf("Meeting in \"{0}\"", &[channel]))
         })?;
         let ended = message.content.contains("<callEventType>callEnded</callEventType>")
             || xml_text(&message.content, "callId").is_some_and(|call| self.ended_calls.contains(&call));
         if ended {
-            return Some(Err(format!("{title} ended")));
+            return Some(Err(trf("{0} ended", &[&title])));
         }
         Some(match text("organizerId").zip(text("tenantId")) {
             Some((organizer_id, tenant_id)) => Ok(MeetingCall {
@@ -214,12 +215,11 @@ pub(super) fn replies_line(
             .child(avatar);
         if at == 0 { tile } else { tile.ml(px(-6.0)) }
     });
-    let label = if replies.count == 1 {
-        "1 reply".to_owned()
-    } else {
-        format!("{} replies", replies.count)
-    };
-    let last = format!("Last reply {}", clock::message_time(replies.last, &Local::now(), cycle));
+    let label = plural(replies.count as u64, "{0} reply", "{0} replies");
+    let last = trf(
+        "Last reply {0}",
+        &[&clock::message_time(replies.last, &Local::now(), cycle)],
+    );
     let selector = format!("replies-{post}");
     div()
         .id(SharedString::from(selector.clone()))
@@ -263,9 +263,9 @@ pub(super) fn meeting_card(
     };
     let clock_of = |at: chrono::DateTime<Local>| at.format(cycle.time_of_day()).to_string();
     let day = if card.cancelled {
-        start.format("%A, %b %-d").to_string()
+        start.format(&dates::localize(tr("%A, %b %-d"), &start)).to_string()
     } else {
-        start.format("%A").to_string()
+        start.format(&dates::localize("%A", &start)).to_string()
     };
     let mut when = format!("{day}, {} - {}", clock_of(start), clock_of(end));
     if let Some(location) = &card.location {
@@ -287,7 +287,11 @@ pub(super) fn meeting_card(
                 .font_weight(gpui::FontWeight::BOLD)
                 .child(start.format("%-d").to_string()),
         )
-        .child(div().text_xs().child(start.format("%b").to_string().to_uppercase()));
+        .child(
+            div()
+                .text_xs()
+                .child(start.format(&dates::localize("%b", &start)).to_string().to_uppercase()),
+        );
     let title = div().font_weight(gpui::FontWeight::BOLD).child(card.title.clone());
     let title = if card.cancelled { title.line_through() } else { title };
     let place = card
@@ -301,7 +305,7 @@ pub(super) fn meeting_card(
             &selector,
             Button::new(SharedString::from(selector.clone()))
                 .icon(Glyph::PENCIL.icon())
-                .label("Edit")
+                .label(tr("Edit"))
                 .outline()
                 .small()
                 .on_click(edit),
@@ -358,7 +362,7 @@ pub(super) fn meeting_call_card(
         crate::icons::selected_by(
             &selector,
             crate::icons::icon_button(SharedString::from(selector.clone()), Glyph::VIDEO, "Join the meeting")
-                .label("Join")
+                .label(tr("Join"))
                 .primary()
                 .on_click(join),
         )
@@ -412,7 +416,7 @@ pub(super) fn meeting_call_card(
                                 .text_xs()
                                 .text_color(rgb(palette.muted_foreground))
                                 .truncate()
-                                .child(format!("Started {started}")),
+                                .child(trf("Started {0}", &[&started])),
                         ),
                 ),
         )

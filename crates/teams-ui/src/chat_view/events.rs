@@ -27,6 +27,7 @@ use super::{
 use crate::clock::HourCycle;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::{PictureSource, PictureState, thumbnail};
+use crate::l10n::tr;
 use crate::meeting_recap::{CONTENT, RecapCard, TRANSCRIPT};
 use crate::rich_text::tint;
 use crate::system_message::{EventIcon, EventLine, Span, expiry_clause, is_meeting_chat};
@@ -145,7 +146,7 @@ fn unverified_mark(id: String, palette: Palette) -> AnyElement {
         .flex_none()
         .text_color(rgb(palette.muted_foreground))
         .child(Glyph::UNVERIFIED.icon().size(px(14.0)))
-        .tooltip(|window, cx| Tooltip::new(UNVERIFIED).build(window, cx))
+        .tooltip(|window, cx| Tooltip::new(tr(UNVERIFIED)).build(window, cx))
         .into_any_element()
 }
 
@@ -375,7 +376,7 @@ impl ChatView {
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.muted_foreground))
-                    .child(CONTENT),
+                    .child(tr(CONTENT)),
             )
             .children(card.transcript.then(|| Self::transcript_chip(item, card, cx)));
         let picture = card.has_picture().then(|| self.recap_picture(item, card, palette, cx));
@@ -421,7 +422,7 @@ impl ChatView {
         } else {
             own.or(chat)
         }
-        .unwrap_or_else(|| crate::system_message::MEETING.into());
+        .unwrap_or_else(|| tr(crate::system_message::MEETING).into());
         let line = card.span_line(&Local, crate::clock::cycle(cx));
         let share = card.share_link(&self.conversation).map(|link| {
             let button = icon_button(
@@ -432,14 +433,14 @@ impl ChatView {
             .dropdown_menu(move |menu, _, _| {
                 let copied = link.clone();
                 menu.item(
-                    crate::recap_view::menu_row("recap-card-copy", Glyph::LINK, "Copy link")
+                    crate::recap_view::menu_row("recap-card-copy", Glyph::LINK, tr("Copy link"))
                         .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()))),
                 )
             });
             selected_by(format!("recap-card-share-{}", item.id), button)
         });
         let view = Button::new(SharedString::from(format!("view-recap-{}", item.id)))
-            .label(VIEW_RECAP)
+            .label(tr(VIEW_RECAP))
             .primary()
             .with_size(gpui_component::Size::Large)
             .on_click(recap_opener(card, RecapOpen::Recap, cx));
@@ -477,7 +478,7 @@ impl ChatView {
     fn transcript_chip(item: &MessageItem, card: &RecapCard, cx: &mut Context<Self>) -> AnyElement {
         let chip = Button::new(SharedString::from(format!("recap-card-transcript-{}", item.id)))
             .icon(Glyph::TRANSCRIPT.icon())
-            .label(TRANSCRIPT)
+            .label(tr(TRANSCRIPT))
             .outline()
             .on_click(recap_opener(card, RecapOpen::Transcript, cx));
         div()
@@ -542,7 +543,7 @@ impl ChatView {
             picture = picture
                 .cursor_pointer()
                 .role(gpui::accesskit::Role::Button)
-                .aria_label(PLAY_RECORDING)
+                .aria_label(tr(PLAY_RECORDING))
                 .on_click(recap_opener(card, RecapOpen::Play, cx));
             // a stop on Tab: Enter or Space plays the recording in the recap, as a click does
             crate::keyboard::stop(

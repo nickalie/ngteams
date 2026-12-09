@@ -26,6 +26,7 @@ use futures_util::future::BoxFuture;
 use gpui::{App, AsyncApp, SystemNotification, SystemNotificationAction, SystemNotificationResponse, WeakEntity};
 
 use super::Desktop;
+use crate::l10n::tr;
 use crate::notify::{
     ANSWER_ACTION, BannerFiles, DECLINE_ACTION, DEFAULT_ACTION, DISMISS_ACTION, JOIN_ACTION, Notice, NoticeKind,
     NotificationServer, SNOOZE_ACTION,
@@ -126,13 +127,13 @@ fn system_notification(notice: &Notice, tag: String) -> SystemNotification {
             },
             SystemNotificationAction {
                 id: DECLINE_ACTION.into(),
-                label: "Decline".into(),
+                label: tr("Decline").into(),
             },
         ]
     } else if notice.kind == NoticeKind::Meeting {
         vec![SystemNotificationAction {
             id: JOIN_ACTION.into(),
-            label: "Join".into(),
+            label: tr("Join").into(),
         }]
     } else if notice.kind == NoticeKind::Reminder {
         [
@@ -143,7 +144,7 @@ fn system_notification(notice: &Notice, tag: String) -> SystemNotification {
         .into_iter()
         .map(|(id, label)| SystemNotificationAction {
             id: id.into(),
-            label: label.into(),
+            label: tr(label).into(),
         })
         .collect()
     } else {

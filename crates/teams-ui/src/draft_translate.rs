@@ -49,7 +49,12 @@ pub fn matching(query: &str) -> Vec<&'static str> {
     COMMON_LANGUAGES
         .iter()
         .copied()
-        .filter(|name| query.is_empty() || name.to_lowercase().contains(&query) || Some(*name) == coded)
+        .filter(|name| {
+            query.is_empty()
+                || name.to_lowercase().contains(&query)
+                || crate::l10n::tr(name).to_lowercase().contains(&query)
+                || Some(*name) == coded
+        })
         .collect()
 }
 
@@ -226,7 +231,7 @@ fn ask(session: &mut dyn Session, request: &Request, stop: &AtomicBool) -> Outco
     .ok_or_else(|| {
         request.target.named(Failure::Stopped(
             request.backend,
-            Some("its answer didn't keep the message's formatting.".to_owned()),
+            Some(crate::l10n::tr("its answer didn't keep the message's formatting.").to_owned()),
         ))
     })
 }

@@ -12,6 +12,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::switch::Switch;
 
+use crate::l10n::tr;
 use crate::settings::{Settings, SettingsModel};
 use crate::theme;
 
@@ -44,7 +45,7 @@ impl FirstRun {
             .child(
                 Switch::new(id)
                     .checked(checked)
-                    .label(label)
+                    .label(tr(label))
                     .on_click(move |checked: &bool, _, cx| {
                         let checked = *checked;
                         model.update(cx, |model, cx| model.change(|settings| set(settings, checked), cx));
@@ -74,12 +75,12 @@ impl Render for FirstRun {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("What this app sends on its own"),
+                    .child(tr("What this app sends on its own")),
             )
-            .child(div().text_sm().child(
+            .child(div().text_sm().child(tr(
                 "These go out without you clicking anything. Nothing of them is sent until you confirm; you can change \
                  each later in Settings.",
-            ))
+            )))
             .child(self.switch(
                 "send-typing",
                 "Typing indicators while you type",
@@ -102,13 +103,13 @@ impl Render for FirstRun {
                 div()
                     .debug_selector(|| "first-run-calls".to_owned())
                     .text_sm()
-                    .child(CALLS_NOTE),
+                    .child(tr(CALLS_NOTE)),
             )
             .child(
                 div().debug_selector(|| "first-run-confirm".to_owned()).child(
                     Button::new("first-run-confirm")
                         .primary()
-                        .label("Confirm")
+                        .label(tr("Confirm"))
                         .on_click(move |_, _, cx| model.update(cx, SettingsModel::confirm_first_run)),
                 ),
             )

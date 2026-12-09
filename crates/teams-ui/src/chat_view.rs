@@ -142,6 +142,7 @@ use crate::compose::{self, Compose, ComposeEvent, ComposeParts, Quoted};
 use crate::files;
 use crate::forwarded::{self, ForwardOrigin, Original};
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
+use crate::l10n::{dates, tr, trf};
 use crate::link_preview;
 use crate::meeting_recap::{self, RecapCard};
 use crate::models::Models;
@@ -971,10 +972,10 @@ pub enum Item {
 #[must_use]
 pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        _ if day.year() == today.year() => day.format("%A, %-d %B").to_string(),
-        _ => day.format("%A, %-d %B %Y").to_string(),
+        0 => tr("Today").to_owned(),
+        1 => tr("Yesterday").to_owned(),
+        _ if day.year() == today.year() => day.format(&dates::localize("%A, %-d %B", &day)).to_string(),
+        _ => day.format(&dates::localize("%A, %-d %B %Y", &day)).to_string(),
     }
 }
 
@@ -2224,9 +2225,9 @@ impl ChatView {
         let names = self.typing(cx);
         match names.as_slice() {
             [] => None,
-            [one] => Some(format!("{one} is typing…")),
-            [one, two] => Some(format!("{one} and {two} are typing…")),
-            _ => Some("Several people are typing…".to_owned()),
+            [one] => Some(trf("{0} is typing…", &[one])),
+            [one, two] => Some(trf("{0} and {1} are typing…", &[one, two])),
+            _ => Some(tr("Several people are typing…").to_owned()),
         }
     }
 
@@ -2563,7 +2564,7 @@ impl ChatView {
                 compose.know_bots(bots);
                 compose.edit(id, loaded, window, cx);
             }
-            Err(why) => compose.show_problem(format!("This message can't be edited here: {why}"), cx),
+            Err(why) => compose.show_problem(trf("This message can't be edited here: {0}", &[&why]), cx),
         });
     }
 
@@ -3591,7 +3592,7 @@ impl ChatView {
     /// A person's name: "You" for the account, else the engine's, else their MRI.
     fn name_of(&self, mri: &str) -> String {
         if mri == self.core.me() {
-            return "You".to_owned();
+            return tr("You").to_owned();
         }
         self.shown(mri).and_then(|shown| shown.name.as_ref()).map_or_else(
             // a bot is never named by its MRI
@@ -3626,7 +3627,7 @@ impl ChatView {
     /// the message's own, else the engine's other names, else their MRI.
     fn sender_of(&self, message: &Message) -> (String, bool) {
         let Some(sender) = message.sender.as_deref() else {
-            return ("Unknown".to_owned(), false);
+            return (tr("Unknown").to_owned(), false);
         };
         // Teams names a bot by its app, not by the name that its message carries
         if let Some(app) = self.bot_faces.apps.get(sender) {
@@ -3855,7 +3856,7 @@ impl ChatView {
         let (subject, email) = self.post_parts(message, &body);
         let (sender_name, named) = self.sender_of(message);
         let sender_name = match &email {
-            Some(_) => format!("{sender_name} {VIA_EMAIL}"),
+            Some(_) => format!("{sender_name} {}", tr(VIA_EMAIL)),
             None => sender_name,
         };
         let picture = message
@@ -4910,7 +4911,7 @@ impl ChatView {
             }
         };
         let confirm = Button::new(yes)
-            .label(label)
+            .label(tr(label))
             .primary()
             .with_size(Size::XSmall)
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -4921,7 +4922,7 @@ impl ChatView {
                 }
             }));
         let cancel = Button::new("confirm-cancel")
-            .label("Cancel")
+            .label(tr("Cancel"))
             .ghost()
             .with_size(Size::XSmall)
             .on_click(cx.listener(|this, _, window, cx| this.cancel_confirmation(window, cx)));
@@ -4950,7 +4951,7 @@ impl ChatView {
                 .text_sm()
                 .border_t_1()
                 .border_color(rgb(palette.border))
-                .child(question)
+                .child(tr(question))
                 .child(div().debug_selector(move || yes.to_owned()).child(confirm))
                 .child(div().debug_selector(|| "confirm-cancel".to_owned()).child(cancel))
                 .into_any_element(),
@@ -5657,7 +5658,7 @@ fn menu_entry(
     let selector = format!("action-{}", action.name());
     let face = (
         action.glyph().icon().size(px(14.0)).into_any_element(),
-        SharedString::from(action.label()),
+        SharedString::from(tr(action.label())),
     );
     let entry = Entry {
         id: selector.into(),
@@ -5745,7 +5746,7 @@ fn note_line(note: &Note, palette: Palette, cx: &mut Context<ChatView>) -> AnyEl
         div().debug_selector(move || format!("send-again-{row}")).child(
             Button::new(ElementId::Name(format!("send-again-{row}").into()))
                 .icon(Glyph::REFRESH.icon())
-                .label("Send again")
+                .label(tr("Send again"))
                 .ghost()
                 .with_size(Size::XSmall)
                 .on_click(cx.listener(move |this, _, _, cx| this.send_again(row, cx))),
@@ -5861,7 +5862,7 @@ fn new_post_mark(id: &str, palette: Palette) -> AnyElement {
         .text_color(rgb(palette.on_brand))
         .text_xs()
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(NEW_POST)
+        .child(tr(NEW_POST))
         .into_any_element()
 }
 
@@ -6252,10 +6253,11 @@ fn top_row(history: History, place: &Place, palette: Palette, cx: &mut Context<C
         (Place::Channel, History::Complete) => "This is the beginning of the channel",
         _ => history.label(),
     };
+    let label = tr(label);
     let again = history.again().map(|label| {
         div().debug_selector(|| "load-older".to_owned()).child(
             Button::new("load-older-again")
-                .label(label)
+                .label(tr(label))
                 .ghost()
                 .with_size(Size::XSmall)
                 .on_click(cx.listener(|this, _, _, cx| this.load_older(cx))),
@@ -6299,7 +6301,7 @@ fn new_messages_row(place: &Place, palette: Palette) -> AnyElement {
         .child(
             div()
                 .debug_selector(move || format!("new-messages-label {label}"))
-                .child(label),
+                .child(tr(label)),
         )
         .child(rule())
         .into_any_element()
@@ -6370,7 +6372,7 @@ fn app_mark(id: &str, palette: Palette) -> gpui::Div {
         .border_1()
         .border_color(rgb(palette.border))
         .text_xs()
-        .child(APP_MARK)
+        .child(tr(APP_MARK))
 }
 
 /// The top of an email post's card ([`email::head`]): its sender with its time and marks (Teams' "New" on a
@@ -6407,12 +6409,12 @@ pub const TRANSLATING: &str = "Translating…";
 fn translating_mark(id: &str, palette: Palette, cx: &App) -> AnyElement {
     let selector = format!("translation-mark-{id}");
     let label: AnyElement = if crate::motion::on(cx) {
-        ShimmerText::new(TRANSLATING)
+        ShimmerText::new(tr(TRANSLATING))
             .id(SharedString::from(format!("translating-{id}")))
             .highlight_color(rgb(palette.brand))
             .into_any_element()
     } else {
-        div().child(TRANSLATING).into_any_element()
+        div().child(tr(TRANSLATING)).into_any_element()
     };
     div()
         .debug_selector(move || selector.clone())
@@ -6444,9 +6446,9 @@ fn translation_mark(item: &MessageItem, palette: Palette, cx: &mut Context<ChatV
         Mark::Translated { tip } => (tip.clone(), palette.muted_foreground, true),
         Mark::Original { tip } => (tip.clone(), palette.brand, true),
         Mark::Waiting => return Some(translating_mark(&id, palette, cx)),
-        Mark::Failed => ("This message couldn't be translated".into(), theme::DANGER, false),
+        Mark::Failed => (tr("This message couldn't be translated").into(), theme::DANGER, false),
         Mark::Stopped { why } => (
-            format!("This message wasn't translated. {why} Select to try again.").into(),
+            trf("This message wasn't translated. {0} Select to try again.", &[why]).into(),
             theme::DANGER,
             true,
         ),
@@ -6491,7 +6493,7 @@ fn forward_header(item: &MessageItem, palette: Palette, cx: &mut Context<ChatVie
 
 /// "Edited", beside a message's time.
 fn edited_mark() -> gpui::Div {
-    div().debug_selector(|| "edited".to_owned()).child("Edited")
+    div().debug_selector(|| "edited".to_owned()).child(tr("Edited"))
 }
 
 /// A message as the trace last told it.
@@ -6864,7 +6866,7 @@ fn web_line(selector: &str, note: &'static str, id: &str, link: String, palette:
     let selector = selector.to_owned();
     let open = format!("open-on-the-web-{id}");
     let button = Button::new(SharedString::from(open.clone()))
-        .label(OPEN_ON_THE_WEB)
+        .label(tr(OPEN_ON_THE_WEB))
         .ghost()
         .with_size(Size::XSmall)
         .on_click(move |_, _, cx| cx.open_url(&link));
@@ -6883,7 +6885,7 @@ fn muted(text: &'static str, palette: Palette) -> AnyElement {
     div()
         .italic()
         .text_color(rgb(palette.muted_foreground))
-        .child(text)
+        .child(tr(text))
         .into_any_element()
 }
 
@@ -6948,7 +6950,7 @@ fn add_reaction_pill(item: &MessageItem, palette: Palette, cx: &mut Context<Chat
     pill(ElementId::Name(format!("reactions-add-{}", item.id).into()), palette)
         .debug_selector(|| "reactions-add".to_owned())
         .border_color(rgb(palette.border))
-        .tooltip(|window, cx| Tooltip::new("Add reaction").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new(tr("Add reaction")).build(window, cx))
         .on_click(cx.listener(move |this, _, window, cx| {
             this.act(MessageAction::React, &message, window, cx);
             this.open_more(window, cx);
@@ -7070,7 +7072,7 @@ impl ChatView {
                 .child(
                     Button::new("jump-to-newest")
                         .icon(Glyph::ARROW_DOWN.icon())
-                        .label("Jump to newest")
+                        .label(tr("Jump to newest"))
                         .primary()
                         .rounded(ButtonRounded::Large)
                         .small()

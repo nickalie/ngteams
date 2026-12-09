@@ -412,7 +412,7 @@ impl CallWindows {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("Call".into()),
+                title: Some(crate::l10n::tr("Call").into()),
                 ..TitlebarOptions::default()
             }),
             app_id: Some(self.app_id.clone()),

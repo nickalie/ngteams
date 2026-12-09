@@ -6,6 +6,7 @@ use teams_core::NOTES;
 
 use super::{ChatView, History};
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 
 /// The title of the empty notes, as Teams words it.
@@ -46,7 +47,7 @@ impl ChatView {
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.foreground))
-                    .child(NOTES_INTRO_TITLE),
+                    .child(tr(NOTES_INTRO_TITLE)),
             )
             .child(
                 div()
@@ -55,7 +56,7 @@ impl ChatView {
                     .text_sm()
                     .text_center()
                     .text_color(rgb(palette.foreground))
-                    .child(NOTES_INTRO_TEXT),
+                    .child(tr(NOTES_INTRO_TEXT)),
             );
         Some(
             div()

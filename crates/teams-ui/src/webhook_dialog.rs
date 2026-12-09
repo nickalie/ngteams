@@ -30,6 +30,7 @@ use teams_store::Team;
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, Spinning as _, selected_by};
+use crate::l10n::tr;
 use crate::team_app_dialogs::picture_format;
 use crate::team_dialogs::{TeamDialogEvent, buttons, selected_by_full, surface, title};
 use crate::theme::{self, Palette};
@@ -40,7 +41,7 @@ pub const INTRO: &str = "Outgoing webhooks allow you to send commands to service
                          recommends that you only integrate with trusted systems. ";
 
 /// The intro's link words and what follows them.
-const LEARN_MORE: (&str, &str) = ("Click to learn more", " about outgoing webhooks.");
+const LEARN_MORE: (&str, &str) = ("Click to learn more", "{0} about outgoing webhooks.");
 
 /// Where "Click to learn more" leads: Microsoft's page on outgoing webhooks.
 pub const LEARN_MORE_URL: &str =
@@ -321,7 +322,7 @@ impl WebhookDialog {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose".into()),
+            prompt: Some(tr("Choose").into()),
             ..PathPromptOptions::default()
         });
         self.uploading = true;
@@ -450,7 +451,7 @@ fn field_label(words: &'static str, required: bool, palette: Palette) -> gpui::D
         .gap_1()
         .text_xs()
         .text_color(rgb(palette.muted_foreground))
-        .child(words)
+        .child(tr(words))
         .when(required, |label| {
             label.child(div().text_color(rgb(theme::DANGER)).child("*"))
         })
@@ -462,7 +463,7 @@ fn field_problem(selector: String, words: &'static str) -> gpui::Div {
         .debug_selector(move || selector.clone())
         .text_sm()
         .text_color(rgb(theme::DANGER))
-        .child(words)
+        .child(tr(words))
 }
 
 /// The mark at a field's right end: a green check, or a red alert.
@@ -484,8 +485,11 @@ fn check_mark(check: &Check, selector: &'static str) -> Option<AnyElement> {
 
 /// The intro, its "Click to learn more" a link to Microsoft's page.
 fn intro(palette: Palette) -> AnyElement {
-    let (link, after) = LEARN_MORE;
-    let range = INTRO.len()..INTRO.len() + link.len();
+    let intro = format!("{} ", tr(INTRO.trim_end()));
+    let link = tr(LEARN_MORE.0);
+    let (before, after) = tr(LEARN_MORE.1).split_once("{0}").unwrap_or(("", ""));
+    let start = intro.len() + before.len();
+    let range = start..start + link.len();
     let style = gpui::HighlightStyle {
         color: Some(rgb(palette.brand).into()),
         ..gpui::HighlightStyle::default()
@@ -496,7 +500,8 @@ fn intro(palette: Palette) -> AnyElement {
         .child(
             gpui::InteractiveText::new(
                 "webhook-intro",
-                gpui::StyledText::new(format!("{INTRO}{link}{after}")).with_highlights([(range.clone(), style)]),
+                gpui::StyledText::new(format!("{intro}{before}{link}{after}"))
+                    .with_highlights([(range.clone(), style)]),
             )
             .on_click(vec![range], |_, _, cx| cx.open_url(LEARN_MORE_URL)),
         )
@@ -568,7 +573,7 @@ impl WebhookDialog {
     fn picture_field(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let chosen: SharedString = match (&self.file_name, &self.picture) {
             (Some(name), WebhookPicture::Set(_)) => name.clone().into(),
-            _ => "No file chosen".into(),
+            _ => tr("No file chosen").into(),
         };
         let chooser = div()
             .flex()
@@ -580,7 +585,7 @@ impl WebhookDialog {
                 Button::new("webhook-upload")
                     .outline()
                     .small()
-                    .label("Choose File")
+                    .label(tr("Choose File"))
                     .disabled(self.saving || self.uploading)
                     .on_click(cx.listener(|this, _, _, cx| this.upload(cx))),
             ))
@@ -618,7 +623,7 @@ impl WebhookDialog {
                 "webhook-cancel",
                 Button::new("webhook-cancel")
                     .outline()
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .disabled(self.saving)
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ))
@@ -626,7 +631,7 @@ impl WebhookDialog {
                 "webhook-send",
                 Button::new("webhook-send")
                     .primary()
-                    .label(if self.saving { sending } else { send })
+                    .label(tr(if self.saving { sending } else { send }))
                     .spinning(self.saving)
                     .disabled(!self.can_send(cx))
                     .on_click(cx.listener(|this, _, _, cx| this.send(cx))),
@@ -641,11 +646,11 @@ impl WebhookDialog {
             .flex()
             .flex_col()
             .gap_3()
-            .child(title(if self.editing.is_some() {
+            .child(title(tr(if self.editing.is_some() {
                 "Edit an outgoing webhook"
             } else {
                 "Create an outgoing webhook"
-            }))
+            })))
             .child(intro(palette))
             .child(div().h(px(4.0)))
             .child(Self::line_field(
@@ -667,7 +672,7 @@ impl WebhookDialog {
                     .debug_selector(|| "webhook-problem".to_owned())
                     .text_sm()
                     .text_color(rgb(theme::DANGER))
-                    .child(words)
+                    .child(tr(words))
             }))
             .child(self.footer(cx))
     }
@@ -677,11 +682,11 @@ impl WebhookDialog {
             .flex()
             .flex_col()
             .gap_3()
-            .child(title("Create an outgoing webhook"))
+            .child(title(tr("Create an outgoing webhook")))
             .child(
                 div()
                     .debug_selector(|| "webhook-token-title".to_owned())
-                    .child(TOKEN_TITLE),
+                    .child(tr(TOKEN_TITLE)),
             )
             .child(field_label("Security token", false, palette))
             .child(
@@ -700,7 +705,7 @@ impl WebhookDialog {
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(TOKEN_WORDS),
+                    .child(tr(TOKEN_WORDS)),
             )
             .child(
                 div().flex().child(selected_by(
@@ -709,7 +714,7 @@ impl WebhookDialog {
                         .ghost()
                         .small()
                         .icon((if copied { Glyph::CHECK } else { Glyph::COPY }).icon())
-                        .label(if copied { "Copied!" } else { "Copy to clipboard" })
+                        .label(tr(if copied { "Copied!" } else { "Copy to clipboard" }))
                         .on_click(cx.listener(|this, _, _, cx| this.copy_token(cx))),
                 )),
             )
@@ -718,7 +723,7 @@ impl WebhookDialog {
                     "webhook-close",
                     Button::new("webhook-close")
                         .primary()
-                        .label("Close")
+                        .label(tr("Close"))
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )),
             )

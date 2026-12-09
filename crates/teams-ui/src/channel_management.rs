@@ -6,6 +6,7 @@ mod members;
 use crate::bridge::Core;
 use crate::channel_menu::{self, ChannelChoice};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::team_dialogs::{self, TeamDialogEvent};
 use crate::theme::{self, Palette};
 use gpui::prelude::FluentBuilder as _;
@@ -42,7 +43,7 @@ pub enum Mode {
 }
 impl Mode {
     fn title(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Edit => "Edit channel",
             Self::Manage => "Manage channel",
             Self::Notifications => "Channel notification settings",
@@ -51,16 +52,16 @@ impl Mode {
             Self::Restore => "Restore channel",
             Self::Delete => "Delete channel",
             Self::NewSection => "New section",
-        }
+        })
     }
     fn confirm(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Archive => "Archive",
             Self::Restore => "Restore",
             Self::Delete => "Delete",
             Self::NewSection => "Create",
             _ => "Save",
-        }
+        })
     }
 }
 
@@ -257,7 +258,7 @@ impl ChannelManagement {
                 } else {
                     channel.name.clone()
                 })
-                .placeholder("Name")
+                .placeholder(tr("Name"))
         });
         let description = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -265,8 +266,8 @@ impl ChannelManagement {
                 .auto_grow(3, 5)
                 .soft_wrap(true)
         });
-        let domains = cx.new(|cx| InputState::new(window, cx).placeholder(email::DOMAINS_PLACEHOLDER));
-        let member_search = cx.new(|cx| InputState::new(window, cx).placeholder("Type a name or email"));
+        let domains = cx.new(|cx| InputState::new(window, cx).placeholder(tr(email::DOMAINS_PLACEHOLDER)));
+        let member_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Type a name or email")));
         let inputs = [
             cx.subscribe(&member_search, |this, _, _: &InputEvent, cx| {
                 this.members.found.clear();
@@ -596,7 +597,7 @@ impl ChannelManagement {
         match result {
             Ok(()) => cx.emit(TeamDialogEvent::Changed {
                 team: self.team.id.clone(),
-                words,
+                words: tr(words),
             }),
             Err(error) => {
                 self.error = Some(
@@ -617,16 +618,16 @@ impl ChannelManagement {
     fn form(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         match self.mode {
             Mode::Edit | Mode::NewSection => {
-                let form = div().flex().flex_col().gap_2().child("Name").child(selected_by("channel-management-name", Input::new(&self.name)));
-                if self.mode == Mode::Edit { form.child("Description").child(selected_by("channel-management-description", Textarea::new(&self.description))) } else { form.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child("Create a section and move this channel into it.")) }
+                let form = div().flex().flex_col().gap_2().child(tr("Name")).child(selected_by("channel-management-name", Input::new(&self.name)));
+                if self.mode == Mode::Edit { form.child(tr("Description")).child(selected_by("channel-management-description", Textarea::new(&self.description))) } else { form.child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr("Create a section and move this channel into it."))) }
             }
             Mode::Notifications => self.notification_form(palette, cx),
             Mode::Manage => self.manage_form(palette, cx),
             Mode::Email => div(),
-            Mode::Archive => div().flex().flex_col().gap_4().child("Archiving freezes channel activity. People can still read and search its conversations and files. You can restore it later.")
+            Mode::Archive => div().flex().flex_col().gap_4().child(tr("Archiving freezes channel activity. People can still read and search its conversations and files. You can restore it later."))
                 .child(self.switch(("channel-archive-site-read-only", "Make the SharePoint site read-only for channel members"), self.site_read_only, |this, value| this.site_read_only = value, palette, cx)),
-            Mode::Restore => div().child("Restore this channel so members can post and collaborate again?"),
-            Mode::Delete => div().flex().flex_col().gap_4().child("This channel's conversations will be deleted. Files remain in SharePoint. Team owners can restore a deleted channel for 30 days.")
+            Mode::Restore => div().child(tr("Restore this channel so members can post and collaborate again?")),
+            Mode::Delete => div().flex().flex_col().gap_4().child(tr("This channel's conversations will be deleted. Files remain in SharePoint. Team owners can restore a deleted channel for 30 days."))
                 .child(self.switch(("channel-delete-confirm", "I understand that this channel will be deleted"), self.confirmed, |this, value| this.confirmed = value, palette, cx)),
         }
     }
@@ -654,7 +655,7 @@ impl ChannelManagement {
             .py_2()
             .border_b_1()
             .border_color(rgb(palette.border))
-            .child(div().flex_1().min_w_0().text_sm().child(label))
+            .child(div().flex_1().min_w_0().text_sm().child(tr(label)))
             .child(selected_by(id, control))
     }
     /// Teams' "Channel notification settings": where every new post shows, whether replies count, and following all
@@ -663,7 +664,7 @@ impl ChannelManagement {
         let fixed = self.core.read_only() || self.working.is_some();
         let off = self.notices.level == NotificationLevel::Off;
         let replies = Checkbox::new("channel-notification-replies")
-            .label("Include thread replies")
+            .label(tr("Include thread replies"))
             .checked(self.notices.include_replies)
             .disabled(fixed || off)
             .on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -685,7 +686,7 @@ impl ChannelManagement {
                             .flex_1()
                             .min_w_0()
                             .text_sm()
-                            .child("Notify me for all new messages"),
+                            .child(tr("Notify me for all new messages")),
                     )
                     .child(self.level_picker(fixed, palette, cx)),
             )
@@ -709,7 +710,7 @@ impl ChannelManagement {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(chosen.label()),
+                    .child(tr(chosen.label())),
             )
             .child(
                 Glyph::CHEVRON_DOWN
@@ -744,7 +745,7 @@ impl ChannelManagement {
             .text_color(rgb(palette.brand))
             .cursor_pointer()
             .hover(gpui::Styled::underline)
-            .child("Go to Settings")
+            .child(tr("Go to Settings"))
             .on_click(cx.listener(|this, _, _, cx| {
                 if this.working.is_none() {
                     cx.emit(TeamDialogEvent::NotificationSettings);
@@ -763,12 +764,12 @@ impl ChannelManagement {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_sm().child("Follow all new threads"))
+            .child(div().text_sm().child(tr("Follow all new threads")))
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Threads you participate in or are @mentioned in are auto-followed."),
+                    .child(tr("Threads you participate in or are @mentioned in are auto-followed.")),
             )
             .child(
                 div()
@@ -779,7 +780,7 @@ impl ChannelManagement {
                     .child(
                         div()
                             .text_color(rgb(palette.muted_foreground))
-                            .child("Choose where you get notified in settings."),
+                            .child(tr("Choose where you get notified in settings.")),
                     )
                     .child(link),
             );
@@ -794,7 +795,7 @@ impl ChannelManagement {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_sm().child(if on { "On" } else { "Off" }))
+                    .child(div().text_sm().child(tr(if on { "On" } else { "Off" })))
                     .child(selected_by("channel-notification-follow", control)),
             )
     }
@@ -806,7 +807,7 @@ impl ChannelManagement {
             .child(selected_by(
                 "channel-manage-settings",
                 Button::new("channel-manage-settings")
-                    .label("Settings")
+                    .label(tr("Settings"))
                     .selected(!self.manage_members)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.manage_members = false;
@@ -816,7 +817,7 @@ impl ChannelManagement {
             .child(selected_by(
                 "channel-manage-members",
                 Button::new("channel-manage-members")
-                    .label("Members")
+                    .label(tr("Members"))
                     .selected(self.manage_members)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.manage_members = true;
@@ -839,29 +840,29 @@ impl ChannelManagement {
         let title = div()
             .text_sm()
             .text_color(rgb(palette.muted_foreground))
-            .child(match self.channel.kind {
+            .child(tr(match self.channel.kind {
                 ChannelKind::Standard => "Standard channel · Everyone on the team has access",
                 ChannelKind::Private => "Private channel · Only channel members have access",
                 ChannelKind::Shared => "Shared channel · Access is managed by channel owners",
-            });
+            }));
         let form = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(title)
-            .child(div().text_lg().child("Channel moderation"));
+            .child(div().text_lg().child(tr("Channel moderation")));
         if self.channel.general || self.channel.kind != ChannelKind::Standard {
             return form.child(
                 div()
                     .text_sm()
-                    .child("This channel uses its team's posting permissions."),
+                    .child(tr("This channel uses its team's posting permissions.")),
             );
         }
         if !can_manage {
             return form.child(
                 div()
                     .text_sm()
-                    .child("Ask a channel owner to change the moderation settings."),
+                    .child(tr("Ask a channel owner to change the moderation settings.")),
             );
         }
         form.child(self.switch(
@@ -950,7 +951,7 @@ impl ChannelManagement {
             .child(selected_by(
                 "channel-management-cancel",
                 Button::new("channel-management-cancel")
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ));
         if self.core.read_only() || !manage_write {
@@ -960,7 +961,7 @@ impl ChannelManagement {
             "channel-management-save",
             Button::new("channel-management-save")
                 .label(if self.working.is_some() {
-                    "Saving…"
+                    tr("Saving…")
                 } else {
                     self.mode.confirm()
                 })
@@ -999,7 +1000,7 @@ impl Render for ChannelManagement {
                 .focus_trap("channel-management-trap", &self.focus);
         }
         let content = if self.loading {
-            team_dialogs::waiting("channel-management-loading", "Loading channel settings…", palette)
+            team_dialogs::waiting("channel-management-loading", tr("Loading channel settings…"), palette)
         } else {
             self.form(palette, cx)
         };
@@ -1042,7 +1043,7 @@ impl Render for ChannelManagement {
                     dialog.child(selected_by(
                         "channel-management-reload",
                         Button::new("channel-management-reload")
-                            .label("Refresh")
+                            .label(tr("Refresh"))
                             .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
                     ))
                 },
@@ -1062,7 +1063,7 @@ fn level_item(level: NotificationLevel, chosen: bool, dialog: WeakEntity<Channel
     let selector = format!("channel-notification-level-{}", level.key());
     PopupMenuItem::element(move |_, _| {
         let selector = selector.clone();
-        div().debug_selector(move || selector.clone()).child(level.label())
+        div().debug_selector(move || selector.clone()).child(tr(level.label()))
     })
     .checked(chosen)
     .on_click(move |_, _, cx| {

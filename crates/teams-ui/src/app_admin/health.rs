@@ -4,15 +4,20 @@
 use teams_auth::admin::{BotHealth, HealthState, TestActivity};
 
 use super::AppProblem;
+use crate::l10n::{plural, tr, trf};
 
 /// How long ago `at` (ms since the epoch) was at `now`, in rough words.
 fn ago(at: i64, now: i64) -> String {
     let minutes = (now - at).max(0) / 60_000;
     match minutes {
-        0 => "just now".to_owned(),
-        1..60 => format!("{minutes} min ago"),
-        60..1440 => format!("{} h ago", minutes / 60),
-        _ => format!("{} days ago", minutes / 1440),
+        0 => tr("just now").to_owned(),
+        1..60 => trf("{0} min ago", &[&minutes]),
+        60..1440 => trf("{0} h ago", &[&(minutes / 60)]),
+        _ => plural(
+            u64::try_from(minutes / 1440).unwrap_or_default(),
+            "{0} days ago",
+            "{0} days ago",
+        ),
     }
 }
 
@@ -20,18 +25,18 @@ fn ago(at: i64, now: i64) -> String {
 fn left(until: i64, now: i64) -> String {
     let seconds = (until - now).max(0) / 1000;
     if seconds < 60 {
-        "less than a minute".to_owned()
+        tr("less than a minute").to_owned()
     } else {
         let minutes = (seconds + 59) / 60;
-        format!("{minutes} min")
+        trf("{0} min", &[&minutes])
     }
 }
 
 fn failed_in_a_row(failures: u32) -> String {
     if failures == 1 {
-        "1 failed".to_owned()
+        tr("1 failed").to_owned()
     } else {
-        format!("{failures} failed in a row")
+        trf("{0} failed in a row", &[&failures])
     }
 }
 
@@ -39,42 +44,48 @@ fn failed_in_a_row(failures: u32) -> String {
 #[must_use]
 pub fn summary(health: Option<&BotHealth>, now: i64) -> (String, bool) {
     let Some(health) = health else {
-        return ("This server doesn't report delivery.".to_owned(), false);
+        return (tr("This server doesn't report delivery.").to_owned(), false);
     };
     let reason = health
         .last_error
         .as_deref()
-        .map(|error| format!(" Last error: {error}."))
+        .map(|error| format!(" {}", trf("Last error: {0}.", &[&error])))
         .unwrap_or_default();
     match health.state {
-        HealthState::New => ("Nothing sent to the bot yet.".to_owned(), false),
+        HealthState::New => (tr("Nothing sent to the bot yet.").to_owned(), false),
         HealthState::Healthy => {
             let when = health
                 .last_success
-                .map(|at| format!(" Last delivered {}.", ago(at, now)))
+                .map(|at| format!(" {}", trf("Last delivered {0}.", &[&ago(at, now)])))
                 .unwrap_or_default();
-            (format!("Delivering.{when}"), false)
+            (trf("Delivering.{0}", &[&when]), false)
         }
         // the server starts a new count when a pause starts
         HealthState::Failing if health.failures == 0 => (
-            format!("Not delivering after a pause; the server tries again.{reason}"),
+            trf("Not delivering after a pause; the server tries again.{0}", &[&reason]),
             true,
         ),
         HealthState::Failing => (
-            format!("Not delivering: {}.{reason}", failed_in_a_row(health.failures)),
+            trf("Not delivering: {0}.{1}", &[&failed_in_a_row(health.failures), &reason]),
             true,
         ),
         HealthState::Paused => {
             let pause = health
                 .paused_until
-                .map(|until| format!(" for {}", left(until, now)))
+                .map(|until| format!(" {}", trf("for {0}", &[&left(until, now)])))
                 .unwrap_or_default();
             (
-                format!("Paused{pause} after many failed in a row; the server then tries again.{reason}"),
+                trf(
+                    "Paused{0} after many failed in a row; the server then tries again.{1}",
+                    &[&pause, &reason],
+                ),
                 true,
             )
         }
-        HealthState::Other => ("The server reports a state this app doesn't know.".to_owned(), false),
+        HealthState::Other => (
+            tr("The server reports a state this app doesn't know.").to_owned(),
+            false,
+        ),
     }
 }
 
@@ -85,9 +96,9 @@ pub fn counts(health: Option<&BotHealth>) -> Option<String> {
     if health.pending + health.sent + health.failed == 0 {
         return None;
     }
-    Some(format!(
-        "Last day: {} delivered, {} failed, {} waiting",
-        health.sent, health.failed, health.pending
+    Some(trf(
+        "Last day: {0} delivered, {1} failed, {2} waiting",
+        &[&health.sent, &health.failed, &health.pending],
     ))
 }
 
@@ -97,15 +108,15 @@ pub fn went(result: &Result<TestActivity, AppProblem>) -> (String, bool) {
     match result {
         Ok(test) if test.delivered => {
             let status = test.status.map(|status| format!(" ({status})")).unwrap_or_default();
-            (format!("The bot took it{status} in {} ms.", test.elapsed_ms), true)
+            (trf("The bot took it{0} in {1} ms.", &[&status, &test.elapsed_ms]), true)
         }
         Ok(test) => {
             let why = test
                 .error
                 .clone()
-                .or_else(|| test.status.map(|status| format!("it answered {status}")))
-                .unwrap_or_else(|| "no answer".to_owned());
-            (format!("The bot didn't take it: {why}."), false)
+                .or_else(|| test.status.map(|status| trf("it answered {0}", &[&status])))
+                .unwrap_or_else(|| tr("no answer").to_owned());
+            (trf("The bot didn't take it: {0}.", &[&why]), false)
         }
         Err(problem) => (problem.words(), false),
     }

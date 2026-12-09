@@ -35,6 +35,7 @@ use teams_auth::admin::{AdminApp, BotAuthMode, HealthState};
 
 use crate::icons::{Glyph, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, trf};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 use crate::user_admin::{badge, short};
@@ -131,7 +132,7 @@ pub struct ManageApps {
 
 impl ManageApps {
     pub fn new(admin: Arc<dyn AppAdmin>, trace: Arc<ViewTrace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_PLACEHOLDER)));
         let searching = cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.at = 0;
@@ -308,8 +309,8 @@ impl ManageApps {
     ) -> AnyElement {
         let selector = format!("app-row-{}", app.id);
         let detail = match (&app.bot, app.developer.is_empty()) {
-            (Some(_), true) => "Bot".to_owned(),
-            (Some(_), false) => format!("Bot · {}", app.developer),
+            (Some(_), true) => tr("Bot").to_owned(),
+            (Some(_), false) => trf("Bot · {0}", &[&app.developer]),
             (None, _) => app.developer.clone(),
         };
         let badges = || {
@@ -385,7 +386,7 @@ impl ManageApps {
                 Button::new("apps-register")
                     .primary()
                     .icon(Glyph::BOT.icon())
-                    .label("Register a bot")
+                    .label(tr("Register a bot"))
                     .on_click(cx.listener(|this, _, window, cx| this.open(DialogKind::Register, None, window, cx))),
             ))
             .child(selected_by(
@@ -393,7 +394,7 @@ impl ManageApps {
                 Button::new("apps-upload")
                     .outline()
                     .icon(Glyph::UPLOAD.icon())
-                    .label("Upload an app")
+                    .label(tr("Upload an app"))
                     .on_click(cx.listener(|this, _, window, cx| this.open(DialogKind::Upload, None, window, cx))),
             ))
     }
@@ -418,19 +419,19 @@ impl ManageApps {
                     "apps-retry",
                     Button::new("apps-retry")
                         .outline()
-                        .label("Try again")
+                        .label(tr("Try again"))
                         .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                 ))
                 .into_any_element();
         }
         if self.loading && self.apps.is_empty() {
-            return note("Loading apps…".into())
+            return note(tr("Loading apps…").into())
                 .debug_selector(|| "apps-loading".to_owned())
                 .child(Spinner::new().with_size(Size::Medium))
                 .into_any_element();
         }
         if self.apps.is_empty() {
-            return note("No apps yet. Register a bot, or upload a Teams app package.".into())
+            return note(tr("No apps yet. Register a bot, or upload a Teams app package.").into())
                 .debug_selector(|| "apps-empty".to_owned())
                 .child(
                     div()
@@ -444,7 +445,7 @@ impl ManageApps {
                 )
                 .into_any_element();
         }
-        note("No apps match your search.".into())
+        note(tr("No apps match your search.").into())
             .debug_selector(|| "apps-none".to_owned())
             .into_any_element()
     }
@@ -488,9 +489,9 @@ impl Render for ManageApps {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(
+                .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
                     "Register the bots and apps people on this server can use, and choose who can use each one.",
-                ))
+                )))
                 .child(self.toolbar(cx))
                 .child(self.list(palette, window, cx)),
         );

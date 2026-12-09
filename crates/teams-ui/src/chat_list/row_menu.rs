@@ -13,6 +13,7 @@ use teams_core::Action;
 
 use super::{ChatList, ChatRow, RowKind};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 
 /// The row menu's entry on an unread chat, as Teams words it.
@@ -186,6 +187,6 @@ fn item(id: String, label: &'static str, glyph: Glyph) -> PopupMenuItem {
             .py_1p5()
             .text_color(gpui::rgb(palette.foreground))
             .child(glyph.icon().size(px(16.0)))
-            .child(label)
+            .child(tr(label))
     })
 }

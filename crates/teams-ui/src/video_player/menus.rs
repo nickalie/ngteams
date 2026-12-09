@@ -19,6 +19,7 @@ use teams_media::player::RATES;
 use super::captions::{CaptionColor, CaptionSize, CaptionStyle, Captions, swatch};
 use super::{ON_VIDEO, VideoPlayer};
 use crate::icons::Glyph;
+use crate::l10n::tr;
 
 /// A menu of the player's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,7 +151,7 @@ fn header(title: &'static str, back: AnyElement) -> AnyElement {
         .border_color(hsla(0.0, 0.0, 1.0, 0.15))
         .font_weight(FontWeight::SEMIBOLD)
         .child(back)
-        .child(title)
+        .child(div().min_w_0().truncate().child(tr(title)))
         .into_any_element()
 }
 
@@ -171,7 +172,7 @@ fn switch(on: bool) -> AnyElement {
         .flex()
         .items_center()
         .gap_2()
-        .child(if on { "On" } else { "Off" })
+        .child(tr(if on { "On" } else { "Off" }))
         .child(
             div()
                 .w(px(36.0))
@@ -222,7 +223,7 @@ impl VideoPlayer {
             (30.0 - shift).max(0.0),
             240.0,
             [
-                row("video-captions-off".to_owned(), Some(!on), "Off", None, set(false)),
+                row("video-captions-off".to_owned(), Some(!on), tr("Off"), None, set(false)),
                 row(
                     "video-captions-on".to_owned(),
                     Some(on),
@@ -280,7 +281,7 @@ impl VideoPlayer {
         row(
             format!("video-settings-{selector}"),
             None,
-            words,
+            tr(words),
             Some(right),
             move |_, _, cx| {
                 entity.update(cx, |this, cx| {
@@ -354,7 +355,7 @@ impl VideoPlayer {
         rows.push(row(
             "video-settings-keys".to_owned(),
             None,
-            "Keyboard shortcuts",
+            tr("Keyboard shortcuts"),
             None,
             move |_, _, cx| {
                 entity.update(cx, |this, cx| {
@@ -369,12 +370,12 @@ impl VideoPlayer {
     fn caption_rows(style: CaptionStyle, cx: &mut Context<Self>) -> Vec<AnyElement> {
         vec![
             header("Caption settings", Self::back(Page::Main, cx)),
-            Self::to_page("size", "Size", value(style.size.label()), Page::Size, cx),
-            Self::to_page("color", "Color", value(style.color.label()), Page::Color, cx),
+            Self::to_page("size", "Size", value(tr(style.size.label())), Page::Size, cx),
+            Self::to_page("color", "Color", value(tr(style.color.label())), Page::Color, cx),
             Self::acting(
                 "video-settings-transparency".to_owned(),
                 None,
-                "Background transparency",
+                tr("Background transparency"),
                 Some(switch(style.transparent)),
                 |_, _, cx| {
                     CaptionStyle::change(cx, |style| style.transparent = !style.transparent);
@@ -385,7 +386,7 @@ impl VideoPlayer {
             Self::acting(
                 "video-settings-revert".to_owned(),
                 None,
-                "Revert to default settings",
+                tr("Revert to default settings"),
                 None,
                 |_, _, cx| {
                     CaptionStyle::change(cx, CaptionStyle::revert);
@@ -403,7 +404,7 @@ impl VideoPlayer {
             rows.push(row(
                 format!("video-caption-size-{}", size.key()),
                 Some(style.size == size),
-                size.label(),
+                tr(size.label()),
                 None,
                 move |_, _, cx| {
                     CaptionStyle::change(cx, |style| style.size = size);
@@ -429,7 +430,7 @@ impl VideoPlayer {
                     .items_center()
                     .gap_2()
                     .child(swatch(color))
-                    .child(color.label()),
+                    .child(tr(color.label())),
                 None,
                 move |_, _, cx| {
                     CaptionStyle::change(cx, |style| style.color = color);
@@ -486,7 +487,7 @@ impl VideoPlayer {
                 .justify_between()
                 .gap_3()
                 .text_xs()
-                .child(div().min_w_0().truncate().child(*what))
+                .child(div().min_w_0().truncate().child(tr(what)))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(*key))
                 .into_any_element()
         }));

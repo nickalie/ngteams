@@ -78,6 +78,8 @@ teams-log.workspace = true
 teams-platform.workspace = true
 # the theme catalog and the appearance choice, re-exported by `theme`
 teams-theme.workspace = true
+# the interface's language: the words of each, and the one shown
+teams-l10n.workspace = true
 url.workspace = true
 # an original email's file name, decoded from its link's path
 percent-encoding.workspace = true

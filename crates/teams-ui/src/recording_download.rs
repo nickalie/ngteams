@@ -30,6 +30,7 @@ use same_file::Handle;
 use teams_core::{EngineError, FileStream, Reply};
 
 use crate::bridge::Core;
+use crate::l10n::{tr, trf};
 
 /// The most bytes one stream asks for: the engine's longest ([`teams_proto::MAX_STREAM`]).
 pub const CHUNK: u64 = teams_proto::MAX_STREAM;
@@ -68,11 +69,11 @@ impl Failure {
     #[must_use]
     pub fn words(&self) -> String {
         match self {
-            Self::Refused => "You may no longer have access to the recording.".to_owned(),
-            Self::Network => "Check your connection and try again.".to_owned(),
-            Self::Disk(error) => format!("The file couldn't be saved: {error}"),
-            Self::Cancelled => "The download was cancelled.".to_owned(),
-            Self::Busy => "Another download is using this file. Save it to another place.".to_owned(),
+            Self::Refused => tr("You may no longer have access to the recording.").to_owned(),
+            Self::Network => tr("Check your connection and try again.").to_owned(),
+            Self::Disk(error) => trf("The file couldn't be saved: {0}", &[error]),
+            Self::Cancelled => tr("The download was cancelled.").to_owned(),
+            Self::Busy => tr("Another download is using this file. Save it to another place.").to_owned(),
         }
     }
 }
@@ -600,10 +601,10 @@ pub fn byte_size(bytes: u64) -> String {
         format!("{}.{}", tenths / 10, tenths % 10)
     };
     match bytes {
-        bytes if bytes < KB => format!("{bytes} B"),
-        bytes if bytes < MB => format!("{} KB", bytes.div_ceil(KB)),
-        bytes if bytes < GB => format!("{} MB", tenths(MB)),
-        _ => format!("{} GB", tenths(GB)),
+        bytes if bytes < KB => trf("{0} B", &[&bytes]),
+        bytes if bytes < MB => trf("{0} KB", &[&bytes.div_ceil(KB)]),
+        bytes if bytes < GB => trf("{0} MB", &[&tenths(MB)]),
+        _ => trf("{0} GB", &[&tenths(GB)]),
     }
 }
 

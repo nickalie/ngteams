@@ -70,6 +70,7 @@ use crate::editor::{Editor, EditorEvent};
 use crate::files::{PICTURE_RATIO, header_colour, kind_icon, no_picture, picture_colour};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
 use crate::inline::{PictureSource, PictureState, thumbnail};
+use crate::l10n::{tr, tr_shared, trf};
 use crate::new_chat::searchable_name;
 use crate::people::{self, Picture};
 use crate::reaction_picker::ReactionPicker;
@@ -221,7 +222,7 @@ impl ShareFileDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         trace.record(&TraceLine::new("share-file", "opened"));
-        let to = cx.new(|cx| InputState::new(window, cx).placeholder(RECIPIENTS_HINT));
+        let to = cx.new(|cx| InputState::new(window, cx).placeholder(tr(RECIPIENTS_HINT)));
         let message = cx.new(|cx| Editor::new(window, cx).placeholder(MESSAGE_HINT));
         let format_bar = cx.new(|cx| FormatBar::new(message.clone(), cx).without_discard());
         let subscriptions = vec![
@@ -743,7 +744,7 @@ impl ShareFileDialog {
             (false, false) => return false,
             (true, false) => crate::chat_view::MAY_HAVE_ARRIVED.into(),
             (false, true) => chat_question.into(),
-            (true, true) => format!("{} {chat_question}", crate::chat_view::MAY_HAVE_ARRIVED).into(),
+            (true, true) => format!("{} {}", tr(crate::chat_view::MAY_HAVE_ARRIVED), tr(chat_question)).into(),
         };
         self.step = Step::ConfirmRetry(question);
         true
@@ -760,7 +761,7 @@ impl ShareFileDialog {
             return;
         }
         let names: Vec<String> = missed.iter().map(|target| target.name().to_string()).collect();
-        self.step = Step::Failed(format!("We couldn't share the file with {}. Try again.", names.join(", ")).into());
+        self.step = Step::Failed(trf("We couldn't share the file with {0}. Try again.", &[&names.join(", ")]).into());
         self.picked = missed;
         cx.notify();
     }
@@ -799,13 +800,13 @@ impl ShareFileDialog {
                             .debug_selector(|| "share-file-title".to_owned())
                             .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(TITLE),
+                            .child(tr(TITLE)),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(palette.muted_foreground))
-                            .child(SUBTITLE),
+                            .child(tr(SUBTITLE)),
                     ),
             )
             .children(self.more_button(cx))
@@ -821,7 +822,7 @@ impl ShareFileDialog {
             .gap_1()
             .text_sm()
             .text_color(rgb(palette.foreground))
-            .child(words)
+            .child(tr(words))
             .when(necessary, |label| {
                 label.child(div().text_color(rgb(theme::DANGER)).child("*"))
             })
@@ -945,7 +946,7 @@ impl ShareFileDialog {
                     .debug_selector(|| "share-file-to-input".to_owned())
                     .flex_1()
                     .min_w(px(160.0))
-                    .child(Input::new(&self.to).appearance(false).aria_label(RECIPIENTS)),
+                    .child(Input::new(&self.to).appearance(false).aria_label(tr(RECIPIENTS))),
             )
             .into_any_element()
     }
@@ -1012,7 +1013,7 @@ impl ShareFileDialog {
                     .px_3()
                     .py_2()
                     .text_sm()
-                    .child(NO_MATCH)
+                    .child(tr(NO_MATCH))
                     .into_any_element(),
             ]
         } else {
@@ -1144,7 +1145,7 @@ impl ShareFileDialog {
             "share-file-copy-link",
             Button::new("share-file-copy-link")
                 .outline()
-                .label(COPY_LINK)
+                .label(tr(COPY_LINK))
                 .disabled(sharing || self.file.open_link().is_none())
                 .on_click(cx.listener(|this, _, _, cx| this.copy_link(cx))),
         );
@@ -1152,11 +1153,11 @@ impl ShareFileDialog {
             "share-file-share",
             Button::new("share-file-share")
                 .primary()
-                .label(if matches!(self.step, Step::ConfirmRetry(_)) {
+                .label(tr(if matches!(self.step, Step::ConfirmRetry(_)) {
                     "Send again"
                 } else {
                     SHARE
-                })
+                }))
                 .spinning(sharing)
                 .disabled(!self.can_share())
                 .on_click(cx.listener(|this, _, window, cx| this.share(window, cx))),
@@ -1168,7 +1169,7 @@ impl ShareFileDialog {
                 .min_w_0()
                 .text_sm()
                 .text_color(rgb(theme::DANGER))
-                .child(words)
+                .child(tr_shared(words))
         });
         div()
             .flex()

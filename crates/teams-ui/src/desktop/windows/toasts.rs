@@ -323,16 +323,22 @@ fn valid_action(action: &str) -> bool {
 
 /// A started meeting's toast's Join button ([`crate::meeting_alert`]); its body opens the chat.
 fn meeting_actions(key: &str) -> String {
+    let join = crate::l10n::tr("Join");
     format!(
-        r#"<actions><action content="Join" arguments="{key}:{JOIN_ACTION}" activationType="foreground"/></actions>"#
+        r#"<actions><action content="{join}" arguments="{key}:{JOIN_ACTION}" activationType="foreground"/></actions>"#
     )
 }
 
 /// A meeting reminder's toast's Join, Snooze and Dismiss ([`crate::meeting_reminder`]); a reminder stays until it is
 /// acted on, as Outlook's does.
 fn reminder_actions(key: &str) -> String {
+    let (join, snooze, dismiss) = (
+        crate::l10n::tr("Join"),
+        crate::l10n::tr("Snooze"),
+        crate::l10n::tr("Dismiss"),
+    );
     format!(
-        r#"<actions><action content="Join" arguments="{key}:{JOIN_ACTION}" activationType="foreground"/><action content="Snooze" arguments="{key}:{SNOOZE_ACTION}" activationType="foreground"/><action content="Dismiss" arguments="{key}:{DISMISS_ACTION}" activationType="foreground"/></actions>"#
+        r#"<actions><action content="{join}" arguments="{key}:{JOIN_ACTION}" activationType="foreground"/><action content="{snooze}" arguments="{key}:{SNOOZE_ACTION}" activationType="foreground"/><action content="{dismiss}" arguments="{key}:{DISMISS_ACTION}" activationType="foreground"/></actions>"#
     )
 }
 
@@ -348,9 +354,9 @@ fn xml(notice: &Notice, key: &str, picture: Option<&str>) -> String {
         ""
     };
     let actions = if call {
-        let answer = notice.answer_label();
+        let (answer, decline) = (notice.answer_label(), crate::l10n::tr("Decline"));
         format!(
-            r#"<actions><action content="{answer}" hint-buttonStyle="Success" arguments="{key}:answer" activationType="foreground"/><action content="Decline" hint-buttonStyle="Critical" arguments="{key}:decline" activationType="foreground"/></actions>"#
+            r#"<actions><action content="{answer}" hint-buttonStyle="Success" arguments="{key}:answer" activationType="foreground"/><action content="{decline}" hint-buttonStyle="Critical" arguments="{key}:decline" activationType="foreground"/></actions>"#
         )
     } else if notice.kind == NoticeKind::Meeting {
         meeting_actions(key)

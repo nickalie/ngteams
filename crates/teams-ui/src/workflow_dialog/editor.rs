@@ -1,6 +1,7 @@
 //! Native definition configuration and lifecycle actions. Service properties survive round trips. An edit never
 //! treats a catalog card as an existing workflow, and an operation remains bound to the environment opened with it.
 use super::*;
+use crate::l10n::trf;
 
 impl WorkflowDialog {
     pub(super) fn configure_template(&mut self, card: Card, window: &mut Window, cx: &mut Context<Self>) {
@@ -392,22 +393,22 @@ impl WorkflowDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(
+            .child(div().text_lg().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(
                 if matches!(self.screen, Screen::Edit { flow: Some(_) }) {
                     "Edit workflow"
                 } else {
                     "Configure workflow"
                 },
-            ))
+            )))
             .when_some(self.place.as_ref(), |view, (team, channel)| {
                 view.child(
                     div()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(format!("Destination: {} / {}", team.name, channel.name)),
+                        .child(trf("Destination: {0} / {1}", &[&team.name, &channel.name])),
                 )
             })
-            .child("Workflow name")
+            .child(tr("Workflow name"))
             .child(selected_by("workflow-name", Input::new(&self.name)))
             .when(matches!(self.editor_mode, EditorMode::Form), |view| {
                 view.child(self.connections_view(palette, cx))
@@ -417,11 +418,11 @@ impl WorkflowDialog {
                 "workflow-definition-toggle",
                 Button::new("workflow-definition-toggle")
                     .ghost()
-                    .label(if matches!(self.editor_mode, EditorMode::Form) {
+                    .label(tr(if matches!(self.editor_mode, EditorMode::Form) {
                         "Show definition"
                     } else {
                         "Show configuration"
-                    })
+                    }))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_definition(window, cx))),
             ))
             .when(matches!(self.editor_mode, EditorMode::Definition), |view| {
@@ -439,7 +440,7 @@ impl WorkflowDialog {
                     .child(selected_by(
                         "workflow-edit-cancel",
                         Button::new("workflow-edit-cancel")
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.screen = this.start_screen();
@@ -451,7 +452,7 @@ impl WorkflowDialog {
                         "workflow-save",
                         Button::new("workflow-save")
                             .primary()
-                            .label("Save workflow")
+                            .label(tr("Save workflow"))
                             .disabled(self.busy || self.uncertain.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     )),

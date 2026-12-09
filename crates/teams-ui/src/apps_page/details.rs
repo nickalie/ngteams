@@ -20,6 +20,7 @@ use teams_proto::{AppCapability, Rating, StoreApp, TeamWrite};
 use super::{agent_mark, app_picture, ratings_count, stars};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{plural, tr, trf};
 use crate::rich_text::{self, Mentions, Rendered};
 use crate::team_dialogs::{AddedTo, TeamDialogEvent, problem};
 use crate::theme::{self, Palette};
@@ -147,7 +148,7 @@ impl AppDetailsDialog {
         // Teams opens the bot's chat at once after Add
         if let Some(bot) = self.store.definition.personal_bot() {
             cx.emit(TeamDialogEvent::AppAdded {
-                words: "App added",
+                words: tr("App added"),
                 then: AddedTo::BotChat(bot),
             });
         }
@@ -187,7 +188,7 @@ impl AppDetailsDialog {
             return;
         }
         if self.changed {
-            cx.emit(TeamDialogEvent::AppsChanged { words: "App added" });
+            cx.emit(TeamDialogEvent::AppsChanged { words: tr("App added") });
         } else {
             cx.emit(TeamDialogEvent::Closed);
         }
@@ -203,7 +204,7 @@ impl AppDetailsDialog {
                 "app-details-open",
                 Button::new("app-details-open")
                     .primary()
-                    .label("Open")
+                    .label(tr("Open"))
                     .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
             ));
         } else if self.known.added {
@@ -212,7 +213,7 @@ impl AppDetailsDialog {
                 Button::new("app-details-added")
                     .outline()
                     .icon(Glyph::CHECK.icon())
-                    .label("Added")
+                    .label(tr("Added"))
                     .disabled(true),
             ));
         } else if places.personal && !read_only {
@@ -220,7 +221,7 @@ impl AppDetailsDialog {
                 "app-details-add",
                 Button::new("app-details-add")
                     .primary()
-                    .label(if self.adding { "Adding…" } else { "Add" })
+                    .label(tr(if self.adding { "Adding…" } else { "Add" }))
                     .disabled(self.adding)
                     .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
             ));
@@ -231,7 +232,7 @@ impl AppDetailsDialog {
                     "app-details-add-chat",
                     Button::new("app-details-add-chat")
                         .outline()
-                        .label("Add to a chat")
+                        .label(tr("Add to a chat"))
                         .disabled(self.adding)
                         .on_click(cx.listener(|this, _, _, cx| this.add_to(false, cx))),
                 ));
@@ -241,7 +242,7 @@ impl AppDetailsDialog {
                     "app-details-add-team",
                     Button::new("app-details-add-team")
                         .outline()
-                        .label("Add to a team")
+                        .label(tr("Add to a team"))
                         .disabled(self.adding)
                         .on_click(cx.listener(|this, _, _, cx| this.add_to(true, cx))),
                 ));
@@ -318,7 +319,7 @@ impl AppDetailsDialog {
                 format!("★ {}", stars(rating)),
                 Some(ratings_count(rating.count)),
             ),
-            None => stat("app-details-no-ratings", "No ratings yet".to_owned(), None),
+            None => stat("app-details-no-ratings", tr("No ratings yet").to_owned(), None),
         };
         div()
             .debug_selector(|| "app-details-stats".to_owned())
@@ -340,13 +341,16 @@ impl AppDetailsDialog {
                         div()
                             .text_xs()
                             .text_color(rgb(palette.muted_foreground))
-                            .child("Includes an agent and uses AI"),
+                            .child(tr("Includes an agent and uses AI")),
                     )
             }))
             .child(stat(
                 "app-details-works-in",
-                "Works in".to_owned(),
-                Some(self.store.definition.works_in().to_owned()),
+                tr("Works in").to_owned(),
+                Some(match self.store.definition.works_in() {
+                    "Teams" => "Teams".to_owned(),
+                    other => tr(other).to_owned(),
+                }),
             ))
     }
 
@@ -374,12 +378,12 @@ impl AppDetailsDialog {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(gpui::FontWeight::BOLD).child(capability.name()))
+                        .child(div().font_weight(gpui::FontWeight::BOLD).child(tr(capability.name())))
                         .child(
                             div()
                                 .text_sm()
                                 .text_color(rgb(palette.muted_foreground))
-                                .child(capability.line()),
+                                .child(tr(capability.line())),
                         ),
                 )
         });
@@ -414,7 +418,7 @@ impl AppDetailsDialog {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title)))
                     .children(items.iter().map(|item| {
                         div()
                             .pl_2()
@@ -423,7 +427,7 @@ impl AppDetailsDialog {
                             .text_sm()
                             .text_color(rgb(palette.muted_foreground))
                             .child("•")
-                            .child(*item)
+                            .child(tr(item))
                     }))
             })
         };
@@ -446,13 +450,17 @@ impl AppDetailsDialog {
                 .flex()
                 .gap_4()
                 .text_sm()
-                .child(div().w(px(120.0)).text_color(rgb(palette.muted_foreground)).child(name))
+                .child(
+                    div()
+                        .w(px(120.0))
+                        .text_color(rgb(palette.muted_foreground))
+                        .child(tr(name)),
+                )
                 .child(div().flex_1().child(value))
         };
         let languages = match definition.language_count() {
             0 => None,
-            1 => Some("1 language".to_owned()),
-            many => Some(format!("{many} languages")),
+            count => Some(plural(count as u64, "{0} language", "{0} languages")),
         };
         div()
             .debug_selector(|| "app-details-facts".to_owned())
@@ -478,10 +486,10 @@ impl AppDetailsDialog {
                         .underline()
                         .cursor_pointer()
                         .on_click(move |_, _, cx| cx.open_url(&url))
-                        .child(words)
+                        .child(tr(words))
                         .into_any_element()
                 }
-                None => div().child(words).into_any_element(),
+                None => div().child(tr(words)).into_any_element(),
             }
         };
         div()
@@ -493,11 +501,12 @@ impl AppDetailsDialog {
             .flex()
             .flex_wrap()
             .text_sm()
-            .child(format!("By using {}, you agree to the\u{a0}", self.store.app.name))
+            .child(trf("By using {0}, you agree to the", &[&self.store.app.name]))
+            .child("\u{a0}")
             .child(link("app-details-privacy", "privacy policy", definition.privacy_url()))
             .child(",\u{a0}")
             .child(link("app-details-terms-of-use", "terms of use", definition.terms_url()))
-            .child(", and permissions.")
+            .child(tr(", and permissions."))
     }
 }
 
@@ -566,7 +575,7 @@ fn has_markup(text: &str) -> bool {
 }
 
 fn heading(words: &'static str) -> gpui::Div {
-    div().text_lg().font_weight(gpui::FontWeight::BOLD).child(words)
+    div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr(words))
 }
 
 impl Render for AppDetailsDialog {

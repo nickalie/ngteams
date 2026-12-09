@@ -170,7 +170,7 @@ pub fn open(config: WindowConfig, app_id: &str, cx: &mut App, done: impl FnOnce(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(teams_l10n::tr(TITLE).into()),
             ..TitlebarOptions::default()
         }),
         app_id: Some(app_id.to_owned()),

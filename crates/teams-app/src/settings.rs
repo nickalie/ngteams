@@ -150,11 +150,11 @@ impl TimeFormat {
     /// What the settings view calls it.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        teams_l10n::tr(match self {
             Self::System => "Follow the system",
             Self::Twelve => "12-hour",
             Self::TwentyFour => "24-hour",
-        }
+        })
     }
 
     fn from_key(key: &str) -> Option<Self> {
@@ -201,13 +201,13 @@ impl ManualStatus {
     /// What the settings view and the account menu call it.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        teams_l10n::tr(match self {
             Self::Automatic => "Automatic",
             Self::Available => "Available",
             Self::Busy => "Busy",
             Self::DoNotDisturb => "Do not disturb",
             Self::Away => "Appear away",
-        }
+        })
     }
 
     /// The own-presence policy's choice it is.
@@ -771,6 +771,30 @@ pub enum Problem {
     /// The diagnostic log couldn't be opened: the app runs without it.
     #[error("{why}")]
     LogUnavailable { why: String },
+}
+
+impl Problem {
+    /// The problem in the interface's language, as the settings view shows it.
+    #[must_use]
+    pub fn words(&self) -> String {
+        use teams_l10n::{tr, trf};
+        match self {
+            Self::Unreadable { path, why } => trf(
+                "the settings file {0} can't be read ({1}): the defaults are used",
+                &[path, &tr(why)],
+            ),
+            Self::BadValue { key, why } => trf(
+                "the settings file's `{0}` is {1}: its default is kept",
+                &[key, &tr(why)],
+            ),
+            Self::UnknownKey { key } => trf("the settings file's `{0}` isn't a setting: it is ignored", &[key]),
+            Self::Unsaved { path, why } => trf(
+                "the settings can't be saved to {0} ({1}): they hold until the app quits",
+                &[path, &tr(why)],
+            ),
+            Self::LogUnavailable { why } => why.clone(),
+        }
+    }
 }
 
 /// Reads settings from a file's text (see the module docs): every problem found, each one's setting at its default.

@@ -222,19 +222,20 @@ impl CallStage {
     fn started_line(&self, active: &ActiveCall, by: Option<&Mri>, palette: Palette) -> AnyElement {
         let (text, selector) = if by.is_some_and(|by| by.as_str() == self.core.me()) {
             (
-                SharedString::from("Started by You. Let everyone know they're being included."),
+                SharedString::from(tr("Started by You. Let everyone know they're being included.")),
                 "call-recording-privacy",
             )
         } else {
             let who = by.map_or_else(|| SharedString::from(SOMEONE), |mri| self.name_of(active, mri));
             (
-                SharedString::from(format!(
-                    "Started by {who}. By attending this meeting, you agree to being included."
+                SharedString::from(trf(
+                    "Started by {0}. By attending this meeting, you agree to being included.",
+                    &[&who],
                 )),
                 "call-recording-policy",
             )
         };
-        meeting::text_with_link(selector, &text, "Privacy policy", PRIVACY_POLICY, palette)
+        meeting::text_with_link(selector, &text, tr("Privacy policy"), PRIVACY_POLICY, palette)
     }
 
     /// A recording's notice while it shows: "Recording and transcription" (the audio alone: "Audio recording and
@@ -282,7 +283,7 @@ impl CallStage {
                     Glyph::CALL_TRANSCRIPT,
                     "Transcription has stopped",
                 ),
-                SharedString::from("If you change your mind, you can start it again anytime."),
+                SharedString::from(tr("If you change your mind, you can start it again anytime.")),
                 palette,
                 close,
             ));
@@ -340,7 +341,7 @@ impl CallStage {
                     div()
                         .id("call-transcript-scroll")
                         .role(gpui::accesskit::Role::List)
-                        .aria_label("Transcript")
+                        .aria_label(tr("Transcript"))
                         .track_focus(&self.transcript_focus.clone().tab_stop(true))
                         .on_key_down(cx.listener(|this, event, _, cx| this.transcript_key(event, cx)))
                         .border_1()
@@ -370,7 +371,7 @@ impl CallStage {
                         .child(
                             transcript_line(
                                 Glyph::INFO,
-                                SharedString::from("AI-generated content may be incorrect"),
+                                SharedString::from(tr("AI-generated content may be incorrect")),
                                 palette,
                             )
                             .text_color(rgb(palette.muted_foreground)),
@@ -442,8 +443,14 @@ impl CallStage {
                         .by
                         .as_ref()
                         .map_or_else(|| SharedString::from(SOMEONE), |mri| self.name_of(active, mri));
-                    let what = if row.started { "started" } else { "stopped" };
-                    let text = SharedString::from(format!("{who} {what} transcription"));
+                    let text = SharedString::from(trf(
+                        if row.started {
+                            "{0} started transcription"
+                        } else {
+                            "{0} stopped transcription"
+                        },
+                        &[&who],
+                    ));
                     (
                         transcript_line(Glyph::RECORD, text.clone(), palette)
                             .debug_selector(|| "call-transcript-event".to_owned()),
@@ -479,7 +486,7 @@ impl CallStage {
     /// The pane's bar offering live captions instead: Switch to live captions shows them and closes the pane.
     fn transcript_tip(palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let switch = Button::new("call-transcript-captions")
-            .label("Switch to live captions")
+            .label(tr("Switch to live captions"))
             .outline()
             .small()
             .on_click(cx.listener(|this, _, _, cx| {
@@ -508,13 +515,9 @@ impl CallStage {
                     .items_start()
                     .gap_2()
                     .child(Glyph::INFO.icon().size(px(16.0)).flex_none())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .child("Follow the conversation better in real time by using live captions."),
-                    )
+                    .child(div().flex_1().min_w_0().text_sm().child(tr(
+                        "Follow the conversation better in real time by using live captions.",
+                    )))
                     .child(selected_by("call-transcript-tip-close", close)),
             )
             .child(
@@ -558,7 +561,7 @@ fn translate_item(
     PopupMenuItem::element(move |_, _| {
         div()
             .debug_selector(move || format!("call-transcript-translate-{}", code.unwrap_or("off")))
-            .child(label)
+            .child(tr(label))
     })
     .checked(code == current)
     .on_click(move |_, _, cx| {
@@ -635,7 +638,7 @@ impl CallStage {
                 .text_color(rgb(palette.muted_foreground))
                 .shadow_md()
                 .child(glyph.icon().size(px(16.0)).flex_none())
-                .child(div().flex_1().min_w_0().child(words))
+                .child(div().flex_1().min_w_0().child(tr(words)))
                 .child(selected_by("call-record-pending-close", close))
                 .into_any_element(),
         )

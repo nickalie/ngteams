@@ -30,6 +30,7 @@ use teams_store::Team;
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{plural, tr, trf};
 use crate::people::team_initials;
 use crate::team_dialogs::{team_description_problem, team_name_problem};
 use crate::teams_page::centered;
@@ -56,11 +57,11 @@ impl MoreSource {
     }
 
     fn label(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Template => "From template",
             Self::AnotherTeam => "From another team",
             Self::Group => "From group",
-        }
+        })
     }
 }
 
@@ -130,9 +131,9 @@ impl EventEmitter<CreateTeamMoreEvent> for CreateTeamMore {}
 impl CreateTeamMore {
     /// The page on "From template", the templates being read; `owned` are the teams the account owns.
     pub fn new(core: Arc<dyn Core>, owned: Vec<Team>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Give your team a name"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Give your team a name")));
         let description =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Let people know what this team is all about"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr("Let people know what this team is all about")));
         let typed = cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify());
         let described = cx.subscribe(&description, |_, _, _: &InputEvent, cx| cx.notify());
         let mut page = Self {
@@ -374,7 +375,7 @@ impl CreateTeamMore {
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 if answer.is_ok() {
-                    cx.emit(CreateTeamMoreEvent::Created("Your team was created"));
+                    cx.emit(CreateTeamMoreEvent::Created(tr("Your team was created")));
                 } else {
                     this.problem = Some("We ran into a problem creating your team. Please try again later.");
                 }
@@ -475,7 +476,12 @@ impl CreateTeamMore {
                             .small()
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(CreateTeamMoreEvent::Back))),
                     ))
-                    .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("Create team")),
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(tr("Create team")),
+                    ),
             )
             .children(MoreSource::ALL.into_iter().map(|entry| {
                 let id = format!("create-more-{}", entry.key());
@@ -503,9 +509,9 @@ impl CreateTeamMore {
             card(
                 "create-more-scratch".to_owned(),
                 "+".to_owned(),
-                "From scratch",
+                tr("From scratch"),
                 "",
-                "We'll help you create a basic team.",
+                tr("We'll help you create a basic team."),
                 palette,
             )
             .on_click(cx.listener(|_, _, _, cx| cx.emit(CreateTeamMoreEvent::FromScratch))),
@@ -548,7 +554,7 @@ impl CreateTeamMore {
                 palette,
             ))
             .when(self.templates.is_none(), |view| {
-                view.child(centered("Loading…", palette))
+                view.child(centered(tr("Loading…"), palette))
             })
             .child(div().flex().flex_wrap().gap_4().child(scratch).children(cards))
             .into_any_element()
@@ -568,7 +574,7 @@ impl CreateTeamMore {
                         id,
                         team_initials(&team.name),
                         &team.name,
-                        if team.about.public { "Public" } else { "Private" },
+                        tr(if team.about.public { "Public" } else { "Private" }),
                         &team.about.description,
                         palette,
                     )
@@ -603,7 +609,7 @@ impl CreateTeamMore {
 
     fn groups_view(&self, palette: Palette) -> AnyElement {
         let body: AnyElement = match self.groups {
-            GroupsRead::Unread => centered("Loading…", palette),
+            GroupsRead::Unread => centered(tr("Loading…"), palette),
             GroupsRead::Count(0) | GroupsRead::Unknown => empty_note(
                 "create-more-no-group",
                 "You need to own a group with fewer than 10000 people to create a team from that group.",
@@ -643,8 +649,13 @@ fn heading(title: &'static str, about: &'static str, palette: Palette) -> gpui::
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(title))
-        .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(about))
+        .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr(title)))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(palette.muted_foreground))
+                .child(tr(about)),
+        )
 }
 
 fn empty_note(selector: &'static str, words: &'static str, more: Option<&'static str>, palette: Palette) -> gpui::Div {
@@ -666,8 +677,13 @@ fn empty_note(selector: &'static str, words: &'static str, more: Option<&'static
                 .text_color(rgb(palette.brand))
                 .child(Glyph::USERS.icon().size(px(32.0))),
         )
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(words))
-        .children(more.map(|more| div().text_sm().text_color(rgb(palette.muted_foreground)).child(more)))
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(words)))
+        .children(more.map(|more| {
+            div()
+                .text_sm()
+                .text_color(rgb(palette.muted_foreground))
+                .child(tr(more))
+        }))
 }
 
 impl CreateTeamMore {
@@ -699,7 +715,7 @@ impl CreateTeamMore {
                     .child(card.name.clone()),
             )
             .child(div().text_sm().child(card.description.clone()))
-            .when(details.is_none(), |view| view.child(centered("Loading…", palette)))
+            .when(details.is_none(), |view| view.child(centered(tr("Loading…"), palette)))
             .when(details.is_some(), |view| {
                 view.child(
                     div()
@@ -710,18 +726,18 @@ impl CreateTeamMore {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(
-                                    div()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(counted(channel_count, "channel")),
-                                )
+                                .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(plural(
+                                    channel_count as u64,
+                                    "{0} channel",
+                                    "{0} channels",
+                                )))
                                 .children(channels),
                         )
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(counted(app_count, "app")),
-                        ),
+                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(plural(
+                            app_count as u64,
+                            "{0} app",
+                            "{0} apps",
+                        ))),
                 )
             })
             .when(!self.core.read_only(), |view| {
@@ -730,7 +746,7 @@ impl CreateTeamMore {
                         "create-more-use-template",
                         Button::new("create-more-use-template")
                             .primary()
-                            .label("Use this template")
+                            .label(tr("Use this template"))
                             .disabled(details.is_none())
                             .on_click(cx.listener(|this, _, window, cx| this.use_template(window, cx))),
                     )),
@@ -762,7 +778,7 @@ impl CreateTeamMore {
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_public(public, cx)))
                 .child(if public { Glyph::GLOBE } else { Glyph::LOCK }.icon().size(px(16.0)))
-                .child(if public { "Public" } else { "Private" }),
+                .child(tr(if public { "Public" } else { "Private" })),
             palette,
         )
         .edge()
@@ -784,11 +800,11 @@ impl CreateTeamMore {
                     })),
             )
         };
-        let people = if team.about.people == 1 {
-            "Member (1 person)".to_owned()
-        } else {
-            format!("Members ({} people)", team.about.people)
-        };
+        let people = plural(
+            u64::from(team.about.people),
+            "Member ({0} person)",
+            "Members ({0} people)",
+        );
         div()
             .flex()
             .flex_col()
@@ -796,7 +812,7 @@ impl CreateTeamMore {
             .child(
                 div()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Choose what you'd like to include from the original team"),
+                    .child(tr("Choose what you'd like to include from the original team")),
             )
             .child(
                 div()
@@ -805,24 +821,30 @@ impl CreateTeamMore {
                     .gap_2()
                     .child(tick(
                         "create-more-copy-channels",
-                        "Channels".to_owned(),
+                        tr("Channels").to_owned(),
                         true,
                         true,
                         |_, _| {},
                     ))
                     .when(self.core.capabilities().apps, |ticks| {
-                        ticks.child(tick("create-more-copy-apps", "Apps".to_owned(), true, true, |_, _| {}))
+                        ticks.child(tick(
+                            "create-more-copy-apps",
+                            tr("Apps").to_owned(),
+                            true,
+                            true,
+                            |_, _| {},
+                        ))
                     })
                     .child(tick(
                         "create-more-copy-tabs",
-                        "Tabs".to_owned(),
+                        tr("Tabs").to_owned(),
                         parts.tabs,
                         false,
                         |parts, on| parts.tabs = on,
                     ))
                     .child(tick(
                         "create-more-copy-settings",
-                        "Team settings".to_owned(),
+                        tr("Team settings").to_owned(),
                         parts.settings,
                         false,
                         |parts, on| parts.settings = on,
@@ -841,8 +863,8 @@ impl CreateTeamMore {
         let (name, description) = self.values(cx);
         let can_create = self.can_create(cx);
         let title = match &self.choice {
-            Some(MoreChoice::Team(team)) => format!("You are using \"{}\" as a template for a new team", team.name),
-            _ => "Create a team".to_owned(),
+            Some(MoreChoice::Team(team)) => trf("You are using \"{0}\" as a template for a new team", &[&team.name]),
+            _ => tr("Create a team").to_owned(),
         };
         let copied = match &self.choice {
             Some(MoreChoice::Team(team)) => Some(team.clone()),
@@ -885,7 +907,7 @@ impl CreateTeamMore {
                         "create-more-cancel",
                         Button::new("create-more-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| this.close_choice(cx))),
                     ))
                     .when(!self.core.read_only(), |row| {
@@ -893,7 +915,7 @@ impl CreateTeamMore {
                             "create-more-create",
                             Button::new("create-more-create")
                                 .primary()
-                                .label(if self.sending { "Creating…" } else { "Create" })
+                                .label(tr(if self.sending { "Creating…" } else { "Create" }))
                                 .disabled(!can_create)
                                 .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
                         ))
@@ -954,22 +976,13 @@ impl CreateTeamMore {
     }
 }
 
-/// `count` of `thing`, plural but for one.
-fn counted(count: usize, thing: &str) -> String {
-    if count == 1 {
-        format!("1 {thing}")
-    } else {
-        format!("{count} {thing}s")
-    }
-}
-
 fn field_label(words: &'static str, required: bool, palette: Palette) -> gpui::Div {
     div()
         .flex()
         .gap_1()
         .text_sm()
         .text_color(rgb(palette.foreground))
-        .child(words)
+        .child(tr(words))
         .when(required, |label| {
             label.child(div().text_color(rgb(theme::DANGER)).child("*"))
         })
@@ -980,7 +993,7 @@ fn problem(selector: &'static str, words: &'static str) -> gpui::Div {
         .debug_selector(move || selector.to_owned())
         .text_xs()
         .text_color(rgb(theme::DANGER))
-        .child(words)
+        .child(tr(words))
 }
 
 impl Render for CreateTeamMore {

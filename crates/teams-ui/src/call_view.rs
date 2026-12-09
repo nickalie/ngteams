@@ -46,6 +46,7 @@ use crate::bridge::Core;
 use crate::calls::{self, ActiveCall, Ask, CallKind, Calls, Ended, Refused, Verdict};
 use crate::chat_list::{self, ChatList};
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
+use crate::l10n::{tr, trf};
 use crate::meeting_alert::NO_TITLE;
 use crate::notify::SOMEONE;
 use crate::people::Shown;
@@ -236,7 +237,7 @@ pub(crate) fn call_title(active: &ActiveCall, chat_name: impl Fn(&str) -> Shared
             let caller = active.caller_name.clone().unwrap_or_else(|| SOMEONE.to_owned());
             match &active.chat {
                 Some(chat) if teams_proto::is_meeting_chat_id(chat) => chat_name(chat),
-                Some(chat) => format!("{caller} in {}", chat_name(chat)).into(),
+                Some(chat) => trf("{0} in {1}", &[&caller, &chat_name(chat)]).into(),
                 None => caller.into(),
             }
         }
@@ -244,7 +245,7 @@ pub(crate) fn call_title(active: &ActiveCall, chat_name: impl Fn(&str) -> Shared
         CallKind::Chat | CallKind::Join | CallKind::Meeting => active
             .chat
             .as_deref()
-            .map_or_else(|| SharedString::from("Call"), chat_name),
+            .map_or_else(|| SharedString::from(tr("Call")), chat_name),
     }
 }
 
@@ -543,12 +544,14 @@ impl CallBar {
             .as_deref()
             .is_some_and(teams_proto::is_meeting_chat_id);
         match (&ringing.group_chat, answering) {
-            (Some(chat), false) if meeting => format!("{caller} wants you to join {}", self.chat_name(chat, cx)).into(),
-            (Some(chat), true) if meeting => format!("Joining {}", self.chat_name(chat, cx)).into(),
-            (Some(chat), false) => format!("{caller} is calling in {}", self.chat_name(chat, cx)).into(),
-            (None, false) => format!("{caller} is calling").into(),
-            (Some(chat), true) => format!("Answering {caller} in {}", self.chat_name(chat, cx)).into(),
-            (None, true) => format!("Answering {caller}").into(),
+            (Some(chat), false) if meeting => {
+                trf("{0} wants you to join {1}", &[&caller, &self.chat_name(chat, cx)]).into()
+            }
+            (Some(chat), true) if meeting => trf("Joining {0}", &[&self.chat_name(chat, cx)]).into(),
+            (Some(chat), false) => trf("{0} is calling in {1}", &[&caller, &self.chat_name(chat, cx)]).into(),
+            (None, false) => trf("{0} is calling", &[&caller]).into(),
+            (Some(chat), true) => trf("Answering {0} in {1}", &[&caller, &self.chat_name(chat, cx)]).into(),
+            (None, true) => trf("Answering {0}", &[&caller]).into(),
         }
     }
 
@@ -563,11 +566,11 @@ impl CallBar {
                 .flex_none()
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
-                .child(if model.devices_preparing() {
+                .child(tr(if model.devices_preparing() {
                     "Preparing…"
                 } else {
                     "Connecting…"
-                })
+                }))
         });
         let mark = call_mark(palette).relative();
         // rings spreading from the mark while it rings
@@ -638,7 +641,7 @@ impl CallBar {
                 .truncate()
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
-                .child(SharedString::from(format!("With {}", names.join(", "))))
+                .child(SharedString::from(trf("With {0}", &[&names.join(", ")])))
         });
         // an ask that went nowhere while the call is up (a second start, a mute the engine refused) is told here
         let refused = self.calls.read(cx).refused().map(|refused| {
@@ -713,7 +716,7 @@ impl CallBar {
             "call-return",
             Button::new("call-return")
                 .icon(Glyph::POP_OUT.icon())
-                .label("Return to call")
+                .label(tr("Return to call"))
                 .primary()
                 .small()
                 .on_click(cx.listener(|_, _, _, cx| crate::call_window::raise(cx))),
@@ -802,7 +805,7 @@ pub(crate) fn chat_name_in(list: &Entity<ChatList>, chat: &str, cx: &App) -> Sha
     let unnamed = if teams_proto::is_meeting_chat_id(chat) {
         NO_TITLE
     } else {
-        "a group chat"
+        tr("a group chat")
     };
     list.read(cx)
         .row(chat)
@@ -830,7 +833,7 @@ fn record_bar(trace: &ViewTrace, shown: &BarShown) {
 
 /// What the user is told of an ask that went nowhere.
 pub(crate) fn refusal_text(refused: &Refused) -> String {
-    format!("Couldn't {}: {}", ask_label(refused.ask), refused.text)
+    trf("Couldn't {0}: {1}", &[&tr(ask_label(refused.ask)), &tr(&refused.text)])
 }
 
 /// What a refused ask's message calls it.
@@ -962,10 +965,10 @@ pub(crate) fn control<V: 'static>(
         .text_sm()
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .hover(move |button| button.bg(rgb(hover)))
-        .tooltip(move |window, cx| Tooltip::new(tip).action(action.as_ref(), None).build(window, cx))
+        .tooltip(move |window, cx| Tooltip::new(tr(tip)).action(action.as_ref(), None).build(window, cx))
         .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
         .child(glyph.icon().size(px(16.0)))
-        .children(label)
+        .children(label.map(tr))
         .into_any_element()
 }
 

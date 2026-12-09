@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::l10n::trf;
 use gpui_component::checkbox::Checkbox;
 use model::TemplateKind;
 
@@ -74,8 +75,8 @@ pub(super) struct AppState {
 
 impl AppState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<WorkflowDialog>) -> Self {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find templates"));
-        let find_flows = cx.new(|cx| InputState::new(window, cx).placeholder("Find workflows"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find templates")));
+        let find_flows = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find workflows")));
         let subscriptions = vec![
             cx.subscribe(&find, |this: &mut WorkflowDialog, _, event, cx| match event {
                 InputEvent::Change => this.find_templates(cx),
@@ -410,7 +411,7 @@ impl WorkflowDialog {
                         cx.notify();
                     })),
             ))
-            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title)))
             .into_any_element()
     }
 
@@ -467,7 +468,7 @@ impl WorkflowDialog {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().font_weight(gpui::FontWeight::BOLD).child("Create a workflow"))
+            .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("Create a workflow")))
             .child(
                 div()
                     .flex()
@@ -477,7 +478,7 @@ impl WorkflowDialog {
                         "workflow-all-templates",
                         Button::new("workflow-all-templates")
                             .ghost()
-                            .label("All templates")
+                            .label(tr("All templates"))
                             .text_color(rgb(theme::current(cx).brand))
                             .on_click(cx.listener(|this, _, _, cx| this.show_tab(AppTab::Templates, cx))),
                     ))
@@ -538,7 +539,7 @@ impl WorkflowDialog {
                     "workflow-build",
                     Button::new("workflow-build")
                         .outline()
-                        .label("Build from scratch")
+                        .label(tr("Build from scratch"))
                         .icon(Glyph::PLUS.icon())
                         .on_click(cx.listener(|this, _, _, cx| this.start_build(cx))),
                 ))
@@ -570,13 +571,13 @@ impl WorkflowDialog {
                     .py_2()
                     .text_sm()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Templates"),
+                    .child(tr("Templates")),
             );
         list = match found {
-            Gallery::Loading => list.child(div().px_5().py_2().child("Searching…")),
-            Gallery::Failed(error) => list.child(div().px_5().py_2().child(model::problem(error))),
+            Gallery::Loading => list.child(div().px_5().py_2().child(tr("Searching…"))),
+            Gallery::Failed(error) => list.child(div().px_5().py_2().child(tr(model::problem(error)))),
             Gallery::Ready(cards) if cards.is_empty() => {
-                list.child(div().px_5().py_2().child("We didn't find any matches"))
+                list.child(div().px_5().py_2().child(tr("We didn't find any matches")))
             }
             Gallery::Ready(cards) => list.children(cards.iter().take(SUGGESTED).map(|card| {
                 let chosen = card.clone();
@@ -612,7 +613,7 @@ impl WorkflowDialog {
                     .cursor_pointer()
                     .hover(|row| row.bg(rgb(palette.hover)))
                     .child(Glyph::SEARCH.icon().size(px(16.0)))
-                    .child("Explore templates")
+                    .child(tr("Explore templates"))
                     .on_click(cx.listener(|this, _, window, cx| this.explore_templates(window, cx))),
             )
             .into_any_element()
@@ -651,13 +652,13 @@ impl WorkflowDialog {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().font_weight(gpui::FontWeight::BOLD).child("Your workflows"))
+                    .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("Your workflows")))
                     .when(listed, |heading| {
                         heading.child(selected_by(
                             "workflow-see-all",
                             Button::new("workflow-see-all")
                                 .ghost()
-                                .label("See all")
+                                .label(tr("See all"))
                                 .text_color(rgb(palette.brand))
                                 .on_click(cx.listener(|this, _, _, cx| this.show_all_workflows(cx))),
                         ))
@@ -674,7 +675,7 @@ impl WorkflowDialog {
             Button::new("workflow-refresh")
                 .ghost()
                 .icon(Glyph::REFRESH.icon())
-                .label("Refresh")
+                .label(tr("Refresh"))
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
         )
@@ -712,12 +713,12 @@ impl WorkflowDialog {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Need more automation inspiration?"),
+                    .child(tr("Need more automation inspiration?")),
             )
             .child(
                 div()
                     .text_color(rgb(palette.foreground))
-                    .child("Explore how our templates can automate your repetitive tasks"),
+                    .child(tr("Explore how our templates can automate your repetitive tasks")),
             )
             // Teams' illustration lives in the app's own bundle; the app's icon on its white tile stands in for it
             .child(
@@ -828,16 +829,16 @@ impl WorkflowDialog {
                         .hover(move |pill| pill.bg(rgb(palette.hover)))
                 }
             })
-            .child(label)
+            .child(tr(label))
     }
 
     /// Filter: the apps the gallery's templates use, each with its icon and a check; "Filter (n)" while some are
     /// chosen.
     fn filter(app: &AppState, palette: Palette, cx: &Context<Self>) -> AnyElement {
         let label = if app.apps.is_empty() {
-            "Filter".to_owned()
+            tr("Filter").to_owned()
         } else {
-            format!("Filter ({})", app.apps.len())
+            trf("Filter ({0})", &[&app.apps.len()])
         };
         let used: Vec<&'static str> = match &app.all {
             Gallery::Ready(cards) => model::CONNECTORS
@@ -1029,7 +1030,7 @@ impl WorkflowDialog {
                         .py_2()
                         .text_sm()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child("We didn't find any matches"),
+                        .child(tr("We didn't find any matches")),
                 );
             } else {
                 list = list
@@ -1039,7 +1040,7 @@ impl WorkflowDialog {
                             .py_2()
                             .text_sm()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .child("Your workflows"),
+                            .child(tr("Your workflows")),
                     )
                     .children(matches.into_iter().map(|card| {
                         let selector = format!("workflow-flow-suggestion-{}", card.id);

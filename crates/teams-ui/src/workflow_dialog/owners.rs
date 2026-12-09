@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::icons::Spinning as _;
+use crate::l10n::trf;
 use teams_proto::{Principal, TeamPerson};
 
 /// One owner of the open workflow: their directory object id, their name once known, and whether they made it.
@@ -165,12 +166,18 @@ impl WorkflowDialog {
             .bg(rgb(palette.surface))
             .child(learn_more(palette));
         match &self.owners {
-            None => list = list.child(div().text_color(rgb(palette.muted_foreground)).child("Loading owners…")),
+            None => {
+                list = list.child(
+                    div()
+                        .text_color(rgb(palette.muted_foreground))
+                        .child(tr("Loading owners…")),
+                );
+            }
             Some(Err(error)) => {
                 list = list.child(
                     div()
                         .text_color(rgb(theme::DANGER))
-                        .child(format!("Owners could not be loaded. {}", model::problem(error))),
+                        .child(trf("Owners could not be loaded. {0}", &[&tr(model::problem(error))])),
                 );
             }
             Some(Ok(owners)) => {
@@ -187,13 +194,13 @@ impl WorkflowDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().px_2().font_weight(gpui::FontWeight::SEMIBOLD).child("Owners"))
+            .child(div().px_2().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Owners")))
             .child(list)
             .into_any_element()
     }
 
     fn owner_row(&self, owner: &Owner, main: bool, palette: Palette, cx: &Context<Self>) -> AnyElement {
-        let name = owner.name.clone().unwrap_or_else(|| "Unknown person".to_owned());
+        let name = owner.name.clone().unwrap_or_else(|| tr("Unknown person").to_owned());
         let id = owner.id.clone();
         div()
             .debug_selector({
@@ -211,14 +218,14 @@ impl WorkflowDialog {
             .child(if main || self.core.read_only() {
                 div()
                     .px_4()
-                    .child(if main { "Owner" } else { "Co-owner" })
+                    .child(tr(if main { "Owner" } else { "Co-owner" }))
                     .into_any_element()
             } else {
                 selected_by(
                     format!("workflow-owner-remove-{}", owner.id),
                     Button::new(SharedString::from(format!("workflow-owner-remove-{}", owner.id)))
                         .outline()
-                        .label("Remove")
+                        .label(tr("Remove"))
                         .spinning(self.busy && self.changing == Some(Change::Owners))
                         .disabled(self.busy || self.uncertain.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_owner(id.clone(), cx))),
@@ -264,9 +271,9 @@ impl WorkflowDialog {
                     .items_center()
                     .gap_3()
                     .child(Glyph::USER_PLUS.icon().size(px(20.0)))
-                    .child("Add a co-owner"),
+                    .child(tr("Add a co-owner")),
             )
-            .child(div().text_sm().child("Enter names, email or user groups"))
+            .child(div().text_sm().child(tr("Enter names, email or user groups")))
             .child(field)
             .into_any_element()
     }
@@ -293,7 +300,7 @@ impl WorkflowDialog {
                     div()
                         .px_6()
                         .py_3()
-                        .child(format!("{} is not in your organization's directory.", found.query)),
+                        .child(trf("{0} is not in your organization's directory.", &[&found.query])),
                 )
                 .into_any_element();
         }
@@ -377,7 +384,8 @@ fn learn_more(palette: Palette) -> AnyElement {
         "Adding an owner gives them full control of this flow. They'll be able to add or remove other users as ",
         "owners, access the run history, and can update, edit or delete this flow. ",
     );
-    let link = TEXT.len()..TEXT.len() + "Learn more".len();
+    let (text, more) = (format!("{} ", tr(TEXT.trim_end())), tr("Learn more"));
+    let link = text.len()..text.len() + more.len();
     let style = gpui::HighlightStyle {
         color: Some(rgb(palette.brand).into()),
         ..gpui::HighlightStyle::default()
@@ -387,7 +395,7 @@ fn learn_more(palette: Palette) -> AnyElement {
         .child(
             gpui::InteractiveText::new(
                 "workflow-owners-learn-more",
-                gpui::StyledText::new(format!("{TEXT}Learn more")).with_highlights([(link.clone(), style)]),
+                gpui::StyledText::new(format!("{text}{more}")).with_highlights([(link.clone(), style)]),
             )
             .on_click(vec![link], |_, _, cx| cx.open_url(LEARN_MORE)),
         )

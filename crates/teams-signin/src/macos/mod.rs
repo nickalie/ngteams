@@ -118,6 +118,7 @@ impl Worker {
                 authorize,
                 proxy,
                 directory: PathBuf::new(),
+                language: teams_l10n::current().code().to_owned(),
             },
         )?;
         Ok(worker)

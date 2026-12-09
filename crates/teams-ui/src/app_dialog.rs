@@ -38,6 +38,7 @@ use crate::bridge::Core;
 use crate::card_view::{BotHook, CardState, CardsElement, ShownCards};
 use crate::clock::HourCycle;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, tr_shared};
 use crate::team_dialogs::TeamDialogEvent;
 use crate::theme::{self, Palette};
 
@@ -455,7 +456,7 @@ impl AppDialog {
             Stage::Loading => centred(palette)
                 .debug_selector(|| "app-dialog-loading".to_owned())
                 .child(Glyph::LOADING.icon().size(px(20.0)))
-                .child(LOADING)
+                .child(tr(LOADING))
                 .into_any_element(),
             Stage::Card { cards, bot, .. } => {
                 let state_of = cx.entity().downgrade();
@@ -493,7 +494,7 @@ impl AppDialog {
             Stage::Failed(problem) => centred(palette)
                 .debug_selector(|| "app-dialog-failed".to_owned())
                 .child(Glyph::CIRCLE_ALERT.icon().size(px(20.0)).text_color(rgb(theme::DANGER)))
-                .child(SharedString::from(problem.clone()))
+                .child(tr_shared(SharedString::from(problem.clone())))
                 .into_any_element(),
         }
     }
@@ -518,15 +519,15 @@ impl AppDialog {
                 div()
                     .text_color(rgb(palette.foreground))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(WEB_TITLE),
+                    .child(tr(WEB_TITLE)),
             )
-            .child(div().max_w(px(380.0)).text_center().text_sm().child(WEB_LINE))
+            .child(div().max_w(px(380.0)).text_center().text_sm().child(tr(WEB_LINE)))
             .children(link.map(|link| {
                 selected_by(
                     "app-dialog-open-web",
                     Button::new("app-dialog-open-web")
                         .primary()
-                        .label(OPEN_IN_TEAMS)
+                        .label(tr(OPEN_IN_TEAMS))
                         .icon(Glyph::OPEN_OUT.icon())
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.open_url(&link);
@@ -550,7 +551,7 @@ impl AppDialog {
             .child(selected_by(
                 "app-dialog-done",
                 Button::new("app-dialog-done")
-                    .label("Close")
+                    .label(tr("Close"))
                     .small()
                     .on_click(cx.listener(|_, _, _, cx| Self::close(cx))),
             ))
@@ -621,7 +622,7 @@ impl Render for AppDialog {
                 .text_sm()
                 .text_color(rgb(theme::DANGER))
                 .child(Glyph::CIRCLE_ALERT.icon().size(px(14.0)))
-                .child(SharedString::from(error))
+                .child(tr_shared(SharedString::from(error)))
         });
         crate::team_dialogs::surface("app-dialog", palette, window)
             .w(px(self.width))

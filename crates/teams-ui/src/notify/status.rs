@@ -15,6 +15,7 @@ use gpui::{AsyncApp, Context, Subscription};
 use teams_core::Availability;
 
 use super::{BannerPicture, Notice, NoticeKind, Notifier, SOMEONE};
+use crate::l10n::trf;
 use crate::models::Models;
 use crate::people::Shown;
 use crate::presence;
@@ -23,13 +24,13 @@ use crate::trace::TraceLine;
 /// What a banner says of a person who became available.
 #[must_use]
 pub fn available_line(name: &str) -> String {
-    format!("{name} is now available")
+    trf("{0} is now available", &[&name])
 }
 
 /// What a banner says of a person who went offline.
 #[must_use]
 pub fn offline_line(name: &str) -> String {
-    format!("{name} appears offline")
+    trf("{0} appears offline", &[&name])
 }
 
 /// The change of presence that shows a banner.

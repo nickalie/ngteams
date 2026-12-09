@@ -77,7 +77,7 @@ fn bot_tab(id: &'static str, label: &'static str, chosen: bool, palette: Palette
             tab.cursor_pointer()
                 .hover(move |tab| tab.text_color(rgb(palette.foreground)))
         })
-        .child(label)
+        .child(tr(label))
         .child(
             div()
                 .absolute()

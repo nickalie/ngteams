@@ -24,6 +24,8 @@ use teams_proto::transcript::{Turn, find, paragraph_at, read_vtt, turns};
 use teams_store::Message;
 
 use crate::clock::HourCycle;
+use crate::l10n::{Language, current, dates, trf};
+use teams_l10n::translate;
 
 /// The note over a transcript, as Teams words it.
 pub const AI_NOTICE: &str = "AI-generated content may be incorrect";
@@ -37,12 +39,30 @@ pub fn session_line<Tz: TimeZone>(parts: &[RecapPart], zone: &Tz, cycle: HourCyc
 where
     Tz::Offset: std::fmt::Display,
 {
+    session_line_in(current(), parts, zone, cycle)
+}
+
+/// [`session_line`] in `language`: English for what leaves the app (an AI brief, a posted summary, the clipboard).
+#[must_use]
+pub fn session_line_in<Tz: TimeZone>(
+    language: Language,
+    parts: &[RecapPart],
+    zone: &Tz,
+    cycle: HourCycle,
+) -> Option<String>
+where
+    Tz::Offset: std::fmt::Display,
+{
     let (start, end) = recap_span(parts)?;
     let local = |ms: i64| DateTime::from_timestamp_millis(ms).map(|at| at.with_timezone(zone));
     let (start, end) = (local(start)?, local(end)?);
     Some(format!(
         "{} {} - {}",
-        start.format("%A, %B %-d, %Y"),
+        start.format(&dates::localize_in(
+            language,
+            translate(language, "%A, %B %-d, %Y"),
+            &start
+        )),
         start.format(cycle.time_of_day()),
         end.format(cycle.time_of_day())
     ))
@@ -106,14 +126,20 @@ pub fn listed(parts: &[RecapPart], indices: &[usize]) -> bool {
 /// The line of the session made of `indices` of `parts` ([`session_line`] of its parts) in the local zone.
 #[must_use]
 pub fn local_line_of(parts: &[RecapPart], indices: &[usize], cycle: HourCycle) -> Option<String> {
+    local_line_in(current(), parts, indices, cycle)
+}
+
+/// [`local_line_of`] in `language`.
+#[must_use]
+pub fn local_line_in(language: Language, parts: &[RecapPart], indices: &[usize], cycle: HourCycle) -> Option<String> {
     let chosen: Vec<RecapPart> = indices.iter().filter_map(|&index| parts.get(index).cloned()).collect();
-    local_session_line(&chosen, cycle)
+    session_line_in(language, &chosen, &Local, cycle)
 }
 
 /// A part's name in the parts' row, counted from 1.
 #[must_use]
 pub fn part_label(index: usize) -> String {
-    format!("Part {}", index + 1)
+    trf("Part {0}", &[&(index + 1)])
 }
 
 /// Whether the parts' row shows: a meeting of two parts or more.

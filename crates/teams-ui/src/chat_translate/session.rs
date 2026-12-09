@@ -562,7 +562,10 @@ fn written_in(reading: &str, code: &str) -> bool {
 
 /// What an answer that isn't a translation fails with.
 fn not_a_translation(backend: Backend) -> Failure {
-    Failure::Stopped(backend, Some("its answer wasn't a translation.".to_owned()))
+    Failure::Stopped(
+        backend,
+        Some(crate::l10n::tr("its answer wasn't a translation.").to_owned()),
+    )
 }
 
 #[cfg(test)]

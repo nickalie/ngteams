@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use crate::accounts::Accounts;
+use crate::l10n::{tr, trf};
 use crate::models::{Account, Engine, Link, Models, Status};
 use crate::shell::Shell;
 use crate::theme;
@@ -65,11 +66,11 @@ impl Shown {
 #[must_use]
 pub fn status_text(status: &Status) -> SharedString {
     match (&status.account, Shown::of(status)) {
-        (Account::SignedOut { hint }, _) => format!("Signed out: {hint}").into(),
-        (_, Shown::Connecting) => "Connecting…".into(),
-        (_, Shown::Connected) => "Connected".into(),
-        (_, Shown::Reconnecting) => "Reconnecting…".into(),
-        (_, Shown::Offline | Shown::SignedOut) => "Offline".into(),
+        (Account::SignedOut { hint }, _) => trf("Signed out: {0}", &[hint]).into(),
+        (_, Shown::Connecting) => tr("Connecting…").into(),
+        (_, Shown::Connected) => tr("Connected").into(),
+        (_, Shown::Reconnecting) => tr("Reconnecting…").into(),
+        (_, Shown::Offline | Shown::SignedOut) => tr("Offline").into(),
     }
 }
 

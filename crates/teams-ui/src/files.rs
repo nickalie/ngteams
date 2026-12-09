@@ -61,6 +61,7 @@ use teams_proto::chat::{FileKind, SharedFile};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::{PictureSource, PictureState, picture, thumbnail};
 use crate::keyboard::outline_ring;
+use crate::l10n::{tr, trf};
 use crate::recording_download::{self, Failure, Progress, Then, download_of};
 use crate::rich_text::tint;
 use crate::theme::{self, Palette};
@@ -223,7 +224,7 @@ pub const fn kind_name(kind: FileKind) -> &'static str {
 /// A card's name for a screen reader: the file's name and its kind ("plan.docx, Word document").
 #[must_use]
 pub fn spoken_name(file: &SharedFile) -> String {
-    format!("{}, {}", file.name, kind_name(file.kind()))
+    format!("{}, {}", file.name, tr(kind_name(file.kind())))
 }
 
 /// What a card's Share calls with its file: the view that drew it opening "Share this file" (`crate::share_file`).
@@ -758,7 +759,7 @@ fn open_file(file: &SharedFile, own: Option<&EngineFile>, cx: &mut App) {
 /// Why a file couldn't be downloaded through its engine, as its card's line says it.
 fn failed_words(failure: &Failure) -> String {
     match failure {
-        Failure::Refused => "You may no longer have access to the file.".to_owned(),
+        Failure::Refused => tr("You may no longer have access to the file.").to_owned(),
         other => other.words(),
     }
 }
@@ -772,14 +773,17 @@ pub(crate) fn download_line(link: &str, name: &str, selector: &str, palette: Pal
         Progress::Running { .. } => (
             "running",
             match download.progress().fraction() {
-                Some(fraction) => format!("Downloading {name}… {:.0}%", fraction * 100.0),
-                None => format!("Downloading {name}…"),
+                Some(fraction) => trf("Downloading {0}… {1}%", &[&name, &format!("{:.0}", fraction * 100.0)]),
+                None => trf("Downloading {0}…", &[&name]),
             },
         ),
-        Progress::Saved if download.then() == Then::Open => ("saved", format!("Opened {name}")),
-        Progress::Saved => ("saved", format!("Saved to {}", download.target().display())),
+        Progress::Saved if download.then() == Then::Open => ("saved", trf("Opened {0}", &[&name])),
+        Progress::Saved => ("saved", trf("Saved to {0}", &[&download.target().display()])),
         Progress::Failed(Failure::Cancelled) => return None,
-        Progress::Failed(failure) => ("failed", format!("Couldn't download {name}. {}", failed_words(failure))),
+        Progress::Failed(failure) => (
+            "failed",
+            trf("Couldn't download {0}. {1}", &[&name, &failed_words(failure)]),
+        ),
     };
     let selector = format!("{selector} {state}");
     Some(
@@ -924,7 +928,7 @@ fn menu_item(card: &str, what: &str, glyph: Glyph, label: &'static str) -> Popup
     let selector = format!("file-menu-{what}-{card}");
     PopupMenuItem::element(move |_, _| {
         let selector = selector.clone();
-        div().debug_selector(move || selector.clone()).child(label)
+        div().debug_selector(move || selector.clone()).child(tr(label))
     })
     .icon(menu_icon(glyph))
 }

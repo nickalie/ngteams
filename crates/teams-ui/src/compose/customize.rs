@@ -12,6 +12,7 @@ use super::menus::Item;
 use crate::customize_list::{self, Customizable, CustomizeList, Line, Shown};
 pub use crate::customize_list::{CustomizeClose, CustomizeDown, CustomizeToggle, CustomizeUp};
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::settings::ComposeTool;
 
 /// The customize list's title.
@@ -115,14 +116,14 @@ impl Compose {
                 Line {
                     key: key.into(),
                     icon: glyph.icon().size(px(14.0)).into_any_element(),
-                    label: label.into(),
+                    label: tr(label).into(),
                     checked,
                     takes: matches!(row, Row::Tool(_)),
                 }
             })
             .collect();
         let shown = Shown {
-            title: SHOW_IN_TOOLBAR,
+            title: tr(SHOW_IN_TOOLBAR),
             prefix: "compose-customize",
             lines,
         };

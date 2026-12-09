@@ -17,6 +17,7 @@ use teams_store::Team;
 use super::{ManageTeam, ManageTeamEvent};
 use crate::bot_face::{self, BotApp};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, trf};
 use crate::shell::menu_row;
 use crate::teams_page::{popup_menu, with_popup};
 use crate::theme::Palette;
@@ -105,7 +106,7 @@ impl ManageTeam {
             .gap_1()
             .text_color(rgb(palette.brand))
             .font_weight(gpui::FontWeight::SEMIBOLD)
-            .child("Upload an app")
+            .child(tr("Upload an app"))
             .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)));
         Some(
             with_popup(
@@ -138,7 +139,7 @@ impl ManageTeam {
                 .cursor_default()
                 .opacity(0.5)
                 .child(Glyph::UPLOAD_APP.icon().size(px(14.0)))
-                .child("Upload an app"),
+                .child(tr("Upload an app")),
             palette,
         )
         .row(
@@ -149,7 +150,7 @@ impl ManageTeam {
                     cx.emit(ManageTeamEvent::Webhook(team.clone(), None));
                 }))
                 .child(Glyph::WEBHOOK.icon().size(px(14.0)))
-                .child("Create an outgoing webhook"),
+                .child(tr("Create an outgoing webhook")),
             palette,
         )
     }
@@ -211,7 +212,7 @@ impl ManageTeam {
                     cx.emit(ManageTeamEvent::Webhook(team.clone(), Some(Box::new(edited.clone()))));
                 }))
                 .child(Glyph::PENCIL.icon().size(px(14.0)))
-                .child("Edit"),
+                .child(tr("Edit")),
             palette,
         )
         .row(
@@ -222,7 +223,7 @@ impl ManageTeam {
                     this.ask_remove_webhook(removed.clone(), cx);
                 }))
                 .child(Glyph::TRASH.icon().size(px(14.0)))
-                .child("Remove"),
+                .child(tr("Remove")),
             palette,
         )
     }
@@ -241,9 +242,9 @@ impl ManageTeam {
         let menu = menu_open.then(|| self.webhook_menu_of(team, hook, palette, cx));
         let id = hook.id.clone();
         let line = if hook.description.is_empty() {
-            OUTGOING_WEBHOOK_MAKER.to_owned()
+            tr(OUTGOING_WEBHOOK_MAKER).to_owned()
         } else {
-            format!("{OUTGOING_WEBHOOK_MAKER} · {}", hook.description)
+            format!("{} · {}", tr(OUTGOING_WEBHOOK_MAKER), hook.description)
         };
         div()
             .debug_selector(move || format!("manage-webhook-{at}"))
@@ -327,11 +328,11 @@ impl ManageTeam {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(format!("Remove {}", hook.name)),
+                        .child(trf("Remove {0}", &[&hook.name])),
                 )
-                .child(div().text_sm().child(format!(
-                    "Are you sure you want to remove {}? People can't mention it in this team's channels anymore.",
-                    hook.name
+                .child(div().text_sm().child(trf(
+                    "Are you sure you want to remove {0}? People can't mention it in this team's channels anymore.",
+                    &[&hook.name],
                 )))
                 .child(
                     div()
@@ -342,14 +343,14 @@ impl ManageTeam {
                             "manage-webhook-remove-cancel",
                             Button::new("manage-webhook-remove-cancel")
                                 .outline()
-                                .label("Cancel")
+                                .label(tr("Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| this.keep_webhook(cx))),
                         ))
                         .child(selected_by(
                             "manage-webhook-remove-confirm",
                             Button::new("manage-webhook-remove-confirm")
                                 .primary()
-                                .label("Remove")
+                                .label(tr("Remove"))
                                 .on_click(cx.listener(|this, _, _, cx| this.remove_webhook(cx))),
                         )),
                 ),

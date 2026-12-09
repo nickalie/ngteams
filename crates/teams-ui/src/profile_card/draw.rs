@@ -21,6 +21,7 @@ use super::{
 };
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, trf};
 use crate::people;
 use crate::theme::{self, Palette};
 
@@ -222,7 +223,7 @@ impl ProfileCard {
                 .debug_selector(|| "profile-card-quick-note".to_owned())
                 .text_xs()
                 .text_color(rgb(color))
-                .child(text)
+                .child(tr(text))
         });
         let field = div()
             .debug_selector(|| "profile-card-quick".to_owned())
@@ -232,7 +233,7 @@ impl ProfileCard {
                 this.escape(cx);
                 cx.stop_propagation();
             }))
-            .child(Input::new(&self.quick).aria_label(QUICK_HINT));
+            .child(Input::new(&self.quick).aria_label(tr(QUICK_HINT)));
         Some(
             div()
                 .flex()
@@ -321,7 +322,7 @@ impl ProfileCard {
             .as_ref()
             .filter(|schedule| schedule.current == Some(teams_proto::FreeBusyStatus::OutOfOffice))
             .and_then(|schedule| schedule.until_ms)
-            .map(|until| format!("{OUT_OF_OFFICE} until {}", now(cx).when(until)));
+            .map(|until| trf("{0} until {1}", &[&tr(OUT_OF_OFFICE), &now(cx).when(until)]));
         Some(
             div()
                 .debug_selector(|| "profile-card-out-of-office".to_owned())
@@ -333,7 +334,7 @@ impl ProfileCard {
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.brand))
-                        .child(OUT_OF_OFFICE),
+                        .child(tr(OUT_OF_OFFICE)),
                 )
                 .children(until.map(|until| div().text_xs().child(until)))
                 .into_any_element(),
@@ -347,7 +348,7 @@ impl ProfileCard {
                 .debug_selector(|| "profile-card-failed".to_owned())
                 .text_xs()
                 .text_color(rgb(palette.muted_foreground))
-                .child(NOT_LOADED)
+                .child(tr(NOT_LOADED))
                 .into_any_element()
         })
     }
@@ -419,7 +420,7 @@ impl ProfileCard {
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(palette.foreground))
-                .child(PROFILE)
+                .child(tr(PROFILE))
                 .child(Glyph::CHEVRON_RIGHT.icon().size(px(14.0))),
         )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_tab(CardTab::Profile, window, cx)));
@@ -432,7 +433,7 @@ impl ProfileCard {
         let more = link(
             "profile-card-show-more",
             palette,
-            div().text_xs().text_color(rgb(palette.brand)).child(SHOW_MORE),
+            div().text_xs().text_color(rgb(palette.brand)).child(tr(SHOW_MORE)),
         )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_tab(CardTab::Profile, window, cx)));
         div()
@@ -509,7 +510,7 @@ impl ProfileCard {
             let name = before
                 .name
                 .clone()
-                .unwrap_or_else(|| SharedString::from("the card before"));
+                .unwrap_or_else(|| SharedString::from(tr("the card before")));
             selected_by(
                 "profile-card-back",
                 icon_button("profile-card-back", Glyph::ARROW_LEFT, super::back_tip(&name))
@@ -572,7 +573,7 @@ impl ProfileCard {
         let more = link(
             "profile-card-more-contact",
             palette,
-            div().text_sm().text_color(rgb(palette.brand)).child(MORE_CONTACT),
+            div().text_sm().text_color(rgb(palette.brand)).child(tr(MORE_CONTACT)),
         )
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.show_tab(CardTab::Profile, window, cx)));
         div()
@@ -654,7 +655,7 @@ impl ProfileCard {
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(CONTACT))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(tr(CONTACT)))
             .child(div().flex().flex_wrap().gap_y_3().children(fields))
             .into_any_element()
     }
@@ -761,7 +762,7 @@ impl ProfileCard {
             .flex_col()
             .gap_2()
             .when(!managers.is_empty(), |chart| {
-                chart.child(heading(REPORTS_TO.to_owned())).children(managers)
+                chart.child(heading(tr(REPORTS_TO).to_owned())).children(managers)
             })
             .child(own)
             .when(!directs.is_empty(), |chart| {
@@ -957,7 +958,12 @@ fn field(glyph: Glyph, label: &'static str, value: AnyElement, palette: Palette)
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_xs().text_color(rgb(palette.muted_foreground)).child(label))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(palette.muted_foreground))
+                        .child(tr(label)),
+                )
                 .child(value),
         )
         .into_any_element()

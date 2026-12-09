@@ -15,6 +15,7 @@ use gpui::{
     WindowBounds, WindowOptions, div, px, rgb, size,
 };
 use teams_auth::signin::SignInAnswer;
+use teams_l10n::{tr, trf};
 use teams_web_engine::{Pins, Progress, Resolution};
 use teams_wpe_client::EngineSource;
 
@@ -59,7 +60,7 @@ pub(crate) fn source(data_dir: &Path, open: impl FnOnce(WaitChannels) -> bool) -
         Resolution::Runtime(directory) => Ok(EngineSource::Runtime(directory)),
         Resolution::NeedsDownload => match Pins::compiled() {
             Ok(Some(pins)) => download(&pins, data_dir, open).map(EngineSource::Runtime),
-            Ok(None) => Err(SignInAnswer::Failed(NO_ENGINE.to_owned())),
+            Ok(None) => Err(SignInAnswer::Failed(tr(NO_ENGINE).to_owned())),
             Err(error) => Err(SignInAnswer::Failed(error.to_string())),
         },
     }
@@ -143,7 +144,10 @@ fn percent(progress: Progress) -> u64 {
 }
 
 fn megabytes(progress: Progress) -> String {
-    format!("{} of {} MB", progress.received / 1_000_000, progress.total / 1_000_000)
+    trf(
+        "{0} of {1} MB",
+        &[&(progress.received / 1_000_000), &(progress.total / 1_000_000)],
+    )
 }
 
 /// Opens the wait window for `channels` under `app_id`. A window that can't be opened counts as closed.
@@ -152,7 +156,7 @@ pub(crate) fn open_wait(channels: WaitChannels, app_id: &str, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some(TITLE.into()),
+            title: Some(tr(TITLE).into()),
             ..TitlebarOptions::default()
         }),
         app_id: Some(app_id.to_owned()),
@@ -282,12 +286,12 @@ fn button(id: &'static str, label: &'static str, primary: bool, colors: Colors) 
         .rounded_md()
         .cursor_pointer();
     if primary {
-        face.bg(colors.brand).text_color(colors.on_brand).child(label)
+        face.bg(colors.brand).text_color(colors.on_brand).child(tr(label))
     } else {
         face.border_1()
             .border_color(colors.track)
             .text_color(colors.foreground)
-            .child(label)
+            .child(tr(label))
     }
 }
 
@@ -297,12 +301,9 @@ fn progress_body(progress: Progress, colors: Colors) -> impl IntoElement {
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .text_color(colors.muted)
-                .child("Microsoft's sign-in page needs a web engine this computer doesn't have. It's downloaded once."),
-        )
+        .child(div().text_sm().text_color(colors.muted).child(tr(
+            "Microsoft's sign-in page needs a web engine this computer doesn't have. It's downloaded once.",
+        )))
         .child(
             div().h(px(4.)).w_full().rounded_full().bg(colors.track).child(
                 div()
@@ -318,7 +319,7 @@ fn progress_body(progress: Progress, colors: Colors) -> impl IntoElement {
                 .text_xs()
                 .text_color(colors.muted)
                 .child(if progress.total == 0 {
-                    SharedString::from("Starting the download")
+                    SharedString::from(tr("Starting the download"))
                 } else {
                     megabytes(progress).into()
                 }),
@@ -366,7 +367,7 @@ impl Render for EngineWaitView {
             .p_8()
             .bg(colors.background)
             .text_color(colors.foreground)
-            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(title))
+            .child(div().text_xl().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title)))
             .child(body)
     }
 }

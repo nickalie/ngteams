@@ -79,9 +79,9 @@ impl StartFailed {
 }
 
 fn no_chats_on(account: &PersonalAccount, server: &str) -> String {
-    format!(
-        "{} is signed in, but {server} doesn't serve chats, so it can't be shown yet.",
-        account.upn
+    teams_ui::l10n::trf(
+        "{0} is signed in, but {1} doesn't serve chats, so it can't be shown yet.",
+        &[&account.upn, &server],
     )
 }
 

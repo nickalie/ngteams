@@ -238,7 +238,9 @@ pub fn glyph(key: &str) -> String {
 /// What a key is, for a tooltip: its description, else the key itself.
 #[must_use]
 pub fn description(key: &str) -> &str {
-    catalog().get(key).map_or(key, |(reaction, _)| reaction.description)
+    catalog()
+        .get(key)
+        .map_or(key, |(reaction, _)| crate::l10n::tr(reaction.description))
 }
 
 /// A key drawn `size` square: its picture, else its emoji as text, else the key itself.

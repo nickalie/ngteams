@@ -18,6 +18,8 @@ log.workspace = true
 teams-app.workspace = true
 # the in-process request/answer, the redirect URI and the code as a secret
 teams-auth.workspace = true
+# the window's own words in the interface's language
+teams-l10n.workspace = true
 # diagnostic decision records, installed by the app
 teams-log.workspace = true
 # shared credential-safe URL shape for guard diagnostics

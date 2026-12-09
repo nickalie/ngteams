@@ -75,7 +75,7 @@ impl Shell {
                     .flex_1()
                     .text_size(px(14.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("In this channel"),
+                    .child(tr("In this channel")),
             )
             .child(close);
         let sections = [
@@ -117,7 +117,7 @@ impl Shell {
         ));
         details_section(
             "channel-details-people",
-            format!("People ({})", team.about.people),
+            trf("People ({0})", &[&team.about.people]),
             palette,
         )
         .child(div().flex().child(see_all))
@@ -132,7 +132,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text = if channel.about.description.is_empty() {
-            "No description".to_owned()
+            tr("No description").to_owned()
         } else {
             channel.about.description.clone()
         };
@@ -144,7 +144,7 @@ impl Shell {
                 },
             ))
         });
-        details_section("channel-details-description", "Description".to_owned(), palette)
+        details_section("channel-details-description", tr("Description").to_owned(), palette)
             .child(
                 div()
                     .debug_selector(|| "channel-details-description-text".to_owned())
@@ -179,7 +179,7 @@ impl Shell {
                     }))
                     .into_any_element()
             });
-        details_section("channel-details-options", "Options".to_owned(), palette)
+        details_section("channel-details-options", tr("Options").to_owned(), palette)
             .child(find)
             .children(rows)
             .into_any_element()
@@ -214,7 +214,7 @@ fn details_link(selector: &'static str, label: &'static str, palette: Palette) -
         .text_color(rgb(palette.brand))
         .cursor_pointer()
         .hover(gpui::Styled::underline)
-        .child(label)
+        .child(tr(label))
 }
 
 /// An option row: its icon and words.
@@ -240,5 +240,5 @@ fn details_option(
         .cursor_pointer()
         .hover(move |row| row.bg(rgb(palette.hover)))
         .child(glyph.icon().size(px(18.0)))
-        .child(label)
+        .child(tr(label))
 }

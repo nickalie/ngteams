@@ -14,6 +14,7 @@ use teams_core::MeetingChannel;
 
 use super::EventForm;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::tr;
 use crate::people::team_initials;
 use crate::teams_list::team_colour;
 use crate::theme::Palette;
@@ -68,7 +69,7 @@ impl EventForm {
             "event-personal-invites",
             Switch::new("event-personal-invites")
                 .checked(self.personal_invites)
-                .label("Send personal invites")
+                .label(tr("Send personal invites"))
                 .disabled(self.core.read_only())
                 .on_click(cx.listener(|form, checked: &bool, _, cx| {
                     form.personal_invites = *checked;
@@ -84,7 +85,7 @@ impl EventForm {
                     .size(px(16.0))
                     .text_color(rgb(palette.muted_foreground)),
             )
-            .tooltip(|window, cx| Tooltip::new(PERSONAL_INVITES_INFO).build(window, cx));
+            .tooltip(|window, cx| Tooltip::new(tr(PERSONAL_INVITES_INFO)).build(window, cx));
         Some(super::field_row(
             palette,
             Glyph::HASH,

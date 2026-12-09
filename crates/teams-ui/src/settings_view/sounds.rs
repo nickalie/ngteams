@@ -21,6 +21,7 @@ use gpui_component::{Disableable as _, Sizable as _};
 
 use super::{Apply, MENU_HEIGHT, Pick, SettingsView, caption, group, row, row_with};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{plural, tr, tr_shared, trf};
 use crate::settings::Settings;
 use crate::sounds::pack;
 use crate::sounds::synth::PACKS;
@@ -70,7 +71,7 @@ impl SettingsView {
     pub(super) fn ringtone_group(&self, settings: &Settings, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let row = self.titled_event_row(
             SoundEvent::IncomingCall,
-            "Choose a ringtone for you".into(),
+            tr("Choose a ringtone for you").into(),
             settings,
             palette,
             cx,
@@ -163,7 +164,7 @@ impl SettingsView {
                 id,
                 Button::new(id)
                     .icon(glyph.icon())
-                    .label(label)
+                    .label(tr(label))
                     .outline()
                     .small()
                     .disabled(busy)
@@ -193,13 +194,9 @@ impl SettingsView {
     /// An imported pack: its name, who made it and how many sounds it has, with Remove.
     fn imported_row(pack: &PackInfo, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let count = pack.events.len();
-        let sounds = if count == 1 {
-            "1 sound".to_owned()
-        } else {
-            format!("{count} sounds")
-        };
+        let sounds = plural(count as u64, "{0} sound", "{0} sounds");
         let description = match &pack.author {
-            Some(author) => format!("By {author}. {sounds}."),
+            Some(author) => trf("By {0}. {1}.", &[author, &sounds]),
             None => format!("{sounds}."),
         };
         let id: SharedString = format!("sound-pack-remove-{}", pack.id).into();
@@ -224,7 +221,7 @@ impl SettingsView {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.titled_event_row(event, event.label().into(), settings, palette, cx)
+        self.titled_event_row(event, tr(event.label()).into(), settings, palette, cx)
     }
 
     /// An event's row under `title`: its switch, which sound, its volume and its preview.
@@ -356,10 +353,10 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let picks = Rc::new(self.sound_picks(event, settings, cx));
-        let shown = picks
-            .iter()
-            .find(|pick| pick.chosen)
-            .map_or_else(|| SharedString::from("Pack's sound"), |pick| pick.label.clone());
+        let shown = picks.iter().find(|pick| pick.chosen).map_or_else(
+            || SharedString::from(tr("Pack's sound")),
+            |pick| tr_shared(pick.label.clone()),
+        );
         let face = div()
             .w_full()
             .flex()
@@ -414,7 +411,7 @@ impl SettingsView {
         };
         let mut picks = vec![Pick {
             key: FROM_PACK.to_owned(),
-            label: "Pack's sound".into(),
+            label: tr("Pack's sound").into(),
             status: None,
             chosen: chosen.is_none(),
             apply: set(None),
@@ -461,7 +458,7 @@ impl SettingsView {
             files: adding != Adding::Pack(ImportKind::Folder),
             directories: adding == Adding::Pack(ImportKind::Folder),
             multiple: false,
-            prompt: Some("Add".into()),
+            prompt: Some(tr("Add").into()),
             ..PathPromptOptions::default()
         });
         self.adding = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -508,7 +505,7 @@ impl SettingsView {
             }
             Some(Err(error)) => {
                 log::warn!("a sound pack can't be imported: {error}");
-                self.adding_problem = Some(error.to_string().into());
+                self.adding_problem = Some(error.message().into());
             }
             None => {}
         }
@@ -529,7 +526,9 @@ fn own_file_item(group: &'static str, event: SoundEvent, view: WeakEntity<Settin
     let selector = format!("{group}-{OWN_FILE}");
     PopupMenuItem::element(move |_, _| {
         let selector = selector.clone();
-        div().debug_selector(move || selector.clone()).child("Use my own file…")
+        div()
+            .debug_selector(move || selector.clone())
+            .child(tr("Use my own file…"))
     })
     .on_click(move |_, _, cx| {
         // a view gone with its window has nothing to add to

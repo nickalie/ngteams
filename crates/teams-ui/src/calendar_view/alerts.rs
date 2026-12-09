@@ -17,6 +17,7 @@ use teams_core::{CalendarEvent, EventReminder, EventWrite};
 
 use super::CalendarView;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{plural, tr};
 use crate::theme::Palette;
 
 /// What the card says when a reminder's change didn't go through.
@@ -52,8 +53,8 @@ impl CardAlerts {
 
     fn reminder_caption(&self) -> String {
         match self.reminder {
-            EventReminder::Off => "Don't remind me".to_owned(),
-            EventReminder::Before(0) => "At time of event".to_owned(),
+            EventReminder::Off => tr("Don't remind me").to_owned(),
+            EventReminder::Before(0) => tr("At time of event").to_owned(),
             EventReminder::Before(minutes) => before(minutes),
             EventReminder::Unknown => before(teams_proto::DEFAULT_REMINDER_MINUTES),
         }
@@ -62,14 +63,13 @@ impl CardAlerts {
 
 /// Teams' words for a reminder `minutes` before the start ("15 minutes before", "1 hour before", "1 day before").
 fn before(minutes: u32) -> String {
-    let (count, unit) = match minutes {
-        minutes if minutes % (7 * 24 * 60) == 0 => (minutes / (7 * 24 * 60), "week"),
-        minutes if minutes % (24 * 60) == 0 => (minutes / (24 * 60), "day"),
-        minutes if minutes % 60 == 0 => (minutes / 60, "hour"),
-        minutes => (minutes, "minute"),
+    let (count, one, other) = match minutes {
+        minutes if minutes % (7 * 24 * 60) == 0 => (minutes / (7 * 24 * 60), "{0} week before", "{0} weeks before"),
+        minutes if minutes % (24 * 60) == 0 => (minutes / (24 * 60), "{0} day before", "{0} days before"),
+        minutes if minutes % 60 == 0 => (minutes / 60, "{0} hour before", "{0} hours before"),
+        minutes => (minutes, "{0} minute before", "{0} minutes before"),
     };
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural} before")
+    plural(u64::from(count), one, other)
 }
 
 /// Whether `reminder` is on: a reminder the event doesn't name is Outlook's default, on.
@@ -189,7 +189,7 @@ impl CalendarView {
                 _ => "Notify me when the meeting starts",
             };
             alert_row(
-                ("Meeting started", caption.to_owned()),
+                ("Meeting started", tr(caption).to_owned()),
                 on.unwrap_or(true),
                 alerts.sending,
                 palette,
@@ -223,7 +223,7 @@ impl CalendarView {
             selected_by(
                 id,
                 Button::new(id)
-                    .label(label)
+                    .label(tr(label))
                     .outline()
                     .on_click(cx.listener(move |this, _, _, cx| this.set_reminder(on, series, cx))),
             )
@@ -239,7 +239,7 @@ impl CalendarView {
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Change the reminder for"),
+                    .child(tr("Change the reminder for")),
             )
             .child(choice("calendar-card-reminder-event", "This event", false, cx))
             .child(choice(
@@ -251,7 +251,7 @@ impl CalendarView {
             .child(selected_by(
                 "calendar-card-reminder-scope-cancel",
                 Button::new("calendar-card-reminder-scope-cancel")
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .ghost()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(alerts) = this.alerts.as_mut() {
@@ -400,7 +400,7 @@ fn alerts_notice(notice: &'static str, palette: Palette) -> gpui::Div {
                 .pt(px(2.0))
                 .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(palette.brand))),
         )
-        .child(div().flex_1().min_w_0().text_sm().child(notice))
+        .child(div().flex_1().min_w_0().text_sm().child(tr(notice)))
 }
 
 /// One alert's row: its bell (crossed out while it is off), its name, what it does now, and its `control`.
@@ -431,7 +431,7 @@ fn alert_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_sm().child(name))
+                .child(div().text_sm().child(tr(name)))
                 .child(if busy { caption.opacity(0.6) } else { caption }),
         )
         .child(control)

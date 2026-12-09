@@ -20,6 +20,7 @@ use super::{DECODED_SIDE, app_picture};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::decode_app_tile;
+use crate::l10n::{tr, trf};
 use crate::team_dialogs::{TeamDialogEvent, problem, surface, title, waiting};
 use crate::theme::{self, Palette};
 
@@ -46,7 +47,7 @@ impl EventEmitter<TeamDialogEvent> for ChatAppsDialog {}
 impl ChatAppsDialog {
     /// The dialog on `chat`, its apps being read.
     pub fn new(core: Arc<dyn Core>, chat: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find by name"));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find by name")));
         let typed = cx.subscribe(&find, |_, _, _: &InputEvent, cx| cx.notify());
         find.update(cx, |find, cx| find.focus(window, cx));
         let reply = core.chat_apps(chat.clone());
@@ -179,7 +180,9 @@ impl ChatAppsDialog {
             return;
         }
         if self.changed {
-            cx.emit(TeamDialogEvent::AppsChanged { words: "App removed" });
+            cx.emit(TeamDialogEvent::AppsChanged {
+                words: tr("App removed"),
+            });
         } else {
             cx.emit(TeamDialogEvent::Closed);
         }
@@ -258,15 +261,18 @@ impl ChatAppsDialog {
                 .child(
                     div()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(format!("Remove {name}")),
+                        .child(trf("Remove {0}", &[&name])),
                 )
                 .when(self.failed, |question| {
                     question.child(problem(
                         "chat-apps-problem",
-                        format!("There was an issue while trying to remove {name}. Please try again."),
+                        trf(
+                            "There was an issue while trying to remove {0}. Please try again.",
+                            &[&name],
+                        ),
                     ))
                 })
-                .child(format!("Are you sure you want to remove {name}?"))
+                .child(trf("Are you sure you want to remove {0}?", &[&name]))
                 .child(
                     div()
                         .flex()
@@ -276,7 +282,7 @@ impl ChatAppsDialog {
                             "chat-apps-cancel",
                             Button::new("chat-apps-cancel")
                                 .outline()
-                                .label("Cancel")
+                                .label(tr("Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.removing = None;
                                     cx.notify();
@@ -286,7 +292,7 @@ impl ChatAppsDialog {
                             "chat-apps-confirm",
                             Button::new("chat-apps-confirm")
                                 .primary()
-                                .label("Remove")
+                                .label(tr("Remove"))
                                 .disabled(self.removing_now.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                         )),
@@ -311,14 +317,14 @@ impl Render for ChatAppsDialog {
                 .py_8()
                 .text_center()
                 .text_color(rgb(palette.muted_foreground))
-                .child("No apps have been added to this chat yet.")
+                .child(tr("No apps have been added to this chat yet."))
                 .into_any_element(),
             Some(_) if rows.is_empty() => div()
                 .debug_selector(|| "chat-apps-none".to_owned())
                 .py_8()
                 .text_center()
                 .text_color(rgb(palette.muted_foreground))
-                .child("No apps match your search.")
+                .child(tr("No apps match your search."))
                 .into_any_element(),
             Some(_) => div()
                 .id("chat-apps-list")
@@ -360,7 +366,7 @@ impl Render for ChatAppsDialog {
                         Button::new("chat-apps-get-more")
                             .outline()
                             .icon(Glyph::PLUS.icon())
-                            .label("Get more apps")
+                            .label(tr("Get more apps"))
                             .disabled(self.removing_now.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.get_more(cx))),
                     ))

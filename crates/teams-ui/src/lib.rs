@@ -159,6 +159,7 @@ pub mod inline;
 pub mod join_team;
 pub mod keyboard;
 pub mod kit_date;
+pub mod l10n;
 pub mod link_notice;
 pub mod link_preview;
 pub mod local_ai;

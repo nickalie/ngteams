@@ -141,14 +141,18 @@ impl WorkflowDialog {
                                         cx.notify();
                                     })),
                             ))
-                            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Untitled workflow")),
+                            .child(
+                                div()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(tr("Untitled workflow")),
+                            ),
                     )
                     .when(self.app.is_some(), |bar| {
                         bar.child(
                             Button::new("workflow-build-save")
                                 .primary()
                                 .min_w(px(96.0))
-                                .label("Save")
+                                .label(tr("Save"))
                                 .disabled(true),
                         )
                     }),
@@ -204,7 +208,7 @@ impl WorkflowDialog {
                             .bg(rgb(palette.hover))
                             .child(glyph.icon().size(px(12.0))),
                     )
-                    .child(div().flex_1().child(label))
+                    .child(div().flex_1().child(tr(label)))
                     .child(
                         Glyph::PLUS
                             .icon()
@@ -223,7 +227,7 @@ impl WorkflowDialog {
                     .px_4()
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child(heading),
+                    .child(tr(heading)),
             )
             .child(selected_by(id, face))
             .into_any_element()
@@ -249,7 +253,8 @@ impl WorkflowDialog {
             })
         };
         if trigger {
-            menu = menu.item(row("workflow-build-schedule".to_owned(), "On a schedule").on_click(choose(weak.clone())));
+            menu = menu
+                .item(row("workflow-build-schedule".to_owned(), tr("On a schedule")).on_click(choose(weak.clone())));
         }
         for (app, choices) in if trigger { &TRIGGERS[..] } else { &ACTIONS[..] } {
             if choices.is_empty() {
@@ -259,8 +264,9 @@ impl WorkflowDialog {
             let weak = weak.clone();
             menu = menu.submenu(*app, window, cx, move |mut submenu, _, _| {
                 for choice in *choices {
-                    submenu = submenu
-                        .item(PopupMenuItem::element(move |_, _| div().child(*choice)).on_click(choose(weak.clone())));
+                    submenu = submenu.item(
+                        PopupMenuItem::element(move |_, _| div().child(tr(choice))).on_click(choose(weak.clone())),
+                    );
                 }
                 submenu
             });
@@ -268,11 +274,11 @@ impl WorkflowDialog {
         menu.separator().item(
             row(
                 "workflow-build-power-automate".to_owned(),
-                if trigger {
+                tr(if trigger {
                     "Build with Power Automate to see more triggers"
                 } else {
                     "Build with Power Automate to see more actions"
-                },
+                }),
             )
             .on_click(choose(weak.clone())),
         )
@@ -303,13 +309,13 @@ impl WorkflowDialog {
                         div()
                             .text_xl()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Build in Power Automate"),
+                            .child(tr("Build in Power Automate")),
                     )
-                    .child(
+                    .child(tr(
                         "You'll be taken to Power Automate to see the full catalog of triggers and actions you can \
                          use to build your workflow. After your workflow is created, you'll see it in your list of \
                          workflows, but it will only be editable in Power Automate.",
-                    )
+                    ))
                     .child(
                         div()
                             .flex()
@@ -319,7 +325,7 @@ impl WorkflowDialog {
                                 "workflow-build-go",
                                 Button::new("workflow-build-go")
                                     .primary()
-                                    .label("Go to Power Automate")
+                                    .label(tr("Go to Power Automate"))
                                     .disabled(self.environment.is_none())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(environment) = &this.environment {
@@ -333,7 +339,7 @@ impl WorkflowDialog {
                                 Button::new("workflow-build-cancel")
                                     .outline()
                                     .min_w(px(96.0))
-                                    .label("Cancel")
+                                    .label(tr("Cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| this.ask_build(false, cx))),
                             )),
                     ),

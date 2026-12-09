@@ -24,6 +24,7 @@ use teams_store::OutboxState;
 use super::{SettingsView, caption, group, row, warning_box};
 use crate::bridge::Core;
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::models::{FeedEvent, Models};
 use crate::settings::Settings;
 use crate::theme::{self, Palette};
@@ -288,7 +289,7 @@ impl SettingsView {
                 .pt_4()
                 .text_lg()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("More in this app")
+                .child(tr("More in this app"))
                 .into_any_element(),
             group(
                 Some("Reminders"),
@@ -324,7 +325,7 @@ impl SettingsView {
                 caption("notifications-read-only", palette.muted_foreground)
                     .px_0()
                     .child(Glyph::LOCK.icon().size(px(14.0)))
-                    .child(READ_ONLY)
+                    .child(tr(READ_ONLY))
                     .into_any_element(),
             );
         }
@@ -332,7 +333,7 @@ impl SettingsView {
             caption("notifications-change-failed", theme::DANGER)
                 .px_0()
                 .child(Glyph::CIRCLE_ALERT.icon().size(px(14.0)))
-                .child(CHANGE_FAILED)
+                .child(tr(CHANGE_FAILED))
                 .into_any_element()
         })
     }
@@ -352,7 +353,7 @@ fn loading(palette: Palette) -> AnyElement {
         .bg(rgb(palette.surface))
         .text_color(rgb(palette.muted_foreground))
         .child(Glyph::LOADING.icon().size(px(16.0)))
-        .child(SharedString::from(LOADING))
+        .child(SharedString::from(tr(LOADING)))
         .into_any_element()
 }
 
@@ -362,13 +363,13 @@ fn unread(cx: &mut Context<SettingsView>) -> AnyElement {
     warning_box(
         "notifications-unread",
         [
-            div().child(UNREAD).into_any_element(),
+            div().child(tr(UNREAD)).into_any_element(),
             div()
                 .pt_1()
                 .child(crate::icons::selected_by(
                     "notifications-retry",
                     gpui_component::button::Button::new("notifications-retry")
-                        .label("Try again")
+                        .label(tr("Try again"))
                         .outline()
                         .small()
                         .on_click(retry),

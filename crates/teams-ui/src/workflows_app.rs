@@ -14,6 +14,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use crate::chat_view::ChatView;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::shell::ShellParts;
 use crate::theme::{self, Palette};
 use crate::workflow_dialog::{AppTab, WorkflowDialog, workflows_icon};
@@ -200,7 +201,12 @@ impl WorkflowsApp {
                     .bg(rgb(0x00ff_ffff))
                     .child(gpui::img(workflows_icon()).size(px(22.0))),
             )
-            .child(div().text_xl().font_weight(gpui::FontWeight::BOLD).child("Workflows"))
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(tr("Workflows")),
+            )
             .into_any_element()
     }
 
@@ -231,7 +237,7 @@ impl WorkflowsApp {
                     .when(!chosen, |face| {
                         face.hover(move |face| face.text_color(rgb(palette.brand)))
                     })
-                    .child(label)
+                    .child(tr(label))
                     .child(
                         div()
                             .absolute()
@@ -265,7 +271,7 @@ impl WorkflowsApp {
                                     .items_center()
                                     .gap_2()
                                     .child(Glyph::REFRESH.icon().size(px(14.0)))
-                                    .child("Reload app")
+                                    .child(tr("Reload app"))
                             })
                             .on_click(move |_, _, cx| {
                                 let _ = weak.update(cx, WorkflowsApp::reload);
@@ -300,12 +306,12 @@ impl WorkflowsApp {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("You're starting a new conversation"),
+                    .child(tr("You're starting a new conversation")),
             )
             .child(
                 div()
                     .text_color(rgb(palette.foreground))
-                    .child("Type your first message below."),
+                    .child(tr("Type your first message below.")),
             )
             .into_any_element()
     }
@@ -329,7 +335,7 @@ impl Render for WorkflowsApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child("This account's chat with Workflows can't be opened.")
+                .child(tr("This account's chat with Workflows can't be opened."))
                 .into_any_element(),
             _ => self.pages.clone().into_any_element(),
         };

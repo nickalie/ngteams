@@ -13,6 +13,7 @@ pub use teams_proto::chat::PolicyNotice;
 use teams_proto::chat::PolicyViolation;
 
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 
 pub const FILE_TYPE_BLOCKED: &str = "This message was blocked because it contains a file type that is not permitted.";
@@ -113,7 +114,7 @@ pub fn line(id: &str, notice: PolicyNotice, own: bool, palette: Palette) -> AnyE
         .flex()
         .flex_col()
         .min_w_0()
-        .child(div().text_color(rgb(colour)).child(words(notice, own)))
+        .child(div().text_color(rgb(colour)).child(tr(words(notice, own))))
         .children(link(notice, own).map(|(label, page)| learn_link(id, label, page, palette)));
     div()
         .debug_selector(move || selector)
@@ -139,7 +140,7 @@ fn learn_link(id: &str, label: &'static str, page: &'static str, palette: Palett
         .cursor_pointer()
         .underline()
         .text_color(rgb(palette.brand))
-        .child(label)
+        .child(tr(label))
         .on_click(move |_, _, cx: &mut App| cx.open_url(page))
         .into_any_element()
 }

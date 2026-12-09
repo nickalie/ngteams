@@ -35,6 +35,7 @@ use teams_store::Team;
 
 use crate::chat_list::{ChatList, ChatRow, ROW_HEIGHT};
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
+use crate::l10n::tr;
 use crate::models::Models;
 use crate::teams_list::{CHANNEL_HEIGHT, ChannelMenuAnchor, LOADING, NO_TEAMS, TeamsList, UNREADABLE};
 use crate::teams_page::PopupButton;
@@ -641,7 +642,7 @@ impl Sidebar {
                 .py_2()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(text)
+                .child(tr(text))
                 .into_any_element(),
             Entry::Team { index, id } => self.team_line(index, &id, keyed, palette, cx),
             Entry::Channel {
@@ -695,7 +696,7 @@ impl Sidebar {
             .hover(move |style| style.bg(rgb(palette.hover)))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(section, cx)))
             .child(chevron(self.is_open(section)))
-            .child(section.title())
+            .child(tr(section.title()))
             .into_any_element()
     }
 
@@ -703,7 +704,7 @@ impl Sidebar {
     /// its chevron shown on hover; its test selector [`SEE_MORE_SELECTOR`].
     fn see_more_row(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let unread = self.list.read(cx).see_more_offered().is_some_and(|more| more.unread);
-        let label = div().child(SEE_MORE);
+        let label = div().child(tr(SEE_MORE));
         let label = if unread {
             label.font_weight(gpui::FontWeight::BOLD)
         } else {
@@ -751,7 +752,7 @@ impl Sidebar {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.teams.update(cx, |teams, cx| teams.see_all_channels(&id, cx));
             }))
-            .child("See all channels")
+            .child(tr("See all channels"))
             .into_any_element()
     }
 
@@ -770,7 +771,7 @@ impl Sidebar {
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(palette.hover)))
             .on_click(cx.listener(|this, _, _, cx| this.teams.update(cx, TeamsList::see_all_teams)))
-            .child(SEE_ALL_TEAMS)
+            .child(tr(SEE_ALL_TEAMS))
             .into_any_element()
     }
 
@@ -1227,7 +1228,7 @@ impl Sidebar {
             .xsmall()
             .icon(Glyph::ELLIPSIS.icon())
             .tab_stop(false)
-            .tooltip("More options")
+            .tooltip(tr("More options"))
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu: PopupMenu, _, _| {
                 let sidebar = sidebar.clone();
                 menu.min_w(px(160.0)).item(
@@ -1238,7 +1239,7 @@ impl Sidebar {
                             .items_center()
                             .gap_2()
                             .child(Glyph::TRASH.icon().size(px(14.0)))
-                            .child(DISCARD)
+                            .child(tr(DISCARD))
                     })
                     .on_click(move |_, _, cx| {
                         let _ = sidebar.update(cx, |_, cx| cx.emit(SidebarEvent::DiscardKept(id)));
@@ -1376,7 +1377,7 @@ fn new_message_row(palette: Palette) -> AnyElement {
                 .min_w_0()
                 .truncate()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child(NEW_MESSAGE),
+                .child(tr(NEW_MESSAGE)),
         )
         .into_any_element()
 }
@@ -1392,8 +1393,8 @@ fn read_only_state(palette: Palette) -> AnyElement {
         .text_xs()
         .text_color(rgb(palette.muted_foreground))
         .child(Glyph::INFO.icon().size(px(12.0)))
-        .child(READ_ONLY)
-        .tooltip(|window, cx| Tooltip::new(READ_ONLY_TIP).build(window, cx))
+        .child(tr(READ_ONLY))
+        .tooltip(|window, cx| Tooltip::new(tr(READ_ONLY_TIP)).build(window, cx))
         .into_any_element()
 }
 
@@ -1423,7 +1424,7 @@ impl Render for Sidebar {
             .gap_2()
             .border_b_1()
             .border_color(rgb(palette.border))
-            .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("Chat"))
+            .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr("Chat")))
             .child(div().flex_1())
             .children(connection)
             .children(new_message);

@@ -34,6 +34,7 @@ use teams_auth::secrets::Secret;
 
 use super::{group, row, row_colored, row_with};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::{plural, tr, trf};
 use crate::local_ai::providers::{self, AiKeys, ApiModels, KeyVault as _, MAX_NAME, MemoryKeys};
 use crate::local_ai::{Backend, Model, Provider, ToolChoice, Tools, Work};
 use crate::settings::SettingsModel;
@@ -60,9 +61,8 @@ impl Tested {
     /// What the editor's "Test connection" row says of it.
     fn note(&self) -> SharedString {
         match self {
-            Self::Running => "Testing the connection\u{2026}".into(),
-            Self::Connected(1) => "Connected: 1 model".into(),
-            Self::Connected(count) => format!("Connected: {count} models").into(),
+            Self::Running => tr("Testing the connection\u{2026}").into(),
+            Self::Connected(count) => plural(*count as u64, "Connected: {0} model", "Connected: {0} models").into(),
             Self::Failed(why) => why.clone(),
         }
     }
@@ -178,7 +178,7 @@ fn field(
     let value = value.to_owned();
     cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder(placeholder)
+            .placeholder(tr(placeholder))
             .masked(masked)
             .default_value(value)
     })
@@ -192,10 +192,10 @@ fn field(
 /// `https` address, or the model's name has a shape that no model has.
 pub fn edited(provider: &Provider, name: &str, base_url: &str, model: &str) -> Result<Provider, SharedString> {
     if name.is_empty() {
-        return Err("Type a name for the provider.".into());
+        return Err(tr("Type a name for the provider.").into());
     }
     if name.len() > MAX_NAME {
-        return Err(format!("Use a shorter name: at most {MAX_NAME} bytes.").into());
+        return Err(trf("Use a shorter name: at most {0} bytes.", &[&MAX_NAME]).into());
     }
     let mut edited = Provider {
         name: name.to_owned(),
@@ -206,17 +206,21 @@ pub fn edited(provider: &Provider, name: &str, base_url: &str, model: &str) -> R
     }
     edited.base_url = match base_url {
         "" if provider.kind == Backend::Compatible => {
-            return Err(format!("Type the base URL of the server's API, for example {COMPATIBLE_EXAMPLE}.").into());
+            return Err(trf(
+                "Type the base URL of the server's API, for example {0}.",
+                &[&COMPATIBLE_EXAMPLE],
+            )
+            .into());
         }
         "" => None,
         url if providers::base_url_shaped(url) => Some(url.to_owned()),
-        _ => return Err("The base URL must be an http:// or https:// address with a server name.".into()),
+        _ => return Err(tr("The base URL must be an http:// or https:// address with a server name.").into()),
     };
     edited.model = match model {
         "" => None,
         typed => match Model::from_key(typed) {
             Some(Model::Named(model)) => Some(model),
-            _ => return Err("A model's name has no spaces and does not start with a dash.".into()),
+            _ => return Err(tr("A model's name has no spaces and does not start with a dash.").into()),
         },
     };
     Ok(edited)
@@ -226,14 +230,14 @@ pub fn edited(provider: &Provider, name: &str, base_url: &str, model: &str) -> R
 fn state(provider: &Provider, tools: &Tools) -> String {
     let kind = provider.kind.name();
     if provider.kind.is_cli() {
-        let found = if tools.program(provider.kind).is_some() {
+        let found = tr(if tools.program(provider.kind).is_some() {
             "Found on this computer"
         } else {
             "Not found"
-        };
+        });
         return format!("{kind} \u{b7} {found}");
     }
-    let key = if provider.has_key { "Key saved" } else { "No key" };
+    let key = tr(if provider.has_key { "Key saved" } else { "No key" });
     match (&provider.base_url, provider.kind) {
         (Some(url), Backend::Compatible) => format!("{kind} \u{b7} {key} \u{b7} {url}"),
         _ => format!("{kind} \u{b7} {key}"),
@@ -335,7 +339,7 @@ impl AiProviders {
     /// The keyring's answer to a removed provider's key.
     fn removed_key(&mut self, name: &str, deleted: Result<(), String>, cx: &mut Context<Self>) {
         if let Err(why) = deleted {
-            self.problem = Some(format!("The key of {name} stays in the keyring: {why}").into());
+            self.problem = Some(trf("The key of {0} stays in the keyring: {1}", &[&name, &why]).into());
             cx.notify();
         }
     }
@@ -427,7 +431,7 @@ impl AiProviders {
             Err(why) => {
                 if let Some(editor) = self.editor.as_mut() {
                     editor.busy = None;
-                    editor.problem = Some(format!("The keyring did not keep the key: {why}").into());
+                    editor.problem = Some(trf("The keyring did not keep the key: {0}", &[&why]).into());
                 }
                 cx.notify();
             }
@@ -491,7 +495,7 @@ impl AiProviders {
         };
         editor.busy = None;
         if let Err(why) = deleted {
-            editor.problem = Some(format!("The keyring did not remove the key: {why}").into());
+            editor.problem = Some(trf("The keyring did not remove the key: {0}", &[&why]).into());
             cx.notify();
             return;
         }
@@ -530,7 +534,7 @@ impl AiProviders {
             }
             None if provider.has_key || provider.kind == Backend::Compatible => AiKeys::of(cx),
             None => {
-                editor.tested = Some(Tested::Failed("Type the API key to test the connection.".into()));
+                editor.tested = Some(Tested::Failed(tr("Type the API key to test the connection.").into()));
                 cx.notify();
                 return;
             }
@@ -687,7 +691,7 @@ impl AiProviders {
         let this = cx.entity().downgrade();
         let button = Button::new("ai-provider-add")
             .icon(Glyph::PLUS.icon())
-            .label("Add provider")
+            .label(tr("Add provider"))
             .outline()
             .small()
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -724,13 +728,13 @@ impl AiProviders {
                     .px_4()
                     .pt_3()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(format!("New {}", kind.name()))
+                    .child(trf("New {0}", &[&kind.name()]))
                     .into_any_element(),
             );
         }
         rows.push(noted(
             "Name",
-            "What the AI settings call this provider.".into(),
+            tr("What the AI settings call this provider.").into(),
             palette.muted_foreground,
             input("ai-provider-name", &editor.name, busy.is_some(), false),
         ));
@@ -760,29 +764,31 @@ impl AiProviders {
         let busy = editor.busy();
         let muted = palette.muted_foreground;
         let base_url_note: SharedString = if kind == Backend::Compatible {
-            "The address of the server's OpenAI-compatible API.".into()
+            tr("The address of the server's OpenAI-compatible API.").into()
         } else {
-            format!("Leave it empty to use {}.", providers::default_base_url(kind)).into()
+            trf("Leave it empty to use {0}.", &[&providers::default_base_url(kind)]).into()
         };
         let model_note: SharedString = if kind == Backend::Compatible {
-            "The model that the AI settings ask for when they name none.".into()
+            tr("The model that the AI settings ask for when they name none.").into()
         } else {
-            format!(
-                "What \u{201c}{}'s default\u{201d} asks for in an AI setting.",
-                editor.provider.name
+            trf(
+                "What \u{201c}{0}'s default\u{201d} asks for in an AI setting.",
+                &[&editor.provider.name],
             )
             .into()
         };
         let key_note: SharedString = match (editor.provider.has_key, kind) {
-            (true, _) => "A key is saved in the system keyring. Type a new one to replace it.".into(),
-            (false, Backend::Compatible) => "Only if the server asks for one. It goes to the system keyring.".into(),
-            (false, _) => "It goes to the system keyring, never to the settings file.".into(),
+            (true, _) => tr("A key is saved in the system keyring. Type a new one to replace it.").into(),
+            (false, Backend::Compatible) => {
+                tr("Only if the server asks for one. It goes to the system keyring.").into()
+            }
+            (false, _) => tr("It goes to the system keyring, never to the settings file.").into(),
         };
         let remove_key = editor.provider.has_key.then(|| {
             selected_by(
                 "ai-provider-remove-key",
                 Button::new("ai-provider-remove-key")
-                    .label("Remove key")
+                    .label(tr("Remove key"))
                     .outline()
                     .small()
                     .spinning(busy == Some(Busy::RemovingKey))
@@ -819,7 +825,7 @@ impl AiProviders {
         let running = matches!(editor.tested, Some(Tested::Running));
         let (note, color): (SharedString, u32) = match &editor.tested {
             None => (
-                "Ask the API for its models with the values above.".into(),
+                tr("Ask the API for its models with the values above.").into(),
                 palette.muted_foreground,
             ),
             Some(tested) => (
@@ -832,7 +838,7 @@ impl AiProviders {
             ),
         };
         let mut button = Button::new("ai-provider-test")
-            .label("Test connection")
+            .label(tr("Test connection"))
             .outline()
             .small()
             .spinning(running)
@@ -865,7 +871,7 @@ impl AiProviders {
             .child(selected_by(
                 "ai-provider-cancel",
                 Button::new("ai-provider-cancel")
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .outline()
                     .small()
                     .disabled(busy.is_some())
@@ -874,7 +880,7 @@ impl AiProviders {
             .child(selected_by(
                 "ai-provider-save",
                 Button::new("ai-provider-save")
-                    .label("Save")
+                    .label(tr("Save"))
                     .primary()
                     .small()
                     .spinning(busy == Some(Busy::Saving))
@@ -899,7 +905,7 @@ fn input(selector: &'static str, state: &Entity<InputState>, disabled: bool, mas
 
 /// An editor's row: its name and a note in `color` leading, its control trailing.
 fn noted(title: &'static str, note: SharedString, color: u32, control: impl IntoElement) -> AnyElement {
-    row_colored(title.into(), Some(note), color, control)
+    row_colored(tr(title).into(), Some(note), color, control)
 }
 
 impl Render for AiProviders {

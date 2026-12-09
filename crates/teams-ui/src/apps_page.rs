@@ -32,6 +32,7 @@ use teams_proto::{Rating, StoreApp, TeamWrite};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::inline::decode_app_tile;
+use crate::l10n::{plural, tr, trf};
 use crate::people::team_initials;
 use crate::theme::{self, Palette};
 
@@ -63,10 +64,10 @@ pub enum StoreSection {
 
 impl StoreSection {
     fn title(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Org => "Added by your org",
             Self::Popular => "Popular on Teams",
-        }
+        })
     }
 
     fn key(self) -> &'static str {
@@ -120,8 +121,8 @@ impl EventEmitter<AppsPageEvent> for AppsPage {}
 impl AppsPage {
     /// The store, its apps and the account's being read.
     pub fn new(core: Arc<dyn Core>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search agents and apps"));
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find by name"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search agents and apps")));
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Find by name")));
         let typed = [
             cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.subscribe(&find, |_, _, _: &InputEvent, cx| cx.notify()),
@@ -402,7 +403,7 @@ impl AppsPage {
             .debug_selector(|| "apps-header".to_owned());
         match self.view {
             AppsView::Store => header
-                .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child("Store"))
+                .child(div().text_lg().font_weight(gpui::FontWeight::BOLD).child(tr("Store")))
                 .child(div().flex_1())
                 .child(selected_by(
                     "apps-manage",
@@ -430,7 +431,7 @@ impl AppsPage {
                     div()
                         .text_lg()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child("Manage your apps"),
+                        .child(tr("Manage your apps")),
                 ),
         }
     }
@@ -449,13 +450,13 @@ impl AppsPage {
                 div()
                     .text_size(px(34.0))
                     .font_weight(gpui::FontWeight::BOLD)
-                    .child("Do more in Teams"),
+                    .child(tr("Do more in Teams")),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Discover agents and apps that can help you tackle any task."),
+                    .child(tr("Discover agents and apps that can help you tackle any task.")),
             )
             .child(div().pt_4().w(px(560.0)).max_w_full().child(selected_by(
                 "apps-search",
@@ -607,7 +608,7 @@ impl AppsPage {
             format!("apps-{key}-see-all"),
             Button::new(SharedString::from(format!("apps-{key}-see-all")))
                 .ghost()
-                .label("See all")
+                .label(tr("See all"))
                 .text_color(rgb(palette.brand))
                 .on_click(cx.listener(move |this, _, _, cx| this.see_all(Some(section), cx))),
         );
@@ -678,7 +679,12 @@ impl AppsPage {
             .flex_col()
             .gap_1()
             .child(title)
-            .children(caption.map(|caption| div().text_sm().text_color(rgb(palette.muted_foreground)).child(caption)))
+            .children(caption.map(|caption| {
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(caption))
+            }))
             .child(div().pt_2().flex().flex_wrap().gap_2().children(tiles))
     }
 
@@ -703,7 +709,7 @@ impl AppsPage {
                     div()
                         .text_2xl()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(format!("Search results for \"{words}\"")),
+                        .child(trf("Search results for \"{0}\"", &[&words])),
                 ),
         );
         body = if count == 0 {
@@ -712,11 +718,11 @@ impl AppsPage {
                     .debug_selector(|| "apps-none".to_owned())
                     .pt_8()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("No apps match your search."),
+                    .child(tr("No apps match your search.")),
             )
         } else {
             body.child(Self::section_view(
-                format!("Agents and apps ({count})"),
+                trf("Agents and apps ({0})", &[&count]),
                 None,
                 "apps-found",
                 tiles,
@@ -774,7 +780,7 @@ impl AppsPage {
                         .debug_selector(|| "apps-empty".to_owned())
                         .pt_8()
                         .text_color(rgb(palette.muted_foreground))
-                        .child("No apps are available right now."),
+                        .child(tr("No apps are available right now.")),
                 )
                 .into_any_element();
         }
@@ -813,15 +819,18 @@ impl AppsPage {
                     div()
                         .text_lg()
                         .font_weight(gpui::FontWeight::BOLD)
-                        .child(format!("Remove {name}")),
+                        .child(trf("Remove {0}", &[&name])),
                 )
                 .when(failed, |question| {
                     question.child(crate::team_dialogs::problem(
                         "apps-remove-problem",
-                        format!("There was an issue while trying to remove {name}. Please try again."),
+                        trf(
+                            "There was an issue while trying to remove {0}. Please try again.",
+                            &[&name],
+                        ),
                     ))
                 })
-                .child(format!("Are you sure you want to remove {name}?"))
+                .child(trf("Are you sure you want to remove {0}?", &[&name]))
                 .child(
                     div()
                         .flex()
@@ -831,14 +840,14 @@ impl AppsPage {
                             "apps-remove-cancel",
                             Button::new("apps-remove-cancel")
                                 .outline()
-                                .label("Cancel")
+                                .label(tr("Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| this.keep(cx))),
                         ))
                         .child(selected_by(
                             "apps-remove-confirm",
                             Button::new("apps-remove-confirm")
                                 .primary()
-                                .label("Remove")
+                                .label(tr("Remove"))
                                 .disabled(self.removing_now.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                         )),
@@ -914,7 +923,7 @@ impl AppsPage {
                 .items_center()
                 .gap_2()
                 .child(app_picture(store, self.picture_of(&store.app.id), 18.0, palette))
-                .child(div().flex_1().text_sm().child("Personal app"))
+                .child(div().flex_1().text_sm().child(tr("Personal app")))
                 .when(!read_only, |line| {
                     line.child(selected_by(
                         format!("apps-mine-{at}-remove"),
@@ -954,7 +963,7 @@ impl AppsPage {
                 Button::new("apps-get-more")
                     .outline()
                     .icon(Glyph::PLUS.icon())
-                    .label("Get more apps")
+                    .label(tr("Get more apps"))
                     .on_click(cx.listener(|this, _, window, cx| this.show(AppsView::Store, window, cx))),
             ))
             .child(div().flex_1())
@@ -1009,7 +1018,7 @@ fn note(selector: &'static str, words: &'static str, palette: Palette) -> AnyEle
         .py_8()
         .text_center()
         .text_color(rgb(palette.muted_foreground))
-        .child(words)
+        .child(tr(words))
         .into_any_element()
 }
 
@@ -1080,7 +1089,7 @@ fn rating_line(rating: Option<Rating>, palette: Palette) -> gpui::Div {
         None => line
             .text_color(rgb(palette.muted_foreground))
             .child(Glyph::STAR.icon().size(px(12.0)))
-            .child("No ratings yet"),
+            .child(tr("No ratings yet")),
     }
 }
 
@@ -1094,8 +1103,8 @@ pub fn stars(rating: Rating) -> String {
 #[must_use]
 pub fn ratings_count(count: u64) -> String {
     match count {
-        1 => "1 rating".to_owned(),
-        _ => format!("{} ratings", short_count(count)),
+        0..1_000 => plural(count, "{0} rating", "{0} ratings"),
+        _ => trf("{0} ratings", &[&short_count(count)]),
     }
 }
 

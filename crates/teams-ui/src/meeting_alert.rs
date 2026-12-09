@@ -62,6 +62,7 @@ use teams_store::{Message, StoredPicture};
 
 use crate::bridge::Core;
 use crate::calls::Calls;
+use crate::l10n::{tr, trf};
 use crate::models::{FeedEvent, Models};
 use crate::notify::rules::{self, NotificationRules};
 use crate::notify::{
@@ -907,6 +908,9 @@ async fn banner(
     {
         name = given;
     }
+    if name == SOMEONE {
+        tr(SOMEONE).clone_into(&mut name);
+    }
     let (summary, body, join) = match place {
         StartedIn::GroupChat { huddle: false } => return None,
         StartedIn::GroupChat { huddle: true } if chat_muted(core, conversation).await => {
@@ -914,8 +918,8 @@ async fn banner(
             return None;
         }
         StartedIn::GroupChat { huddle: true } => (
-            chat_name(core, conversation).await,
-            format!("{name} started a meeting"),
+            shown_title(chat_name(core, conversation).await),
+            trf("{0} started a meeting", &[&name]),
             MeetingJoin::GroupChat {
                 chat: conversation.to_owned(),
             },
@@ -991,11 +995,23 @@ async fn scheduled_banner(
         }
     };
     let body = if pushed.is_some_and(|start| start.kind == MeetingStartKind::Lobby) {
-        format!("{name} is waiting in the lobby. Join the meeting to let them in.")
+        trf(
+            "{0} is waiting in the lobby. Join the meeting to let them in.",
+            &[&name],
+        )
     } else {
-        format!("{name} started the meeting")
+        trf("{0} started the meeting", &[&name])
     };
-    Some((title, body, join))
+    Some((shown_title(title), body, join))
+}
+
+/// A banner's `title` as it is shown: [`NO_TITLE`] in the language shown, a chat's or meeting's own name as it is.
+fn shown_title(title: String) -> String {
+    if title == NO_TITLE {
+        tr(NO_TITLE).to_owned()
+    } else {
+        title
+    }
 }
 
 /// The account's calendar event of the meeting in `conversation` running now ([`scheduled_now`]): the stored calendar

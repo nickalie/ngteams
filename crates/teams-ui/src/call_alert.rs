@@ -17,6 +17,7 @@ use teams_proto::is_meeting_chat_id;
 
 use crate::bridge::Core;
 use crate::calls::{self, Ask, Calls};
+use crate::l10n::{tr, trf};
 use crate::meeting_alert::NO_TITLE;
 use crate::notify::rules::{self, NotificationRules};
 use crate::notify::{
@@ -77,12 +78,13 @@ pub fn notice_of(incoming: &IncomingCall) -> Notice {
     Notice {
         conversation: incoming.group_chat.clone().unwrap_or_default(),
         kind: NoticeKind::Call,
-        summary: format!("{caller} is calling"),
-        body: if incoming.group_chat.is_some() {
-            "Incoming group call".to_owned()
+        summary: trf("{0} is calling", &[&caller]),
+        body: tr(if incoming.group_chat.is_some() {
+            "Incoming group call"
         } else {
-            "Incoming call".to_owned()
-        },
+            "Incoming call"
+        })
+        .to_owned(),
         picture: None,
         expire: None,
     }
@@ -90,7 +92,7 @@ pub fn notice_of(incoming: &IncomingCall) -> Notice {
 
 /// The body of a meeting's Request to join, as Teams' toast says it.
 fn meeting_ask_body(title: &str) -> String {
-    format!("wants you to join {title}")
+    trf("wants you to join {0}", &[&title])
 }
 
 impl CallAlert {

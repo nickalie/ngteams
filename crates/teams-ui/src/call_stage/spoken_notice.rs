@@ -56,7 +56,7 @@ impl CallStage {
             selected_by(
                 "call-spoken-notice-undo",
                 Button::new("call-spoken-notice-undo")
-                    .label("Undo")
+                    .label(tr("Undo"))
                     .outline()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -65,8 +65,10 @@ impl CallStage {
                     })),
             )
         });
-        let to_start = NOTICE_LEAD.len();
-        let text = format!("{NOTICE_LEAD}{to}{NOTICE_TAIL}");
+        let notice = tr(NOTICE);
+        let (lead, tail) = notice.split_once("{0}").unwrap_or((notice, ""));
+        let to_start = lead.len();
+        let text = format!("{lead}{to}{tail}");
         let bold = gpui::HighlightStyle {
             font_weight: Some(gpui::FontWeight::BOLD),
             ..gpui::HighlightStyle::default()
@@ -83,14 +85,13 @@ impl CallStage {
     }
 }
 
-/// Teams' words around the new language's name in the notice.
-const NOTICE_LEAD: &str = "Meeting language was changed to ";
-const NOTICE_TAIL: &str = ". This will change for everyone in the meeting.";
+/// Teams' words around the new language's name (`{0}`) in the notice.
+const NOTICE: &str = "Meeting language was changed to {0}. This will change for everyone in the meeting.";
 
 /// A spoken language's name as the caption settings list it; an unknown code stays as the service sent it.
 fn spoken_name(code: &str) -> String {
     teams_proto::captions::SPOKEN_LANGUAGES
         .iter()
         .find(|(known, _)| *known == code)
-        .map_or_else(|| code.to_owned(), |(_, name)| (*name).to_owned())
+        .map_or_else(|| code.to_owned(), |(_, name)| tr(name).to_owned())
 }

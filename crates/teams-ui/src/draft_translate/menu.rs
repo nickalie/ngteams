@@ -24,6 +24,7 @@ use gpui_component::popover::Popover;
 
 use super::{language_name, listed, matching};
 use crate::icons::Glyph;
+use crate::l10n::{tr, trf};
 use crate::settings::SettingsModel;
 use crate::theme::{self, Palette};
 
@@ -60,7 +61,7 @@ pub fn rows_for(query: &str) -> Vec<Row> {
         && listed(query).is_none()
         && !super::COMMON_LANGUAGES
             .iter()
-            .any(|name| name.to_lowercase().starts_with(&lower));
+            .any(|name| name.to_lowercase().starts_with(&lower) || tr(name).to_lowercase().starts_with(&lower));
     let typed = offered.then(|| language_name(query)).flatten().map(Row::Typed);
     matching(query).into_iter().map(Row::Listed).chain(typed).collect()
 }
@@ -154,7 +155,7 @@ impl LanguageMenu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_HINT)));
         let events = cx.subscribe_in(
             &input,
             window,
@@ -273,11 +274,11 @@ impl LanguageMenu {
         let (selector, label): (String, SharedString) = match row {
             Row::Typed(name) if !checked => (
                 format!("{}-custom", self.prefix),
-                format!("Use \u{201c}{name}\u{201d}").into(),
+                trf("Use \u{201c}{0}\u{201d}", &[name]).into(),
             ),
             row => (
                 format!("{}-{}", self.prefix, key_of(row.language())),
-                row.language().to_owned().into(),
+                tr(row.language()).to_owned().into(),
             ),
         };
         let highlighted = self.highlighted == Some(at);
@@ -350,7 +351,7 @@ impl LanguageMenu {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.input).appearance(false).aria_label(SEARCH_HINT)),
+                    .child(Input::new(&self.input).appearance(false).aria_label(tr(SEARCH_HINT))),
             )
             .into_any_element()
     }
@@ -390,7 +391,7 @@ impl Render for LanguageMenu {
                         .py_2()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(NO_MATCH),
+                        .child(tr(NO_MATCH)),
                 )
             });
         div()
@@ -404,7 +405,7 @@ impl Render for LanguageMenu {
                     .px_1()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(self.translation.title()),
+                    .child(tr(self.translation.title())),
             )
             .child(self.search_field(palette, cx))
             .child(list)

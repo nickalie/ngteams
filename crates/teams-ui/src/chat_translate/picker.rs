@@ -21,6 +21,7 @@ use gpui_component::popover::Popover;
 
 use super::{ChatTranslation, Progress};
 use crate::icons::{Glyph, icon_button};
+use crate::l10n::{tr, trf};
 use crate::theme::{self, Palette};
 use crate::translate::{TARGET_LANGUAGES, language};
 
@@ -44,6 +45,7 @@ pub fn matching(query: &str) -> Vec<Row> {
         .filter(|(code, name)| {
             query.is_empty()
                 || name.to_lowercase().contains(&query)
+                || tr(name).to_lowercase().contains(&query)
                 || code.is_some_and(|code| code.starts_with(query.as_str()))
         })
         .collect()
@@ -61,7 +63,7 @@ pub struct LanguagePicker {
 
 impl LanguagePicker {
     pub fn new(model: WeakEntity<ChatTranslation>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_HINT));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_HINT)));
         let events = cx.subscribe_in(
             &input,
             window,
@@ -190,7 +192,7 @@ impl LanguagePicker {
                     .text_color(rgb(palette.brand))
                     .children(checked.then(|| Glyph::CHECK.icon().size(px(14.0)))),
             )
-            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(div().flex_1().min_w_0().truncate().child(tr(label)))
             .into_any_element()
     }
 }
@@ -248,7 +250,7 @@ impl Render for LanguagePicker {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&self.input).appearance(false).aria_label(SEARCH_HINT)),
+                    .child(Input::new(&self.input).appearance(false).aria_label(tr(SEARCH_HINT))),
             );
         let list = div()
             .id("chat-translate-languages")
@@ -266,7 +268,7 @@ impl Render for LanguagePicker {
                         .py_2()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
-                        .child(NO_MATCH),
+                        .child(tr(NO_MATCH)),
                 )
             });
         div()
@@ -295,14 +297,17 @@ pub fn picker_of(model: &Entity<ChatTranslation>, window: &mut Window, cx: &mut 
 #[must_use]
 pub fn tip_of(translation: &ChatTranslation) -> String {
     let Some((_, name)) = translation.language().and_then(language) else {
-        return "Translate chat".to_owned();
+        return tr("Translate chat").to_owned();
     };
+    let name = tr(name);
     if matches!(translation.status(), super::Status::Failed(_)) {
-        return format!("Translating into {name} stopped");
+        return trf("Translating into {0} stopped", &[&name]);
     }
     match translation.progress() {
-        Some(Progress { done, total }) if done < total => format!("Translating into {name}… {done} of {total}"),
-        _ => format!("Chat translated into {name}"),
+        Some(Progress { done, total }) if done < total => {
+            trf("Translating into {0}… {1} of {2}", &[&name, &done, &total])
+        }
+        _ => trf("Chat translated into {0}", &[&name]),
     }
 }
 

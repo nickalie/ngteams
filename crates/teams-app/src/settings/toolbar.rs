@@ -54,14 +54,14 @@ impl ComposeTool {
     /// What the customize list and the settings call it.
     #[must_use]
     pub fn label(self) -> &'static str {
-        match self {
+        teams_l10n::tr(match self {
             Self::Format => "Format",
             Self::Emoji => "Emoji",
             Self::Attach => "Attach files",
             Self::Loop => "Loop components",
             Self::Correct => "Correct",
             Self::Translate => "Translate",
-        }
+        })
     }
 
     /// Whether the toolbar shows it until the user hides it: Teams' own buttons do, the AI tools do not.

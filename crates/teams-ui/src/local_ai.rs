@@ -40,6 +40,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use teams_platform::command::Tree;
 
+use crate::l10n::{tr, trf};
 use gpui::{App, Global};
 use serde_json::{Value, json};
 
@@ -245,16 +246,17 @@ impl Failure {
     /// What a draft's failure line adds when the tool isn't installed: install the one named; with no provider, install
     /// or turn on a tool, or an API provider.
     #[must_use]
-    pub fn install_hint(&self) -> &'static str {
-        match self {
+    pub fn install_hint(&self) -> String {
+        let hint = match self {
             Self::NotInstalled(None) => {
-                " Install or turn on Claude Code or the Codex CLI, or turn on or add an API provider with a key in \
+                "Install or turn on Claude Code or the Codex CLI, or turn on or add an API provider with a key in \
                  Settings under General, AI providers."
             }
-            Self::NotInstalled(Some(_)) => " Install it, or choose another tool in Settings under General.",
-            Self::Named(_, failure) => failure.install_hint(),
-            _ => "",
-        }
+            Self::NotInstalled(Some(_)) => "Install it, or choose another tool in Settings under General.",
+            Self::Named(_, failure) => return failure.install_hint(),
+            _ => return String::new(),
+        };
+        format!(" {}", tr(hint))
     }
 
     /// This failure said of the API provider named `name`. A command-line tool is one of its kind and keeps its own
@@ -301,39 +303,50 @@ impl Failure {
 
     /// Its words, with `tool` the subject of a sentence and `name` the provider in a list.
     fn said_of(&self, tool: &str, name: &str) -> String {
+        let place = tr(PROVIDERS_PLACE);
         match self {
-            Self::NotInstalled(None) => "No AI provider can do this: no Claude Code (claude) or Codex CLI (codex) is \
-                                         installed and on, and no API provider is on with a key."
-                .to_owned(),
-            Self::NotInstalled(Some(backend)) => format!("{tool} ({}) isn't installed.", backend.program()),
+            Self::NotInstalled(None) => tr(
+                "No AI provider can do this: no Claude Code (claude) or Codex CLI (codex) is \
+                                         installed and on, and no API provider is on with a key.",
+            )
+            .to_owned(),
+            Self::NotInstalled(Some(backend)) => trf("{0} ({1}) isn't installed.", &[&tool, &backend.program()]),
             Self::SignedOut(backend) if !backend.is_cli() => {
-                format!("{tool} refused the API key. Check the key in {PROVIDERS_PLACE}.")
+                trf("{0} refused the API key. Check the key in {1}.", &[&tool, &place])
             }
-            Self::SignedOut(backend) => format!(
-                "{tool} isn't signed in. Run {} in a terminal, then try again.",
-                backend.sign_in()
+            Self::SignedOut(backend) => trf(
+                "{0} isn't signed in. Run {1} in a terminal, then try again.",
+                &[&tool, &backend.sign_in()],
             ),
-            Self::TimedOut(_) => format!("{tool} took too long to answer."),
-            Self::Stopped(_, Some(why)) => format!("{tool} stopped: {why}"),
-            Self::Stopped(_, None) => format!("{tool} stopped unexpectedly."),
-            Self::NoKey(_) => format!("{tool} has no API key. Add one in {PROVIDERS_PLACE}."),
-            Self::NoCredit(_) => {
-                format!("{tool} says that the account has no credit left. Add credit to it, then try again.")
-            }
-            Self::RateLimited(_) => {
-                format!("{tool} refused more requests for now (rate limit). Wait a moment, then try again.")
-            }
-            Self::UnknownModel(_, model) => {
-                format!("{tool} does not know the model {model}. Choose another model in Settings under General.")
-            }
-            Self::NoModel(_) => format!("{tool} has no model chosen. Choose one in Settings under General."),
-            Self::TurnedOff(_) => format!("{name} is turned off in {PROVIDERS_PLACE}."),
-            Self::NoProvider => {
+            Self::TimedOut(_) => trf("{0} took too long to answer.", &[&tool]),
+            Self::Stopped(_, Some(why)) => trf("{0} stopped: {1}", &[&tool, why]),
+            Self::Stopped(_, None) => trf("{0} stopped unexpectedly.", &[&tool]),
+            Self::NoKey(_) => trf("{0} has no API key. Add one in {1}.", &[&tool, &place]),
+            Self::NoCredit(_) => trf(
+                "{0} says that the account has no credit left. Add credit to it, then try again.",
+                &[&tool],
+            ),
+            Self::RateLimited(_) => trf(
+                "{0} refused more requests for now (rate limit). Wait a moment, then try again.",
+                &[&tool],
+            ),
+            Self::UnknownModel(_, model) => trf(
+                "{0} does not know the model {1}. Choose another model in Settings under General.",
+                &[&tool, model],
+            ),
+            Self::NoModel(_) => trf(
+                "{0} has no model chosen. Choose one in Settings under General.",
+                &[&tool],
+            ),
+            Self::TurnedOff(_) => trf("{0} is turned off in {1}.", &[&name, &place]),
+            Self::NoProvider => tr(
                 "The AI provider chosen for this is not in the settings any more. Choose another in Settings \
-                 under General."
-                    .to_owned()
+                    under General.",
+            )
+            .to_owned(),
+            Self::Off => {
+                tr("The AI features are off. Turn on \"Use AI features\" in Settings under General.").to_owned()
             }
-            Self::Off => "The AI features are off. Turn on \"Use AI features\" in Settings under General.".to_owned(),
             Self::Named(_, failure) => failure.said_of(tool, name),
         }
     }
@@ -703,7 +716,10 @@ impl Process {
                     return match (error.or_else(|| failed.map(str::to_owned)), text) {
                         (Some(why), _) => Err(self.refusal(Some(&why))),
                         (None, Some(text)) => Ok(text),
-                        (None, None) => Err(Failure::Stopped(self.backend, Some("it gave no answer.".to_owned()))),
+                        (None, None) => Err(Failure::Stopped(
+                            self.backend,
+                            Some(tr("it gave no answer.").to_owned()),
+                        )),
                     };
                 }
                 _ => {}

@@ -19,6 +19,7 @@ use teams_proto::chat::EmailDetails;
 use crate::forwarded::OnOpen;
 use crate::icons::Glyph;
 use crate::inline::PictureSource;
+use crate::l10n::{tr, trf};
 use crate::people::Face;
 use crate::theme::Palette;
 
@@ -61,7 +62,7 @@ impl EmailPost {
             to.push_str(&more.to_string());
         }
         Self {
-            to: (!to.is_empty()).then(|| format!("To: {to}").into()),
+            to: (!to.is_empty()).then(|| trf("To: {0}", &[&to]).into()),
             link: details.email_link.clone(),
         }
     }
@@ -225,7 +226,7 @@ pub(super) fn original_row(
     let row = card_row(
         format!("email-original-{id}"),
         glyph,
-        (VIEW_ORIGINAL_EMAIL, palette.foreground),
+        (tr(VIEW_ORIGINAL_EMAIL), palette.foreground),
         palette,
         open,
     );
@@ -241,7 +242,7 @@ pub(super) fn reply_row(id: &str, me: (&SharedString, &Face), palette: Palette, 
     card_row(
         format!("email-reply-{id}"),
         avatar,
-        (REPLY_IN_THREAD, palette.muted_foreground),
+        (tr(REPLY_IN_THREAD), palette.muted_foreground),
         palette,
         open,
     )

@@ -23,6 +23,7 @@ use super::day::{HOUR, top_of};
 use crate::calendar_view::mix;
 use crate::clock;
 use crate::icons::selected_by;
+use crate::l10n::tr;
 use crate::theme::{self, Palette};
 
 /// Out of office's purple, as Teams draws it.
@@ -156,7 +157,7 @@ impl EventForm {
             .flat_map(|person| person.busy.clone())
             .collect();
         let mut columns = vec![Column {
-            name: "You".into(),
+            name: tr("You").into(),
             busy: own,
         }];
         columns.extend(self.attendees.iter().map(|attendee| {
@@ -212,9 +213,14 @@ impl EventForm {
                     .text_xs()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Suggested times"),
+                    .child(tr("Suggested times")),
             )
-            .children(note.map(|note| div().text_sm().text_color(rgb(palette.muted_foreground)).child(note)))
+            .children(note.map(|note| {
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(note))
+            }))
             .child(div().flex().flex_wrap().gap_1().children(buttons))
     }
 

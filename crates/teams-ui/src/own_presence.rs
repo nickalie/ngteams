@@ -34,6 +34,7 @@ use teams_core::{Choice, EngineError, OwnPresencePolicy, OwnStatus, Reporting, T
 use teams_proto::ManualAvailability;
 
 use crate::bridge::Core;
+use crate::l10n::tr;
 use crate::models::{FeedEvent, Models};
 use crate::settings::{Settings, SettingsModel};
 use crate::trace::{TraceLine, ViewTrace};
@@ -312,7 +313,7 @@ fn idle(minutes: u32) -> Duration {
 /// What the account menu says is reported.
 #[must_use]
 pub fn reporting_label(reporting: Reporting) -> &'static str {
-    match reporting {
+    tr(match reporting {
         Reporting::Connecting => "Not reported yet",
         Reporting::Available => "Available",
         Reporting::Manual(ManualAvailability::Busy) => "Busy",
@@ -329,5 +330,5 @@ pub fn reporting_label(reporting: Reporting) -> &'static str {
         Reporting::Inactive => "Inactive: not reported",
         Reporting::Halted => "Not reported: denied",
         Reporting::Quit => "Not reported",
-    }
+    })
 }

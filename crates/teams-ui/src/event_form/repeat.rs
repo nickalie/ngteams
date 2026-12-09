@@ -9,8 +9,6 @@
 //! other than the desktop's gives the weekday, the first day and the label of the day it is there
 //! ([`super::zones::series_day`]).
 
-use std::fmt::Write as _;
-
 use chrono::{Datelike as _, NaiveDate};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -26,6 +24,7 @@ use teams_proto::{Recurrence, RecurrencePattern as Pattern, WeekIndex, Weekday};
 use super::EventForm;
 use super::zones::{Tz, midnight};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{Language, current, dates, plural, tr, trf};
 use crate::theme::{self, Palette};
 
 /// A choice of the repeat drop-down that sets a pattern from the start's day.
@@ -165,46 +164,50 @@ impl Repeat {
     /// <date>" when it ends.
     #[must_use]
     pub fn summary(&self, start: NaiveDate) -> String {
-        let starting = format!(" starting {}", short(start));
+        let starting = trf(" starting {0}", &[&short(start)]);
         let until = self
             .until
-            .map(|until| format!(" until {}", short(until)))
+            .map(|until| trf(" until {0}", &[&short(until)]))
             .unwrap_or_default();
-        let every = |interval: u32, one: &str, many: &str| {
+        let every = |interval: u32, one: &'static str, other: (&str, &str)| {
             if interval == 1 {
-                format!("every {one}")
+                tr(one).to_owned()
             } else {
-                format!("every {interval} {many}")
+                plural(u64::from(interval), other.0, other.1)
             }
         };
+        let months = |interval: u32| every(interval, "every month", ("every {0} month", "every {0} months"));
         let text = match &self.pattern {
-            Pattern::Weekly { interval: 1, days } if all_days(days) => format!("Occurs every day{starting}"),
+            Pattern::Weekly { interval: 1, days } if all_days(days) => trf("Occurs every day{0}", &[&starting]),
             Pattern::Weekly { interval: 1, days } if work_week(days) => {
-                return format!("Occurs every Monday through Friday{until}");
+                return trf("Occurs every Monday through Friday{0}", &[&until]);
             }
-            Pattern::Daily { interval } => format!("Occurs {}{starting}", every(*interval, "day", "days")),
-            Pattern::Weekly { interval: 1, days } => format!("Occurs every {}{starting}", day_list(days)),
+            Pattern::Daily { interval } => {
+                let days = every(*interval, "every day", ("every {0} day", "every {0} days"));
+                trf("Occurs {0}{1}", &[&days, &starting])
+            }
+            Pattern::Weekly { interval: 1, days } => trf("Occurs every {0}{1}", &[&day_list(days), &starting]),
             Pattern::Weekly { interval, days } => {
-                format!("Occurs every {interval} weeks on {}{starting}", day_list(days))
+                let weeks = plural(u64::from(*interval), "every {0} week", "every {0} weeks");
+                trf("Occurs {0} on {1}{2}", &[&weeks, &day_list(days), &starting])
             }
             Pattern::Monthly { interval, day } => {
-                format!("Occurs {} on day {day}{starting}", every(*interval, "month", "months"))
+                trf("Occurs {0} on day {1}{2}", &[&months(*interval), day, &starting])
             }
-            Pattern::RelativeMonthly { interval, index, day } => format!(
-                "Occurs {} on the {} {}{starting}",
-                every(*interval, "month", "months"),
-                index.name(),
-                day.name()
+            Pattern::RelativeMonthly { interval, index, day } => trf(
+                "Occurs {0} on the {1}{2}",
+                &[&months(*interval), &nth_day(*index, *day), &starting],
             ),
             Pattern::Yearly { month, day } => {
-                return format!("Occurs every year on day {day} of {}{until}", month_name(*month));
+                return trf(
+                    "Occurs every year on day {0} of {1}{2}",
+                    &[day, &month_of(*month), &until],
+                );
             }
             Pattern::RelativeYearly { month, index, day } => {
-                return format!(
-                    "Occurs every year on the {} {} of {}{until}",
-                    index.name(),
-                    day.name(),
-                    month_name(*month)
+                return trf(
+                    "Occurs every year on the {0} of {1}{2}",
+                    &[&nth_day(*index, *day), &month_of(*month), &until],
                 );
             }
         };
@@ -361,25 +364,39 @@ fn day(date: NaiveDate) -> u8 {
 }
 
 fn short(date: NaiveDate) -> String {
-    date.format("%-m/%-d/%Y").to_string()
+    date.format(tr("%-m/%-d/%Y")).to_string()
 }
 
-fn month_name(month: u8) -> &'static str {
-    const NAMES: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    NAMES[usize::from(month.clamp(1, 12)) - 1]
+/// The name of `month` (1 for January) as a date names it after its day: "December", «декабря».
+fn month_of(month: u8) -> String {
+    let Some(first) = NaiveDate::from_ymd_opt(2000, u32::from(month.clamp(1, 12)), 1) else {
+        return String::new();
+    };
+    let dated = first.format(&dates::localize("%-d %B", &first)).to_string();
+    dated
+        .split_once(' ')
+        .map_or_else(String::new, |(_, name)| name.to_owned())
+}
+
+/// "first Tuesday", "last Sunday": a weekday of a month's week, as the language shown says it there.
+fn nth_day(index: WeekIndex, day: Weekday) -> String {
+    tr(&format!("{} {}", index.name(), day.name())).to_owned()
+}
+
+/// A weekday in a weekly series' list: its name; in Russian the plural that follows «по» («понедельникам»).
+fn listed_day(day: Weekday) -> &'static str {
+    if current() == Language::English {
+        return day.name();
+    }
+    tr(match day {
+        Weekday::Sunday => "Sundays",
+        Weekday::Monday => "Mondays",
+        Weekday::Tuesday => "Tuesdays",
+        Weekday::Wednesday => "Wednesdays",
+        Weekday::Thursday => "Thursdays",
+        Weekday::Friday => "Fridays",
+        Weekday::Saturday => "Saturdays",
+    })
 }
 
 fn all_days(days: &[Weekday]) -> bool {
@@ -395,11 +412,11 @@ fn day_list(days: &[Weekday]) -> String {
     let mut days = days.to_vec();
     days.sort();
     days.dedup();
-    let names: Vec<&str> = days.iter().map(|day| day.name()).collect();
+    let names: Vec<&str> = days.iter().map(|day| listed_day(*day)).collect();
     match names.as_slice() {
         [] => String::new(),
         [one] => (*one).to_owned(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] => trf("{0} and {1}", &[&rest.join(", "), last]),
     }
 }
 
@@ -438,12 +455,17 @@ impl EventForm {
                     .items_center()
                     .gap_2()
                     .child(selected_by("event-repeat", menu))
-                    .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child("Ends"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(palette.muted_foreground))
+                            .child(tr("Ends")),
+                    )
                     .child(
                         div().w(px(170.0)).child(
                             DatePicker::new(&self.until_picker)
                                 .small()
-                                .placeholder("Never")
+                                .placeholder(tr("Never"))
                                 .cleanable(true),
                         ),
                     ),
@@ -467,30 +489,30 @@ impl EventForm {
         Button::new("event-repeat")
             .ghost()
             .small()
-            .tooltip("Repeat")
+            .tooltip(tr("Repeat"))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(label)
+                    .child(tr(label))
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0))),
             )
             .dropdown_menu(move |menu, _, _| {
                 let mut menu = menu.min_w(px(240.0));
                 if !fixed {
                     let form = form.clone();
-                    menu = menu.item(
-                        PopupMenuItem::new("Does not repeat").on_click(move |_, window, cx: &mut App| {
+                    menu = menu.item(PopupMenuItem::new(tr("Does not repeat")).on_click(
+                        move |_, window, cx: &mut App| {
                             let _ = form.update(cx, |form, cx| form.set_repeat(None, window, cx));
-                        }),
-                    );
+                        },
+                    ));
                 }
                 let chosen = repeat.which(start);
                 let menu = Preset::ALL.into_iter().fold(menu, |menu, preset| {
                     let form = form.clone();
                     menu.item(
-                        PopupMenuItem::new(preset.label())
+                        PopupMenuItem::new(tr(preset.label()))
                             .checked(chosen == Some(preset))
                             .on_click(move |_, window, cx: &mut App| {
                                 let _ = form.update(cx, |form, cx| form.choose_preset(preset, window, cx));
@@ -498,7 +520,7 @@ impl EventForm {
                     )
                 });
                 let form = form.clone();
-                menu.item(PopupMenuItem::new("Custom").checked(chosen.is_none()).on_click(
+                menu.item(PopupMenuItem::new(tr("Custom")).checked(chosen.is_none()).on_click(
                     move |_, window, cx: &mut App| {
                         let _ = form.update(cx, |form, cx| form.open_custom(window, cx));
                     },
@@ -539,7 +561,7 @@ impl EventForm {
                 div()
                     .text_lg()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Set recurrence"),
+                    .child(tr("Set recurrence")),
             )
             .child(custom_line(palette, "Starts", div().child(short(start))))
             .child(custom_line(
@@ -554,7 +576,7 @@ impl EventForm {
                 div().w(px(200.0)).child(
                     DatePicker::new(&self.custom_until_picker)
                         .small()
-                        .placeholder("Select date")
+                        .placeholder(tr("Select date"))
                         .cleanable(true),
                 ),
             ))
@@ -597,7 +619,7 @@ impl EventForm {
                     .small()
                     .when(unit == custom.unit, gpui_component::button::ButtonVariants::primary)
                     .when(unit != custom.unit, gpui_component::button::Button::outline)
-                    .label(unit.label())
+                    .label(tr(unit.label()))
                     .on_click(cx.listener(move |form, _, _, cx| form.edit_custom(|custom| custom.unit = unit, cx))),
             )
         });
@@ -639,18 +661,29 @@ impl EventForm {
     fn unit_details(custom: &Custom, start: NaiveDate, palette: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
         match custom.unit {
             Unit::Day => None,
-            Unit::Week => Some(custom_line(palette, "On", Self::day_toggles(custom, palette, cx))),
+            Unit::Week => {
+                // "On" alone is the switches' «Вкл.» in Russian
+                let name = if current() == Language::English {
+                    "On"
+                } else {
+                    "Days of the week"
+                };
+                Some(custom_line(palette, name, Self::day_toggles(custom, palette, cx)))
+            }
             Unit::Month | Unit::Year => {
                 let yearly = custom.unit == Unit::Year;
                 let absolute = if yearly {
-                    format!("On {} {}", month_name(month(start)), start.day())
+                    let date = start.format(&dates::localize(tr("%B %-d"), &start)).to_string();
+                    trf("On {0}", &[&date])
                 } else {
-                    format!("On day {}", start.day())
+                    trf("On day {0}", &[&start.day()])
                 };
-                let mut relative = format!("On the {} {}", week_index(start).name(), weekday(start).name());
-                if yearly {
-                    let _ = write!(relative, " of {}", month_name(month(start)));
-                }
+                let nth = nth_day(week_index(start), weekday(start));
+                let relative = if yearly {
+                    trf("On the {0} of {1}", &[&nth, &month_of(month(start))])
+                } else {
+                    trf("On the {0}", &[&nth])
+                };
                 Some(
                     div()
                         .flex()
@@ -669,6 +702,10 @@ impl EventForm {
             .flex()
             .gap_1()
             .children(Weekday::ALL.into_iter().zip(DAY_LETTERS).map(|(day, letter)| {
+                let letter = match current() {
+                    Language::English => letter,
+                    language @ Language::Russian => dates::short_weekday(language, (u32::from(day.number()) + 6) % 7),
+                };
                 let on = custom.days.contains(&day);
                 let id = SharedString::from(format!("event-custom-day-{}", day.number()));
                 div()
@@ -693,7 +730,7 @@ impl EventForm {
                             .border_color(rgb(palette.border))
                             .hover(move |toggle| toggle.bg(rgb(palette.hover)))
                     })
-                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(day.name()).build(window, cx))
+                    .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tr(day.name())).build(window, cx))
                     .child(letter)
                     .on_click(cx.listener(move |form, _, _, cx| form.edit_custom(|custom| custom.toggle(day), cx)))
             }))
@@ -708,7 +745,7 @@ impl EventForm {
                 "event-custom-cancel",
                 Button::new("event-custom-cancel")
                     .outline()
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .on_click(cx.listener(|form, _, _, cx| {
                         form.custom = None;
                         cx.notify();
@@ -718,7 +755,7 @@ impl EventForm {
                 "event-custom-save",
                 Button::new("event-custom-save")
                     .primary()
-                    .label("Save")
+                    .label(tr("Save"))
                     .on_click(cx.listener(|form, _, window, cx| form.save_custom(window, cx))),
             ))
     }
@@ -736,7 +773,7 @@ fn custom_line(palette: Palette, name: &'static str, content: impl IntoElement) 
                 .flex_none()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(name),
+                .child(tr(name)),
         )
         .child(content)
 }

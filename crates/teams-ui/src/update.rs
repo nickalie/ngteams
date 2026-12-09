@@ -26,6 +26,7 @@ use gpui_component::spinner::Spinner;
 use gpui_component::tooltip::Tooltip;
 
 use crate::icons::Glyph;
+use crate::l10n::{tr, trf};
 use crate::theme::{self, Palette};
 
 /// Where the app's update stands, as the title bar shows it.
@@ -69,13 +70,13 @@ impl Waiting {
     /// What the press says while this holds the restart up.
     #[must_use]
     pub fn says(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::Call => "The update installs after your call: end it, then select Restart to update",
             Self::Unsent => "Send or discard your unsent messages, then select Restart to update",
             Self::Files => {
                 "Your channel files are still uploading or being removed: select Restart to update in a moment"
             }
-        }
+        })
     }
 }
 
@@ -140,7 +141,7 @@ pub fn press(cx: &mut App) -> Option<SharedString> {
         UpdateStatus::Manual { command, .. } => {
             let command = command?;
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_string()));
-            return Some(format!("Copied: {command}").into());
+            return Some(trf("Copied: {0}", &[&command]).into());
         }
         UpdateStatus::None | UpdateStatus::Downloading { .. } | UpdateStatus::Installing(_) => return None,
     }
@@ -156,26 +157,30 @@ fn face(status: &UpdateStatus, waiting: Option<Waiting>) -> Option<(Option<Glyph
         UpdateStatus::None => return None,
         UpdateStatus::Downloading { version, percent } => (
             None,
-            format!("Downloading update… {percent}%").into(),
-            format!("Downloading ngteams {version}").into(),
+            trf("Downloading update… {0}%", &[percent]).into(),
+            trf("Downloading ngteams {0}", &[version]).into(),
         ),
         UpdateStatus::Ready(version) => (
             Some(Glyph::REFRESH),
-            "Restart to update".into(),
+            tr("Restart to update").into(),
             waiting.map_or_else(
-                || format!("ngteams {version} is downloaded: restart to install it").into(),
+                || trf("ngteams {0} is downloaded: restart to install it", &[version]).into(),
                 |waiting| waiting.says().into(),
             ),
         ),
         UpdateStatus::Installing(version) => (
             None,
-            "Installing update…".into(),
-            format!("Installing ngteams {version}; ngteams restarts once it's in").into(),
+            tr("Installing update…").into(),
+            trf("Installing ngteams {0}; ngteams restarts once it's in", &[version]).into(),
         ),
         UpdateStatus::Failed { version, reason } => (
             Some(Glyph::CIRCLE_ALERT),
-            "Update failed".into(),
-            format!("ngteams {version} wasn't installed. {reason}\nSelect to try again").into(),
+            tr("Update failed").into(),
+            trf(
+                "ngteams {0} wasn't installed. {1}\nSelect to try again",
+                &[version, reason],
+            )
+            .into(),
         ),
         UpdateStatus::Manual { version, says, command } => (
             Some(if command.is_some() {
@@ -183,10 +188,13 @@ fn face(status: &UpdateStatus, waiting: Option<Waiting>) -> Option<(Option<Glyph
             } else {
                 Glyph::ARROW_UP
             }),
-            "Update available".into(),
+            tr("Update available").into(),
             match command {
-                Some(command) => format!("ngteams {version} is out. {says}\n{command}\nSelect to copy the command"),
-                None => format!("ngteams {version} is out. {says}"),
+                Some(command) => trf(
+                    "ngteams {0} is out. {1}\n{2}\nSelect to copy the command",
+                    &[version, says, command],
+                ),
+                None => trf("ngteams {0} is out. {1}", &[version, says]),
             }
             .into(),
         ),

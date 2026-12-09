@@ -9,6 +9,7 @@ use gpui_component::{Disableable as _, Selectable as _, Sizable as _, Size};
 use super::{Compose, CorrectDraft, LANGUAGE_CHEVRON, TOOL, TranslateDraft};
 use crate::draft_translate::menu::{self, LanguageMenu};
 use crate::icons::{Glyph, icon_button_with_key, selected_by};
+use crate::l10n::{tr, trf};
 
 impl Compose {
     /// Correct: lit while a correction runs or waits for the user, off while there is nothing to correct.
@@ -47,7 +48,7 @@ impl Compose {
     /// The chevron by Translate (`compose-language`): it opens the language menu over it.
     fn language_chevron(&self, menu: &Entity<LanguageMenu>, cx: &mut Context<Self>) -> AnyElement {
         let language = &self.settings.read(cx).settings().draft_translate_to;
-        let tip = format!("Translation language: {language}");
+        let tip = trf("Translation language: {0}", &[&tr(language)]);
         let face = Button::new("compose-language")
             .ghost()
             .icon(Glyph::CHEVRON_DOWN.icon().size(px(12.0)))

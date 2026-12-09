@@ -35,6 +35,7 @@ use teams_core::{CalendarEvent, EngineError, EventReminder, EventResponse};
 
 use crate::bridge::Core;
 use crate::calls::Calls;
+use crate::l10n::{plural, tr};
 use crate::meeting_alert::{MeetingJoin, NO_TITLE};
 use crate::notify::{
     DEFAULT_ACTION, DISMISS_ACTION, JOIN_ACTION, Notice, NoticeKind, NotificationServer, SNOOZE_ACTION,
@@ -134,9 +135,8 @@ pub fn stage_at(start: i64, end: i64, minutes: u32, now: i64, shown: bool) -> Op
 pub fn when_text(start: i64, now: i64) -> String {
     let minutes = (start - now + MINUTE_MS - 1).div_euclid(MINUTE_MS);
     match minutes {
-        ..=0 => "Starting now".to_owned(),
-        1 => "Starts in 1 minute".to_owned(),
-        _ => format!("Starts in {minutes} minutes"),
+        ..=0 => tr("Starting now").to_owned(),
+        minutes => plural(minutes.unsigned_abs(), "Starts in {0} minute", "Starts in {0} minutes"),
     }
 }
 
@@ -144,9 +144,8 @@ pub fn when_text(start: i64, now: i64) -> String {
 #[must_use]
 pub fn snooze_label(minutes: u32) -> String {
     match minutes {
-        0 => "Until it starts".to_owned(),
-        1 => "1 minute".to_owned(),
-        _ => format!("{minutes} minutes"),
+        0 => tr("Until it starts").to_owned(),
+        minutes => plural(u64::from(minutes), "{0} minute", "{0} minutes"),
     }
 }
 
@@ -559,7 +558,10 @@ impl MeetingReminders {
         let notice = Notice {
             conversation: kept.event.meeting_chat.clone().unwrap_or_default(),
             kind: NoticeKind::Reminder,
-            summary: title_of(&kept.event),
+            summary: match title_of(&kept.event) {
+                title if title == NO_TITLE => tr(NO_TITLE).to_owned(),
+                title => title,
+            },
             body: notice_body(&kept.event, occasion.start, now, crate::clock::cycle(cx).time_of_day()),
             picture: None,
             expire: None,

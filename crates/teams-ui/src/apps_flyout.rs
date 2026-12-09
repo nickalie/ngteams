@@ -40,6 +40,7 @@ use crate::app_dialog::{DialogApp, DialogSeed, Opened, SIGN_IN, app_card_of};
 use crate::bot_card::{NOT_REACHED, Target};
 use crate::bridge::Core;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{tr, tr_shared};
 use crate::theme::{self, Palette};
 
 /// The flyout's width, px, as Teams'.
@@ -155,7 +156,7 @@ impl EventEmitter<FlyoutEvent> for AppsFlyout {}
 impl AppsFlyout {
     /// The flyout of the compose box of `conversation`; the account's apps are read now.
     pub fn new(core: Arc<dyn Core>, conversation: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_APPS));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr(SEARCH_APPS)));
         let watch = cx.subscribe(&search, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.light(0);
@@ -712,7 +713,7 @@ impl AppsFlyout {
                     .outline()
                     .small()
                     .icon(Glyph::PLUS.icon())
-                    .label(GET_MORE_APPS)
+                    .label(tr(GET_MORE_APPS))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(FlyoutEvent::GetMoreApps))),
             ))
     }
@@ -727,7 +728,7 @@ impl AppsFlyout {
                 .py_4()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(words)
+                .child(tr(words))
                 .into_any_element()
         };
         let rows: Vec<AnyElement> = if self.apps.is_none() {
@@ -854,7 +855,7 @@ impl AppsFlyout {
                 .py_4()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child(SharedString::from(words))
+                .child(tr_shared(SharedString::from(words)))
                 .into_any_element()
         };
         let rows: Vec<AnyElement> = match &pane.results {

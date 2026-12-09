@@ -157,7 +157,7 @@ fn ask(tool: &mut Tool, request: &Request, stop: &AtomicBool) -> Outcome {
     .map_err(|Unusable| {
         request.target.named(Failure::Stopped(
             request.backend,
-            Some("its answer didn't keep the message's formatting.".to_owned()),
+            Some(crate::l10n::tr("its answer didn't keep the message's formatting.").to_owned()),
         ))
     })
 }

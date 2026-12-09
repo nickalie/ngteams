@@ -31,6 +31,7 @@ use crate::bridge::Core;
 use crate::compose::plain_doc;
 use crate::editor::{Editor, EditorEvent, EnterMode};
 use crate::icons::Glyph;
+use crate::l10n::tr;
 use crate::stickers::caption::{self, BOTTOM_HINT, CAPTION_HINT, Caption, MAX_CAPTION, MAX_MEME_LINE, TOP_HINT};
 use crate::stickers::teams;
 use crate::telegram_import::outer_ring;
@@ -539,7 +540,7 @@ impl StickerEditor {
             .border_color(ring)
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(palette.hover)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Back").build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Back")).build(window, cx))
             .on_click(cx.listener(|this, _, _, cx| this.press(Press::Back, cx)))
             .child(
                 Glyph::ARROW_LEFT
@@ -561,7 +562,7 @@ impl StickerEditor {
         };
         let focus = self.focus_of(press);
         let focused = focus.is_focused(window);
-        let text = if primary { "Done" } else { "Cancel" };
+        let text = tr(if primary { "Done" } else { "Cancel" });
         div()
             .id(press.selector())
             .debug_selector(move || press.selector().to_owned())
@@ -602,7 +603,7 @@ impl StickerEditor {
             return frame
                 .text_sm()
                 .text_color(rgb(theme::DANGER))
-                .child(LOAD_FAILED)
+                .child(tr(LOAD_FAILED))
                 .into_any_element();
         }
         let Some((image, (width, height), _)) = &self.preview else {

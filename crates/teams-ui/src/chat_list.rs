@@ -78,6 +78,7 @@ use crate::chat_window::{ChatWindow, SeeMore};
 use crate::clock::{self, HourCycle};
 use crate::compose::PICKER_MAX;
 use crate::icons::Glyph;
+use crate::l10n::{tr, trf};
 use crate::models::Models;
 use crate::people::{self, Picture, Shown};
 use crate::presence;
@@ -341,9 +342,9 @@ fn one_line(text: &str) -> String {
 #[must_use]
 pub fn message_line(message: &Message) -> String {
     if message.delete_time.is_some() {
-        DELETED.to_owned()
+        tr(DELETED).to_owned()
     } else if message.message_type == teams_proto::chat::card::CARD_TYPE {
-        crate::card_view::SENT_A_CARD.to_owned()
+        tr(crate::card_view::SENT_A_CARD).to_owned()
     } else {
         let line = if message.message_type == "Text" {
             // plain text: its `<` and `&` are the text's own
@@ -354,7 +355,7 @@ pub fn message_line(message: &Message) -> String {
         if line.is_empty()
             && let Some(notice) = withheld(message)
         {
-            return one_line(crate::policy_notice::words(notice, false));
+            return one_line(tr(crate::policy_notice::words(notice, false)));
         }
         line
     }
@@ -429,7 +430,7 @@ pub fn previewing(page: &[Message], me: &str) -> (SharedString, Option<Arc<Messa
 /// `text`, a line of `message`, with "You: " before it when the message is the account's own.
 fn own_line(text: String, message: &Message, me: &str) -> String {
     if message.sender.as_deref() == Some(me) {
-        format!("You: {text}")
+        trf("You: {0}", &[&text])
     } else {
         text
     }
@@ -460,13 +461,13 @@ struct Naming {
 /// What someone without a name is called: never their MRI.
 #[must_use]
 pub fn unnamed(mri: &str) -> &'static str {
-    if mri == TEAMS_ECHO_BOT_MRI {
+    tr(if mri == TEAMS_ECHO_BOT_MRI {
         ECHO
     } else if mri.starts_with("28:") {
         BOT
     } else {
         UNKNOWN_USER
-    }
+    })
 }
 
 /// The first word of a name, as Teams names a group chat's members.
@@ -484,8 +485,8 @@ pub fn joined(names: &[String], more: usize) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [one, two] => format!("{one} and {two}"),
-        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+        [one, two] => trf("{0} and {1}", &[one, two]),
+        [rest @ .., last] => trf("{0}, and {1}", &[&rest.join(", "), last]),
     }
 }
 
@@ -527,7 +528,7 @@ async fn name_of(
     }
     if others.is_empty() {
         return Naming {
-            name: topic.unwrap_or("Chat").to_owned().into(),
+            name: topic.unwrap_or(tr("Chat")).to_owned().into(),
             named: topic.is_some(),
             picture: None,
             partner: None,
@@ -682,7 +683,7 @@ pub async fn notes_row(core: &dyn Core) -> ChatRow {
         id: NOTES.to_owned(),
         kind: RowKind::Notes,
         named: name.is_some(),
-        name: name.map_or_else(|| "You".into(), |name| format!("{name} (You)").into()),
+        name: name.map_or_else(|| tr("You").into(), |name| trf("{0} (You)", &[&name]).into()),
         picture: person.and_then(|person| person.picture),
         partner: Some(me.clone()),
         bot: None,
@@ -1458,7 +1459,9 @@ pub fn chat_avatar(row: &ChatRow, palette: Palette, size: Size, place: &'static 
         _ => {
             let name = row.named.then(|| match row.kind {
                 // the initials of the account's own name, not of "(You)"
-                RowKind::Notes => SharedString::from(row.name.trim_end_matches(" (You)").to_owned()),
+                RowKind::Notes => {
+                    SharedString::from(row.name.trim_end_matches(trf("{0} (You)", &[&""]).as_str()).to_owned())
+                }
                 _ => row.name.clone(),
             });
             div()

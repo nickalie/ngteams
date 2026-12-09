@@ -141,7 +141,7 @@ impl CallStage {
             let lasted = calls::duration_text(since.elapsed().as_secs());
             calling(
                 (title, self.active_face(active, title, palette, cx)),
-                &format!("On hold {lasted}"),
+                &trf("On hold {0}", &[&lasted]),
                 palette,
                 Vec::new(),
             )
@@ -159,7 +159,7 @@ impl CallStage {
                 .into_any_element()
         } else {
             let state = if waiting {
-                "Waiting for others to join".to_owned()
+                tr("Waiting for others to join").to_owned()
             } else {
                 calls::status_text(active)
             };
@@ -890,7 +890,7 @@ fn tile_menu(
                 .xsmall()
                 .icon(Glyph::MORE.icon())
                 .bg(rgb(palette.surface))
-                .tooltip("More options")
+                .tooltip(tr("More options"))
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |menu: PopupMenu, _, _| {
                     let (stage, mri, item) = (stage.clone(), mri.clone(), item.clone());
                     let (glyph, label) = if pinned {
@@ -907,7 +907,7 @@ fn tile_menu(
                                 .items_center()
                                 .gap_2()
                                 .child(glyph.icon().size(px(14.0)))
-                                .child(label)
+                                .child(tr(label))
                         })
                         .on_click(move |_, _, cx| {
                             let mri = (!pinned).then(|| mri.clone());
@@ -968,7 +968,7 @@ fn share_content(
             .gap_2()
             .text_color(rgb(palette.muted_foreground))
             .child(Glyph::MONITOR.icon().size(px(40.0)))
-            .child(div().text_sm().child(format!("{sharer} is sharing")))
+            .child(div().text_sm().child(trf("{0} is sharing", &[&sharer])))
             .into_any_element()
     });
     div()
@@ -1035,7 +1035,7 @@ fn self_view(
         })
         .child(face)
         .child(name_tag(
-            SharedString::from("You"),
+            SharedString::from(tr("You")),
             (speaking, active.muted, false),
             palette,
         ))
@@ -1094,6 +1094,8 @@ pub(super) fn connection_banner(active: &ActiveCall, palette: Palette) -> Option
             .border_b_1()
             .border_color(rgb(palette.border))
             .child(Glyph::WIFI.icon().size(px(14.0)).text_color(rgb(theme::DANGER)))
-            .child("Reconnecting… Your call will continue once your connection is back.")
+            .child(tr(
+                "Reconnecting… Your call will continue once your connection is back.",
+            ))
     })
 }

@@ -19,6 +19,10 @@ pub(super) struct Start {
     pub authorize: String,
     pub proxy: String,
     pub directory: std::path::PathBuf,
+    /// The app's interface language code: the worker's own window words follow it.
+    // defaulted so another version's start still reaches the identity check
+    #[serde(default)]
+    pub language: String,
 }
 
 #[derive(Serialize, Deserialize)]

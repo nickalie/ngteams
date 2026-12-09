@@ -17,6 +17,7 @@ use super::sdk::Sdk;
 use super::{short, tile};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
 use crate::keyboard;
+use crate::l10n::{plural, tr, tr_shared, trf};
 use crate::team_dialogs::{buttons, problem, surface, title};
 use crate::theme::{self, Palette};
 
@@ -33,14 +34,14 @@ struct Segment<T> {
 }
 
 fn label(words: &'static str) -> gpui::Div {
-    div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(words)
+    div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(words))
 }
 
 fn muted(words: impl Into<SharedString>, palette: Palette) -> gpui::Div {
     div()
         .text_sm()
         .text_color(rgb(palette.muted_foreground))
-        .child(words.into())
+        .child(tr_shared(words.into()))
 }
 
 /// A value shown in a monospaced box, with Copy beside it; the box's test selector is `selector`.
@@ -118,7 +119,7 @@ impl AppDialog {
                     .when(!segment.chosen, |segment| {
                         segment.hover(move |segment| segment.bg(rgb(palette.hover)))
                     })
-                    .child(segment.label)
+                    .child(tr(segment.label))
                     .when(!busy, |segment| {
                         segment.on_click(cx.listener(move |this, _, _, cx| set(this, value, cx)))
                     })
@@ -186,8 +187,8 @@ impl AppDialog {
 
     fn upload_form(&self, palette: Palette, cx: &mut Context<Self>) -> Vec<gpui::Div> {
         let chosen = self.package.as_ref().map_or_else(
-            || "No file chosen".to_owned(),
-            |package| format!("{} ({} KB)", package.name, package.bytes.len().div_ceil(1024)),
+            || tr("No file chosen").to_owned(),
+            |package| trf("{0} ({1} KB)", &[&package.name, &package.bytes.len().div_ceil(1024)]),
         );
         vec![
             muted(
@@ -204,7 +205,7 @@ impl AppDialog {
                     Button::new("app-dialog-browse")
                         .outline()
                         .icon(Glyph::FOLDER.icon())
-                        .label("Choose file")
+                        .label(tr("Choose file"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
                 ))
@@ -251,16 +252,16 @@ impl AppDialog {
     }
 
     fn details_header(app: &AdminApp, palette: Palette) -> gpui::Div {
-        let source = match app.source {
+        let source = tr(match app.source {
             teams_auth::admin::AppSource::Package => "From an app package",
             _ => "Registered here",
-        };
+        });
         let line = [app.developer.as_str(), source]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        let version = (!app.version.is_empty()).then(|| format!("Version {}", app.version));
+        let version = (!app.version.is_empty()).then(|| trf("Version {0}", &[&app.version]));
         div()
             .flex()
             .items_center()
@@ -290,7 +291,7 @@ impl AppDialog {
         form.push(selected_by(
             "app-dialog-enabled",
             Checkbox::new("app-dialog-enabled")
-                .label("On: people can use this app")
+                .label(tr("On: people can use this app"))
                 .checked(self.choices.enabled)
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_enabled(*checked, cx))),
@@ -377,7 +378,7 @@ impl AppDialog {
                 "app-dialog-test",
                 Button::new("app-dialog-test")
                     .outline()
-                    .label("Send a test activity")
+                    .label(tr("Send a test activity"))
                     .spinning(testing)
                     .disabled(!self.can_test())
                     .on_click(cx.listener(|this, _, _, cx| this.send_test(cx))),
@@ -386,12 +387,11 @@ impl AppDialog {
 
     fn access_summary(&self, app: &AdminApp, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let summary = if app.everyone {
-            "Everyone on this server".to_owned()
+            tr("Everyone on this server").to_owned()
         } else {
             match app.users.len() {
-                0 => "No one yet".to_owned(),
-                1 => "1 person".to_owned(),
-                count => format!("{count} people"),
+                0 => tr("No one yet").to_owned(),
+                count => plural(count as u64, "{0} person", "{0} people"),
             }
         };
         div()
@@ -411,7 +411,7 @@ impl AppDialog {
                 "app-dialog-access",
                 Button::new("app-dialog-access")
                     .outline()
-                    .label("Change")
+                    .label(tr("Change"))
                     .disabled(self.busy)
                     .on_click(cx.listener(|this, _, window, cx| this.go(DialogKind::Access, window, cx))),
             ))
@@ -555,7 +555,7 @@ impl AppDialog {
         match (&self.connection, self.settings()) {
             (Some(Err(problem)), _) => form.push(muted(problem.words(), palette)),
             (_, Some(settings)) => {
-                form.push(muted(format!("Put these in {}.", settings.place), palette));
+                form.push(muted(trf("Put these in {0}.", &[&tr(settings.place)]), palette));
                 if let Some(note) = settings.note {
                     form.push(muted(note, palette).debug_selector(|| "app-dialog-sdk-note".to_owned()));
                 }
@@ -607,18 +607,18 @@ impl AppDialog {
     fn words(&self) -> (String, &'static str) {
         let name = self.app.as_ref().map(|app| short(&app.name)).unwrap_or_default();
         match self.kind {
-            DialogKind::Register => ("Register a bot".to_owned(), "Register"),
-            DialogKind::Upload => ("Upload an app".to_owned(), "Upload"),
+            DialogKind::Register => (tr("Register a bot").to_owned(), "Register"),
+            DialogKind::Upload => (tr("Upload an app").to_owned(), "Upload"),
             DialogKind::Made => match self.made {
-                Some(Made::NewSecret) => (format!("New secret for {name}"), "Done"),
-                Some(Made::Uploaded) => (format!("{name} added"), "Done"),
-                _ => (format!("{name} registered"), "Done"),
+                Some(Made::NewSecret) => (trf("New secret for {0}", &[&name]), "Done"),
+                Some(Made::Uploaded) => (trf("{0} added", &[&name]), "Done"),
+                _ => (trf("{0} registered", &[&name]), "Done"),
             },
             DialogKind::Details => (name, "Save"),
-            DialogKind::Access => (format!("Who can use {name}"), "Save"),
-            DialogKind::NewSecret => (format!("Give {name} a new secret?"), "New secret"),
-            DialogKind::Delete => (format!("Delete {name}?"), "Delete"),
-            DialogKind::Settings => (format!("Bot settings for {name}"), "Done"),
+            DialogKind::Access => (trf("Who can use {0}", &[&name]), "Save"),
+            DialogKind::NewSecret => (trf("Give {0} a new secret?", &[&name]), "New secret"),
+            DialogKind::Delete => (trf("Delete {0}?", &[&name]), "Delete"),
+            DialogKind::Settings => (trf("Bot settings for {0}", &[&name]), "Done"),
         }
     }
 
@@ -630,7 +630,7 @@ impl AppDialog {
             Button::new("app-dialog-sdk-settings")
                 .outline()
                 .icon(Glyph::CODE.icon())
-                .label("Bot settings")
+                .label(tr("Bot settings"))
                 .disabled(self.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.go(DialogKind::Settings, window, cx))),
         );
@@ -644,7 +644,7 @@ impl AppDialog {
                         "app-dialog-new-secret",
                         Button::new("app-dialog-new-secret")
                             .outline()
-                            .label("New secret")
+                            .label(tr("New secret"))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| this.go(DialogKind::NewSecret, window, cx))),
                     ));
@@ -653,7 +653,7 @@ impl AppDialog {
                     "app-dialog-delete",
                     Button::new("app-dialog-delete")
                         .danger()
-                        .label("Delete app")
+                        .label(tr("Delete app"))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| this.go(DialogKind::Delete, window, cx))),
                 ));
@@ -666,7 +666,7 @@ impl AppDialog {
     fn footer(&self, confirm: &'static str, cx: &mut Context<Self>) -> gpui::Div {
         let can_confirm = self.can_confirm(cx);
         let confirming = Button::new("app-dialog-confirm")
-            .label(confirm)
+            .label(tr(confirm))
             .disabled(!can_confirm)
             .tab_stop(can_confirm)
             .on_click(cx.listener(|this, _, _, cx| this.confirm(cx)));
@@ -686,7 +686,7 @@ impl AppDialog {
                     "app-dialog-cancel",
                     Button::new("app-dialog-cancel")
                         .outline()
-                        .label(cancel_word)
+                        .label(tr(cancel_word))
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
                 ))
@@ -719,15 +719,13 @@ impl AppDialog {
             DialogKind::Details => self.details_form(palette, cx),
             DialogKind::Access => self.access_form(palette, cx),
             DialogKind::Settings => self.settings_form(palette, cx),
-            DialogKind::NewSecret => vec![
-                div()
-                    .text_sm()
-                    .child("The bot's current secret stops working at once. Put the new one in the bot's settings."),
-            ],
-            DialogKind::Delete => vec![div().text_sm().child(
+            DialogKind::NewSecret => vec![div().text_sm().child(tr(
+                "The bot's current secret stops working at once. Put the new one in the bot's settings.",
+            ))],
+            DialogKind::Delete => vec![div().text_sm().child(tr(
                 "People can't use it any more and its bot gets no more messages. What it posted stays. This can't \
                  be undone.",
-            )],
+            ))],
         }
     }
 

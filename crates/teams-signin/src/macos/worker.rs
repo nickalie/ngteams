@@ -242,7 +242,7 @@ define_class!(
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn content_ended(&self, _view: &WKWebView) {
             tell(&Event::Failed(
-                "The sign-in page stopped unexpectedly. Close it and try again.".into(),
+                teams_l10n::tr("The sign-in page stopped unexpectedly. Close it and try again.").into(),
             ));
             std::process::exit(0);
         }
@@ -441,7 +441,7 @@ pub(super) fn run(start: &Start) -> Result<(), &'static str> {
     };
     // SAFETY: the window is held by this function until the process exits.
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&NSString::from_str(super::TITLE));
+    window.setTitle(&NSString::from_str(teams_l10n::tr(super::TITLE)));
     window.setContentView(Some(&view));
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     window.center();

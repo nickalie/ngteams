@@ -132,6 +132,7 @@ use crate::chat_view::measured;
 use crate::fun_picker::{FunPicker, FunPickerEvent};
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
 use crate::keyboard;
+use crate::l10n::{tr, tr_shared, trf};
 use crate::presence::{self, Presences};
 use crate::reactions;
 use crate::rich_text;
@@ -630,9 +631,9 @@ pub const EDIT_CALLED_OFF: &str =
 #[must_use]
 pub fn channel_placeholder(channel: &str) -> String {
     if channel.is_empty() {
-        "Message in this channel".to_owned()
+        tr("Message in this channel").to_owned()
     } else {
-        format!("Message in {channel}")
+        trf("Message in {0}", &[&channel])
     }
 }
 
@@ -1149,8 +1150,8 @@ impl Compose {
     #[must_use]
     pub fn drop_label(&self) -> SharedString {
         match (&self.channel_name, self.writes_a_chat()) {
-            (Some(name), false) => format!("Share in {name}").into(),
-            _ => "Share in this chat".into(),
+            (Some(name), false) => trf("Share in {0}", &[name]).into(),
+            _ => tr("Share in this chat").into(),
         }
     }
 
@@ -1445,7 +1446,7 @@ impl Compose {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some("Attach".into()),
+            prompt: Some(tr("Attach").into()),
             ..PathPromptOptions::default()
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1628,7 +1629,7 @@ impl Compose {
     fn place_mention(&mut self, range: Range<usize>, mri: &str, name: &str, _: &mut Window, cx: &mut Context<Self>) {
         self.picker = None;
         if name.trim().is_empty() || name.chars().any(char::is_control) {
-            self.problem = Some("That mention can't be added: it has no name to show".into());
+            self.problem = Some(tr("That mention can't be added: it has no name to show").into());
             return cx.notify();
         }
         self.editor
@@ -1662,11 +1663,11 @@ impl Compose {
             Ok(None) if !self.editing() && (!self.attachments.is_empty() || !self.apps.cards.is_empty()) => {
                 match empty_file_text() {
                     Ok(text) => text,
-                    Err(error) => return self.show_problem(format!("This message can't be sent: {error}"), cx),
+                    Err(error) => return self.show_problem(trf("This message can't be sent: {0}", &[&error]), cx),
                 }
             }
             Ok(None) => return,
-            Err(error) => return self.show_problem(format!("This message can't be sent: {error}"), cx),
+            Err(error) => return self.show_problem(trf("This message can't be sent: {0}", &[&error]), cx),
         };
         // an edit carries no files and no cards: they wait in the box for the next message
         let cards = if matches!(self.mode, Mode::Edit { .. }) {
@@ -1835,7 +1836,7 @@ impl Compose {
                 match answer {
                     Err(error) => {
                         this.give_back(draft, after.then_some(pictures), cx);
-                        this.show_problem(format!("Not sent: {error}"), cx);
+                        this.show_problem(trf("Not sent: {0}", &[&error]), cx);
                     }
                     Ok(row) => this.sent_post(row.client_message_id, post.as_ref(), cx),
                 }
@@ -2426,10 +2427,10 @@ impl Compose {
         let (title, detail) = match &self.mode {
             Mode::New => return None,
             Mode::Reply(quoted) => (
-                format!("Replying to {}", quoted.sender_name),
+                trf("Replying to {0}", &[&quoted.sender_name]),
                 quoted.shown_preview().to_owned(),
             ),
-            Mode::Edit { .. } => ("Editing your message".to_owned(), String::new()),
+            Mode::Edit { .. } => (tr("Editing your message").to_owned(), String::new()),
         };
         let tip = if matches!(self.mode, Mode::Edit { .. }) {
             "Cancel editing"
@@ -2515,11 +2516,11 @@ impl Compose {
             // what the kit's button gives its own: a button's role and name, a stop on Tab (Enter or Space on it
             // clicks it), a ring while it has the keyboard
             .role(gpui::accesskit::Role::Button)
-            .aria_label(tip)
+            .aria_label(tr(tip))
             .track_focus(&self.send_focus)
             .tab_stop(true)
             .focus(move |button| button.border_2().border_color(rgb(palette.on_brand)))
-            .tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(tr(tip)).build(window, cx))
             // as in Teams, the text keeps the keyboard for the next message
             .on_click(cx.listener(|this, _, window, cx| {
                 this.send(window, cx);
@@ -2808,7 +2809,7 @@ impl Compose {
     }
 
     fn problem_view(&self, palette: Palette) -> Option<AnyElement> {
-        let problem = self.problem.clone()?;
+        let problem = tr_shared(self.problem.clone()?);
         Some(
             div()
                 .id("compose-problem")
@@ -2832,8 +2833,8 @@ fn send_to_line(palette: Palette) -> gpui::Div {
         .gap_1()
         .text_sm()
         .text_color(rgb(palette.brand))
-        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child("Send to:"))
-        .child(SEND_TO_THREAD)
+        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Send to:")))
+        .child(tr(SEND_TO_THREAD))
 }
 
 /// A bot in the picker: its app's icon on a tile where a person's dot would be, its name, and under it [`BOT_LABEL`].
@@ -2849,7 +2850,7 @@ fn bot_row(name: &SharedString, app: &crate::bot_face::BotApp, palette: Palette)
                 div()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(BOT_LABEL),
+                    .child(tr(BOT_LABEL)),
             ),
         )
 }
@@ -2877,7 +2878,7 @@ fn everyone_row(name: &SharedString, palette: Palette) -> impl IntoElement {
                 div()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(EVERYONE_LABEL),
+                    .child(tr(EVERYONE_LABEL)),
             ),
         )
 }
@@ -2920,7 +2921,7 @@ fn read_only_view(palette: Palette, note: &'static str) -> AnyElement {
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
                 .child(Glyph::INFO.icon().size(px(14.0)))
-                .child(note),
+                .child(tr(note)),
         )
         .into_any_element()
 }

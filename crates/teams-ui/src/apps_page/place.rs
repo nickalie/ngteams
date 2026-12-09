@@ -17,6 +17,7 @@ use teams_proto::{StoreApp, TeamWrite};
 
 use crate::bridge::Core;
 use crate::icons::{Glyph, selected_by};
+use crate::l10n::{tr, trf};
 use crate::team_dialogs::{AddedTo, TeamDialogEvent, buttons, problem, surface, title};
 use crate::theme::{self, Palette};
 
@@ -57,7 +58,7 @@ impl AddToPlaceDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let words = if team { "Search for a team" } else { "Search for a chat" };
+        let words = tr(if team { "Search for a team" } else { "Search for a chat" });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(words));
         let typed = cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify());
         search.update(cx, |search, cx| search.focus(window, cx));
@@ -117,11 +118,11 @@ impl AddToPlaceDialog {
                 Some(place),
             )
         };
-        let words = if self.team {
+        let words = tr(if self.team {
             "App added to the team"
         } else {
             "App added to the chat"
-        };
+        });
         let reply = self.core.team_write(write, None);
         self.working = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let answer = reply.await;
@@ -183,11 +184,11 @@ impl Render for AddToPlaceDialog {
                 .py_8()
                 .text_center()
                 .text_color(rgb(palette.muted_foreground))
-                .child(if self.team {
+                .child(tr(if self.team {
                     "No teams match your search."
                 } else {
                     "No chats match your search."
-                })
+                }))
                 .into_any_element()
         } else {
             div()
@@ -199,7 +200,11 @@ impl Render for AddToPlaceDialog {
                 .children(rows)
                 .into_any_element()
         };
-        let place = if self.team { "team" } else { "chat" };
+        let heading = if self.team {
+            "Add {0} to a team"
+        } else {
+            "Add {0} to a chat"
+        };
         surface("app-place-dialog", palette, window)
             .key_context("TeamDialog")
             .track_focus(&self.focus)
@@ -209,12 +214,12 @@ impl Render for AddToPlaceDialog {
                     cx.emit(TeamDialogEvent::Closed);
                 }
             }))
-            .child(title(format!("Add {} to a {place}", self.store.app.name)))
+            .child(title(trf(heading, &[&self.store.app.name])))
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child("Choose a place to use the app"),
+                    .child(tr("Choose a place to use the app")),
             )
             .child(selected_by(
                 "app-place-search",
@@ -230,14 +235,14 @@ impl Render for AddToPlaceDialog {
                         "app-place-cancel",
                         Button::new("app-place-cancel")
                             .outline()
-                            .label("Cancel")
+                            .label(tr("Cancel"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
                     ))
                     .child(selected_by(
                         "app-place-go",
                         Button::new("app-place-go")
                             .primary()
-                            .label(if self.adding { "Adding…" } else { "Go" })
+                            .label(tr(if self.adding { "Adding…" } else { "Go" }))
                             .disabled(self.chosen.is_none() || self.adding || self.core.read_only())
                             .on_click(cx.listener(|this, _, _, cx| this.go(cx))),
                     )),

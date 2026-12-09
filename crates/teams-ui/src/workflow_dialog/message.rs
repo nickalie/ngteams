@@ -19,26 +19,35 @@ fn steps(name: &str, palette: Palette) -> gpui::Div {
         .gap_1()
         .child(step(
             1,
-            vec![("Go to the message you want to run the workflow on.".to_owned(), false)],
+            vec![(
+                tr("Go to the message you want to run the workflow on.").to_owned(),
+                false,
+            )],
         ))
-        .child(step(
-            2,
-            vec![
-                ("Select ".to_owned(), false),
-                ("More options".to_owned(), true),
-                ("(···).".to_owned(), false),
-            ],
-        ))
+        .child(step(2, bold_values("Select {0}(···).", &[tr("More options")])))
         .child(step(
             3,
-            vec![
-                ("Select ".to_owned(), false),
-                (name.to_owned(), true),
-                (", or find it under ".to_owned(), false),
-                ("More actions".to_owned(), true),
-                (".".to_owned(), false),
-            ],
+            bold_values("Select {0}, or find it under {1}.", &[name, tr("More actions")]),
         ))
+}
+
+/// The words of `template` in the language shown, its `{n}` placeholders filled with `values` marked bold.
+fn bold_values(template: &str, values: &[&str]) -> Vec<(String, bool)> {
+    let mut parts = Vec::new();
+    let mut rest = tr(template);
+    while let Some(open) = rest.find('{') {
+        let Some((index, after)) = rest[open + 1..]
+            .split_once('}')
+            .and_then(|(index, after)| Some((index.parse::<usize>().ok()?, after)))
+        else {
+            break;
+        };
+        parts.push((rest[..open].to_owned(), false));
+        parts.push(((*values.get(index).unwrap_or(&"")).to_owned(), true));
+        rest = after;
+    }
+    parts.push((rest.to_owned(), false));
+    parts
 }
 
 /// Text whose marked parts are semibold, wrapped as one paragraph.
@@ -83,7 +92,7 @@ pub(super) fn instructions(name: &str, palette: Palette) -> AnyElement {
             div()
                 .pt_3()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("After you create this workflow, start it from a message."),
+                .child(tr("After you create this workflow, start it from a message.")),
         )
         .child(div().max_w(px(380.0)).child(steps(name, palette)))
         .into_any_element()
@@ -101,7 +110,7 @@ pub(super) fn how_to_run(name: &str, palette: Palette) -> AnyElement {
             div()
                 .px_2()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("How to run this workflow after setup"),
+                .child(tr("How to run this workflow after setup")),
         )
         .child(
             div()
@@ -120,7 +129,7 @@ pub(super) fn how_to_run(name: &str, palette: Palette) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child("Start this workflow directly from a message")
+                        .child(tr("Start this workflow directly from a message"))
                         .child(steps(name, palette)),
                 ),
         )

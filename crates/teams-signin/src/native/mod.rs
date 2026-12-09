@@ -69,7 +69,9 @@ pub fn pin_worker() -> io::Result<()> {
 /// The installed `WebView2` runtime, or what to do without it.
 fn engine_source() -> Result<EngineSource, SignInAnswer> {
     browser::runtime().map(|()| EngineSource).map_err(|_| {
-        SignInAnswer::Failed("Install or repair the Microsoft Edge WebView2 Runtime, then sign in again.".into())
+        SignInAnswer::Failed(
+            teams_l10n::tr("Install or repair the Microsoft Edge WebView2 Runtime, then sign in again.").into(),
+        )
     })
 }
 
@@ -109,6 +111,7 @@ impl Worker {
                 authorize,
                 proxy,
                 directory: worker.directory.path().to_owned(),
+                language: teams_l10n::current().code().to_owned(),
             },
         )?;
         Ok(worker)

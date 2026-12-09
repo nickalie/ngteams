@@ -17,6 +17,7 @@
 use chrono::{DateTime, Datelike as _, TimeZone};
 use gpui::{App, Entity, Global, Subscription};
 
+use crate::l10n::{dates, tr};
 use crate::settings::{SettingsModel, TimeFormat};
 
 /// The clock a time of day is shown on.
@@ -104,13 +105,14 @@ where
     let at = at.with_timezone(&now.timezone());
     let days = (now.date_naive() - at.date_naive()).num_days();
     let day = match days {
-        0 => "",
-        1 => "Yesterday ",
-        2..7 => "%A ",
-        _ if at.year() == now.year() => "%-d %B ",
-        _ => "%-d %B %Y ",
+        0 => String::new(),
+        1 => format!("{} ", tr("Yesterday")),
+        2..7 => "%A ".to_owned(),
+        _ if at.year() == now.year() => format!("{} ", tr("%-d %B")),
+        _ => format!("{} ", tr("%-d %B %Y")),
     };
-    at.format(&format!("{day}{}", cycle.time_of_day())).to_string()
+    let format = format!("{day}{}", cycle.time_of_day());
+    at.format(&dates::localize(&format, &at)).to_string()
 }
 
 /// A list row's time (a chat's, a search hit's): the time of day today, the short weekday within the week, else the
@@ -128,14 +130,14 @@ where
     let format = match days {
         0 => cycle.time_of_day(),
         1..7 => "%a",
-        _ if at.year() == now.year() => "%-d %b",
-        _ => "%-d %b %Y",
+        _ if at.year() == now.year() => tr("%-d %b"),
+        _ => tr("%-d %b %Y"),
     };
-    at.format(format).to_string()
+    at.format(&dates::localize(format, &at)).to_string()
 }
 
 /// A time in full, day and time of day, as Teams shows a forwarded message's original time: "10/28/2026 2:49 AM" (the
-/// month first, as Teams' English does), the time of day on `cycle`.
+/// month first, as Teams' English does; the day first in Russian, «28.10.2026»), the time of day on `cycle`.
 #[must_use]
 pub fn full_time<Tz: TimeZone>(ms: i64, zone: &Tz, cycle: HourCycle) -> String
 where
@@ -145,7 +147,7 @@ where
         return String::new();
     };
     at.with_timezone(zone)
-        .format(&format!("%-m/%-d/%Y {}", cycle.time_of_day()))
+        .format(&format!("{} {}", tr("%-m/%-d/%Y"), cycle.time_of_day()))
         .to_string()
 }
 

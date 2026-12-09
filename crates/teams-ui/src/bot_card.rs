@@ -43,6 +43,7 @@ use teams_proto::chat::card::{ActionKind, BotAction, Card, Element, Input, Input
 use teams_proto::{CardInvoke, CommandContext, InvokeAnswer, InvokeKind, Mri, TaskDialog};
 
 use crate::bridge::Core;
+use crate::l10n::tr;
 
 /// The line under a card when its bot couldn't be reached.
 pub const NOT_REACHED: &str = "The app didn't respond. Try again.";
@@ -272,7 +273,7 @@ impl CardBot {
         }
         let code = field_key(at, SIGN_IN_CODE);
         if self.signing_in.contains(&at) && !self.fields.contains_key(&code) {
-            let state = cx.new(|cx| InputState::new(window, cx).placeholder(CODE_PLACEHOLDER));
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(tr(CODE_PLACEHOLDER)));
             self.watched.push(
                 cx.subscribe(&state, move |this, _, event: &InputEvent, cx| match event {
                     InputEvent::PressEnter { .. } => this.verify(at, cx),
@@ -353,7 +354,7 @@ impl CardBot {
                 );
                 let placeholder = placeholder.clone().unwrap_or_else(|| {
                     if matches!(input.kind, InputKind::Time { .. }) {
-                        "Select a time".to_owned()
+                        tr("Select a time").to_owned()
                     } else {
                         String::new()
                     }
@@ -368,7 +369,9 @@ impl CardBot {
                 Field::Text(state)
             }
             InputKind::Date { value, .. } => {
-                let state = cx.new(|cx| DatePickerState::new(window, cx).date_format("%-m/%-d/%Y"));
+                let state = cx.new(|cx| {
+                    DatePickerState::new(window, cx).date_format(crate::l10n::trc("date picker", "%-m/%-d/%Y"))
+                });
                 if let Some(day) = value.as_deref().and_then(parse_date).and_then(crate::kit_date::to_kit) {
                     state.update(cx, |state, cx| state.set_date(day, window, cx));
                 }
@@ -761,7 +764,7 @@ pub fn error_of(input: &Input) -> String {
     input
         .error_message
         .clone()
-        .unwrap_or_else(|| if input.required { REQUIRED } else { NOT_VALID }.to_owned())
+        .unwrap_or_else(|| tr(if input.required { REQUIRED } else { NOT_VALID }).to_owned())
 }
 
 /// An action's data with the answers merged in by input id: an object gains them, none becomes them, any other data

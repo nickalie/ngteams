@@ -60,6 +60,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{Choice as LanguageChoice, plural, tr, tr_shared, trf};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -198,8 +199,8 @@ pub struct DeviceChoice {
 pub fn device_choices(kind: DeviceKind, settings: &Settings, list: &DeviceList) -> Vec<DeviceChoice> {
     let chosen = settings.device(kind).map(str::to_owned);
     let system = match list.default_of(kind) {
-        Some(device) => format!("Follow the system ({})", device.description),
-        None => "Follow the system".to_owned(),
+        Some(device) => trf("Follow the system ({0})", &[&device.description]),
+        None => tr("Follow the system").to_owned(),
     };
     let mut choices = vec![DeviceChoice {
         key: FOLLOW_SYSTEM.to_owned(),
@@ -212,7 +213,7 @@ pub fn device_choices(kind: DeviceKind, settings: &Settings, list: &DeviceList) 
         .map(|device| (device.name.clone(), device.description.clone()))
         .collect();
     if let Some(missing) = chosen.as_ref().filter(|name| list.find(kind, name).is_none()) {
-        names.push((missing.clone(), format!("{missing} (not connected)")));
+        names.push((missing.clone(), trf("{0} (not connected)", &[missing])));
     }
     choices.extend(names.into_iter().map(|(name, label)| DeviceChoice {
         key: name.clone(),
@@ -226,11 +227,11 @@ pub fn device_choices(kind: DeviceKind, settings: &Settings, list: &DeviceList) 
 /// What the settings call each kind of device.
 #[must_use]
 pub fn device_label(kind: DeviceKind) -> &'static str {
-    match kind {
+    tr(match kind {
         DeviceKind::Microphone => "Microphone",
         DeviceKind::Speaker => "Speaker",
         DeviceKind::Camera => "Camera",
-    }
+    })
 }
 
 /// A status's mark, as the account menu and the settings show it: its presence's dot, or for Automatic the
@@ -297,9 +298,10 @@ impl Page {
         }
     }
 
+    /// Its title, in the language shown.
     #[must_use]
     pub fn title(self) -> &'static str {
-        match self {
+        tr(match self {
             Self::General => "General",
             Self::Accounts => "Accounts",
             Self::Appearance => "Appearance",
@@ -309,7 +311,7 @@ impl Page {
             Self::Diagnostics => "Diagnostics",
             Self::Users => "Manage users",
             Self::Apps => "Manage apps",
-        }
+        })
     }
 
     fn glyph(self) -> Glyph {
@@ -849,7 +851,33 @@ impl SettingsView {
                 palette,
             ),
             self.date_and_time(settings, palette),
+            self.language(settings, palette),
         ]
+    }
+
+    /// The interface's language: following the system's, English or Russian; each segment's test selector is
+    /// `language-<key>`.
+    fn language(&self, settings: &Settings, palette: Palette) -> AnyElement {
+        let choices = LanguageChoice::ALL
+            .into_iter()
+            .map(|choice| Pick {
+                key: choice.key().to_owned(),
+                label: choice.label().into(),
+                status: None,
+                chosen: settings.language == choice,
+                apply: self.changer(move |settings| settings.language = choice),
+            })
+            .collect();
+        group(
+            Some("Language"),
+            vec![row(
+                "App language",
+                Some(LANGUAGE_NOTE),
+                segmented("language", choices, palette),
+                palette,
+            )],
+            palette,
+        )
     }
 
     /// The time format: following the system's locale (the description says which clock that is), 12-hour or 24-hour;
@@ -911,7 +939,7 @@ impl SettingsView {
             "font-family",
             div()
                 .w(px(240.0))
-                .child(Select::new(&select).search_placeholder("Search fonts")),
+                .child(Select::new(&select).search_placeholder(tr("Search fonts"))),
         );
         vec![
             group(Some("Theme"), self.themes(appearance, palette), palette),
@@ -1011,7 +1039,12 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .children(title.map(|title| div().text_sm().text_color(rgb(palette.muted_foreground)).child(title)))
+            .children(title.map(|title| {
+                div()
+                    .text_sm()
+                    .text_color(rgb(palette.muted_foreground))
+                    .child(tr(title))
+            }))
             .child(div().flex().flex_wrap().gap_3().children(tiles))
             .into_any_element()
     }
@@ -1067,7 +1100,7 @@ impl SettingsView {
             .child(step(
                 "font-reset",
                 Glyph::RESET,
-                format!(concat!("Reset to {} px (", ctrl!(), "+0)"), FONT_SIZE),
+                trf(concat!("Reset to {0} px (", ctrl!(), "+0)"), &[&FONT_SIZE]),
                 FONT_SIZE,
                 size == FONT_SIZE,
             ))
@@ -1217,7 +1250,7 @@ impl SettingsView {
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
                         .debug_selector(|| "media-status".to_owned())
-                        .child("Preparing media…")
+                        .child(tr("Preparing media…"))
                         .into_any_element(),
                 );
             }
@@ -1308,10 +1341,10 @@ impl SettingsView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(
+                    .child(div().text_sm().text_color(rgb(palette.muted_foreground)).child(tr(
                         "Blur your background or put a picture behind you in calls. Your choice is kept for \
                                  every call, and a call with your camera on changes at once.",
-                    ))
+                    )))
                     .child(picker)
                     .into_any_element(),
             ],
@@ -1370,7 +1403,7 @@ impl SettingsView {
     fn test_call_row(offer: TestCallOffer, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let button = Button::new("make-test-call")
             .icon(Glyph::PHONE.icon())
-            .label("Make a test call")
+            .label(tr("Make a test call"))
             .outline()
             .small()
             .disabled(offer != TestCallOffer::Ready)
@@ -1421,9 +1454,9 @@ impl SettingsView {
             .and_then(teams_log::FileLog::overridden)
             .map(|level| {
                 caption("log-level-overridden", palette.muted_foreground)
-                    .child(SharedString::from(format!(
-                        "TEAMS_APP_LOG sets the level to {} for this run.",
-                        level.key()
+                    .child(SharedString::from(trf(
+                        "TEAMS_APP_LOG sets the level to {0} for this run.",
+                        &[&level.key()],
                     )))
                     .into_any_element()
             });
@@ -1452,7 +1485,7 @@ impl SettingsView {
         selected_by(
             "copy-diagnostics",
             Button::new("copy-diagnostics")
-                .label("Copy diagnostics")
+                .label(tr("Copy diagnostics"))
                 .outline()
                 .small()
                 .on_click(move |_, _, cx| model.update(cx, SettingsModel::copy_diagnostics)),
@@ -1509,7 +1542,7 @@ impl SettingsView {
                     row.justify_center()
                         .tooltip(move |window, cx| Tooltip::new(page.title()).build(window, cx))
                 } else {
-                    row.child(page.title())
+                    row.child(div().min_w_0().truncate().child(page.title()))
                 }
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1553,7 +1586,7 @@ impl SettingsView {
                         if narrow {
                             header.justify_center().child(Glyph::SETTINGS.icon().size(px(18.0)))
                         } else {
-                            header.child("Settings")
+                            header.child(tr("Settings"))
                         }
                     }),
             )
@@ -1613,9 +1646,8 @@ impl SettingsView {
 /// `minutes` in words.
 fn minutes_label(minutes: u32) -> String {
     match minutes {
-        1 => "1 minute".to_owned(),
-        60 => "1 hour".to_owned(),
-        _ => format!("{minutes} minutes"),
+        60 => tr("1 hour").to_owned(),
+        _ => plural(u64::from(minutes), "{0} minute", "{0} minutes"),
     }
 }
 
@@ -1629,6 +1661,10 @@ fn level_label(level: LogLevel) -> &'static str {
     }
 }
 
+/// What "App language" changes, under it.
+pub const LANGUAGE_NOTE: &str = "Menus, buttons and the app's own messages. People's names and messages stay as they \
+                                 are written. A window opened before the change may keep some words until it is \
+                                 opened again.";
 /// What "Save live captions of every call" does, under it.
 pub const SAVE_CAPTIONS_NOTE: &str = "Turns captions on in every call and saves them on this computer as the call's \
                                       transcript, with its AI summary. Teams and the others in the call see nothing.";
@@ -1653,9 +1689,9 @@ fn caption(selector: &'static str, color: u32) -> gpui::Div {
 fn copied_note(model: &SettingsModel, palette: Palette) -> Option<AnyElement> {
     let copied = model.copied()?;
     let (text, color) = if copied.has_debug {
-        (format!("Copied. It {WARNING}."), theme::DANGER)
+        (trf("Copied. It {0}.", &[&tr(WARNING)]), theme::DANGER)
     } else {
-        ("Copied to the clipboard.".to_owned(), palette.muted_foreground)
+        (tr("Copied to the clipboard.").to_owned(), palette.muted_foreground)
     };
     Some(
         caption("diagnostics-copied", color)
@@ -1692,7 +1728,7 @@ fn group(title: Option<&'static str>, rows: Vec<AnyElement>, palette: Palette) -
         .flex()
         .flex_col()
         .gap_2()
-        .children(title.map(|title| div().font_weight(gpui::FontWeight::SEMIBOLD).child(title)))
+        .children(title.map(|title| div().font_weight(gpui::FontWeight::SEMIBOLD).child(tr(title))))
         .child(
             div()
                 .flex()
@@ -1715,7 +1751,12 @@ fn row(
     control: impl IntoElement,
     palette: Palette,
 ) -> AnyElement {
-    row_with(title.into(), description.map(SharedString::from), control, palette)
+    row_with(
+        tr(title).into(),
+        description.map(|description| SharedString::from(tr(description))),
+        control,
+        palette,
+    )
 }
 
 /// [`row`], its words made as it draws.
@@ -1781,7 +1822,7 @@ fn segmented(group: &'static str, choices: Vec<Pick>, palette: Palette) -> AnyEl
             .when(!pick.chosen, |segment| {
                 segment.hover(move |segment| segment.bg(rgb(palette.hover)))
             })
-            .child(pick.label)
+            .child(tr_shared(pick.label))
             .on_click(move |_, _, cx| apply(cx))
     });
     div()
@@ -1819,7 +1860,10 @@ fn picker(group: &'static str, picks: Vec<Pick>, palette: Palette) -> AnyElement
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .child(shown.map_or_else(|| SharedString::from("Choose…"), |pick| pick.label.clone())),
+                .child(shown.map_or_else(
+                    || SharedString::from(tr("Choose…")),
+                    |pick| tr_shared(pick.label.clone()),
+                )),
         )
         .child(
             Glyph::CHEVRON_DOWN
@@ -1857,7 +1901,7 @@ fn pick_item(group: &'static str, pick: &Pick, palette: Palette) -> PopupMenuIte
             .items_center()
             .gap_2()
             .children(status.map(|status| status_mark(status, palette)))
-            .child(label.clone())
+            .child(tr_shared(label.clone()))
     })
     .checked(pick.chosen)
     .on_click(move |_, _, cx| apply(cx))
@@ -1964,7 +2008,7 @@ fn theme_tile(group: &'static str, spec: &ThemeSpec, chosen: bool, palette: Pale
                 .gap_1()
                 .text_sm()
                 .when(chosen, |name| name.font_weight(gpui::FontWeight::SEMIBOLD))
-                .child(spec.name)
+                .child(tr(spec.name))
                 .children(check),
         )
         .on_click(move |_, _, cx| apply(cx))
@@ -1979,7 +2023,7 @@ fn problems(model: &SettingsModel) -> Option<AnyElement> {
     }
     let lines = problems
         .iter()
-        .map(|problem| div().child(SharedString::from(problem.to_string())).into_any_element());
+        .map(|problem| div().child(SharedString::from(problem.words())).into_any_element());
     Some(warning_box("settings-problems", lines))
 }
 
@@ -1990,9 +2034,9 @@ fn media_unavailable() -> AnyElement {
         [
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Calls aren't available")
+                .child(tr("Calls aren't available"))
                 .into_any_element(),
-            div().child(MEDIA_UNAVAILABLE).into_any_element(),
+            div().child(tr(MEDIA_UNAVAILABLE)).into_any_element(),
         ],
     )
 }
@@ -2059,7 +2103,7 @@ fn note_box(selector: &'static str, words: &'static str, palette: Palette) -> An
         .bg(rgb(palette.surface))
         .text_sm()
         .child(Glyph::INFO.icon().size(px(16.0)).text_color(rgb(palette.brand)))
-        .child(div().flex_1().min_w_0().child(words))
+        .child(div().flex_1().min_w_0().child(tr(words)))
         .into_any_element()
 }
 

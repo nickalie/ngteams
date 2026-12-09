@@ -19,6 +19,7 @@ use super::{CalendarView, CalendarViewEvent, CardRemoval, Removal, Shown, mix, t
 use crate::calls::MeetingToJoin;
 use crate::clock::{self, HourCycle};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::{dates, tr, trf};
 use crate::theme::{self, Palette};
 
 /// The card's width, px.
@@ -69,7 +70,7 @@ impl CalendarView {
                     .py_2()
                     .rounded_md()
                     .bg(rgb(mix(palette.surface, theme::DANGER, 150)))
-                    .child("This event was canceled.")
+                    .child(tr("This event was canceled."))
             }))
             .children(rsvp)
             .child(row(Glyph::CLOCK, when))
@@ -77,7 +78,7 @@ impl CalendarView {
                 event
                     .kind
                     .recurring()
-                    .then(|| row(Glyph::REPEAT, "Part of a series".to_owned())),
+                    .then(|| row(Glyph::REPEAT, tr("Part of a series").to_owned())),
             )
             .children(event.location.clone().map(|location| row(Glyph::MAP_PIN, location)))
             .children(organizer.map(|organizer| row(Glyph::USER, organizer)))
@@ -180,7 +181,7 @@ impl CalendarView {
                 "calendar-card-edit",
                 Button::new("calendar-card-edit")
                     .icon(Glyph::PENCIL.icon())
-                    .label("Edit")
+                    .label(tr("Edit"))
                     .outline()
                     .on_click(cx.listener(move |this, _, _, cx| this.edit_event(id.clone(), cx))),
             )
@@ -227,7 +228,7 @@ impl CalendarView {
             .child(selected_by(
                 "calendar-card-keep",
                 Button::new("calendar-card-keep")
-                    .label("Don't")
+                    .label(tr("Don't"))
                     .outline()
                     .small()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -240,7 +241,7 @@ impl CalendarView {
             .child(selected_by(
                 "calendar-card-remove-confirm",
                 Button::new("calendar-card-remove-confirm")
-                    .label(removal)
+                    .label(tr(removal))
                     .danger()
                     .small()
                     .disabled(self.removal == Removal::Sending)
@@ -254,7 +255,7 @@ impl CalendarView {
             .gap_2()
             .rounded_md()
             .bg(rgb(mix(palette.surface, theme::DANGER, 100)))
-            .child(div().text_sm().child(question))
+            .child(div().text_sm().child(tr(question)))
             .children(note)
             .child(buttons)
     }
@@ -264,7 +265,7 @@ impl CalendarView {
     fn remove_button(removal: &'static str, meeting: bool, series: bool, cx: &mut Context<Self>) -> gpui::Div {
         let button = Button::new("calendar-card-remove")
             .icon(if meeting { Glyph::CALENDAR_CANCEL } else { Glyph::TRASH }.icon())
-            .label(removal)
+            .label(tr(removal))
             .ghost()
             .text_color(rgb(theme::DANGER));
         if !series {
@@ -287,7 +288,7 @@ impl CalendarView {
                         let view = view.clone();
                         menu = menu.item(
                             PopupMenuItem::element(move |_, _| {
-                                div().debug_selector(move || selector.to_owned()).child(words)
+                                div().debug_selector(move || selector.to_owned()).child(tr(words))
                             })
                             .on_click(move |_, window, cx: &mut App| {
                                 let _ = view.update(cx, |this, cx| this.ask_removal(whole, meeting, window, cx));
@@ -306,7 +307,7 @@ impl CalendarView {
         self.removal_note = meeting.then(|| {
             cx.new(|cx| {
                 gpui_component::input::InputState::new(window, cx)
-                    .placeholder("Add a message for the attendees (optional)")
+                    .placeholder(tr("Add a message for the attendees (optional)"))
             })
         });
         cx.notify();
@@ -359,9 +360,9 @@ impl CalendarView {
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .cursor_pointer()
             .hover(move |part| part.bg(rgb(palette.brand_hover)))
-            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new("Join Teams meeting").build(window, cx))
+            .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Join Teams meeting")).build(window, cx))
             .child(Glyph::VIDEO.icon().size(px(16.0)))
-            .child("Join")
+            .child(tr("Join"))
             .on_click(move |_, _, cx: &mut App| join(&face_view, &face_target, cx));
         let menu = selected_by(
             "calendar-card-join-more",
@@ -371,7 +372,7 @@ impl CalendarView {
                 .rounded_r_md()
                 .bg(rgb(palette.brand))
                 .text_color(rgb(palette.on_brand))
-                .tooltip("More join options")
+                .tooltip(tr("More join options"))
                 .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)))
                 .dropdown_menu(move |menu, _, _| {
                     let (view, target) = (view.clone(), target.clone());
@@ -430,7 +431,7 @@ impl CalendarView {
                 "calendar-card-chat",
                 Button::new("calendar-card-chat")
                     .icon(Glyph::MESSAGE.icon())
-                    .label("Chat with participants")
+                    .label(tr("Chat with participants"))
                     .outline()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.card = None;
@@ -483,7 +484,7 @@ fn menu_row(selector: &'static str, glyph: Glyph, words: &'static str) -> gpui::
         .items_center()
         .gap_2()
         .child(glyph.icon().size(px(14.0)))
-        .child(words)
+        .child(tr(words))
 }
 
 /// One of the card's lines: its glyph, then its text.
@@ -525,21 +526,22 @@ fn card_header(title: String, palette: Palette, cx: &mut Context<CalendarView>) 
 
 /// When the event is: its day (or days) and times, or its day and "all day".
 fn when_text(shown: &Shown, cycle: HourCycle) -> String {
+    let day = |at: chrono::NaiveDateTime, format: &str| at.format(&dates::localize(tr(format), &at)).to_string();
     if shown.all_day() {
-        format!("{} (all day)", shown.start.format("%A, %B %-d, %Y"))
+        trf("{0} (all day)", &[&day(shown.start, "%A, %B %-d, %Y")])
     } else if shown.start.date() == shown.end.date() {
         format!(
             "{} {} – {}",
-            shown.start.format("%A, %B %-d, %Y"),
+            day(shown.start, "%A, %B %-d, %Y"),
             time_text(shown.start, cycle),
             time_text(shown.end, cycle)
         )
     } else {
         format!(
             "{} {} – {} {}",
-            shown.start.format("%a %b %-d"),
+            day(shown.start, "%a %b %-d"),
             time_text(shown.start, cycle),
-            shown.end.format("%a %b %-d"),
+            day(shown.end, "%a %b %-d"),
             time_text(shown.end, cycle)
         )
     }
@@ -548,9 +550,9 @@ fn when_text(shown: &Shown, cycle: HourCycle) -> String {
 /// Who organizes the event, with the account's answer beside it.
 fn organizer_text(event: &CalendarEvent) -> Option<String> {
     let organizer = if event.is_organizer {
-        "You're the organizer".to_owned()
+        tr("You're the organizer").to_owned()
     } else {
-        format!("Organizer: {}", event.organizer_name.as_deref()?)
+        trf("Organizer: {0}", &[&event.organizer_name.as_deref()?])
     };
     let answer = match &event.response {
         EventResponse::Accepted => Some("You accepted"),
@@ -560,7 +562,7 @@ fn organizer_text(event: &CalendarEvent) -> Option<String> {
         EventResponse::Organizer | EventResponse::NoResponse | EventResponse::Other(_) => None,
     };
     Some(match answer {
-        Some(answer) => format!("{organizer} · {answer}"),
+        Some(answer) => format!("{organizer} · {}", tr(answer)),
         None => organizer,
     })
 }
@@ -637,7 +639,7 @@ fn attendees_view(event: &CalendarEvent, palette: Palette) -> Option<gpui::Div> 
                         div()
                             .text_sm()
                             .text_color(rgb(palette.muted_foreground))
-                            .child(format!("and {rest} more"))
+                            .child(trf("and {0} more", &[&rest]))
                     })),
             ),
     )
@@ -646,7 +648,7 @@ fn attendees_view(event: &CalendarEvent, palette: Palette) -> Option<gpui::Div> 
 /// How many an event invites and, on the organizer's copy (`known`), how they answered: "2 invited · 1 accepted, 1
 /// didn't respond".
 fn attendee_tally(invited: &[&teams_core::Attendee], known: bool) -> String {
-    let heading = format!("{} invited", invited.len());
+    let heading = trf("{0} invited", &[&invited.len()]);
     if !known {
         return heading;
     }
@@ -657,17 +659,17 @@ fn attendee_tally(invited: &[&teams_core::Attendee], known: bool) -> String {
             .count()
     };
     let answers: Vec<String> = [
-        (count(|answer| *answer == EventResponse::Accepted), "accepted"),
-        (count(|answer| *answer == EventResponse::Tentative), "tentative"),
-        (count(|answer| *answer == EventResponse::Declined), "declined"),
+        (count(|answer| *answer == EventResponse::Accepted), "{0} accepted"),
+        (count(|answer| *answer == EventResponse::Tentative), "{0} tentative"),
+        (count(|answer| *answer == EventResponse::Declined), "{0} declined"),
         (
             count(|answer| matches!(answer, EventResponse::NotResponded | EventResponse::NoResponse)),
-            "didn't respond",
+            "{0} didn't respond",
         ),
     ]
     .into_iter()
     .filter(|(number, _)| *number > 0)
-    .map(|(number, words)| format!("{number} {words}"))
+    .map(|(number, words)| trf(words, &[&number]))
     .collect();
     if answers.is_empty() {
         heading
@@ -691,9 +693,9 @@ fn attendee_row(attendee: &teams_core::Attendee, known: bool, palette: Palette) 
         _ => (Glyph::USER, palette.muted_foreground, ""),
     };
     let note = match (words.is_empty(), attendee.optional) {
-        (false, true) => format!("{words} · Optional"),
-        (true, true) => "Optional".to_owned(),
-        (false, false) => words.to_owned(),
+        (false, true) => format!("{} · {}", tr(words), tr("Optional")),
+        (true, true) => tr("Optional").to_owned(),
+        (false, false) => tr(words).to_owned(),
         (true, false) => String::new(),
     };
     div()

@@ -126,7 +126,7 @@ impl ChatView {
                     .pt_3()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(INTRO_HINT),
+                    .child(crate::l10n::tr(INTRO_HINT)),
             );
         Some(
             div()

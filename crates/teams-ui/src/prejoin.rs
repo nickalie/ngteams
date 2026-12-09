@@ -37,6 +37,8 @@ use crate::call_stage::device_items;
 use crate::calls::{self, Calls, Prejoin};
 use crate::effects::{EffectsPicker, PickerPlace, PreviewSession};
 use crate::icons::{Glyph, Spinning as _, icon_button, selected_by};
+use crate::l10n::tr;
+use crate::meeting_alert::NO_TITLE;
 use crate::settings::SettingsModel;
 use crate::settings_view;
 use crate::shell::{ToggleCameraCall, ToggleMuteCall};
@@ -279,7 +281,7 @@ impl PrejoinView {
                     .gap_2()
                     .text_color(rgb(palette.muted_foreground))
                     .child(glyph.icon().size(px(22.0)))
-                    .child(words)
+                    .child(tr(words))
                     .into_any_element()
             }
         };
@@ -313,7 +315,7 @@ impl PrejoinView {
             .border_t_1()
             .border_color(rgb(palette.border))
             .child(glyph.icon().size(px(18.0)))
-            .children(self.devices_menu("prejoin-camera-devices", CAMERAS, "Choose camera", cx))
+            .children(self.devices_menu("prejoin-camera-devices", CAMERAS, tr("Choose camera"), cx))
             .child(selected_by("prejoin-camera", switch))
             .child(div().w(px(1.0)).h(px(24.0)).mx_2().bg(rgb(palette.border)))
             .child(selected_by(
@@ -322,7 +324,7 @@ impl PrejoinView {
                     .ghost()
                     .small()
                     .icon(Glyph::SPARKLES.icon())
-                    .label("Background filters")
+                    .label(tr("Background filters"))
                     .selected(open)
                     .disabled(prejoin.joining)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_effects(!open, cx))),
@@ -341,7 +343,7 @@ impl PrejoinView {
                 .pb_3()
                 .text_sm()
                 .text_color(rgb(palette.muted_foreground))
-                .child("Join muted to avoid causing audio disruption.")
+                .child(tr("Join muted to avoid causing audio disruption."))
         });
         div()
             .debug_selector(|| "prejoin-audio".to_owned())
@@ -448,13 +450,13 @@ impl PrejoinView {
             .gap_3()
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .child(mark)
-            .child(name);
+            .child(tr(name));
         match choice {
             Choice::Open => {}
             Choice::Locked => return row.opacity(0.45),
             Choice::Unavailable => {
                 return row.opacity(0.45).tooltip(|window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Phone audio isn't available for your account")
+                    gpui_component::tooltip::Tooltip::new(tr("Phone audio isn't available for your account"))
                         .build(window, cx)
                 });
             }
@@ -484,7 +486,7 @@ impl PrejoinView {
                         .into_iter()
                         .find(|choice| choice.chosen)
                 })
-                .map_or_else(|| SYSTEM_DEVICE.into(), |choice| choice.label)
+                .map_or_else(|| tr(SYSTEM_DEVICE).into(), |choice| choice.label)
         };
         let microphone = named(DeviceKind::Microphone, cx);
         let speaker = named(DeviceKind::Speaker, cx);
@@ -502,7 +504,7 @@ impl PrejoinView {
                     .gap_2()
                     .child(mic.icon().size(px(18.0)))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(microphone))
-                    .children(self.devices_menu("prejoin-microphone-devices", MICROPHONES, "Choose microphone", cx))
+                    .children(self.devices_menu("prejoin-microphone-devices", MICROPHONES, tr("Choose microphone"), cx))
                     .child(selected_by("prejoin-microphone", switch)),
             )
             .child(
@@ -514,7 +516,7 @@ impl PrejoinView {
                     .gap_2()
                     .child(Glyph::VOLUME.icon().size(px(18.0)))
                     .child(div().flex_1().min_w_0().truncate().text_sm().child(speaker))
-                    .children(self.devices_menu("prejoin-speaker-devices", SPEAKERS, "Choose speaker", cx)),
+                    .children(self.devices_menu("prejoin-speaker-devices", SPEAKERS, tr("Choose speaker"), cx)),
             )
     }
 
@@ -554,14 +556,14 @@ impl PrejoinView {
             .child(selected_by(
                 "prejoin-cancel",
                 Button::new("prejoin-cancel")
-                    .label("Cancel")
+                    .label(tr("Cancel"))
                     .outline()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
             ))
             .child(selected_by(
                 "prejoin-join",
                 Button::new("prejoin-join")
-                    .label(if prejoin.joining { "Joining…" } else { "Join now" })
+                    .label(tr(if prejoin.joining { "Joining…" } else { "Join now" }))
                     .primary()
                     .spinning(prejoin.joining)
                     .on_click(cx.listener(|this, _, _, cx| this.join(cx))),
@@ -594,7 +596,7 @@ impl PrejoinView {
                             div()
                                 .text_lg()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Video effects"),
+                                .child(tr("Video effects")),
                         )
                         .child(selected_by(
                             "prejoin-effects-close",
@@ -628,7 +630,7 @@ impl PrejoinView {
             .text_xl()
             .font_weight(gpui::FontWeight::SEMIBOLD);
         if prejoin.entry != calls::PrejoinEntry::MeetNow {
-            return heading.child(SharedString::from(prejoin.to_join.title().to_owned()));
+            return heading.child(SharedString::from(shown_title(prejoin.to_join.title()).to_owned()));
         }
         if self.subject.is_none() {
             let title = prejoin.to_join.title().to_owned();
@@ -643,7 +645,7 @@ impl PrejoinView {
             self.subject = Some((input, changed));
         }
         let Some((input, _)) = &self.subject else {
-            return heading.child(SharedString::from(prejoin.to_join.title().to_owned()));
+            return heading.child(SharedString::from(shown_title(prejoin.to_join.title()).to_owned()));
         };
         let input = input.clone();
         div()
@@ -651,7 +653,7 @@ impl PrejoinView {
             .flex_col()
             .items_center()
             .gap_2()
-            .child(heading.child(MEET_NOW_HEADING))
+            .child(heading.child(tr(MEET_NOW_HEADING)))
             .child(
                 div()
                     .debug_selector(|| "prejoin-subject".to_owned())
@@ -668,8 +670,13 @@ impl PrejoinView {
 /// The pre-join's window titled with its meeting's title.
 fn retitle(calls: &Entity<Calls>, window: &mut Window, cx: &App) {
     if let Some(prejoin) = calls.read(cx).prejoin() {
-        window.set_window_title(prejoin.to_join.title());
+        window.set_window_title(shown_title(prejoin.to_join.title()));
     }
+}
+
+/// A meeting's title as the pre-join shows it: the placeholder [`NO_TITLE`] in the language shown.
+fn shown_title(title: &str) -> &str {
+    if title == NO_TITLE { tr(NO_TITLE) } else { title }
 }
 
 /// What a Meet now's pre-join says over the new meeting's subject, as Teams' does.

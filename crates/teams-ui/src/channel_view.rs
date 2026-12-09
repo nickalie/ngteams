@@ -35,6 +35,7 @@ use crate::chat_view::{ChatView, ChatViewEvent, Place};
 use crate::compose::{self, Compose};
 use crate::forwarded::Original;
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::l10n::tr;
 use crate::shell::ShellParts;
 use crate::theme::{self, Palette};
 use crate::trace::TraceLine;
@@ -453,7 +454,7 @@ impl ChannelView {
                 .with_size(Size::Size(px(28.0)))
                 .on_click(cx.listener(|this, _, _, cx| this.close_thread(cx))),
         );
-        let header = crate::shell::pane_header(None, THREAD_TITLE, palette)
+        let header = crate::shell::pane_header(None, tr(THREAD_TITLE), palette)
             .child(div().flex_1())
             .child(close)
             .debug_selector(|| "channel-thread-header".to_owned());
