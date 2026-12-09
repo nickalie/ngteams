@@ -56,7 +56,7 @@ $command = '& ' + (ConvertTo-NgteamsLiteral $PSCommandPath) + ' -Console -Runner
 if ($env:LLVM_PROFILE_FILE) { $command += ' -Profile ' + (ConvertTo-NgteamsLiteral $env:LLVM_PROFILE_FILE) }
 $command += ' *> ' + (ConvertTo-NgteamsLiteral (Join-Path $runDir 'console.log'))
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-$action = New-ScheduledTaskAction -Execute (Get-Command pwsh -CommandType Application).Source `
+$action = New-ScheduledTaskAction -Execute (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source `
     -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $root
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) `
     -LogonType Interactive -RunLevel Limited

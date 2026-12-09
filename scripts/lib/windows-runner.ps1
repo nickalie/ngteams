@@ -152,7 +152,7 @@ function Invoke-NgteamsRunner {
         (ConvertTo-NgteamsLiteral $Scope) + ' -TimeoutSeconds ' + $TimeoutSeconds
     if ($ScopeName -eq 'Account') { $command += ' -App ' + (ConvertTo-NgteamsLiteral $App) }
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    $action = New-ScheduledTaskAction -Execute (Get-Command pwsh -CommandType Application).Source `
+    $action = New-ScheduledTaskAction -Execute (Get-Command pwsh -CommandType Application | Select-Object -First 1).Source `
         -Argument "-NoProfile -NonInteractive -EncodedCommand $encoded" -WorkingDirectory $Root
     $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) `
         -LogonType Interactive -RunLevel Limited
