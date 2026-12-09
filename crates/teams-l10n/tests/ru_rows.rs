@@ -1,12 +1,14 @@
 //! Each English text that the app's sources give to `tr`, `trf`, `trc` or `plural` has a Russian row. The check
 //! reads the sources: a string literal in a translated place, a string constant there, a literal that a helper
 //! function passes on to a translated place (such as `row("Follow the system language", …)`), and the literals of a
-//! function without parameters that a translated place calls (`filter.label()`). Each translated argument it cannot
-//! read is in `ru_rows_unread.txt`, so a new one fails the check until someone looks at it.
+//! function without parameters that a translated place calls (`filter.label()`). A method call names no type, so it
+//! counts as read only when every method of its name in the workspace is one the check reads in a related file. Each
+//! translated argument it cannot read is in `ru_rows_unread.txt`, with its count in the file, so a new one fails the
+//! check until someone looks at it.
 
 #![cfg(test)]
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -357,17 +359,43 @@ fn names_parameter(argument: &[Token], parameter: &str) -> bool {
     matches!(without_borrow(argument), [Token::Ident(name), rest @ ..] if name == parameter && only_conversions(rest))
 }
 
-/// What a file's arguments can name: its crate's constants and the texts that the functions without parameters of
-/// the file, of its child modules and of the modules it imports from give, by name.
+/// What a file's arguments can name: its crate's constants; the texts that the functions without parameters of the
+/// file, of its child modules and of the modules it imports from give, by name; those files; and where the
+/// workspace's functions without parameters are, by name, with whether the check can read each one's texts.
 struct Known<'a> {
     constants: &'a HashMap<String, String>,
     results: &'a HashMap<String, Vec<String>>,
+    related: &'a [usize],
+    methods: &'a HashMap<&'a str, Vec<(usize, bool)>>,
 }
 
 /// The texts an argument gives: a literal text; each arm's text of an `if` or a `match` that it is, or that a `let`
 /// before it in `tokens` (the file, the call at `at`) gives its variable; or the texts of the function without
-/// parameters that it calls (`filter.label()`).
-fn texts(argument: &[Token], tokens: &[Token], at: usize, known: &Known<'_>) -> Vec<String> {
+/// parameters that it calls (`filter.label()`). It is `false` when the argument can also give a text that the check
+/// cannot read: a method call names no type, so it is whole only when each method of its name in the workspace is
+/// one of `known.results`.
+fn texts(argument: &[Token], tokens: &[Token], at: usize, known: &Known<'_>) -> (Vec<String>, bool) {
+    let texts = plain_texts(argument, tokens, at, known);
+    let whole = match without_conversions(argument) {
+        [
+            ..,
+            Token::Punct('.'),
+            Token::Ident(name),
+            Token::Punct('('),
+            Token::Punct(')'),
+        ] => known.methods.get(name.as_str()).is_some_and(|definitions| {
+            definitions
+                .iter()
+                .all(|(source, readable)| *readable && known.related.contains(source))
+        }),
+        _ => true,
+    };
+    let whole = whole && !texts.is_empty();
+    (texts, whole)
+}
+
+/// [`texts`] of an argument that is no method call.
+fn plain_texts(argument: &[Token], tokens: &[Token], at: usize, known: &Known<'_>) -> Vec<String> {
     if let Some(text) = literal(argument, known.constants) {
         return vec![text];
     }
@@ -845,7 +873,13 @@ fn translated() -> Scan {
 /// translated argument it cannot read a text from, by where it stands.
 struct Scan {
     found: Vec<(Kind, String, String)>,
-    unread: BTreeSet<String>,
+    unread: BTreeMap<String, usize>,
+}
+
+impl Scan {
+    fn unread(&mut self, line: String) {
+        *self.unread.entry(line).or_default() += 1;
+    }
 }
 
 /// The English texts that `files` (crate, path under `crates/<crate>/src`, tokens) translate.
@@ -873,26 +907,18 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
     }
     let mut scan = Scan {
         found: Vec::new(),
-        unread: BTreeSet::new(),
+        unread: BTreeMap::new(),
     };
-    let results_by_file: Vec<Vec<(&str, Vec<String>)>> = files
-        .iter()
-        .zip(&sources)
-        .map(|((_, _, tokens), source)| {
-            let constants = &constants_by_crate[source.krate];
-            source
-                .functions
-                .iter()
-                .map(|function| (function.name, function.result(tokens, constants)))
-                .filter(|(_, result)| !result.is_empty())
-                .collect()
-        })
-        .collect();
+    let results_by_file = results_by_file(files, &sources, &constants_by_crate);
+    let methods = methods(files, &sources, &constants_by_crate);
     for (from, ((_, _, tokens), source)) in files.iter().zip(&sources).enumerate() {
-        let results = results_in(&sources, from, &results_by_file);
+        let related = related(&sources, from);
+        let results = results_in(&sources, from, &related, &results_by_file);
         let known = Known {
             constants: &constants_by_crate[source.krate],
             results: &results,
+            related: &related,
+            methods: &methods,
         };
         for call in calls(tokens) {
             for (index, kind) in places_of(&index.resolve(&call, from, &sources), &reached) {
@@ -902,13 +928,9 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
                 let context = context_argument(call.name)
                     .and_then(|at| call.arguments.get(at))
                     .and_then(|argument| literal(argument, known.constants));
-                let texts = texts(argument, tokens, call.at, &known);
-                if texts.is_empty()
-                    && !names_a_parameter(argument, call.at, &source.functions)
-                    && !translated_already(argument)
-                {
-                    scan.unread
-                        .insert(format!("{}: {}({})", source.place, call.name, shown(argument)));
+                let (texts, whole) = texts(argument, tokens, call.at, &known);
+                if !whole && !names_a_parameter(argument, call.at, &source.functions) && !translated_already(argument) {
+                    scan.unread(format!("{}: {}({})", source.place, call.name, shown(argument)));
                 }
                 for text in texts {
                     let label = context
@@ -920,20 +942,63 @@ fn scan(files: &[(String, PathBuf, Vec<Token>)]) -> Scan {
             }
         }
         for name in passed_as_values(tokens, &index, from, &sources) {
-            scan.unread.insert(format!("{}: {name} as a value", source.place));
+            scan.unread(format!("{}: {name} as a value", source.place));
         }
     }
     scan
+}
+
+/// The texts that each file's functions without parameters give, by name.
+fn results_by_file<'a>(
+    files: &[(String, PathBuf, Vec<Token>)],
+    sources: &'a [Source<'a>],
+    constants_by_crate: &HashMap<&str, HashMap<String, String>>,
+) -> Vec<Vec<(&'a str, Vec<String>)>> {
+    files
+        .iter()
+        .zip(sources)
+        .map(|((_, _, tokens), source)| {
+            let constants = &constants_by_crate[source.krate];
+            source
+                .functions
+                .iter()
+                .map(|function| (function.name, function.result(tokens, constants)))
+                .filter(|(_, result)| !result.is_empty())
+                .collect()
+        })
+        .collect()
+}
+
+/// The source of each function without parameters of `sources`, by name, with whether the check can read its texts.
+fn methods<'a>(
+    files: &[(String, PathBuf, Vec<Token>)],
+    sources: &'a [Source<'a>],
+    constants_by_crate: &HashMap<&str, HashMap<String, String>>,
+) -> HashMap<&'a str, Vec<(usize, bool)>> {
+    let mut methods: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
+    for (from, ((_, _, tokens), source)) in files.iter().zip(sources).enumerate() {
+        let constants = &constants_by_crate[source.krate];
+        for function in source
+            .functions
+            .iter()
+            .filter(|function| function.parameters.is_empty())
+        {
+            let readable = !function.result(tokens, constants).is_empty();
+            methods.entry(function.name).or_default().push((from, readable));
+        }
+    }
+    methods
 }
 
 /// The texts that the functions without parameters which file `from` can call give, by name ([`related`]).
 fn results_in(
     sources: &[Source<'_>],
     from: usize,
+    related: &[usize],
     results_by_file: &[Vec<(&str, Vec<String>)>],
 ) -> HashMap<String, Vec<String>> {
     let mut results: HashMap<String, Vec<String>> = HashMap::new();
-    for related in related(sources, from) {
+    for &related in related {
         for (name, result) in &results_by_file[related] {
             // a function of the file's own hides the others of its name
             if related == from || !sources[from].functions.iter().any(|function| function.name == *name) {
@@ -991,9 +1056,22 @@ fn names_a_parameter(argument: &[Token], at: usize, functions: &[Function<'_>]) 
     })
 }
 
-/// The translating functions a file passes as a value (`label.map(tr)`), whose texts the scan cannot read.
+/// The translating functions a file passes as a value (`label.map(tr)`), whose texts the scan cannot read. A `use`
+/// item names them without a value.
 fn passed_as_values(tokens: &[Token], index: &Index<'_>, from: usize, sources: &[Source<'_>]) -> Vec<String> {
+    let mut in_use = vec![false; tokens.len()];
+    let mut at = 0;
+    while at < tokens.len() {
+        if tokens[at] == Token::Ident("use".to_owned()) {
+            while at < tokens.len() && tokens[at] != Token::Punct(';') {
+                in_use[at] = true;
+                at += 1;
+            }
+        }
+        at += 1;
+    }
     (1..tokens.len().saturating_sub(1))
+        .filter(|&at| !in_use[at])
         .filter_map(|at| {
             let (Token::Punct('(' | ','), Token::Ident(name), Token::Punct(')' | ',')) =
                 (&tokens[at - 1], &tokens[at], &tokens[at + 1])
@@ -1115,9 +1193,8 @@ fn the_scan_finds_a_text_a_helper_passes_on() {
     );
 }
 
-#[test]
-fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() {
-    let source = r#"
+/// A synthetic source file for the scan, with texts that have no Russian row.
+const SYNTHETIC: &str = r#"
         use crate::l10n::{tr, trc};
         use teams_l10n::translate;
         const NOTE: &str = "A note with no Russian row";
@@ -1128,6 +1205,16 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
                     Self::All => "Chat",
                     Self::Unread => "A method's text with no Russian row",
                 }
+            }
+        }
+        impl Tab {
+            fn title(self) -> &'static str {
+                "A tab's text with no Russian row"
+            }
+        }
+        impl Period {
+            fn title(&self) -> String {
+                self.0.clone()
             }
         }
         fn in_call(text: &str) -> &str {
@@ -1145,6 +1232,8 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
             tr(if wide { "Chat" } else { "A branch with no Russian row" });
             tr(filter.name());
             tr(segment.label);
+            tr(segment.label);
+            tr(tab.title());
             translate(language, "A language's text with no Russian row");
             in_call("Speaker");
         }
@@ -1153,8 +1242,11 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
             fn shown() { tr("Test words are not looked up"); }
         }
     "#;
+
+#[test]
+fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() {
     let path = workspace().join("crates/synthetic/src/page.rs");
-    let scan = scan(&[("synthetic".to_owned(), path, without_tests(&tokens(source)))]);
+    let scan = scan(&[("synthetic".to_owned(), path, without_tests(&tokens(SYNTHETIC)))]);
     let found = scan.found;
     let missing: BTreeSet<&str> = found
         .iter()
@@ -1169,6 +1261,7 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
             "A language's text with no Russian row",
             "A method's text with no Russian row",
             "A note with no Russian row",
+            "A tab's text with no Russian row",
         ]),
         "{found:?}"
     );
@@ -1180,7 +1273,10 @@ fn a_text_without_a_russian_row_is_found_also_through_a_helper_and_a_constant() 
     )));
     assert_eq!(
         scan.unread,
-        BTreeSet::from(["crates/synthetic/src/page.rs: tr(segment.label)".to_owned()])
+        BTreeMap::from([
+            ("crates/synthetic/src/page.rs: tr(segment.label)".to_owned(), 2),
+            ("crates/synthetic/src/page.rs: tr(tab.title())".to_owned(), 1),
+        ])
     );
 }
 
@@ -1189,7 +1285,11 @@ const UNREAD: &str = include_str!("ru_rows_unread.txt");
 
 #[test]
 fn the_scan_reads_every_translated_argument_but_the_listed_ones() {
-    let unread = translated().unread;
+    let unread: BTreeSet<String> = translated()
+        .unread
+        .into_iter()
+        .map(|(line, count)| if count == 1 { line } else { format!("{line} ×{count}") })
+        .collect();
     let listed: BTreeSet<String> = UNREAD
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))

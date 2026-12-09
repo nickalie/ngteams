@@ -3673,12 +3673,12 @@ fn show_language(shell: &Entity<Shell>, key: &'static str, cx: &mut App) {
     show_page(shell, Page::General, cx);
 }
 
-/// The language the tour started in: `NGTEAMS_TOUR_LANGUAGE`'s, else the settings' default.
+/// The language the tour started in: `NGTEAMS_TOUR_LANGUAGE`'s settings key, else the settings' default.
 fn tour_language() -> teams_ui::l10n::Choice {
     std::env::var(LANGUAGE_ENV)
         .ok()
-        .and_then(|tag| teams_ui::l10n::Language::from_tag(&tag))
-        .map_or(teams_ui::l10n::Choice::System, teams_ui::l10n::Choice::Fixed)
+        .and_then(|key| teams_ui::l10n::Choice::from_key(&key))
+        .unwrap_or(teams_ui::l10n::Choice::System)
 }
 
 /// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).
@@ -7241,6 +7241,8 @@ fn seed_mentions(mock: &ChatServiceMock) -> SandboxResult {
 fn start_language(path: &Path) -> SandboxResult {
     let language = std::env::var(LANGUAGE_ENV).unwrap_or_default();
     if !language.is_empty() {
+        teams_ui::l10n::Choice::from_key(&language)
+            .ok_or_else(|| format!("{LANGUAGE_ENV} is not a settings language key: {language}"))?;
         fs::create_dir_all(path.parent().ok_or("the settings file has no directory")?)?;
         fs::write(path, format!("language = \"{language}\"\n"))?;
     }

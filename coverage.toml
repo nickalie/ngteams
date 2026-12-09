@@ -851,7 +851,7 @@ sha256 = "64a23b6434ff293f97045a18da7979ce25e9568f9cbaf352bd6f984cf1cc628c"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/shell.rs"]
-sha256 = "fcabe19d203e9cf2d9d62d98dd0a6aa7e9e7b6bab517d2c004b39d0fad7b6a82"
+sha256 = "5135d01c0a2790fe6a1b42b93df615b89a3b8bf508f8f25ec5b0e6b93e773d15"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/teams.rs"]

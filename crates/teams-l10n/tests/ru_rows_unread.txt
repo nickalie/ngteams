@@ -1,18 +1,19 @@
-# The translated arguments that `ru_rows.rs` cannot read a text from: a field, a call's result, a closure's or a
-# loop's variable, a translating function passed as a value. Before you add a line, make sure that each text the
-# argument can give has a Russian row. One line per argument: `<file>: <function>(<argument>)`.
+# The translated arguments that `ru_rows.rs` cannot read a text from: a field, a call's result, a method call, a
+# closure's or a loop's variable, a translating function passed as a value. Before you add a line, make sure that
+# each text the argument can give has a Russian row. One line per argument: `<file>: <function>(<argument>)`, with
+# ` ×<n>` when the file has it n times.
 crates/ngteams/src/app.rs: watch_sign_out_saying(hint)
-crates/teams-app/src/settings.rs: tr(why)
+crates/teams-app/src/settings.rs: tr(why) ×3
 crates/teams-app/src/settings/toasts.rs: tr(match self{$(Self::$variant=>$label),+})
 crates/teams-signin/src/engine.rs: tr(title)
 crates/teams-signin/src/native/session.rs: tr(reason)
 crates/teams-ui/src/account_prompt.rs: buttons(send)
-crates/teams-ui/src/account_prompt.rs: field(&self.server)
-crates/teams-ui/src/account_prompt.rs: field(&self.user)
+crates/teams-ui/src/account_prompt.rs: field(&self.server) ×2
+crates/teams-ui/src/account_prompt.rs: field(&self.user) ×2
+crates/teams-ui/src/account_prompt.rs: tr(kind.label())
 crates/teams-ui/src/account_prompt.rs: tr(title)
 crates/teams-ui/src/account_prompt.rs: tr(words)
 crates/teams-ui/src/account_prompt.rs: tr(working)
-crates/teams-ui/src/account_prompt.rs: tr_shared as a value
 crates/teams-ui/src/account_prompt.rs: tr_shared(problem.clone())
 crates/teams-ui/src/activity_view.rs: tr(filter.label())
 crates/teams-ui/src/activity_view.rs: tr(title)
@@ -29,47 +30,38 @@ crates/teams-ui/src/app_admin/forms.rs: muted(summary)
 crates/teams-ui/src/app_admin/forms.rs: muted(upn)
 crates/teams-ui/src/app_admin/forms.rs: muted(version)
 crates/teams-ui/src/app_admin/forms.rs: title(heading)
-crates/teams-ui/src/app_admin/forms.rs: tr as a value
 crates/teams-ui/src/app_admin/forms.rs: tr(segment.label)
 crates/teams-ui/src/app_admin/forms.rs: tr(settings.place)
-crates/teams-ui/src/app_admin/forms.rs: tr_shared as a value
-crates/teams-ui/src/app_admin/health.rs: tr as a value
 crates/teams-ui/src/app_dialog.rs: tr_shared(SharedString::from(error))
 crates/teams-ui/src/app_dialog.rs: tr_shared(SharedString::from(problem.clone()))
 crates/teams-ui/src/apps_flyout.rs: tr(words)
 crates/teams-ui/src/apps_flyout.rs: tr_shared(SharedString::from(words))
 crates/teams-ui/src/apps_page.rs: icon_button(tip)
-crates/teams-ui/src/apps_page.rs: tr as a value
-crates/teams-ui/src/apps_page/details.rs: tr as a value
 crates/teams-ui/src/apps_page/details.rs: tr(capability.line())
 crates/teams-ui/src/apps_page/details.rs: tr(capability.name())
 crates/teams-ui/src/apps_page/details.rs: tr(item)
 crates/teams-ui/src/apps_page/details.rs: tr(name)
 crates/teams-ui/src/apps_page/details.rs: tr(other)
 crates/teams-ui/src/apps_page/details.rs: tr(title)
-crates/teams-ui/src/apps_page/details.rs: tr(words)
-crates/teams-ui/src/calendar.rs: tr as a value
+crates/teams-ui/src/apps_page/details.rs: tr(words) ×2
 crates/teams-ui/src/calendar.rs: tr(format)
 crates/teams-ui/src/calendar_view/alerts.rs: alerts_notice(notice)
 crates/teams-ui/src/calendar_view/alerts.rs: plural(other)
 crates/teams-ui/src/calendar_view/alerts.rs: tr(label)
 crates/teams-ui/src/calendar_view/alerts.rs: tr(name)
 crates/teams-ui/src/calendar_view/card.rs: removal_confirm(question)
-crates/teams-ui/src/calendar_view/card.rs: tr as a value
 crates/teams-ui/src/calendar_view/card.rs: tr(answer)
 crates/teams-ui/src/calendar_view/card.rs: tr(format)
-crates/teams-ui/src/calendar_view/card.rs: tr(words)
+crates/teams-ui/src/calendar_view/card.rs: tr(words) ×3
 crates/teams-ui/src/calendar_view/card.rs: trf(words)
 crates/teams-ui/src/calendar_view/filter.rs: filter_row(label)
 crates/teams-ui/src/calendar_view/filter.rs: tr(heading)
-crates/teams-ui/src/calendar_view/grid.rs: tr as a value
 crates/teams-ui/src/calendar_view/grid.rs: tr(name)
 crates/teams-ui/src/calendar_view/join_id.rs: tr(problem)
 crates/teams-ui/src/calendar_view/join_id.rs: tr(text)
 crates/teams-ui/src/calendar_view/meet_now.rs: tr(problem)
 crates/teams-ui/src/calendar_view/pane.rs: icon_button(next_tip)
 crates/teams-ui/src/calendar_view/pane.rs: icon_button(previous_tip)
-crates/teams-ui/src/calendar_view/pane.rs: plural as a value
 crates/teams-ui/src/calendar_view/pane.rs: tr(&format!("Go to next {}",mode.unit()))
 crates/teams-ui/src/calendar_view/pane.rs: tr(&format!("Go to previous {}",mode.unit()))
 crates/teams-ui/src/calendar_view/pane.rs: tr(notice)
@@ -79,10 +71,9 @@ crates/teams-ui/src/calendar_view/rsvp.rs: tr(label)
 crates/teams-ui/src/calendar_view/rsvp.rs: tr(words)
 crates/teams-ui/src/call_stage.rs: tr(name)
 crates/teams-ui/src/call_stage.rs: tr(said)
-crates/teams-ui/src/call_stage.rs: trc as a value
 crates/teams-ui/src/call_stage/captions.rs: language_item(label)
-crates/teams-ui/src/call_stage/captions.rs: tr(label)
-crates/teams-ui/src/call_stage/captions.rs: tr(language)
+crates/teams-ui/src/call_stage/captions.rs: tr(label) ×3
+crates/teams-ui/src/call_stage/captions.rs: tr(language) ×2
 crates/teams-ui/src/call_stage/captions.rs: tr(language_label)
 crates/teams-ui/src/call_stage/captions.rs: tr(translate_to.and_then(translate::language).map_or("Off",|(_,name)|name))
 crates/teams-ui/src/call_stage/captions.rs: translate_item(name)
@@ -93,16 +84,17 @@ crates/teams-ui/src/call_stage/health.rs: frame(title)
 crates/teams-ui/src/call_stage/health.rs: title_with_info(Some(about))
 crates/teams-ui/src/call_stage/health.rs: title_with_info(name)
 crates/teams-ui/src/call_stage/health.rs: title_with_info(section.about())
-crates/teams-ui/src/call_stage/health.rs: tr as a value
+crates/teams-ui/src/call_stage/health.rs: title_with_info(section.title())
 crates/teams-ui/src/call_stage/health.rs: tr(name)
+crates/teams-ui/src/call_stage/health.rs: tr(section.more())
 crates/teams-ui/src/call_stage/meeting.rs: icon_button(tip)
 crates/teams-ui/src/call_stage/meeting.rs: tr(heading)
 crates/teams-ui/src/call_stage/meeting.rs: tr(label)
 crates/teams-ui/src/call_stage/meeting.rs: tr(line)
 crates/teams-ui/src/call_stage/people_pane.rs: icon_button(tip)
 crates/teams-ui/src/call_stage/recording.rs: tr(detail)
-crates/teams-ui/src/call_stage/recording.rs: tr(heading)
-crates/teams-ui/src/call_stage/recording.rs: tr(label)
+crates/teams-ui/src/call_stage/recording.rs: tr(heading) ×2
+crates/teams-ui/src/call_stage/recording.rs: tr(label) ×3
 crates/teams-ui/src/call_stage/spoken_notice.rs: tr(name)
 crates/teams-ui/src/call_stage/toolbar.rs: caption(caption)
 crates/teams-ui/src/call_stage/toolbar.rs: menu_item(full_label)
@@ -118,130 +110,121 @@ crates/teams-ui/src/call_view.rs: tr as a value
 crates/teams-ui/src/call_view.rs: tr(&refused.text)
 crates/teams-ui/src/call_view.rs: tr(ask_label(refused.ask))
 crates/teams-ui/src/call_view.rs: tr(tip)
-crates/teams-ui/src/card_view.rs: tr(text)
-crates/teams-ui/src/channel_dialog.rs: problem_line(problem)
-crates/teams-ui/src/channel_dialog.rs: tr as a value
+crates/teams-ui/src/card_view.rs: tr(text) ×2
+crates/teams-ui/src/channel_dialog.rs: problem_line(problem) ×2
 crates/teams-ui/src/channel_dialog.rs: tr(detail)
 crates/teams-ui/src/channel_dialog.rs: tr(words.message)
+crates/teams-ui/src/channel_management.rs: tr(chosen.label())
 crates/teams-ui/src/channel_management.rs: tr(label)
+crates/teams-ui/src/channel_management.rs: tr(level.label())
 crates/teams-ui/src/channel_management.rs: write(words)
 crates/teams-ui/src/channel_management/email.rs: sender_choice(words)
 crates/teams-ui/src/channel_management/email.rs: tr(headline)
-crates/teams-ui/src/channel_management/email.rs: tr(words)
+crates/teams-ui/src/channel_management/email.rs: tr(words) ×2
+crates/teams-ui/src/channel_menu.rs: tr(choice.label())
 crates/teams-ui/src/chat_find/view.rs: state(hint)
 crates/teams-ui/src/chat_find/view.rs: state(title)
-crates/teams-ui/src/chat_find/view.rs: tr as a value
+crates/teams-ui/src/chat_find/view.rs: tr(kind.label())
 crates/teams-ui/src/chat_find/view.rs: tr(label)
+crates/teams-ui/src/chat_find/view.rs: tr(self.filters.kind.label())
+crates/teams-ui/src/chat_find/view.rs: tr(self.title())
 crates/teams-ui/src/chat_find/view.rs: tr(tip)
-crates/teams-ui/src/chat_find/view.rs: trc as a value
 crates/teams-ui/src/chat_list.rs: tr(crate::policy_notice::words(notice,false))
 crates/teams-ui/src/chat_list/row_menu.rs: item(label)
-crates/teams-ui/src/chat_people.rs: tr(label)
+crates/teams-ui/src/chat_people.rs: tr(label) ×2
 crates/teams-ui/src/chat_people.rs: tr(title)
-crates/teams-ui/src/chat_people.rs: tr_shared as a value
 crates/teams-ui/src/chat_people.rs: tr_shared(problem)
 crates/teams-ui/src/chat_rename.rs: tr_shared(words)
 crates/teams-ui/src/chat_translate.rs: tr(name)
-crates/teams-ui/src/chat_translate.rs: tr(target)
+crates/teams-ui/src/chat_translate.rs: tr(target) ×2
 crates/teams-ui/src/chat_translate/picker.rs: icon_button(tip)
 crates/teams-ui/src/chat_translate/picker.rs: tr(label)
-crates/teams-ui/src/chat_translate/picker.rs: tr(name)
-crates/teams-ui/src/chat_view.rs: tr as a value
-crates/teams-ui/src/chat_view.rs: tr(label)
+crates/teams-ui/src/chat_translate/picker.rs: tr(name) ×2
+crates/teams-ui/src/chat_view.rs: icon_button_with_key(action.label()) ×2
+crates/teams-ui/src/chat_view.rs: tr(action.label())
+crates/teams-ui/src/chat_view.rs: tr(label) ×3
 crates/teams-ui/src/chat_view.rs: tr(question)
-crates/teams-ui/src/chat_view/channel.rs: plural as a value
-crates/teams-ui/src/chat_view/channel.rs: tr as a value
+crates/teams-ui/src/chat_view/bar_customize.rs: tr(action.label())
 crates/teams-ui/src/chat_view/seen.rs: tr(status.tip(group))
+crates/teams-ui/src/chat_view/translate.rs: icon_button_with_key(offer.label().to_string())
 crates/teams-ui/src/code.rs: tr_shared(self.block.label().into())
 crates/teams-ui/src/compose.rs: read_only_view(note)
-crates/teams-ui/src/compose.rs: tr_shared as a value
 crates/teams-ui/src/compose.rs: tr_shared(self.problem.clone()?)
-crates/teams-ui/src/compose/ai_tools.rs: icon_button_with_key(tip)
+crates/teams-ui/src/compose/ai_tools.rs: icon_button_with_key(tip) ×2
 crates/teams-ui/src/compose/ai_tools.rs: tr(language)
 crates/teams-ui/src/compose/correction.rs: failed_line(why.clone())
 crates/teams-ui/src/compose/correction.rs: icon_button(tip)
 crates/teams-ui/src/compose/correction.rs: tr(send_label)
-crates/teams-ui/src/compose/correction.rs: tr_shared as a value
 crates/teams-ui/src/compose/customize.rs: tr(label)
 crates/teams-ui/src/compose/draft_translation.rs: tr(language)
-crates/teams-ui/src/compose/draft_translation.rs: tr_shared as a value
 crates/teams-ui/src/compose/draft_translation.rs: translating_line(language)
 crates/teams-ui/src/compose/draft_translation.rs: translation_failed_line(why.clone())
 crates/teams-ui/src/compose/menus.rs: icon_button(tip)
 crates/teams-ui/src/compose/menus.rs: tr(&language)
-crates/teams-ui/src/compose/menus.rs: tr_shared as a value
-crates/teams-ui/src/create_team_more.rs: problem(words)
-crates/teams-ui/src/create_team_more.rs: tr as a value
+crates/teams-ui/src/create_team_more.rs: problem(words) ×3
 crates/teams-ui/src/desktop/macos.rs: tr(label)
 crates/teams-ui/src/draft_translate.rs: tr(name)
 crates/teams-ui/src/draft_translate/menu.rs: tr(name)
 crates/teams-ui/src/draft_translate/menu.rs: tr(row.language())
+crates/teams-ui/src/draft_translate/menu.rs: tr(self.translation.title())
 crates/teams-ui/src/editor/toolbar.rs: icon_button(tool.tip())
 crates/teams-ui/src/editor/toolbar.rs: icon_button_with_key(tool.tip())
 crates/teams-ui/src/editor/toolbar.rs: menu_row(label)
+crates/teams-ui/src/editor/toolbar.rs: row_face(tool.label())
 crates/teams-ui/src/editor/toolbar.rs: swatch(name)
 crates/teams-ui/src/editor/toolbar.rs: swatch(none_name)
 crates/teams-ui/src/editor/toolbar.rs: tr(label)
 crates/teams-ui/src/editor/view.rs: tr(&self.placeholder)
-crates/teams-ui/src/effects.rs: tr as a value
 crates/teams-ui/src/effects.rs: tr_shared(tip.clone())
 crates/teams-ui/src/event_form.rs: tr(action)
-crates/teams-ui/src/event_form.rs: tr(label)
+crates/teams-ui/src/event_form.rs: tr(label) ×3
 crates/teams-ui/src/event_form.rs: tr(placeholder)
 crates/teams-ui/src/event_form.rs: tr(text)
 crates/teams-ui/src/event_form.rs: tr(title)
-crates/teams-ui/src/event_form.rs: tr_shared as a value
 crates/teams-ui/src/event_form.rs: tr_shared(problem)
-crates/teams-ui/src/event_form.rs: trc as a value
 crates/teams-ui/src/event_form/body.rs: icon_button(tip)
-crates/teams-ui/src/event_form/model.rs: tr as a value
 crates/teams-ui/src/event_form/model.rs: tr(label)
 crates/teams-ui/src/event_form/print.rs: tr(name)
-crates/teams-ui/src/event_form/repeat.rs: plural as a value
 crates/teams-ui/src/event_form/repeat.rs: plural(other.)
-crates/teams-ui/src/event_form/repeat.rs: tr as a value
 crates/teams-ui/src/event_form/repeat.rs: tr(&format!("{} {}",index.name(),day.name()))
 crates/teams-ui/src/event_form/repeat.rs: tr(day.name())
 crates/teams-ui/src/event_form/repeat.rs: tr(label)
 crates/teams-ui/src/event_form/repeat.rs: tr(one)
-crates/teams-ui/src/event_form/repeat.rs: trc as a value
+crates/teams-ui/src/event_form/repeat.rs: tr(preset.label())
+crates/teams-ui/src/event_form/repeat.rs: tr(unit.label())
 crates/teams-ui/src/event_form/repeat.rs: trc(day.name())
 crates/teams-ui/src/event_form/scheduler.rs: tr(note)
 crates/teams-ui/src/event_form/zones.rs: tr(text)
 crates/teams-ui/src/files.rs: tr(kind_name(file.kind()))
-crates/teams-ui/src/fun_picker.rs: tr as a value
 crates/teams-ui/src/fun_picker.rs: tr(&error.to_string())
 crates/teams-ui/src/fun_picker.rs: tr(&skipped.why.to_string())
 crates/teams-ui/src/fun_picker.rs: tr(reaction.description)
+crates/teams-ui/src/fun_picker.rs: tr(tab.title())
 crates/teams-ui/src/fun_picker.rs: tr(text)
-crates/teams-ui/src/global_search.rs: tr as a value
-crates/teams-ui/src/l10n.rs: plural as a value
-crates/teams-ui/src/l10n.rs: tr as a value
-crates/teams-ui/src/l10n.rs: trc as a value
+crates/teams-ui/src/global_search.rs: tr(tab.label()) ×2
 crates/teams-ui/src/link_notice.rs: tr_shared(self.words.clone())
-crates/teams-ui/src/manage_team.rs: tr as a value
 crates/teams-ui/src/manage_team.rs: tr(about)
-crates/teams-ui/src/manage_team.rs: tr(heading)
+crates/teams-ui/src/manage_team.rs: tr(current.label())
+crates/teams-ui/src/manage_team.rs: tr(filter.label()) ×2
+crates/teams-ui/src/manage_team.rs: tr(heading) ×2
+crates/teams-ui/src/manage_team.rs: tr(period.label())
 crates/teams-ui/src/manage_team.rs: tr(setting.words)
+crates/teams-ui/src/manage_team.rs: tr(tab.label())
 crates/teams-ui/src/manage_team.rs: tr(words)
 crates/teams-ui/src/manage_team/apps.rs: tr(setting.words)
-crates/teams-ui/src/manage_team/apps.rs: tr(words)
-crates/teams-ui/src/manage_team/webhooks.rs: tr(OUTGOING_WEBHOOK_MAKER)
-crates/teams-ui/src/meeting_recap.rs: plural as a value
+crates/teams-ui/src/manage_team/apps.rs: tr(words) ×2
+crates/teams-ui/src/manage_team/webhooks.rs: tr(OUTGOING_WEBHOOK_MAKER) ×2
 crates/teams-ui/src/new_chat.rs: icon_button(tip)
 crates/teams-ui/src/new_chat.rs: tr(problem)
-crates/teams-ui/src/notify.rs: tr as a value
-crates/teams-ui/src/picture_viewer.rs: icon_button_with_key(tip)
+crates/teams-ui/src/picture_viewer.rs: icon_button_with_key(tip) ×2
 crates/teams-ui/src/policy_notice.rs: learn_link(label)
 crates/teams-ui/src/policy_notice.rs: tr(words(notice,own))
 crates/teams-ui/src/prejoin.rs: tr(words)
 crates/teams-ui/src/presence.rs: tr_shared(label(availability))
-crates/teams-ui/src/profile_card/draw.rs: field(label)
+crates/teams-ui/src/profile_card/draw.rs: field(label) ×2
 crates/teams-ui/src/profile_card/draw.rs: icon_button(super::back_tip(&name))
 crates/teams-ui/src/profile_card/draw.rs: tr(text)
-crates/teams-ui/src/profile_card/words.rs: tr as a value
-crates/teams-ui/src/profile_card/words.rs: tr(word)
-crates/teams-ui/src/profile_card/words.rs: tr_shared as a value
+crates/teams-ui/src/profile_card/words.rs: tr(word) ×2
 crates/teams-ui/src/profile_card/words.rs: tr_shared(crate::presence::label(known))
 crates/teams-ui/src/reaction_picker.rs: tr(category.title)
 crates/teams-ui/src/reaction_picker.rs: tr(flavour.placeholder)
@@ -249,11 +232,7 @@ crates/teams-ui/src/reaction_picker.rs: tr(reaction.description)
 crates/teams-ui/src/reaction_picker.rs: tr(self.flavour.nothing_found)
 crates/teams-ui/src/reaction_picker.rs: tr(title)
 crates/teams-ui/src/reactions.rs: tr(reaction.description)
-crates/teams-ui/src/recap_view.rs: tr_shared as a value
 crates/teams-ui/src/recap_view.rs: tr_shared(note)
-crates/teams-ui/src/recap_view.rs: trc as a value
-crates/teams-ui/src/recap_view/summary.rs: plural as a value
-crates/teams-ui/src/recap_view/summary.rs: tr as a value
 crates/teams-ui/src/settings_view.rs: icon_button(tip)
 crates/teams-ui/src/settings_view.rs: row(Some("Fade chats in as they open and let new messages rise. Off, everything holds still, animated pictures too.",))
 crates/teams-ui/src/settings_view.rs: row(Some(concat!(ctrl!(),"+= and ",ctrl!(),"+- change it anywhere in the app, ",ctrl!(),"+0 resets it.")))
@@ -261,7 +240,6 @@ crates/teams-ui/src/settings_view.rs: row(Some(description))
 crates/teams-ui/src/settings_view.rs: row(Some(noise::description(set)))
 crates/teams-ui/src/settings_view.rs: row(Some(offer.description()))
 crates/teams-ui/src/settings_view.rs: row(device_label(kind))
-crates/teams-ui/src/settings_view.rs: tr as a value
 crates/teams-ui/src/settings_view.rs: tr(WARNING)
 crates/teams-ui/src/settings_view.rs: tr(level_label(level))
 crates/teams-ui/src/settings_view.rs: tr(spec.name)
@@ -269,61 +247,60 @@ crates/teams-ui/src/settings_view.rs: trf(concat!("Reset to {0} px (",ctrl!(),"+
 crates/teams-ui/src/settings_view/accounts.rs: tr(shows)
 crates/teams-ui/src/settings_view/ai_picker.rs: group(Some(words.title))
 crates/teams-ui/src/settings_view/ai_picker.rs: tr(note)
+crates/teams-ui/src/settings_view/ai_picker.rs: tr(translation.title())
 crates/teams-ui/src/settings_view/ai_picker.rs: tr(words(work).sends)
-crates/teams-ui/src/settings_view/ai_picker.rs: tr(words.install)
+crates/teams-ui/src/settings_view/ai_picker.rs: tr(words.install) ×2
 crates/teams-ui/src/settings_view/ai_picker.rs: tr(words.model)
 crates/teams-ui/src/settings_view/ai_picker.rs: tr(words.sends)
 crates/teams-ui/src/settings_view/ai_picker.rs: tr(words.tool)
 crates/teams-ui/src/settings_view/ai_providers.rs: field(kind.name())
 crates/teams-ui/src/settings_view/ai_providers.rs: icon_button(tip)
-crates/teams-ui/src/settings_view/ai_providers.rs: tr as a value
 crates/teams-ui/src/settings_view/message_box.rs: row(Some(description(tool)))
 crates/teams-ui/src/settings_view/message_box.rs: row(tool.label())
 crates/teams-ui/src/settings_view/notifications.rs: row(Some("A reminder with Join before a meeting on your calendar starts, at the meeting's reminder time.",))
 crates/teams-ui/src/settings_view/notifications/sections.rs: head(title)
-crates/teams-ui/src/settings_view/notifications/sections.rs: line(title)
+crates/teams-ui/src/settings_view/notifications/sections.rs: line(title) ×2
 crates/teams-ui/src/settings_view/notifications/sections.rs: tile(position.label())
 crates/teams-ui/src/settings_view/notifications/sections.rs: tile(size.label())
 crates/teams-ui/src/settings_view/notifications/sections.rs: tr(label(*value))
-crates/teams-ui/src/settings_view/sounds.rs: icon_button(tip)
+crates/teams-ui/src/settings_view/sounds.rs: icon_button(tip) ×2
 crates/teams-ui/src/settings_view/sounds.rs: row(Some("For every account. Off: new messages and the ringtone stay quiet while you are busy or in a call.",))
-crates/teams-ui/src/settings_view/sounds.rs: tr as a value
 crates/teams-ui/src/settings_view/sounds.rs: tr(event.label())
 crates/teams-ui/src/settings_view/sounds.rs: tr(label)
-crates/teams-ui/src/settings_view/sounds.rs: tr(pack.name)
-crates/teams-ui/src/share_file.rs: tr_shared as a value
+crates/teams-ui/src/settings_view/sounds.rs: tr(pack.name) ×2
 crates/teams-ui/src/share_file.rs: tr_shared(words)
+crates/teams-ui/src/shared_view.rs: tr(filter.label())
 crates/teams-ui/src/shell.rs: activity_app_toast(words.clone())
 crates/teams-ui/src/shell.rs: tr(item.label)
-crates/teams-ui/src/shell.rs: tr_shared as a value
 crates/teams-ui/src/shell.rs: tr_shared(words.clone())
 crates/teams-ui/src/shell/channel_details.rs: tr(label)
+crates/teams-ui/src/shell/meeting_tabs.rs: tr(tab.label())
 crates/teams-ui/src/shell/title_bar.rs: tr(label)
-crates/teams-ui/src/shell/title_bar.rs: tr_shared as a value
 crates/teams-ui/src/shell/title_bar.rs: tr_shared(label)
+crates/teams-ui/src/sidebar.rs: tr(section.title())
 crates/teams-ui/src/sidebar.rs: tr(text)
 crates/teams-ui/src/signal_import.rs: tr_shared(problem)
-crates/teams-ui/src/system_message.rs: named_line(rest)
-crates/teams-ui/src/system_message.rs: tr as a value
+crates/teams-ui/src/switcher.rs: tr(choice.label())
+crates/teams-ui/src/switcher.rs: tr(command.name()) ×2
+crates/teams-ui/src/system_message.rs: named_line(rest) ×3
 crates/teams-ui/src/system_message.rs: tr(policy_line(policy))
 crates/teams-ui/src/system_message.rs: tr(words)
 crates/teams-ui/src/system_message.rs: trf(mine)
 crates/teams-ui/src/system_message.rs: trf(theirs)
 crates/teams-ui/src/system_message.rs: trf(unit)
-crates/teams-ui/src/team_app_dialogs.rs: problem(words)
+crates/teams-ui/src/team_app_dialogs.rs: problem(words) ×2
 crates/teams-ui/src/team_dialogs.rs: label(role_words)
-crates/teams-ui/src/team_dialogs.rs: problem(words)
-crates/teams-ui/src/team_dialogs.rs: title(heading)
+crates/teams-ui/src/team_dialogs.rs: problem(words) ×5
+crates/teams-ui/src/team_dialogs.rs: title(heading) ×2
 crates/teams-ui/src/team_dialogs.rs: tr(about)
 crates/teams-ui/src/team_dialogs.rs: tr(cancel)
 crates/teams-ui/src/team_dialogs.rs: tr(confirm)
 crates/teams-ui/src/team_dialogs.rs: tr(name)
 crates/teams-ui/src/team_dialogs.rs: tr(tick)
 crates/teams-ui/src/team_dialogs.rs: tr(words)
-crates/teams-ui/src/team_dialogs.rs: tr_shared as a value
-crates/teams-ui/src/teams_page.rs: tr as a value
+crates/teams-ui/src/team_menu.rs: tr(choice.label())
 crates/teams-ui/src/teams_page.rs: tr(current.label())
-crates/teams-ui/src/teams_page.rs: tr(head)
+crates/teams-ui/src/teams_page.rs: tr(head) ×2
 crates/teams-ui/src/teams_page.rs: tr(period.label())
 crates/teams-ui/src/teams_page.rs: tr(role_of(team))
 crates/teams-ui/src/telegram_import.rs: tr_shared(problem)
@@ -336,15 +313,19 @@ crates/teams-ui/src/video_player.rs: reached(play_tip)
 crates/teams-ui/src/video_player.rs: reached(screen_tip)
 crates/teams-ui/src/video_player.rs: sound(volume_tip)
 crates/teams-ui/src/video_player/captions.rs: tr(name)
+crates/teams-ui/src/video_player/menus.rs: tr(color.label())
+crates/teams-ui/src/video_player/menus.rs: tr(size.label())
+crates/teams-ui/src/video_player/menus.rs: tr(style.color.label())
+crates/teams-ui/src/video_player/menus.rs: tr(style.size.label())
 crates/teams-ui/src/video_player/menus.rs: tr(what)
 crates/teams-ui/src/webhook_dialog.rs: field_label(words)
-crates/teams-ui/src/webhook_dialog.rs: field_problem(problem)
+crates/teams-ui/src/webhook_dialog.rs: field_problem(problem) ×2
 crates/teams-ui/src/webhook_dialog.rs: field_problem(words)
 crates/teams-ui/src/webhook_dialog.rs: tr(INTRO.trim_end())
-crates/teams-ui/src/webhook_dialog.rs: tr(LEARN_MORE.)
+crates/teams-ui/src/webhook_dialog.rs: tr(LEARN_MORE.) ×2
 crates/teams-ui/src/webhook_dialog.rs: tr(if self.saving{sending}else{send})
 crates/teams-ui/src/webhook_dialog.rs: tr(words)
-crates/teams-ui/src/workflow_dialog/app.rs: pill(label)
+crates/teams-ui/src/workflow_dialog/app.rs: pill(label) ×2
 crates/teams-ui/src/workflow_dialog/app.rs: tr(model::problem(error))
 crates/teams-ui/src/workflow_dialog/build.rs: tr(choice)
 crates/teams-ui/src/workflow_dialog/build.rs: tr(heading)
