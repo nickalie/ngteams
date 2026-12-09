@@ -3633,9 +3633,9 @@ impl Shell {
         // the start fills the row in the spacer's place, so a narrow header has no gap to spare
         let start = start
             .flex_grow(1.0)
-            .children(rename.map(pane_header_kept))
+            .children(rename.map(|pencil| pane_header_hidable(pencil, KEPT_SHRINK)))
             .children(after)
-            .children(apps.map(pane_header_spare));
+            .children(apps.map(|apps| pane_header_hidable(apps, SPARE_SHRINK)));
         let header = pane_header_row(palette)
             .child(start)
             .children(translate)
@@ -3808,8 +3808,8 @@ pub(crate) fn pane_header_row(palette: Palette) -> gpui::Div {
 }
 
 /// A pane header's lead and title, which give their room to the header's buttons in a narrow pane: what follows the
-/// title ([`pane_header_after`]) is cut first, then the title is ellipsized down to [`PANE_TITLE_LEAST`], then a spare
-/// button ([`pane_header_spare`]) is hidden whole, then a kept button ([`pane_header_kept`]).
+/// title ([`pane_header_after`]) is cut first, then the title is ellipsized down to [`PANE_TITLE_LEAST`], then the
+/// buttons of [`pane_header_hidable`] are hidden whole.
 pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl IntoElement) -> gpui::Div {
     let title = div()
         .debug_selector(|| "pane-header-title".to_owned())
@@ -3831,19 +3831,9 @@ pub(crate) fn pane_header_start(lead: Option<impl IntoElement>, title: impl Into
         .child(title)
 }
 
-/// A button of a header's start (a group chat's pencil) that keeps its room the longest: it is hidden whole only after
-/// a spare button ([`pane_header_spare`]), when the start still has no room for it.
-pub(crate) fn pane_header_kept(button: impl IntoElement) -> gpui::Div {
-    pane_header_hidable(button, KEPT_SHRINK)
-}
-
-/// A button of a header's start (a chat's apps) that is hidden whole once the title is at its least and the start
-/// still has no room for it.
-pub(crate) fn pane_header_spare(button: impl IntoElement) -> gpui::Div {
-    pane_header_hidable(button, SPARE_SHRINK)
-}
-
-fn pane_header_hidable(button: impl IntoElement, shrink: f32) -> gpui::Div {
+/// A button of a header's start that is hidden whole, never cut, when the start has no room for it: the apps "+"
+/// ([`SPARE_SHRINK`]) before a group chat's pencil ([`KEPT_SHRINK`]).
+pub(crate) fn pane_header_hidable(button: impl IntoElement, shrink: f32) -> gpui::Div {
     // once the box is narrower than the button, the button wraps under the empty first line, which has the row's
     // height, and the clip hides it whole; the gap and the focus ring's room wrap with it, so a hidden button takes
     // no room from the start
