@@ -5,6 +5,7 @@
 //!   button, a deleted message, a recording and an own message, copied in one drag, light and dark.
 //! - **The header times**: today, yesterday, a weekday, a date this year and an older date, on both clocks, with
 //!   `LANG` set to en-US, en-GB and de-DE (a new app for each).
+//! - **Lists**: a message with a bulleted and a numbered list copies as lists in the HTML and as lines in the text.
 //! - **More than 30 messages**: a drag down and a drag up keep the 30 nearest to the press.
 //! - **One selection**: a drag in the posts, then in the thread, leaves only the second.
 //!
@@ -40,6 +41,14 @@ const CARD_WORDS: &str = "Card - access it on https://go.skype.com/cards.unsuppo
 const RECORDING_LINK: &str = "https://contoso-my.sharepoint.com/personal/made_up_user_contoso_test/Recording1204.mp4";
 const KINDS_FIRST: &str = "Start of the made-up kinds";
 const KINDS_LAST: &str = "End of the made-up kinds";
+/// The lists message as the service sends it, and the lists that its HTML copy must keep.
+const LISTS_HTML: &str = "<p>Made-up steps:</p><ul><li>Bring the made-up plan</li><li><b>Check</b> the made-up \
+                          notes</li></ul><ol><li>First made-up step</li><li>Second made-up step</li></ol>";
+const LISTS_KEPT: &str = "<ul><li>Bring the made-up plan</li><li><b>Check</b> the made-up notes</li></ul><ol><li>First \
+                          made-up step</li><li>Second made-up step</li></ol>";
+/// The lines of the lists message in a plain copy: one line for each item, with no bullet or number.
+const LISTS_LINES: &str =
+    "Made-up steps:\nBring the made-up plan\nCheck the made-up notes\nFirst made-up step\nSecond made-up step";
 /// The count of messages of the long chat.
 const MANY: usize = 35;
 /// The most messages that a drag takes whole (Teams' limit).
@@ -183,6 +192,7 @@ pub(super) struct Kind {
 pub(super) struct Seeds {
     pub(super) kinds: (String, Vec<Kind>),
     pub(super) times: (String, Vec<Seeded>),
+    pub(super) lists: (String, Vec<Seeded>),
     pub(super) many: (String, Vec<Seeded>),
 }
 
@@ -231,6 +241,7 @@ pub(super) fn seed(mock: &ChatServiceMock) -> SandboxResult<Seeds> {
     Ok(Seeds {
         kinds: kinds(mock)?,
         times: times(mock)?,
+        lists: lists(mock)?,
         many: many(mock)?,
     })
 }
@@ -395,6 +406,32 @@ fn times(mock: &ChatServiceMock) -> SandboxResult<(String, Vec<Seeded>)> {
     Ok((id, seeded))
 }
 
+/// b's text, b's lists message and b's text, a minute apart, two days ago.
+fn lists(mock: &ChatServiceMock) -> SandboxResult<(String, Vec<Seeded>)> {
+    let id = mock
+        .add_group("Made-up lists group", &[LAB_A, LAB_B])
+        .ok_or("no lists group made")?;
+    let base = (Local::now() - chrono::Duration::days(2)).timestamp_millis() / 60_000 * 60_000;
+    let rows = [
+        ("<p>Start of the made-up lists</p>", "Start of the made-up lists"),
+        (LISTS_HTML, LISTS_LINES),
+        ("<p>End of the made-up lists</p>", "End of the made-up lists"),
+    ];
+    let mut seeded = Vec::new();
+    for (n, (content, text)) in rows.into_iter().enumerate() {
+        let arrival = base + i64::try_from(n)? * 60_000;
+        let placed = put_at(
+            mock,
+            &id,
+            (LAB_B, B_NAME),
+            ("RichText/Html", content),
+            (arrival, json!({})),
+        )?;
+        seeded.push(Seeded::new(placed, B_NAME, text));
+    }
+    Ok((id, seeded))
+}
+
 /// Text of the long chat's message `n`.
 fn many_text(n: usize) -> &'static str {
     const TEXTS: [&str; MANY] = [
@@ -521,6 +558,7 @@ impl Walk<'_> {
     pub(super) fn rest(&mut self) -> SandboxResult {
         self.one_selection()?;
         self.kinds()?;
+        self.lists()?;
         self.times()?;
         self.many()
     }
@@ -595,6 +633,26 @@ impl Walk<'_> {
             !copy.html.contains("Swift") && !copy.html.contains("b64"),
             || copy.html.clone(),
         );
+    }
+
+    /// The lists chat copied in one drag: the lists stay lists in the HTML, and each item is a line in the text.
+    fn lists(&mut self) -> SandboxResult {
+        let (id, seeded) = &self.service.seeds.lists;
+        let (first, last) = (seeded[0].id.clone(), seeded[seeded.len() - 1].id.clone());
+        self.open_chat(id, &last)?;
+        let copy = self.copy("chat", &first, &last, "lists")?;
+        let wanted = super::expected(&seeded.iter().collect::<Vec<_>>(), HourCycle::Twelve);
+        check(
+            "lists: each item is a line of the text, with no bullet or number",
+            copy.plain == wanted,
+            || format!("the plain text is\n{}\nnot\n{wanted}", copy.plain),
+        );
+        check(
+            "lists HTML: the bulleted list is a ul and the numbered list an ol, each item an li",
+            copy.html.contains(&format!("<p>Made-up steps:</p>{LISTS_KEPT}")),
+            || copy.html.clone(),
+        );
+        Ok(())
     }
 
     /// The times chat on both clocks, in the app's locale.
