@@ -680,7 +680,7 @@ impl SettingsView {
     /// Shows `page`.
     pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
         if self.page != page {
-            self.page = page;
+            self.turn_to(page);
             if let Some(notifications) = self.notifications.as_mut() {
                 notifications.status = None;
             }
@@ -689,6 +689,12 @@ impl SettingsView {
             self.hide_admin_pages(cx);
             cx.notify();
         }
+    }
+
+    /// All pages share one scroll handle, so a page opens at its top only when the handle goes back there.
+    fn turn_to(&mut self, page: Page) {
+        self.page = page;
+        self.scroll.set_offset(gpui::point(px(0.0), px(0.0)));
     }
 
     /// The settings went out of sight: the video effects' picker goes, and its preview with it. Manage users and
@@ -723,6 +729,12 @@ impl SettingsView {
         let end = self.scroll.max_offset().y;
         self.scroll
             .set_offset(gpui::point(px(0.0), -(end - px(above)).max(px(0.0))));
+    }
+
+    /// How many px of the page are above the pane, as it was last drawn.
+    #[must_use]
+    pub fn page_scroll_top(&self) -> f32 {
+        f32::from(-self.scroll.offset().y)
     }
 
     /// Scrolls the page so that `top` px of it are above the pane, as far as the page goes.
@@ -2101,7 +2113,7 @@ impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
         if self.page == Page::Calls && !self.has_calls(cx) {
-            self.page = Page::General;
+            self.turn_to(Page::General);
         }
         if self.page != Page::Calls {
             self.effects = None;
@@ -2110,7 +2122,7 @@ impl Render for SettingsView {
             // the account is no administrator (any more): its page and what it listed go, and why is said
             self.users = None;
             if self.page == Page::Users {
-                self.page = Page::General;
+                self.turn_to(Page::General);
                 self.admin_gone = true;
             }
         }
@@ -2118,7 +2130,7 @@ impl Render for SettingsView {
             // the account is no administrator (any more): its page goes, and why is said
             self.apps = None;
             if self.page == Page::Apps {
-                self.page = Page::General;
+                self.turn_to(Page::General);
                 self.apps_gone = true;
             }
         }

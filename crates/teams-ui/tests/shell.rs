@@ -808,6 +808,22 @@ fn the_language_switch_and_list_set_the_app_language_as_browser_teams_does() {
 }
 
 #[test]
+fn a_settings_page_opens_at_its_top_after_another_page_was_scrolled() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
+    cx.simulate_resize(gpui::size(px(1400.0), px(500.0)));
+    cx.update(|_, cx| shell.update(cx, Shell::show_settings));
+    click(cx, "settings-page-general");
+    cx.update(|_, cx| shell.read(cx).settings_view().read(cx).scroll_to_end());
+    let _ = bounds(cx, "settings-page-general");
+    let scrolled = cx.update(|_, cx| shell.read(cx).settings_view().read(cx).page_scroll_top());
+    assert!(scrolled > 0.0, "the General page is taller than the window");
+    click(cx, "settings-page-notifications");
+    let top = cx.update(|_, cx| shell.read(cx).settings_view().read(cx).page_scroll_top());
+    assert!(top.abs() < f32::EPSILON, "Notifications opens at its top, not {top} px down");
+}
+
+#[test]
 fn the_title_bar_menus_open_each_place_and_change_zoom_without_losing_the_chat() {
     let rig = seeded();
     let (shell, cx) = shell_window(&rig, Settings::default(), Arc::new(ViewTrace::off()));
