@@ -141,15 +141,22 @@ pub fn user_tools_path() {
     }
 }
 
-/// `path` with each of [`TOOL_DIRS`] that `exists` and it lacks added at its end (one under `~` only with a `home`);
-/// `None` when nothing is added.
+/// `path` with each of [`TOOL_DIRS`] that `exists` and it lacks added at its end (one under `~` only with an absolute
+/// `home`), its empty entries dropped; `None` when nothing is added or `path` names no folder, as then the system's
+/// default search path applies and a set `PATH` would replace it.
 fn with_tool_dirs(
     path: &std::ffi::OsStr,
     home: Option<&std::path::Path>,
     exists: impl Fn(&std::path::Path) -> bool,
 ) -> Option<std::ffi::OsString> {
-    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path).collect();
+    let mut dirs: Vec<std::path::PathBuf> = std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect();
     let before = dirs.len();
+    if before == 0 {
+        return None;
+    }
+    let home = home.filter(|home| home.is_absolute());
     for dir in TOOL_DIRS {
         let dir = match dir.strip_prefix("~/") {
             Some(rest) => match home {
@@ -319,6 +326,19 @@ mod tests {
         assert_eq!(
             path.as_deref(),
             Some(OsStr::new("/usr/bin:/opt/homebrew/bin:/usr/local/bin"))
+        );
+    }
+
+    #[test]
+    fn an_empty_path_is_left_alone_and_a_relative_home_is_ignored() {
+        assert_eq!(
+            with_tool_dirs(OsStr::new(""), Some(Path::new("/Users/someone")), |_| true),
+            None
+        );
+        let path = with_tool_dirs(OsStr::new("/usr/bin::/bin"), Some(Path::new("")), |_| true);
+        assert_eq!(
+            path.as_deref(),
+            Some(OsStr::new("/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin"))
         );
     }
 }

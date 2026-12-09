@@ -267,7 +267,7 @@ fn notifications(desktop: &WeakEntity<Desktop>, files: Option<BannerFiles>, cx: 
         // the center is reached only once GPUI's delegate is set (the response callback above) and on the main thread
         let mut poster = Poster::default();
         // asked at the start, not at the first banner: until it is answered the Dock badge stays hidden too
-        cx.update(|_| poster.ask(&objc2_user_notifications::UNUserNotificationCenter::currentNotificationCenter()));
+        cx.update(|_| Poster::ask(&objc2_user_notifications::UNUserNotificationCenter::currentNotificationCenter()));
         while let Ok(command) = queue.recv().await {
             cx.update(|cx| match command {
                 Command::Show(banner) => poster.post(&banner),
@@ -300,8 +300,6 @@ fn category_of(actions: &[SystemNotificationAction]) -> &'static str {
 /// attachment. Used on the main thread only.
 #[derive(Default)]
 struct Poster {
-    /// The user was asked to allow notifications (once a run, at the first).
-    asked: bool,
     /// The categories registered so far: the center takes them all at once, each with its actions.
     categories: Vec<(
         &'static str,
@@ -316,7 +314,6 @@ impl Poster {
         use objc2_user_notifications::{UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter};
 
         let center = UNUserNotificationCenter::currentNotificationCenter();
-        self.ask(&center);
         let notification = &banner.notification;
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&notification.title));
@@ -344,16 +341,13 @@ impl Poster {
         center.addNotificationRequest_withCompletionHandler(&request, Some(&delivered));
     }
 
-    /// Asks the user to allow banners, sounds and the Dock badge, once.
-    fn ask(&mut self, center: &objc2_user_notifications::UNUserNotificationCenter) {
+    /// Asks the user to allow banners, sounds and the Dock badge (once a run, at the start).
+    fn ask(center: &objc2_user_notifications::UNUserNotificationCenter) {
         use block2::RcBlock;
         use objc2::runtime::Bool;
         use objc2_foundation::NSError;
         use objc2_user_notifications::UNAuthorizationOptions;
 
-        if std::mem::replace(&mut self.asked, true) {
-            return;
-        }
         let answered = RcBlock::new(|granted: Bool, error: *mut NSError| {
             // SAFETY: when non-null, `error` is a valid `NSError` for the callback's duration
             if let Some(error) = unsafe { error.as_ref() } {

@@ -78,12 +78,16 @@ jobs:
       - name: The app's own files and the lab's beside them (paths, symlink and case-only overlaps, the console runner)
         run: >-
           cargo test --locked -p ngteams --lib accounts_file::paths && cargo test --locked -p ngteams --test lab_mode
+      - name: The user's tool folders added to PATH at start
+        run: cargo test --locked -p ngteams --lib mac_app::
       - name: Sign-in guard and worker protocol, without a window
         run: cargo test --locked -p teams-signin --lib --test gate -- --test-threads=1
       - name: The sign-in bound's request rules, host list and host gate
         run: cargo test --locked -p teams-app --test classify --test signin_bound -- --test-threads=1
       - name: Notifications' tags and actions, and the Dock's badge server (no notification center reached)
         run: cargo test --locked -p teams-ui --lib desktop::macos
+      - name: The key bindings that macOS keeps for itself (Control+Home/End and window tiling)
+        run: cargo test --locked -p teams-ui --test platform_keys
       # the factory's H.264 codec list aborts a binary linked without -ObjC (.cargo/config.toml)
       - name: Native device backend's catalog (no device opened) and libwebrtc's factory (no network)
         run: >-
