@@ -5662,6 +5662,19 @@ async fn a_group_chat_left_keeps_its_row_without_the_account_and_its_others_read
 }
 
 #[tokio::test]
+async fn a_member_event_of_a_chat_the_store_does_not_know_reads_its_thread_once() {
+    let lab = Lab::start().await;
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let before = thread_reads_of(&lab, &chat).await;
+    lab.trouter.deliver_chat(LAB_A, &left_delivery(&chat, LAB_C));
+    after_what_came_before(&lab, &mut a, &chat).await;
+    assert_eq!(thread_reads_of(&lab, &chat).await - before, 1);
+    a.shutdown();
+}
+
+#[tokio::test]
 async fn the_history_of_a_chat_left_is_removed_with_its_newest_message_s_time_and_the_store_forgets_it() {
     let lab = Lab::start().await;
     let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();

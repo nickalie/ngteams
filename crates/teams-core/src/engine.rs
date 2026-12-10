@@ -3834,17 +3834,28 @@ where
     /// history removed: the chat is forgotten, with its outbox rows, so it leaves the list and the search, and its
     /// writes still to go fail.
     fn left(&mut self, kind: OutboxKind, conversation: String) {
-        let changed = if kind == OutboxKind::LeaveChat {
-            let me = self.me().to_owned();
-            self.store.remove_member(&conversation, &me)
-        } else {
-            self.store.forget_conversation(&conversation).map(|forgot| {
+        if kind == OutboxKind::LeaveChat {
+            return self.removed_me(&conversation);
+        }
+        match self.store.forget_conversation(&conversation) {
+            Ok(forgot) => {
                 self.outbox.forgotten(forgot.unsent);
-                forgot.stored
-            })
-        };
-        match changed {
-            Ok(true) => self.emit(Event::ConversationChanged { conversation }),
+                if forgot.stored {
+                    self.emit(Event::ConversationChanged { conversation });
+                }
+            }
+            Err(error) => self.missed("forgetting a chat whose history the account removed", error),
+        }
+    }
+
+    /// The account is gone from group chat `conversation` (it left, or was removed): it is taken out of the chat's
+    /// stored people, which it can no longer read.
+    fn removed_me(&mut self, conversation: &str) {
+        let me = self.me().to_owned();
+        match self.store.remove_member(conversation, &me) {
+            Ok(true) => self.emit(Event::ConversationChanged {
+                conversation: conversation.to_owned(),
+            }),
             Ok(false) => {}
             Err(error) => self.missed("storing a chat the account left", error),
         }
@@ -4228,14 +4239,15 @@ where
             self.missed("recovering a blocked message's copy", error);
         }
         self.brought(source);
-        self.on_member_event(&conversation, message).await;
-        if added && let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
+        if !added {
+            self.on_member_event(&conversation, message).await;
+        } else if let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
             self.missed("syncing a delivery's new conversation", error);
         }
     }
 
-    /// Someone left a stored group chat, or was added or removed: its people are read again, as the push of the thread
-    /// may not move its roster version. The account itself gone (it left, or was removed) is only taken out of the
+    /// Someone left a group chat stored before the push, or was added or removed: its people are read again, as the
+    /// push of the thread may not move its roster version (a chat the push added was just read). The account itself gone (it left, or was removed) is only taken out of the
     /// stored people: it can't read them any more.
     async fn on_member_event(&mut self, conversation: &str, message: &chat::Message) {
         if !crate::sync::changes_members(message) {
@@ -4247,15 +4259,7 @@ where
             Err(error) => return self.missed("reading a member event's chat", error),
         }
         if crate::sync::removes(message, self.me()) {
-            let me = self.me().to_owned();
-            match self.store.remove_member(conversation, &me) {
-                Ok(true) => self.emit(Event::ConversationChanged {
-                    conversation: conversation.to_owned(),
-                }),
-                Ok(false) => {}
-                Err(error) => self.missed("storing a chat the account left", error),
-            }
-            return;
+            return self.removed_me(conversation);
         }
         if let Err(error) = self.catch_up.reread_members(&mut self.store, conversation).await {
             self.missed("reading a chat's people after a member event", error);

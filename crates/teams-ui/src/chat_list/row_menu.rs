@@ -15,6 +15,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use teams_core::Action;
 
 use super::{ChatList, ChatListEvent, ChatRow, RowKind};
+use crate::chat_leave::{LeaveKind, REMOVE_HISTORY};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::l10n::tr;
 use crate::theme::{self, Palette};
@@ -147,9 +148,10 @@ impl ChatList {
                 })
                 .when(leave, move |menu| {
                     let (weak, chosen) = gone;
-                    let leave = item("chat-row-leave".to_owned(), crate::chat_people::LEAVE, Glyph::USER_LEFT);
-                    menu.separator()
-                        .item(leave.on_click(move |_, _, cx| leave_chosen(&weak, &chosen, cx)))
+                    menu.separator().item(
+                        leave_item("chat-row", LeaveKind::Leave)
+                            .on_click(move |_, _, cx| leave_chosen(&weak, &chosen, cx)),
+                    )
                 });
             match return_focus.clone() {
                 Some(focus) => menu.action_context(focus),
@@ -218,6 +220,16 @@ pub fn mute_item(place: &str, muted: bool) -> PopupMenuItem {
         item(format!("{place}-unmute"), UNMUTE, Glyph::BELL)
     } else {
         item(format!("{place}-mute"), MUTE, Glyph::BELL_OFF)
+    }
+}
+
+/// A group chat's "Leave", or "Remove chat history" once the account left it, its test selector `<place>-leave` or
+/// `<place>-remove-history`.
+#[must_use]
+pub fn leave_item(place: &str, kind: LeaveKind) -> PopupMenuItem {
+    match kind {
+        LeaveKind::Leave => item(format!("{place}-leave"), crate::chat_people::LEAVE, Glyph::USER_LEFT),
+        LeaveKind::RemoveHistory => item(format!("{place}-remove-history"), REMOVE_HISTORY, Glyph::TRASH),
     }
 }
 

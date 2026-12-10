@@ -1141,6 +1141,35 @@ fn a_chat_left_offers_remove_chat_history_from_its_header() {
     assert_eq!(main(&shell, cx), Main::Nothing);
 }
 
+#[test]
+fn a_removal_sent_after_it_waited_closes_the_dialog_while_the_store_still_holds_the_chat() {
+    let rig = seeded();
+    let mut waiting = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Pending);
+    waiting.conversation_id = Some(TALK.to_owned());
+    rig.core.write_answers.lock().unwrap().push_back(waiting);
+    let sent = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Sent);
+    rig.core.outbox_answers.lock().unwrap().push_back(sent);
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    left_talk(&rig, cx);
+    click(cx, "chat-header-more");
+    click(cx, "chat-header-remove-history");
+    click(cx, "chat-leave-ok");
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    assert!(
+        rig.core
+            .conversations
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|chat| chat.id == TALK),
+        "the engine forgets the chat after it marks the removal sent"
+    );
+    assert!(!leave_dialog(cx));
+    assert_eq!(main(&shell, cx), Main::Nothing);
+}
+
 /// Opens the chat list row menu of `chat`, the row `selector` names.
 fn row_menu(shell: &Entity<Shell>, cx: &mut VisualTestContext, chat: &str, selector: &str) {
     cx.update(|window, cx| {

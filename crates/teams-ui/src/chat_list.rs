@@ -90,7 +90,7 @@ use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
 mod row_menu;
-pub use row_menu::{MARK_READ, MARK_UNREAD, MORE_CHAT_OPTIONS, MUTE, UNMUTE, mark_item, mute_item};
+pub use row_menu::{MARK_READ, MARK_UNREAD, MORE_CHAT_OPTIONS, MUTE, UNMUTE, leave_item, mark_item, mute_item};
 
 /// The most chats the tray counts and the notifications look through.
 pub const LIST_LIMIT: usize = 500;

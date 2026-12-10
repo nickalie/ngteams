@@ -1448,7 +1448,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let members = if left {
             Ok(())
         } else {
-            self.refresh_members(store, listed).await
+            self.refresh_members(store, listed, changed).await
         };
         let synced = messages?;
         members?;
@@ -1774,10 +1774,16 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
 
     /// A chat's members, read as a thread when the list's `rosterVersion` is newer than the stored one, or there is
     /// none stored, or the list's can't be read (it may be newer). A list without one keeps the stored members. A
-    /// group chat whose last message is a member event is read again even at the same version, which a leave doesn't
-    /// move, as a push of it is ([`CatchUp::reread_members`]); the account's own leave only takes it out of the
-    /// people. Channels and the other conversations that are no chat or meeting chat keep none.
-    async fn refresh_members(&self, store: &mut Store, listed: &chat::Conversation) -> Result<(), CatchUpError> {
+    /// group chat whose listing `changed` and whose last message is a member event is read again even at the same
+    /// roster version, which a leave doesn't move, as a push of it is ([`CatchUp::reread_members`]); the account's own
+    /// leave only takes it out of the people. Channels and the other conversations that are no chat or meeting chat
+    /// keep none.
+    async fn refresh_members(
+        &self,
+        store: &mut Store,
+        listed: &chat::Conversation,
+        changed: bool,
+    ) -> Result<(), CatchUpError> {
         if !keeps_members(&listed.kind()) {
             return Ok(());
         }
@@ -1791,7 +1797,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             let thread = self.waiting(store, reads.thread(&listed.id)).await?;
             return self.store_members(store, &thread);
         }
-        let Some(last) = listed.last_message().filter(changes_members) else {
+        let Some(last) = listed.last_message().filter(|last| changed && changes_members(last)) else {
             return Ok(());
         };
         if store_kind(&listed.kind()) != ConversationKind::Group {

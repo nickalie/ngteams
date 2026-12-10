@@ -113,6 +113,7 @@ mod channel_details;
 mod channel_management;
 mod chat_find;
 mod chat_leave;
+mod chat_more;
 mod chat_people;
 mod chat_rename;
 mod meeting_cards;
@@ -440,7 +441,7 @@ pub struct Shell {
     /// The chat header's "Name group chat" popup, while it is open, and where its pencil was last drawn.
     rename: chat_rename::State,
     /// The chat header's "More chat options" menu, while it is open.
-    header_more: chat_leave::More,
+    header_more: chat_more::More,
     /// The window's profile card, while one is open, and the pointer's way over faces and names.
     cards: profile_card::State,
     _subscriptions: [Subscription; 14],
@@ -559,7 +560,7 @@ impl Shell {
             kept_new: Vec::new(),
             people: chat_people::State::default(),
             rename: chat_rename::State::default(),
-            header_more: chat_leave::More::default(),
+            header_more: chat_more::More::default(),
             finds: std::collections::HashMap::new(),
             channel_details: None,
             _subscriptions: [
