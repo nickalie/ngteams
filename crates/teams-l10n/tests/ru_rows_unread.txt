@@ -252,8 +252,9 @@ crates/teams-ui/src/manage_team.rs: tr(current.label())
 crates/teams-ui/src/manage_team.rs: tr(filter.label()) ×2
 crates/teams-ui/src/manage_team.rs: tr(heading) ×2
 crates/teams-ui/src/manage_team.rs: tr(period.label())
+crates/teams-ui/src/manage_team.rs: tr(self.tab.label())
 crates/teams-ui/src/manage_team.rs: tr(setting.words)
-crates/teams-ui/src/manage_team.rs: tr(tab.label())
+crates/teams-ui/src/manage_team.rs: tr(tab.label()) ×2
 crates/teams-ui/src/manage_team.rs: tr(words)
 crates/teams-ui/src/manage_team/apps.rs: tr(setting.words)
 crates/teams-ui/src/manage_team/apps.rs: tr(words) ×2
