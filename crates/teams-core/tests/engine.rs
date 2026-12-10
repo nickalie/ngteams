@@ -5823,6 +5823,47 @@ async fn a_leave_made_while_a_client_was_closed_reaches_its_people_with_the_next
 }
 
 #[tokio::test]
+async fn a_leave_whose_people_read_failed_in_a_catch_up_is_taken_by_the_next_one() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mut b = try_native_in(&lab, LAB_B, How::default(), Arc::clone(&dir)).unwrap();
+    b.ready().await;
+    b.shutdown();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+    a.shutdown();
+
+    // the catch-up's read of the people fails for a while
+    lab.mock.refuse_next("GET", &format!("threads/{chat}"), 500).await;
+    let mut b = try_native_in(&lab, LAB_B, How::default(), Arc::clone(&dir)).unwrap();
+    b.event(|event| match event {
+        Event::CaughtUp { report, .. } => report
+            .failed
+            .iter()
+            .any(|failed| failed.conversation == chat)
+            .then_some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(members_of(&b, &chat).await.len(), 3);
+    b.shutdown();
+
+    let mut b = try_native_in(&lab, LAB_B, How::default(), dir).unwrap();
+    b.ready().await;
+    let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];
+    others.sort();
+    assert_eq!(members_of(&b, &chat).await, others);
+    b.shutdown();
+}
+
+#[tokio::test]
 async fn a_chat_whose_history_was_removed_comes_back_live_with_a_message_after_the_account_is_added_again() {
     let lab = Lab::start().await;
     let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
