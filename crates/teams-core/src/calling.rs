@@ -1798,6 +1798,7 @@ where
                     if let Some(live) = self.live.as_mut() {
                         live.gallery.speakers(&speakers);
                     }
+                    self.show_participants(now);
                 }
                 MediaChange::Failed(why) => {
                     self.media_failed(call, &why, now);

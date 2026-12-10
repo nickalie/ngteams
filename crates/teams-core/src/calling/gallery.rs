@@ -5,7 +5,9 @@
 //! - **Whose video goes where** (a group call's): each receiving line ([`super::GROUP_SLOTS`] of them, numbered from
 //!   1 as the media numbers its video lines) shows one participant's video. A participant keeps its line while it is
 //!   in the call and its video source stays the same; a free line goes to the next participant without one, those
-//!   whose camera is on first. What the lines are to show goes to the mixer as source requests
+//!   whose camera is on first, then those who spoke last. As in Teams, video follows who speaks: one whose camera is
+//!   on and who has no line takes the line of one whose camera is off, or, once the mixer names it a speaker, the
+//!   line of whoever spoke longest ago (or never). What the lines are to show goes to the mixer as source requests
 //!   ([`teams_media::session::SourceRequest`]: the line's stream id, the participant's video source id while its
 //!   camera is on, `-1` while it is off), each line only when it changed (the session keeps what went).
 //! - **Whose screen the sharing line shows** (a group call's): the participant whose share started last (the
@@ -97,6 +99,8 @@ pub(super) struct Gallery {
     sharing_slot: Option<u32>,
     /// Who the mixer last said spoke (a group call's), by audio source id.
     dominant: Option<i64>,
+    /// Who spoke, by MRI, the newest first: who of them a line shows.
+    spoke: Vec<String>,
     /// Until when the far end (a 1:1 call's) and the account are speaking.
     far_until: Option<Instant>,
     near_until: Option<Instant>,
@@ -184,21 +188,8 @@ impl Gallery {
                 *line = None;
             }
         }
-        let mut waiting: Vec<&Participant> = self
-            .participants
-            .iter()
-            .filter(|p| p.video_source.is_some())
-            .filter(|p| !self.shown.iter().flatten().any(|(mri, _)| p.mri.as_str() == mri))
-            .collect();
-        // those whose camera is on first, in the order they came
-        waiting.sort_by_key(|p| !p.video_on);
-        let mut waiting = waiting.into_iter();
-        for line in self.shown.iter_mut().filter(|line| line.is_none()) {
-            let Some(next) = waiting.next() else { break };
-            if let Some(source) = next.video_source {
-                *line = Some((next.mri.as_str().to_owned(), source));
-            }
-        }
+        self.fill_lines();
+        self.follow_speakers();
         // a line asks for its participant's video only while its camera is on, so its camera coming on asks again: a
         // caller's requests made before its callees' cameras were on were answered `ok` and brought no video (seen
         // live, M3 Task 19; `docs/protocol/calling.md`, "Group video")
@@ -233,6 +224,99 @@ impl Gallery {
     /// Who the mixer says spoke, newest first (a group call's).
     pub(super) fn speakers(&mut self, history: &[i64]) {
         self.dominant = history.first().copied();
+        let named: Vec<String> = history
+            .iter()
+            .filter_map(|source| {
+                self.participants
+                    .iter()
+                    .find(|p| p.audio_source == Some(*source))
+                    .map(|p| p.mri.as_str().to_owned())
+            })
+            .collect();
+        self.spoke.retain(|mri| !named.contains(mri));
+        self.spoke.splice(0..0, named);
+    }
+
+    /// How recently `mri` spoke: lower is newer, `None` for never.
+    fn spoke_rank(&self, mri: &str) -> Option<usize> {
+        self.spoke.iter().position(|spoke| spoke == mri)
+    }
+
+    /// Whether `a` spoke more recently than `b` (one who never spoke never did).
+    fn spoke_before(&self, a: &str, b: &str) -> bool {
+        match (self.spoke_rank(a), self.spoke_rank(b)) {
+            (Some(a), Some(b)) => a < b,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// The participants with a video source and no line: those whose camera is on first, then who spoke last, then in
+    /// the order they came.
+    fn waiting(&self) -> Vec<(String, i64, bool)> {
+        let mut waiting: Vec<(String, i64, bool)> = self
+            .participants
+            .iter()
+            .filter(|p| !self.shown.iter().flatten().any(|(mri, _)| p.mri.as_str() == mri))
+            .filter_map(|p| Some((p.mri.as_str().to_owned(), p.video_source?, p.video_on)))
+            .collect();
+        waiting.sort_by_key(|(mri, _, on)| (!on, self.spoke_rank(mri).unwrap_or(usize::MAX)));
+        waiting
+    }
+
+    fn fill_lines(&mut self) {
+        let mut waiting = self.waiting().into_iter();
+        for line in self.shown.iter_mut().filter(|line| line.is_none()) {
+            let Some((mri, source, _)) = waiting.next() else { break };
+            *line = Some((mri, source));
+        }
+    }
+
+    fn camera_on(&self, mri: &str) -> bool {
+        self.participants.iter().any(|p| p.mri.as_str() == mri && p.video_on)
+    }
+
+    /// The line whose participant ranks lowest: one whose camera is off first, else whoever spoke longest ago (or
+    /// never), the first such line.
+    fn weakest_line(&self) -> Option<usize> {
+        let held: Vec<(usize, &str)> = self
+            .shown
+            .iter()
+            .enumerate()
+            .filter_map(|(index, line)| Some((index, line.as_ref()?.0.as_str())))
+            .collect();
+        let mut weakest: Option<(usize, &str)> = None;
+        for (index, mri) in held {
+            if weakest.is_none_or(|(_, other)| self.weaker(mri, other)) {
+                weakest = Some((index, mri));
+            }
+        }
+        weakest.map(|(index, _)| index)
+    }
+
+    /// Whether the line showing `held` ranks below the one showing `other`.
+    fn weaker(&self, held: &str, other: &str) -> bool {
+        match (self.camera_on(held), self.camera_on(other)) {
+            (false, true) => true,
+            (true, false) => false,
+            _ => self.spoke_before(other, held),
+        }
+    }
+
+    /// Each participant whose camera is on and has no line takes the line it ranks above most: one whose camera is
+    /// off first, else, once it spoke, the line of whoever spoke longest ago.
+    fn follow_speakers(&mut self) {
+        for (mri, source, on) in self.waiting() {
+            if !on {
+                break;
+            }
+            let Some(index) = self.weakest_line() else { break };
+            let Some((held, _)) = &self.shown[index] else { break };
+            if self.camera_on(held) && !self.spoke_before(&mri, held) {
+                continue;
+            }
+            self.shown[index] = Some((mri, source));
+        }
     }
 
     /// What the media hears now (a 1:1 call's far end, and the account).
@@ -418,6 +502,87 @@ mod tests {
         let view = gallery.changed(now).unwrap();
         assert_eq!(speaking(&view), (false, vec![false, false]));
         assert!(view.participants.iter().all(|p| p.line.is_none()), "{view:?}");
+    }
+
+    fn shown(gallery: &Gallery) -> Vec<Option<String>> {
+        let view = gallery.view(Instant::now());
+        let mut lines = vec![None; gallery.shown.len()];
+        for p in view.participants {
+            if let Some(line) = p.line {
+                lines[line - 1] = Some(p.mri);
+            }
+        }
+        lines
+    }
+
+    fn named(mris: &[&str]) -> Vec<Option<String>> {
+        mris.iter().map(|mri| Some((*mri).to_owned())).collect()
+    }
+
+    #[test]
+    fn a_speaker_without_a_line_takes_the_line_of_whoever_spoke_longest_ago() {
+        let mut gallery = Gallery::new(true, true);
+        gallery.set_participants(vec![
+            participant("8:orgid:b", 10),
+            participant("8:orgid:c", 20),
+            participant("8:orgid:d", 30),
+            participant("8:orgid:e", 40),
+        ]);
+        gallery.set_slots(vec![Some(5), Some(6)]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:b", "8:orgid:c"]));
+        // nobody spoke: a waiting camera takes no line
+        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 11), SourceRequest::camera(6, 21)]);
+        gallery.speakers(&[40]);
+        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 41), SourceRequest::camera(6, 21)]);
+        assert_eq!(shown(&gallery), named(&["8:orgid:e", "8:orgid:c"]));
+        gallery.speakers(&[30, 40]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:e", "8:orgid:d"]));
+        // c spoke last of the waiting: it takes e's, who spoke longer ago than d
+        gallery.speakers(&[20, 30, 40]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:c", "8:orgid:d"]));
+        // one who already has a line speaking changes nothing
+        gallery.speakers(&[30, 20, 40]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:c", "8:orgid:d"]));
+    }
+
+    #[test]
+    fn a_camera_that_goes_off_gives_its_line_to_a_waiting_one_that_is_on() {
+        let mut gallery = Gallery::new(true, true);
+        let off = |mri: &str, audio: i64| {
+            let mut off = participant(mri, audio);
+            off.video_on = false;
+            off
+        };
+        gallery.set_participants(vec![participant("8:orgid:b", 10), participant("8:orgid:c", 20)]);
+        gallery.set_slots(vec![Some(5)]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:b"]));
+        gallery.set_participants(vec![off("8:orgid:b", 10), participant("8:orgid:c", 20)]);
+        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 21)]);
+        assert_eq!(shown(&gallery), named(&["8:orgid:c"]));
+        // with every camera off, a line keeps whom it shows
+        gallery.set_participants(vec![off("8:orgid:b", 10), off("8:orgid:c", 20)]);
+        gallery.speakers(&[10]);
+        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, -1)]);
+        assert_eq!(shown(&gallery), named(&["8:orgid:c"]));
+    }
+
+    #[test]
+    fn free_lines_go_to_cameras_on_then_to_who_spoke_last() {
+        let mut gallery = Gallery::new(true, true);
+        gallery.set_participants(vec![
+            participant("8:orgid:b", 10),
+            participant("8:orgid:c", 20),
+            participant("8:orgid:d", 30),
+        ]);
+        gallery.speakers(&[30, 20]);
+        gallery.set_slots(vec![Some(5), Some(6)]);
+        gallery.assign();
+        assert_eq!(shown(&gallery), named(&["8:orgid:d", "8:orgid:c"]));
     }
 
     #[test]
