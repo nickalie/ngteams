@@ -1138,17 +1138,18 @@ enum Shown {
 #[test]
 fn a_group_chat_s_pencil_and_apps_are_whole_or_hidden_whole_in_a_narrow_header_at_each_font() {
     // at 640 px the open pane leaves the chat no column, so that window is checked with the pane closed; at a 20 px
-    // font the pane leaves a 1024 px window's header room for the chat's face and name only
+    // font the header's "..." leaves a 640 px header, and the pane a 1024 px one, room for the face and name only;
+    // the apps of the trio, whose people button shows its count, are hidden first beside the pane
     let looks = [
-        (640.0, false, 14.0, Shown::Whole, Shown::Whole),
-        (640.0, false, 20.0, Shown::Whole, Shown::Hidden),
-        (1024.0, true, 14.0, Shown::Whole, Shown::Whole),
-        (1024.0, true, 20.0, Shown::Hidden, Shown::Hidden),
-        (1280.0, true, 14.0, Shown::Whole, Shown::Whole),
-        (1280.0, true, 20.0, Shown::Whole, Shown::Whole),
+        (640.0, false, 14.0, Shown::Whole, [Shown::Whole, Shown::Whole]),
+        (640.0, false, 20.0, Shown::Hidden, [Shown::Hidden, Shown::Hidden]),
+        (1024.0, true, 14.0, Shown::Whole, [Shown::Hidden, Shown::Whole]),
+        (1024.0, true, 20.0, Shown::Hidden, [Shown::Hidden, Shown::Hidden]),
+        (1280.0, true, 14.0, Shown::Whole, [Shown::Whole, Shown::Whole]),
+        (1280.0, true, 20.0, Shown::Whole, [Shown::Whole, Shown::Whole]),
     ];
-    for (wide, find, font, pencil, apps) in looks {
-        for chat in [TRIO, LONG] {
+    for (wide, find, font, pencil, apps_of) in looks {
+        for (chat, apps) in [TRIO, LONG].into_iter().zip(apps_of) {
             let rig = seeded();
             rig.core.conversations.lock().unwrap().push(conversation_long());
             let (shell, cx) = shell_in(&rig, Arc::new(ViewTrace::off()), chat, (wide, 800.0));

@@ -82,8 +82,8 @@ const COPIED_HTML: &str = "<p>Room 4.12 is booked for Friday at 12:30</p>";
 const BACK: (u32, u32) = (405, 23);
 const FORWARD: (u32, u32) = (435, 23);
 const RAIL_SETTINGS: (u32, u32) = (37, 765);
-/// The header's people button of a 1:1 chat.
-const PEOPLE_BUTTON: (u32, u32) = (1243, 71);
+/// The chat header's band, top and bottom.
+const HEADER_BAND: (u32, u32) = (52, 92);
 /// "Start a group chat" in a 1:1 chat's people.
 const START_GROUP: (u32, u32) = (1098, 258);
 /// The picker's Create.
@@ -438,6 +438,14 @@ impl<'a> User<'a> {
         Err(format!("the ring never reached {id}").into())
     }
 
+    /// The header's people button on the screen now, as [`header_people`] finds it.
+    fn people_button(&mut self) -> SandboxResult<(u32, u32)> {
+        self.park()?;
+        thread::sleep(STEP);
+        let png = self.sandbox.screenshot("people-button.png", false)?;
+        header_people(&image::open(&png)?.to_rgb8()).ok_or_else(|| "no people button in the header".into())
+    }
+
     /// Clicks the chat `id`'s row in the list, then waits for the chat to show.
     fn open_by_row(&mut self, id: &str) -> SandboxResult<Value> {
         let y = self.row_y(id)?;
@@ -463,7 +471,8 @@ impl<'a> User<'a> {
     fn start_group_from_ab(&mut self, who: &[&str]) -> SandboxResult<Value> {
         let state = self.state()?;
         ensure(state["main"] == chat_main(AB_CHAT), || format!("not in a–b: {state}"))?;
-        self.click(PEOPLE_BUTTON)?;
+        let people = self.people_button()?;
+        self.click(people)?;
         self.until("the people flyout", |state| state["people_open"] == true)?;
         self.click(START_GROUP)?;
         thread::sleep(STEP);
@@ -503,6 +512,26 @@ fn short(text: &str) -> String {
 }
 
 /// The y of the middle of the list's focus ring (its right edge, which a selected row's bar does not have), if any.
+/// The centre of the chat header's people button in Teams Light: the dark mark left of the header's right-most one,
+/// its "More chat options".
+fn header_people(shot: &image::RgbImage) -> Option<(u32, u32)> {
+    let (top, bottom) = HEADER_BAND;
+    let dark = |x: u32| (top..bottom).any(|y| shot.get_pixel(x, y).0.iter().all(|&channel| channel < 130));
+    // a gap this wide parts two buttons; an icon's own strokes are closer
+    let gap = 8;
+    let mut marks: Vec<(u32, u32)> = Vec::new();
+    for x in (0..shot.width()).rev().filter(|&x| dark(x)) {
+        let count = marks.len();
+        match marks.last_mut() {
+            Some(mark) if mark.0 - x < gap => mark.0 = x,
+            _ if count == 2 => break,
+            _ => marks.push((x, x)),
+        }
+    }
+    let (left, right) = *marks.get(1)?;
+    Some((left.midpoint(right), top.midpoint(bottom)))
+}
+
 fn ring_middle(shot: &image::RgbImage) -> Option<u32> {
     let ringed: Vec<u32> = (96..790)
         .filter(|&y| {
@@ -1177,7 +1206,8 @@ impl User<'_> {
     fn start_group_from_ab_on(&mut self, id: &str, who: &[&str]) -> SandboxResult<Value> {
         let state = self.state()?;
         ensure(state["main"] == chat_main(id), || format!("not in {id}: {state}"))?;
-        self.click(PEOPLE_BUTTON)?;
+        let people = self.people_button()?;
+        self.click(people)?;
         self.until("the people flyout", |state| state["people_open"] == true)?;
         self.click(START_GROUP)?;
         thread::sleep(STEP);

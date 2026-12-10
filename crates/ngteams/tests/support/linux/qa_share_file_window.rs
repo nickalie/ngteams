@@ -1024,9 +1024,8 @@ const LAB_GROUP: &str = "Lab alerts";
 /// How many times larger a zoomed shot of a face is, and the margin round the face it keeps.
 const FACE_ZOOM: u32 = 6;
 const FACE_MARGIN: u32 = 6;
-/// The chat header's "View and add participants", and its flyout's "Start a group chat" under the 1:1 chat's two
-/// people.
-const PEOPLE_BUTTON: (u32, u32) = (1243, 71);
+/// The chat header's band, top and bottom, and its flyout's "Start a group chat" under the 1:1 chat's two people.
+const HEADER_BAND: (u32, u32) = (52, 92);
 const START_GROUP: (u32, u32) = (1098, 258);
 /// The people flyout's rows of the chat's members, under its title, over "Start a group chat".
 const PEOPLE_MEMBERS: Rect = Rect {
@@ -1097,7 +1096,9 @@ impl Walk<'_> {
     fn start_group_faces(&mut self) -> SandboxResult {
         self.run.open(PERSON_B.chat)?;
         thread::sleep(SETTLE);
-        self.run.click(PEOPLE_BUTTON.0, PEOPLE_BUTTON.1)?;
+        self.run.shot(self.sandbox, "qa543-people-button.png")?;
+        let (x, y) = header_people(&self.run.last).ok_or("no people button in the header")?;
+        self.run.click(x, y)?;
         self.people_until("the people flyout open", |open, _, _| open)?;
         self.run.click(START_GROUP.0, START_GROUP.1)?;
         self.people_until("the picker open", |_, picking, _| picking)?;
@@ -2006,6 +2007,26 @@ const DARK: Look = Look {
     surface: [41, 41, 41],
     border: [61, 61, 61],
 };
+
+/// The centre of the chat header's people button in Teams Light: the dark mark left of the header's right-most one,
+/// its "More chat options".
+fn header_people(shot: &image::RgbImage) -> Option<(u32, u32)> {
+    let (top, bottom) = HEADER_BAND;
+    let dark = |x: u32| (top..bottom).any(|y| shot.get_pixel(x, y).0.iter().all(|&channel| channel < 130));
+    // a gap this wide parts two buttons; an icon's own strokes are closer
+    let gap = 8;
+    let mut marks: Vec<(u32, u32)> = Vec::new();
+    for x in (0..shot.width()).rev().filter(|&x| dark(x)) {
+        let count = marks.len();
+        match marks.last_mut() {
+            Some(mark) if mark.0 - x < gap => mark.0 = x,
+            _ if count == 2 => break,
+            _ => marks.push((x, x)),
+        }
+    }
+    let (left, right) = *marks.get(1)?;
+    Some((left.midpoint(right), top.midpoint(bottom)))
+}
 
 fn load(shot: &Path) -> SandboxResult<image::RgbImage> {
     Ok(image::open(shot)?.to_rgb8())
