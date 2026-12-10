@@ -22,8 +22,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * The chats in each theme of the desktop: the chat list beside the rail (favourites, each kind of row, presence,
- * unread counts, another account's unread badge), the list with no chat, and an open chat with each kind of item and
- * block, its picture loaded.
+ * unread counts, another account's unread badge), the list with no chat, an open chat with each kind of item and
+ * block, its picture loaded, and the header of a muted chat with its bell.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -86,6 +86,18 @@ class ChatsShotTest(
         }
         compose.onNodeWithTag("chat-title").assertIsDisplayed()
         compose.onNodeWithTag("chat").captureRoboImage("src/test/screenshots/chat_$key.png")
+    }
+
+    @Test
+    fun mutedChatHeader() {
+        val theme = themes().first { it.key == key }
+        val page = samplePage()
+        val view = FakeChatView("sam", page.copy(header = page.header.copy(muted = true)))
+        val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
+        compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, "sam", onBack = {}) } }
+        compose.waitForIdle()
+        compose.onNodeWithTag("avatar-muted", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chat-header").captureRoboImage("src/test/screenshots/chat-header-muted_$key.png")
     }
 
     companion object {

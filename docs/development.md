@@ -342,8 +342,9 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
 The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each screen for each of the seven themes
 into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
 forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
-(`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`)
-and an open chat (`chat_<theme>.png`). `test` and `check` run the unit tests of the debug variants
+(`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`),
+an open chat (`chat_<theme>.png`) and the header of a muted chat (`chat-header-muted_<theme>.png`). `test` and `check`
+run the unit tests of the debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.

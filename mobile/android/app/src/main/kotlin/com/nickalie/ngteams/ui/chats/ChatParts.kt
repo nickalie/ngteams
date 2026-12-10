@@ -80,7 +80,12 @@ internal fun Header(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().height(HeaderHeight).padding(end = 16.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(HeaderHeight)
+                .padding(end = 16.dp)
+                .testTag("chat-header"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {

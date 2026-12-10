@@ -1,6 +1,8 @@
 package com.nickalie.ngteams.ui
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -83,6 +85,23 @@ class ChatsFlowTest {
         compose.onNodeWithText("Hana Example").assertIsDisplayed()
         compose.onNodeWithTag("avatar-muted", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithTag("chat-unread", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theHeaderOfAMutedChatShowsItsBellAndNoPresenceBadge() {
+        val page = samplePage()
+        val view = FakeChatView("sam", page.copy(header = page.header.copy(muted = true)))
+        val source = FakeChatSource(views = mapOf("sam" to view))
+        val set = FakeAccountSet(alex).apply { live[alex.id] = LiveAccount(source) }
+        accounts(set)
+        compose.onNodeWithTag("chat-row-0").performClick()
+        compose.waitForIdle()
+        compose
+            .onNode(hasTestTag("avatar-muted") and hasAnyAncestor(hasTestTag("chat-header")), useUnmergedTree = true)
+            .assertIsDisplayed()
+        compose
+            .onAllNodes(hasTestTag("presence-available") and hasAnyAncestor(hasTestTag("chat-header")), true)
+            .assertCountEquals(0)
     }
 
     @Test

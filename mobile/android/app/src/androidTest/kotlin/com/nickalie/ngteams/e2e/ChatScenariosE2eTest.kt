@@ -49,7 +49,7 @@ private const val MADE_CHATS = 30
  * More of the chats after [ChatsE2eTest], as a user reads them: each kind of rich text and a link that opens, an edit
  * and a delete of the peer, a rotation and the back gesture in an open chat, a long list that scrolls and a chat that
  * a new message moves up, the list of a second account, and a group chat that the peer renames, with its line in the
- * chat. A muted chat is not in the rail's unread count.
+ * chat. A muted chat is not in the rail's unread count, and shows the crossed-out bell in its row and its header.
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -179,6 +179,24 @@ class ChatScenariosE2eTest {
 
         compose.onNodeWithTag("rail-account-0").performClick()
         compose.waitForShown("Alex Example")
+    }
+
+    @Test
+    fun ea_aMutedChatShowsItsBellInTheListAndTheHeader() {
+        showAlexChats()
+        // the last test muted the chat with Sam for Alex
+        val bellInRow = hasTestTag("avatar-muted") and hasAnyAncestor(row("Sam Example"))
+        compose.waitUntil(CHAT_MILLIS) { exists(bellInRow) }
+        check(!exists(hasTestTag("presence-available") and hasAnyAncestor(row("Sam Example")))) {
+            "the muted row shows a presence badge"
+        }
+        compose.shot("chats-muted-bell")
+        open("Sam Example")
+        val bellInHeader = hasTestTag("avatar-muted") and hasAnyAncestor(hasTestTag("chat-header"))
+        compose.waitUntil(CHAT_MILLIS) { exists(bellInHeader) }
+        compose.shot("chat-muted-bell")
+        Espresso.pressBack()
+        compose.waitForTag("chat-list")
     }
 
     @Test
