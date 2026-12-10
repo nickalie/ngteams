@@ -2021,6 +2021,7 @@ fn theme_tile(group: &'static str, spec: &ThemeSpec, chosen: bool, palette: Pale
             .text_color(rgb(palette.brand))
     });
     let name = tr(spec.name);
+    let fit = translated();
     div()
         .debug_selector(move || selector.clone())
         .id(id)
@@ -2047,10 +2048,13 @@ fn theme_tile(group: &'static str, spec: &ThemeSpec, chosen: bool, palette: Pale
                 .gap_1()
                 .text_sm()
                 .when(chosen, |name| name.font_weight(gpui::FontWeight::SEMIBOLD))
-                .child(div().min_w_0().truncate().child(name))
+                .when(fit, |row| row.child(div().min_w_0().truncate().child(name)))
+                .when(!fit, |row| row.child(name))
                 .children(check),
         )
-        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+        .when(fit, |tile| {
+            tile.tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
+        })
         .on_click(move |_, _, cx| apply(cx))
         .into_any_element()
 }
