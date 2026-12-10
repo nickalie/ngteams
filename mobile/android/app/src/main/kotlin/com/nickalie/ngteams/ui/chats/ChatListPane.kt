@@ -190,8 +190,7 @@ fun ChatRowItem(
                     Text(
                         text = row.preview,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (unread) MaterialTheme.colorScheme.onBackground else muted,
+                        color = muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).testTag("chat-preview"),

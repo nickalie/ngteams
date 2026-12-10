@@ -362,6 +362,7 @@ fun samplePage(): ChatPage {
                 "Yesterday 16:03",
                 line(text("struck", listOf(Mark.STRIKE)), text(" and "), text("italic", listOf(Mark.ITALIC))),
                 header = false,
+                edited = true,
             ),
             ChatItem.Event("3", "Meeting ended: 32m 10s", "Yesterday 17:00"),
             ChatItem.Day("Today"),

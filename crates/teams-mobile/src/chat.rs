@@ -10,8 +10,9 @@
 //!   after the account's read horizon as it was when the chat opened (or after the chat's unread mark); a sender's
 //!   messages within 5 minutes of each other under one name and time. A message shows its sanitized rich text
 //!   ([`crate::rich`]), "Edited" once edited, "This message was deleted" once deleted. A meeting's start or end, a
-//!   recording's state and a transcript show as a line in Teams' words. A thread's own events (members added, the
-//!   chat renamed) and a call's records are not shown yet; any other type that this build does not show says so.
+//!   recording's state and a transcript show as a line in Teams' words, and so do a thread's own events (members
+//!   added, joined, left or removed, the chat renamed: `chat_text::thread_event`). A call's records are not shown
+//!   yet; any other type that this build does not show says so.
 //! - **Read receipts** ([`ChatView::read`]): with the "send read receipts" switch on, the app calls it while the chat
 //!   shows at its newest message. The account's read horizon moves to the newest message from someone else after it,
 //!   one at a time. A chat that was marked unread when it opened loses its mark. Once the store shows the new horizon,
@@ -22,7 +23,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
+use teams_app::chat_text::{
+    self, Clock, DELETED, GROUP_MS, Naming as EventNaming, Preview, event_people, thread_event, unnamed,
+};
 use teams_core::engine::{Action, EngineRequests};
 use teams_core::{ChatListing, NOTES};
 use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
@@ -349,26 +352,35 @@ impl ChatView {
         Ok((naming, ChatKind::of_kind(&conversation.kind)))
     }
 
-    /// The names of the senders of `messages`, each asked one time: the profile's, else the name the message gave; a
-    /// sender with neither is left out.
+    /// The names of the senders of `messages` and of the people that their thread events name, each asked one time:
+    /// the profile's, else the name the message gave; someone with neither is left out.
     async fn names(&self, messages: &[Message]) -> HashMap<String, String> {
         let mut names = HashMap::new();
         let mut asked = std::collections::HashSet::new();
         for message in messages {
-            let Some(sender) = message.sender.as_ref() else {
-                continue;
-            };
-            if !asked.insert(sender.clone()) {
-                continue;
+            let carried = message.sender_name.clone().filter(|name| !name.trim().is_empty());
+            let in_event = event_people(&message.message_type, &message.content)
+                .into_iter()
+                .map(|mri| (mri, None));
+            let people = message
+                .sender
+                .clone()
+                .map(|sender| (sender, carried))
+                .into_iter()
+                .chain(in_event);
+            for (mri, carried) in people {
+                if !asked.insert(mri.clone()) {
+                    continue;
+                }
+                let name = self
+                    .requests
+                    .person(mri.clone())
+                    .await
+                    .ok()
+                    .and_then(|person| person.name)
+                    .or(carried);
+                names.extend(name.map(|name| (mri, name)));
             }
-            let name = self
-                .requests
-                .person(sender.clone())
-                .await
-                .ok()
-                .and_then(|person| person.name)
-                .or_else(|| message.sender_name.clone().filter(|name| !name.trim().is_empty()));
-            names.extend(name.map(|name| (sender.clone(), name)));
         }
         names
     }
@@ -656,6 +668,21 @@ struct Context<'a> {
     clock: &'a Clock,
 }
 
+impl EventNaming for Context<'_> {
+    fn is_me(&self, mri: &str) -> bool {
+        mri == self.me
+    }
+
+    fn name(&self, mri: &str, carried: Option<&str>) -> String {
+        self.names
+            .get(mri)
+            .map(String::as_str)
+            .or(carried)
+            .unwrap_or_else(|| unnamed(mri))
+            .to_owned()
+    }
+}
+
 /// The items of `messages` (oldest first): day separators, the "New messages" divider and the messages, each grouped
 /// with the one before when it continues it (see the module docs).
 fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option<i64>, Option<i64>)) -> Vec<ChatItem> {
@@ -756,16 +783,13 @@ fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
             ..Span::default()
         })]));
     }
+    if message.message_type.starts_with("ThreadActivity/") {
+        return thread_event(&message.message_type, &message.content, context.conversation, context).map(Body::Event);
+    }
     match chat_text::system_preview(&message.message_type, &message.content, context.conversation) {
         Preview::Said(text) => Some(Body::Event(text)),
-        // a thread's own event and a call's record: the desktop draws them as lines of their own (a later part here)
-        Preview::Skipped
-            if message.message_type.starts_with("ThreadActivity/")
-                || message.message_type.starts_with("Event/")
-                || is_call_media(&message.message_type) =>
-        {
-            None
-        }
+        // a call's record: the desktop draws it as a line of its own (a later part here)
+        Preview::Skipped if message.message_type.starts_with("Event/") || is_call_media(&message.message_type) => None,
         Preview::Skipped => Some(Body::Blocks(vec![line(Span {
             text: chat_text::UNSUPPORTED.to_owned(),
             marks: vec![Mark::Italic],

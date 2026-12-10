@@ -164,7 +164,7 @@ internal fun NewMessages(
 
 /**
  * One message: someone else's on the left under their face, name and time (the first of their group); the account's
- * own on the right in its tint. "Edited" follows the time.
+ * own on the right in its tint. "Edited" follows the time, or the bubble when no header shows.
  */
 @Composable
 internal fun Message(
@@ -217,6 +217,9 @@ internal fun Message(
                         ).padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("message-body"),
             )
+            if (message.edited && !message.header) {
+                EditedMark(Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp))
+            }
         }
     }
 }
@@ -241,14 +244,19 @@ private fun MessageHeader(
             )
         }
         Text(text = message.time, style = MaterialTheme.typography.labelMedium, color = muted)
-        if (message.edited) {
-            Text(
-                text = stringResource(R.string.chat_edited),
-                style = MaterialTheme.typography.labelMedium,
-                color = muted,
-            )
-        }
+        if (message.edited) EditedMark()
     }
+}
+
+/** "Edited": by the time in a message's header, else under its bubble, as the desktop shows it. */
+@Composable
+private fun EditedMark(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.chat_edited),
+        style = MaterialTheme.typography.labelMedium,
+        color = LocalTeamsPalette.current.mutedForeground,
+        modifier = modifier.testTag("message-edited"),
+    )
 }
 
 /** "Jump to newest" over the list's foot while the list is scrolled up from its newest message. */

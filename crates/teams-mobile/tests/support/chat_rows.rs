@@ -200,6 +200,40 @@ fn a_meeting_s_event_is_a_line_that_ends_a_group() {
     assert!(items(CHAT, &messages[3..], (None, None)).is_empty());
 }
 
+#[test]
+fn a_thread_s_own_event_is_a_line_in_teams_words() {
+    const CLEO: &str = "8:orgid:00000000-0000-4000-8000-00000000000c";
+    let renamed = format!("<topicupdate><initiator>{BEN}</initiator><value>Lunch</value></topicupdate>");
+    let added = format!("<addmember><initiator>{ME}</initiator><target>{CLEO}</target></addmember>");
+    let left = format!("<deletemember><initiator>{BEN}</initiator><target>{BEN}</target></deletemember>");
+    let messages = [
+        text("1", BEN, NOW - 2 * MINUTE),
+        message("2", CHAT, NOW - MINUTE, "ThreadActivity/TopicUpdate", &renamed),
+        message("3", CHAT, NOW - MINUTE, "ThreadActivity/AddMember", &added),
+        message("4", CHAT, NOW - MINUTE, "ThreadActivity/DeleteMember", &left),
+        message("5", CHAT, NOW - MINUTE, "ThreadActivity/RoleUpdate", "<roleupdate/>"),
+        text("6", BEN, NOW),
+    ];
+    let shown = items(CHAT, &messages, (None, None));
+    let lines: Vec<&str> = shown
+        .iter()
+        .filter_map(|item| match item {
+            ChatItem::Event { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            "Ben Bee changed the group name to Lunch.",
+            "You added Unknown user to the chat.",
+            "Ben Bee left the chat.",
+        ]
+    );
+    // an event ends a group
+    assert!(rows(&shown)[1].header);
+}
+
 /// Runs [`tell_when_read`] with a horizon that each look moves on by one from `start`, waiting `wait`; how many looks
 /// went and what was told.
 fn told_after(start: i64, error: bool, wait: Duration) -> (usize, Vec<Change>) {

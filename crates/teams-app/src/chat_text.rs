@@ -6,6 +6,8 @@
 //! - **The preview** ([`preview`]): the newest text message on one line ([`message_line`]), read from its sanitized
 //!   rich text, "You: " before the account's own; a meeting's start or end, a recording's state or a transcript in
 //!   Teams' words ([`system_preview`]); empty when there is none.
+//! - **A thread's own events** ([`thread_event`]): members added, joined, left or removed, and the chat's name, as
+//!   the lines of a chat in Teams' words.
 //! - **Names**: someone without a name is never shown by MRI ([`unnamed`]); a group chat without a topic is named by
 //!   its other members' first names as Teams joins them ([`joined`]).
 //! - **Times** on the clock the host gives ([`HourCycle`]): a message's header ([`message_time`]), a list row's
@@ -23,8 +25,10 @@ use teams_proto::chat::{
 use teams_store::Message;
 
 mod initials;
+mod thread_event;
 
 pub use initials::{first_initial, initials, team_initials};
+pub use thread_event::{Naming, event_people, thread_event};
 
 /// The longest preview line, in characters.
 pub const PREVIEW_CHARS: usize = 120;

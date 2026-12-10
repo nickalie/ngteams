@@ -48,8 +48,8 @@ private const val MADE_CHATS = 30
 /**
  * More of the chats after [ChatsE2eTest], as a user reads them: each kind of rich text and a link that opens, an edit
  * and a delete of the peer, a rotation and the back gesture in an open chat, a long list that scrolls and a chat that
- * a new message moves up, the list of a second account, and a group chat that the peer renames. A muted chat is not
- * in the rail's unread count.
+ * a new message moves up, the list of a second account, and a group chat that the peer renames, with its line in the
+ * chat. A muted chat is not in the rail's unread count.
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -94,6 +94,13 @@ class ChatScenariosE2eTest {
         compose.waitUntil(CHAT_MILLIS) { inChat("A made-up message to edit") }
         Harness.peerDoes("edit The made-up message after the edit")
         compose.waitUntil(CHAT_MILLIS) { inChat("The made-up message after the edit") }
+        // the edited message continues the group of Sam: its mark is under its bubble, not in a header
+        check(
+            exists(
+                hasTestTag("message") and hasAnyDescendant(hasText("The made-up message after the edit")) and
+                    hasAnyDescendant(hasTestTag("message-edited")),
+            ),
+        ) { "the edited message shows no \"Edited\" mark" }
         compose.shot("chat-edited")
         Harness.peerDoes("delete")
         compose.waitUntil(CHAT_MILLIS) { inChat("This message was deleted") }
@@ -168,7 +175,7 @@ class ChatScenariosE2eTest {
     }
 
     @Test
-    fun f_aRenameOfTheGroupChatShowsInTheListAndTheHeader() {
+    fun f_aRenameOfTheGroupChatShowsInTheListTheHeaderAndTheChat() {
         showAlexChats()
         Harness.peerDoes("rename $RENAMED")
         val deadline = SystemClock.uptimeMillis() + CHAT_MILLIS
@@ -183,6 +190,8 @@ class ChatScenariosE2eTest {
         open(RENAMED)
         compose.waitUntil(CHAT_MILLIS) { inChat("History message 229") }
         check(exists(hasTestTag("chat-title") and hasText(RENAMED))) { "the header does not show the new name" }
+        val renamedLine = "Sam Example changed the group name to $RENAMED."
+        compose.waitUntil(CHAT_MILLIS) { exists(hasTestTag("chat-event") and hasText(renamedLine, substring = true)) }
         compose.shot("chat-renamed")
     }
 
