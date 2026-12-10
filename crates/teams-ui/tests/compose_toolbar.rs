@@ -1778,8 +1778,8 @@ fn escape_in_a_menu_whose_tool_left_the_row_gives_the_text_the_keys() {
     );
 }
 
-/// The Tabs from the card's input into the menu that a click on "More options" opened, and from there out of it; then
-/// Shift+Tab comes back to where the keys were.
+/// The Tabs from the card's input into the menu that a click on "More options" opened, and from there out of it, to where
+/// Tab goes from the card's input; the keys end back on it.
 fn tabs_out_of_a_clicked_menu(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> usize {
     open_the_card_s_menu_by_a_click(view, cx);
     let from = focused(cx);

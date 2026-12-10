@@ -370,11 +370,20 @@ fn tab_shift_tab_and_escape_close_a_webhooks_menu() {
         .unwrap()
         .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
     let (_shell, cx) = window(&rig, true);
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
     for key in ["tab", "shift-tab", "escape"] {
+        let opener = focused(cx).expect("the keys are in the page");
         click(cx, "manage-webhook-more-0");
         assert!(bounds(cx, "manage-webhook-edit").is_some(), "the row's menu opens");
         cx.simulate_keystrokes(key);
         assert!(bounds(cx, "manage-webhook-edit").is_none(), "{key} closes it");
+        let left = focused(cx);
+        cx.update(|window, cx| opener.focus(window, cx));
+        if key != "escape" {
+            cx.simulate_keystrokes(key);
+        }
+        assert_eq!(left, focused(cx), "{key} goes where it goes from the opener");
+        cx.update(|window, cx| opener.focus(window, cx));
     }
 }
 

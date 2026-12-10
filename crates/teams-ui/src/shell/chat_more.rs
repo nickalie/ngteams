@@ -100,7 +100,7 @@ impl Shell {
     fn open_header_more(&mut self, shown: HeaderMore, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
         let on = shown.chat.clone();
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        let menu = crate::keyboard::open_kit_menu(window, cx, move |menu, _, _| {
             let HeaderMore {
                 chat,
                 unread,
@@ -135,7 +135,6 @@ impl Shell {
             this.header_more.open = None;
             cx.notify();
         });
-        menu.focus_handle(cx).focus(window, cx);
         self.header_more.open = Some((on, menu, dismissed));
         cx.notify();
     }

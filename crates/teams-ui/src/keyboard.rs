@@ -16,7 +16,10 @@
 //!
 //! Tab and Shift+Tab are the kit's root's ([`gpui_component::Root`]), except in a [`row`] and the places around it and
 //! in a popup menu: a dialog traps them with the kit's `focus_trap`. The root's binding comes before a key listener, so
-//! a popup menu takes them by a binding of its own key context, the kit's menus too ([`bind`]).
+//! our popup menus take them by a binding of their own key context ([`bind`]). In one of the kit's menus, a keystroke
+//! interceptor that [`bind`] registers takes them and closes the menu with the kit's Cancel; the kit's menu binds them
+//! too, but only for a menu inside an element that takes [`TabOut`] (the compose tool menus). A kit menu that our code
+//! builds is opened by [`open_kit_menu`], so that its Cancel gives the focus back to what opened it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -27,6 +30,9 @@ use gpui::{
     AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeystrokeEvent,
     ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, actions, rgb,
 };
+
+use gpui::{Entity, Focusable as _};
+use gpui_component::menu::PopupMenu;
 
 use crate::theme::Palette;
 
@@ -380,6 +386,25 @@ fn tab_in_kit_menu(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         window.dispatch_action(cancel, cx);
     }
     tab_from_opener(back, window, cx);
+}
+
+/// Builds one of the kit's popup menus with `build` and gives it the focus. The menu keeps what had the focus, its
+/// opener, and its Cancel gives the focus back there, so that Tab goes on from the opener ([`bind`]).
+pub fn open_kit_menu(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu,
+) -> Entity<PopupMenu> {
+    let opener = window.focused(cx);
+    let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+        let menu = build(menu, window, cx);
+        match opener {
+            Some(opener) => menu.action_context(opener),
+            None => menu,
+        }
+    });
+    menu.focus_handle(cx).focus(window, cx);
+    menu
 }
 
 /// A popup menu's keys on `menu`, whose focus handle is `root` (see the module docs); `close` closes it and gives the

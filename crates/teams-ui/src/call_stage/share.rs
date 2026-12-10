@@ -69,20 +69,19 @@ impl CallStage {
             return;
         }
         let stage = cx.weak_entity();
-        let focus = self.focus.clone();
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
-            menu.action_context(focus.clone()).min_w(px(340.0)).item(
-                PopupMenuItem::element(move |_, cx| share_content(cx)).on_click(move |_, _, cx| {
-                    let _ = stage.update(cx, |stage, cx| stage.ask(Ask::ToggleShare, cx));
-                }),
-            )
+        let menu = crate::keyboard::open_kit_menu(window, cx, move |menu, _, _| {
+            menu.min_w(px(340.0))
+                .item(
+                    PopupMenuItem::element(move |_, cx| share_content(cx)).on_click(move |_, _, cx| {
+                        let _ = stage.update(cx, |stage, cx| stage.ask(Ask::ToggleShare, cx));
+                    }),
+                )
         });
         self.share_dismiss = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.share_menu = None;
             this.share_dismiss = None;
             cx.notify();
         }));
-        menu.focus_handle(cx).focus(window, cx);
         self.share_menu = Some(menu);
         cx.notify();
     }

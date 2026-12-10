@@ -113,6 +113,27 @@ fn the_header_menu_mutes_a_chat_that_notifies_and_its_avatar_stays_until_the_eng
 }
 
 #[test]
+fn tab_and_shift_tab_close_the_header_menu_and_go_on_from_where_the_keys_were() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig);
+    let row = row_of(&shell, cx, GROUP);
+    click(cx, row);
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    for key in ["tab", "shift-tab"] {
+        let opener = focused(cx).expect("the row has the keys");
+        click(cx, "chat-header-more");
+        assert!(drawn(cx, "chat-header-mute"), "the header's menu opens");
+        cx.simulate_keystrokes(key);
+        assert!(!drawn(cx, "chat-header-mute"), "{key} closes it");
+        let left = focused(cx);
+        cx.update(|window, cx| opener.focus(window, cx));
+        cx.simulate_keystrokes(key);
+        assert_eq!(left, focused(cx), "{key} goes where it goes from the opener");
+        cx.update(|window, cx| opener.focus(window, cx));
+    }
+}
+
+#[test]
 fn the_notes_offer_no_mute_as_the_engine_mutes_only_chats() {
     let rig = seeded();
     rig.core.listing.lock().unwrap().favorites = Some(vec![NOTES.to_owned()]);

@@ -7,11 +7,11 @@
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, DismissEvent, Focusable as _, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, DismissEvent, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::Sizable as _;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::PopupMenuItem;
 use teams_core::Action;
 
 use super::{ChatList, ChatListEvent, ChatRow, RowKind};
@@ -127,17 +127,15 @@ impl ChatList {
             return;
         }
         let weak = cx.entity().downgrade();
-        let return_focus = window.focused(cx);
         let chosen = id.to_owned();
         let row = self.row(id);
         let muted = row.filter(|row| !row.left).and_then(ChatRow::mute_state);
         let leave = row.is_some_and(|row| row.kind == RowKind::Group && !row.left);
-        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+        let menu = crate::keyboard::open_kit_menu(window, cx, move |menu, _, _| {
             let (marking, marked) = (weak.clone(), chosen.clone());
             let (muting, mute_chosen) = (weak.clone(), chosen.clone());
             let gone = (weak.clone(), chosen.clone());
-            let menu = menu
-                .min_w(px(200.0))
+            menu.min_w(px(200.0))
                 .item(mark_item("chat-row", unread).on_click(move |_, _, cx| {
                     let _ = marking.update(cx, |this, cx| this.mark(&marked, unread, cx));
                 }))
@@ -152,17 +150,12 @@ impl ChatList {
                         leave_item("chat-row", LeaveKind::Leave)
                             .on_click(move |_, _, cx| leave_chosen(&weak, &chosen, cx)),
                     )
-                });
-            match return_focus.clone() {
-                Some(focus) => menu.action_context(focus),
-                None => menu,
-            }
+                })
         });
         self.row_menu_dismiss = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.row_menu = None;
             cx.notify();
         }));
-        menu.focus_handle(cx).focus(window, cx);
         self.row_menu = Some((id.to_owned(), selector.to_owned(), menu));
         cx.notify();
     }

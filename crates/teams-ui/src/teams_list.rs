@@ -21,9 +21,9 @@ use std::sync::Arc;
 use crate::icons::{icon_button, selected_by};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AsyncApp, Context, DismissEvent, ElementId, Entity, EventEmitter, Focusable as _, Image,
-    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px, rgb,
+    AnyElement, App, AsyncApp, Context, DismissEvent, ElementId, Entity, EventEmitter, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_component::{Sizable as _, menu::PopupMenu};
 use teams_core::EngineError;
@@ -228,12 +228,11 @@ impl TeamsList {
         let folders = self.sections.clone();
         let read_only = self.core.read_only();
         let workflows = self.core.capabilities().workflows;
-        let return_focus = window.focused(cx);
         let palette = crate::theme::current(cx);
-        let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
+        let menu = crate::keyboard::open_kit_menu(window, cx, move |menu, window, cx| {
             let chosen_team = team.clone();
             let chosen_channel = channel.clone();
-            let menu = crate::channel_menu::build(
+            crate::channel_menu::build(
                 menu,
                 crate::channel_menu::MenuContext {
                     team: &team,
@@ -251,18 +250,12 @@ impl TeamsList {
                         this.channel_choice(chosen_team.clone(), chosen_channel.clone(), choice, cx);
                     });
                 },
-            );
-            if let Some(focus) = return_focus {
-                menu.action_context(focus)
-            } else {
-                menu
-            }
+            )
         });
         self.menu_dismiss = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.channel_menu = None;
             cx.notify();
         }));
-        menu.focus_handle(cx).focus(window, cx);
         self.channel_menu = Some((id.to_owned(), anchor, menu));
         cx.notify();
     }

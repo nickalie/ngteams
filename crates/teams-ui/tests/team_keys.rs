@@ -741,7 +741,7 @@ fn tab_closes_the_account_menu() {
 fn tab_closes_a_kit_menu_a_channels_menu_in_the_list() {
     let rig = Rig::start();
     let (_shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
-    for key in ["tab", "shift-tab"] {
+    for (key, reopen) in [("tab", "shift-tab enter"), ("shift-tab", "tab enter")] {
         click(cx, "tree-channel-more-1");
         assert!(
             bounds(cx, "channel-menu-panel-tree-1").is_some(),
@@ -749,5 +749,11 @@ fn tab_closes_a_kit_menu_a_channels_menu_in_the_list() {
         );
         press(cx, key);
         assert!(bounds(cx, "channel-menu-panel-tree-1").is_none(), "{key} closes it");
+        press(cx, reopen);
+        assert!(
+            bounds(cx, "channel-menu-panel-tree-1").is_some(),
+            "{key} went one stop past the channel's \"...\""
+        );
+        press(cx, "escape");
     }
 }
