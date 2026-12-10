@@ -64,8 +64,12 @@ const POLL: Duration = Duration::from_millis(100);
 const SETTLE: Duration = Duration::from_millis(700);
 const READY_FRAMES: usize = 30;
 
-/// The "Follow the system language" switch on the General page.
-const FOLLOW_SWITCH: (u32, u32) = (1135, 600);
+/// The column through the right-aligned switches of the General page, and a column each side of them that only the
+/// lists and the "On"/"Off" labels reach.
+const SWITCH_X: u32 = 1137;
+const SWITCH_SIDES: [u32; 2] = [1112, 1158];
+/// A switch's height in pixels, with some margin.
+const SWITCH_HEIGHT: std::ops::RangeInclusive<u32> = 12..=30;
 /// The "App language" list.
 const LANGUAGE_LIST: (u32, u32) = (1042, 674);
 /// The list's "Русский" row, with the list open.
@@ -188,7 +192,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn shot(&mut self, name: &str) -> SandboxResult {
+    fn shot(&mut self, name: &str) -> SandboxResult<PathBuf> {
         self.sandbox.input()?.move_to(5, 790)?;
         thread::sleep(SETTLE);
         let file = format!("qa1400-{name}.png");
@@ -197,7 +201,16 @@ impl<'a> Run<'a> {
         if let Some(dir) = &self.evidence {
             fs::copy(&png, dir.join(&file))?;
         }
-        Ok(())
+        Ok(png)
+    }
+
+    /// Takes the shot `name` of the General page and finds the "Follow the system language" switch in it. A fixed
+    /// point misses it: a Russian note wraps to more lines and moves the switch down.
+    fn follow_switch(&mut self, name: &str) -> SandboxResult<(u32, u32)> {
+        let shot = image::open(self.shot(name)?)?.to_rgb8();
+        let switches = switches(&shot);
+        say(&format!("  switches of {name} at {switches:?}"));
+        follow_switch_of(&switches).ok_or_else(|| format!("no language switch in {name}: {switches:?}").into())
     }
 
     fn keep(&self, name: &str, text: &str) -> SandboxResult {
@@ -213,6 +226,33 @@ impl<'a> Run<'a> {
         let (status, stderr) = running.finish(WAIT)?;
         ensure(status.success(), || format!("the app exited {status}: {stderr}"))
     }
+}
+
+/// The vertical middles of the switches in `shot`, from the top: the runs of rows that are drawn in [`SWITCH_X`] but
+/// not in [`SWITCH_SIDES`], as high as a switch. A list or a segmented control also reaches the sides.
+fn switches(shot: &image::RgbImage) -> Vec<u32> {
+    let drawn = |x: u32, y: u32| shot.get_pixel(x, y).0 != [255, 255, 255];
+    let in_switch = |y: u32| drawn(SWITCH_X, y) && !SWITCH_SIDES.iter().any(|&x| drawn(x, y));
+    let mut found = Vec::new();
+    let mut start = None;
+    for y in 0..=shot.height() {
+        match (start, y < shot.height() && in_switch(y)) {
+            (None, true) => start = Some(y),
+            (Some(top), false) => {
+                if SWITCH_HEIGHT.contains(&(y - top)) {
+                    found.push(top + (y - top) / 2);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The "Follow the system language" switch: the second switch of the General page, after "Report my availability".
+fn follow_switch_of(switches: &[u32]) -> Option<(u32, u32)> {
+    switches.get(1).map(|&y| (SWITCH_X, y))
 }
 
 fn text(state: &Value, key: &str) -> String {
@@ -267,14 +307,14 @@ fn old_file_switch_and_list(sandbox: &Sandbox, dir: &Path, evidence: Option<&Pat
         "the start wrote the file".to_owned()
     })?;
     let _ = run.ask("page general")?;
-    run.shot("old-general")?;
+    let follow_switch = run.follow_switch("old-general")?;
     run.click(LANGUAGE_LIST)?;
     run.shot("old-list-with-switch-on")?;
     let unchanged = run.state()?;
     ensure(text(&unchanged, "file") == OLD_FILE, || {
         "a click on the list with the switch on wrote the file".to_owned()
     })?;
-    run.click(FOLLOW_SWITCH)?;
+    run.click(follow_switch)?;
     let off = run.until("the switch off saved", |state| has_line(state, "language = \"en\""))?;
     ensure(text(&off, "shown") == "en", || {
         format!("the switch off shows {}", off["shown"])
@@ -327,8 +367,8 @@ fn restart(sandbox: &Sandbox, dir: &Path, evidence: Option<&Path>) -> SandboxRes
     })?;
     ensure(text(&state, "file") == saved, || "the start wrote the file".to_owned())?;
     let _ = run.ask("page general")?;
-    run.shot("restart-russian")?;
-    run.click(FOLLOW_SWITCH)?;
+    let follow_switch = run.follow_switch("restart-russian")?;
+    run.click(follow_switch)?;
     let following = run.until("the switch on again saved", |state| {
         has_line(state, "language = \"system\"")
     })?;
