@@ -5843,8 +5843,19 @@ async fn a_chat_whose_history_was_removed_comes_back_live_with_a_message_after_t
     assert_eq!(added.state, OutboxState::Sent, "{added:?}");
 
     let sent = b.send(&chat, "made-up words after the return").await;
-    let (_, _, message) = a.message_event(&chat, &id_of(&sent)).await;
-    assert_eq!(message.conversation_id, chat);
+    let id = id_of(&sent);
+    let source = a
+        .event(|event| match event {
+            Event::Message {
+                conversation,
+                id: got,
+                source,
+                ..
+            } if *conversation == chat && *got == id => Some(*source),
+            _ => None,
+        })
+        .await;
+    assert_eq!(source, Source::Delivery, "the live push brought it, not a catch-up");
     let stored = a.handle.conversations(100).await.unwrap();
     assert!(stored.iter().any(|conversation| conversation.id == chat), "back");
     a.shutdown();

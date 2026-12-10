@@ -1410,7 +1410,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// failed keep the conversation to be synced again before its new version is stored, so neither a later catch-up
     /// nor a later listing of it skips them; but not when the account can't read it ([`Unreadable`]). One known to be
     /// unreadable ([`CatchUp::mark_unreadable`]) has neither its messages nor its members read until the list shows it
-    /// changed; one forgotten as deleted isn't even added back until then ([`still_forgotten`]).
+    /// changed; one forgotten isn't even added back until then ([`still_forgotten`]).
     async fn catch_up_conversation(
         &self,
         store: &mut Store,
@@ -1420,7 +1420,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let version = known_i64(&listed.version);
         if stored.is_none() && still_forgotten(store, listed, version)? {
             log::debug!(
-                "catch-up: conversation {} skipped: forgotten as deleted, and the list shows it unchanged",
+                "catch-up: conversation {} skipped: forgotten, and the list shows it unchanged",
                 listed.id
             );
             return Ok(Synced::default());

@@ -75,7 +75,7 @@ pub struct Forgotten {
     pub unsent: Vec<OutboxEntry>,
 }
 
-/// A thread the store forgot as deleted for good ([`Store::forget_conversation`]), as it was stored then: a
+/// A thread the store forgot ([`Store::forget_conversation`]), as it was stored then: a
 /// conversation list that still names it shows it changed only at a newer version or a later last message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForgottenThread {
@@ -247,7 +247,8 @@ impl Store {
     /// Forgets `id` and all that is kept of it: its members, messages (their reactions, reply roots and search
     /// entries), read horizons, sync state and its mark to be synced again all go with its row; its outbox rows and its
     /// place among the favourites, which don't reference it, go in the same transaction. For a thread the service says
-    /// is gone (hard-deleted): whether it was stored, and its rows that weren't sent (a write to it can never succeed).
+    /// is gone, or whose history the account removed: whether it was stored, and its rows that weren't sent (none of
+    /// them may go out).
     /// What stays is its version and last activity ([`Store::forgotten_thread`]) until it is stored again, so a
     /// conversation list that still names it isn't taken for one bringing a new conversation.
     ///
@@ -271,7 +272,7 @@ impl Store {
         })
     }
 
-    /// The thread `id` as the store forgot it as deleted ([`Store::forget_conversation`]); none when it never was, or
+    /// The thread `id` as the store forgot it ([`Store::forget_conversation`]); none when it never was, or
     /// was stored again since.
     ///
     /// # Errors

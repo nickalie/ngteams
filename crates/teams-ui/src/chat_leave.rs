@@ -256,14 +256,15 @@ async fn left(core: &dyn Core, leave: Action, cx: &AsyncWindowContext) -> bool {
     }
 }
 
-/// Whether the chat's history is gone: the store no longer holds the chat once its removal settled. The engine forgets
-/// it, with the removal's row, when the removal is sent; a catch-up or an earlier removal may have forgotten it first.
+/// Whether the chat's history is gone: its removal was sent, or the store no longer holds the chat. The engine forgets
+/// the chat, with the removal's row, after the removal is sent; a catch-up or an earlier removal may have forgotten it
+/// first.
 async fn removed(core: &dyn Core, chat: String, cx: &AsyncWindowContext) -> bool {
     let removal = Action::RemoveChatHistory {
         conversation: chat.clone(),
     };
-    settled_row_unowned(core, core.write(removal), cx.background_executor()).await;
-    matches!(core.conversation(chat).await, Ok(None))
+    let row = settled_row_unowned(core, core.write(removal), cx.background_executor()).await;
+    row.is_some_and(|row| row.state == OutboxState::Sent) || matches!(core.conversation(chat).await, Ok(None))
 }
 
 impl Render for LeaveChatDialog {
