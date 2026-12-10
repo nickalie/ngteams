@@ -925,7 +925,8 @@ a alone). What each of Teams' remaining call controls sends:
   `callModalities: ["Audio", "ScreenViewer"]` and that line `recvonly`; its screen then shows the share large with
   the people in a strip on its right, and its View adds **Focus on content**. Share becomes a red **Stop sharing**.
   Stopping renegotiates `["Audio"]` with the sharing line gone from the offer and the bundle. Both ends' rosters list
-  the sharer's `screenSharerAttributes` from then on.
+  the sharer's `screenSharerAttributes` from then on. PowerPoint Live is not a screen share and sends no video: see
+  [content-sharing.md](content-sharing.md).
 - **Share in a group call** (captured again 2026-11-06: a 1:1 call a ↔ b escalated by adding c, a sharing, b and c
   viewing). The sharer posts the same `screenSharerAttributes` and renegotiates nothing: the mixer offers every group
   call a sharing line of its own (labelled `applicationsharing-video`, answered both ways like a receiving line), and
