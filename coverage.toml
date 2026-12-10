@@ -181,7 +181,7 @@ sha256 = "e2211827155b0495a515cf517e26f130e2dcf8404c5dd72b0c7ab6afb31ec4a7"
 reason = "module declarations, documentation and an integer constant only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/lib.rs"]
-sha256 = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b"
+sha256 = "520b08a5cd44579b3f0dbb81934996d1fb79f922b6817d06001da4c41ec11105"
 reason = "module declarations, re-exports, documentation and the `ctrl!` hint and `secondary!` keystroke macros (a string literal per platform) only; no executable bodies"
 
 [unmapped_sources."crates/teams-ui/src/sounds.rs"]
@@ -680,12 +680,12 @@ context = { "crates/teams-signin/src/lib.rs" = "4a1e945bdc0dd37fe778761b83df5384
 [unmapped_sources_windows."crates/teams-ui/src/notify/linux.rs"]
 sha256 = "bb68f1d1edbd80c24d20621a24b2feb9962bd78426a225ba3a7f58ef64016eac"
 reason = "Linux-only freedesktop notification D-Bus transport; notify.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b", "crates/teams-ui/src/notify.rs" = "36dec2829132058429a178df6cdb794878df4e4ac167a49eb17ceaebc1e45926" }
+context = { "crates/teams-ui/src/lib.rs" = "520b08a5cd44579b3f0dbb81934996d1fb79f922b6817d06001da4c41ec11105", "crates/teams-ui/src/notify.rs" = "662b601c7316eeee90b49b2aba9918c53d0c6bb503ebd564ce8720d44af09cc1" }
 
 [unmapped_sources_windows."crates/teams-ui/src/tray/linux.rs"]
 sha256 = "54d33b118d8468d4f17afb72d7acb8b6d0e32b6a51704b2970935db6c1947def"
 reason = "Linux-only StatusNotifierItem, D-Bus menu and launcher unread transport; tray.rs selects this module only under cfg(target_os = \"linux\"), so it is absent from native Windows compilation and remains required on Linux"
-context = { "crates/teams-ui/src/lib.rs" = "5a1e19468f96a26c13e256e5f064b208c709af0de8d241c8b33e14bff30d438b", "crates/teams-ui/src/tray.rs" = "e0b6b3f353d8832d1626b947d1e30fdadfbe1e18e2d1cc34f0258ca8f54d0e1f" }
+context = { "crates/teams-ui/src/lib.rs" = "520b08a5cd44579b3f0dbb81934996d1fb79f922b6817d06001da4c41ec11105", "crates/teams-ui/src/tray.rs" = "30a48678d4dce2ab872fd9d7328700db0c15f83df2c9daeb09cbf970e28f994d" }
 
 [unmapped_sources_windows."crates/ngteams/src/ctl/socket/unix.rs"]
 sha256 = "ea79c3378f2968223f72f282f2514e5cd6cb8ff57c9d0dc46b9130aa2b7bc50e"
@@ -847,11 +847,11 @@ sha256 = "5bcfa3e5c3fd4f2aef28601169cf9c28202f11019faf3635a0cce3799e095e85"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/settings.rs"]
-sha256 = "64a23b6434ff293f97045a18da7979ce25e9568f9cbaf352bd6f984cf1cc628c"
+sha256 = "e02d2dd6eb639109639930e41797819568b6d43e0d59a73f6b14af09af0bc226"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/shell.rs"]
-sha256 = "5135d01c0a2790fe6a1b42b93df615b89a3b8bf508f8f25ec5b0e6b93e773d15"
+sha256 = "89174038257dcc05f08f443f6613e2ba472ea66286fe030deeb769c9d1809c65"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/teams.rs"]
