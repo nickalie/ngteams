@@ -134,7 +134,7 @@ class SrvAliasTests(unittest.TestCase):
         target = mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "target")})
         target.start()
         self.addCleanup(target.stop)
-        no_gstreamer = mock.patch.object(RUNNER, "gstreamer_links", return_value=[])
+        no_gstreamer = mock.patch.object(RUNNER, "worker_gstreamer", return_value=None)
         no_gstreamer.start()
         self.addCleanup(no_gstreamer.stop)
 
@@ -181,19 +181,18 @@ class SrvAliasTests(unittest.TestCase):
             self.assertRaises(OSError, RUNNER.serve, "srv-a", 60)
         broker.terminate.assert_called_once()
         self.assertFalse((self.root / "lab" / ".runs" / "srv-a" / "holder.pid").exists())
-        self.assertFalse(signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
     def test_the_server_of_any_checkout_on_the_shared_srv_data_is_the_runner_s(self):
-        (RUNNER.srv_dir() / "server.pid").write_text("4242\n")
         config = RUNNER.srv_dir() / "server.toml"
         for command, known in [
-            (f"/other/checkout/target/lab/debug/ngteams-server --config {config} serve\n", True),
-            (f"{RUNNER.target() / 'ngteams-server'} --config {config} serve\n", True),
-            (f"/other/checkout/target/lab/debug/ngteams-server --config /elsewhere/server.toml serve\n", False),
-            ("/usr/bin/some-other-program\n", False),
+            (f"/other/checkout/target/lab/debug/ngteams-server --config {config} serve", True),
+            (f"{RUNNER.target() / 'ngteams-server'} --config {config} serve", True),
+            ("/other/checkout/target/lab/debug/ngteams-server --config /elsewhere/server.toml serve", False),
+            ("/usr/bin/some-other-program", False),
         ]:
+            listed = f"    1 /sbin/launchd\n 4242 {command}\n"
             with self.subTest(command=command), \
-                    mock.patch.object(RUNNER.subprocess, "run", return_value=mock.Mock(stdout=command)):
+                    mock.patch.object(RUNNER.subprocess, "run", return_value=mock.Mock(stdout=listed)):
                 self.assertEqual(RUNNER.srv_pid(), 4242 if known else None)
 
     def test_a_srv_alias_without_the_server_build_starts_nothing(self):
