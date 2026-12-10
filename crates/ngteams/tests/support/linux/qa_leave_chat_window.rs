@@ -733,6 +733,10 @@ impl Walk<'_> {
             format!("the flyout's Leave sent {sent:?} leaves, not 1")
         });
         thread::sleep(Duration::from_secs(1));
+        let sent = self.leaves(&chat)?;
+        expect(sent == 1, || {
+            format!("the flyout's Leave sent {sent} leaves in the end, not 1")
+        });
         expect(self.removals(&chat)?.is_empty(), || {
             "the box off, a removal went too".to_owned()
         });
@@ -851,6 +855,11 @@ impl Walk<'_> {
         let removed = wait_until(WAIT, || self.removals(&chat).ok().filter(|bodies| !bodies.is_empty()));
         expect(removed.as_ref().is_some_and(|bodies| bodies.len() == 1), || {
             format!("the ticked box sent {removed:?}, not one removal")
+        });
+        thread::sleep(Duration::from_secs(1));
+        let (sent, removed) = (self.leaves(&chat)?, self.removals(&chat)?.len());
+        expect(sent == 1 && removed == 1, || {
+            format!("the ticked box sent {sent} leaves and {removed} removals in the end, not 1 each")
         });
         self.expect_removed(&chat, "the ticked box takes the chat out of the list")?;
         self.shots("removed-ticked")?;

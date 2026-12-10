@@ -234,7 +234,8 @@ pub struct ChatPeople {
     /// The chat (empty for a new group chat not made yet).
     chat: String,
     of: PeopleOf,
-    /// The account first, then the others as the store lists them (a 1:1 chat's partner when it lists nobody else);
+    /// The account first unless it left the chat, then the others as the store lists them (a 1:1 chat's partner when it
+    /// lists nobody else);
     /// a group chat's bots are in `agents`, not here.
     members: Vec<Person>,
     /// A group chat's bots, with their apps as the engine finds them.
@@ -415,7 +416,6 @@ impl ChatPeople {
     fn load(&mut self, mut draft: Vec<Recipient>, cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
         let me = core.me().to_owned();
-        let left = self.left(cx);
         let (chat, of) = (self.chat.clone(), self.of);
         let partner = self.partner.clone();
         // a read again asks only the presence of the people it didn't show before
@@ -431,6 +431,8 @@ impl ChatPeople {
                     .map(|member| member.mri)
                     .collect()
             };
+            // the read itself says if the account left: the chat list's row may not have caught up with it yet
+            let left = of == PeopleOf::Group && !mris.is_empty() && !mris.contains(&me);
             mris.retain(|mri| *mri != me);
             let agents = if of == PeopleOf::Group {
                 agents_out_of(core.as_ref(), &mut mris).await

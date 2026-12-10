@@ -1046,7 +1046,29 @@ fn a_group_chat_s_flyout_leaves_it_after_the_dialog_and_the_chat_stays_without_i
     assert_eq!(main(&shell, cx), Main::Chat(TALK.to_owned()));
 
     left_talk(&rig, cx);
+    rig.core.presence_asked.lock().unwrap().clear();
     shows_talk_left(&shell, cx);
+    // the flyout opened again asks the presence of the others it lists, not of the account
+    let asked = rig.core.presence_asked.lock().unwrap().clone();
+    assert!(
+        asked.iter().any(|mri| mri == LAB_B) && asked.iter().any(|mri| mri == LAB_C),
+        "{asked:?}"
+    );
+    assert!(!asked.iter().any(|mri| mri == LAB_A), "{asked:?}");
+}
+
+/// Another member takes the account out while the flyout is open: the flyout follows the read, not the chat list's
+/// row, which catches up later.
+#[test]
+fn an_open_flyout_drops_the_account_taken_out_on_another_device() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    assert_eq!(listed_people(&shell, cx), [LAB_A, LAB_B, LAB_C]);
+
+    left_talk(&rig, cx);
+    assert_eq!(listed_people(&shell, cx), [LAB_B, LAB_C]);
 }
 
 /// The store took a out of `TALK`: the chat stays open, its box says why it takes nothing, no pencil, no Leave again.
