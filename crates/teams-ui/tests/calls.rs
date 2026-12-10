@@ -4963,6 +4963,11 @@ fn deck(kind: teams_core::ContentKind) -> teams_core::MeetingState {
     }
 }
 
+/// Whether the deck's title is the one of kind `shown`, not of kind `hidden`.
+fn titled(stage: &mut VisualTestContext, shown: &str, hidden: &str) -> bool {
+    drawn(stage, &format!("call-content-title-{shown}")) && !drawn(stage, &format!("call-content-title-{hidden}"))
+}
+
 #[test]
 fn a_deck_presented_in_a_meeting_takes_the_stage_its_presenter_first_beside_it_until_it_stops() {
     let rig = calling();
@@ -4990,7 +4995,11 @@ fn a_deck_presented_in_a_meeting_takes_the_stage_its_presenter_first_beside_it_u
     meeting(&rig, deck(teams_core::ContentKind::PowerPoint));
     draw(stage);
     assert!(drawn(stage, "call-share-stage") && drawn(stage, "call-content"));
-    assert!(drawn(stage, "call-content-mark glyph") && drawn(stage, "call-content-presenter"));
+    assert!(
+        drawn(stage, "call-content-mark glyph")
+            && drawn(stage, "call-content-presenter")
+            && titled(stage, "powerpoint", "other")
+    );
     assert!(drawn(stage, "call-share-strip") && drawn(stage, "call-participant-self"));
     let presenter = stage.debug_bounds("call-participant-1").expect("c's tile");
     let other = stage.debug_bounds("call-participant-0").expect("b's tile");
@@ -5010,7 +5019,9 @@ fn a_deck_presented_in_a_meeting_takes_the_stage_its_presenter_first_beside_it_u
     click(stage, "call-view-gallery");
     // content of another kind is a share all the same
     meeting(&rig, deck(teams_core::ContentKind::Other));
-    assert!(drawn(stage, "call-content") && drawn(stage, "call-content-mark glyph"));
+    assert!(
+        drawn(stage, "call-content") && drawn(stage, "call-content-mark glyph") && titled(stage, "other", "powerpoint")
+    );
     // a screen shared meanwhile shows instead of the deck
     rig.send(Event::CallRemoteShare {
         call: call(1),

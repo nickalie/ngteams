@@ -188,7 +188,7 @@ impl CallStage {
     ) -> AnyElement {
         let call = active.id.get();
         // content a meeting's presenter shows, while no screen is shared
-        let deck = active.meeting.content.as_ref().filter(|_| !active.remote_share);
+        let deck = active.presented_content();
         // who presents it, else who the roster says shares (a group call's), else the far end
         let sharing = active.presenter();
         let sharer_tile = tiles

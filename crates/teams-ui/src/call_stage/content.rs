@@ -11,6 +11,10 @@ use teams_proto::chat::FileKind;
 /// who presents what, and that the slides show in Teams on the web; the presenter named at its bottom left, as a
 /// screen share names its sharer.
 pub(super) fn presented(share: &ContentShare, presenter: SharedString, palette: Palette) -> AnyElement {
+    let title_id = match share.kind {
+        ContentKind::PowerPoint => "call-content-title-powerpoint",
+        ContentKind::Other => "call-content-title-other",
+    };
     let (title, mark) = match share.kind {
         ContentKind::PowerPoint => (
             // the product's name, as Teams keeps it in every language
@@ -54,7 +58,7 @@ pub(super) fn presented(share: &ContentShare, presenter: SharedString, palette: 
                 .child(div().pb_2().child(mark))
                 .child(
                     div()
-                        .debug_selector(|| "call-content-title".to_owned())
+                        .debug_selector(move || title_id.to_owned())
                         .text_lg()
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(palette.foreground))

@@ -146,6 +146,17 @@ pub(crate) struct Meeting {
     // Captions and meeting modes read the same merged roster and endpoint selection.
     pub(crate) services: teams_proto::captions::CaptionRoster,
     own_version: Option<u64>,
+    /// A `conversationUpdate` told of the content share: a start's or join's answer, which may come after it, is older.
+    content_updated: bool,
+}
+
+/// Where what [`Meeting::conversation`] takes came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// A `conversationUpdate` delivery.
+    Update,
+    /// A start's or a join's answer.
+    Answer,
 }
 
 /// What a `conversationUpdate` (or a start's answer) tells of the meeting, each part only where it says it.
@@ -230,7 +241,7 @@ fn recorder(metadata: Option<&Value>) -> (Option<Recording>, Option<Transcriptio
 
 impl Meeting {
     /// Takes what a `conversationUpdate` (or a start's answer) `body` tells; whether the state changed.
-    pub(crate) fn conversation(&mut self, cloud: &teams_proto::Cloud, body: &[u8]) -> bool {
+    pub(crate) fn conversation(&mut self, cloud: &teams_proto::Cloud, body: &[u8], told: Told) -> bool {
         let Some(ConversationUpdate {
             timer,
             locked,
@@ -259,8 +270,13 @@ impl Meeting {
         if let Some(options) = options {
             self.state.options = self.state.options.updated(options);
         }
+        if told == Told::Update && !matches!(content, ContentTold::Unsaid) {
+            self.content_updated = true;
+        }
         match content {
             ContentTold::Unsaid => {}
+            // an answer handled after an update may name a share that update already ended
+            _ if told == Told::Answer && self.content_updated => {}
             ContentTold::Shares(share) => self.state.content = Some(share),
             ContentTold::Nothing => self.state.content = None,
         }
@@ -353,7 +369,7 @@ impl Calls {
     /// A `conversationUpdate` at the call's own callback: the meeting's state told when it changed.
     pub(crate) fn conversation_updated(&mut self, delivery: &Delivery) {
         let cloud = self.cloud.clone();
-        self.meeting_told(|meeting| meeting.conversation(&cloud, &delivery.body));
+        self.meeting_told(|meeting| meeting.conversation(&cloud, &delivery.body, Told::Update));
     }
 
     /// A roster update's word on the account itself: the meeting's state told when it changed.
@@ -425,7 +441,7 @@ impl Calls {
     /// A start's or a join's answer, as the conversation it is: what it tells of the meeting.
     pub(crate) fn meeting_answered(&mut self, body: &[u8]) {
         let cloud = self.cloud.clone();
-        self.meeting_told(|meeting| meeting.conversation(&cloud, body));
+        self.meeting_told(|meeting| meeting.conversation(&cloud, body, Told::Answer));
         if let Ok(answer) = serde_json::from_slice::<Value>(body)
             && let Some(roster) = answer.get("roster")
         {
@@ -458,5 +474,31 @@ impl Calls {
             call.caption_thread = Some(chat.clone());
             self.out.event(CallEvent::GroupChat { call: call.id, chat });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn modalities(share: bool) -> Vec<u8> {
+        let share = share.then(|| json!({"sessionId": "s1", "presenter": {"id": "8:orgid:synthetic-b"}}));
+        json!({"activeModalities": {"contentSharing": share}})
+            .to_string()
+            .into_bytes()
+    }
+
+    #[test]
+    fn a_join_answer_handled_after_an_update_does_not_bring_back_a_share_it_ended() {
+        let cloud = teams_proto::Cloud::Microsoft;
+        let mut meeting = Meeting::default();
+        assert!(meeting.conversation(&cloud, &modalities(true), Told::Answer));
+        assert!(meeting.state.content.is_some(), "an answer first is taken");
+        assert!(meeting.conversation(&cloud, &modalities(false), Told::Update));
+        assert!(!meeting.conversation(&cloud, &modalities(true), Told::Answer));
+        assert_eq!(meeting.state.content, None);
+        assert!(meeting.conversation(&cloud, &modalities(true), Told::Update));
+        assert!(meeting.state.content.is_some(), "a later update still starts one");
     }
 }

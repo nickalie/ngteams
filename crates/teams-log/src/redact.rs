@@ -40,8 +40,9 @@ pub const OPAQUE_RUN: usize = 100;
 /// reconnect's credential), the registrar's push encryption key (`aesKey`), a SAS link's `sig`, a meeting's
 /// `passcode`, a SharePoint pre-authenticated link's `tempauth` (a file thumbnail's link Graph hands out), a signed or
 /// keyed link's `key`, `apikey` or `api_key`, and a meeting recording's part's signed item address (`docId`) and
-/// playback session (`PlaybackSessionData`), as the media transform service's addresses carry them.
-const SECRET_NAMES: [&str; 14] = [
+/// playback session (`PlaybackSessionData`), as the media transform service's addresses carry them, and a meeting's
+/// content share's `identifier` (base64 JSON whose file link carries a `tempauth`, out of the name rules' reach).
+const SECRET_NAMES: [&str; 15] = [
     "authorization",
     "proxy-authorization",
     "cookie",
@@ -56,6 +57,7 @@ const SECRET_NAMES: [&str; 14] = [
     "api_key",
     "docid",
     "playbacksessiondata",
+    "identifier",
 ];
 
 /// Words a credential's name holds, wherever in the name (`X-Skypetoken`, `skypeToken`, `refresh_token`,
@@ -391,24 +393,19 @@ const MAX_INFLATED: u64 = 16 * 1024 * 1024;
 
 /// A Trouter delivery whose headers say its `body` is gzip'd base64 (`X-Microsoft-Skype-Content-Encoding: gzip`, a
 /// call's roster and its other deliveries) gets that body inflated, to be redacted as the JSON it is; one that doesn't
-/// inflate to JSON stays as it came, for the last pass to take whole.
+/// inflate to JSON is redacted whole (the last pass would leave the parts of its base64 between `/`s).
 fn inflate_gzipped_body(fields: &mut serde_json::Map<String, Value>) {
-    let gzipped = fields
-        .get("headers")
-        .and_then(Value::as_object)
-        .is_some_and(|headers| {
-            headers.iter().any(|(name, value)| {
-                name.eq_ignore_ascii_case("x-microsoft-skype-content-encoding")
-                    && value.as_str().is_some_and(|value| value.eq_ignore_ascii_case("gzip"))
-            })
-        });
+    let gzipped = fields.get("headers").and_then(Value::as_object).is_some_and(|headers| {
+        headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("x-microsoft-skype-content-encoding")
+                && value.as_str().is_some_and(|value| value.eq_ignore_ascii_case("gzip"))
+        })
+    });
     if !gzipped {
         return;
     }
-    if let Some(Value::String(body)) = fields.get_mut("body")
-        && let Some(inflated) = gunzip_base64(body)
-    {
-        *body = inflated;
+    if let Some(Value::String(body)) = fields.get_mut("body") {
+        *body = gunzip_base64(body).unwrap_or_else(|| format!("{UNREADABLE} ({} bytes)", body.len()));
     }
 }
 

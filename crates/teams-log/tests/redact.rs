@@ -466,13 +466,26 @@ fn a_gzipped_delivery_body_is_logged_inflated_and_redacted_as_json() {
         shown.contains(r#"{\"direction\":\"sendonly\",\"label\":\"applicationsharing-video\",\"sourceId\":212}"#),
         "{shown}"
     );
-    // inflated text that isn't JSON stays gzip'd, so the last pass takes it whole as before
+    // a content share's identifier: base64 JSON with `/`s, whose parts between them the last pass would leave
+    let identifier = "eyJ0eXBlIjoicHB0eCIsImZpbGVHZXRVcmwiOiJodHRwczovL2NvbnRvc28tbXkuc2hhcmVwb2ludC5jb20v\
+                      ZG93bmxvYWQuYXNweD90ZW1wYXV0aD1zeW50aGV0aWMifQ/abc/def+ghijklmnopqrstuvwxyz0123456789";
+    let conversation =
+        format!(r#"{{"activeModalities":{{"contentSharing":{{"sessionId":"s","identifier":"{identifier}"}}}}}}"#);
+    let delivery = serde_json::json!({
+        "id": 10, "method": "POST", "url": "/v4/f/AbC-dE_1/callAgent/x/conversation/conversationUpdate/",
+        "headers": {"X-Microsoft-Skype-Content-Encoding": "gzip"}, "body": gzip_base64(&conversation),
+    });
+    let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
+    assert!(shown.contains(r#"\"identifier\":\"[redacted]\""#), "{shown}");
+    assert!(!shown.contains("eyJ0eXBl") && !shown.contains("ghijklmnop"), "{shown}");
+    // inflated text that isn't JSON is redacted whole
     let delivery = serde_json::json!({
         "id": 11, "method": "POST", "url": "/v4/f/AbC-dE_1/x", "headers": {"X-Microsoft-Skype-Content-Encoding": "gzip"},
         "body": gzip_base64(&format!("not json, token {token} {}", "padding ".repeat(30))),
     });
     let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
     assert!(!shown.contains(&token) && !shown.contains("not json"), "{shown}");
+    assert!(shown.contains(UNREADABLE), "{shown}");
     // a body that says gzip and isn't stays as it came, and the last pass still takes its long run
     let garbage = "A".repeat(200);
     let delivery = serde_json::json!({

@@ -22,6 +22,7 @@ the paged part. Nine tiles a page matches its nine receiving lines: paging (and 
 
 To do: capture browser Teams in a large lab call (how many tiles, the overflow tile and what clicking it does, whether
 Large gallery exists in the browser and how many receiving lines it offers then), then build the same: the visible
-tiles to match the receiving lines, the overflow tile, and Large gallery if the browser has it. Whether the mixer takes
+tiles to match the receiving lines, the overflow tile, and Large gallery if the browser has it. Until then a camera that never speaks gets no line while the lines are all held by cameras that are on; paging is
+what lets the user bring it up. Whether the mixer takes
 more than nine receiving lines is not known; check it before raising `GROUP_SLOTS`. The lab has three accounts, so a
 live check of more than three cameras needs the mock or the own server's mixer.

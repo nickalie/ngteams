@@ -229,11 +229,17 @@ impl ActiveCall {
         self.remote_share || self.meeting.content.is_some()
     }
 
+    /// The content a meeting's presenter shares, when the stage shows it: a shared screen takes precedence.
+    #[must_use]
+    pub fn presented_content(&self) -> Option<&teams_core::ContentShare> {
+        self.meeting.content.as_ref().filter(|_| !self.remote_share)
+    }
+
     /// Who presents what the stage shows: the presenter of the content shared while no screen is, else whoever the
     /// roster says shares their screen.
     #[must_use]
     pub fn presenter(&self) -> Option<&str> {
-        match self.meeting.content.as_ref().filter(|_| !self.remote_share) {
+        match self.presented_content() {
             Some(share) => Some(share.presenter.as_str()),
             None if self.remote_share => self
                 .view

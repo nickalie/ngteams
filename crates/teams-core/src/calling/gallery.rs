@@ -4,7 +4,7 @@
 //! - **The participants** are the roster's (`teams_call::Participant`, the account left out), in the order they came.
 //! - **Whose video goes where** (a group call's): each receiving line ([`super::GROUP_SLOTS`] of them, numbered from
 //!   1 as the media numbers its video lines) shows one participant's video. A participant keeps its line while it is
-//!   in the call and its video source stays the same; a free line goes to the next participant without one, those
+//!   in the call with the same video source, until a speaker takes it (below); a free line goes to the next participant without one, those
 //!   whose camera is on first, then those who spoke last. As in Teams, video follows who speaks: one whose camera is
 //!   on and who has no line takes the line of one whose camera is off, or, once the mixer names it a speaker, the
 //!   line of whoever spoke longest ago (or never). What the lines are to show goes to the mixer as source requests
@@ -101,6 +101,8 @@ pub(super) struct Gallery {
     dominant: Option<i64>,
     /// Who spoke, by MRI, the newest first: who of them a line shows.
     spoke: Vec<String>,
+    /// The mixer's latest speaker history, by audio source id: named again once the roster knows a source.
+    history: Vec<i64>,
     /// Until when the far end (a 1:1 call's) and the account are speaking.
     far_until: Option<Instant>,
     near_until: Option<Instant>,
@@ -143,6 +145,7 @@ impl Gallery {
             }
         }
         self.participants = participants;
+        self.rank_speakers();
         started
     }
 
@@ -224,7 +227,14 @@ impl Gallery {
     /// Who the mixer says spoke, newest first (a group call's).
     pub(super) fn speakers(&mut self, history: &[i64]) {
         self.dominant = history.first().copied();
-        let named: Vec<String> = history
+        history.clone_into(&mut self.history);
+        self.rank_speakers();
+    }
+
+    /// The mixer's latest history put first in who spoke, each source the roster names.
+    fn rank_speakers(&mut self) {
+        let named: Vec<String> = self
+            .history
             .iter()
             .filter_map(|source| {
                 self.participants
@@ -532,9 +542,15 @@ mod tests {
         gallery.assign();
         assert_eq!(shown(&gallery), named(&["8:orgid:b", "8:orgid:c"]));
         // nobody spoke: a waiting camera takes no line
-        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 11), SourceRequest::camera(6, 21)]);
+        assert_eq!(
+            gallery.assign(),
+            vec![SourceRequest::camera(5, 11), SourceRequest::camera(6, 21)]
+        );
         gallery.speakers(&[40]);
-        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 41), SourceRequest::camera(6, 21)]);
+        assert_eq!(
+            gallery.assign(),
+            vec![SourceRequest::camera(5, 41), SourceRequest::camera(6, 21)]
+        );
         assert_eq!(shown(&gallery), named(&["8:orgid:e", "8:orgid:c"]));
         gallery.speakers(&[30, 40]);
         gallery.assign();
@@ -569,6 +585,19 @@ mod tests {
         gallery.speakers(&[10]);
         assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, -1)]);
         assert_eq!(shown(&gallery), named(&["8:orgid:c"]));
+    }
+
+    #[test]
+    fn a_speaker_the_roster_names_only_later_still_takes_a_line() {
+        let mut gallery = Gallery::new(true, true);
+        gallery.set_participants(vec![participant("8:orgid:b", 10)]);
+        gallery.set_slots(vec![Some(5)]);
+        gallery.assign();
+        // d speaks before its roster entry comes: the history names a source nobody has yet
+        gallery.speakers(&[30]);
+        gallery.set_participants(vec![participant("8:orgid:b", 10), participant("8:orgid:d", 30)]);
+        assert_eq!(gallery.assign(), vec![SourceRequest::camera(5, 31)]);
+        assert_eq!(shown(&gallery), named(&["8:orgid:d"]));
     }
 
     #[test]
