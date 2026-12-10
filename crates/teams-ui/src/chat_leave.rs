@@ -29,7 +29,7 @@ use teams_store::OutboxState;
 use crate::bridge::Core;
 use crate::icons::{Spinning as _, selected_by};
 use crate::l10n::tr;
-use crate::sending::settled_row;
+use crate::sending::settled_row_unowned;
 use crate::team_dialogs::{TeamDialogEvent, buttons, problem, selected_by_full, surface, title};
 use crate::theme;
 use crate::trace::{TraceLine, ViewTrace};
@@ -164,8 +164,7 @@ impl LeaveChatDialog {
                     }
                 }
                 if remove && outcome != Outcome::NotLeft {
-                    let action = Action::RemoveChatHistory { conversation: chat };
-                    outcome = if sent(core.as_ref(), core.write(action), cx).await {
+                    outcome = if removed(core.as_ref(), chat, cx).await {
                         Outcome::Done { removed: true }
                     } else {
                         Outcome::NotRemoved
@@ -255,9 +254,19 @@ async fn left(core: &dyn Core, leave: Action, cx: &AsyncWindowContext) -> bool {
     }
 }
 
-/// Whether the outbox sent the row `reply` names.
+/// Whether the chat's history is gone: the outbox sent its removal, or the store no longer holds the chat (an earlier
+/// removal whose outcome wasn't known, or a catch-up that forgot it with the removal's row).
+async fn removed(core: &dyn Core, chat: String, cx: &AsyncWindowContext) -> bool {
+    let removal = Action::RemoveChatHistory {
+        conversation: chat.clone(),
+    };
+    sent(core, core.write(removal), cx).await || matches!(core.conversation(chat).await, Ok(None))
+}
+
+/// Whether the outbox sent the row `reply` names. The watch ends once the engine stopped (a sign-out), so the dialog
+/// can close.
 async fn sent(core: &dyn Core, reply: Reply<teams_store::OutboxEntry>, cx: &AsyncWindowContext) -> bool {
-    settled_row(core, reply, cx.background_executor())
+    settled_row_unowned(core, reply, cx.background_executor())
         .await
         .is_some_and(|row| row.state == OutboxState::Sent)
 }

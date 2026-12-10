@@ -4172,7 +4172,8 @@ where
     }
 
     /// A message delivered (new, or changed): stored as a sync would store it, its conversation added first when the
-    /// store doesn't know it, and synced after. One that doesn't reach the store is missed ([`Core::missed`]).
+    /// store doesn't know it, and synced after; one the store forgot comes back only for a message after the forget
+    /// ([`Core::add_if_unknown`]). One that doesn't reach the store is missed ([`Core::missed`]).
     async fn on_message(
         &mut self,
         conversation: String,
@@ -4194,7 +4195,7 @@ where
         {
             self.inbox.teams().note_activity();
         }
-        let added = match self.add_if_unknown(&conversation).await {
+        let added = match self.add_if_unknown(&conversation, Some(message)).await {
             Ok(Known::Forgotten) => return,
             Ok(known) => known == Known::Added,
             Err(error) => return self.missed("adding a delivery's conversation", error),
@@ -4262,13 +4263,20 @@ where
     }
 
     /// Adds a conversation the store doesn't know (a thread read); whether it did. One the store forgot (deleted, or
-    /// its history removed) isn't read again for a push, which may only echo the forget: the next catch-up's list
-    /// tells whether it came back.
-    async fn add_if_unknown(&mut self, conversation: &str) -> Result<Known, EngineError> {
+    /// its history removed) is read again only for a `pushed` message after the forget
+    /// ([`crate::sync::brings_back`]); any other push may only echo the forget, and the next catch-up's list tells
+    /// whether it came back.
+    async fn add_if_unknown(
+        &mut self,
+        conversation: &str,
+        pushed: Option<&chat::Message>,
+    ) -> Result<Known, EngineError> {
         if self.store.conversation(conversation)?.is_some() {
             return Ok(Known::Stored);
         }
-        if self.store.forgotten_thread(conversation)?.is_some() {
+        if let Some(forgotten) = self.store.forgotten_thread(conversation)?
+            && !pushed.is_some_and(|message| crate::sync::brings_back(&forgotten, message, self.me()))
+        {
             self.catch_up_later();
             return Ok(Known::Forgotten);
         }
@@ -4291,14 +4299,14 @@ where
     }
 
     /// A conversation changed: one the store doesn't know is added and synced (missed when it can't be, [`Core::missed`]),
-    /// and told as the reads' change ([`Core::brought`]); the rest comes with the next catch-up.
+    /// and told as the reads' change ([`Core::brought`]); one it forgot, and the rest, come with the next catch-up.
     async fn on_conversation(&mut self, conversation: String) {
         // the service's stream of blocked messages' copies is no chat: its thread can't be read
         if chat::is_generic_stream(&conversation) {
             return;
         }
         self.notice(&conversation);
-        match self.add_if_unknown(&conversation).await {
+        match self.add_if_unknown(&conversation, None).await {
             Ok(Known::Added) => {
                 if let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
                     self.missed("syncing a new conversation", error);

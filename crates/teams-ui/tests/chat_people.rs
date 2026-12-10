@@ -1210,3 +1210,48 @@ fn a_leave_the_engine_finds_made_already_goes_on_to_the_history() {
     assert!(!leave_dialog(cx));
     assert_eq!(main(&shell, cx), Main::Nothing);
 }
+
+#[test]
+fn a_removal_counts_once_the_store_no_longer_holds_the_chat_and_not_while_it_does() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    left_talk(&rig, cx);
+    // the removal fails while the store still holds the chat
+    let failed = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Failed);
+    rig.core.write_answers.lock().unwrap().push_back(failed);
+    click(cx, "chat-header-more");
+    click(cx, "chat-header-remove-history");
+    click(cx, "chat-leave-ok");
+    assert!(leave_dialog(cx));
+    assert!(cx.debug_bounds("chat-leave-problem").is_some());
+
+    // an earlier removal went after all: the engine finds no chat, the store holds none
+    rig.core.conversations.lock().unwrap().retain(|chat| chat.id != TALK);
+    rig.core
+        .write_errors
+        .lock()
+        .unwrap()
+        .push_back(teams_core::EngineError::NotAChat);
+    click(cx, "chat-leave-ok");
+    assert!(!leave_dialog(cx));
+    assert_eq!(main(&shell, cx), Main::Nothing);
+}
+
+#[test]
+fn a_leave_still_to_go_when_the_engine_stops_lets_the_dialog_close() {
+    let rig = seeded();
+    let waiting = common::outbox_row(7, OutboxKind::LeaveChat, OutboxState::Pending);
+    rig.core.write_answers.lock().unwrap().push_back(waiting);
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    click(cx, "chat-leave-ok");
+    *rig.core.stopped.lock().unwrap() = true;
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!leave_dialog(cx));
+}

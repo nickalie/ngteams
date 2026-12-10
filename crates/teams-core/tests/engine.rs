@@ -5809,3 +5809,45 @@ async fn a_leave_made_while_a_client_was_closed_reaches_its_people_with_the_next
     assert_eq!(members_of(&b, &chat).await, others);
     b.shutdown();
 }
+
+#[tokio::test]
+async fn a_chat_whose_history_was_removed_comes_back_live_with_a_message_after_the_account_is_added_again() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let mut b = native(&lab, LAB_B, How::default());
+    b.ready().await;
+    for action in [
+        Action::LeaveChat {
+            conversation: chat.clone(),
+        },
+        Action::RemoveChatHistory {
+            conversation: chat.clone(),
+        },
+    ] {
+        let row = a.write(action).await;
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+    }
+    lab.trouter.deliver_chat(LAB_B, &left_delivery(&chat, LAB_A));
+    b.event(|event| {
+        matches!(event, Event::ConversationChanged { conversation } if *conversation == chat).then_some(())
+    })
+    .await;
+    let added = b
+        .write(Action::AddMembers {
+            conversation: chat.clone(),
+            members: vec![Mri::new(LAB_A)],
+            history: ChatHistory::All,
+        })
+        .await;
+    assert_eq!(added.state, OutboxState::Sent, "{added:?}");
+
+    let sent = b.send(&chat, "made-up words after the return").await;
+    let (_, _, message) = a.message_event(&chat, &id_of(&sent)).await;
+    assert_eq!(message.conversation_id, chat);
+    let stored = a.handle.conversations(100).await.unwrap();
+    assert!(stored.iter().any(|conversation| conversation.id == chat), "back");
+    a.shutdown();
+    b.shutdown();
+}
