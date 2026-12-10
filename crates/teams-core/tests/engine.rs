@@ -5855,6 +5855,7 @@ async fn a_leave_whose_people_read_failed_in_a_catch_up_is_taken_by_the_next_one
     assert_eq!(members_of(&b, &chat).await.len(), 3);
     b.shutdown();
 
+    lab.mock.post_as(LAB_C, &chat, "<p>after the leave</p>").unwrap();
     let mut b = try_native_in(&lab, LAB_B, How::default(), dir).unwrap();
     b.ready().await;
     let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];

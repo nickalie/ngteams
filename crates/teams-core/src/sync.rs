@@ -852,9 +852,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     }
 
     /// A conversation kept to be synced again that the list didn't bring: its messages, and a chat's or a meeting
-    /// chat's members read again as a thread, a roster of the stored version too ([`Store::refresh_members`]): what the
-    /// list said of it was stored when it brought it ([`CatchUp::catch_up_conversation`]), so a leave it showed shows no
-    /// more.
+    /// chat's members read again ([`CatchUp::reread_members`]): what the list said of it was stored when it brought it
+    /// ([`CatchUp::catch_up_conversation`]).
     async fn resync(&self, store: &mut Store, id: &str) -> Result<Synced, CatchUpError> {
         let synced = match self.completed(id) {
             Some(synced) => synced,
@@ -864,9 +863,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             .conversation(id)?
             .is_some_and(|stored| keeps_stored_members(&stored.kind));
         if chat {
-            let reads = ChatReads::new(&self.client);
-            let thread = self.waiting(store, reads.thread(id)).await?;
-            self.put_roster(store, &thread, Store::refresh_members)?;
+            self.reread_members(store, id).await?;
         }
         Ok(synced)
     }
@@ -1453,7 +1450,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let members = if left {
             Ok(())
         } else {
-            self.refresh_members(store, listed, changed, retried).await
+            self.refresh_members(store, listed, retried).await
         };
         let synced = messages?;
         members?;
@@ -1779,16 +1776,14 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
 
     /// A chat's members, read as a thread when the list's `rosterVersion` is newer than the stored one, or there is
     /// none stored, or the list's can't be read (it may be newer). A list without one keeps the stored members. A
-    /// group chat whose listing `changed` and whose last message is a member event is read again even at the same
-    /// roster version, which a leave doesn't move, as a push of it is ([`CatchUp::reread_members`]); the account's own
-    /// leave only takes it out of the people. One an earlier catch-up kept to be synced again (`retried`) is read
-    /// again too: the listing that showed what it missed is stored already, so this one doesn't show it. Channels and the other conversations that are no chat or meeting chat
-    /// keep none.
+    /// group chat whose last message is a member event, or that an earlier catch-up kept to be synced again
+    /// (`retried`), is read again even at the same roster version, which a leave doesn't move, as a push of it is
+    /// ([`CatchUp::reread_members`]); the account's own leave only takes it out of the people. Channels and the other
+    /// conversations that are no chat or meeting chat keep none.
     async fn refresh_members(
         &self,
         store: &mut Store,
         listed: &chat::Conversation,
-        changed: bool,
         retried: bool,
     ) -> Result<(), CatchUpError> {
         if !keeps_members(&listed.kind()) {
@@ -1807,7 +1802,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         if store_kind(&listed.kind()) != ConversationKind::Group {
             return Ok(());
         }
-        match listed.last_message().filter(|last| changed && changes_members(last)) {
+        match listed.last_message().filter(changes_members) {
             Some(last) if removes(&last, self.me.as_str()) => self.remove_me(store, &listed.id),
             Some(_) => self.reread_members(store, &listed.id).await,
             None if retried => self.reread_members(store, &listed.id).await,

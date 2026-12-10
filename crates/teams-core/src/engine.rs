@@ -4247,8 +4247,8 @@ where
     }
 
     /// Someone left a group chat stored before the push, or was added or removed: its people are read again, as the
-    /// push of the thread may not move its roster version (a chat the push added was just read). The account itself gone (it left, or was removed) is only taken out of the
-    /// stored people: it can't read them any more.
+    /// push of the thread may not move its roster version (a chat the push added was just read). The account itself
+    /// gone (it left, or was removed) is only taken out of the stored people: it can't read them any more.
     async fn on_member_event(&mut self, conversation: &str, message: &chat::Message) {
         if !crate::sync::changes_members(message) {
             return;
