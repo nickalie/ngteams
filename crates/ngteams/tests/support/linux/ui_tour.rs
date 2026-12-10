@@ -5124,13 +5124,13 @@ fn hover_last(shell: &Entity<Shell>, own: bool, cx: &mut App) {
     });
 }
 
-/// The posts' view of the channel the shell shows.
 /// The thread open beside the channel's posts.
 fn tour_thread(shell: &Entity<Shell>, cx: &App) -> Option<Entity<teams_ui::ChatView>> {
     let channel = shell.read(cx).channel()?;
     channel.read(cx).thread().map(|(_, view)| view.clone())
 }
 
+/// The posts' view of the channel the shell shows.
 fn channel_posts(shell: &Entity<Shell>, cx: &App) -> Option<Entity<teams_ui::ChatView>> {
     let channel = shell.read(cx).channel()?;
     Some(channel.read(cx).posts().clone())

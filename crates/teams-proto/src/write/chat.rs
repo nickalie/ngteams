@@ -571,7 +571,7 @@ impl UnreadMark {
         message_id: &str,
         client_message_id: impl Into<String>,
     ) -> Option<Self> {
-        let arrival = message_id.parse::<u64>().ok().filter(|id| *id > 0)?;
+        let arrival = arrival_number(message_id)?;
         Some(Self {
             conversation: conversation.into(),
             from: Some((arrival - 1, client_message_id.into())),
@@ -682,7 +682,7 @@ impl Prepared for ThreadUnreadMark {
             headers: Vec::new(),
             method: Method::Put,
             endpoint,
-            body: Some(json!({"chb": self.before})),
+            body: Some(json!({"chb": self.bookmark()})),
         })
     }
 }

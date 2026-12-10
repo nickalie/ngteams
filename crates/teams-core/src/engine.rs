@@ -3536,14 +3536,14 @@ where
     }
 
     /// A thread's mark queued in place of the thread's older pending marks. The store keeps no thread mark: Teams
-    /// shows the channel as read with it.
+    /// shows the channel as read with it. The post is only the thread's id, so a deleted post still takes its mark.
     fn thread_mark(
         &mut self,
         conversation: String,
         post: String,
         message_id: Option<String>,
     ) -> Result<OutboxEntry, EngineError> {
-        self.standing(&conversation, &post)?;
+        stored_in(&self.store, &conversation, &post)?;
         if let Some(id) = &message_id {
             self.standing(&conversation, id)?;
         }
@@ -3553,7 +3553,12 @@ where
             client_message_id: None,
             post: Some(post),
         };
-        let row = enqueue(&mut self.store, &command)?;
+        self.queue_replacing(&command)
+    }
+
+    /// Queues a mark's row in place of the older pending marks of its chat, or of its thread.
+    fn queue_replacing(&mut self, command: &Command) -> Result<OutboxEntry, EngineError> {
+        let row = enqueue(&mut self.store, command)?;
         self.emit(Event::Queued(row.clone()));
         for replaced in replace_older_marks(&mut self.store, &row)? {
             self.emit(Event::Outbox(replaced));
@@ -3564,11 +3569,7 @@ where
     /// Queues a mark's row in place of the chat's older pending marks and keeps its `arrival` (0: no mark) in the
     /// store as of the row's time; a read-only engine keeps nothing, as its row is refused.
     fn queue_mark(&mut self, command: &Command, arrival: i64) -> Result<OutboxEntry, EngineError> {
-        let row = enqueue(&mut self.store, command)?;
-        self.emit(Event::Queued(row.clone()));
-        for replaced in replace_older_marks(&mut self.store, &row)? {
-            self.emit(Event::Outbox(replaced));
-        }
+        let row = self.queue_replacing(command)?;
         if !self.outbox.is_read_only()
             && let Some(conversation) = command.conversation()
         {

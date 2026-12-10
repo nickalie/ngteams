@@ -86,6 +86,10 @@ pub(super) fn router() -> Router<Arc<App>> {
             put(rc_marks::set),
         )
         .route(
+            "/api/chatsvc/{region}/v1/users/{owner}/conversations/{chat}/rcmetadata",
+            get(rc_marks::list),
+        )
+        .route(
             "/api/chatsvc/{region}/v1/users/ME/properties",
             get(properties::user).put(properties::set_user),
         )

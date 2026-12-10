@@ -52,13 +52,14 @@
 //! The commands are the chat writes of `teams-proto` (M1 Task 12): a message post, an edit, a soft delete, a reaction
 //! and taking it back, a link's preview taken off, a read receipt, a new chat and people added to a group chat; the engine (M1 Task 18) builds them from what the user asks
 //! for. Only a message post can be looked for by its `clientmessageid`, so only its row is checked and tried again
-//! after an attempt whose outcome is unknown; any other such row is failed rather than risk doing it twice, except an
-//! unread mark ([`Command::UnreadMark`]): it sets the account's own bookmark as of its time, so a second send does no
-//! harm. After a network error, a token request that got no answer or a 5xx, or a throttle (of the service or the
-//! token service) it stays pending with no limit on its attempts and is tried again after [`RESEND_WAIT`], doubled
+//! after an attempt whose outcome is unknown; any other such row is failed rather than risk doing it twice, except a
+//! chat's unread mark ([`Command::UnreadMark`]): it sets the account's own bookmark as of its time, so a second send
+//! does no harm. A thread's mark has no time, so it is failed too. After a network error, a token request that got no
+//! answer or a 5xx (a chat's mark only), or a throttle (of the service or the token service) an unread mark stays
+//! pending with no limit on its attempts and is tried again after [`RESEND_WAIT`], doubled
 //! for each attempt up to [`RESEND_MAX_WAIT`] (or after a longer wait the throttle asks for), however long the network
-//! is down; a 4xx other than throttling (a 401 again after a refreshed token too) still fails it. Only the newest mark of a chat goes out: a newer one fails this run's older
-//! pending ones unsent ([`replace_older_marks`]). The sync the check relies on is the [`ConversationSync`] seam, which
+//! is down; a 4xx other than throttling (a 401 again after a refreshed token too) still fails it. Only the newest mark of a chat, or of a thread in it, goes out: a newer one
+//! fails this run's older pending ones unsent ([`replace_older_marks`]). The sync the check relies on is the [`ConversationSync`] seam, which
 //! M1 Task 17's catch-up sync fills.
 
 mod call;
@@ -653,8 +654,8 @@ pub fn enqueue(store: &mut Store, command: &Command) -> Result<OutboxEntry, Outb
     }
 }
 
-/// Fails this run's pending unread marks of `newer`'s chat that are older than `newer`, an unread mark just queued:
-/// only the newest mark of a chat goes out. Returns them as they now stand; none for any other row.
+/// Fails this run's pending unread marks of `newer`'s chat, or of its thread, that are older than `newer`, an unread
+/// mark just queued: only the newest mark of a chat, or of a thread in it, goes out. Returns them as they now stand; none for any other row.
 ///
 /// # Errors
 ///
@@ -1563,7 +1564,8 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
         let error = format!("{error}; {OUTCOME_UNKNOWN}");
         if findable(row).is_some() {
             (self.retry(row, Duration::ZERO, error), true)
-        } else if resendable(row) {
+        } else if resendable(row) && marked_post(row).is_none() {
+            // a thread's mark has no time: a second send could undo another client's end of it
             (self.retry_later(row, error), false)
         } else {
             (

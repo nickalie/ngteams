@@ -2238,3 +2238,22 @@ async fn a_thread_mark_puts_the_reply_chain_bookmark_and_replaces_only_older_mar
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].1, serde_json::json!({"chb": 1_760_000_000_002_u64}));
 }
+
+#[tokio::test]
+async fn a_thread_mark_answered_with_a_5xx_is_failed_not_sent_again() {
+    let setup = setup().await;
+    let at = format!("/api/chatsvc/amer/v1/users/ME/conversations/{CHAT}/rcmetadata/1760000000001");
+    Mock::given(method("PUT"))
+        .and(path(at.as_str()))
+        .respond_with(ResponseTemplate::new(502))
+        .mount(&setup.server)
+        .await;
+    let mut store = setup.open_store();
+    let row = enqueue(&mut store, &thread_mark("1760000000001", None)).unwrap();
+
+    let failed = send(&setup, &mut store, &row).await;
+
+    // a thread's mark has no time: a second send could undo another client's end of it
+    assert_eq!(failed.state, OutboxState::Failed, "{failed:?}");
+    assert_eq!(requests_at(&setup, &at).await.len(), 1);
+}

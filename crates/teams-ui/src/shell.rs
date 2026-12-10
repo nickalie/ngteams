@@ -343,6 +343,8 @@ pub struct Shell {
     meeting_notices: Option<meeting_cards::MeetingNotices>,
     /// Unsaved composers keep their text, reply and in-flight uploads when another chat is opened.
     drafts: std::collections::HashMap<String, Entity<crate::compose::Compose>>,
+    /// Threads marked unread in channels another channel's view replaced, by channel, then post.
+    thread_marks: std::collections::HashMap<String, std::collections::HashMap<String, i64>>,
     /// The channel opened in the conversation pane, with the names its header shows.
     channel: Option<(Entity<ChannelView>, ChannelChosen)>,
     /// Find in chat of each conversation it is open over, shown beside that conversation.
@@ -504,6 +506,7 @@ impl Shell {
             sidebar,
             chat,
             drafts: std::collections::HashMap::new(),
+            thread_marks: std::collections::HashMap::new(),
             meeting_tabs: meeting_tabs::MeetingTabs::default(),
             meeting_notices: None,
             channel: None,
@@ -2592,8 +2595,10 @@ impl Shell {
             }
         } else {
             let drafts = self.channel_drafts(&chosen.id, cx);
+            let marks = self.channel_thread_marks(&chosen.id, cx);
             let (parts, id, name) = (self.parts(), chosen.id.clone(), chosen.name.clone());
             let view = cx.new(|cx| ChannelView::new(parts, id, name, drafts, window, cx));
+            view.update(cx, |view, _| view.keep_thread_marks(marks));
             self.channel_events = Some(Self::follow_channel(&view, window, cx));
             self.channel = Some((view, chosen.clone()));
         }
@@ -2824,6 +2829,21 @@ impl Shell {
         keys.into_iter()
             .filter_map(|key| self.drafts.remove_entry(&key))
             .collect()
+    }
+
+    /// Keeps the thread marks of the channel shown, which another channel's view is about to replace, and gives back
+    /// channel `id`'s kept ones.
+    fn channel_thread_marks(&mut self, id: &str, cx: &App) -> std::collections::HashMap<String, i64> {
+        if let Some((view, _)) = &self.channel {
+            let view = view.read(cx);
+            let marks = view.thread_marks(cx);
+            if marks.is_empty() {
+                self.thread_marks.remove(view.channel());
+            } else {
+                self.thread_marks.insert(view.channel().to_owned(), marks);
+            }
+        }
+        self.thread_marks.remove(id).unwrap_or_default()
     }
 
     fn keep_draft(&mut self, cx: &App) {

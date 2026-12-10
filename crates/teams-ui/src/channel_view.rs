@@ -104,7 +104,8 @@ pub struct ChannelView {
     /// Threads' boxes put away with a draft in them (their thread closed, or another opened), by the post's chain they
     /// write to: given back when the thread opens again.
     drafts: HashMap<String, Entity<Compose>>,
-    /// Threads marked unread here and closed since, by post: where the mark was, to end when the thread opens again.
+    /// Threads marked unread and closed since, by post: where the mark was, to end when the thread opens again. The
+    /// shell keeps them while another channel is shown ([`Self::thread_marks`]).
     marked_threads: HashMap<String, i64>,
     /// The team's and the channel's names, for a meeting card's line and a channel meeting's call.
     place: Option<(SharedString, SharedString)>,
@@ -394,6 +395,22 @@ impl ChannelView {
             )
             .filter(|(_, compose)| compose.read(cx).keeps_box(cx))
             .collect()
+    }
+
+    /// The threads marked unread and not opened since, the open one too, by post: the shell keeps them while another
+    /// channel is shown, for the channel's next view ([`Self::keep_thread_marks`]).
+    #[must_use]
+    pub fn thread_marks(&self, cx: &App) -> HashMap<String, i64> {
+        let open = self
+            .thread
+            .as_ref()
+            .and_then(|thread| Some((thread.post.clone(), thread.view.read(cx).thread_mark()?)));
+        self.marked_threads.clone().into_iter().chain(open).collect()
+    }
+
+    /// Takes the thread marks an earlier view of the channel kept ([`Self::thread_marks`]).
+    pub fn keep_thread_marks(&mut self, marks: HashMap<String, i64>) {
+        self.marked_threads.extend(marks);
     }
 
     /// Marks `terms` in `message`: in its thread's view for a reply, else in the posts.

@@ -299,7 +299,8 @@ async fn a_thread_marked_unread_in_a_channel_takes_its_own_mark_and_ends_it_as_t
         let answer = reply(&bert, &channel, &post, "Go for launch").await;
         ada.engine.sync_conversation(&channel).await.unwrap();
 
-        for message_id in [Some(answer.clone()), None] {
+        let marks = ThreadMarks(channel.clone());
+        for (message_id, kept) in [(Some(answer.clone()), answer.parse::<i64>().unwrap() - 1), (None, 0)] {
             let row = ada
                 .engine
                 .write(Action::MarkThreadUnread {
@@ -310,7 +311,29 @@ async fn a_thread_marked_unread_in_a_channel_takes_its_own_mark_and_ends_it_as_t
                 .await
                 .unwrap();
             assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+            // the server keeps one mark per thread, the newer in the older's place, and gives it back
+            let list: serde_json::Value =
+                serde_json::from_slice(ada.client.read(&marks).await.unwrap().body()).unwrap();
+            assert_eq!(list["rcMetadataList"].as_array().map(Vec::len), Some(1), "{list}");
+            assert_eq!(list["rcMetadataList"][0]["rootMessageId"], post.parse::<i64>().unwrap());
+            assert_eq!(list["rcMetadataList"][0]["rcMetadata"]["chb"], kept);
         }
+        // the post deleted, its thread still takes the end of its mark: the post is only the thread's id
+        let deleted = Action::Delete {
+            conversation: channel.clone(),
+            message_id: post.clone(),
+        };
+        assert_eq!(ada.engine.write(deleted).await.unwrap().state, OutboxState::Sent);
+        ada.engine.sync_conversation(&channel).await.unwrap();
+        let ended = Action::MarkThreadUnread {
+            conversation: channel.clone(),
+            post: post.clone(),
+            message_id: None,
+        };
+        assert_eq!(ada.engine.write(ended).await.unwrap().state, OutboxState::Sent);
+        // each account reads only its own marks
+        let theirs: serde_json::Value = serde_json::from_slice(bert.client.read(&marks).await.unwrap().body()).unwrap();
+        assert_eq!(theirs["rcMetadataList"], serde_json::json!([]));
         let marked = teams_proto::ThreadUnreadMark::from_message(&channel, &post, &answer).unwrap();
         let answered = ada.client.write(marked).await.unwrap();
         assert_eq!(answered.status(), 200);
@@ -320,9 +343,23 @@ async fn a_thread_marked_unread_in_a_channel_takes_its_own_mark_and_ends_it_as_t
 
         let outsider = teams_proto::ThreadUnreadMark::cleared(&channel, &post).unwrap();
         assert_ne!(dan.client.write(outsider).await.unwrap().status(), 200);
+        assert!(dan.client.read(&marks).await.is_err(), "an outsider reads no marks");
         for seat in [ada, bert, dan] {
             seat.stop();
         }
         server.stop().await;
+    }
+}
+
+/// The account's marks of a channel's threads, as the web client reads them on the channel's open.
+struct ThreadMarks(String);
+impl teams_proto::Read for ThreadMarks {
+    fn service(&self) -> teams_proto::Service {
+        teams_proto::Service::ChatService
+    }
+    fn endpoint(&self) -> teams_proto::Endpoint {
+        teams_proto::Endpoint::new(["v1", "users", "ME", "conversations", &self.0, "rcmetadata"])
+            .with_query("startTime", "0")
+            .with_query("pageSize", "6000")
     }
 }

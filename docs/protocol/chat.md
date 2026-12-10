@@ -241,8 +241,8 @@ in a lab team's General channel. Each write is the account's own property: nobod
   open, the web client read `GET v1/users/<mri>/conversations/<channel>/rcmetadata?startTime=<ms>&pageSize=6000`,
   answered with `{"conversationId", "_metadata": {"totalCount", "hasMore"}, "rcMetadataList": [<the same entries>]}`.
 - The native client sends the thread's mark through the outbox (as the bookmark's mark, one newest mark per thread)
-  and shows "Last read" in the thread. The store keeps no thread mark: the channel's view remembers the marks made in
-  it and ends each when its thread opens again. It does not read `rcmetadata`, so a thread marked on another client
+  and shows "Last read" in the thread. The store keeps no thread mark: the app remembers the marks made in a channel
+  until it quits, also while another channel is shown, and ends each when its thread opens again. It does not read `rcmetadata`, so a thread marked on another client
   shows no mark here.
 - Not seen: the push delivery of a bookmark to the account's other endpoints (the own server sends a
   `ConversationUpdate` naming `consumptionHorizonBookmark`; the native client stores a bookmark from any
