@@ -2047,11 +2047,7 @@ const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     // chosen: "Last read" over the reply in the thread
     ("channel-thread-marked-unread", |shell, window, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
-        if let Some(thread) = tour_thread(shell, cx) {
-            thread.update(cx, |thread, cx| {
-                thread.act(MessageAction::MarkUnread, THREAD_REPLY, window, cx);
-            });
-        }
+        mark_tour_reply(shell, window, cx);
     }),
     ("channel-thread-marked-unread-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
