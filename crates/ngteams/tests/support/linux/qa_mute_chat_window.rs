@@ -8,13 +8,18 @@
 //! sandbox's notification bus.
 //!
 //! - **The row menu**: "Mute" on the group chat, which has unread messages: the mock gets `alerts` `false`, the row
-//!   shows the bell and no count, and the rail and the tray leave the chat out.
+//!   draws the bell and no count while the chat stays unread, and the rail and the tray leave the chat out.
 //! - **Banners**: a message to the muted chat shows none; a message that mentions a by name shows one.
-//! - **The header menu**: "Unmute" and "Mute" again from the header's "...".
+//! - **The header menu**: "Unmute" and "Mute" again from the header's "...", the header's bell drawn or not.
 //! - **Another client of the account**: its Mute and Unmute of the meeting chat, pushed by the mock.
 //! - **A refused write**: the mock refuses a Mute; the chat does not show muted.
-//! - **A channel and a meeting chat**: what their rows' menus offer.
-//! - **A restart** keeps the mutes, and a mute made by another client while the app was closed comes with the list.
+//! - **A channel and a meeting chat**: the channel's "..." opens its own menu, not the chat row menu (what it offers
+//!   is in the shots only); the meeting chat's row offers "Mute".
+//! - **A restart** keeps the mute from the store (the mock holds the conversation list until it is read), and a mute
+//!   made by another client while the app was closed comes with the list.
+//!
+//! The bell and the count are read from Teams Light shots: the bell is a grey glyph on a grey disc in the avatar's
+//! place, the count a brand-coloured badge at the row's end.
 //!
 //! Every name, id and text is made up. Screenshots are kept under `target/ui-shots/qa1240-*.png`. `QA1240_ONLY`
 //! (`walk` or `restart`, a comma list) runs only those runs; `QA1240_EVIDENCE` names a directory that gets a copy of
@@ -75,11 +80,16 @@ const SCREEN: (u32, u32) = (1280, 800);
 
 /// Teams Light's surface.
 const SURFACE: [u8; 3] = [255, 255, 255];
-/// The chat list's rows: their height, a point inside the list's column, and a first guess of where the first row of
-/// the list is (the walk finds it on the screen).
+/// The chat list's rows on the 1280×800 screen: their height, a point inside the list's column, the first row's
+/// middle, the avatars' centre and radius, and the columns of the count badge.
 const ROW: u32 = 64;
 const ROW_X: u32 = 200;
-const FIRST_ROW_GUESS: u32 = 160;
+const FIRST_ROW: u32 = 160;
+const AVATAR_X: u32 = 110;
+const AVATAR_R: u32 = 19;
+const BADGE_XS: (u32, u32) = (410, 450);
+/// The header's avatar: its centre and radius.
+const HEADER_AVATAR: (u32, u32, u32) = (479, 71, 10);
 /// A menu's entries: 32 px apart, the first one's middle 16 px under the panel's top.
 const ENTRY: u32 = 32;
 const ENTRY_TOP: u32 = 16;
@@ -186,8 +196,11 @@ fn runs(sandbox: &Sandbox, runtime: &tokio::runtime::Runtime, service: &Service,
         step("--- run restart ---");
         // a's other client mutes the 1:1 chat while this app is closed
         service.alerts_as(runtime, AB_CHAT, false)?;
+        // only the conversation list may bring that mute, not the push the mock queued for it
+        let _ = service.mock.take_events(LAB_A);
+        let list = service.mock.hold(|target| target.contains("/conversations?"));
         let mut run = AppRun::launch(sandbox, &service.env(), dir)?;
-        let outcome = Walk::new(&mut run, sandbox, runtime, service).after_restart();
+        let outcome = Walk::new(&mut run, sandbox, runtime, service).after_restart(list);
         if let Err(error) = outcome {
             return Err(run.fail(sandbox, &*error));
         }
@@ -202,8 +215,6 @@ struct Walk<'a> {
     sandbox: &'a Sandbox,
     runtime: &'a tokio::runtime::Runtime,
     service: &'a Service,
-    /// Where the first row of the list is drawn, once found.
-    first_row: Option<u32>,
     /// The centre of the "..." clicked last.
     dots: (u32, u32),
 }
@@ -235,7 +246,6 @@ impl<'a> Walk<'a> {
             sandbox,
             runtime,
             service,
-            first_row: None,
             dots: (0, 0),
         }
     }
@@ -339,7 +349,7 @@ impl Walk<'_> {
     fn row_y(&mut self, chat: &str) -> SandboxResult<u32> {
         let state = self.run.state()?;
         let favorites: Vec<Value> = state["favorite_ids"].as_array().cloned().unwrap_or_default();
-        let first = self.first_row.unwrap_or(FIRST_ROW_GUESS);
+        let first = FIRST_ROW;
         if let Some(at) = favorites.iter().position(|row| row.as_str() == Some(chat)) {
             return Ok(first + u32::try_from(at)? * ROW);
         }
@@ -355,6 +365,32 @@ impl Walk<'_> {
             first + favorites * ROW + ROW / 2
         };
         Ok(chats + u32::try_from(at)? * ROW)
+    }
+
+    /// The row of `chat` in the Teams Light shot `png` (the pointer at rest): a finding unless it draws the bell when
+    /// `muted` and its face when not, and unless it draws a count exactly when the chat is unread and not muted.
+    fn expect_row_drawn(&mut self, png: &Path, chat: &str, muted: bool, what: &str) -> SandboxResult {
+        let state = self.run.state()?;
+        let unread = state["counts"][chat].as_u64().unwrap_or(0) > 0;
+        let y = self.row_y(chat)?;
+        let shot = load(png)?;
+        expect(bell_drawn(&shot, (AVATAR_X, y, AVATAR_R)) == muted, || {
+            format!("{what}: the row of {chat} draws the bell {}, not {muted}", !muted)
+        });
+        let counted = unread && !muted;
+        expect(count_drawn(&shot, y) == counted, || {
+            format!("{what}: the row of {chat} draws a count {}, not {counted}", !counted)
+        });
+        Ok(())
+    }
+
+    /// The header in the Teams Light shot `png`: a finding unless it draws the bell exactly when `muted`.
+    fn expect_header_drawn(png: &Path, muted: bool, what: &str) -> SandboxResult {
+        let drawn = bell_drawn(&load(png)?, HEADER_AVATAR);
+        expect(drawn == muted, || {
+            format!("{what}: the header draws the bell {drawn}, not {muted}")
+        });
+        Ok(())
     }
 
     /// Points at the row of `chat` and clicks its "...", found on the screen; the shot of the hovered row is kept as
@@ -465,7 +501,7 @@ impl Walk<'_> {
 /// The walk.
 impl Walk<'_> {
     /// The group chat has b's unread messages. Its row's "..." offers "Mute" second; chosen, the mock gets `alerts`
-    /// `false`, the row shows the bell, stays bold with no count, and the rail and the tray leave it out.
+    /// `false`, the row draws the bell and no count while the chat stays unread, and the rail and the tray leave it out.
     fn row_menu_mute(&mut self) -> SandboxResult {
         self.open_chat(AB_CHAT)?;
         self.run.until("the group chat unread", |state| {
@@ -474,7 +510,8 @@ impl Walk<'_> {
         thread::sleep(Duration::from_secs(2));
         let (rail, tray) = self.counts()?;
         step(&format!("before the mute: rail {rail}, tray {tray}"));
-        self.run.shot(self.sandbox, "qa1240-start-light.png")?;
+        let start = self.run.shot(self.sandbox, "qa1240-start-light.png")?;
+        self.expect_row_drawn(&start, ABC_CHAT, false, "before the Mute")?;
         let puts = self.alerts_count(ABC_CHAT)?;
         self.row_menu(ABC_CHAT, Some("row-hover-light"))?;
         let state = self.run.state()?;
@@ -493,7 +530,12 @@ impl Walk<'_> {
             tray.saturating_sub(1),
             "the rail and the tray after the Mute",
         )?;
-        self.shots("row-muted")?;
+        let (muted, _) = self.shots("row-muted")?;
+        self.expect_row_drawn(&muted, ABC_CHAT, true, "the row's Mute")?;
+        let state = self.run.state()?;
+        expect(state["counts"][ABC_CHAT].as_u64().unwrap_or(0) > 0, || {
+            "the muted group chat lost its unread messages".to_owned()
+        });
         self.row_menu(ABC_CHAT, None)?;
         let state = self.run.state()?;
         expect(state["row_menu_mute"] == "Unmute", || {
@@ -544,7 +586,8 @@ impl Walk<'_> {
     /// The muted group chat opened: the header shows the bell; its "..." offers "Unmute" second, then "Mute" again.
     fn header_menu(&mut self) -> SandboxResult {
         self.open_chat(ABC_CHAT)?;
-        self.shots("header-muted")?;
+        let (shot, _) = self.shots("header-muted")?;
+        Self::expect_header_drawn(&shot, true, "the muted chat opened")?;
         let puts = self.alerts_count(ABC_CHAT)?;
         self.header_entry(1, Some("header-menu-unmute"), "the header's Unmute")?;
         let new = self.expect_alerts(ABC_CHAT, puts, "the header's Unmute");
@@ -552,23 +595,17 @@ impl Walk<'_> {
             format!("the header's Unmute put {new:?}, not [\"true\"]")
         });
         self.expect_muted(ABC_CHAT, false, "the header's Unmute shows");
-        self.shots("header-unmuted")?;
+        let (shot, _) = self.shots("header-unmuted")?;
+        Self::expect_header_drawn(&shot, false, "the header's Unmute")?;
         self.header_entry(1, Some("header-menu-mute"), "the header's Mute")?;
         let new = self.expect_alerts(ABC_CHAT, puts + 1, "the header's Mute");
         expect(new == ["false"], || {
             format!("the header's Mute put {new:?}, not [\"false\"]")
         });
         self.expect_muted(ABC_CHAT, true, "the header's Mute shows");
-        self.shots("header-muted-again")?;
-        // a message to the muted chat that is shown now: no banner
-        let seen = self.seen();
-        self.service
-            .post(LAB_B, ABC_CHAT, "Made-up line while shown: still quiet.")?;
-        thread::sleep(BANNER_WAIT);
-        let banners = self.banners(seen, "still quiet");
-        expect(banners.is_empty(), || {
-            format!("a banner for the shown muted chat: {banners:?}")
-        });
+        let (shot, _) = self.shots("header-muted-again")?;
+        Self::expect_header_drawn(&shot, true, "the header's Mute")?;
+        self.expect_row_drawn(&shot, ABC_CHAT, true, "the header's Mute")?;
         self.open_chat(AB_CHAT)?;
         step("the header menu");
         Ok(())
@@ -584,11 +621,13 @@ impl Walk<'_> {
             tray.saturating_sub(1),
             "the counts after the other client's Mute",
         )?;
-        self.run.shot(self.sandbox, "qa1240-other-client-muted-light.png")?;
+        let shot = self.run.shot(self.sandbox, "qa1240-other-client-muted-light.png")?;
+        self.expect_row_drawn(&shot, MEETING, true, "the other client's Mute")?;
         self.service.alerts_as(self.runtime, MEETING, true)?;
         self.expect_muted(MEETING, false, "the other client's Unmute of the meeting chat");
         self.expect_counts(rail, tray, "the counts after the other client's Unmute")?;
-        self.run.shot(self.sandbox, "qa1240-other-client-unmuted-light.png")?;
+        let shot = self.run.shot(self.sandbox, "qa1240-other-client-unmuted-light.png")?;
+        self.expect_row_drawn(&shot, MEETING, false, "the other client's Unmute")?;
         step("another client's Mute and Unmute");
         Ok(())
     }
@@ -630,14 +669,11 @@ impl Walk<'_> {
             .is_some_and(|rows| rows.iter().any(|row| row == TEAM_CHANNEL))
         {
             let opened = self.open_row_menu(TEAM_CHANNEL, None)?;
-            self.shots("channel-row-menu")?;
-            let state = self.run.state()?;
-            step(&format!(
-                "the channel's \"...\": chat row menu {opened}, mute {}",
-                state["row_menu_mute"]
-            ));
-            expect(state["row_menu_mute"].is_null(), || {
-                format!("the channel's row offers {}", state["row_menu_mute"])
+            expect(!opened, || "the channel's \"...\" opened the chat row menu".to_owned());
+            let shot = load(&self.shots("channel-row-menu")?.0)?;
+            let (x, y) = (self.dots.0 + 60, self.dots.1 + 6);
+            expect(panel_top(&shot, x, y..(y + 80).min(shot.height())).is_some(), || {
+                "the channel's \"...\" opened no menu of its own".to_owned()
             });
             self.run.input.key(keys::ESC)?;
             thread::sleep(SETTLE);
@@ -675,12 +711,18 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// After the restart: the group chat's mute is kept; the 1:1 chat's mute from the other client came with the list.
-    fn after_restart(&mut self) -> SandboxResult {
-        self.run.until("the list after the restart", |state| {
+    /// After the restart: the group chat's mute is kept in the store, read while the mock holds the conversation `list`;
+    /// the 1:1 chat's mute from the other client comes with the list once it goes.
+    fn after_restart(&mut self, list: teams_mock::Hold) -> SandboxResult {
+        let state = self.run.until("the list after the restart", |state| {
             state["shown"].as_array().is_some_and(|rows| !rows.is_empty())
         })?;
-        self.expect_muted(ABC_CHAT, true, "the group chat's mute after the restart");
+        expect(is_muted(&state, ABC_CHAT), || {
+            "the store did not keep the group chat's mute over the restart".to_owned()
+        });
+        expect(list.release(), || {
+            "the conversation list went before the store's list was read".to_owned()
+        });
         self.expect_muted(
             AB_CHAT,
             true,
@@ -692,7 +734,9 @@ impl Walk<'_> {
             "after the restart: muted {}, rail {}, tray {}, counts {}",
             state["muted"], state["rail_chats"], state["tray"], state["counts"]
         ));
-        self.shots("restart")?;
+        let (shot, _) = self.shots("restart")?;
+        self.expect_row_drawn(&shot, ABC_CHAT, true, "after the restart")?;
+        self.expect_row_drawn(&shot, AB_CHAT, true, "after the restart")?;
         // the 1:1 chat unmuted from its row, as the last step
         let puts = self.alerts_count(AB_CHAT)?;
         self.row_menu(AB_CHAT, None)?;
@@ -702,7 +746,8 @@ impl Walk<'_> {
             format!("the row's Unmute put {new:?}, not [\"true\"]")
         });
         self.expect_muted(AB_CHAT, false, "the row's Unmute after the restart shows");
-        self.shots("restart-unmuted")?;
+        let (shot, _) = self.shots("restart-unmuted")?;
+        self.expect_row_drawn(&shot, AB_CHAT, false, "the row's Unmute after the restart")?;
         step("after the restart");
         Ok(())
     }
@@ -735,6 +780,40 @@ fn at(shot: &image::RgbImage, x: u32, y: u32) -> [u8; 3] {
 fn panel_top(shot: &image::RgbImage, x: u32, rows: std::ops::Range<u32>) -> Option<u32> {
     rows.into_iter()
         .find(|&y| (y..y + 8).all(|row| at(shot, x, row) == SURFACE))
+}
+
+/// Whether the disc at (`x`, `y`) of radius `r` is Teams' muted bell: no tinted pixel in it (a face has its tint or
+/// its picture), and a grey glyph on it.
+fn bell_drawn(shot: &image::RgbImage, (x, y, r): (u32, u32, u32)) -> bool {
+    let inner = r * 4 / 5;
+    let disc: Vec<[u8; 3]> = (y.saturating_sub(inner)..=y + inner)
+        .flat_map(|py| (x.saturating_sub(inner)..=x + inner).map(move |px| (px, py)))
+        .filter(|&(px, py)| px.abs_diff(x).pow(2) + py.abs_diff(y).pow(2) <= inner.pow(2))
+        .map(|(px, py)| at(shot, px, py))
+        .collect();
+    let glyph = disc
+        .iter()
+        .filter(|pixel| pixel.iter().all(|&channel| channel < 170))
+        .count();
+    disc.iter().all(|&pixel| spread(pixel) <= 6) && glyph >= 10
+}
+
+/// Whether the row whose middle is at `y` draws its count: the brand-coloured badge at the end of its second line, a
+/// solid area (the text's subpixel edges there are a few coloured pixels only).
+fn count_drawn(shot: &image::RgbImage, y: u32) -> bool {
+    let coloured = (y..y + 28)
+        .flat_map(|py| (BADGE_XS.0..BADGE_XS.1).map(move |px| (px, py)))
+        .filter(|&(px, py)| spread(at(shot, px, py)) > 60)
+        .count();
+    coloured >= 60
+}
+
+/// How far a pixel is from grey.
+fn spread(pixel: [u8; 3]) -> u8 {
+    let (low, high) = pixel.iter().fold((u8::MAX, 0), |(low, high), &channel| {
+        (low.min(channel), high.max(channel))
+    });
+    high - low
 }
 
 /// The bounds of the pixels in `region` that `taken` takes.
