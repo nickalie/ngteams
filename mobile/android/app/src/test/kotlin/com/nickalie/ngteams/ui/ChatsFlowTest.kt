@@ -75,6 +75,17 @@ class ChatsFlowTest {
     }
 
     @Test
+    fun aMutedRowShowsItsBellAndNoUnreadCount() {
+        val muted = chatRow("quiet", "Hana Example", "A muted made-up chat", "Thu", unread = 4, muted = true)
+        val source = FakeChatSource(ChatList(emptyList(), listOf(muted), 0u))
+        val set = FakeAccountSet(alex).apply { live[alex.id] = LiveAccount(source) }
+        accounts(set)
+        compose.onNodeWithText("Hana Example").assertIsDisplayed()
+        compose.onNodeWithTag("avatar-muted", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("chat-unread", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun aChangeReadsTheListAgainAndAnotherAccountShowsItsUnreadOnTheRail() {
         val source = FakeChatSource(ChatList(emptyList(), emptyList(), 0u))
         val running = LiveAccount(source)

@@ -10,8 +10,10 @@
 //!   by the name that its messages gave, else "Bot".
 //! - **Presence**: the engine watches the other one of the top [`LIST_WATCHED`] 1:1 chats, the lowest asked first, so
 //!   the top ones are the latest asked. A lower row shows no presence.
-//! - **The unread total** counts each listed chat (not a channel, not the account's own streams) with anything
-//!   unread one time, as the desktop's tray and rail count it.
+//! - **A muted chat** (the folders' muted list) shows Teams' crossed-out bell for its face, no presence badge and no
+//!   unread count (its unread text stays bold), as the desktop's row does.
+//! - **The unread total** counts each listed chat (not a channel, not the account's own streams or notes, not a
+//!   muted chat) with anything unread one time, as the desktop's tray and rail count it.
 //! - **A cache** keeps each built row with what it was built from: the chat's version and last activity, its unread
 //!   count and its newest message (id, version, deleted). Each load reads these again and builds a row again when one
 //!   of them differs. An event can come before the store shows what it tells, so a load does not trust the events
@@ -143,6 +145,8 @@ pub struct ChatRow {
     /// A 1:1 chat's other one (the account itself for its notes), whose presence the row shows; never a bot.
     pub partner: Option<String>,
     pub presence: Presence,
+    /// The account muted it: its bell shows for its face, with no presence badge or unread count.
+    pub muted: bool,
 }
 
 /// The list: the favourites, then the other chats.
@@ -203,7 +207,7 @@ impl Source {
 }
 
 impl Built {
-    fn row(&self, clock: &Clock, presence: Presence) -> ChatRow {
+    fn row(&self, clock: &Clock, presence: Presence, muted: bool) -> ChatRow {
         ChatRow {
             id: self.id.clone(),
             kind: self.kind,
@@ -217,6 +221,7 @@ impl Built {
             unread: self.unread,
             partner: self.partner.clone(),
             presence,
+            muted,
         }
     }
 }
@@ -349,30 +354,32 @@ pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) 
         None
     };
     let (favorites, chats) = arrange(built, &listing, notes, &rows.opened_list());
-    let unread_chats = unread_chats(&favorites, &chats, &listing);
     let presence = watched(requests, &favorites, &chats).await;
+    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
     let shown = |rows: Vec<Built>| -> Vec<ChatRow> {
         rows.iter()
             .map(|row| {
                 let known = row.partner.as_ref().and_then(|mri| presence.get(mri)).copied();
-                row.row(clock, known.unwrap_or(Presence::Unknown))
+                let muted = muted.contains(row.id.as_str());
+                row.row(clock, known.unwrap_or(Presence::Unknown), muted)
             })
             .collect()
     };
+    let (favorites, chats) = (shown(favorites), shown(chats));
+    let unread_chats = unread_chats(&favorites, &chats);
     Ok(ChatList {
-        favorites: shown(favorites),
-        chats: shown(chats),
+        favorites,
+        chats,
         unread_chats: u64::try_from(unread_chats).unwrap_or(u64::MAX),
     })
 }
 
 /// The listed chats with anything unread, as the desktop rail counts them: not the notes, not a muted chat.
-fn unread_chats(favorites: &[Built], chats: &[Built], listing: &ChatListing) -> usize {
-    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
+fn unread_chats(favorites: &[ChatRow], chats: &[ChatRow]) -> usize {
     favorites
         .iter()
         .chain(chats)
-        .filter(|row| row.kind != ChatKind::Notes && row.unread > 0 && !muted.contains(row.id.as_str()))
+        .filter(|row| row.kind != ChatKind::Notes && row.unread > 0 && !row.muted)
         .count()
 }
 
@@ -456,28 +463,40 @@ async fn build(requests: &EngineRequests, conversation: &Conversation, from: Sou
 
 /// The account's own notes' row: "<name> (You)", its preview from the stored notes.
 async fn notes_row(requests: &EngineRequests) -> Built {
-    let me = requests.me().to_owned();
-    let name = requests.person(me.clone()).await.ok().and_then(|person| person.name);
+    let naming = notes_naming(requests).await;
     let page = requests
         .messages(NOTES.to_owned(), None, PREVIEW_PAGE)
         .await
         .map(|page| page.messages)
         .unwrap_or_default();
-    let shown = name
-        .as_ref()
-        .map_or_else(|| "You".to_owned(), |name| format!("{name} (You)"));
     Built {
         id: NOTES.to_owned(),
         kind: ChatKind::Notes,
-        faces: vec![Face::named(name.as_deref(), "You")],
-        name: shown,
-        preview: chat_text::preview(&page, &me),
+        faces: naming.faces,
+        name: naming.name,
+        preview: chat_text::preview(&page, requests.me()),
         last_activity: None,
         unread: 0,
+        nameless: naming.nameless,
+        partner: naming.partner,
+        people: naming.people,
+        from: Source::default(),
+    }
+}
+
+/// What the account's own notes are called, in its row and its header: "<name> (You)", with the account's face and
+/// presence.
+pub(crate) async fn notes_naming(requests: &EngineRequests) -> Naming {
+    let me = requests.me().to_owned();
+    let name = requests.person(me.clone()).await.ok().and_then(|person| person.name);
+    Naming {
+        name: name
+            .as_ref()
+            .map_or_else(|| "You".to_owned(), |name| format!("{name} (You)")),
+        faces: vec![Face::named(name.as_deref(), "You")],
         nameless: if name.is_none() { vec![me.clone()] } else { Vec::new() },
         partner: Some(me.clone()),
         people: vec![me],
-        from: Source::default(),
     }
 }
 

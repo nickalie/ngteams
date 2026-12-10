@@ -1,6 +1,7 @@
 //! The chat list's parts that need no engine (`chats.rs`): the order of the favourites and the chats, the empty chats,
 //! the cache's marks, presence and kinds. Made-up chats only.
 
+use teams_app::chat_text::{Clock, HourCycle};
 use teams_core::{Availability, ChatListing, NOTES};
 use teams_store::{Conversation, ConversationKind};
 
@@ -57,16 +58,20 @@ fn favourites_go_first_in_their_order_and_empty_chats_only_once_opened() {
 
 #[test]
 fn the_rail_count_leaves_out_the_notes_and_the_muted_chats() {
+    let clock = Clock::in_zone(0, "UTC", 0, HourCycle::TwentyFour);
+    let shown = |row: Built, muted: bool| row.row(&clock, Presence::Unknown, muted);
     let mut notes = built(NOTES, "", 2);
     notes.kind = ChatKind::Notes;
-    let favorites = vec![notes, built("fav", "yo", 1)];
-    let chats = vec![built("a", "hi", 3), built("read", "ok", 0), built("quiet", "sh", 4)];
-    let listing = ChatListing {
-        muted: vec!["quiet".to_owned()],
-        ..ChatListing::default()
-    };
-    assert_eq!(unread_chats(&favorites, &chats, &listing), 2);
-    assert_eq!(unread_chats(&favorites, &chats, &ChatListing::default()), 3);
+    let favorites = vec![shown(notes, false), shown(built("fav", "yo", 1), false)];
+    let mut chats = vec![
+        shown(built("a", "hi", 3), false),
+        shown(built("read", "ok", 0), false),
+        shown(built("quiet", "sh", 4), true),
+    ];
+    assert!(chats[2].muted && !chats[0].muted);
+    assert_eq!(unread_chats(&favorites, &chats), 2);
+    chats[2].muted = false;
+    assert_eq!(unread_chats(&favorites, &chats), 3);
 }
 
 #[test]

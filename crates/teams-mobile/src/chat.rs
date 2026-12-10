@@ -23,13 +23,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
+use teams_core::NOTES;
 use teams_core::engine::{Action, EngineRequests};
 use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
 use teams_store::{Message, PageCursor, counts_unread};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
-use crate::chats::{ChatKind, Face, Presence, Rows, name_of};
+use crate::chats::{ChatKind, Face, Naming, Presence, Rows, name_of, notes_naming};
 use crate::error::MobileError;
 use crate::rich::{Block, Mark, Span, blocks};
 use crate::session::Change;
@@ -77,7 +78,8 @@ impl ClockRecord {
     }
 }
 
-/// The top of an open chat: its name and faces, and a 1:1 chat's other one's presence.
+/// The top of an open chat: its name and faces as its row names it, and a 1:1 chat's other one's presence (the
+/// account's own on its notes).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ChatHeader {
     pub name: String,
@@ -85,6 +87,8 @@ pub struct ChatHeader {
     pub faces: Vec<Face>,
     pub partner: Option<String>,
     pub presence: Presence,
+    /// The account muted it: its bell shows for its face, with no presence badge.
+    pub muted: bool,
 }
 
 /// One message of the chat.
@@ -296,15 +300,37 @@ impl ChatView {
     }
 
     async fn header(&self) -> Result<ChatHeader, MobileError> {
-        let conversation = self.requests.conversation(self.conversation.clone()).await?;
-        let Some(conversation) = conversation else {
-            return Ok(ChatHeader {
+        let (naming, kind) = self.naming().await?;
+        let presence = match &naming.partner {
+            Some(mri) => Presence::of(&self.requests.presence(mri.clone()).await?),
+            None => Presence::Unknown,
+        };
+        // without the folders (a read that failed), the chat shows as not muted
+        let listing = self.requests.chat_listing().await.unwrap_or_default();
+        Ok(ChatHeader {
+            name: naming.name,
+            kind,
+            faces: naming.faces,
+            partner: naming.partner,
+            presence,
+            muted: listing.muted.contains(&self.conversation),
+        })
+    }
+
+    /// What the chat is called and its kind, as its row in the list names it.
+    async fn naming(&self) -> Result<(Naming, ChatKind), MobileError> {
+        if self.conversation == NOTES {
+            return Ok((notes_naming(&self.requests).await, ChatKind::Notes));
+        }
+        let Some(conversation) = self.requests.conversation(self.conversation.clone()).await? else {
+            let naming = Naming {
                 name: "Chat".to_owned(),
-                kind: ChatKind::Other,
                 faces: vec![Face::named(None, "Chat")],
                 partner: None,
-                presence: Presence::Unknown,
-            });
+                people: Vec::new(),
+                nameless: Vec::new(),
+            };
+            return Ok((naming, ChatKind::Other));
         };
         let members = self
             .requests
@@ -313,17 +339,7 @@ impl ChatView {
             .unwrap_or_default();
         let window = self.held().window.clone();
         let naming = name_of(&self.requests, &conversation, &members, &window).await;
-        let presence = match &naming.partner {
-            Some(mri) => Presence::of(&self.requests.presence(mri.clone()).await?),
-            None => Presence::Unknown,
-        };
-        Ok(ChatHeader {
-            name: naming.name,
-            kind: ChatKind::of_conversation(&conversation),
-            faces: naming.faces,
-            partner: naming.partner,
-            presence,
-        })
+        Ok((naming, ChatKind::of_kind(&conversation.kind)))
     }
 
     /// The names of the senders of `messages`, each asked one time: the profile's, else the name the message gave; a
@@ -622,16 +638,6 @@ async fn tell_when_read<Look, Read>(
     }
     if let Some(queue) = told.upgrade() {
         let _ = queue.send(Change::Conversation { id: conversation });
-    }
-}
-
-impl ChatKind {
-    pub(crate) fn of_conversation(conversation: &teams_store::Conversation) -> Self {
-        if conversation.id == teams_core::NOTES {
-            Self::Notes
-        } else {
-            Self::of_kind(&conversation.kind)
-        }
     }
 }
 

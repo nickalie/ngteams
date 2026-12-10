@@ -150,7 +150,7 @@ private fun SectionTitle(
     )
 }
 
-/** One row: its avatar and presence, name and time over its preview and unread count. */
+/** One row: its avatar and presence, name and time over its preview and unread count; a muted row shows no count. */
 @Composable
 fun ChatRowItem(
     row: ChatRow,
@@ -168,7 +168,7 @@ fun ChatRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Avatar(row.faces, RowAvatar, kind = row.kind, presence = row.presence)
+        Avatar(row.faces, RowAvatar, kind = row.kind, presence = row.presence, muted = row.muted)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -196,7 +196,7 @@ fun ChatRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).testTag("chat-preview"),
                     )
-                    if (unread) UnreadCount(row.unread.toLong(), Modifier.testTag("chat-unread"))
+                    if (unread && !row.muted) UnreadCount(row.unread.toLong(), Modifier.testTag("chat-unread"))
                 }
             }
         }

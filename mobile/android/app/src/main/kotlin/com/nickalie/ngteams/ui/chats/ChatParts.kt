@@ -92,7 +92,7 @@ internal fun Header(
             )
         }
         if (header != null) {
-            Avatar(header.faces, SenderFace, kind = header.kind, presence = header.presence)
+            Avatar(header.faces, SenderFace, kind = header.kind, presence = header.presence, muted = header.muted)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = header.name,

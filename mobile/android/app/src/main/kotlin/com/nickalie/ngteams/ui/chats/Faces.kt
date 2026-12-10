@@ -83,7 +83,7 @@ private fun faceColours(
 /**
  * The avatar of a chat or a person, [size] across: one face's initials (a blank face without them), a bot's head, a
  * group chat's two faces half each, or a meeting chat's calendar; with the [presence] badge on its corner when it is
- * known.
+ * known. A [muted] chat shows Teams' crossed-out bell and no presence, as the desktop's row and header do.
  */
 @Composable
 fun Avatar(
@@ -92,12 +92,22 @@ fun Avatar(
     modifier: Modifier = Modifier,
     kind: ChatKind = ChatKind.ONE_TO_ONE,
     presence: Presence = Presence.UNKNOWN,
+    muted: Boolean = false,
 ) {
     Box(modifier = modifier.size(size)) {
         val dark = LocalTeamsPalette.current.dark
         val shape = Modifier.size(size).clip(CircleShape)
         val colours = MaterialTheme.colorScheme
         when {
+            muted -> {
+                GlyphFace(
+                    Glyphs.BellOff,
+                    colours.surfaceVariant to LocalTeamsPalette.current.mutedForeground,
+                    size,
+                    shape.testTag("avatar-muted"),
+                )
+            }
+
             kind == ChatKind.MEETING || faces.isEmpty() -> {
                 GlyphFace(Glyphs.Calendar, colours.primaryContainer to colours.primary, size, shape)
             }
@@ -124,7 +134,7 @@ fun Avatar(
                 OneFace(faces[0], dark, size, shape)
             }
         }
-        PresenceBadge(presence, size * BADGE_SCALE, Modifier.align(Alignment.BottomEnd))
+        if (!muted) PresenceBadge(presence, size * BADGE_SCALE, Modifier.align(Alignment.BottomEnd))
     }
 }
 

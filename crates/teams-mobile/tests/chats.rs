@@ -421,3 +421,18 @@ fn group_chats_take_their_topic_or_their_people_and_typing_names_them() -> TestR
     assert_eq!(within(view.typing_line(Vec::new()))?, None);
     Ok(())
 }
+
+#[test]
+fn the_notes_chat_s_header_names_the_account_as_its_row_does() -> TestResult {
+    let world = world(true)?;
+    let view = world.session.open_chat("48:notes".to_owned());
+    let me = format!("8:orgid:{}", world.one);
+    let page = page_until(&view, |page| page.header.name != "You")?;
+    assert_eq!(page.header.name, "One Example (You)");
+    assert_eq!(page.header.kind, ChatKind::Notes);
+    assert_eq!(page.header.partner.as_deref(), Some(me.as_str()));
+    assert_eq!(page.header.faces.len(), 1);
+    assert!(!page.header.faces[0].initials.is_empty());
+    assert!(!page.header.muted);
+    Ok(())
+}

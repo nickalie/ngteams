@@ -213,6 +213,7 @@ fun chatRow(
     kind: ChatKind = ChatKind.ONE_TO_ONE,
     presence: Presence = Presence.UNKNOWN,
     faces: List<Face> = listOf(face(name)),
+    muted: Boolean = false,
 ) = ChatRow(
     id = id,
     kind = kind,
@@ -223,6 +224,7 @@ fun chatRow(
     unread = unread.toULong(),
     partner = if (kind == ChatKind.ONE_TO_ONE) "8:orgid:$id" else null,
     presence = presence,
+    muted = muted,
 )
 
 /** A list with favourites and each kind of row. */
@@ -261,6 +263,15 @@ fun sampleList(): ChatList {
             chatRow("busy", "Ben Bee", "You: see you then", "Sat", presence = Presence.BUSY),
             chatRow("away", "Eve Example", "On my way", "Fri", presence = Presence.AWAY),
             chatRow("dnd", "Finn Example", "Later please", "Thu", presence = Presence.DO_NOT_DISTURB),
+            chatRow(
+                "quiet",
+                "Hana Example",
+                "A muted made-up chat",
+                "Thu",
+                unread = 4,
+                presence = Presence.AVAILABLE,
+                muted = true,
+            ),
             chatRow(
                 "off",
                 "Gail Example",
@@ -397,6 +408,7 @@ fun samplePage(): ChatPage {
                 listOf(face("Sam Example")),
                 "8:orgid:sam",
                 Presence.AVAILABLE,
+                false,
             ),
         items = items,
         beginning = true,

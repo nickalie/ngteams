@@ -33,6 +33,14 @@ object Glyphs {
             "M15 13v2",
             "M9 13v2",
         )
+    val BellOff =
+        lucide(
+            "bell-off",
+            "M10.268 21a2 2 0 0 0 3.464 0",
+            "M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742",
+            "m2 2 20 20",
+            "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05",
+        )
     val Check = lucide("check", "M20 6 9 17l-5-5")
     val UserRound = lucide("user-round", "M7 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0", "M20 21a8 8 0 0 0-16 0")
     val Clock = lucide("clock", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 6v6l4 2")
