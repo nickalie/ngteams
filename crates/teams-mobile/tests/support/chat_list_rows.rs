@@ -1,11 +1,13 @@
 //! The chat list's parts that need no engine (`chats.rs`): the order of the favourites and the chats, the empty chats,
 //! the cache's marks, presence and kinds. Made-up chats only.
 
+use std::collections::HashMap;
+
 use teams_app::chat_text::{Clock, HourCycle};
 use teams_core::{Availability, ChatListing, NOTES};
 use teams_store::{Conversation, ConversationKind};
 
-use super::{Built, ChatKind, Face, Presence, Rows, Source, alone, arrange, halves, one_to_one, unread_chats};
+use super::{Built, ChatKind, Face, Presence, Rows, Source, alone, arrange, halves, one_to_one, shown, unread_chats};
 use crate::session::{Change, ConnectionState};
 
 fn built(id: &str, preview: &str, unread: u64) -> Built {
@@ -57,21 +59,33 @@ fn favourites_go_first_in_their_order_and_empty_chats_only_once_opened() {
 }
 
 #[test]
-fn the_rail_count_leaves_out_the_notes_and_the_muted_chats() {
+fn the_listing_s_muted_chats_show_muted_and_the_rail_count_leaves_them_and_the_notes_out() {
     let clock = Clock::in_zone(0, "UTC", 0, HourCycle::TwentyFour);
-    let shown = |row: Built, muted: bool| row.row(&clock, Presence::Unknown, muted);
     let mut notes = built(NOTES, "", 2);
     notes.kind = ChatKind::Notes;
-    let favorites = vec![shown(notes, false), shown(built("fav", "yo", 1), false)];
-    let mut chats = vec![
-        shown(built("a", "hi", 3), false),
-        shown(built("read", "ok", 0), false),
-        shown(built("quiet", "sh", 4), true),
-    ];
-    assert!(chats[2].muted && !chats[0].muted);
+    let mut partnered = built("a", "hi", 3);
+    partnered.partner = Some("8:orgid:b".to_owned());
+    let favorites = [notes, built("fav", "yo", 1)];
+    let chats = [partnered, built("read", "ok", 0), built("quiet", "sh", 4)];
+    let presence = HashMap::from([("8:orgid:b".to_owned(), Presence::Busy)]);
+    let listing = ChatListing {
+        muted: vec!["quiet".to_owned()],
+        ..ChatListing::default()
+    };
+    let (favorites, chats) = (
+        shown(&favorites, &listing, &presence, &clock),
+        shown(&chats, &listing, &presence, &clock),
+    );
+    assert_eq!(
+        chats.iter().map(|row| row.muted).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(favorites.iter().all(|row| !row.muted));
+    assert_eq!(chats[0].presence, Presence::Busy);
+    assert_eq!(chats[1].presence, Presence::Unknown);
     assert_eq!(unread_chats(&favorites, &chats), 2);
-    chats[2].muted = false;
-    assert_eq!(unread_chats(&favorites, &chats), 3);
+    let unmuted = shown(&[built("quiet", "sh", 4)], &ChatListing::default(), &presence, &clock);
+    assert_eq!(unread_chats(&favorites, &unmuted), 2);
 }
 
 #[test]

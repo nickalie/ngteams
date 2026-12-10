@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use teams_app::chat_text::{self, Clock, DELETED, GROUP_MS, Preview, unnamed};
-use teams_core::NOTES;
 use teams_core::engine::{Action, EngineRequests};
+use teams_core::{ChatListing, NOTES};
 use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
 use teams_store::{Message, PageCursor, counts_unread};
 use tokio::runtime::Handle;
@@ -89,6 +89,20 @@ pub struct ChatHeader {
     pub presence: Presence,
     /// The account muted it: its bell shows for its face, with no presence badge.
     pub muted: bool,
+}
+
+impl ChatHeader {
+    /// The header of `conversation`, muted when the listing's muted list has it.
+    fn of(naming: Naming, kind: ChatKind, presence: Presence, listing: &ChatListing, conversation: &str) -> Self {
+        Self {
+            name: naming.name,
+            kind,
+            faces: naming.faces,
+            partner: naming.partner,
+            presence,
+            muted: listing.muted.iter().any(|id| id == conversation),
+        }
+    }
 }
 
 /// One message of the chat.
@@ -307,14 +321,7 @@ impl ChatView {
         };
         // without the folders (a read that failed), the chat shows as not muted
         let listing = self.requests.chat_listing().await.unwrap_or_default();
-        Ok(ChatHeader {
-            name: naming.name,
-            kind,
-            faces: naming.faces,
-            partner: naming.partner,
-            presence,
-            muted: listing.muted.contains(&self.conversation),
-        })
+        Ok(ChatHeader::of(naming, kind, presence, &listing, &self.conversation))
     }
 
     /// What the chat is called and its kind, as its row in the list names it.

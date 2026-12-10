@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use teams_app::chat_text::Clock;
+use teams_core::ChatListing;
 use teams_store::Message;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,8 +13,11 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
 
-use super::{ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_on, tell_when_read};
+use super::{
+    ChatHeader, ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_on, tell_when_read,
+};
 use crate::MobileError;
+use crate::chats::{ChatKind, Face, Naming, Presence};
 use crate::rich::{Block, Mark};
 use crate::session::Change;
 
@@ -332,4 +336,26 @@ fn a_failed_write_is_due_again_also_when_the_read_was_left() {
     let again = held.claim(ME, CHAT, true).unwrap();
     assert!(again.end_mark);
     assert_eq!(again.receipt, Some(("2".to_owned(), 10)));
+}
+
+#[test]
+fn the_header_of_a_chat_on_the_listing_s_muted_list_shows_muted() {
+    let naming = || Naming {
+        name: "Quiet".to_owned(),
+        faces: vec![Face::of("Quiet")],
+        partner: Some(ME.to_owned()),
+        people: Vec::new(),
+        nameless: Vec::new(),
+    };
+    let listing = ChatListing {
+        muted: vec!["quiet".to_owned()],
+        ..ChatListing::default()
+    };
+    let header = |conversation: &str| ChatHeader::of(naming(), ChatKind::Group, Presence::Busy, &listing, conversation);
+    let muted = header("quiet");
+    assert!(muted.muted);
+    assert_eq!(muted.name, "Quiet");
+    assert_eq!(muted.presence, Presence::Busy);
+    assert_eq!(muted.partner.as_deref(), Some(ME));
+    assert!(!header("loud").muted);
 }

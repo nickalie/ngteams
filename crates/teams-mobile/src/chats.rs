@@ -355,23 +355,31 @@ pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) 
     };
     let (favorites, chats) = arrange(built, &listing, notes, &rows.opened_list());
     let presence = watched(requests, &favorites, &chats).await;
-    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
-    let shown = |rows: Vec<Built>| -> Vec<ChatRow> {
-        rows.iter()
-            .map(|row| {
-                let known = row.partner.as_ref().and_then(|mri| presence.get(mri)).copied();
-                let muted = muted.contains(row.id.as_str());
-                row.row(clock, known.unwrap_or(Presence::Unknown), muted)
-            })
-            .collect()
-    };
-    let (favorites, chats) = (shown(favorites), shown(chats));
+    let (favorites, chats) = (
+        shown(&favorites, &listing, &presence, clock),
+        shown(&chats, &listing, &presence, clock),
+    );
     let unread_chats = unread_chats(&favorites, &chats);
     Ok(ChatList {
         favorites,
         chats,
         unread_chats: u64::try_from(unread_chats).unwrap_or(u64::MAX),
     })
+}
+
+/// The rows as the list shows them, each with its partner's presence and muted when the listing's muted list has it.
+fn shown(rows: &[Built], listing: &ChatListing, presence: &HashMap<String, Presence>, clock: &Clock) -> Vec<ChatRow> {
+    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
+    rows.iter()
+        .map(|row| {
+            let known = row.partner.as_ref().and_then(|mri| presence.get(mri)).copied();
+            row.row(
+                clock,
+                known.unwrap_or(Presence::Unknown),
+                muted.contains(row.id.as_str()),
+            )
+        })
+        .collect()
 }
 
 /// The listed chats with anything unread, as the desktop rail counts them: not the notes, not a muted chat.
