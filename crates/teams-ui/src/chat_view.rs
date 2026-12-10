@@ -709,7 +709,8 @@ pub struct MessageItem {
     /// showed, a card. With any, it shows [`UNSHOWN_CONTENT`] and a way to open the chat in Teams on the web, never a
     /// guess at the part.
     pub unshown: UnshownParts,
-    /// Whether its chat takes writes: not in the app's read-only mode, where it offers only Copy.
+    /// Whether its chat takes writes: not in the app's read-only mode or a group chat the account left, where it
+    /// offers only Copy.
     pub writes: ChatWrites,
     /// Where it was forwarded from, when it is a forwarded message ([`crate::forwarded`]): its forward card's header.
     pub forwarded: Option<Box<ForwardOrigin>>,
@@ -766,6 +767,8 @@ pub enum ChatWrites {
     /// The app's read-only mode ([`crate::Core::read_only`]): no chat takes a write; a message's text can still be
     /// copied.
     AppReadOnly,
+    /// A group chat the account left: it takes no write; a message's text can still be copied.
+    NotMember,
 }
 
 /// The parts of a stored message this build can't show, by kind ([`unshown_of`]).
@@ -878,14 +881,14 @@ impl Naming for ViewNames<'_> {
 }
 
 impl MessageItem {
-    /// The actions it offers: none on an event, a deleted message or one this build doesn't show; only Copy in the
-    /// app's read-only mode; edit and delete only on the account's own.
+    /// The actions it offers: none on an event, a deleted message or one this build doesn't show; only Copy in a chat
+    /// that takes no writes; edit and delete only on the account's own.
     #[must_use]
     pub fn actions(&self) -> Vec<MessageAction> {
         if !matches!(self.body, Body::Text(_) | Body::Cards(_) | Body::Meeting(_)) {
             return Vec::new();
         }
-        if self.writes == ChatWrites::AppReadOnly {
+        if self.writes != ChatWrites::Taken {
             return vec![MessageAction::Copy];
         }
         // a channel's post is replied to in its thread, any post Teams lets the account react to
@@ -1296,6 +1299,9 @@ pub struct ChatView {
     reactors: reactors::Reactors,
     /// The text selected with the mouse, in any of the messages ([`crate::selection`]).
     text_selection: TextSelection,
+    /// What the account's membership lets the chat take: no write in a group chat it left
+    /// ([`ChatView::set_not_member`]).
+    membership: ChatWrites,
     /// The message whose more-options menu is open.
     options: Option<String>,
     /// Where the open more-options menu's button was last drawn, in the window: the menu opens under it.
@@ -1559,6 +1565,7 @@ impl ChatView {
             meeting_calls: None,
             reactors: reactors::Reactors::default(),
             text_selection: TextSelection::default(),
+            membership: ChatWrites::Taken,
             options: None,
             options_at: Rc::default(),
             options_pointer: None,
@@ -3830,6 +3837,17 @@ impl ChatView {
         !self.systems.calls.is_empty()
     }
 
+    /// Whether the chat is a group chat the account left: its box takes nothing ([`Compose::set_not_member`]) and
+    /// its messages offer only Copy; one it is in again takes writes.
+    pub fn set_not_member(&mut self, gone: bool, cx: &mut Context<Self>) {
+        self.compose.update(cx, |compose, cx| compose.set_not_member(gone, cx));
+        let membership = if gone { ChatWrites::NotMember } else { ChatWrites::Taken };
+        if self.membership != membership {
+            self.membership = membership;
+            self.rebuild(cx);
+        }
+    }
+
     /// The chat's name, as the chat list has it: a meeting's recap card is titled by it.
     pub fn set_title(&mut self, title: Option<SharedString>, cx: &mut Context<Self>) {
         if self.systems.title != title {
@@ -3928,7 +3946,7 @@ impl ChatView {
         if self.core.read_only() {
             ChatWrites::AppReadOnly
         } else {
-            ChatWrites::Taken
+            self.membership
         }
     }
 

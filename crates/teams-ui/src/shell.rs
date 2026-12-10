@@ -3657,8 +3657,7 @@ impl Shell {
         // a group chat the account left takes no message
         let left = self.list.read(cx).row(id).is_some_and(|row| row.left);
         if let Some(chat) = self.chat.clone().filter(|chat| chat.read(cx).conversation() == id) {
-            let compose = chat.read(cx).compose().clone();
-            compose.update(cx, |compose, cx| compose.set_not_member(left, cx));
+            chat.update(cx, |chat, cx| chat.set_not_member(left, cx));
         }
         let row = self.list.read(cx).row(id);
         let name = row.map_or_else(|| SharedString::from(tr("Chat")), |row| row.name.clone());

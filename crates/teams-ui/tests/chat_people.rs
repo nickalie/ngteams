@@ -18,6 +18,7 @@ use teams_proto::FoundPerson;
 use teams_store::{Conversation, ConversationKind, Member, Message, OutboxKind, OutboxState};
 use teams_ui::ViewTrace;
 use teams_ui::chat_people::{ChatPeople, HistoryChoice, NOT_ADDED, PeopleOf, Picked};
+use teams_ui::chat_view::{MessageAction, MessageItem};
 use teams_ui::new_chat::NewChat;
 use teams_ui::settings::Settings;
 use teams_ui::shell::{Main, Shell};
@@ -1080,6 +1081,15 @@ fn shows_talk_left(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
         compose.read(cx).read_only_note()
     });
     assert_eq!(note, Some(teams_ui::compose::NOT_A_MEMBER));
+    let actions: Vec<Vec<MessageAction>> = cx.update(|_, cx| {
+        let chat = shell.read(cx).chat().expect("the chat stays open").clone();
+        chat.read(cx).message_items().map(MessageItem::actions).collect()
+    });
+    assert!(!actions.is_empty());
+    assert!(
+        actions.iter().all(|offered| offered == &[MessageAction::Copy]),
+        "its messages are only copied: {actions:?}"
+    );
     assert!(cx.debug_bounds("chat-header-rename").is_none());
     click(cx, "chat-header-people");
     assert!(cx.debug_bounds("chat-people-leave").is_none());
