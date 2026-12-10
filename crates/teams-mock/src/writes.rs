@@ -421,12 +421,13 @@ pub(crate) fn reply_chain_mark(state: &mut State, call: &Call<'_>, chat: &str, p
     state
         .reply_chain_marks
         .insert((call.caller.clone(), chat.to_owned(), post.to_owned()), chb);
+    let at = state.tick();
     json(
         200,
         &serde_json::json!({
             "conversationId": chat,
             "rootMessageId": root,
-            "rcMetadata": {"chb": chb},
+            "rcMetadata": {"lu": at, "chb": chb, "chbv": at},
         }),
     )
 }

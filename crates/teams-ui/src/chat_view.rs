@@ -98,7 +98,7 @@
 //!   ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to the post's chain). A post
 //!   marked unread here gets Teams' "Last read" divider over it and "New" beside its header and each later post's. A
 //!   message marked unread in a thread gets "Last read" over it and the thread's own mark, which ends when the thread
-//!   opens again.
+//!   shows again (opened again, or still open when its channel shows again).
 //!   Reactions, edits, deletes, copying and workflows work as in a chat; a channel sends no read receipt and no
 //!   typing, and its box takes no file (a channel's files go to its team's site). What a channel's messages are
 //!   besides a chat's (meeting cards, a channel meeting's call, the channel's own events) is [`channel`]'s.
@@ -3291,8 +3291,7 @@ impl ChatView {
         // a thread's mark is the view's own, never the store's
         if self.marked.standing != Standing::MadeHere && !matches!(self.place, Place::Thread { .. }) {
             self.marked.at = mark.filter(|_| !self.place.in_channel());
-            // the channel's posts end its mark, not a thread opened beside them
-            self.marked.standing = if mark.is_some() && !matches!(self.place, Place::Thread { .. }) {
+            self.marked.standing = if mark.is_some() {
                 Standing::ToEnd
             } else {
                 Standing::Nothing

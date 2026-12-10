@@ -299,7 +299,8 @@ pub enum Action {
     /// The conversation opened again while marked unread: the mark ends, as Teams ends it.
     EndUnreadMark { conversation: String },
     /// Teams' "Mark as unread" on a message in the thread of `post` in the channel `conversation`: the thread unread
-    /// from `message_id` on, or the thread's mark ended when none is given (the thread opened again). Only the account
+    /// from `message_id` on, or the thread's mark ended when none is given (the thread shows again: opened again, or
+    /// still open when its channel shows again). Only the account
     /// sees it, and the channel's own unread state does not change.
     MarkThreadUnread {
         conversation: String,

@@ -6,8 +6,9 @@ in `consumptionHorizonBookmark`, but a thread's mark has no time. Thus, if the f
 the thread on another client (which sends `{"chb": 0}`) before the next send, the next send marks the thread unread
 again. The user then opens the thread one more time to end it.
 
-This is not a real risk now. It needs an unknown outcome and an action on another client in the few seconds of the
-resend wait. To fail a thread's mark after an unknown outcome is worse: an offline mark or its end is lost, and the
+This is a small risk. It needs an unknown outcome and an action on another client while the resends of this run get
+no answer. A thread's mark goes out again with no attempt limit (5 s, then doubled up to 30 s), so this window can
+be as long as an outage. To fail a thread's mark after an unknown outcome is worse: an offline mark or its end is lost, and the
 view does not see the failure (task #1244, review rounds 1 and 2 tried this and went back).
 
 A fix reads the thread's `rcmetadata` (`GET v1/users/<mri>/conversations/<channel>/rcmetadata`) before a resend and
