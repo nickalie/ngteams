@@ -3488,7 +3488,7 @@ impl Shell {
                     .text_color(rgb(palette.muted_foreground))
                     .child(SharedString::from(trf(
                         "Not reported ({0}): {1}",
-                        &[&own_presence::kind(failure.status), &failure.why],
+                        &[&own_presence::status_label(failure.status), &failure.reason.label()],
                     )))
             });
         let parts = self.account_menu_parts(palette, cx);

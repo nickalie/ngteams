@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use common::Rig;
 use gpui::{
-    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+    AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px,
 };
 use teams_proto::{ChannelLayout, NewChannelKind, TeamPerson, TeamRole};
 use teams_store::{ChannelKind, Team, TeamAbout, TeamChannel};
@@ -357,6 +357,39 @@ fn manage_teams_tabs_move_by_arrows() {
     assert_ne!(tab(cx), Some(ManageTab::Members), "Left wraps to the last tab");
     press(cx, "home");
     assert_eq!(tab(cx), Some(ManageTab::Channels));
+}
+
+#[test]
+fn manage_teams_tabs_scroll_to_the_chosen_one_in_a_narrow_window() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    cx.simulate_resize(gpui::size(px(760.0), px(700.0)));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
+        });
+    });
+    let row = bounds(cx, "manage-tabs").unwrap();
+    let last = |cx: &mut VisualTestContext| {
+        let tabs = [
+            "channels",
+            "members",
+            "pending-requests",
+            "settings",
+            "analytics",
+            "apps",
+            "tags",
+        ];
+        tabs.iter()
+            .filter_map(|key| bounds(cx, &format!("manage-tab-{key}")))
+            .max_by(|one, other| one.left().partial_cmp(&other.left()).unwrap())
+            .unwrap()
+    };
+    assert!(last(cx).right() > row.right(), "the last tab is past the row's end");
+    click(cx, "manage-tab-channels");
+    press(cx, "end");
+    let shown = last(cx);
+    assert!(shown.right() <= row.right() + px(0.5), "{shown:?} in {row:?}");
 }
 
 #[test]

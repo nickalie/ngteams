@@ -394,7 +394,10 @@ impl CalendarView {
         let in_month = date.month() == self.anchor.month();
         let is_today = date == today;
         let number = div()
-            .size(px(24.0))
+            .h(px(24.0))
+            .min_w(px(24.0))
+            .when(date.day() == 1, gpui::Styled::px_1p5)
+            .self_start()
             .flex()
             .items_center()
             .justify_center()

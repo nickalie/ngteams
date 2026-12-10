@@ -30,7 +30,7 @@ use teams_proto::{
     Transport, register,
 };
 use teams_trouter::Stop;
-use teams_ui::own_presence::{self, OwnPresence, POLICY_TICK};
+use teams_ui::own_presence::{self, OwnPresence, POLICY_TICK, Reason};
 use teams_ui::settings::{ManualStatus, Settings, SettingsModel};
 use teams_ui::shell::{self, Shell};
 use teams_ui::{ShellParts, ViewTrace};
@@ -287,6 +287,41 @@ fn nothing_is_reported_before_the_first_run_is_confirmed_nor_with_its_switch_off
 }
 
 #[test]
+fn an_engine_error_is_named_in_the_menus_words() {
+    let (rig, own, settings, _) = reporting(Settings::default());
+    registered(&rig);
+    assert_eq!(asked(&rig), [OwnStatus::Available]);
+    rig.core
+        .own_answers
+        .lock()
+        .unwrap()
+        .push_back(Err(EngineError::NotAChat));
+    choose(&rig, &settings, ManualStatus::DoNotDisturb);
+    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
+    assert_eq!(failure.reason, Reason::AppError);
+    assert_eq!(failure.reason.label(), "the app couldn't send it");
+    assert_eq!(Reason::Blocked.label(), "the app blocked it before it went out");
+    let labels = [
+        OwnStatus::Available,
+        OwnStatus::Manual(ManualAvailability::Available),
+        OwnStatus::Manual(ManualAvailability::DoNotDisturb),
+        OwnStatus::Manual(ManualAvailability::Away),
+        OwnStatus::ClearManual,
+    ]
+    .map(own_presence::status_label);
+    assert_eq!(
+        labels,
+        [
+            "Available",
+            "Available",
+            "Do not disturb",
+            "Appear away",
+            "Reset status"
+        ]
+    );
+}
+
+#[test]
 fn a_failed_report_is_shown_and_never_sent_again() {
     let (rig, own, settings, written) = reporting(Settings::default());
     registered(&rig);
@@ -303,6 +338,9 @@ fn a_failed_report_is_shown_and_never_sent_again() {
     let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
     assert_eq!(failure.status, OwnStatus::Manual(ManualAvailability::Busy));
     assert!(failure.why.contains("HTTP 500"), "{failure:?}");
+    assert_eq!(failure.reason, Reason::NotSent);
+    assert_eq!(own_presence::status_label(failure.status), "Busy");
+    assert_eq!(failure.reason.label(), "it couldn't be sent");
     assert!(
         written
             .lines()
@@ -424,6 +462,7 @@ fn a_fence_denial_ends_the_reports_for_the_run() {
     assert_eq!(reporting_of(&rig, &own), Reporting::Halted);
     let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
     assert!(failure.why.contains("refused before sending"), "{failure:?}");
+    assert_eq!(failure.reason, Reason::Blocked);
     wait(&rig, AVAILABLE_REFRESH * 3);
     choose(&rig, &settings, ManualStatus::Busy);
     registered(&rig);

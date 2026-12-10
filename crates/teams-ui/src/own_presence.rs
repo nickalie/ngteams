@@ -47,8 +47,45 @@ pub const POLICY_TICK: Duration = Duration::from_secs(5);
 pub struct Failure {
     /// What it reported.
     pub status: OwnStatus,
-    /// Why it failed, in a few words.
+    /// Why it failed, as the log has it.
     pub why: String,
+    /// What kind of failure it was, as the menu names it.
+    pub reason: Reason,
+}
+
+/// The kind of a failed report, named in the interface's words (the engine's reason stays in the log).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The app refused to send it.
+    Blocked,
+    /// It went out and failed, or could not go out.
+    NotSent,
+    /// The app could not hand it to the service.
+    AppError,
+}
+
+impl Reason {
+    /// The menu's words for it.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        tr(match self {
+            Self::Blocked => "the app blocked it before it went out",
+            Self::NotSent => "it couldn't be sent",
+            Self::AppError => "the app couldn't send it",
+        })
+    }
+}
+
+/// What a report sets, in the account menu's words.
+#[must_use]
+pub fn status_label(status: OwnStatus) -> &'static str {
+    tr(match status {
+        OwnStatus::Available | OwnStatus::Manual(ManualAvailability::Available) => "Available",
+        OwnStatus::Manual(ManualAvailability::Busy) => "Busy",
+        OwnStatus::Manual(ManualAvailability::DoNotDisturb) => "Do not disturb",
+        OwnStatus::Manual(ManualAvailability::Away) => "Appear away",
+        OwnStatus::ClearManual => "Reset status",
+    })
 }
 
 /// What a report sets, as the trace and the account menu name it.
@@ -277,19 +314,22 @@ impl OwnPresence {
             Ok(TransientSent::Sent) => ("sent", None),
             // it goes out from the engine's tick; its outcome comes as `FeedEvent::OwnReport`
             Ok(TransientSent::Waiting { .. }) | Err(EngineError::NoEndpoint | EngineError::Stopped) => return,
-            Ok(TransientSent::Denied { reason }) => ("denied", Some(format!("refused before sending: {reason}"))),
-            Ok(TransientSent::Dropped { reason }) => ("failed", Some(reason.clone())),
-            Err(error) => ("failed", Some(error.to_string())),
+            Ok(TransientSent::Denied { reason }) => (
+                "denied",
+                Some((Reason::Blocked, format!("refused before sending: {reason}"))),
+            ),
+            Ok(TransientSent::Dropped { reason }) => ("failed", Some((Reason::NotSent, reason.clone()))),
+            Err(error) => ("failed", Some((Reason::AppError, error.to_string()))),
         };
         self.trace
             .record(&TraceLine::new("own-presence", change).kind(kind(status)));
         match why {
-            Some(why) => {
+            Some((reason, why)) => {
                 log::warn!(
                     "the account's own availability ({}) wasn't reported: {why}",
                     kind(status)
                 );
-                self.failure = Some(Failure { status, why });
+                self.failure = Some(Failure { status, why, reason });
             }
             None => {
                 if self

@@ -12,9 +12,15 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
 use super::{CalendarView, PANE_WIDTH, Toggle, separator};
 use crate::calendar::{self, Mode};
+use crate::fit::Fit;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::l10n::{Language, current, dates, plural, tr};
 use crate::theme::Palette;
+
+/// Below this toolbar width the labels drop in every language.
+pub(super) const COMPACT_BELOW: gpui::Pixels = px(900.0);
+/// The range's gap and chevron after its words.
+const DATES_CHEVRON: gpui::Pixels = px(22.0);
 
 impl CalendarView {
     /// The left pane: the title, the month, Add calendar, My calendars and Show all.
@@ -434,13 +440,15 @@ impl CalendarView {
             .accessibility_label(self.title())
             .child(
                 div()
+                    .relative()
                     .flex()
                     .min_w_0()
                     .items_center()
                     .gap_2()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(div().min_w_0().text_ellipsis().child(self.title()))
-                    .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)).flex_none()),
+                    .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)).flex_none())
+                    .child(self.measure_dates(cx)),
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.picker = match this.picker {
@@ -451,33 +459,29 @@ impl CalendarView {
             }))
     }
 
-    /// Teams drops the toolbar's action labels when its calendar grid becomes narrow.
+    /// Teams drops the toolbar's action labels when its calendar grid becomes narrow, or when the labels leave no room
+    /// for the whole date range (a longer language).
     pub(super) fn compact_toolbar(&self) -> bool {
-        self.toolbar_width.get() < px(900.0)
+        self.toolbar_fit.compact(&self.fit_key())
+    }
+
+    /// All that changes the toolbar's widths: the range, the view's name and the Filter's mark.
+    fn fit_key(&self) -> String {
+        format!("{}|{}|{}", self.title(), self.mode.key(), self.hidden.any())
+    }
+
+    /// Records how much wider the date range wants to be while the labels show.
+    fn measure_dates(&self, cx: &Context<Self>) -> AnyElement {
+        Fit::measure_text(
+            &self.toolbar_fit,
+            (self.fit_key(), self.title()),
+            DATES_CHEVRON,
+            cx.entity().downgrade(),
+        )
     }
 
     fn measure_toolbar(&self, cx: &Context<Self>) -> AnyElement {
-        let width = self.toolbar_width.clone();
-        let view = cx.entity().downgrade();
-        gpui::canvas(
-            move |bounds, window, _| {
-                let previous = width.replace(bounds.size.width);
-                // Only crossing the label breakpoint changes the layout. Measure the allocated toolbar,
-                // never the window: this also works with the pane open and inside a narrower parent.
-                if (previous < px(900.0)) != (bounds.size.width < px(900.0)) {
-                    let view = view.clone();
-                    window.on_next_frame(move |_, cx| {
-                        let _ = view.update(cx, |_, cx| cx.notify());
-                    });
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element()
+        Fit::measure_bar(&self.toolbar_fit, self.fit_key(), cx.entity().downgrade())
     }
 
     /// The view switcher: its icon, the view's name and a menu of the views, as Teams' has it: Day (its 1–7 days in a

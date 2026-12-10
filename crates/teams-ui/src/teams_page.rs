@@ -23,10 +23,12 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::tooltip::Tooltip;
 use teams_proto::{AnalyticsPeriod, PendingInvite, TeamAnalytics};
 use teams_store::Team;
 
 use crate::bridge::Core;
+use crate::fit::Fit;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles, PopupFocus};
 use crate::l10n::{plural, tr, trf};
@@ -223,6 +225,8 @@ pub struct TeamsPage {
     popup_focus: PopupFocus,
     /// The tabs, Left and Right moving through them.
     tabs: Handles,
+    /// The header's width, and whether Create team leaves the title room.
+    header_fit: Rc<Fit>,
     /// The rows' keyboard: Up and Down move [`Self::row_cursor`].
     rows_focus: FocusHandle,
     /// The row the keyboard is on, by the team's id.
@@ -253,6 +257,7 @@ impl TeamsPage {
             menu_focus: cx.focus_handle(),
             popup_focus: PopupFocus::new(cx),
             tabs: Handles::default(),
+            header_fit: Fit::new(px(0.0)),
             rows_focus: cx.focus_handle().tab_stop(true),
             row_cursor: None,
             invites: None,
@@ -441,7 +446,9 @@ impl TeamsPage {
             .handle(&self.tabs.get(&key, cx))
             .tab_stop(chosen)
         });
+        let title = tr("Your teams and channels");
         div()
+            .relative()
             .h(px(60.0))
             .flex_none()
             .px_6()
@@ -453,14 +460,26 @@ impl TeamsPage {
             .child(
                 div()
                     .debug_selector(|| "teams-page-title".to_owned())
+                    .relative()
                     .text_xl()
                     .font_weight(gpui::FontWeight::BOLD)
                     .truncate()
-                    .child(tr("Your teams and channels")),
+                    .child(title)
+                    .child(Fit::measure_text(
+                        &self.header_fit,
+                        (title.to_owned(), title.to_owned()),
+                        px(0.0),
+                        cx.entity().downgrade(),
+                    )),
             )
             .children(tabs)
             .child(div().flex_1())
-            .child(self.create_button(palette, cx))
+            .child(self.create_button(palette, self.header_fit.compact(title), cx))
+            .child(Fit::measure_bar(
+                &self.header_fit,
+                title.to_owned(),
+                cx.entity().downgrade(),
+            ))
     }
 
     /// Left and Right on a tab: the one next to it is shown, the keyboard on it, as Teams' tabs take them.
@@ -476,7 +495,7 @@ impl TeamsPage {
     }
 
     /// Create team and its dropdown; the read-only mode offers neither.
-    fn create_button(&self, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn create_button(&self, palette: Palette, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         if self.core.read_only() {
             return div().into_any_element();
         }
@@ -527,7 +546,13 @@ impl TeamsPage {
                     .hover(move |button| button.bg(rgb(palette.hover)))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamsPageEvent::CreateTeam)))
                     .child(Glyph::USERS.icon().size(px(18.0)))
-                    .child(tr("Create team")),
+                    .map(|button| {
+                        if compact {
+                            button.tooltip(|window, cx| Tooltip::new(tr("Create team")).build(window, cx))
+                        } else {
+                            button.child(tr("Create team"))
+                        }
+                    }),
                 palette,
             ))
             .child(with_popup(

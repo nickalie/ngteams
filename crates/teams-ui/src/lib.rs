@@ -151,6 +151,7 @@ pub mod effects;
 pub mod event_form;
 pub mod files;
 pub mod first_run;
+mod fit;
 pub mod forwarded;
 pub mod fun_picker;
 pub mod global_search;

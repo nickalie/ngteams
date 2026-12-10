@@ -29,6 +29,13 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Add an account", "Добавить учетную запись"),
     ("Reported: {0}", "Передано: {0}"),
     ("Not reported ({0}): {1}", "Не передано ({0}): {1}"),
+    ("Reset status", "Сброс состояния"),
+    (
+        "the app blocked it before it went out",
+        "приложение заблокировало отправку",
+    ),
+    ("it couldn't be sent", "не удалось отправить"),
+    ("the app couldn't send it", "приложению не удалось его отправить"),
     ("No chat open", "Чат не открыт"),
     (
         "Choose one from the list, or press",

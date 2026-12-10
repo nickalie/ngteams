@@ -73,7 +73,7 @@ impl SettingsView {
                     .px_1()
                     .text_sm()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(PICTURE_NOTE)
+                    .child(tr(PICTURE_NOTE))
                     .into_any_element(),
             );
         }

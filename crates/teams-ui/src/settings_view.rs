@@ -61,7 +61,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{plural, tr, trf};
+use crate::l10n::{plural, tr, tr_shared, trf};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -89,8 +89,10 @@ pub const IDLE_CHOICES: [u32; 6] = [1, 5, 10, 15, 30, 60];
 /// The key of the device row that follows the system (its test selector `<kind>-system`).
 pub const FOLLOW_SYSTEM: &str = "system";
 
-/// The page column's width, px.
+/// The page column's narrowest width, px.
 const NAV_WIDTH: f32 = 240.0;
+/// The widest the page column grows for a longer language's titles, px.
+const NAV_MOST_WIDTH: f32 = 320.0;
 /// The page column's width in a narrow window, its pages' icons alone, px.
 const NAV_NARROW_WIDTH: f32 = 56.0;
 /// A window narrower than this is narrow ([`narrow`]), px.
@@ -334,6 +336,28 @@ impl Page {
     }
 }
 
+/// A page's title in the page column. An unseen bold copy sizes it, so the column keeps one width whichever page
+/// is shown, and a longer language widens the column rather than cutting the shown page's title.
+fn nav_title(title: &'static str) -> gpui::Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h_0()
+                .overflow_hidden()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(div().truncate().child(title))
+}
+
+/// The font picker's first row, in the interface's language.
+fn system_font_label() -> SharedString {
+    tr_shared(SYSTEM_FONT_LABEL.into())
+}
+
 /// The font picker's state.
 type FontSelect = SelectState<SearchableVec<SharedString>>;
 
@@ -348,15 +372,19 @@ impl Fonts {
     /// Shows the family `appearance` holds when the picker shows another (another account's view, or the file,
     /// changed it); a family the system doesn't have is offered too, as at the start.
     fn show(&mut self, appearance: &Appearance, window: &mut Window, cx: &mut App) {
-        let shown: SharedString = appearance
-            .font_family
-            .clone()
-            .map_or_else(|| SYSTEM_FONT_LABEL.into(), Into::into);
-        if self.select.read(cx).selected_value() == Some(&shown) {
+        let system = system_font_label();
+        let relabel = self.names.first().is_some_and(|first| *first != system);
+        if relabel {
+            self.names[0] = system.clone();
+        }
+        let shown = appearance.font_family.clone().map_or(system, Into::into);
+        if !relabel && self.select.read(cx).selected_value() == Some(&shown) {
             return;
         }
-        let items = (!self.names.contains(&shown)).then(|| {
-            self.names.push(shown.clone());
+        let items = (relabel || !self.names.contains(&shown)).then(|| {
+            if !self.names.contains(&shown) {
+                self.names.push(shown.clone());
+            }
             SearchableVec::new(self.names.clone())
         });
         self.select.update(cx, |select, cx| {
@@ -1116,7 +1144,7 @@ impl SettingsView {
             return fonts.select.clone();
         }
         let chosen = appearance.font_family.clone();
-        let mut names: Vec<SharedString> = vec![SYSTEM_FONT_LABEL.into()];
+        let mut names: Vec<SharedString> = vec![system_font_label()];
         let families = cx.text_system().all_font_names();
         names.extend(
             families
@@ -1140,7 +1168,7 @@ impl SettingsView {
                 let SelectEvent::Confirm(Some(name)) = event else {
                     return;
                 };
-                let family = (name.as_ref() != SYSTEM_FONT_LABEL).then(|| name.to_string());
+                let family = (*name != system_font_label()).then(|| name.to_string());
                 model.update(cx, |model, cx| {
                     model.change(|settings| settings.appearance.font_family = family, cx);
                 });
@@ -1538,7 +1566,7 @@ impl SettingsView {
                     row.justify_center()
                         .tooltip(move |window, cx| Tooltip::new(page.title()).build(window, cx))
                 } else {
-                    row.child(div().min_w_0().truncate().child(page.title()))
+                    row.child(nav_title(page.title()))
                 }
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1560,7 +1588,13 @@ impl SettingsView {
             .debug_selector(|| "settings-nav".to_owned())
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::page_key))
-            .w(px(if narrow { NAV_NARROW_WIDTH } else { NAV_WIDTH }))
+            .map(|nav| {
+                if narrow {
+                    nav.w(px(NAV_NARROW_WIDTH))
+                } else {
+                    nav.min_w(px(NAV_WIDTH)).max_w(px(NAV_MOST_WIDTH))
+                }
+            })
             .h_full()
             .flex_none()
             .flex()
@@ -1974,7 +2008,14 @@ fn theme_preview(spec: &ThemeSpec) -> gpui::Div {
 fn theme_tile(group: &'static str, spec: &ThemeSpec, chosen: bool, palette: Palette, apply: Apply) -> AnyElement {
     let id: SharedString = format!("{group}-{}", spec.key).into();
     let selector = id.to_string();
-    let check = chosen.then(|| Glyph::CHECK.icon().size(px(14.0)).text_color(rgb(palette.brand)));
+    let check = chosen.then(|| {
+        Glyph::CHECK
+            .icon()
+            .size(px(14.0))
+            .flex_none()
+            .text_color(rgb(palette.brand))
+    });
+    let name = tr(spec.name);
     div()
         .debug_selector(move || selector.clone())
         .id(id)
@@ -2001,9 +2042,10 @@ fn theme_tile(group: &'static str, spec: &ThemeSpec, chosen: bool, palette: Pale
                 .gap_1()
                 .text_sm()
                 .when(chosen, |name| name.font_weight(gpui::FontWeight::SEMIBOLD))
-                .child(tr(spec.name))
+                .child(div().min_w_0().truncate().child(name))
                 .children(check),
         )
+        .tooltip(move |window, cx| Tooltip::new(name).build(window, cx))
         .on_click(move |_, _, cx| apply(cx))
         .into_any_element()
 }

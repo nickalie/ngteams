@@ -11,6 +11,13 @@ pub const WORDS: &[(&str, &str)] = &[
     ("Manage users", "Управление пользователями"),
     ("Manage apps", "Управление приложениями"),
     ("General", "Общие"),
+    ("System font", "Системный шрифт"),
+    (
+        "A picture you choose shows only in this app, so you can tell your accounts apart. Teams doesn't get it, and \
+         others still see your profile picture.",
+        "Выбранное изображение видно только в этом приложении, чтобы вы могли различать свои учетные записи. Teams \
+         его не получает, и другие пользователи по-прежнему видят изображение вашего профиля.",
+    ),
     (
         "You're no longer an administrator of this server, so Manage users was closed.",
         "Вы больше не администратор этого сервера, поэтому раздел «Управление пользователями» закрыт.",

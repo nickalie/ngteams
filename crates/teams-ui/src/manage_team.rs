@@ -369,6 +369,10 @@ pub struct ManageTeam {
     problem: Option<&'static str>,
     /// The tabs, Left and Right moving through them.
     tabs: Handles,
+    /// The tabs' row, which scrolls when a longer language leaves no room for all of them.
+    tab_scroll: gpui::ScrollHandle,
+    /// The tab the row last scrolled into view.
+    tab_in_view: std::cell::Cell<Option<ManageTab>>,
     /// The keyboard on the open popup ("N more", a role, the time period).
     popup: PopupFocus,
     reading: Vec<Task<()>>,
@@ -431,6 +435,8 @@ impl ManageTeam {
             tags: None,
             problem: None,
             tabs: Handles::default(),
+            tab_scroll: gpui::ScrollHandle::new(),
+            tab_in_view: std::cell::Cell::new(None),
             popup: PopupFocus::new(cx),
             reading: Vec::new(),
             writing: None,
@@ -775,6 +781,11 @@ impl ManageTeam {
         if !self.apps_shown_at_all() {
             shown.retain(|tab| *tab != ManageTab::Apps);
         }
+        if self.tab_in_view.replace(Some(self.tab)) != Some(self.tab)
+            && let Some(at) = shown.iter().position(|tab| *tab == self.tab)
+        {
+            self.tab_scroll.scroll_to_item(at);
+        }
         let tabs: Vec<keyboard::Stop> = shown
             .iter()
             .copied()
@@ -813,7 +824,20 @@ impl ManageTeam {
                     .font_weight(gpui::FontWeight::BOLD)
                     .child(team.name.clone()),
             )
-            .children(tabs)
+            .child(
+                div()
+                    .id("manage-tabs")
+                    .debug_selector(|| "manage-tabs".to_owned())
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
+                    .children(tabs),
+            )
     }
 
     /// Left and Right on a tab: the one next to it is shown, the keyboard on it, as Teams' tabs take them.
