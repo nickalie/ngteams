@@ -182,32 +182,33 @@ pub(crate) fn overlay<V: Customizable>(list: &CustomizeList, shown: Shown, cx: &
         .items_center()
         .text_color(rgb(palette.muted_foreground))
         .child(title);
+    let panel = div()
+        .id(SharedString::from(format!("{prefix}-list")))
+        .key_context(CONTEXT)
+        .track_focus(&list.focus)
+        .on_action(cx.listener(|this, _: &CustomizeUp, _, cx| on_step(this, false, cx)))
+        .on_action(cx.listener(|this, _: &CustomizeDown, _, cx| on_step(this, true, cx)))
+        .on_action(cx.listener(|this: &mut V, _: &CustomizeToggle, window, cx| {
+            if let Some(ix) = this.customize_list().and_then(|list| list.selected) {
+                this.customize_toggle(ix, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this: &mut V, _: &CustomizeClose, window, cx| this.customize_close(window, cx)))
+        .on_mouse_down_out(cx.listener(|this: &mut V, _, window, cx| this.customize_close(window, cx)))
+        .popover_style(cx)
+        .occlude()
+        .min_w(px(220.0))
+        .p_1()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .text_sm()
+        .child(title)
+        .children(rows);
     let weak = cx.entity().downgrade();
-    let panel = crate::keyboard::tab_out(div(), move |window, cx| {
+    let panel = crate::keyboard::tab_out(panel, move |window, cx| {
         let _ = weak.update(cx, |this: &mut V, cx| this.customize_close(window, cx));
-    })
-    .id(SharedString::from(format!("{prefix}-list")))
-    .key_context(CONTEXT)
-    .track_focus(&list.focus)
-    .on_action(cx.listener(|this, _: &CustomizeUp, _, cx| on_step(this, false, cx)))
-    .on_action(cx.listener(|this, _: &CustomizeDown, _, cx| on_step(this, true, cx)))
-    .on_action(cx.listener(|this: &mut V, _: &CustomizeToggle, window, cx| {
-        if let Some(ix) = this.customize_list().and_then(|list| list.selected) {
-            this.customize_toggle(ix, window, cx);
-        }
-    }))
-    .on_action(cx.listener(|this: &mut V, _: &CustomizeClose, window, cx| this.customize_close(window, cx)))
-    .on_mouse_down_out(cx.listener(|this: &mut V, _, window, cx| this.customize_close(window, cx)))
-    .popover_style(cx)
-    .occlude()
-    .min_w(px(220.0))
-    .p_1()
-    .flex()
-    .flex_col()
-    .gap_0p5()
-    .text_sm()
-    .child(title)
-    .children(rows);
+    });
     let menu = format!("{prefix}-menu");
     deferred(
         anchored()

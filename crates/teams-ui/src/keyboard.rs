@@ -27,11 +27,10 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeystrokeEvent,
-    ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, actions, rgb,
+    AnyElement, App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement, IntoElement, KeyBinding,
+    KeyDownEvent, KeystrokeEvent, ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, actions,
+    rgb,
 };
-
-use gpui::{Entity, Focusable as _};
 use gpui_component::menu::PopupMenu;
 
 use crate::theme::Palette;
@@ -416,21 +415,21 @@ pub fn menu_keys<E: InteractiveElement>(
 ) -> E {
     let close = Rc::new(close);
     let on_escape = Rc::clone(&close);
-    let keys_root = root.clone();
+    let root = root.clone();
     leaves_on_tab(menu, move |window, cx| close(window, cx)).on_key_down(move |event, window, cx| {
         if event.keystroke.modifiers.modified() {
             return;
         }
         match event.keystroke.key.as_str() {
-            "down" => move_within(&keys_root, true, window, cx),
-            "up" => move_within(&keys_root, false, window, cx),
+            "down" => move_within(&root, true, window, cx),
+            "up" => move_within(&root, false, window, cx),
             "home" => {
-                keys_root.focus(window, cx);
-                move_within(&keys_root, true, window, cx);
+                root.focus(window, cx);
+                move_within(&root, true, window, cx);
             }
             "end" => {
-                keys_root.focus(window, cx);
-                move_within(&keys_root, false, window, cx);
+                root.focus(window, cx);
+                move_within(&root, false, window, cx);
             }
             "escape" => on_escape(window, cx),
             _ => return,

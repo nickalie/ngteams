@@ -722,38 +722,13 @@ fn tab_closes_the_channel_type_list_without_a_choice() {
 #[test]
 fn tab_closes_the_account_menu() {
     let rig = Rig::start();
-    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
-    let open = |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).status_menu_open());
-    click(cx, "title-account");
-    assert!(open(cx), "the avatar opens the account menu");
-    press(cx, "tab");
-    assert!(!open(cx), "Tab closes it");
-    press(cx, "shift-tab enter");
-    assert!(open(cx), "Tab went one stop past the avatar");
-    press(cx, "shift-tab");
-    assert!(!open(cx), "Shift+Tab closes it");
-    press(cx, "tab enter");
-    assert!(open(cx), "Shift+Tab went one stop before the avatar");
-    press(cx, "escape");
+    let (_shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    tab_and_shift_tab_leave(cx, "title-account", "status-menu-available");
 }
 
 #[test]
 fn tab_closes_a_kit_menu_a_channels_menu_in_the_list() {
     let rig = Rig::start();
     let (_shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
-    for (key, reopen) in [("tab", "shift-tab enter"), ("shift-tab", "tab enter")] {
-        click(cx, "tree-channel-more-1");
-        assert!(
-            bounds(cx, "channel-menu-panel-tree-1").is_some(),
-            "the channel's menu opens"
-        );
-        press(cx, key);
-        assert!(bounds(cx, "channel-menu-panel-tree-1").is_none(), "{key} closes it");
-        press(cx, reopen);
-        assert!(
-            bounds(cx, "channel-menu-panel-tree-1").is_some(),
-            "{key} went one stop past the channel's \"...\""
-        );
-        press(cx, "escape");
-    }
+    tab_and_shift_tab_leave(cx, "tree-channel-more-1", "channel-menu-panel-tree-1");
 }
