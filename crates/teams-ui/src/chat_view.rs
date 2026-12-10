@@ -96,7 +96,9 @@
 //!   posting to the channel; a post's "Reply in thread" (on the hover bar, in place of a chat's
 //!   quote) or its summary opens its thread beside it ([`ChatViewEvent::OpenThread`]), a view of its own
 //!   ([`Place::Thread`]: the post and its replies, its box "Reply in thread" posting to the post's chain). A post
-//!   marked unread here gets Teams' "Last read" divider over it and "New" beside its header and each later post's.
+//!   marked unread here gets Teams' "Last read" divider over it and "New" beside its header and each later post's. A
+//!   message marked unread in a thread gets "Last read" over it and the thread's own mark, which ends when the thread
+//!   opens again.
 //!   Reactions, edits, deletes, copying and workflows work as in a chat; a channel sends no read receipt and no
 //!   typing, and its box takes no file (a channel's files go to its team's site). What a channel's messages are
 //!   besides a chat's (meeting cards, a channel meeting's call, the channel's own events) is [`channel`]'s.
@@ -915,7 +917,7 @@ impl MessageItem {
     }
 
     /// The actions of a message in a post's thread: no reply of its own (what is written there is one), else as a
-    /// chat's.
+    /// chat's, "Mark as unread" last as Teams lists it.
     fn thread_actions(&self) -> Vec<MessageAction> {
         let mut actions = vec![MessageAction::React, MessageAction::Copy];
         if self.own && matches!(self.body, Body::Text(_)) {
@@ -924,6 +926,7 @@ impl MessageItem {
             }
             actions.push(MessageAction::Delete);
         }
+        actions.push(MessageAction::MarkUnread);
         actions
     }
 
@@ -1848,7 +1851,10 @@ impl ChatView {
             return;
         }
         self.shown = if shown { Visibility::Shown } else { Visibility::Hidden };
-        if shown {
+        if shown && matches!(self.place, Place::Thread { .. }) {
+            // a thread shown again is opened again: its mark made here ends, "Last read" stays
+            self.end_thread_mark(cx);
+        } else if shown {
             // shown again: the chat is opened again, so a mark made here or on the chat list ends
             if self.marked.standing == Standing::MadeHere && self.marked.writing > 0 {
                 // the store has no mark to read yet (a catch-up holds its write): the end goes after it
@@ -3285,7 +3291,8 @@ impl ChatView {
     fn take_horizon(&mut self, horizon: Option<i64>, mark: Option<i64>) {
         // a channel's post or a thread marks no "New messages": no read receipt moves its horizon here
         self.marked.horizon = horizon.filter(|_| !self.place.in_channel());
-        if self.marked.standing != Standing::MadeHere {
+        // a thread's mark is the view's own, never the store's
+        if self.marked.standing != Standing::MadeHere && !matches!(self.place, Place::Thread { .. }) {
             self.marked.at = mark.filter(|_| !self.place.in_channel());
             // the channel's posts end its mark, not a thread opened beside them
             self.marked.standing = if mark.is_some() && !matches!(self.place, Place::Thread { .. }) {
@@ -4347,6 +4354,11 @@ impl ChatView {
         let Some(arrival) = self.held_message(message).map(|held| held.arrival_time) else {
             return;
         };
+        if let Place::Thread { post } = &self.place {
+            let post = post.clone();
+            self.mark_thread_unread(post, message, arrival, cx);
+            return;
+        }
         let named = if self.place.in_channel() {
             self.messages
                 .iter()
@@ -4378,10 +4390,66 @@ impl ChatView {
         self.rebuild(cx);
     }
 
+    /// "Mark as unread" in a post's thread: "Last read" before the message, and the thread's own mark written. The store
+    /// keeps no thread mark, so the view keeps it until the thread opens again ([`Self::thread_mark`]).
+    fn mark_thread_unread(&mut self, post: String, message: &str, arrival: i64, cx: &mut Context<Self>) {
+        self.marked.at = Some(arrival - 1);
+        self.marked.standing = Standing::MadeHere;
+        drop(self.core.write(Action::MarkThreadUnread {
+            conversation: self.conversation.clone(),
+            post,
+            message_id: Some(message.to_owned()),
+        }));
+        self.rebuild(cx);
+    }
+
+    /// Where the thread was marked unread here, while that mark stands: the channel's view hands it to the thread's
+    /// next view ([`Self::reopen_thread_mark`]).
+    #[must_use]
+    pub fn thread_mark(&self) -> Option<i64> {
+        matches!(self.place, Place::Thread { .. })
+            .then_some(self.marked.at)
+            .flatten()
+            .filter(|_| self.marked.standing == Standing::MadeHere)
+    }
+
+    /// The thread opened again after a mark made at `at`: "Last read" stays where the mark was and the mark ends, as
+    /// Teams ends it.
+    pub fn reopen_thread_mark(&mut self, at: i64, cx: &mut Context<Self>) {
+        if !matches!(self.place, Place::Thread { .. }) {
+            return;
+        }
+        self.marked.at = Some(at);
+        self.marked.standing = Standing::MadeHere;
+        self.end_thread_mark(cx);
+        self.rebuild(cx);
+    }
+
+    /// Ends the thread's mark made here, unless the app writes nothing.
+    fn end_thread_mark(&mut self, cx: &mut Context<Self>) {
+        let Place::Thread { post } = &self.place else { return };
+        if self.marked.standing != Standing::MadeHere {
+            return;
+        }
+        self.marked.standing = Standing::Nothing;
+        if self.core.read_only() {
+            return;
+        }
+        drop(self.core.write(Action::MarkThreadUnread {
+            conversation: self.conversation.clone(),
+            post: post.clone(),
+            message_id: None,
+        }));
+        cx.notify();
+    }
+
     /// Reads the mark made here again, once the store holds it: a mark that ended elsewhere (the chat list's "Mark as
     /// read", another client) lets the chat be read here again.
     fn reread_made_mark(&mut self, cx: &mut Context<Self>) {
-        if self.marked.standing != Standing::MadeHere || self.marked.writing > 0 {
+        if self.marked.standing != Standing::MadeHere
+            || self.marked.writing > 0
+            || matches!(self.place, Place::Thread { .. })
+        {
             return;
         }
         let made = self.marked.made;
@@ -6278,15 +6346,11 @@ fn day_row(day: NaiveDate, palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// The divider over the first unread message: "Last read" in a channel, "New messages" elsewhere. Its test selector
+/// The divider over the first unread message: "Last read" in a channel and its threads, "New messages" elsewhere. Its test selector
 /// is `new-messages`, its label's `new-messages-label <label>`.
 fn new_messages_row(place: &Place, palette: Palette) -> AnyElement {
     let rule = || div().flex_1().h(px(1.0)).bg(rgb(palette.brand));
-    let label = if *place == Place::Channel {
-        LAST_READ
-    } else {
-        NEW_MESSAGES
-    };
+    let label = if place.in_channel() { LAST_READ } else { NEW_MESSAGES };
     div()
         .debug_selector(|| "new-messages".to_owned())
         .w_full()

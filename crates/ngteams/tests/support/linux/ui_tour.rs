@@ -94,6 +94,8 @@ const TEAM: &str = "19:channel0001@thread.tacv2";
 const CHANNEL_POST: &str = "1760000300000";
 /// The language the app starts in (`ru`); empty or unset, the settings' default.
 const LANGUAGE_ENV: &str = "NGTEAMS_TOUR_LANGUAGE";
+/// A reply by someone else under [`CHANNEL_POST`].
+const THREAD_REPLY: &str = "1760000300100";
 /// Which mode the child runs in.
 const CHILD_ENV: &str = "NGTEAMS_TOUR_TEST";
 /// The child's view trace descriptor.
@@ -207,7 +209,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 403 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
+const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -2028,7 +2030,33 @@ const STEPS: [Step; 5 + 403 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
             });
         }
     }),
+    // a reply's More options in the thread: "Mark as unread" after a hairline, as Teams has it
+    ("channel-thread-mark-unread-menu", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+        if let Some(thread) = tour_thread(shell, cx) {
+            thread.update(cx, |thread, cx| {
+                thread.select(Some(THREAD_REPLY.to_owned()), cx);
+                thread.toggle_options(THREAD_REPLY, cx);
+            });
+        }
+    }),
+    ("channel-thread-mark-unread-menu-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // chosen: "Last read" over the reply in the thread
+    ("channel-thread-marked-unread", |shell, window, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+        if let Some(thread) = tour_thread(shell, cx) {
+            thread.update(cx, |thread, cx| {
+                thread.act(MessageAction::MarkUnread, THREAD_REPLY, window, cx);
+            });
+        }
+    }),
+    ("channel-thread-marked-unread-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
     ("favorite-channel-menu", |shell, window, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
         if let Some(channel) = shell.read(cx).channel().cloned() {
             channel.update(cx, teams_ui::ChannelView::close_thread);
         }
@@ -5097,6 +5125,12 @@ fn hover_last(shell: &Entity<Shell>, own: bool, cx: &mut App) {
 }
 
 /// The posts' view of the channel the shell shows.
+/// The thread open beside the channel's posts.
+fn tour_thread(shell: &Entity<Shell>, cx: &App) -> Option<Entity<teams_ui::ChatView>> {
+    let channel = shell.read(cx).channel()?;
+    channel.read(cx).thread().map(|(_, view)| view.clone())
+}
+
 fn channel_posts(shell: &Entity<Shell>, cx: &App) -> Option<Entity<teams_ui::ChatView>> {
     let channel = shell.read(cx).channel()?;
     Some(channel.read(cx).posts().clone())

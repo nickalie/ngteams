@@ -621,6 +621,72 @@ impl Prepared for UnreadMark {
     }
 }
 
+/// Marks a channel's thread unread from a message on, or ends that mark: `PUT
+/// v1/users/ME/conversations/<channel>/rcmetadata/<post id>` with `{"chb": <message id - 1>}` ("Mark as unread" on a
+/// message in the thread), or `{"chb": 0}` (the thread opened again). Seen in browser Teams on a thread's reply and post
+/// (`docs/protocol/chat.md`, "Mark as unread"). Nobody else is told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadUnreadMark {
+    channel: String,
+    post: String,
+    before: u64,
+}
+
+impl ThreadUnreadMark {
+    /// The thread of `post` in `channel` unread from `message_id` on; `None` when an id isn't an arrival number.
+    #[must_use]
+    pub fn from_message(channel: impl Into<String>, post: &str, message_id: &str) -> Option<Self> {
+        let arrival = arrival_number(message_id)?;
+        Some(Self {
+            channel: channel.into(),
+            post: arrival_number(post)?.to_string(),
+            before: arrival - 1,
+        })
+    }
+
+    /// The mark on the thread of `post` in `channel` ended; `None` when the post's id isn't an arrival number.
+    #[must_use]
+    pub fn cleared(channel: impl Into<String>, post: &str) -> Option<Self> {
+        Some(Self {
+            channel: channel.into(),
+            post: arrival_number(post)?.to_string(),
+            before: 0,
+        })
+    }
+
+    /// The bookmark as sent: the arrival before the marked message, or 0.
+    #[must_use]
+    pub fn bookmark(&self) -> u64 {
+        self.before
+    }
+}
+
+fn arrival_number(id: &str) -> Option<u64> {
+    id.parse::<u64>().ok().filter(|id| *id > 0)
+}
+
+impl Prepared for ThreadUnreadMark {
+    fn wire(&self) -> Option<Wire> {
+        let endpoint = Endpoint::new([
+            "v1",
+            "users",
+            "ME",
+            "conversations",
+            &self.channel,
+            "rcmetadata",
+            &self.post,
+        ]);
+        Some(Wire {
+            raw: None,
+            service: Service::ChatService,
+            headers: Vec::new(),
+            method: Method::Put,
+            endpoint,
+            body: Some(json!({"chb": self.before})),
+        })
+    }
+}
+
 /// Tells the chat the account is typing: the message post with `{"content": "", "contenttype":
 /// "Application/Message", "messagetype": "Control/Typing"}` (`writes.json`). Its target is [`WriteKind::Typing`] on
 /// the chat. Typing stopped (`Control/ClearTyping`) wasn't captured, so it isn't here.

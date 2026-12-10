@@ -230,9 +230,23 @@ in a lab team's General channel. Each write is the account's own property: nobod
   mark (or its end) that gets no answer (the network down, a 5xx or a throttle, also of the token service) stays queued and goes out once the service answers:
   set again, the bookmark does no harm. A newer mark of the chat replaces an older one still queued, so only the newest
   goes out.
+- **In a post's thread** (`team-manage`, lab account a, 2026-12-10, a lab-only channel): the right-click menu and the
+  "..." menu of a reply, and of the post at the thread's top, have "Mark as unread" after a hairline under Delete, as
+  a chat's message has it. The write is not the bookmark: `PUT
+  v1/users/ME/conversations/<channel>/rcmetadata/<post id>` with `{"chb": <message id - 1>}`, answered 200 with the
+  thread's metadata (`{"conversationId", "rootMessageId", "rcMetadata": {"lu", "f", "ch", "chb", "chbv", "sl2"}}`;
+  `chb` as sent, `chbv` and `lu` the time of the write, `ch` the thread's newest message). The channel's bookmark
+  and horizon do not move, and the channel's row stays read. The thread shows "Last read" before the message at once.
+  When the thread opened again, "Last read" stood where it was and the web client put `{"chb": 0}`. On the channel's
+  open, the web client read `GET v1/users/<mri>/conversations/<channel>/rcmetadata?startTime=<ms>&pageSize=6000`,
+  answered with `{"conversationId", "_metadata": {"totalCount", "hasMore"}, "rcMetadataList": [<the same entries>]}`.
+- The native client sends the thread's mark through the outbox (as the bookmark's mark, one newest mark per thread)
+  and shows "Last read" in the thread. The store keeps no thread mark: the channel's view remembers the marks made in
+  it and ends each when its thread opens again. It does not read `rcmetadata`, so a thread marked on another client
+  shows no mark here.
 - Not seen: the push delivery of a bookmark to the account's other endpoints (the own server sends a
   `ConversationUpdate` naming `consumptionHorizonBookmark`; the native client stores a bookmark from any
-  `ConversationUpdate`), and a channel row's or a thread's own mark.
+  `ConversationUpdate`), the push of a thread's mark, and a channel row's own mark.
 
 ## Mute
 

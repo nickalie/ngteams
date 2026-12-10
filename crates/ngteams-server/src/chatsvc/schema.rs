@@ -54,6 +54,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    reply_chain_marks (chat_id, user_id, root_id) {
+        chat_id -> Text,
+        user_id -> Text,
+        root_id -> BigInt,
+        chb -> BigInt,
+        set_at -> BigInt,
+    }
+}
+
+diesel::table! {
     user_chat_properties (user_id) {
         user_id -> Text,
         body -> Text,

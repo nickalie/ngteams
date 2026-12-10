@@ -85,7 +85,7 @@ use teams_proto::chat::MessageText;
 use teams_proto::{
     ACTIVITY_FEED, AddChatMembers, Author, CHAT_TOPIC_MOST, CreateChat, DEFAULT_RETRY_WAIT, DeleteMessage, EditMessage,
     HttpError, MarkFeedRead, Original, ReadReceipt, RemoveLinkPreview, RemoveReaction, Request, Response, SendMessage,
-    SetActivityRead, SetChatAlerts, SetChatTopic, SetReaction, SharedHistory, Transport, UnreadMark,
+    SetActivityRead, SetChatAlerts, SetChatTopic, SetReaction, SharedHistory, ThreadUnreadMark, Transport, UnreadMark,
 };
 use teams_store::{
     Applied, AttemptOutcome, CheckFailed, Message, NewOutboxEntry, OutboxEntry, OutboxKind, OutboxState, Reaction,
@@ -224,13 +224,16 @@ pub enum Command {
         email: Option<String>,
     },
     /// Marks the conversation unread from `message_id` (sent with `client_message_id`) on, or ends its mark when both
-    /// are absent ([`UnreadMark`]).
+    /// are absent ([`UnreadMark`]). With a `post`, it marks that post's thread in the channel instead
+    /// ([`ThreadUnreadMark`]).
     UnreadMark {
         conversation: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         client_message_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
     },
 }
 
@@ -458,6 +461,23 @@ fn unread_mark(
     }
 }
 
+/// The request a thread's unread mark is: from the message it names, or the end of the mark when it names none; `None`
+/// when an id isn't an arrival number.
+fn thread_unread_mark(channel: String, post: &str, message_id: Option<&str>) -> Option<ThreadUnreadMark> {
+    match message_id {
+        Some(message_id) => ThreadUnreadMark::from_message(channel, post, message_id),
+        None => ThreadUnreadMark::cleared(channel, post),
+    }
+}
+
+/// The thread a mark's row is of, when it is a thread's: what makes two marks of one channel marks of one target.
+fn marked_post(row: &OutboxEntry) -> Option<String> {
+    match serde_json::from_str::<Command>(&row.payload) {
+        Ok(Command::UnreadMark { post, .. }) => post,
+        _ => None,
+    }
+}
+
 /// Why a [`ConversationSync`] couldn't sync.
 pub type SyncError = Box<dyn Error + Send + Sync>;
 
@@ -643,11 +663,15 @@ pub fn replace_older_marks(store: &mut Store, newer: &OutboxEntry) -> Result<Vec
     if newer.kind != OutboxKind::UnreadMark {
         return Ok(Vec::new());
     }
+    let post = marked_post(newer);
     let older: Vec<i64> = store
         .outbox_due(i64::MAX)?
         .into_iter()
         .filter(|row| {
-            row.id < newer.id && row.kind == OutboxKind::UnreadMark && row.conversation_id == newer.conversation_id
+            row.id < newer.id
+                && row.kind == OutboxKind::UnreadMark
+                && row.conversation_id == newer.conversation_id
+                && marked_post(row) == post
         })
         .map(|row| row.id)
         .collect();
@@ -1299,19 +1323,37 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
                 None => Tried::NotSent("the activity item's id can't be read".to_owned()),
             },
             Command::FeedRead => self.deliver(MarkFeedRead::at(at)).await,
-            Command::UnreadMark {
-                conversation,
-                message_id,
-                client_message_id,
-            } => match unread_mark(conversation, message_id, client_message_id) {
-                Some(request) => self.deliver(request.at(at)).await,
-                None => Tried::NotSent("the message's id isn't an arrival number".to_owned()),
-            },
+            command @ Command::UnreadMark { .. } => self.attempt_mark(command, at).await,
             Command::ActivityTurnOffApp { app, activity_types } => self.turn_off_app(row, &app, &activity_types).await,
             command @ (Command::ActivityRestoreApp { .. }
             | Command::NotificationSetting { .. }
             | Command::StatusFollow { .. }
             | Command::StatusUnfollow { .. }) => self.attempt_settings(command).await,
+            _ => Tried::NotSent("not a command of this kind".to_owned()),
+        }
+    }
+
+    /// [`Outbox::attempt`]'s unread mark: a conversation's bookmark as of `at`, or a thread's own mark.
+    async fn attempt_mark(&self, command: Command, at: i64) -> Tried {
+        match command {
+            Command::UnreadMark {
+                conversation,
+                message_id,
+                post: Some(post),
+                ..
+            } => match thread_unread_mark(conversation, &post, message_id.as_deref()) {
+                Some(request) => self.deliver(request).await,
+                None => Tried::NotSent("the thread's ids aren't arrival numbers".to_owned()),
+            },
+            Command::UnreadMark {
+                conversation,
+                message_id,
+                client_message_id,
+                post: None,
+            } => match unread_mark(conversation, message_id, client_message_id) {
+                Some(request) => self.deliver(request.at(at)).await,
+                None => Tried::NotSent("the message's id isn't an arrival number".to_owned()),
+            },
             _ => Tried::NotSent("not a command of this kind".to_owned()),
         }
     }

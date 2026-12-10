@@ -298,6 +298,14 @@ pub enum Action {
     MarkRead { conversation: String },
     /// The conversation opened again while marked unread: the mark ends, as Teams ends it.
     EndUnreadMark { conversation: String },
+    /// Teams' "Mark as unread" on a message in the thread of `post` in the channel `conversation`: the thread unread
+    /// from `message_id` on, or the thread's mark ended when none is given (the thread opened again). Only the account
+    /// sees it, and the channel's own unread state does not change.
+    MarkThreadUnread {
+        conversation: String,
+        post: String,
+        message_id: Option<String>,
+    },
     /// A chat of the account and `others`: their 1:1 chat for one, a new group chat for two or more, named `topic`
     /// when one is given (New message's "Add group name"; a 1:1 chat takes no name).
     CreateChat { others: Vec<Mri>, topic: Option<String> },
@@ -2381,7 +2389,11 @@ where
 fn is_read_state(action: &Action) -> bool {
     matches!(
         action,
-        Action::Read { .. } | Action::MarkUnread { .. } | Action::MarkRead { .. } | Action::EndUnreadMark { .. }
+        Action::Read { .. }
+            | Action::MarkUnread { .. }
+            | Action::MarkRead { .. }
+            | Action::EndUnreadMark { .. }
+            | Action::MarkThreadUnread { .. }
     )
 }
 
@@ -2390,7 +2402,8 @@ fn not_generic(action: &Action) -> EngineError {
     let message = match action {
         Action::MarkUnread { conversation, .. }
         | Action::MarkRead { conversation }
-        | Action::EndUnreadMark { conversation } => conversation.clone(),
+        | Action::EndUnreadMark { conversation }
+        | Action::MarkThreadUnread { conversation, .. } => conversation.clone(),
         _ => activity::FEED.to_owned(),
     };
     EngineError::Unknown {
@@ -3330,7 +3343,8 @@ where
             | Action::StatusFollow { .. }
             | Action::MarkUnread { .. }
             | Action::MarkRead { .. }
-            | Action::EndUnreadMark { .. }) => return Err(not_generic(&other)),
+            | Action::EndUnreadMark { .. }
+            | Action::MarkThreadUnread { .. }) => return Err(not_generic(&other)),
         })
     }
 
@@ -3470,6 +3484,7 @@ where
                     conversation,
                     message_id: Some(message.id.clone()),
                     client_message_id: Some(client_message_id),
+                    post: None,
                 };
                 rows.push(self.queue_mark(&command, message.arrival_time.saturating_sub(1))?);
             }
@@ -3496,6 +3511,11 @@ where
                 }
             }
             Action::EndUnreadMark { conversation } => rows.push(self.end_mark(conversation)?),
+            Action::MarkThreadUnread {
+                conversation,
+                post,
+                message_id,
+            } => rows.push(self.thread_mark(conversation, post, message_id)?),
             _ => {}
         }
         let mut last = None;
@@ -3510,8 +3530,35 @@ where
             conversation,
             message_id: None,
             client_message_id: None,
+            post: None,
         };
         self.queue_mark(&command, 0)
+    }
+
+    /// A thread's mark queued in place of the thread's older pending marks. The store keeps no thread mark: Teams
+    /// shows the channel as read with it.
+    fn thread_mark(
+        &mut self,
+        conversation: String,
+        post: String,
+        message_id: Option<String>,
+    ) -> Result<OutboxEntry, EngineError> {
+        self.standing(&conversation, &post)?;
+        if let Some(id) = &message_id {
+            self.standing(&conversation, id)?;
+        }
+        let command = Command::UnreadMark {
+            conversation,
+            message_id,
+            client_message_id: None,
+            post: Some(post),
+        };
+        let row = enqueue(&mut self.store, &command)?;
+        self.emit(Event::Queued(row.clone()));
+        for replaced in replace_older_marks(&mut self.store, &row)? {
+            self.emit(Event::Outbox(replaced));
+        }
+        Ok(row)
     }
 
     /// Queues a mark's row in place of the chat's older pending marks and keeps its `arrival` (0: no mark) in the

@@ -60,6 +60,11 @@ enum Route {
     ConversationProperty {
         chat: String,
     },
+    /// `PUT v1/users/ME/conversations/<channel>/rcmetadata/<post>`: a thread's unread mark (`chb`).
+    ReplyChainMark {
+        chat: String,
+        post: String,
+    },
     OwnConversation {
         chat: String,
     },
@@ -104,6 +109,7 @@ impl Route {
             | Self::Delete { chat, .. }
             | Self::Reaction { chat, .. }
             | Self::ConversationProperty { chat }
+            | Self::ReplyChainMark { chat, .. }
             | Self::OwnConversation { chat } => Some(chat),
             _ => None,
         }
@@ -152,6 +158,10 @@ impl Route {
                 remove: method == "DELETE",
             },
             ("PUT", ["properties"]) => Self::ConversationProperty { chat },
+            ("PUT", ["rcmetadata", post]) => Self::ReplyChainMark {
+                chat,
+                post: (*post).to_owned(),
+            },
             _ => return None,
         };
         Some(route)
@@ -283,6 +293,7 @@ fn answer(state: &mut State, route: Route, call: &Call<'_>) -> ResponseTemplate 
             }
             _ => writes::read_horizon(state, call, &chat),
         },
+        Route::ReplyChainMark { chat, post } => writes::reply_chain_mark(state, call, &chat, &post),
         Route::OwnConversation { chat } => reads::own_conversation(state, call, &chat),
         Route::UserProperties { write } => user_properties(state, call, write),
         Route::CreateChat => writes::create_chat(state, call),

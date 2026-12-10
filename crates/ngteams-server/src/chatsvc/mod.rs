@@ -16,6 +16,7 @@ mod messages;
 mod mutations;
 mod properties;
 mod property_repo;
+mod rc_marks;
 mod reactions;
 mod reads;
 pub(crate) mod repo;
@@ -79,6 +80,10 @@ pub(super) fn router() -> Router<Arc<App>> {
         .route(
             "/api/chatsvc/{region}/v1/users/ME/conversations/{chat}/properties",
             put(properties::set_conversation),
+        )
+        .route(
+            "/api/chatsvc/{region}/v1/users/ME/conversations/{chat}/rcmetadata/{post}",
+            put(rc_marks::set),
         )
         .route(
             "/api/chatsvc/{region}/v1/users/ME/properties",

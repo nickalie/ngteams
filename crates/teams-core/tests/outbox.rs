@@ -1987,6 +1987,16 @@ fn mark(message_id: Option<&str>) -> Command {
         conversation: CHAT.to_owned(),
         message_id: message_id.map(str::to_owned),
         client_message_id: message_id.map(|_| "1111111111111111111".to_owned()),
+        post: None,
+    }
+}
+
+fn thread_mark(post: &str, message_id: Option<&str>) -> Command {
+    Command::UnreadMark {
+        conversation: CHAT.to_owned(),
+        message_id: message_id.map(str::to_owned),
+        client_message_id: None,
+        post: Some(post.to_owned()),
     }
 }
 
@@ -2171,6 +2181,7 @@ async fn a_newer_unread_mark_of_a_chat_replaces_the_older_pending_ones_and_only_
             conversation: "19:another-chat@thread.v2".to_owned(),
             message_id: None,
             client_message_id: None,
+            post: None,
         },
     )
     .unwrap();
@@ -2198,4 +2209,32 @@ async fn a_newer_unread_mark_of_a_chat_replaces_the_older_pending_ones_and_only_
         replace_older_marks(&mut store, &end).unwrap().is_empty(),
         "nothing older pending"
     );
+}
+
+#[tokio::test]
+async fn a_thread_mark_puts_the_reply_chain_bookmark_and_replaces_only_older_marks_of_its_thread() {
+    let setup = setup().await;
+    let at = format!("/api/chatsvc/amer/v1/users/ME/conversations/{CHAT}/rcmetadata/1760000000001");
+    answered(&setup, "PUT", &at).await;
+    let mut store = setup.open_store();
+    let chat_mark = enqueue(&mut store, &mark(Some("1760000000005"))).unwrap();
+    let other_thread = enqueue(&mut store, &thread_mark("1760000000009", Some("1760000000010"))).unwrap();
+    let older = enqueue(&mut store, &thread_mark("1760000000001", Some("1760000000002"))).unwrap();
+    let newer = enqueue(&mut store, &thread_mark("1760000000001", Some("1760000000003"))).unwrap();
+
+    let replaced = replace_older_marks(&mut store, &newer).unwrap();
+    assert_eq!(replaced.iter().map(|row| row.id).collect::<Vec<_>>(), [older.id]);
+    let pending: Vec<i64> = store.outbox_due(i64::MAX).unwrap().iter().map(|row| row.id).collect();
+    assert_eq!(pending, [chat_mark.id, other_thread.id, newer.id]);
+
+    // the channel's marks go out in the order they were asked for
+    answered(&setup, "PUT", PROPERTIES).await;
+    answered(&setup, "PUT", &at.replace("1760000000001", "1760000000009")).await;
+    for row in [chat_mark, other_thread, newer] {
+        let row = send(&setup, &mut store, &row).await;
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+    }
+    let sent = requests_at(&setup, &at).await;
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, serde_json::json!({"chb": 1_760_000_000_002_u64}));
 }

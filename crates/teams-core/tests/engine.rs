@@ -5464,6 +5464,43 @@ async fn mark_as_unread_from_a_message_reaches_the_service_and_another_client_an
 }
 
 #[tokio::test]
+async fn a_thread_marked_unread_from_a_reply_puts_its_reply_chain_mark_and_leaves_the_channel_read() {
+    const POST: &str = "1760000300000";
+    const REPLY: &str = "1760000300100";
+    let channel = teams_mock::TEAM_CHANNEL;
+    let lab = Lab::start().await;
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    a.handle.sync_conversation(channel).await.unwrap();
+    let unread = a.handle.unread_count(channel).await.unwrap();
+
+    let marked = a
+        .write(Action::MarkThreadUnread {
+            conversation: channel.to_owned(),
+            post: POST.to_owned(),
+            message_id: Some(REPLY.to_owned()),
+        })
+        .await;
+    assert_eq!((marked.kind, marked.state), (OutboxKind::UnreadMark, OutboxState::Sent));
+    let before = REPLY.parse::<u64>().unwrap() - 1;
+    assert_eq!(lab.mock.reply_chain_mark(LAB_A, channel, POST), Some(before));
+    assert_eq!(bookmarks_put(&lab, channel).await, Vec::<String>::new());
+    assert_eq!(a.handle.unread_mark(channel).await.unwrap(), None);
+    assert_eq!(a.handle.unread_count(channel).await.unwrap(), unread);
+
+    let ended = a
+        .write(Action::MarkThreadUnread {
+            conversation: channel.to_owned(),
+            post: POST.to_owned(),
+            message_id: None,
+        })
+        .await;
+    assert_eq!(ended.state, OutboxState::Sent);
+    assert_eq!(lab.mock.reply_chain_mark(LAB_A, channel, POST), Some(0));
+    a.shutdown();
+}
+
+#[tokio::test]
 async fn the_chat_lists_mark_as_unread_names_the_newest_message_and_mark_as_read_ends_it() {
     let lab = Lab::start().await;
     let mut b = native(&lab, LAB_B, How::default());

@@ -522,6 +522,7 @@ fn conversation_of(action: &Action) -> Option<String> {
         | Action::MarkUnread { conversation, .. }
         | Action::MarkRead { conversation }
         | Action::EndUnreadMark { conversation }
+        | Action::MarkThreadUnread { conversation, .. }
         | Action::AddMembers { conversation, .. }
         | Action::RenameChat { conversation, .. }
         | Action::MuteChat { conversation, .. } => Some(conversation.clone()),

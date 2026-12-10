@@ -406,6 +406,31 @@ pub(crate) fn own_property(state: &mut State, call: &Call<'_>, chat: &str) -> Re
     status(200)
 }
 
+/// `PUT v1/users/ME/conversations/<channel>/rcmetadata/<post>` with `{"chb": <arrival>}`: the account's mark of the
+/// post's thread, answered with the thread's metadata as the service answers it (`docs/protocol/chat.md`).
+pub(crate) fn reply_chain_mark(state: &mut State, call: &Call<'_>, chat: &str, post: &str) -> ResponseTemplate {
+    if let Err(code) = member_of(state, chat, &call.caller) {
+        return status(code);
+    }
+    let (Ok(root), Some(chb)) = (
+        post.parse::<u64>(),
+        call.object().and_then(|body| body.get("chb")?.as_u64()),
+    ) else {
+        return status(400);
+    };
+    state
+        .reply_chain_marks
+        .insert((call.caller.clone(), chat.to_owned(), post.to_owned()), chb);
+    json(
+        200,
+        &serde_json::json!({
+            "conversationId": chat,
+            "rootMessageId": root,
+            "rcMetadata": {"chb": chb},
+        }),
+    )
+}
+
 /// `POST v1/threads` (`docs/protocol/chat-service.md`): `{members: [{id, role}], properties: {threadType: "chat"}}`
 /// with the caller among the members. With `uniquerosterthread` and two members it is their 1:1 chat (the one there
 /// is, if any), otherwise a new group chat. Answered 201 with `{"threadResource": <the thread read>}` and a

@@ -1975,7 +1975,10 @@ members get an internal `ReadReceipt` resource (`id`, `mri`, `consumptionhorizon
 horizon update, which must never mark another member's conversation read. A conversation's
 `consumptionHorizonBookmark` ("Mark as unread" and its end) is kept the same way, per `(chat, account)`: its listing
 and its own endpoints only, and other members are told nothing. A chat's `alerts` (Mute `"false"`, Unmute `"true"`,
-`docs/protocol/chat.md` "Mute") is kept the same way, and moves the conversation's version as Teams does.
+`docs/protocol/chat.md` "Mute") is kept the same way, and moves the conversation's version as Teams does. A thread's
+own mark (`PUT v1/users/ME/conversations/<channel>/rcmetadata/<post>`, `{"chb": <arrival>}`, 0 when it ends) is kept
+per `(channel, account, post)` for a member of the channel and answered with the thread's `rcMetadata`; nobody is
+told.
 
 Own user properties persist `userGraphSettings` and `userPersonalSettings` (the notification settings,
 `docs/protocol/notification-settings.md`) as their native JSON text, and `appConsumptionHorizon` as JSON text

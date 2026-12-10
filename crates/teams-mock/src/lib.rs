@@ -372,6 +372,16 @@ impl ChatServiceMock {
         true
     }
 
+    /// `mri`'s mark of the thread of `post` in `channel` (`chb`), as its last `rcmetadata` put set it; `None` when it
+    /// put none.
+    #[must_use]
+    pub fn reply_chain_mark(&self, mri: &str, channel: &str, post: &str) -> Option<u64> {
+        self.lock()
+            .reply_chain_marks
+            .get(&(mri.to_owned(), channel.to_owned(), post.to_owned()))
+            .copied()
+    }
+
     /// Starts the mock's Trouter over this mock's world, on a free loopback port of its own: it delivers the events
     /// queued here to the sockets of registered endpoints (see [`TrouterMock`]), and the registrar it needs is served
     /// on this mock's own origin.

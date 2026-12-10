@@ -74,6 +74,16 @@ pub(super) fn action(action: &Action) -> String {
         } => format!("{conversation} marked unread from its newest message"),
         Action::MarkRead { conversation } => format!("{conversation} marked read"),
         Action::EndUnreadMark { conversation } => format!("the unread mark of {conversation} ended"),
+        Action::MarkThreadUnread {
+            conversation,
+            post,
+            message_id: Some(message_id),
+        } => format!("the thread of {post} in {conversation} marked unread from {message_id}"),
+        Action::MarkThreadUnread {
+            conversation,
+            post,
+            message_id: None,
+        } => format!("the unread mark of the thread of {post} in {conversation} ended"),
     }
 }
 

@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 use teams_proto::chat::Conversation;
-use teams_proto::{Request, UnreadMark};
+use teams_proto::{Request, ThreadUnreadMark, UnreadMark};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -46,6 +46,46 @@ fn the_mark_ends_with_a_bookmark_of_zeros() {
 fn a_message_id_that_is_not_an_arrival_number_makes_no_mark() {
     assert!(UnreadMark::from_message(CHAT, "not-a-number", "1").is_none());
     assert!(UnreadMark::from_message(CHAT, "0", "1").is_none());
+}
+
+const CHANNEL: &str = "19:synthetic-channel@thread.tacv2";
+
+#[test]
+fn a_thread_marked_unread_puts_its_reply_chain_bookmark_just_before_the_message() -> TestResult {
+    let request = ThreadUnreadMark::from_message(CHANNEL, "1767225600000", "1767225610000").ok_or("no request")?;
+    assert_eq!(request.bookmark(), 1_767_225_609_999);
+    assert_eq!(request.method(), teams_proto::Method::Put);
+    assert_eq!(
+        request.endpoint().segments(),
+        [
+            "v1",
+            "users",
+            "ME",
+            "conversations",
+            CHANNEL,
+            "rcmetadata",
+            "1767225600000"
+        ]
+    );
+    assert!(request.endpoint().query().is_empty());
+    assert_eq!(request.body(), Some(json!({"chb": 1_767_225_609_999_u64})));
+    assert!(request.is_write());
+    Ok(())
+}
+
+#[test]
+fn a_thread_mark_ends_with_a_bookmark_of_zero() -> TestResult {
+    let request = ThreadUnreadMark::cleared(CHANNEL, "1767225600000").ok_or("no request")?;
+    assert_eq!(request.bookmark(), 0);
+    assert_eq!(request.body(), Some(json!({"chb": 0})));
+    Ok(())
+}
+
+#[test]
+fn a_thread_id_that_is_not_an_arrival_number_makes_no_mark() {
+    assert!(ThreadUnreadMark::from_message(CHANNEL, "1767225600000", "not-a-number").is_none());
+    assert!(ThreadUnreadMark::from_message(CHANNEL, "post", "1767225610000").is_none());
+    assert!(ThreadUnreadMark::cleared(CHANNEL, "0").is_none());
 }
 
 fn listed(properties: &Value) -> TestResult<Conversation> {

@@ -117,6 +117,8 @@ pub(crate) struct State {
     /// The account's own conversation properties it set, by (account MRI, conversation): a channel's
     /// `channelNotificationSettings` and `followAllRc` (`docs/protocol/channels.md`).
     pub(crate) own_properties: BTreeMap<(String, String), serde_json::Map<String, Value>>,
+    /// The account's thread marks (`chb`), by (account MRI, channel, post); 0 when a mark ended.
+    pub(crate) reply_chain_marks: BTreeMap<(String, String, String), u64>,
     /// Each account's own properties, by account MRI: `userGraphSettings` and `userPersonalSettings`, each JSON text
     /// (`PUT v1/users/ME/properties?name=<name>`).
     pub(crate) user_properties: BTreeMap<String, serde_json::Map<String, Value>>,
@@ -276,6 +278,7 @@ impl State {
             peers: crate::peers::Peers::default(),
             changes: watch::Sender::new(0),
             own_properties: BTreeMap::new(),
+            reply_chain_marks: BTreeMap::new(),
             user_properties: BTreeMap::new(),
             contacts: crate::contacts::Contacts::default(),
             list_page: None,

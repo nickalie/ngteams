@@ -1030,6 +1030,91 @@ fn an_email_post_after_last_read_shows_new_in_its_card() {
     );
 }
 
+/// The message "Last read" stands before in `view`, if any.
+fn last_read_before(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| {
+        let items = view.read(cx).items();
+        let at = items.iter().position(|item| *item == Item::NewMessages)?;
+        match items.get(at + 1) {
+            Some(Item::Message(message)) => Some(message.id.clone()),
+            _ => None,
+        }
+    })
+}
+
+/// The thread marks the views asked of the engine, in order.
+fn thread_marks(rig: &Rig) -> Vec<Action> {
+    let actions = rig.core.actions.lock().unwrap();
+    actions
+        .iter()
+        .filter(|action| matches!(action, Action::MarkThreadUnread { .. }))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_reply_in_a_thread_is_marked_unread_from_its_more_options_and_the_mark_ends_when_the_thread_opens_again() {
+    const THEIRS: &str = "1760000300100";
+    let rig = rig();
+    let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+    click(cx, &format!("replies-{POST}"));
+    let (_, view) = thread(&shell, cx).expect("the thread opens");
+    // every message of the thread, the post too, ends its menu with "Mark as unread", as Teams' does
+    for item in rows(&view, cx) {
+        assert_eq!(
+            item.actions().last(),
+            Some(&MessageAction::MarkUnread),
+            "{}: {:?}",
+            item.id,
+            item.actions()
+        );
+    }
+    hover(cx, THEIRS);
+    click(cx, "message-more");
+    let [unread, copy] = bounds_in_one_frame(cx, ["action-mark-unread".to_owned(), "action-copy".to_owned()]);
+    assert!(unread.origin.y > copy.bottom(), "under Copy");
+    click(cx, "action-mark-unread");
+
+    assert_eq!(
+        thread_marks(&rig),
+        [Action::MarkThreadUnread {
+            conversation: CHANNEL.to_owned(),
+            post: POST.to_owned(),
+            message_id: Some(THEIRS.to_owned()),
+        }]
+    );
+    assert!(
+        !rig.core
+            .actions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|action| matches!(action, Action::MarkUnread { .. } | Action::EndUnreadMark { .. })),
+        "the channel's own mark stays as it was"
+    );
+    assert_eq!(last_read_before(&view, cx).as_deref(), Some(THEIRS));
+    assert!(bounds(cx, &format!("new-messages-label {LAST_READ}")).is_some());
+
+    // closed and opened again: "Last read" stays where it was, and the thread's mark ends, as Teams ends it
+    let channel = channel_view(&shell, cx);
+    channel.update(cx, ChannelView::close_thread);
+    click(cx, &format!("replies-{POST}"));
+    let (_, again) = thread(&shell, cx).expect("the thread opens again");
+    assert_eq!(last_read_before(&again, cx).as_deref(), Some(THEIRS));
+    assert_eq!(
+        thread_marks(&rig).last(),
+        Some(&Action::MarkThreadUnread {
+            conversation: CHANNEL.to_owned(),
+            post: POST.to_owned(),
+            message_id: None,
+        })
+    );
+    // and once more: the mark ended, so nothing more is written
+    channel.update(cx, ChannelView::close_thread);
+    click(cx, &format!("replies-{POST}"));
+    assert_eq!(thread_marks(&rig).len(), 2);
+}
+
 #[test]
 fn the_accounts_own_reply_in_a_thread_is_deleted_from_its_more_options_after_asking() {
     const MINE: &str = "1760000300200";

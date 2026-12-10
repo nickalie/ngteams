@@ -284,3 +284,45 @@ async fn a_muted_chat_tells_its_account_of_a_mention_of_itself_alone() {
         server.stop().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_marked_unread_in_a_channel_takes_its_own_mark_and_ends_it_as_teams_does() {
+    for backend in backends() {
+        let server = server(backend).await;
+        let ada = Seat::new(&server, "ada@own.test", "Ada").await;
+        let bert = Seat::new(&server, "bert@own.test", "Bert").await;
+        let dan = Seat::new(&server, "dan@own.test", "Dan").await;
+        let (team, group) = ada.make_team("Rocket", false).await;
+        ada.add(&team, &group, &[&bert]).await;
+        let channel = ada.make_channel(&team, &group, "Launch", true).await;
+        let post = send(&ada.engine, &channel, plain("Fuel is loaded")).await;
+        let answer = reply(&bert, &channel, &post, "Go for launch").await;
+        ada.engine.sync_conversation(&channel).await.unwrap();
+
+        for message_id in [Some(answer.clone()), None] {
+            let row = ada
+                .engine
+                .write(Action::MarkThreadUnread {
+                    conversation: channel.clone(),
+                    post: post.clone(),
+                    message_id,
+                })
+                .await
+                .unwrap();
+            assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+        }
+        let marked = teams_proto::ThreadUnreadMark::from_message(&channel, &post, &answer).unwrap();
+        let answered = ada.client.write(marked).await.unwrap();
+        assert_eq!(answered.status(), 200);
+        let body: serde_json::Value = serde_json::from_slice(answered.body()).unwrap();
+        assert_eq!(body["rcMetadata"]["chb"], answer.parse::<i64>().unwrap() - 1);
+        assert_eq!(body["rootMessageId"], post.parse::<i64>().unwrap());
+
+        let outsider = teams_proto::ThreadUnreadMark::cleared(&channel, &post).unwrap();
+        assert_ne!(dan.client.write(outsider).await.unwrap().status(), 200);
+        for seat in [ada, bert, dan] {
+            seat.stop();
+        }
+        server.stop().await;
+    }
+}

@@ -104,6 +104,8 @@ pub struct ChannelView {
     /// Threads' boxes put away with a draft in them (their thread closed, or another opened), by the post's chain they
     /// write to: given back when the thread opens again.
     drafts: HashMap<String, Entity<Compose>>,
+    /// Threads marked unread here and closed since, by post: where the mark was, to end when the thread opens again.
+    marked_threads: HashMap<String, i64>,
     /// The team's and the channel's names, for a meeting card's line and a channel meeting's call.
     place: Option<(SharedString, SharedString)>,
     /// The sync asked for on open, while it runs.
@@ -146,6 +148,7 @@ impl ChannelView {
             posts,
             thread: None,
             drafts,
+            marked_threads: HashMap::new(),
             place: None,
             syncing: None,
             revealing: None,
@@ -289,6 +292,9 @@ impl ChannelView {
         if let Some((team, channel)) = self.place.clone() {
             view.update(cx, |view, cx| view.set_channel_place(team, channel, cx));
         }
+        if let Some(at) = self.marked_threads.remove(&post) {
+            view.update(cx, |view, cx| view.reopen_thread_mark(at, cx));
+        }
         let compose = view.read(cx).compose().clone();
         compose.update(cx, |compose, cx| compose.name_channel(self.name.clone(), cx));
         compose.update(cx, |compose, cx| compose.focus(window, cx));
@@ -352,6 +358,9 @@ impl ChannelView {
     fn put_thread_away(&mut self, cx: &App) -> Option<String> {
         self.drafts.retain(|_, compose| compose.read(cx).keeps_box(cx));
         let thread = self.thread.take()?;
+        if let Some(at) = thread.view.read(cx).thread_mark() {
+            self.marked_threads.insert(thread.post.clone(), at);
+        }
         let compose = thread.view.read(cx).compose().clone();
         if compose.read(cx).keeps_box(cx) {
             let place = Place::Thread {
