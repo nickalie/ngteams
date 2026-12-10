@@ -19,7 +19,8 @@
 //! the 12-hour time format and a chat's times on it; a group chat's presence; the "Chats" section's See more, what it
 //! brings and a chat opened from below the rows shown; New message, its To: line's suggestions, the chat two people
 //! already have and a group name, in Teams Dark and Light; a group chat's "Name group chat" in Teams Light and Dark;
-//! a favourite channel opened from "Favorites", a post's hover bar and its thread beside the posts; forwarded
+//! a favourite channel opened from "Favorites", a post's hover bar and its thread beside the posts, a reply
+//! marked unread there and the thread shown again after the settings and a chat, then put away by a link; forwarded
 //! messages; a call's own window, its participants' pane, its Call health, beside the main window with its in-call
 //! strip, and in Teams Dark; a group call with Raise and React, its
 //! People pane, its speaker view and its chat, its organizer's Mute all, People added to the chat and Controls, an
@@ -209,7 +210,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
+const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -2054,6 +2055,53 @@ const STEPS: [Step; 5 + 407 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4] = [
     }),
     ("channel-thread-marked-unread-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // the rail's Settings with the marked thread open: the channel is hidden, its thread's mark stands
+    ("channel-thread-marked-settings-dark", |shell, window, cx| {
+        note_thread_mark("marked");
+        shell.update(cx, |shell, cx| shell.open_settings(window, cx));
+    }),
+    // the rail's Chat: the channel and its thread show again, "Last read" stays, and the thread's mark ends
+    ("channel-thread-marked-back-dark", |shell, window, cx| {
+        note_thread_mark("in the settings");
+        shell.update(cx, |shell, cx| shell.show_chats(window, cx));
+    }),
+    ("channel-thread-marked-back", |shell, _, cx| {
+        note_thread_mark("back from the settings");
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
+    }),
+    // marked again, then the channel's row clicked while the channel shows: nothing hid it, so the mark stands
+    ("channel-thread-marked-channel-clicked", |shell, window, cx| {
+        mark_tour_reply(shell, window, cx);
+        let list = shell.read(cx).list().clone();
+        list.update(cx, |list, cx| list.open(TEAM_CHANNEL.to_owned(), cx));
+    }),
+    // a chat opened in its place: the thread's mark stands
+    ("channel-thread-marked-chat", |shell, window, cx| {
+        note_thread_mark("channel clicked while shown");
+        shell.update(cx, |shell, cx| shell.open_chat(AB_CHAT.to_owned(), window, cx));
+    }),
+    // the channel's row: the thread shows again with "Last read", and its mark ends
+    ("channel-thread-marked-chat-back", |shell, _, cx| {
+        note_thread_mark("in a chat");
+        let list = shell.read(cx).list().clone();
+        list.update(cx, |list, cx| list.open(TEAM_CHANNEL.to_owned(), cx));
+    }),
+    ("channel-thread-marked-chat-back-dark", |shell, _, cx| {
+        note_thread_mark("back from a chat");
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // marked again, a chat, then a plain link to the channel: the channel at its newest with no thread, the mark stands
+    ("channel-thread-marked-link-dark", |shell, window, cx| {
+        mark_tour_reply(shell, window, cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_chat(AB_CHAT.to_owned(), window, cx);
+            shell.open_at_newest(TEAM_CHANNEL.to_owned(), window, cx);
+        });
+    }),
+    ("channel-thread-marked-link", |shell, _, cx| {
+        note_thread_mark("a link to the channel");
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
     ("favorite-channel-menu", |shell, window, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
@@ -5128,6 +5176,23 @@ fn hover_last(shell: &Entity<Shell>, own: bool, cx: &mut App) {
 fn tour_thread(shell: &Entity<Shell>, cx: &App) -> Option<Entity<teams_ui::ChatView>> {
     let channel = shell.read(cx).channel()?;
     channel.read(cx).thread().map(|(_, view)| view.clone())
+}
+
+/// "Mark as unread" on [`THREAD_REPLY`] in the open thread.
+fn mark_tour_reply(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+    if let Some(thread) = tour_thread(shell, cx) {
+        thread.update(cx, |thread, cx| {
+            thread.act(MessageAction::MarkUnread, THREAD_REPLY, window, cx);
+        });
+    }
+}
+
+/// Writes a's mark of the tour thread as the mock keeps it (`chb`, 0 when ended) to `live-steps.log`.
+fn note_thread_mark(when: &str) {
+    let mark = LIVE
+        .get()
+        .and_then(|live| live.mock.reply_chain_mark(LAB_A, TEAM_CHANNEL, CHANNEL_POST));
+    live_note(&format!("thread mark, {when}: {mark:?}"));
 }
 
 /// The posts' view of the channel the shell shows.
