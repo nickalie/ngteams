@@ -3818,7 +3818,7 @@ where
             && matches!(row.kind, OutboxKind::LeaveChat | OutboxKind::ClearHistory)
             && let Some(conversation) = row.conversation_id.clone()
         {
-            self.left(row, conversation);
+            self.left(row.kind, conversation);
         }
         // people added: the chat's roster as it now stands, for its people and its name
         if row.kind == OutboxKind::AddMembers
@@ -3831,14 +3831,14 @@ where
     }
 
     /// The account's leave went through: the chat's stored people lose the account, which can no longer read them. Its
-    /// history removed: the chat is forgotten, so it leaves the list and the search, but the removal's row stays for
-    /// its owner, and the chat's writes still to go fail.
-    fn left(&mut self, row: &OutboxEntry, conversation: String) {
-        let changed = if row.kind == OutboxKind::LeaveChat {
+    /// history removed: the chat is forgotten, with its outbox rows, so it leaves the list and the search, and its
+    /// writes still to go fail.
+    fn left(&mut self, kind: OutboxKind, conversation: String) {
+        let changed = if kind == OutboxKind::LeaveChat {
             let me = self.me().to_owned();
             self.store.remove_member(&conversation, &me)
         } else {
-            self.store.forget_history(&conversation, row.id).map(|forgot| {
+            self.store.forget_conversation(&conversation).map(|forgot| {
                 self.outbox.forgotten(forgot.unsent);
                 forgot.stored
             })

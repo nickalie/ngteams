@@ -255,22 +255,8 @@ impl Store {
     ///
     /// [`StoreError::Sqlite`] when the write fails.
     pub fn forget_conversation(&mut self, id: &str) -> Result<Forgotten, StoreError> {
-        self.forget(id, None)
-    }
-
-    /// [`Store::forget_conversation`] for a chat whose history the account removed, all but outbox row `kept`: the
-    /// removal's own row, which its owner still watches.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::Sqlite`] when the write fails.
-    pub fn forget_history(&mut self, id: &str, kept: i64) -> Result<Forgotten, StoreError> {
-        self.forget(id, Some(kept))
-    }
-
-    fn forget(&mut self, id: &str, kept: Option<i64>) -> Result<Forgotten, StoreError> {
         let tx = self.conn.transaction()?;
-        let unsent = crate::outbox::forget_rows(&tx, id, kept)?;
+        let unsent = crate::outbox::forget_rows(&tx, id)?;
         tx.execute("DELETE FROM favorites WHERE conversation_id = ?1", [id])?;
         tx.execute(
             "INSERT OR REPLACE INTO forgotten_conversations (id, version, last_activity)

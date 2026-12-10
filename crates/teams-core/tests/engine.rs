@@ -5706,7 +5706,7 @@ async fn the_history_of_a_chat_left_is_removed_with_its_newest_message_s_time_an
 }
 
 #[tokio::test]
-async fn a_history_removal_throttled_once_keeps_its_row_for_its_owner_and_a_late_push_brings_no_chat_back() {
+async fn a_history_removal_throttled_once_forgets_the_chat_with_its_row_and_a_late_push_brings_no_chat_back() {
     let lab = Lab::start().await;
     let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
     let mut a = native(&lab, LAB_A, How::default());
@@ -5729,8 +5729,7 @@ async fn a_history_removal_throttled_once_keeps_its_row_for_its_owner_and_a_late
         matches!(event, Event::Outbox(row) if row.id == removal.id && row.state == OutboxState::Sent).then_some(())
     })
     .await;
-    let kept = a.handle.outbox_entry(removal.id).await.unwrap();
-    assert_eq!(kept.map(|row| row.state), Some(OutboxState::Sent));
+    assert_eq!(a.handle.outbox_entry(removal.id).await.unwrap(), None);
     let stored = a.handle.conversations(100).await.unwrap();
     assert!(stored.iter().all(|conversation| conversation.id != chat), "forgotten");
 

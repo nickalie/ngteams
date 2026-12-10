@@ -1033,7 +1033,7 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
     }
 
     /// The rows of a conversation the store forgot that weren't sent ([`Store::forget_conversation`]: its thread is
-    /// gone, or [`Store::forget_history`]: the account removed its history). The store no longer has them, so none goes out or can be resent;
+    /// gone, or the account removed its history). The store no longer has them, so none goes out or can be resent;
     /// each still to go (waiting, or in flight as an earlier run left it) is kept for [`Outbox::take_arrived`] as
     /// failed, so its owner stops showing it as sending. One already denied or failed was told so before.
     pub(crate) fn forgotten(&self, unsent: Vec<OutboxEntry>) {

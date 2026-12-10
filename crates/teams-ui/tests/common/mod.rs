@@ -1112,6 +1112,11 @@ impl Core for FakeCore {
         self.keep_mark(&action);
         self.answer("write", || {
             if let Some(row) = locked(&self.write_answers).pop_front() {
+                // as the engine does: a history removal sent forgets its chat
+                if row.kind == OutboxKind::ClearHistory && row.state == OutboxState::Sent {
+                    let chat = conversation_of(&action);
+                    locked(&self.conversations).retain(|conversation| Some(&conversation.id) != chat.as_ref());
+                }
                 return row;
             }
             let mut row = outbox_row(id, OutboxKind::Send, OutboxState::Pending);

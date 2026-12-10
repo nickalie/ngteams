@@ -250,25 +250,20 @@ enum Outcome {
 async fn left(core: &dyn Core, leave: Action, cx: &AsyncWindowContext) -> bool {
     match core.write(leave).await {
         Err(EngineError::NotAMember { .. }) => true,
-        answer => sent(core, Reply::ready(answer), cx).await,
+        answer => settled_row_unowned(core, Reply::ready(answer), cx.background_executor())
+            .await
+            .is_some_and(|row| row.state == OutboxState::Sent),
     }
 }
 
-/// Whether the chat's history is gone: the outbox sent its removal, or the store no longer holds the chat (an earlier
-/// removal whose outcome wasn't known, or a catch-up that forgot it with the removal's row).
+/// Whether the chat's history is gone: the store no longer holds the chat once its removal settled. The engine forgets
+/// it, with the removal's row, when the removal is sent; a catch-up or an earlier removal may have forgotten it first.
 async fn removed(core: &dyn Core, chat: String, cx: &AsyncWindowContext) -> bool {
     let removal = Action::RemoveChatHistory {
         conversation: chat.clone(),
     };
-    sent(core, core.write(removal), cx).await || matches!(core.conversation(chat).await, Ok(None))
-}
-
-/// Whether the outbox sent the row `reply` names. The watch ends once the engine stopped (a sign-out), so the dialog
-/// can close.
-async fn sent(core: &dyn Core, reply: Reply<teams_store::OutboxEntry>, cx: &AsyncWindowContext) -> bool {
-    settled_row_unowned(core, reply, cx.background_executor())
-        .await
-        .is_some_and(|row| row.state == OutboxState::Sent)
+    settled_row_unowned(core, core.write(removal), cx.background_executor()).await;
+    matches!(core.conversation(chat).await, Ok(None))
 }
 
 impl Render for LeaveChatDialog {
