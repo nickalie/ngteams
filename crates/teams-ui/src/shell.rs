@@ -1928,12 +1928,16 @@ impl Shell {
     /// Opens team channel `id` ([`Shell::open_channel`]), named as the Teams list names it, or as
     /// "Channel" when the list doesn't show it (the teams not read yet, or unreadable).
     pub fn open_channel_id(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.teams.read(cx).chosen(&id).unwrap_or(ChannelChosen {
+        let chosen = self.chosen_channel(id, cx);
+        self.open_channel(chosen, window, cx);
+    }
+
+    fn chosen_channel(&self, id: String, cx: &App) -> ChannelChosen {
+        self.teams.read(cx).chosen(&id).unwrap_or(ChannelChosen {
             id,
             name: SharedString::default(),
             team: SharedString::default(),
-        });
-        self.open_channel(chosen, window, cx);
+        })
     }
 
     /// What the Teams list tells besides a channel chosen.
@@ -2575,8 +2579,22 @@ impl Shell {
 
     /// Opens a team's channel in the conversation pane; the chat it hides is kept (its draft stays) but
     /// isn't shown, so no read receipt goes for it. A channel is never kept as the selected chat. The switcher and the
-    /// search close.
+    /// search close. A channel that comes back as it was left shows its open thread again ([`ChannelView::shown_again`]).
     pub fn open_channel(&mut self, chosen: ChannelChosen, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_channel(chosen, window, cx) {
+            self.channel_shown_again(cx);
+        }
+    }
+
+    fn channel_shown_again(&self, cx: &mut Context<Self>) {
+        if let Some((view, _)) = &self.channel {
+            view.update(cx, ChannelView::shown_again);
+        }
+    }
+
+    /// [`Self::open_channel`] up to its open thread: `true` when the kept view comes back from off screen, so the
+    /// caller, once it has put the view where it wants, ends the mark of a thread that shows again.
+    fn show_channel(&mut self, chosen: ChannelChosen, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.trace
             .record(&TraceLine::new("channel", "opened").conversation(&chosen.id));
         let shown = self
@@ -2585,7 +2603,7 @@ impl Shell {
             .is_some_and(|(view, _)| view.read(cx).channel() == chosen.id);
         let listed = self.teams.read(cx).chosen(&chosen.id).is_some();
         self.channel_listed = listed || shown && self.channel_listed;
-        let on_screen = self.main == Main::Channel(chosen.id.clone());
+        let came_back = shown && self.main != Main::Channel(chosen.id.clone());
         if shown {
             // opened again: synced again (an earlier sync may have failed, and no catch-up reads a channel)
             if let Some((view, kept)) = &mut self.channel {
@@ -2593,9 +2611,6 @@ impl Shell {
                     *kept = chosen.clone();
                 }
                 view.update(cx, ChannelView::sync);
-                if !on_screen {
-                    view.update(cx, ChannelView::shown_again);
-                }
             }
         } else {
             let drafts = self.channel_drafts(&chosen.id, cx);
@@ -2641,6 +2656,7 @@ impl Shell {
         self.close_search(cx);
         self.focus.focus(window, cx);
         cx.notify();
+        came_back
     }
 
     #[must_use]
@@ -2865,6 +2881,7 @@ impl Shell {
     /// Opens chat or channel `id` ([`Shell::open_chat`], [`Shell::open_channel_id`]) at its newest messages, with no
     /// thread pane, as Teams opens a plain link to it.
     pub fn open_at_newest(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        // no thread shows again: the channel opens with none
         self.open_conversation(id.clone(), window, cx);
         if self.main == Main::Channel(id.clone()) {
             if let Some((channel, _)) = &self.channel {
@@ -2880,13 +2897,16 @@ impl Shell {
     /// Opens a message's chat ([`Shell::open_chat`]) at the message: the chat view reads back to it, shows it and
     /// selects it ([`ChatView::reveal`]); a channel's opens at the message's thread ([`ChannelView::reveal`]).
     pub fn open_message(&mut self, target: HitTarget, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_conversation(target.conversation.clone(), window, cx);
+        let came_back = self.open_conversation(target.conversation.clone(), window, cx);
         if self.main == Main::Channel(target.conversation.clone()) {
             if let Some((channel, _)) = &self.channel {
                 let thread = target.thread.unwrap_or_else(|| target.message.clone());
                 channel.update(cx, |channel, cx| {
                     channel.reveal(thread, target.message, target.arrival_time, window, cx);
                 });
+            }
+            if came_back {
+                self.channel_shown_again(cx);
             }
             return;
         }
@@ -2898,12 +2918,15 @@ impl Shell {
         }
     }
 
-    /// Opens channel `id` ([`Shell::open_channel_id`]) or chat `id` ([`Shell::open_chat`]).
-    fn open_conversation(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens channel `id` ([`Shell::show_channel`]) or chat `id` ([`Shell::open_chat`]): `true` when a kept channel
+    /// comes back, whose open thread shows again only if the caller keeps it.
+    fn open_conversation(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if teams_proto::is_team_thread_id(&id) {
-            self.open_channel_id(id, window, cx);
+            let chosen = self.chosen_channel(id, cx);
+            self.show_channel(chosen, window, cx)
         } else {
             self.open_chat(id, window, cx);
+            false
         }
     }
 

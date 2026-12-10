@@ -1214,6 +1214,67 @@ fn a_marked_thread_left_open_ends_its_mark_when_the_channel_shows_again_after_th
 }
 
 #[test]
+fn a_marked_thread_left_open_keeps_its_mark_when_a_link_or_a_hit_in_its_channel_puts_it_away() {
+    const THEIRS: &str = "1760000300100";
+    const OLD_POST: &str = "1759000000000";
+    let hit = |message: &str, thread: &str| teams_ui::search::HitTarget {
+        conversation: CHANNEL.to_owned(),
+        message: message.to_owned(),
+        arrival_time: message.parse().unwrap_or_default(),
+        thread: Some(thread.to_owned()),
+    };
+    // a plain link closes the thread, a hit in another thread opens that one, a hit in the thread keeps it
+    let ways = [
+        (None, false),
+        (Some(hit("1760000400100", OLD_POST)), false),
+        (Some(hit("1760000300200", POST)), true),
+    ];
+    for (target, kept) in ways {
+        let rig = rig();
+        rig.core.older.lock().unwrap().insert(
+            CHANNEL.to_owned(),
+            vec![vec![message(OLD_POST, LAB_C, "<p>old post</p>")]],
+        );
+        let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+        click(cx, &format!("replies-{POST}"));
+        hover(cx, THEIRS);
+        click(cx, "message-more");
+        click(cx, "action-mark-unread");
+        shell.update_in(cx, |shell, window, cx| shell.open_chat(LAB_CHAT.to_owned(), window, cx));
+        cx.run_until_parked();
+
+        let way = format!("{target:?}");
+        shell.update_in(cx, |shell, window, cx| match target {
+            Some(target) => shell.open_message(target, window, cx),
+            None => shell.open_at_newest(CHANNEL.to_owned(), window, cx),
+        });
+        cx.run_until_parked();
+        let open = thread(&shell, cx).map(|(post, _)| post);
+        assert_eq!(open.as_deref() == Some(POST), kept, "{way}");
+        assert_eq!(thread_marks(&rig).len(), if kept { 2 } else { 1 }, "{way}");
+
+        if !kept {
+            channel_view(&shell, cx).update(cx, ChannelView::close_thread);
+            click(cx, &format!("replies-{POST}"));
+            assert_eq!(
+                thread_marks(&rig).len(),
+                2,
+                "{way}: the mark ends when its thread opens again"
+            );
+        }
+        assert_eq!(
+            thread_marks(&rig).last(),
+            Some(&Action::MarkThreadUnread {
+                conversation: CHANNEL.to_owned(),
+                post: POST.to_owned(),
+                message_id: None,
+            }),
+            "{way}"
+        );
+    }
+}
+
+#[test]
 fn the_post_atop_its_thread_is_marked_unread_from_its_right_click_menu_and_a_reply_by_key_u() {
     const THEIRS: &str = "1760000300100";
     let rig = rig();
