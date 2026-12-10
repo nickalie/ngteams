@@ -146,8 +146,11 @@ pub(crate) struct Meeting {
     // Captions and meeting modes read the same merged roster and endpoint selection.
     pub(crate) services: teams_proto::captions::CaptionRoster,
     own_version: Option<u64>,
-    /// A `conversationUpdate` told of the content share: a start's or join's answer, which may come after it, is older.
+    /// A `conversationUpdate` told of the content share: a start's or join's answer, which may come after it, is older
+    /// unless their sequence numbers say otherwise.
     content_updated: bool,
+    /// The conversation's sequence number of what last told of the content share, when it had one.
+    content_sequence: Option<u64>,
 }
 
 /// Where what [`Meeting::conversation`] takes came from.
@@ -169,6 +172,7 @@ fn conversation_update(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Conver
         join: MeetingJoinInfo::read_in(cloud, &body),
         options: teams_proto::MeetingOptions::of_capability(&body),
         content: content_share(&body),
+        sequence: body.get("sequenceNumber").and_then(Value::as_u64),
     })
 }
 
@@ -214,6 +218,8 @@ struct ConversationUpdate {
     join: Option<MeetingJoinInfo>,
     options: Option<teams_proto::MeetingOptions>,
     content: ContentTold,
+    /// The conversation's `sequenceNumber`, when it has one.
+    sequence: Option<u64>,
 }
 
 /// Whether the bot records and transcribes now, each with who started it (`userId`, which stays once it stopped:
@@ -248,6 +254,7 @@ impl Meeting {
             join,
             options,
             content,
+            sequence,
         }) = conversation_update(cloud, body)
         else {
             return false;
@@ -270,17 +277,26 @@ impl Meeting {
         if let Some(options) = options {
             self.state.options = self.state.options.updated(options);
         }
-        if told == Told::Update && !matches!(content, ContentTold::Unsaid) {
-            self.content_updated = true;
-        }
-        match content {
-            ContentTold::Unsaid => {}
-            // an answer handled after an update may name a share that update already ended
-            _ if told == Told::Answer && self.content_updated => {}
-            ContentTold::Shares(share) => self.state.content = Some(share),
-            ContentTold::Nothing => self.state.content = None,
+        let said = !matches!(content, ContentTold::Unsaid);
+        if said && self.content_newer(told, sequence) {
+            self.content_updated |= told == Told::Update;
+            self.content_sequence = sequence.or(self.content_sequence);
+            match content {
+                ContentTold::Shares(share) => self.state.content = Some(share),
+                ContentTold::Nothing | ContentTold::Unsaid => self.state.content = None,
+            }
         }
         self.state != before
+    }
+
+    /// Whether what `told` says of the content share is newer than what was taken: by the conversation's sequence
+    /// numbers when both have one, else an answer handled after an update is older (it may name a share that update
+    /// already ended).
+    fn content_newer(&self, told: Told, sequence: Option<u64>) -> bool {
+        match (sequence, self.content_sequence) {
+            (Some(new), Some(last)) => new >= last,
+            _ => told == Told::Update || !self.content_updated,
+        }
     }
 
     /// Takes the account's own entry of a roster update (`entries`, `me` the account): whether it is an attendee and
@@ -487,6 +503,26 @@ mod tests {
         json!({"activeModalities": {"contentSharing": share}})
             .to_string()
             .into_bytes()
+    }
+
+    fn numbered(share: bool, sequence: u64) -> Vec<u8> {
+        let mut body: serde_json::Value = serde_json::from_slice(&modalities(share)).unwrap_or_default();
+        body["sequenceNumber"] = json!(sequence);
+        body.to_string().into_bytes()
+    }
+
+    #[test]
+    fn sequence_numbers_decide_between_an_update_and_an_answer_when_both_have_one() {
+        let cloud = teams_proto::Cloud::Microsoft;
+        let mut meeting = Meeting::default();
+        // an older update that names no share, then the join's newer answer with the share running: it shows
+        assert!(!meeting.conversation(&cloud, &numbered(false, 5), Told::Update));
+        assert!(meeting.conversation(&cloud, &numbered(true, 7), Told::Answer));
+        assert!(meeting.state.content.is_some());
+        // an update that ends it, then an older answer: it stays ended
+        assert!(meeting.conversation(&cloud, &numbered(false, 9), Told::Update));
+        assert!(!meeting.conversation(&cloud, &numbered(true, 8), Told::Answer));
+        assert_eq!(meeting.state.content, None);
     }
 
     #[test]
