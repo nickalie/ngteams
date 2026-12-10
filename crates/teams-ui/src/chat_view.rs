@@ -224,7 +224,7 @@ const MOST_STEPS: usize = 256;
 const QUICK_EMOJI: f32 = 20.0;
 /// A button of the hover bar, px: a quick reaction's or an action's square.
 const BAR_BUTTON: f32 = 28.0;
-/// The more-options menu's width while it lists workflows, as Teams' widens.
+/// The more-options menu's least width while it lists workflows, as Teams' widens.
 const WORKFLOW_MENU_WIDTH: f32 = 300.0;
 /// The hover bar's padding and the gap between its buttons, px.
 const BAR_GAP: f32 = 2.0;
@@ -5383,7 +5383,7 @@ impl ChatView {
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             // as wide as its longest row, as Teams' menu is: a longer language must not cut a row
             .min_w(px(width))
-            // a workflow's long name is cut, as Teams' is, and does not widen the menu
+            // a workflow's long name is cut at the cap, as Teams' is, and does not widen the menu more
             .max_w(gpui::rems(MENU_MOST_REMS))
             .p_1()
             .flex()

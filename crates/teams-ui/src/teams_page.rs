@@ -449,20 +449,12 @@ impl TeamsPage {
             .font_weight(gpui::FontWeight::BOLD)
             .truncate()
             .child(title)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .text_xl()
-                    .child(Fit::measure_text(
-                        &self.header_fit,
-                        (HEADER.to_owned(), title.to_owned()),
-                        px(0.0),
-                        cx.entity().downgrade(),
-                    )),
-            );
+            .child(Fit::measure_text(
+                &self.header_fit,
+                (HEADER.to_owned(), title.to_owned()),
+                px(0.0),
+                cx.entity().downgrade(),
+            ));
         let header = div()
             .relative()
             .flex_none()

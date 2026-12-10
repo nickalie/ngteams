@@ -795,20 +795,12 @@ impl ManageTeam {
             .font_weight(gpui::FontWeight::BOLD)
             .truncate()
             .child(team.name.clone())
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .text_lg()
-                    .child(Fit::measure_text(
-                        &self.header_fit,
-                        (HEADER.to_owned(), team.name.clone()),
-                        px(0.0),
-                        cx.entity().downgrade(),
-                    )),
-            );
+            .child(Fit::measure_text(
+                &self.header_fit,
+                (HEADER.to_owned(), team.name.clone()),
+                px(0.0),
+                cx.entity().downgrade(),
+            ));
         let header = div()
             .relative()
             .flex_none()

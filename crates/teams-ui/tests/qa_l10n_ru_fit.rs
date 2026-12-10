@@ -425,17 +425,78 @@ fn a_teams_header_settles_on_one_layout_at_every_width() {
     let rig = Rig::start();
     let (shell, cx) = shell_in(&rig, Language::Russian);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
-    for wide in (900_u16..=1600).step_by(10) {
+    assert_settles(cx, "teams-tab-teams", 900..=1600);
+}
+
+#[test]
+fn a_team_settings_header_settles_on_one_layout_at_every_width() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Tags, window, cx);
+        });
+    });
+    assert_settles(cx, "manage-tabs", 1200..=2000);
+}
+
+/// Steps the window's width over `widths`: at each width the header shows `row` (its tabs in a row) or not, and still
+/// so after one more frame. Each layout must show at some width.
+fn assert_settles(cx: &mut VisualTestContext, row: &'static str, widths: std::ops::RangeInclusive<u16>) {
+    let mut seen = [false; 2];
+    for wide in widths.step_by(10) {
         resize(cx, f32::from(wide));
-        let row = bounds(cx, "teams-tab-teams").is_some();
+        let shown = bounds(cx, row).is_some();
         // one more frame: a header that goes back and forth shows the other layout now
         cx.update(|window, cx| {
             let _ = window.draw(cx);
         });
         cx.run_until_parked();
-        let again = cx.debug_bounds("teams-tab-teams").is_some();
-        assert_eq!(row, again, "{wide}px: the header keeps its layout");
+        let again = cx.debug_bounds(row).is_some();
+        assert_eq!(shown, again, "{wide}px: the header keeps its layout");
+        seen[usize::from(shown)] = true;
     }
+    assert_eq!(seen, [true, true], "the widths cross the band where {row} changes");
+}
+
+#[test]
+fn a_shorter_range_comes_back_from_more_options_after_a_date_step() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_calendar(window, cx)));
+    let view = cx.update(|_, cx| shell.read(cx).calendar_view().clone());
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_mode(Mode::Week, cx);
+            if let Some(date) = NaiveDate::from_ymd_opt(2026, 12, 30) {
+                view.go_to(date, cx);
+            }
+        });
+    });
+    // the narrowest width where the long range across the year still shows
+    let mut wide = 2400_u16;
+    while wide > 600 && bounds(cx, "calendar-dates").is_some() {
+        wide -= 10;
+        resize(cx, f32::from(wide));
+    }
+    assert!(
+        bounds(cx, "calendar-dates").is_none(),
+        "the long range goes into More options"
+    );
+    click(cx, "calendar-previous");
+    assert!(
+        bounds(cx, "calendar-dates").is_some(),
+        "{wide}px: the week before has a shorter range, which comes back"
+    );
+    click(cx, "calendar-next");
+    assert!(
+        bounds(cx, "calendar-dates").is_none(),
+        "{wide}px: the long range goes into More options again"
+    );
 }
 
 /// Opens More options and the submenu at `row` (the range is row 0), which must show `item`.
@@ -462,6 +523,12 @@ fn a_narrow_calendar_keeps_the_pane_the_user_hid_in_a_wide_one() {
         bounds(cx, "calendar-pane").is_some(),
         "a narrow window shows it on request"
     );
+    resize(cx, 2400.);
+    assert!(
+        bounds(cx, "calendar-pane").is_none(),
+        "a wide window keeps the pane the user hid, also when a narrow one shows it"
+    );
+    resize(cx, 900.);
     click(cx, "calendar-pane-toggle");
     assert!(bounds(cx, "calendar-pane").is_none());
     resize(cx, 2400.);
