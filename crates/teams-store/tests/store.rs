@@ -2274,6 +2274,47 @@ fn a_conversations_unsettled_rows_are_those_not_sent_of_any_run() {
     assert!(store.outbox_unsettled(THIRD).expect("none").is_empty());
 }
 
+#[test]
+fn the_unsettled_rows_come_with_every_later_row_of_their_conversation() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir).expect("open the store");
+    let settle = |store: &mut Store, id: i64, outcome: &AttemptOutcome| {
+        store.begin_attempt(id).expect("begin");
+        store.finish_attempt(id, outcome).expect("finish");
+    };
+    let sent = AttemptOutcome::Sent { message_id: None };
+    let before = store.enqueue(&send("1")).expect("sent before").id;
+    settle(&mut store, before, &sent);
+    assert!(store.outbox_unsettled_and_later(CHAT).expect("none").is_empty());
+    let failed = store.enqueue(&send("2")).expect("failed").id;
+    settle(
+        &mut store,
+        failed,
+        &AttemptOutcome::Denied {
+            reason: "outsider".to_owned(),
+        },
+    );
+    let elsewhere = NewOutboxEntry {
+        conversation_id: Some(GROUP.to_owned()),
+        ..send("3")
+    };
+    store.enqueue(&elsewhere).expect("another conversation's");
+    let after = store.enqueue(&send("4")).expect("sent after").id;
+    settle(&mut store, after, &sent);
+
+    let ids: Vec<i64> = store
+        .outbox_unsettled_and_later(CHAT)
+        .expect("rows")
+        .into_iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(
+        ids,
+        [failed, after],
+        "the sent one before the oldest unsettled left out"
+    );
+}
+
 // --- the engine lock ---
 
 /// The variable naming the store whose engine lock [`the_engine_lock_holder`] takes, in a process of its own.

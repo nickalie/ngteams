@@ -96,8 +96,8 @@ fun MobileException.shown(): String =
  * The compose box under a chat's messages, as the desktop's: a rounded box with "Type a message", Format (the format
  * bar over the box: Bold, Italic, Underline, Strikethrough, Code) and Send, the brand line along its foot while it has
  * the focus. A reply or an edit shows its bar over the box with a close mark. An `@` that starts a word opens the
- * mention picker over the box: a tap puts that person in as a mention. What went wrong with a send shows over the box,
- * and the box keeps its text.
+ * mention picker over the box: a tap puts that person in as a mention. A send empties the box at once; what went wrong
+ * with it shows over the box, and the box gets its text back when nothing was typed since.
  */
 @Composable
 fun Composer(
@@ -106,7 +106,7 @@ fun Composer(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    var offered by remember { mutableStateOf<Pair<Int, List<Candidate>>?>(null) }
+    var offered by remember { mutableStateOf<List<Candidate>>(emptyList()) }
     LaunchedEffect(state.value) {
         delay(MENTION_PAUSE_MS)
         val query =
@@ -117,14 +117,12 @@ fun Composer(
             )
         offered =
             query?.let {
-                val found =
-                    try {
-                        actions.candidates(it.query)
-                    } catch (_: MobileException) {
-                        emptyList()
-                    }
-                it.at.toInt() to found
-            }
+                try {
+                    actions.candidates(it.query)
+                } catch (_: MobileException) {
+                    emptyList()
+                }
+            } ?: emptyList()
     }
     LaunchedEffect(state.value.text) {
         if (state.value.text.isNotBlank() && state.mode !is Mode.Edit) {
@@ -136,11 +134,9 @@ fun Composer(
         }
     }
     val send: () -> Unit = {
+        val (draft, mode) = state.take()
         scope.launch {
-            state.sending = true
-            val problem = actions.send(state.draft(), state.mode)
-            state.sending = false
-            if (problem == null) state.clear() else state.problem = problem
+            actions.send(draft, mode)?.let { state.giveBack(draft, mode, it) }
         }
     }
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("composer")) {
@@ -152,10 +148,10 @@ fun Composer(
                 modifier = Modifier.padding(bottom = 4.dp).testTag("composer-problem"),
             )
         }
-        offered?.takeIf { it.second.isNotEmpty() }?.let { (at, found) ->
+        offered.takeIf { it.isNotEmpty() }?.let { found ->
             MentionPicker(found, onPick = { candidate ->
-                state.mention(at, candidate)
-                offered = null
+                state.mention(candidate)
+                offered = emptyList()
             })
         }
         ModeBar(state)

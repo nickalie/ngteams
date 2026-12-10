@@ -593,12 +593,6 @@ class FakeChatSource(
         return people.filter { it.name.contains(query, ignoreCase = true) }
     }
 
-    override suspend fun chatWith(
-        people: List<String>,
-        topic: String?,
-        clock: ClockRecord,
-    ): String? = null
-
     override suspend fun startChat(
         people: List<String>,
         topic: String?,

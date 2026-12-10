@@ -8,7 +8,7 @@
 //!   an empty line between is `<p>&nbsp;</p>`. A web address that is not a link yet is made one, as Teams' box makes
 //!   one. `teams-proto`'s [`MessageText`] renders the HTML, the mentions and a reply's quote from that one value.
 //! - **A reply** ([`quote_of`]): the quoted message's id, sender, sender's name, time and a one-line preview of its
-//!   text (at most [`PREVIEW_MAX`] characters), sent as the captured reply's quote.
+//!   text, sent as the captured reply's quote, by the rules that the desktop shares (`teams_app::compose`).
 //! - **An edit** ([`draft_of`]): the message's text loaded back as a draft with its marks, mentions and links, its
 //!   reply's quote kept as it was. A text with other formats (lists, headings, colours, code blocks, pictures) is not
 //!   loaded, so an edit never drops what the box cannot show.
@@ -17,16 +17,13 @@
 
 use std::collections::HashMap;
 
+pub use teams_app::compose::rich_text_of;
+use teams_app::compose::{MENTION_QUERY_MAX, is_kept_quote, quote_line, quote_time};
 use teams_proto::Mri;
 use teams_proto::chat::{ComposeError, Marks, MessageText, Node, Quote, RichText, find_links};
 use teams_store::Message;
 
 use crate::rich::Mark;
-
-/// The longest preview a reply's quote carries, in characters.
-pub const PREVIEW_MAX: usize = 300;
-/// How far back from the cursor an `@` still opens the picker, in characters.
-pub const MENTION_QUERY_MAX: usize = 40;
 
 /// What the compose box holds (see the module docs).
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -266,9 +263,12 @@ fn line_nodes(draft: &Draft, text: &[char], covers: &[Cover], mentioned: &mut Ve
     let mut at = 0;
     while at < text.len() {
         let cover = covers[at];
-        let end = (at..text.len())
-            .find(|&next| covers[next] != cover)
-            .unwrap_or(text.len());
+        // a mention is one node, whatever marks cover part of its name
+        let ends = |next: usize| match cover.mention {
+            Some(_) => covers[next].mention != cover.mention,
+            None => covers[next] != cover,
+        };
+        let end = (at..text.len()).find(|&next| ends(next)).unwrap_or(text.len());
         let run: String = text[at..end].iter().collect();
         if let Some(index) = cover.mention {
             let item_id = mentioned.len().to_string();
@@ -333,53 +333,20 @@ fn plain(text: &str) -> Node {
 #[must_use]
 pub fn quote_of(message: &Message, sender_name: &str) -> Option<Node> {
     let sender = message.sender.clone()?;
-    let numeric = !message.id.is_empty() && message.id.bytes().all(|byte| byte.is_ascii_digit());
-    let time = if numeric {
-        message.id.clone()
-    } else {
-        message.arrival_time.to_string()
-    };
     Some(Node::Quote(Quote {
         message_id: Some(message.id.clone()),
         sender: Some(sender),
         sender_name: Some(sender_name.to_owned()),
-        time: Some(time),
-        body: vec![plain(&preview_of(&rich_text_of(message)))],
+        time: Some(quote_time(message)),
+        body: vec![plain(&preview_of(message))],
         forward: false,
     }))
 }
 
-/// A message's content as rich text.
+/// `message`'s text on one line, as a reply quotes it.
 #[must_use]
-pub fn rich_text_of(message: &Message) -> RichText {
-    if message.message_type == "Text" {
-        RichText::plain(&message.content)
-    } else {
-        teams_proto::chat::parse_html(&message.content)
-    }
-}
-
-/// `text` on one line, what it quotes left out (a forward's content kept), at most [`PREVIEW_MAX`] characters.
-#[must_use]
-pub fn preview_of(text: &RichText) -> String {
-    let nodes = text
-        .nodes
-        .iter()
-        .filter(|node| !matches!(node, Node::Quote(quote) if !quote.forward))
-        .cloned()
-        .collect();
-    let plain = RichText {
-        nodes,
-        truncated: false,
-    }
-    .plain_text();
-    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= PREVIEW_MAX {
-        return line;
-    }
-    let mut cut: String = line.chars().take(PREVIEW_MAX).collect();
-    cut.push('…');
-    cut
+pub fn preview_of(message: &Message) -> String {
+    quote_line(message, rich_text_of(message))
 }
 
 /// The MRI of each mention that a message's `properties.mentions` names, by its `item_id`; nothing when it is not in a
@@ -397,11 +364,6 @@ pub fn mentioned(properties: Option<&str>) -> HashMap<String, String> {
             .collect(),
         _ => HashMap::new(),
     }
-}
-
-/// A message's quotes that an edit keeps as they were and sends again before the edited text: a reply's, a forward's.
-fn is_kept_quote(node: &Node) -> bool {
-    matches!(node, Node::Quote(quote) if quote.message_id.is_some() || quote.forward)
 }
 
 /// `text` loaded back as a draft for an edit, with the quotes it keeps; `mentioned` names the MRI of each mention by

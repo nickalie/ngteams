@@ -531,6 +531,9 @@ impl<C: Credentials + 'static> Inbox<C> {
             ),
             Query::OutboxEntry(id, reply) => give(reply, store.outbox_entry(id)),
             Query::OutboxUnsettled(conversation, reply) => give(reply, store.outbox_unsettled(&conversation)),
+            Query::OutboxUnsettledAndLater(conversation, reply) => {
+                give(reply, store.outbox_unsettled_and_later(&conversation));
+            }
             Query::LeftByEarlierRuns(reply) => give(reply, store.outbox_left_by_earlier_runs()),
             Query::ReplyRoots(conversation, reply) => give(reply, store.reply_roots(&conversation)),
             query @ (Query::Translations { .. }

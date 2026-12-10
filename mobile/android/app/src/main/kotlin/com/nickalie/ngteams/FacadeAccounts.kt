@@ -34,12 +34,6 @@ private class SessionChats(
         clock: ClockRecord,
     ) = session.findPeople(query, clock)
 
-    override suspend fun chatWith(
-        people: List<String>,
-        topic: String?,
-        clock: ClockRecord,
-    ) = session.chatWith(people, topic, clock)
-
     override suspend fun startChat(
         people: List<String>,
         topic: String?,

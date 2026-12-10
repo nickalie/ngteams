@@ -98,7 +98,7 @@ use std::hash::BuildHasher;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, AsyncApp, BackgroundExecutor, Bounds, Context, Entity, EventEmitter, Global,
@@ -110,9 +110,7 @@ use gpui_component::Disableable as _;
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{Selectable as _, Sizable as _, Size};
 use teams_core::{Action, Availability, Capabilities, EngineError, Transient};
-use teams_proto::chat::{
-    ComposeError, Marks, MessageText, MessageType, Node, Quote, RichText, parse_html, with_everyone_shown,
-};
+use teams_proto::chat::{ComposeError, Marks, MessageText, Node, Quote, RichText, with_everyone_shown};
 use teams_proto::{Mri, is_group_chat_id};
 use teams_store::{ChannelKind, Message};
 
@@ -120,6 +118,11 @@ pub use correction::{CorrectDraft, CorrectionStatus, KeepOriginal, SendCorrectio
 pub use customize::{CustomizeClose, CustomizeDown, CustomizeToggle, CustomizeUp, SHOW_IN_TOOLBAR};
 pub use draft_translation::{DraftTranslationStatus, OpenTranslationSettings, TranslateDraft};
 pub use menus::{CUSTOMIZE, MenuKind};
+pub use teams_app::compose::{
+    EVERYONE_LABEL, EVERYONE_MAX_MEMBERS, MENTION_QUERY_MAX, NAME_WAIT, PICKER_MAX, PREVIEW_MAX, TYPING_EVERY,
+    rich_text_of,
+};
+use teams_app::compose::{NAME_POLL, is_kept_quote, one_line_of, quote_line, quote_time};
 
 pub use crate::editor::Editor;
 use crate::editor::convert::{self, CantLoad};
@@ -200,15 +203,6 @@ pub fn init(cx: &mut App) {
     draft_translation::bind_keys(cx);
 }
 
-/// The shortest gap between two typing signals: the web client's throttle (`typingIndicator.notificationFrequency`,
-/// 6 000 ms; M2 Task 10, `docs/protocol/chat.md`, "Typing").
-pub const TYPING_EVERY: Duration = Duration::from_secs(6);
-/// The most people the mention picker lists.
-pub const PICKER_MAX: usize = 8;
-/// How far back from the cursor an `@` still opens the picker, in characters.
-pub const MENTION_QUERY_MAX: usize = 40;
-/// The longest preview a reply's quote carries, in characters.
-pub const PREVIEW_MAX: usize = 300;
 /// The most rows the box grows to.
 pub const MAX_ROWS: usize = 8;
 
@@ -271,10 +265,6 @@ pub fn quotes_of(text: &RichText) -> Vec<Node> {
     text.nodes.iter().filter(|node| is_kept_quote(node)).cloned().collect()
 }
 
-fn is_kept_quote(node: &Node) -> bool {
-    matches!(node, Node::Quote(quote) if quote.message_id.is_some() || quote.forward)
-}
-
 /// A text run with no marks.
 fn text_node(text: &str) -> Node {
     Node::Text {
@@ -306,20 +296,15 @@ impl Quoted {
     #[must_use]
     pub fn of(message: &Message, sender_name: &str) -> Option<Self> {
         let sender = message.sender.clone()?;
-        let numeric = !message.id.is_empty() && message.id.bytes().all(|byte| byte.is_ascii_digit());
-        let time = if numeric {
-            message.id.clone()
-        } else {
-            message.arrival_time.to_string()
-        };
+        let time = quote_time(message);
         let text = rich_text_of(message);
-        let preview = line_of(message, text.clone());
+        let preview = quote_line(message, text.clone());
         Some(Self {
             message_id: message.id.clone(),
             sender,
             sender_name: sender_name.to_owned(),
             time,
-            shown: Some(line_of(
+            shown: Some(quote_line(
                 message,
                 with_everyone_shown(text, message.properties.as_deref()),
             ))
@@ -383,16 +368,6 @@ impl Quoted {
     }
 }
 
-/// A message's content as rich text.
-#[must_use]
-pub fn rich_text_of(message: &Message) -> RichText {
-    if message.message_type == MessageType::RichTextHtml.as_str() {
-        parse_html(&message.content)
-    } else {
-        RichText::plain(&message.content)
-    }
-}
-
 /// The preview `message`'s `properties.links` holds for the first web link of `text`, its text as an edit starts from,
 /// and whether it is on ([`teams_proto::chat::edit_link_preview`]).
 #[must_use]
@@ -401,37 +376,6 @@ pub fn link_preview_of(message: &Message, text: &RichText) -> Option<(teams_prot
     let properties: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(message.properties.as_deref()?).ok()?;
     teams_proto::chat::edit_link_preview(properties.get("links"), url)
-}
-
-/// `text`, `message`'s text, on one line ([`one_line_of`]), or the notice of a policy that withheld it.
-fn line_of(message: &Message, text: RichText) -> String {
-    let line = one_line_of(text);
-    // a message whose text a policy withheld is quoted by its notice, as anyone but its sender reads it
-    match crate::policy_notice::of(message.properties.as_deref(), false) {
-        Some(notice) if line.is_empty() => crate::policy_notice::words(notice, false).to_owned(),
-        _ => line,
-    }
-}
-
-/// A text on one line (what it quotes left out; a forward's content kept), at most [`PREVIEW_MAX`] characters.
-fn one_line_of(text: RichText) -> String {
-    let nodes = text
-        .nodes
-        .into_iter()
-        .filter(|node| !matches!(node, Node::Quote(quote) if !quote.forward))
-        .collect();
-    let plain = RichText {
-        nodes,
-        truncated: false,
-    }
-    .plain_text();
-    let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    if line.chars().count() <= PREVIEW_MAX {
-        return line;
-    }
-    let mut cut: String = line.chars().take(PREVIEW_MAX).collect();
-    cut.push('…');
-    cut
 }
 
 /// A message's text loaded back into the box for an edit ([`load`]).
@@ -497,13 +441,6 @@ pub struct Candidate {
 
 /// What the picker says under a bot's name.
 pub const BOT_LABEL: &str = "Bot";
-
-/// What the picker's Everyone says under its name, as the web client's does (`compose_mention_everyone_tag_label`).
-pub const EVERYONE_LABEL: &str = "Notify everyone in the chat";
-
-/// The most members a chat may have for the picker to offer Everyone: the web client offers it in no chat of more
-/// than 1,000 (`compose_mention_everyone_disabled_large_roster_tooltip`).
-pub const EVERYONE_MAX_MEMBERS: usize = 1000;
 
 impl Candidate {
     /// Everyone in the group chat `conversation`: a mention of its id, shown as [`rich_text::EVERYONE`].
@@ -853,11 +790,6 @@ pub async fn try_candidates(
 ) -> Result<Vec<Candidate>, EngineError> {
     people_by_name(core, conversation, true, executor).await
 }
-
-/// How long the picker waits, at most, for the names whose lookup runs.
-pub const NAME_WAIT: Duration = Duration::from_secs(3);
-/// How often a name whose lookup runs is asked again.
-const NAME_POLL: Duration = Duration::from_millis(200);
 
 /// A person to offer, with their name once known and whether its lookup still runs.
 struct Named {

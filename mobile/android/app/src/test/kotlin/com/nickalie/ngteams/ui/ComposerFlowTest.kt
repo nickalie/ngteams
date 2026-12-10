@@ -94,6 +94,9 @@ class ComposerFlowTest {
         compose.onNodeWithTag("composer-send").performClick()
         waitFor("composer-problem")
         compose.onNodeWithTag("composer-problem").assertIsDisplayed()
+        compose
+            .onNode(hasText("A made-up draft", substring = true) and hasTestTag("composer-text"))
+            .assertIsDisplayed()
         assertTrue(view.calls.contains("send"))
     }
 

@@ -31,13 +31,6 @@ interface ChatSource {
         clock: ClockRecord,
     ): List<PersonChoice>
 
-    /** The chat of [people] (and the group name [topic]) that exists already, if one does. */
-    suspend fun chatWith(
-        people: List<String>,
-        topic: String?,
-        clock: ClockRecord,
-    ): String?
-
     /** Sends [draft] as the first message to [people]; the chat it went to. */
     suspend fun startChat(
         people: List<String>,

@@ -48,7 +48,7 @@ pub struct ReactionChip {
     pub offered: bool,
 }
 
-/// Each reaction of the catalog by its id: its code points as text, whether it takes a skin tone, and its description.
+/// Each reaction of the catalog by its id: its code points as text and its description.
 struct Known {
     glyph: String,
     description: &'static str,

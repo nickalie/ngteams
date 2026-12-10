@@ -380,6 +380,21 @@ impl Store {
         )
     }
 
+    /// A conversation's rows that aren't sent ([`Self::outbox_unsettled`]) and every row after the oldest of them, sent
+    /// ones too, oldest first: a newer write that went out makes an older failed one on the same thing out of date.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::Sqlite`] when the read fails.
+    pub fn outbox_unsettled_and_later(&self, conversation_id: &str) -> Result<Vec<OutboxEntry>, StoreError> {
+        entries(
+            &self.conn,
+            "conversation_id = ?1 AND id >= \
+             (SELECT min(id) FROM outbox WHERE conversation_id = ?1 AND state <> 'sent')",
+            [conversation_id],
+        )
+    }
+
     /// Rows a run that has ended left pending or in flight: never sent on their own, only through [`Store::resend`].
     /// Rows of another run whose store is still open aren't listed.
     ///

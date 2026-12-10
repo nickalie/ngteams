@@ -23,12 +23,12 @@
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
 //! mutes the 1:1 chat for the user, from a second client of the user. `block` and `unblock` close and open the gate.
 //!
-//! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to a
-//! minute): in the 1:1 chat, `seen <html>` (a message whose content holds it), `seen-mention <html>` (one that also
-//! mentions the peer), `seen-reply <html>` (a reply), `seen-edited <html>` (an edited one), `seen-deleted` (the last
-//! message that a check found is deleted), `seen-reaction <key>` and `seen-no-reaction <key>` (the user's reaction on
-//! the last message that `send` sent); `seen-chat <topic>|<html>` (a chat of that name with that message). Nothing else
-//! is taken. Made-up data only; nothing leaves loopback.
+//! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
+//! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
+//! `seen-mention <html>` (one that also mentions the peer), `seen-reply <html>` (a reply), `seen-edited <html>` (an
+//! edited one), `seen-deleted` (the last message that a check found is deleted), `seen-reaction <key>` and
+//! `seen-no-reaction <key>` (the user's reaction on the last message that `send` sent); `seen-chat <topic>|<html>` (a
+//! chat of that name with that message). Nothing else is taken. Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
 

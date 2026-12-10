@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use teams_app::compose::PREVIEW_MAX;
 use teams_proto::chat::parse_html;
 use teams_store::Message;
 
@@ -118,6 +119,17 @@ fn a_mention_names_its_mri_and_shows_its_name() {
     assert!(text.html().contains("Sam Example</span>"), "{}", text.html());
     assert_eq!(text.mentioned().get("0").map(Mri::as_str), Some(SAM));
     assert!(text.participants().iter().any(|mri| mri.as_str() == SAM));
+    mention.marks = vec![MarkRange {
+        start: 0,
+        end: 6,
+        mark: Mark::Bold,
+    }];
+    let marked = message_of(&mention, &[])
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| unreachable!());
+    assert_eq!(marked.mentioned().len(), 1, "{}", marked.html());
+    assert!(marked.html().contains("Sam Example</span>"), "{}", marked.html());
 }
 
 #[test]
@@ -204,19 +216,30 @@ fn a_reply_quotes_the_message_by_its_id_sender_and_time() {
 }
 
 #[test]
-fn a_preview_is_one_line_without_quotes_and_cut_at_its_length() {
-    let long = "word ".repeat(100);
-    let preview = preview_of(&RichText::plain(&long));
+fn a_preview_is_one_line_without_quotes_and_a_withheld_text_is_quoted_by_its_notice() {
+    let long = stored("1", &format!("<p>{}</p>", "word ".repeat(100)), None);
+    let preview = preview_of(&long);
     assert_eq!(preview.chars().count(), PREVIEW_MAX + 1);
     assert!(preview.ends_with('…'));
-    let reply = parse_html(
+    let reply = stored(
+        "2",
         r#"<blockquote itemscope itemtype="http://schema.skype.com/Reply" itemid="1"><strong itemprop="mri" itemid="8:orgid:x">X</strong><span itemprop="time" itemid="1"></span><p itemprop="preview">old</p></blockquote><p>new
 text</p>"#,
+        None,
     );
     assert_eq!(preview_of(&reply), "new text");
-    let mut plain = stored("1", "a\nb", None);
+    let mut plain = stored("3", "a <b>\nb", None);
     plain.message_type = "Text".to_owned();
-    assert_eq!(preview_of(&rich_text_of(&plain)), "a b");
+    assert_eq!(preview_of(&plain), "a <b> b");
+    let withheld = stored(
+        "4",
+        "",
+        Some(r#"{"policyViolation":{"state":1,"violationType":"dlp"}}"#),
+    );
+    assert_eq!(
+        preview_of(&withheld),
+        "This message was blocked due to organization policy."
+    );
 }
 
 #[test]

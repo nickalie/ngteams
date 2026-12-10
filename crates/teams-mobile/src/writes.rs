@@ -1,5 +1,5 @@
-//! The account's writes as a chat shows them while they go out, as the desktop shows them (`teams_ui::sending`): each
-//! outbox row's state and whether "Send again" is offered. The outbox is the only write path: this module only reads
+//! The account's writes as a chat shows them while they go out, by the rules that the desktop shares
+//! (`teams_app::sending`): each outbox row's state and whether "Send again" is offered. The outbox is the only write path: this module only reads
 //! its rows.
 //!
 //! - **States**: sending, waiting (a `Retry-After`), refused before sending, failed, may have arrived (a read met an
@@ -9,17 +9,17 @@
 //!   engine's explicit `resend`, which first looks for a post that had an attempt, so a message that arrived is not
 //!   sent twice. For a row that may have arrived, and for an edit, a delete or a reaction (a later change to the
 //!   message may have gone out since), the app warns first. A refused row is not offered.
-//! - **Out of date** ([`superseded`]): a write on a message that a newer one on the same thing follows is not shown,
-//!   so it is never sent again over the newer one.
+//! - **Out of date** ([`notes_of`]): a write on a message that a newer one on the same thing follows, also a sent one,
+//!   is not shown, so it is never sent again over the newer one.
 //! - **Where**: a message post shows as a pending message of its own until its message is in the store; an edit, a
 //!   delete or a reaction shows on the message it acts on. Read receipts and the other writes do not show.
 
-use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use teams_app::sending::{self, Note, RowState, command_of};
 use teams_core::Command;
 use teams_proto::chat::MessageText;
-use teams_store::{OutboxEntry, OutboxKind, OutboxState};
+use teams_store::{Message, OutboxEntry, OutboxKind, OutboxState};
 
 /// Whether "Send again" is offered on a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -50,58 +50,12 @@ pub const MAY_HAVE_ARRIVED: &str = "This message may have arrived already. Send 
 pub const MAY_BE_OUT_OF_DATE: &str =
     "A later change to this message may have gone out since. Send this one again anyway?";
 
-/// Where a row stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RowState {
-    Sending,
-    Waiting,
-    Sent,
-    Denied,
-    Failed,
-    MayHaveArrived,
-    EarlierSession,
-}
-
-impl RowState {
-    fn of(row: &OutboxEntry, earlier: bool, now_ms: i64) -> Self {
-        if row.may_have_arrived() {
-            return Self::MayHaveArrived;
-        }
-        match row.state {
-            OutboxState::Sent => Self::Sent,
-            OutboxState::Denied => Self::Denied,
-            OutboxState::Failed => Self::Failed,
-            OutboxState::Pending | OutboxState::Sending if earlier => Self::EarlierSession,
-            OutboxState::Pending if row.not_before.is_some_and(|at| at > now_ms) => Self::Waiting,
-            OutboxState::Pending | OutboxState::Sending => Self::Sending,
-        }
-    }
-
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Sending => "Sending",
-            Self::Waiting => "Waiting to send",
-            Self::Sent => "Sent",
-            Self::Denied => "Refused: not sent",
-            Self::Failed => "Failed to send",
-            Self::MayHaveArrived => "May have arrived",
-            Self::EarlierSession => "Not sent (left by an earlier session)",
-        }
-    }
-
-    const fn problem(self) -> bool {
-        !matches!(self, Self::Sending | Self::Waiting | Self::Sent)
-    }
-}
-
-impl Again {
-    fn of(row: &OutboxEntry, earlier: bool) -> Self {
-        let left = earlier && matches!(row.state, OutboxState::Pending | OutboxState::Sending);
-        let warn = row.may_have_arrived() || row.kind != OutboxKind::Send;
-        match (row.state == OutboxState::Failed || left, warn) {
-            (false, _) => Self::No,
-            (true, true) => Self::AfterWarning,
-            (true, false) => Self::Yes,
+impl From<sending::Again> for Again {
+    fn from(again: sending::Again) -> Self {
+        match again {
+            sending::Again::No => Self::No,
+            sending::Again::Yes => Self::Yes,
+            sending::Again::AfterWarning => Self::AfterWarning,
         }
     }
 }
@@ -110,16 +64,8 @@ impl SendNote {
     /// `row` as the chat shows it; `earlier`: an earlier session left it.
     #[must_use]
     pub fn of(row: &OutboxEntry, earlier: bool, now_ms: i64) -> Self {
-        let state = RowState::of(row, earlier, now_ms);
-        let what = match row.kind {
-            OutboxKind::Edit => Some("Edit"),
-            OutboxKind::Delete => Some("Delete"),
-            OutboxKind::AddReaction => Some("Reaction"),
-            OutboxKind::RemoveReaction => Some("Taking a reaction back"),
-            OutboxKind::RemoveLinkPreview => Some("Removing a link preview"),
-            _ => None,
-        };
-        let again = Again::of(row, earlier);
+        let note = Note::of(row, earlier, now_ms);
+        let again = Again::from(note.again);
         let warning = (again == Again::AfterWarning).then(|| {
             if row.kind == OutboxKind::Send {
                 MAY_HAVE_ARRIVED
@@ -129,18 +75,12 @@ impl SendNote {
         });
         Self {
             row: row.id,
-            text: what.map_or_else(|| state.label().to_owned(), |what| format!("{what}: {}", state.label())),
-            problem: state.problem(),
+            text: note.text(),
+            problem: !matches!(note.state, RowState::Sending | RowState::Waiting | RowState::Sent),
             again,
             warning: warning.map(str::to_owned),
         }
     }
-}
-
-/// The command a row carries, read back from its payload; `None` when it cannot be read.
-#[must_use]
-pub fn command_of(row: &OutboxEntry) -> Option<Command> {
-    serde_json::from_str(&row.payload).ok()
 }
 
 /// The text of a message post's row; `None` for another row.
@@ -155,76 +95,46 @@ pub fn posted_text(row: &OutboxEntry) -> Option<MessageText> {
 /// The message a write acts on, for a row that shows on its message.
 #[must_use]
 pub fn message_of(row: &OutboxEntry) -> Option<String> {
-    let shown = matches!(
-        row.kind,
-        OutboxKind::Edit
-            | OutboxKind::Delete
-            | OutboxKind::AddReaction
-            | OutboxKind::RemoveReaction
-            | OutboxKind::RemoveLinkPreview
-    );
-    if !shown {
+    if !sending::shown_on_message(row.kind) {
         return None;
     }
-    match command_of(row)? {
-        Command::Edit { message_id, .. }
-        | Command::Delete { message_id, .. }
-        | Command::React { message_id, .. }
-        | Command::RemoveLinkPreview { message_id, .. } => Some(message_id),
-        _ => None,
-    }
+    command_of(row)?.message_id().map(str::to_owned)
 }
 
-/// What a write on a message changes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Changes {
-    Content,
-    Reaction(String),
-    Links,
+/// What the chat shows of the account's writes.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Notes {
+    /// By message: the state of the newest write on it that is not out of date.
+    pub(crate) on_messages: HashMap<String, SendNote>,
+    /// The posts whose message is not in `messages` yet, oldest first: the row's id, when it was made, its text.
+    pub(crate) pending: Vec<(i64, i64, MessageText, SendNote)>,
 }
 
-fn changes(command: &Command) -> Option<(&str, Changes)> {
-    match command {
-        Command::Edit { message_id, .. } | Command::Delete { message_id, .. } => Some((message_id, Changes::Content)),
-        Command::React { message_id, key, .. } => Some((message_id, Changes::Reaction(key.clone()))),
-        Command::RemoveLinkPreview { message_id, .. } => Some((message_id, Changes::Links)),
-        _ => None,
-    }
-}
-
-/// The ids of the rows of `rows` that a newer row (a larger id) on the same message makes out of date, in any state:
-/// an edit or a delete after an edit or a delete, a delete after a reaction, the same reaction key set or taken back
-/// after it was set or taken back, a link preview's removal before an edit or another removal.
-#[must_use]
-pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSet<i64> {
-    let mut commands: Vec<(i64, Command)> = rows
-        .into_iter()
-        .filter_map(|row| Some((row.id, command_of(row)?)))
-        .collect();
-    commands.sort_by_key(|(id, _)| Reverse(*id));
-    let mut later: HashSet<(String, Changes)> = HashSet::new();
-    let mut deleted: HashSet<String> = HashSet::new();
-    let mut out = HashSet::new();
-    for (id, command) in &commands {
-        let Some((message, change)) = changes(command) else {
+/// The notes of `rows` (a conversation's rows that are not sent and the rows after them, sent ones too, oldest
+/// first): a newer row, also a sent one, makes an older one on the same thing out of date. `earlier`: the rows that
+/// an earlier session left.
+pub(crate) fn notes_of(rows: &[OutboxEntry], earlier: &HashSet<i64>, messages: &[Message], now_ms: i64) -> Notes {
+    let stale = sending::superseded(rows);
+    let mut notes = Notes::default();
+    let shown = rows
+        .iter()
+        .filter(|row| row.state != OutboxState::Sent && !stale.contains(&row.id));
+    for row in shown {
+        let note = SendNote::of(row, earlier.contains(&row.id), now_ms);
+        if let Some(message) = message_of(row) {
+            notes.on_messages.insert(message, note);
             continue;
-        };
-        let key = (message.to_owned(), change);
-        if deleted.contains(message) || later.contains(&key) {
-            out.insert(*id);
         }
-        match command {
-            Command::Delete { .. } => {
-                deleted.insert(message.to_owned());
-            }
-            Command::Edit { .. } => {
-                later.insert((message.to_owned(), Changes::Links));
-            }
-            _ => {}
+        let Some(text) = posted_text(row) else { continue };
+        let arrived = messages.iter().any(|message| {
+            row.message_id.as_deref() == Some(message.id.as_str())
+                || message.client_message_id.as_deref() == Some(row.client_message_id.as_str())
+        });
+        if !arrived {
+            notes.pending.push((row.id, row.created_at, text, note));
         }
-        later.insert(key);
     }
-    out
+    notes
 }
 
 #[cfg(test)]

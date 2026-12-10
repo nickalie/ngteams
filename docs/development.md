@@ -419,7 +419,7 @@ that `send` sent). `chats <n>` makes `n` new group chats with one message each, 
 again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
 opens it again. The `seen` lines check a write of the user at the peer's client: the harness syncs the peer and looks
-again for up to a minute. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
+again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
 `seen-mention`, `seen-reply` and `seen-edited` for one that also mentions the peer, is a reply or is edited,
 `seen-deleted` for the deletion of the message that the last check found, and `seen-reaction <key>` and
 `seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-chat <topic>|<html>`

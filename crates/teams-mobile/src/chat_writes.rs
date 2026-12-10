@@ -7,7 +7,7 @@
 //! - **Edit** ([`ChatView::edit_draft`], [`ChatView::edit`]): the message's text loaded into the box, and sent back
 //!   with the quote it keeps. **Delete** ([`ChatView::delete`]): the account's own message, soft-deleted.
 //! - **React** ([`ChatView::react`]): sets the account's reaction, or takes it back when the account set it already.
-//! - **Mentions** ([`ChatView::mention_candidates`]): the chat's members (the account left out) whose name holds what
+//! - **Mentions** ([`ChatView::mention_candidates`]): the chat's work accounts (the account left out) whose name holds what
 //!   was typed after `@`, at most [`PICKER_MAX`], each with their presence, then Everyone in a group chat of at most
 //!   [`EVERYONE_MAX_MEMBERS`] people, as the web client's picker lists them.
 //! - **Typing** ([`ChatView::typing`]): a transient write, never a stored row, at most once per [`TYPING_EVERY`] per
@@ -19,6 +19,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+pub use teams_app::compose::{EVERYONE_LABEL, EVERYONE_MAX_MEMBERS, PICKER_MAX, TYPING_EVERY};
+use teams_app::compose::{NAME_POLL, NAME_WAIT};
 use teams_core::Transient;
 use teams_core::engine::{Action, EngineRequests};
 use teams_proto::chat::{ComposeError, EVERYONE_MENTION_NAME, MessageText};
@@ -30,22 +32,10 @@ use crate::chats::{Face, Presence};
 use crate::compose::{Draft, draft_of, mentioned, message_of, preview_of, quote_of, rich_text_of};
 use crate::error::MobileError;
 use crate::reactions::{ReactionChoice, chips, quick_reactions};
-use crate::writes::{SendNote, message_of as acted_on, posted_text, superseded};
+use crate::writes::notes_of;
 
-/// How long the picker waits for a member's name that the engine looks up (`teams_ui::compose::NAME_WAIT`).
-const NAME_WAIT: Duration = Duration::from_secs(3);
-const NAME_POLL: Duration = Duration::from_millis(200);
-/// How long a reaction's row may take to go out before the chat is read again without it.
+/// How long the chat waits for a reaction's row to go out before it gives up on reading the chat again.
 const SETTLE_WAIT: Duration = Duration::from_secs(60);
-
-/// The most people the mention picker lists.
-pub const PICKER_MAX: usize = 8;
-/// The most members a chat may have for the picker to offer Everyone, as the web client's.
-pub const EVERYONE_MAX_MEMBERS: usize = 1000;
-/// What the picker's Everyone says under its name, as the web client's does.
-pub const EVERYONE_LABEL: &str = "Notify everyone in the chat";
-/// The shortest gap between two typing signals in one chat: the web client's throttle.
-pub const TYPING_EVERY: Duration = Duration::from_secs(6);
 
 /// When each chat of a session last sent typing.
 pub(crate) type Typed = Arc<Mutex<HashMap<String, Instant>>>;
@@ -166,7 +156,10 @@ impl ChatView {
                 extras.reactions.insert(message.id.clone(), chips(&reactions, &me));
             }
         }
-        let rows = self.requests.outbox_unsettled(self.conversation.clone()).await?;
+        let rows = self
+            .requests
+            .outbox_unsettled_and_later(self.conversation.clone())
+            .await?;
         let earlier: HashSet<i64> = self
             .requests
             .left_by_earlier_runs()
@@ -174,24 +167,13 @@ impl ChatView {
             .iter()
             .map(|row| row.id)
             .collect();
-        let stale = superseded(&rows);
-        for row in rows.iter().filter(|row| !stale.contains(&row.id)) {
-            let note = SendNote::of(row, earlier.contains(&row.id), now_ms);
-            if let Some(message) = acted_on(row) {
-                extras.notes.insert(message, note);
-                continue;
-            }
-            let Some(text) = posted_text(row) else { continue };
-            let arrived = messages.iter().any(|message| {
-                row.message_id.as_deref() == Some(message.id.as_str())
-                    || message.client_message_id.as_deref() == Some(row.client_message_id.as_str())
-            });
-            if !arrived {
-                extras
-                    .pending
-                    .push((row.id, row.created_at, text.rich_text().clone(), note));
-            }
-        }
+        let notes = notes_of(&rows, &earlier, messages, now_ms);
+        extras.notes = notes.on_messages;
+        extras.pending = notes
+            .pending
+            .into_iter()
+            .map(|(row, at, text, note)| (row, at, text.rich_text().clone(), note))
+            .collect();
         Ok(extras)
     }
 }
@@ -233,7 +215,7 @@ impl ChatView {
         let sender = message.sender.clone().unwrap_or_default();
         Ok(Replying {
             sender: self.name_of(&sender, message.sender_name.as_deref()).await,
-            preview: preview_of(&rich_text_of(&message)),
+            preview: preview_of(&message),
             message_id,
         })
     }
@@ -337,7 +319,7 @@ impl ChatView {
         let people: Vec<&str> = members
             .iter()
             .map(|member| member.mri.as_str())
-            .filter(|mri| *mri != me && mri.starts_with("8:"))
+            .filter(|mri| *mri != me && mri.starts_with("8:orgid:"))
             .collect();
         let names = self.member_names(&people).await;
         let mut found = Vec::new();
@@ -416,18 +398,31 @@ impl ChatView {
 
 /// Reads the chat again once the reaction `row` went out: the account's store has its own reaction only from a read
 /// or a delivery of the message, and a delivery may not come.
-async fn read_when_sent(requests: EngineRequests, conversation: String, mut row: OutboxEntry) {
-    let deadline = tokio::time::Instant::now() + SETTLE_WAIT;
-    while matches!(row.state, OutboxState::Pending | OutboxState::Sending) && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(NAME_POLL).await;
-        match requests.outbox_entry(row.id).await {
-            Ok(Some(now)) => row = now,
-            _ => return,
-        }
-    }
-    if row.state == OutboxState::Sent {
+async fn read_when_sent(requests: EngineRequests, conversation: String, row: OutboxEntry) {
+    let look = |id| {
+        let requests = requests.clone();
+        async move { requests.outbox_entry(id).await.ok().flatten() }
+    };
+    if went_out(row, SETTLE_WAIT, look).await {
         let _ = requests.sync_conversation(conversation).await;
     }
+}
+
+/// Whether `row` went out within `wait`; `look` reads it as it now stands, none when it cannot.
+async fn went_out<F, Looked>(mut row: OutboxEntry, wait: Duration, look: F) -> bool
+where
+    F: Fn(i64) -> Looked,
+    Looked: Future<Output = Option<OutboxEntry>>,
+{
+    let deadline = tokio::time::Instant::now() + wait;
+    while matches!(row.state, OutboxState::Pending | OutboxState::Sending) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(NAME_POLL).await;
+        match look(row.id).await {
+            Some(now) => row = now,
+            None => return false,
+        }
+    }
+    row.state == OutboxState::Sent
 }
 
 /// The text of a message post's draft for a new chat ([`crate::new_chat`]).
@@ -436,3 +431,7 @@ pub(crate) fn first_message(draft: &Draft) -> Result<MessageText, MobileError> {
         .map_err(|error| refused(&error))?
         .ok_or_else(empty)
 }
+
+#[cfg(test)]
+#[path = "../tests/support/chat_writes_settle.rs"]
+mod tests;

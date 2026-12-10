@@ -13,6 +13,7 @@ import com.nickalie.ngteams.core.ffi.Mark
 import com.nickalie.ngteams.core.ffi.MarkRange
 import com.nickalie.ngteams.core.ffi.MentionRange
 import com.nickalie.ngteams.core.ffi.Replying
+import com.nickalie.ngteams.core.ffi.mentionQuery
 
 /** What the box writes: a new message, a reply, or an edit of the account's message. */
 sealed interface Mode {
@@ -61,11 +62,8 @@ class ComposerState {
     /** What went wrong with the last send, until the next change. */
     var problem: String? by mutableStateOf(null)
 
-    /** A send is on its way: the box waits for it. */
-    var sending by mutableStateOf(false)
-
     /** The box holds something to send. */
-    val canSend: Boolean get() = value.text.isNotBlank() && !sending
+    val canSend: Boolean get() = value.text.isNotBlank()
 
     fun draft(): Draft = Draft(value.text, marks, mentions, links)
 
@@ -78,7 +76,7 @@ class ComposerState {
             return
         }
         problem = null
-        val shift = Shift.of(old, next.text)
+        val shift = Shift.of(old, next.text, next.selection.max)
         val touched = mentions.firstOrNull { it.span().overlaps(shift.removed) }
         if (shift.inserted == 0 && touched != null) {
             // a mention goes as one piece
@@ -133,20 +131,28 @@ class ComposerState {
     }
 
     /**
-     * Puts [candidate] as a mention in place of the `@` at [at] and what follows it up to the cursor, with a space
-     * after it.
+     * Puts [candidate] as a mention in place of the `@` typed before the cursor and what follows it, with a space after
+     * it. The `@` is read from the text now, which may have changed since the picker was asked; nothing changes when no
+     * `@` is there any more.
      */
-    fun mention(
-        at: Int,
-        candidate: Candidate,
-    ) {
+    fun mention(candidate: Candidate) {
+        val at = mentionQuery(draft(), value.selection.start.toUInt())?.at?.toInt() ?: return
         val text = value.text
         val cursor = value.selection.start.coerceIn(at, text.length)
         val replaced = text.substring(0, at) + candidate.name + " " + text.substring(cursor)
         val end = at + candidate.name.length
         change(TextFieldValue(replaced, TextRange(end + 1)))
         mentions = (mentions + MentionRange(at.toUInt(), end.toUInt(), candidate.mri)).sortedBy { it.start }
-        marks = normalized(marks.filterNot { it.start.toInt() < end && at < it.end.toInt() })
+        // a mention's name carries no marks; the marks around it stay
+        marks =
+            normalized(
+                marks.flatMap { range ->
+                    listOf(
+                        MarkRange(range.start, minOf(range.end.toInt(), at).toUInt(), range.mark),
+                        MarkRange(maxOf(range.start.toInt(), end).toUInt(), range.end, range.mark),
+                    )
+                },
+            )
     }
 
     /** Loads [draft] into the box, its cursor at the end. */
@@ -157,6 +163,26 @@ class ComposerState {
         links = draft.links
         typingMarks = emptySet()
         problem = null
+    }
+
+    /** Takes the draft and the mode for a send and empties the box, as the desktop's does when it queues the write. */
+    fun take(): Pair<Draft, Mode> {
+        val taken = draft() to mode
+        clear()
+        return taken
+    }
+
+    /** Gives back a [draft] whose send went wrong, with its [problem]; text typed since stays and is not replaced. */
+    fun giveBack(
+        draft: Draft,
+        mode: Mode,
+        problem: String,
+    ) {
+        if (value.text.isEmpty() && this.mode == Mode.New) {
+            load(draft)
+            this.mode = mode
+        }
+        this.problem = problem
     }
 
     /** Empties the box and ends a reply or an edit. */
@@ -218,12 +244,14 @@ private class Shift(
     }
 
     companion object {
+        /** The change from [old] to [new], which ends at [cursor] of [new]: a typed letter is at the cursor. */
         fun of(
             old: String,
             new: String,
+            cursor: Int,
         ): Shift {
-            val prefix = commonPrefix(old, new)
-            val suffix = commonSuffix(old, new, prefix)
+            val suffix = commonSuffix(old, new, (new.length - cursor.coerceIn(0, new.length)))
+            val prefix = commonPrefix(old, new, minOf(old.length, new.length) - suffix)
             return Shift(prefix, Span(prefix, old.length - suffix), new.length - suffix - prefix)
         }
     }
@@ -238,8 +266,8 @@ private fun MarkRange.covers(at: Int) = start.toInt() <= at && at < end.toInt()
 private fun commonPrefix(
     a: String,
     b: String,
+    most: Int,
 ): Int {
-    val most = minOf(a.length, b.length)
     var at = 0
     while (at < most && a[at] == b[at]) at++
     return at
@@ -248,9 +276,9 @@ private fun commonPrefix(
 private fun commonSuffix(
     a: String,
     b: String,
-    prefix: Int,
+    limit: Int,
 ): Int {
-    val most = minOf(a.length, b.length) - prefix
+    val most = minOf(a.length, b.length, limit)
     var at = 0
     while (at < most && a[a.length - 1 - at] == b[b.length - 1 - at]) at++
     return at

@@ -2,6 +2,7 @@
 //! acts on, and the rows that a newer one makes out of date. Made-up rows only.
 
 use teams_core::Sent;
+use teams_store::Message;
 
 use super::*;
 
@@ -127,24 +128,57 @@ fn a_post_s_text_reads_back_from_its_row() {
     assert!(posted_text(&row(2, &delete("m"), OutboxState::Pending)).is_none());
 }
 
+fn stored(id: &str, client_message_id: &str) -> Message {
+    Message {
+        conversation_id: CHAT.to_owned(),
+        id: id.to_owned(),
+        version: 1,
+        client_message_id: Some(client_message_id.to_owned()),
+        sender: None,
+        sender_name: None,
+        message_type: "Text".to_owned(),
+        content: String::new(),
+        properties: None,
+        arrival_time: 1,
+        compose_time: None,
+        edit_time: None,
+        delete_time: None,
+    }
+}
+
 #[test]
-fn a_newer_write_on_the_same_thing_makes_an_older_one_out_of_date() {
+fn a_newer_write_that_went_out_hides_an_older_failed_one_on_the_same_thing() {
     let rows = [
         row(1, &edit("m"), OutboxState::Failed),
         row(2, &react("m", "like", true), OutboxState::Failed),
         row(3, &react("m", "heart", true), OutboxState::Failed),
-        row(4, &react("m", "like", false), OutboxState::Pending),
-        row(5, &edit("m"), OutboxState::Pending),
-        row(6, &delete("n"), OutboxState::Failed),
-        row(7, &react("n", "like", true), OutboxState::Failed),
-        row(8, &post("a"), OutboxState::Failed),
+        row(4, &edit("m"), OutboxState::Sent),
+        row(5, &react("m", "like", false), OutboxState::Sent),
     ];
-    let mut out: Vec<i64> = superseded(&rows).into_iter().collect();
-    out.sort_unstable();
-    assert_eq!(out, [1, 2]);
-    let deleted = [
-        row(1, &react("n", "like", true), OutboxState::Failed),
-        row(2, &delete("n"), OutboxState::Failed),
+    let notes = notes_of(&rows, &HashSet::new(), &[], 0);
+    assert_eq!(notes.on_messages.len(), 1);
+    assert_eq!(notes.on_messages.get("m").map(|note| note.row), Some(3));
+    assert!(notes.pending.is_empty());
+}
+
+#[test]
+fn a_post_shows_as_pending_until_its_message_is_stored() {
+    let rows = [
+        row(1, &post("a"), OutboxState::Failed),
+        row(2, &post("b"), OutboxState::Pending),
+        row(3, &post("c"), OutboxState::Sent),
+        row(4, &delete("m"), OutboxState::Pending),
     ];
-    assert_eq!(superseded(&deleted).into_iter().collect::<Vec<_>>(), [1]);
+    let earlier = HashSet::from([2]);
+    let notes = notes_of(&rows, &earlier, &[stored("x", "cm1")], 0);
+    let pending: Vec<(i64, &str)> = notes
+        .pending
+        .iter()
+        .map(|(row, _, _, note)| (*row, note.text.as_str()))
+        .collect();
+    assert_eq!(pending, [(2, "Not sent (left by an earlier session)")]);
+    assert_eq!(
+        notes.on_messages.get("m").map(|note| note.text.as_str()),
+        Some("Delete: Sending")
+    );
 }

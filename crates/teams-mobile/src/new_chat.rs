@@ -104,33 +104,6 @@ impl AccountSession {
         Ok(found)
     }
 
-    /// The chat that New message shows for `people` (MRIs) and `topic`: one person's 1:1 chat, or the unnamed group
-    /// chat of exactly them; `None` when the first message makes a new one.
-    ///
-    /// # Errors
-    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
-    pub async fn chat_with(
-        &self,
-        people: Vec<String>,
-        topic: Option<String>,
-        clock: ClockRecord,
-    ) -> Result<Option<String>, MobileError> {
-        if topic.as_deref().is_some_and(|topic| !topic.trim().is_empty()) || people.is_empty() {
-            return Ok(None);
-        }
-        if let [one] = people.as_slice() {
-            let list = self.chats(clock).await?;
-            return Ok(list
-                .chats
-                .iter()
-                .find(|row| row.kind == ChatKind::OneToOne && row.partner.as_deref() == Some(one.as_str()))
-                .map(|row| row.id.clone()));
-        }
-        let mut members = people;
-        members.push(self.requests().me().to_owned());
-        Ok(self.requests().group_chat_with(members).await?)
-    }
-
     /// Sends `draft` as the first message to `people` (MRIs), in a group chat named `topic` when one is given (see the
     /// module docs); the id of the chat it went to.
     ///
@@ -170,6 +143,35 @@ impl AccountSession {
             Ok(chat)
         });
         started.await.map_err(|_| MobileError::Stopped)?
+    }
+}
+
+impl AccountSession {
+    /// The chat that the first message of New message goes to for `people` (MRIs) and `topic`: one person's 1:1 chat, or the unnamed group
+    /// chat of exactly them; `None` when the first message makes a new one.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
+    pub async fn chat_with(
+        &self,
+        people: Vec<String>,
+        topic: Option<String>,
+        clock: ClockRecord,
+    ) -> Result<Option<String>, MobileError> {
+        if topic.as_deref().is_some_and(|topic| !topic.trim().is_empty()) || people.is_empty() {
+            return Ok(None);
+        }
+        if let [one] = people.as_slice() {
+            let list = self.chats(clock).await?;
+            return Ok(list
+                .chats
+                .iter()
+                .find(|row| row.kind == ChatKind::OneToOne && row.partner.as_deref() == Some(one.as_str()))
+                .map(|row| row.id.clone()));
+        }
+        let mut members = people;
+        members.push(self.requests().me().to_owned());
+        Ok(self.requests().group_chat_with(members).await?)
     }
 }
 

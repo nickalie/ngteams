@@ -56,7 +56,7 @@ class ComposerE2eTest {
         compose.shot("composer-formatted")
         compose.sendBox()
         Harness.peerDoes("seen <strong>Bold made-up words</strong>")
-        // a send empties the box and its marks: the next message starts plain
+        // closes the format bar; ComposerStateTest checks that a send leaves no mark for the next message
         compose.onNodeWithTag("composer-format").performClick()
 
         compose.write("Hello @Sa")

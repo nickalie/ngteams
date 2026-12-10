@@ -1069,6 +1069,7 @@ enum Query {
     HistoryComplete(String, Responder<Option<bool>>),
     OutboxEntry(i64, Responder<Option<OutboxEntry>>),
     OutboxUnsettled(String, Responder<Vec<OutboxEntry>>),
+    OutboxUnsettledAndLater(String, Responder<Vec<OutboxEntry>>),
     LeftByEarlierRuns(Responder<Vec<OutboxEntry>>),
     ReplyRoots(String, Responder<Vec<(String, String)>>),
     /// The account's activity feed as stored ([`ActivityFeed::from_store`]).
@@ -2188,6 +2189,13 @@ impl EngineRequests {
     pub fn outbox_unsettled(&self, conversation: impl Into<String>) -> Reply<Vec<OutboxEntry>> {
         let conversation = conversation.into();
         self.query(|reply| Query::OutboxUnsettled(conversation, reply))
+    }
+
+    /// A conversation's outbox rows that aren't sent and every row after the oldest of them, sent ones too
+    /// ([`Store::outbox_unsettled_and_later`]): what tells which of them a newer write made out of date.
+    pub fn outbox_unsettled_and_later(&self, conversation: impl Into<String>) -> Reply<Vec<OutboxEntry>> {
+        let conversation = conversation.into();
+        self.query(|reply| Query::OutboxUnsettledAndLater(conversation, reply))
     }
 
     /// The rows runs that have ended left pending or in flight ([`Store::outbox_left_by_earlier_runs`]): they go out
