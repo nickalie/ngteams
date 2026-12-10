@@ -561,8 +561,16 @@ impl Compose {
                 let (out, back) = (tab(true), tab(false));
                 div()
                     .debug_selector(move || kind.menu_selector().to_owned())
-                    .on_action(move |_: &keyboard::row::Out, window, cx| out(window, cx))
-                    .on_action(move |_: &keyboard::row::Back, window, cx| back(window, cx))
+                    .on_action({
+                        let out = out.clone();
+                        move |_: &keyboard::row::Out, window, cx| out(window, cx)
+                    })
+                    .on_action({
+                        let back = back.clone();
+                        move |_: &keyboard::row::Back, window, cx| back(window, cx)
+                    })
+                    .on_action(move |_: &keyboard::TabOut, window, cx| out(window, cx))
+                    .on_action(move |_: &keyboard::TabBack, window, cx| back(window, cx))
                     .children(menu.clone())
             });
         selected_by(kind.selector(), popover)

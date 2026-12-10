@@ -1604,7 +1604,7 @@ fn tab_in_a_tool_s_menu_closes_it_and_leaves_the_tools() {
 }
 
 #[test]
-fn shift_tab_in_a_message_s_menu_gives_the_keys_back_to_the_card_s_input() {
+fn shift_tab_in_a_message_s_menu_goes_on_past_the_card_s_input() {
     let rig = Rig::start();
     let (view, cx) = card_selected(&rig, card_message("700"));
     press(cx, "enter");
@@ -1620,11 +1620,11 @@ fn shift_tab_in_a_message_s_menu_gives_the_keys_back_to_the_card_s_input() {
         view.read_with(cx, |view, _| view.options().is_none()),
         "Shift+Tab closes the menu"
     );
-    assert_eq!(focused(cx), input, "and gives the keys back to the card's input");
+    assert_left(cx, "shift-tab", &input);
 }
 
 #[test]
-fn tab_out_of_a_clicked_message_menu_gives_the_keys_back_to_the_card_s_input() {
+fn tab_out_of_a_clicked_message_menu_goes_on_past_the_card_s_input() {
     let rig = Rig::start();
     let (view, cx) = card_selected(&rig, card_message("700"));
     press(cx, "enter");
@@ -1647,7 +1647,7 @@ fn tab_out_of_a_clicked_message_menu_gives_the_keys_back_to_the_card_s_input() {
         view.read_with(cx, |view, _| view.options().is_none()),
         "Tab in the menu closes it"
     );
-    assert_eq!(focused(cx), input, "and gives the keys back to the card's input");
+    assert_left(cx, "tab", &input);
 }
 
 #[test]
@@ -1778,16 +1778,30 @@ fn escape_in_a_menu_whose_tool_left_the_row_gives_the_text_the_keys() {
     );
 }
 
-/// The Tabs from the card's input into the menu that a click on "More options" opened, and from there out of it.
+/// The Tabs from the card's input into the menu that a click on "More options" opened, and from there out of it; then
+/// Shift+Tab comes back to where the keys were.
 fn tabs_out_of_a_clicked_menu(view: &Entity<ChatView>, cx: &mut VisualTestContext) -> usize {
     open_the_card_s_menu_by_a_click(view, cx);
+    let from = focused(cx);
     for tabs in 1..=40 {
         press(cx, "tab");
         if view.read_with(cx, |view, _| view.options().is_none()) {
+            assert_left(cx, "tab", &from);
             return tabs;
         }
     }
     panic!("Tab in the menu closes it");
+}
+
+/// The keys went where `key` takes them from `opener` with no menu open; they end back on `opener`.
+fn assert_left(cx: &mut VisualTestContext, key: &str, opener: &gpui::FocusHandle) {
+    let left = focused(cx);
+    assert_ne!(&left, opener, "{key} goes on past what opened the menu");
+    cx.update(|window, cx| opener.focus(window, cx));
+    press(cx, key);
+    assert_eq!(focused(cx), left, "{key} goes where it goes from what opened the menu");
+    cx.update(|window, cx| opener.focus(window, cx));
+    draw(cx);
 }
 
 fn open_the_card_s_menu_by_a_click(view: &Entity<ChatView>, cx: &mut VisualTestContext) {
@@ -1825,7 +1839,7 @@ fn escape_in_customize_chosen_by_the_keys_in_a_clicked_menu_gives_the_keys_back_
 }
 
 #[test]
-fn tab_and_shift_tab_in_customize_chosen_in_a_clicked_menu_close_it_and_give_the_keys_back_to_the_card_s_input() {
+fn tab_and_shift_tab_in_customize_chosen_in_a_clicked_menu_close_it_and_go_on_past_the_card_s_input() {
     let rig = Rig::start();
     let (view, cx) = card_selected(&rig, card_message("700"));
     press(cx, "enter");
@@ -1847,12 +1861,12 @@ fn tab_and_shift_tab_in_customize_chosen_in_a_clicked_menu_close_it_and_give_the
             !cx.update(|_, cx| view.read(cx).bar_customize_open()),
             "{key} closes the list"
         );
-        assert_eq!(focused(cx), input, "{key} gives the keys back to the card's input");
+        assert_left(cx, key, &input);
     }
 }
 
 #[test]
-fn tab_and_shift_tab_in_customize_toolbar_close_it_and_give_the_text_the_keys() {
+fn tab_and_shift_tab_in_customize_toolbar_close_it_and_go_on_past_the_text() {
     let rig = Rig::start();
     let (compose, cx) = rooted_chat(&rig, 900.0);
     for key in ["tab", "shift-tab"] {
@@ -1865,7 +1879,9 @@ fn tab_and_shift_tab_in_customize_toolbar_close_it_and_give_the_text_the_keys() 
             !compose.read_with(cx, |compose, _| compose.customize_open()),
             "{key} closes the list"
         );
-        assert!(box_focused(&compose, cx), "{key} gives the text the keys");
+        assert!(!box_focused(&compose, cx), "{key} goes on past the text");
+        press(cx, if key == "tab" { "shift-tab" } else { "tab" });
+        assert!(box_focused(&compose, cx), "the other way comes back to the text");
     }
 }
 
@@ -1898,7 +1914,11 @@ fn customize_toolbar_taken_from_plus_by_the_keys_gives_them_back_to_plus_when_it
             !compose.read_with(cx, |compose, _| compose.customize_open()),
             "{key} closes the list"
         );
-        assert_eq!(focused(cx), plus, "{key} gives the keys back to \"+\"");
+        if key == "escape" {
+            assert_eq!(focused(cx), plus, "Escape gives the keys back to \"+\"");
+        } else {
+            assert_left(cx, key, &plus);
+        }
     }
 }
 
@@ -1925,7 +1945,11 @@ fn customize_toolbar_taken_from_the_apps_flyout_of_a_focused_plus_gives_the_keys
             !compose.read_with(cx, |compose, _| compose.customize_open()),
             "{key} closes the list"
         );
-        assert_eq!(focused(cx), plus, "{key} gives the keys back to \"+\"");
+        if key == "escape" {
+            assert_eq!(focused(cx), plus, "Escape gives the keys back to \"+\"");
+        } else {
+            assert_left(cx, key, &plus);
+        }
     }
 }
 

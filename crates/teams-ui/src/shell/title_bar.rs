@@ -493,8 +493,8 @@ impl Shell {
                 this.status_avatar_clicked(super::MenuAnchor::TitleBar, window, cx);
             }))
             .child(face)
-            .children(dot)
-            .into_any_element();
+            .children(dot);
+        let avatar = crate::keyboard::stop("title-account", avatar, palette).into_any_element();
         self.status_opener(super::MenuAnchor::TitleBar, avatar)
     }
 }

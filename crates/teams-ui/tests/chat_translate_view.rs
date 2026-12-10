@@ -1305,16 +1305,21 @@ fn rooted_keyed_chat(rig: &Rig) -> (Entity<ChatView>, &'static mut VisualTestCon
 }
 
 #[test]
-fn tab_and_shift_tab_in_the_menu_close_it_and_give_the_keys_back() {
+fn tab_and_shift_tab_in_the_menu_close_it_and_go_on_past_the_message_list() {
     let rig = Rig::start();
     let (view, cx) = rooted_keyed_chat(&rig);
-    for tab in ["tab", "shift-tab"] {
+    for (tab, back) in [("tab", "shift-tab"), ("shift-tab", "tab")] {
         keys(cx, &["shift-f10"]);
         assert_eq!(options_of(&view, cx).as_deref(), Some("1001"));
         assert!(!list_focused(&view, cx), "the keys are in the menu");
         keys(cx, &[tab]);
         assert_eq!(options_of(&view, cx), None, "{tab} closes the menu");
-        assert!(list_focused(&view, cx), "{tab}: the keys are back on the message list");
+        assert!(!list_focused(&view, cx), "{tab}: the keys go on past the message list");
+        keys(cx, &[back]);
+        assert!(
+            list_focused(&view, cx),
+            "{back}: the keys come back to the message list"
+        );
     }
     // with Translation's list open, Tab closes the menu and the list
     keys(cx, &["shift-f10", "down", "down", "right"]);
@@ -1322,7 +1327,8 @@ fn tab_and_shift_tab_in_the_menu_close_it_and_give_the_keys_back() {
     keys(cx, &["tab"]);
     assert_eq!(options_of(&view, cx), None);
     assert!(cx.debug_bounds("message-translation-menu").is_none());
-    assert!(list_focused(&view, cx), "the keys are back on the message list");
+    keys(cx, &["shift-tab"]);
+    assert!(list_focused(&view, cx), "the keys went on from the message list");
 }
 
 /// A fake draft translator: the draft's "privet" in English, the language it was asked for kept.

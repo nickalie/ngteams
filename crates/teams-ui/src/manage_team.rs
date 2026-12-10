@@ -954,6 +954,7 @@ impl ManageTeam {
         self.role_menu = None;
         self.period_open = false;
         self.app_menu = None;
+        self.webhook_menu = None;
         self.upload_menu = false;
         self.channel_menu_open = false;
         self.giphy_open = false;

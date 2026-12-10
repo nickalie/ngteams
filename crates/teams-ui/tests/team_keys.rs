@@ -728,7 +728,26 @@ fn tab_closes_the_account_menu() {
     assert!(open(cx), "the avatar opens the account menu");
     press(cx, "tab");
     assert!(!open(cx), "Tab closes it");
-    click(cx, "title-account");
+    press(cx, "shift-tab enter");
+    assert!(open(cx), "Tab went one stop past the avatar");
     press(cx, "shift-tab");
     assert!(!open(cx), "Shift+Tab closes it");
+    press(cx, "tab enter");
+    assert!(open(cx), "Shift+Tab went one stop before the avatar");
+    press(cx, "escape");
+}
+
+#[test]
+fn tab_closes_a_kit_menu_a_channels_menu_in_the_list() {
+    let rig = Rig::start();
+    let (_shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    for key in ["tab", "shift-tab"] {
+        click(cx, "tree-channel-more-1");
+        assert!(
+            bounds(cx, "channel-menu-panel-tree-1").is_some(),
+            "the channel's menu opens"
+        );
+        press(cx, key);
+        assert!(bounds(cx, "channel-menu-panel-tree-1").is_none(), "{key} closes it");
+    }
 }

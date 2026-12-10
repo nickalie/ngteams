@@ -3487,12 +3487,12 @@ impl Shell {
             }))
             .child(face)
             .children(dot)
-            .children(badge)
-            .into_any_element();
+            .children(badge);
         if shown {
+            let avatar = keyboard::stop("rail-status", avatar, palette).into_any_element();
             self.status_opener(MenuAnchor::Rail, avatar)
         } else {
-            avatar
+            avatar.into_any_element()
         }
     }
 

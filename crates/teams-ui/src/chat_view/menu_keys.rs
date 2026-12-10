@@ -7,7 +7,8 @@
 //! outside a menu the keys opened or went into leaves it nowhere.
 //!
 //! The kit's root binds Tab and Shift+Tab, and a binding takes a key before any key listener hears it: the menu's own
-//! key context ([`CONTEXT`]) binds them to [`LeaveMenu`], which takes precedence over the root's.
+//! key context ([`CONTEXT`]) binds them to leave the menu ([`keyboard::tab_out`]), which takes precedence over the
+//! root's. The focus then goes on from where it was when the menu opened, as in Teams' other menus.
 //!
 //! A menu or a "More actions" list taller than the window scrolls. The focus moving by the keys does not scroll it, so
 //! each of its rows sits in a slot with its own focus handle: the slot that holds the focus is the row it scrolls to.
@@ -16,25 +17,19 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyBinding,
-    KeyDownEvent, ParentElement as _, Pixels, ScrollHandle, Styled as _, Window, actions, div,
+    AnyElement, App, Bounds, Context, Div, FocusHandle, InteractiveElement as _, IntoElement as _, KeyDownEvent,
+    ParentElement as _, Pixels, ScrollHandle, Styled as _, Window, div,
 };
 
 use super::{ChatView, MessageAction, SideList};
 use crate::keyboard;
 
-actions!(teams_ui, [LeaveMenu]);
-
 /// The key context of the menu and the list beside it.
 pub(super) const CONTEXT: &str = "MessageMenu";
 
-/// Binds Tab and Shift+Tab in the menu ([`CONTEXT`]): they close it.
+/// Binds Tab and Shift+Tab in the menu ([`CONTEXT`]): they leave it.
 pub(super) fn bind(cx: &mut App) {
-    let context = Some(CONTEXT);
-    cx.bind_keys([
-        KeyBinding::new("tab", LeaveMenu, context),
-        KeyBinding::new("shift-tab", LeaveMenu, context),
-    ]);
+    keyboard::bind_tab_out(CONTEXT, cx);
 }
 
 /// Where the keys go once the menu or its list is drawn.
@@ -227,10 +222,13 @@ impl ChatView {
 
     /// The menu's keys on `holder`, which holds the menu and the list beside it.
     pub(super) fn menu_keys_on(holder: Div, cx: &mut Context<Self>) -> Div {
-        holder
-            .key_context(CONTEXT)
-            .on_key_down(cx.listener(Self::menu_key))
-            .on_action(cx.listener(Self::leave_menu))
+        let weak = cx.entity().downgrade();
+        keyboard::tab_out(
+            holder.key_context(CONTEXT).on_key_down(cx.listener(Self::menu_key)),
+            move |window, cx| {
+                let _ = weak.update(cx, |this, cx| this.close_menu_by_keys(window, cx));
+            },
+        )
     }
 
     /// "More options" on a message's hover bar clicked: its menu opens or closes, and the keys go back to where they
@@ -246,11 +244,6 @@ impl ChatView {
         if self.options.is_some() {
             self.menu_keys.back.keep_in(&self.focus.handle, window, cx);
         }
-    }
-
-    /// Tab or Shift+Tab in the menu or in the list beside it ([`LeaveMenu`]).
-    fn leave_menu(&mut self, _: &LeaveMenu, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_menu_by_keys(window, cx);
     }
 
     /// Closes the menu and its list, and gives the focus back to where it was when the menu opened.

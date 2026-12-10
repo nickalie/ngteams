@@ -362,6 +362,23 @@ fn the_dialog_stays_until_the_create_is_answered_so_the_token_is_not_lost() {
 }
 
 #[test]
+fn tab_shift_tab_and_escape_close_a_webhooks_menu() {
+    let rig = Rig::start();
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
+    let (_shell, cx) = window(&rig, true);
+    for key in ["tab", "shift-tab", "escape"] {
+        click(cx, "manage-webhook-more-0");
+        assert!(bounds(cx, "manage-webhook-edit").is_some(), "the row's menu opens");
+        cx.simulate_keystrokes(key);
+        assert!(bounds(cx, "manage-webhook-edit").is_none(), "{key} closes it");
+    }
+}
+
+#[test]
 fn a_webhooks_row_shows_its_picture_edit_sends_the_whole_form_and_remove_asks_first() {
     let rig = Rig::start();
     rig.core

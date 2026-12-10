@@ -16,7 +16,7 @@
 //!
 //! Tab and Shift+Tab are the kit's root's ([`gpui_component::Root`]), except in a [`row`] and the places around it and
 //! in a popup menu: a dialog traps them with the kit's `focus_trap`. The root's binding comes before a key listener, so
-//! a popup menu takes them by a binding of its own key context.
+//! a popup menu takes them by a binding of its own key context, the kit's menus too ([`bind`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -336,14 +336,50 @@ impl PopupFocus {
 /// The key context of a popup menu: Tab and Shift+Tab there leave the menu ([`leaves_on_tab`]), not the kit root's.
 const MENU: &str = "KeyedPopupMenu";
 
-actions!(popup_menu, [TabOut, TabBack]);
+actions!(
+    popup_menu,
+    [
+        /// Tab in a popup menu: it closes, and the focus goes on past what opened it.
+        TabOut,
+        /// Shift+Tab in a popup menu: it closes, and the focus goes back past what opened it.
+        TabBack
+    ]
+);
 
-/// Binds a popup menu's Tab and Shift+Tab; once, at start.
+/// Binds a popup menu's Tab and Shift+Tab, ours and the kit's; once, at start.
 pub fn bind(cx: &mut App) {
+    bind_tab_out(MENU, cx);
+    bind_tab_out(POPUP_MENU, cx);
+    cx.intercept_keystrokes(tab_in_kit_menu).detach();
+}
+
+/// Binds Tab and Shift+Tab in a menu's own key context `context` to leave it ([`tab_out`]); once, at start.
+pub fn bind_tab_out(context: &'static str, cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("tab", TabOut, Some(MENU)),
-        KeyBinding::new("shift-tab", TabBack, Some(MENU)),
+        KeyBinding::new("tab", TabOut, Some(context)),
+        KeyBinding::new("shift-tab", TabBack, Some(context)),
     ]);
+}
+
+/// Tab or Shift+Tab in one of the kit's menus that nothing around it takes ([`TabOut`]): the kit's Cancel closes it
+/// and gives the focus back to what opened it, then the key acts there, as in [`leaves_on_tab`].
+fn tab_in_kit_menu(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let keystroke = &event.keystroke;
+    let back = keystroke.modifiers.shift;
+    let plain = gpui::Modifiers {
+        shift: back,
+        ..gpui::Modifiers::default()
+    };
+    let in_kit_menu = event.context_stack.iter().any(|context| context.contains(POPUP_MENU));
+    if keystroke.key != "tab" || keystroke.modifiers != plain || !in_kit_menu || window.is_action_available(&TabOut, cx)
+    {
+        return;
+    }
+    cx.stop_propagation();
+    if let Ok(cancel) = cx.build_action("ui::Cancel", None) {
+        window.dispatch_action(cancel, cx);
+    }
+    tab_from_opener(back, window, cx);
 }
 
 /// A popup menu's keys on `menu`, whose focus handle is `root` (see the module docs); `close` closes it and gives the
@@ -381,17 +417,21 @@ pub fn menu_keys<E: InteractiveElement>(
 /// Tab and Shift+Tab in `menu`: `close` closes it and gives the focus back to what opened it, then the key acts there,
 /// so the focus goes on to the stop after (or before) the opener, as Teams' menus do.
 pub fn leaves_on_tab<E: InteractiveElement>(menu: E, close: impl Fn(&mut Window, &mut App) + 'static) -> E {
+    tab_out(menu.key_context(MENU), close)
+}
+
+/// [`leaves_on_tab`] for a menu that has a key context of its own, bound by [`bind_tab_out`].
+pub fn tab_out<E: InteractiveElement>(menu: E, close: impl Fn(&mut Window, &mut App) + 'static) -> E {
     let close = Rc::new(close);
     let back_close = Rc::clone(&close);
-    menu.key_context(MENU)
-        .on_action(move |_: &TabOut, window, cx| {
-            close(window, cx);
-            tab_from_opener(false, window, cx);
-        })
-        .on_action(move |_: &TabBack, window, cx| {
-            back_close(window, cx);
-            tab_from_opener(true, window, cx);
-        })
+    menu.on_action(move |_: &TabOut, window, cx| {
+        close(window, cx);
+        tab_from_opener(false, window, cx);
+    })
+    .on_action(move |_: &TabBack, window, cx| {
+        back_close(window, cx);
+        tab_from_opener(true, window, cx);
+    })
 }
 
 /// Presses Tab (Shift+Tab when `back`) again once the closed menu is drawn no more, so that the binding of the place

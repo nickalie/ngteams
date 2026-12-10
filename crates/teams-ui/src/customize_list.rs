@@ -5,7 +5,8 @@
 //!
 //! It is a list of its own, drawn as the kit's menus: the kit's menu selects its first item on the first Down and on
 //! Down from its last row, and the first item here is the list's title. Down selects the first row that can be taken,
-//! Up the last, and from the end each key goes round. Escape, Tab or Shift+Tab closes the list, as Tab leaves a menu.
+//! Up the last, and from the end each key goes round. Escape closes the list; Tab or Shift+Tab closes it and goes on
+//! from where the keyboard was, as Tab leaves a menu ([`crate::keyboard::tab_out`]).
 
 use gpui::{
     AnyElement, App, Context, FocusHandle, InteractiveElement as _, IntoElement as _, KeyBinding, ParentElement as _,
@@ -48,10 +49,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("down", CustomizeDown, Some(CONTEXT)),
         KeyBinding::new("enter", CustomizeToggle, Some(CONTEXT)),
         KeyBinding::new("escape", CustomizeClose, Some(CONTEXT)),
-        // before the root's Tab: the keys must not leave a list that stays drawn
-        KeyBinding::new("tab", CustomizeClose, Some(CONTEXT)),
-        KeyBinding::new("shift-tab", CustomizeClose, Some(CONTEXT)),
     ]);
+    crate::keyboard::bind_tab_out(CONTEXT, cx);
 }
 
 /// The list while it is open: where it opened, and its selected row.
@@ -183,29 +182,32 @@ pub(crate) fn overlay<V: Customizable>(list: &CustomizeList, shown: Shown, cx: &
         .items_center()
         .text_color(rgb(palette.muted_foreground))
         .child(title);
-    let panel = div()
-        .id(SharedString::from(format!("{prefix}-list")))
-        .key_context(CONTEXT)
-        .track_focus(&list.focus)
-        .on_action(cx.listener(|this, _: &CustomizeUp, _, cx| on_step(this, false, cx)))
-        .on_action(cx.listener(|this, _: &CustomizeDown, _, cx| on_step(this, true, cx)))
-        .on_action(cx.listener(|this: &mut V, _: &CustomizeToggle, window, cx| {
-            if let Some(ix) = this.customize_list().and_then(|list| list.selected) {
-                this.customize_toggle(ix, window, cx);
-            }
-        }))
-        .on_action(cx.listener(|this: &mut V, _: &CustomizeClose, window, cx| this.customize_close(window, cx)))
-        .on_mouse_down_out(cx.listener(|this: &mut V, _, window, cx| this.customize_close(window, cx)))
-        .popover_style(cx)
-        .occlude()
-        .min_w(px(220.0))
-        .p_1()
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .text_sm()
-        .child(title)
-        .children(rows);
+    let weak = cx.entity().downgrade();
+    let panel = crate::keyboard::tab_out(div(), move |window, cx| {
+        let _ = weak.update(cx, |this: &mut V, cx| this.customize_close(window, cx));
+    })
+    .id(SharedString::from(format!("{prefix}-list")))
+    .key_context(CONTEXT)
+    .track_focus(&list.focus)
+    .on_action(cx.listener(|this, _: &CustomizeUp, _, cx| on_step(this, false, cx)))
+    .on_action(cx.listener(|this, _: &CustomizeDown, _, cx| on_step(this, true, cx)))
+    .on_action(cx.listener(|this: &mut V, _: &CustomizeToggle, window, cx| {
+        if let Some(ix) = this.customize_list().and_then(|list| list.selected) {
+            this.customize_toggle(ix, window, cx);
+        }
+    }))
+    .on_action(cx.listener(|this: &mut V, _: &CustomizeClose, window, cx| this.customize_close(window, cx)))
+    .on_mouse_down_out(cx.listener(|this: &mut V, _, window, cx| this.customize_close(window, cx)))
+    .popover_style(cx)
+    .occlude()
+    .min_w(px(220.0))
+    .p_1()
+    .flex()
+    .flex_col()
+    .gap_0p5()
+    .text_sm()
+    .child(title)
+    .children(rows);
     let menu = format!("{prefix}-menu");
     deferred(
         anchored()
