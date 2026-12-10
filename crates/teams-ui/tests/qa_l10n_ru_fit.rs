@@ -314,6 +314,26 @@ fn a_narrow_teams_page_puts_its_title_over_a_dropdown_of_the_tabs() {
         labelled,
         "Create team keeps its label"
     );
+    // the stacked title is smaller: Create team keeps its label where the large title would not fit
+    let mut wide = 1100_u16;
+    while drawn(cx, "teams-page-title").size.width + px(1.0) >= whole {
+        wide -= 10;
+        resize(cx, f32::from(wide));
+    }
+    assert_eq!(
+        drawn(cx, "teams-create").size.width,
+        labelled,
+        "{wide}px: Create team keeps its label beside the smaller title"
+    );
+    resize(cx, 1100.);
+    click(cx, "teams-tabs-menu");
+    assert!(bounds(cx, "teams-tabs-menu-teams").is_some(), "the menu opens");
+    resize(cx, 2400.);
+    resize(cx, 1100.);
+    assert!(
+        bounds(cx, "teams-tabs-menu-teams").is_none(),
+        "the menu closes when the header shows the tabs in a row"
+    );
     click(cx, "teams-tabs-menu");
     click(cx, "teams-tabs-menu-analytics");
     assert!(bounds(cx, "teams-tabs-menu-teams").is_none(), "the menu closes");
@@ -487,16 +507,35 @@ fn a_shorter_range_comes_back_from_more_options_after_a_date_step() {
         bounds(cx, "calendar-dates").is_none(),
         "the long range goes into More options"
     );
-    click(cx, "calendar-previous");
+    click_steady(cx, "calendar-previous");
     assert!(
         bounds(cx, "calendar-dates").is_some(),
         "{wide}px: the week before has a shorter range, which comes back"
     );
-    click(cx, "calendar-next");
+    click_steady(cx, "calendar-next");
     assert!(
         bounds(cx, "calendar-dates").is_none(),
         "{wide}px: the long range goes into More options again"
     );
+}
+
+/// Clicks `selector` in the toolbar: no frame after it shows the controls that the toolbar's last level hides.
+fn click_steady(cx: &mut VisualTestContext, selector: &str) {
+    let found = drawn(cx, selector);
+    cx.simulate_mouse_move(found.center(), None, Modifiers::none());
+    cx.simulate_click(found.center(), Modifiers::none());
+    for frame in 0..4 {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        for hidden in ["calendar-mode", "calendar-filter"] {
+            assert!(
+                cx.debug_bounds(hidden).is_none(),
+                "frame {frame} after {selector}: {hidden} stays in More options"
+            );
+        }
+    }
 }
 
 /// Opens More options and the submenu at `row` (the range is row 0), which must show `item`.

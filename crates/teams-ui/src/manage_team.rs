@@ -171,9 +171,6 @@ struct SettingBox {
     keys: &'static [&'static str],
 }
 
-/// The header's one layout, as its [`Fit`] keys it.
-const HEADER: &str = "header";
-
 /// The settings' sections that are boxes of the team's settings, as Teams lists them.
 const MEMBER_BOXES: [SettingBox; 9] = [
     SettingBox {
@@ -781,13 +778,15 @@ impl ManageTeam {
 
     /// The header: the team's picture, its name and the tabs. A narrow header puts a smaller name over a dropdown of the
     /// tabs, as Teams' does.
-    fn header(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+    fn header(&mut self, team: &Team, palette: Palette, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let avatar = self.teams.read(cx).avatar(team, 32.0, false, palette);
         let mut shown = tabs_of(team);
         if !self.apps_shown_at_all() {
             shown.retain(|tab| *tab != ManageTab::Apps);
         }
-        let narrow = self.header_fit.compact(HEADER);
+        // the chosen tab is bold, so it changes the tab row's width
+        let key = format!("header|{}|{}", shown.len(), self.tab.key());
+        let narrow = self.header_fit.compact(&key);
         let name = div()
             .debug_selector(|| "manage-team-name".to_owned())
             .relative()
@@ -797,7 +796,7 @@ impl ManageTeam {
             .child(team.name.clone())
             .child(Fit::measure_text(
                 &self.header_fit,
-                (HEADER.to_owned(), team.name.clone()),
+                (key.clone(), team.name.clone()),
                 px(0.0),
                 cx.entity().downgrade(),
             ));
@@ -812,7 +811,7 @@ impl ManageTeam {
             .border_color(rgb(palette.border))
             .child(Fit::measure_bar(
                 &self.header_fit,
-                (HEADER.to_owned(), team.name.clone()),
+                (key, team.name.clone()),
                 cx.entity().downgrade(),
             ))
             .child(avatar);
@@ -828,6 +827,11 @@ impl ManageTeam {
                     .child(name.w_full())
                     .child(self.tabs_menu(&shown, palette, cx)),
             );
+        }
+        // the dropdown's button is gone from a wide header
+        if self.tabs_menu_open {
+            self.tabs_menu_open = false;
+            self.popup.closed(window, cx);
         }
         header
             .h(px(60.0))
@@ -2329,7 +2333,7 @@ impl Render for ManageTeam {
             .flex_col()
             .bg(rgb(palette.background))
             .text_color(rgb(palette.foreground))
-            .child(self.header(&team, palette, cx))
+            .child(self.header(&team, palette, window, cx))
             .children(problem)
             .child(body)
     }

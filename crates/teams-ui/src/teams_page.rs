@@ -38,9 +38,6 @@ use crate::teams_list::TeamsList;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
-/// The header's one layout, as its [`Fit`] keys it.
-const HEADER: &str = "header";
-
 /// The header's most compact level: at level 1 a smaller title goes over a dropdown of the tabs, and at this one
 /// Create team drops its label too.
 const HEADER_LAST: usize = 2;
@@ -439,8 +436,10 @@ impl TeamsPage {
 
     /// The header: the title, the tabs and Create team with its dropdown. A narrow header puts a smaller title over a
     /// dropdown of the tabs, as Teams' does.
-    fn header(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
-        let level = self.header_fit.level(HEADER);
+    fn header(&mut self, palette: Palette, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        // the chosen tab is bold, so it changes the tab row's width
+        let key = format!("header|{}", self.tab.key());
+        let level = self.header_fit.level(&key);
         let title = tr("Your teams and channels");
         let heading = div()
             .debug_selector(|| "teams-page-title".to_owned())
@@ -451,7 +450,7 @@ impl TeamsPage {
             .child(title)
             .child(Fit::measure_text(
                 &self.header_fit,
-                (HEADER.to_owned(), title.to_owned()),
+                (key.clone(), title.to_owned()),
                 px(0.0),
                 cx.entity().downgrade(),
             ));
@@ -466,10 +465,15 @@ impl TeamsPage {
             .border_color(rgb(palette.border))
             .child(Fit::measure_bar(
                 &self.header_fit,
-                (HEADER.to_owned(), title.to_owned()),
+                (key, title.to_owned()),
                 cx.entity().downgrade(),
             ));
         let header = if level == 0 {
+            // the dropdown's button is gone from a wide header
+            if self.popup == Some(Popup::Tabs) {
+                self.popup = None;
+                self.popup_focus.closed(window, cx);
+            }
             header
                 .h(px(60.0))
                 .child(heading.text_xl())
@@ -1462,7 +1466,7 @@ impl Render for TeamsPage {
             .flex_col()
             .bg(rgb(palette.background))
             .text_color(rgb(palette.foreground))
-            .child(self.header(palette, cx))
+            .child(self.header(palette, window, cx))
             .child(body)
     }
 }

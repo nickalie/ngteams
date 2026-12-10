@@ -135,7 +135,7 @@ pub enum CalendarViewEvent {
 enum Toggle {
     /// The calendar is shown.
     Shown,
-    /// The left pane is hidden.
+    /// The user hid the left pane in a wide calendar.
     PaneHidden,
     /// The left pane's month is folded to the anchor's week.
     MiniFolded,
