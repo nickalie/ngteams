@@ -43,6 +43,7 @@ process that runs this script (System Settings > Privacy & Security > Screen Rec
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import os
 import plistlib
@@ -159,16 +160,12 @@ def build(server: bool) -> int:
     for command in (app, worker):
         subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=3600)
     names = PROGRAMS + SERVER_PROGRAMS if server else PROGRAMS
-    broken = [(name, why) for name in names if (why := broken_program(target() / name))]
-    for name, why in broken:
+    unusable = unusable_programs(target(), names, development=True)
+    for name, why in unusable:
         print(f"the lab build is broken: {why}", file=sys.stderr)
         remove_built(target(), name)
-    if broken:
-        print("removed for a new link: free disk (a lab build needs ~7.5 GB at its peak) and build again",
-              file=sys.stderr)
-        return 1
-    if linked := gstreamer_links(target() / "ngteams-webview"):
-        print("the sign-in worker links GStreamer, which it cannot load without DYLD_*:", *linked, sep="\n  ",
+    if unusable:
+        print("removed for a new link: build again (a lab build needs ~7.5 GB of free disk at its peak)",
               file=sys.stderr)
         return 1
     return 0
@@ -178,6 +175,16 @@ def gstreamer_links(program: Path) -> list[str]:
     """The GStreamer libraries `program` names (otool's tab-indented library lines)."""
     listed = subprocess.run(["otool", "-L", str(program)], check=True, capture_output=True, text=True, timeout=60)
     return [line.strip() for line in listed.stdout.splitlines() if line.startswith("\t") and "libgst" in line]
+
+
+def unusable_programs(programs: Path, names: tuple[str, ...], development: bool) -> list[tuple[str, str]]:
+    """Each of `names` in `programs` that can't run, and why. A development worker must link no GStreamer: the app
+    starts it without DYLD_*, and only a bundle gives it an rpath to GStreamer."""
+    unusable = [(name, why) for name in names if (why := broken_program(programs / name))]
+    if development and not unusable and (linked := gstreamer_links(programs / "ngteams-webview")):
+        unusable.append(("ngteams-webview", "the sign-in worker links GStreamer, which it cannot load without "
+                                            f"DYLD_*: {', '.join(linked)}"))
+    return unusable
 
 
 # --- srv aliases: synthetic users on an own server on loopback (see the module docs) ---
@@ -202,14 +209,16 @@ def srv_lock():
 
 
 def srv_pid() -> int | None:
-    """The PID of the runner's own server while it runs (a reused PID is another program's)."""
+    """The PID of the runner's server while it runs: any checkout's `ngteams-server` that serves `.srv-server`'s
+    config, as all checkouts share that directory (a reused PID is another program's)."""
     try:
         pid = int((srv_dir() / "server.pid").read_text().split()[0])
     except (OSError, ValueError, IndexError):
         return None
     shown = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, check=False,
                            timeout=60)
-    return pid if shown.stdout.startswith(str(target() / "ngteams-server") + " ") else None
+    serving = f"/ngteams-server --config {srv_dir() / 'server.toml'} serve"
+    return pid if shown.stdout.rstrip("\n").endswith(serving) else None
 
 
 def srv_certificates(here: Path) -> None:
@@ -421,21 +430,53 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
         print("a srv alias runs only from target/lab, not from a bundle", file=sys.stderr)
         return 1
     programs = bundle / "Contents" / "MacOS" if bundle else target()
-    app = programs / "ngteams"
     names = PROGRAMS + SERVER_PROGRAMS if srv else PROGRAMS
-    if broken := [why for name in names if (why := broken_program(programs / name))]:
+    if unusable := unusable_programs(programs, names, development=bundle is None):
         server = " --server" if srv else ""
-        print(f"no usable lab build ({'; '.join(broken)}): run scripts/run-lab-macos.py --build-only{server}",
-              file=sys.stderr)
+        print(f"no usable lab build ({'; '.join(why for _, why in unusable)}): run scripts/run-lab-macos.py "
+              f"--build-only{server}", file=sys.stderr)
         return 1
+    # TERM, INT and the deadline end the run at any point, its preparation too; the run's end stops what it started
+    handlers = {ending: signal.signal(ending, end_run) for ending in (signal.SIGTERM, signal.SIGINT, signal.SIGALRM)}
+    signal.alarm(max(timeout, 1))
+    started: list[subprocess.Popen] = []
     srv_held = srv_lock() if srv else None
-    if srv_held:
-        try:
-            srv_prepare(alias)
-        except (SystemExit, subprocess.SubprocessError, OSError):
+    try:
+        with contextlib.suppress(RunEnded):
+            if srv_held:
+                srv_prepare(alias)
+            child = start(alias, programs / "ngteams", bundle, started)
+            if srv_held:
+                srv_held.close()
+                srv_held = None
+            child.wait()
+    finally:
+        for ending in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(ending, signal.SIG_IGN)
+        signal.alarm(0)
+        if srv_held:
             srv_held.close()
+        stop_started(bundle, started)
+        (run_dir(alias) / "holder.pid").unlink(missing_ok=True)
+        if srv:
             srv_stop_unused()
-            raise
+        for ending, handler in handlers.items():
+            signal.signal(ending, handler)
+    app_exit = started[1].returncode if len(started) > 1 else "none, it did not start"
+    print(f"lab alias {alias} stopped (app exit {app_exit}); logs in {run_dir(alias)}")
+    return 0
+
+
+class RunEnded(Exception):
+    """TERM, INT or the run's deadline."""
+
+
+def end_run(*_) -> None:
+    raise RunEnded
+
+
+def start(alias: str, app: Path, bundle: Path | None, started: list[subprocess.Popen]) -> subprocess.Popen:
+    """The alias's credential broker and app, added to `started` as each starts; the app is returned."""
     if bundle:
         window_animations(on=False)
     here = run_dir(alias)
@@ -443,45 +484,33 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
     # finds its own
     libraries = {} if bundle else {"DYLD_FALLBACK_LIBRARY_PATH": str(gstreamer() / "lib")}
     broker_end, app_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-    with open(here / "broker.log", "wb") as broker_log, open(here / "app.log", "wb") as app_log:
-        broker = subprocess.Popen(
+    with broker_end, app_end, open(here / "broker.log", "wb") as broker_log, open(here / "app.log", "wb") as app_log:
+        started.append(subprocess.Popen(
             [str(app), "secrets", "--lab", alias, "--fd", str(broker_end.fileno())],
             pass_fds=[broker_end.fileno()], env=dict(os.environ, **libraries), stdin=subprocess.DEVNULL,
-            stdout=broker_log, stderr=broker_log)
-        broker_end.close()
+            stdout=broker_log, stderr=broker_log))
         env = dict(os.environ, **libraries, **{MARKER: "1"})
-        child = subprocess.Popen(
+        started.append(subprocess.Popen(
             [str(app), "--lab", alias, "--secrets-fd", str(app_end.fileno()),
              "--ctl-socket", str(ctl_socket(alias))],
-            pass_fds=[app_end.fileno()], env=env, stdin=subprocess.DEVNULL, stdout=app_log, stderr=app_log)
-        app_end.close()
+            pass_fds=[app_end.fileno()], env=env, stdin=subprocess.DEVNULL, stdout=app_log, stderr=app_log))
+    broker, child = started
     (here / "holder.pid").write_text(f"{os.getpid()} {child.pid} {broker.pid}\n")
-    if srv_held:
-        srv_held.close()
-    ending = []
-    signal.signal(signal.SIGTERM, lambda *_: ending.append(True))
-    signal.signal(signal.SIGINT, lambda *_: ending.append(True))
-    deadline = time.monotonic() + timeout
-    while child.poll() is None and not ending and time.monotonic() < deadline:
-        time.sleep(0.2)
-    # the app's sign-in worker ends with it; anything else it started is stopped too
-    leftovers = descendants(child.pid) if child.poll() is None else []
-    stopped(child, 10)
-    for pid in leftovers:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    stopped(broker, 10)
+    return child
+
+
+def stop_started(bundle: Path | None, started: list[subprocess.Popen]) -> None:
+    """The app (and anything it started; its sign-in worker ends with it), then the broker."""
+    for process in reversed(started):
+        leftovers = descendants(process.pid) if process.poll() is None else []
+        stopped(process, 10)
+        for pid in leftovers:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
     if bundle:
         window_animations(on=True)
         # running from a bundle registers it with LaunchServices; take it out again
         subprocess.run([LSREGISTER, "-u", str(bundle)], check=False, capture_output=True, timeout=60)
-    (here / "holder.pid").unlink(missing_ok=True)
-    print(f"lab alias {alias} stopped (app exit {child.returncode}); logs in {here}")
-    if srv:
-        srv_stop_unused()
-    return 0
 
 
 def shot(alias: str, name: str) -> int:

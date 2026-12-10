@@ -87,7 +87,9 @@ jobs:
       - name: The sign-in worker links no GStreamer (the app starts it without DYLD_*)
         run: |
           cargo build --locked -p teams-signin --bin ngteams-webview
-          if otool -L target/debug/ngteams-webview | grep -F libgst; then
+          linked=$(otool -L -arch all target/debug/ngteams-webview | awk '/^\t/')
+          [[ -n "$linked" ]] || { echo "::error::otool lists no libraries for the sign-in worker"; exit 1; }
+          if grep -F libgst <<< "$linked"; then
             echo "::error::the sign-in worker links GStreamer"
             exit 1
           fi

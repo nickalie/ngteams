@@ -2,6 +2,7 @@
 """The macOS lab runner's guards, offline: synthetic bundles and programs only, nothing is started or built."""
 
 import importlib.util
+import io
 import os
 from pathlib import Path
 import plistlib
@@ -111,11 +112,58 @@ class SrvAliasTests(unittest.TestCase):
         self.assertFalse(RUNNER.srv_alias("macsynthetic"))
 
     def test_a_srv_alias_does_not_run_from_a_bundle(self):
+        bundle = self.root / "ngteams.app"
+        (bundle / "Contents" / "MacOS").mkdir(parents=True)
+        with open(bundle / "Contents" / "Info.plist", "wb") as file:
+            plistlib.dump({"CFBundleIdentifier": RUNNER.LAB_BUNDLE_ID}, file)
+        for name in RUNNER.PROGRAMS + RUNNER.SERVER_PROGRAMS:
+            program(bundle / "Contents" / "MacOS" / name)
         with mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
-                mock.patch.object(RUNNER.subprocess, "run") as run:
-            self.assertEqual(RUNNER.serve("srv-a", 1, self.root / "ngteams.app"), 1)
+                mock.patch.object(RUNNER.subprocess, "run") as run, \
+                mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(RUNNER.serve("srv-a", 1, bundle), 1)
+        self.assertIn("a srv alias runs only from target/lab", stderr.getvalue())
         popen.assert_not_called()
         run.assert_not_called()
+
+    def srv_build(self):
+        debug = self.root / "target" / "debug"
+        for name in RUNNER.PROGRAMS + RUNNER.SERVER_PROGRAMS:
+            program(debug / name)
+        target = mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "target")})
+        target.start()
+        self.addCleanup(target.stop)
+        no_gstreamer = mock.patch.object(RUNNER, "gstreamer_links", return_value=[])
+        no_gstreamer.start()
+        self.addCleanup(no_gstreamer.stop)
+
+    def test_an_ended_or_failed_srv_preparation_stops_the_server_and_starts_nothing(self):
+        self.srv_build()
+        for failure in (RUNNER.RunEnded, SystemExit("no server"), OSError("no disk")):
+            with self.subTest(failure=failure), \
+                    mock.patch.object(RUNNER, "srv_prepare", side_effect=failure), \
+                    mock.patch.object(RUNNER, "srv_stop_unused") as stop_unused, \
+                    mock.patch.object(RUNNER.subprocess, "Popen") as popen:
+                if failure is RUNNER.RunEnded:
+                    self.assertEqual(RUNNER.serve("srv-a", 1), 0)
+                else:
+                    self.assertRaises(type(failure), RUNNER.serve, "srv-a", 1)
+                stop_unused.assert_called_once()
+                popen.assert_not_called()
+                self.assertFalse((self.root / "lab" / ".runs" / "srv-a" / "holder.pid").exists())
+
+    def test_the_server_of_any_checkout_on_the_shared_srv_data_is_the_runner_s(self):
+        (RUNNER.srv_dir() / "server.pid").write_text("4242\n")
+        config = RUNNER.srv_dir() / "server.toml"
+        for command, known in [
+            (f"/other/checkout/target/lab/debug/ngteams-server --config {config} serve\n", True),
+            (f"{RUNNER.target() / 'ngteams-server'} --config {config} serve\n", True),
+            (f"/other/checkout/target/lab/debug/ngteams-server --config /elsewhere/server.toml serve\n", False),
+            ("/usr/bin/some-other-program\n", False),
+        ]:
+            with self.subTest(command=command), \
+                    mock.patch.object(RUNNER.subprocess, "run", return_value=mock.Mock(stdout=command)):
+                self.assertEqual(RUNNER.srv_pid(), 4242 if known else None)
 
     def test_a_srv_alias_without_the_server_build_starts_nothing(self):
         debug = self.root / "target" / "debug"
@@ -215,6 +263,20 @@ class BuiltProgramTests(unittest.TestCase):
                          ["ngteams_webview-0123456789abcdef", "ngteams_webview-0123456789abcdef.dSYM",
                           "ngteamsctl-0123456789abcdef"])
         self.assertIsNone(RUNNER.broken_program(debug / "ngteams-webview"))
+
+    def test_a_development_worker_that_links_gstreamer_does_not_run(self):
+        debug = self.root / "lab" / "debug"
+        for name in RUNNER.PROGRAMS:
+            program(debug / name)
+        linked = mock.Mock(stdout="\t@rpath/libgstapp-1.0.0.dylib (compatibility version 2809.0.0)\n")
+        with mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "lab")}), \
+                mock.patch.object(RUNNER, "LAB_HOME", self.root / "home"), \
+                mock.patch.object(RUNNER.subprocess, "run", return_value=linked), \
+                mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(RUNNER.serve("macsynthetic", 1), 1)
+        self.assertIn("links GStreamer", stderr.getvalue())
+        popen.assert_not_called()
 
     def test_a_whole_build_passes(self):
         code, debug = self.built(None)

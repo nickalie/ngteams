@@ -428,12 +428,12 @@ jobs:
               echo "::error::${program#"$app"/} links the build's GStreamer prefix"
               exit 1
             fi
+            # the app starts its sign-in worker without DYLD_*: the worker must name no GStreamer library
+            if [[ "${program##*/}" == ngteams-webview ]] && grep -F libgst <<< "$linked"; then
+              echo "::error::the sign-in worker links GStreamer"
+              exit 1
+            fi
           done
-          # the app starts its sign-in worker without DYLD_*: the worker must name no GStreamer library
-          if otool -L "$app/Contents/MacOS/ngteams-webview" | grep -F libgst; then
-            echo "::error::the sign-in worker links GStreamer"
-            exit 1
-          fi
           # display-free: the build identity and the control client's help touch no account or credential store
           identity=$("$app/Contents/MacOS/ngteams" --build-identity)
           [[ "$identity" == "$WORKSPACE_VERSION"$'\n'"$NGTEAMS_BUILD_COMMIT" ]] || { echo "build identity mismatch: $identity" >&2; exit 1; }
