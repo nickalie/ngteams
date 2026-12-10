@@ -505,7 +505,7 @@ impl Walk<'_> {
     }
 
     /// Opens the menu of `id` and its "Translation" list; where the list's rows are. `own`: the menu also offers
-    /// Delete, before Mark as unread and Translation. A thread's reply offers no Mark as unread.
+    /// Delete, before Mark as unread and Translation, in a chat, in posts and in a thread.
     fn open_list(&mut self, view: &str, id: &str, own: bool) -> SandboxResult<ListAt> {
         let ((x, y), before) = self.open_menu(view, id)?;
         let menu = load(&self.run.shot(self.sandbox, "qa575-menu.png")?)?;
@@ -524,9 +524,8 @@ impl Walk<'_> {
             .ok_or("no menu's top edge under its button")?;
         // the rows of Copy, Delete (the account's own), a hairline (1 px with 4 px over and under it), Mark as unread,
         // then Translation: 32 px with 2 px between, under 1 + 4 px
-        let marks = view != "thread";
-        let index = u32::from(own) + if marks { 2 } else { 1 };
-        let row_y = top + 1 + 4 + 34 * index + if marks { 11 } else { 0 } + 16;
+        let index = u32::from(own) + 2;
+        let row_y = top + 1 + 4 + 34 * index + 11 + 16;
         self.run.click(column, row_y)?;
         thread::sleep(SETTLE);
         let listed = load(&self.run.shot(self.sandbox, "qa575-list.png")?)?;
@@ -800,25 +799,30 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// Tab in the menu closes it, the keys back on the list; Tab in the list leaves it and opens no menu.
+    /// Tab in the menu closes it and goes on past the list, Shift+Tab brings the keys back to the list; Tab in the
+    /// list leaves it and opens no menu.
     fn tab_keys(&mut self) -> SandboxResult {
         let hello = self.ids().hello.clone();
         self.menu_key_on("chat", &hello)?;
         self.run.input.key(keys::TAB)?;
         thread::sleep(SETTLE);
         let (state, at) = (self.run.state("chat")?, self.focus()?);
-        expect(state["options"].is_null() && at == "list", || {
+        expect(state["options"].is_null() && at != "list" && at != "none", || {
             format!("Tab in the menu: options {}, focus {at}", state["options"])
         });
-        if !state["options"].is_null() {
+        if state["options"].is_null() {
+            self.run.input.key_with(&[Modifier::Shift], keys::TAB)?;
+            thread::sleep(SETTLE);
+            let at = self.focus()?;
+            expect(at == "list", || format!("Shift+Tab after Tab in the menu: focus {at}"));
+        } else {
             self.key_shot("qa575-tab-in-menu-light.png")?;
             self.run.input.key(keys::ESC)?;
             thread::sleep(SETTLE);
-            let at = self.focus()?;
-            if at != "list" {
-                self.run.question(&format!("select chat {hello}"))?;
-                thread::sleep(SETTLE);
-            }
+        }
+        if self.focus()? != "list" {
+            self.run.question(&format!("select chat {hello}"))?;
+            thread::sleep(SETTLE);
         }
         // Tab in the list: the focus leaves it, and no menu opens
         self.run.input.key(keys::TAB)?;
