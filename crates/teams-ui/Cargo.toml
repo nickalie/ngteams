@@ -256,6 +256,12 @@ name = "qa_l10n_ru_signin_window"
 harness = false
 
 [[test]]
+# the calendar toolbar, the teams page and a team's settings at two screen widths, in Russian and English, at the
+# default and the largest font, in the UI sandbox, screenshotted under `target/ui-shots/qa-l10n-fit-*.png`
+name = "qa_l10n_ru_fit_window"
+harness = false
+
+[[test]]
 # Manage apps with each bot's delivery health and a test activity, over a made-up server, in the UI sandbox,
 # screenshotted in each theme under `target/ui-shots/app-health-*.png`
 name = "app_health_window"
