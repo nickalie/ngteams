@@ -143,6 +143,11 @@ impl Peer {
         Ok(())
     }
 
+    /// The engine's requests, for the harness's other actions of the peer.
+    pub const fn requests(&self) -> &EngineRequests {
+        &self.requests
+    }
+
     pub fn types(&self, chat: &str) -> Result {
         futures_executor::block_on(self.requests.transient(Transient::Typing {
             conversation: chat.to_owned(),

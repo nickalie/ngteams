@@ -409,8 +409,11 @@ starts a second own server with no administrator and makes its setup code. The h
 the mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins, the CA files,
 the users, the password, the setup code and its control port to a ready file, and it stops when the script asks or
 when the script ends. Through the control port (plain TCP on loopback, mapped into the emulator), a test makes the
-made-up peer act in its 1:1 chat, one line for each action: `send <text>`, `picture <caption>` (a made-up PNG after the
-caption) or `type`. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `picture <caption>` (a made-up PNG after
+the caption), `type`, `rich` (a message with each kind of rich text), and `edit <text>` and `delete` (on the last message
+that `send` sent). `chats <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat
+again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. The harness answers `ok` or
+`error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -443,6 +446,11 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `ChatsE2eTest`: the chat list shows the 1:1 chat with the peer, unread. A message of the peer comes live into the
   list and into the open chat, a picture of the peer shows, and the peer's typing shows. The chat opened clears its
   unread count. The history chat loads its older messages up to "This is the beginning of the chat".
+- `ChatScenariosE2eTest`: each kind of rich text shows, and a link opens its address. An edit and a delete of the peer
+  show in the open chat. A rotation keeps the open chat, and the back gesture closes it. A long list scrolls, and a new
+  message moves its chat to the top. The second account has its own list. A muted chat leaves the rail's unread count.
+  A rename of a group chat shows in the list and the header.
+- `ChatsRestartE2eTest`: in a new process, the chat list comes from the store at once.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

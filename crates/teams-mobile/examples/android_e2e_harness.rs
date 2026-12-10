@@ -15,16 +15,19 @@
 //! code and the control port) and runs until `STOP_FILE` exists or its parent process ends.
 //!
 //! **The control port** (loopback, plain TCP, which the script maps into the emulator): an e2e test makes the second
-//! user act in the 1:1 chat, one line per action, and reads `ok` or `error <why>` back: `send <text>` sends a
-//! message, `picture <caption>` sends a made-up picture after the caption, `type` sends a typing signal. Nothing else is
-//! taken. Made-up data only; nothing leaves loopback.
+//! user act, one line per action, and reads `ok` or `error <why>` back. In the 1:1 chat: `send <text>` sends a
+//! message, `picture <caption>` sends a made-up picture after the caption, `type` sends a typing signal, `rich` sends
+//! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
+//! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
+//! mutes the 1:1 chat for the user, from a second client of the user. Nothing else is taken. Made-up data only;
+//! nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
 
 #[path = "../tests/support/own_server.rs"]
 mod own_server;
 
-#[expect(dead_code, reason = "the harness reads no MRI and sends no rich text of its own")]
+#[expect(dead_code, reason = "the harness reads no MRI and sends no plain rich text")]
 #[path = "../tests/support/peer.rs"]
 mod peer;
 
@@ -36,7 +39,10 @@ use std::time::Duration;
 
 use own_server::{OwnServer, PASSWORD};
 use peer::Peer;
+use teams_core::engine::Action;
 use teams_mock::ChatServiceMock;
+use teams_proto::Mri;
+use teams_proto::chat::{Code, CodeRun, List, Marks, MessageText, Node, Quote, RichText, Token};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -80,8 +86,16 @@ fn main() -> Result {
     let control_port = control.local_addr()?.port().to_string();
     {
         // the peer lives on the control thread until the process ends
-        let chat = chat.clone();
-        std::thread::spawn(move || serve(&control, &peer, &chat));
+        let mut acts = Acts {
+            peer,
+            server_users: [user.clone(), casey.clone()],
+            chat: chat.clone(),
+            history: history.clone(),
+            last: None,
+            made: 0,
+        };
+        let me = Peer::start(&server, USER, "Alex Example")?;
+        std::thread::spawn(move || serve(&control, &mut acts, &me));
     }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -122,25 +136,173 @@ fn main() -> Result {
     Ok(())
 }
 
+/// What the control port makes the peer do, and what it keeps between the actions.
+struct Acts {
+    peer: Peer,
+    /// The object ids of the user and of Casey, the other people of each new group chat.
+    server_users: [String; 2],
+    chat: String,
+    history: String,
+    /// The last message that `send` sent.
+    last: Option<String>,
+    /// How many group chats `chats` made.
+    made: usize,
+}
+
+impl Acts {
+    fn send(&mut self, text: &str) -> Result {
+        let id = self.write(Action::Send {
+            conversation: self.chat.clone(),
+            text: MessageText::plain(text)?,
+        })?;
+        self.last = Some(id);
+        Ok(())
+    }
+
+    fn rich(&self) -> Result {
+        let mention = Mri::new(format!("8:orgid:{}", self.server_users[0]));
+        let text = RichText {
+            nodes: rich_nodes(),
+            truncated: false,
+        };
+        self.write(Action::Send {
+            conversation: self.chat.clone(),
+            text: MessageText::new(text, [("0".to_owned(), mention)])?,
+        })?;
+        Ok(())
+    }
+
+    fn edit(&self, text: &str) -> Result {
+        self.write(Action::Edit {
+            conversation: self.chat.clone(),
+            message_id: self.last.clone().ok_or("no message to edit")?,
+            text: MessageText::plain(text)?,
+        })?;
+        Ok(())
+    }
+
+    fn delete(&self) -> Result {
+        self.write(Action::Delete {
+            conversation: self.chat.clone(),
+            message_id: self.last.clone().ok_or("no message to delete")?,
+        })?;
+        Ok(())
+    }
+
+    fn chats(&mut self, count: &str) -> Result {
+        let others: Vec<Mri> = self
+            .server_users
+            .iter()
+            .map(|other| Mri::new(format!("8:orgid:{other}")))
+            .collect();
+        for _ in 0..count.parse::<usize>()? {
+            self.made += 1;
+            let at = self.made;
+            let chat = self.write(Action::CreateChat {
+                others: others.clone(),
+                topic: Some(format!("Made-up chat {at}")),
+            })?;
+            self.write(Action::Send {
+                conversation: chat,
+                text: MessageText::plain(&format!("Made-up chat {at} says hello"))?,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn rename(&self, topic: &str) -> Result {
+        self.write(Action::RenameChat {
+            conversation: self.history.clone(),
+            topic: topic.to_owned(),
+        })?;
+        Ok(())
+    }
+
+    /// Writes `action` as the peer; the id that the server gave.
+    fn write(&self, action: Action) -> Result<String> {
+        let done = futures_executor::block_on(self.peer.requests().write(action))?;
+        Ok(done.message_id.unwrap_or_default())
+    }
+}
+
+/// One message with each kind of rich text: marks, a link, inline code, a mention of the user, an emoji, a quote, a
+/// list and a block of code.
+fn rich_nodes() -> Vec<Node> {
+    let text = |text: &str, marks: Marks| Node::Text {
+        text: text.to_owned(),
+        marks,
+    };
+    vec![
+        Node::Paragraph(vec![
+            text("Bold words", Marks::BOLD),
+            text(", ", Marks::NONE),
+            text("italic words", Marks::ITALIC),
+            text(", ", Marks::NONE),
+            Node::Link {
+                href: "https://example.test/made-up-link".to_owned(),
+                children: vec![text("a made-up link", Marks::NONE)],
+            },
+            text(", ", Marks::NONE),
+            text("inline_code()", Marks::CODE),
+            text(" and ", Marks::NONE),
+            Node::Mention {
+                item_id: "0".to_owned(),
+                text: "Alex Example".to_owned(),
+            },
+            text(" \u{1f389}", Marks::NONE),
+        ]),
+        Node::Quote(Quote {
+            body: vec![Node::Paragraph(vec![text("A made-up quote", Marks::NONE)])],
+            ..Quote::default()
+        }),
+        Node::List(List {
+            ordered: false,
+            start: 1,
+            items: vec![
+                vec![text("First made-up item", Marks::NONE)],
+                vec![text("Second made-up item", Marks::NONE)],
+            ],
+        }),
+        Node::Code(Code {
+            language: None,
+            runs: vec![CodeRun {
+                text: "let made_up = 1;".to_owned(),
+                token: Token::Plain,
+            }],
+        }),
+    ]
+}
+
 /// Takes the control connections one after the other (see the module docs).
-fn serve(control: &TcpListener, peer: &Peer, chat: &str) {
+fn serve(control: &TcpListener, acts: &mut Acts, me: &Peer) {
     for stream in control.incoming().flatten() {
-        if let Err(error) = answer(stream, peer, chat) {
+        if let Err(error) = answer(stream, acts, me) {
             eprintln!("android_e2e_harness: a control connection failed: {error}");
         }
     }
 }
 
-/// Carries out each line of one control connection and answers it.
-fn answer(stream: TcpStream, peer: &Peer, chat: &str) -> Result {
+/// Carries out each line of one control connection and answers it. `me` is the second client of the user.
+fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
     let mut reply = stream.try_clone()?;
     for line in BufReader::new(stream).lines() {
         let line = line?;
         let (action, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
         let done = match action {
-            "send" => peer.send(chat, rest),
-            "picture" => peer.send_picture(chat, rest),
-            "type" => peer.types(chat),
+            "send" => acts.send(rest),
+            "picture" => acts.peer.send_picture(&acts.chat, rest),
+            "type" => acts.peer.types(&acts.chat),
+            "rich" => acts.rich(),
+            "edit" => acts.edit(rest),
+            "delete" => acts.delete(),
+            "chats" => acts.chats(rest),
+            "rename" => acts.rename(rest),
+            "mute" => futures_executor::block_on(me.requests().write(Action::MuteChat {
+                conversation: acts.chat.clone(),
+                muted: true,
+            }))
+            .map(drop)
+            .map_err(Into::into),
             _ => Err(format!("unknown action {action}").into()),
         };
         match done {

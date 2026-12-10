@@ -7,6 +7,7 @@
 #[expect(dead_code, reason = "this binary does not ask for a setup code")]
 mod support;
 
+#[expect(dead_code, reason = "this binary reads no engine requests of the peer")]
 #[path = "support/peer.rs"]
 mod peer;
 
