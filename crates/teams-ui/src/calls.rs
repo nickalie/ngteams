@@ -222,6 +222,29 @@ impl ActiveCall {
         self.view.participants.is_empty() && !self.is_meeting()
     }
 
+    /// Whether the stage shows a share: the far end's screen, or content a meeting's presenter shows through Teams'
+    /// content sharing (`PowerPoint` Live) while nobody's screen is shared.
+    #[must_use]
+    pub fn shows_share(&self) -> bool {
+        self.remote_share || self.meeting.content.is_some()
+    }
+
+    /// Who presents what the stage shows: the presenter of the content shared while no screen is, else whoever the
+    /// roster says shares their screen.
+    #[must_use]
+    pub fn presenter(&self) -> Option<&str> {
+        match self.meeting.content.as_ref().filter(|_| !self.remote_share) {
+            Some(share) => Some(share.presenter.as_str()),
+            None if self.remote_share => self
+                .view
+                .participants
+                .iter()
+                .find(|p| p.sharing)
+                .map(|p| p.mri.as_str()),
+            None => None,
+        }
+    }
+
     /// Its results, when it is the test call.
     fn test_check(&self) -> Option<DeviceCheck> {
         (self.kind == CallKind::TestCall).then_some(self.check)

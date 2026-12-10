@@ -4949,6 +4949,85 @@ fn the_far_end_s_share_takes_the_stage_with_the_people_beside_it_and_view_focuse
     assert!(drawn(stage, "call-person-0") && drawn(stage, "call-participant-self"));
 }
 
+/// A made-up deck c presents through content sharing, of `kind`.
+fn deck(kind: teams_core::ContentKind) -> teams_core::MeetingState {
+    teams_core::MeetingState {
+        content: Some(teams_core::ContentShare {
+            session: "00000000-0000-4000-8000-0000000c0001".to_owned(),
+            presenter: teams_proto::Mri::new(LAB_C),
+            presenter_name: None,
+            subject: Some("Synthetic deck.pptx".to_owned()),
+            kind,
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_deck_presented_in_a_meeting_takes_the_stage_its_presenter_first_beside_it_until_it_stops() {
+    let rig = calling();
+    let (trace, _) = trace();
+    let (_windows, stage) = in_meeting(&rig, &trace);
+    rig.send(Event::CallParticipants {
+        call: call(1),
+        view: view(
+            &[
+                (LAB_B, "Lab Bee", false, None, false),
+                (LAB_C, "Lab Sea", false, None, false),
+            ],
+            false,
+        ),
+    });
+    rig.cx.run_until_parked();
+    assert!(!drawn(stage, "call-share-stage") && !drawn(stage, "call-content"));
+    click(stage, "call-view");
+    assert!(
+        !drawn(stage, "call-view-focus"),
+        "nothing presented: no Focus on content"
+    );
+    stage.simulate_keystrokes("escape");
+    // c presents a deck: it takes the stage, the people (c first, the account's own last) in the strip beside it
+    meeting(&rig, deck(teams_core::ContentKind::PowerPoint));
+    draw(stage);
+    assert!(drawn(stage, "call-share-stage") && drawn(stage, "call-content"));
+    assert!(drawn(stage, "call-content-mark glyph") && drawn(stage, "call-content-presenter"));
+    assert!(drawn(stage, "call-share-strip") && drawn(stage, "call-participant-self"));
+    let presenter = stage.debug_bounds("call-participant-1").expect("c's tile");
+    let other = stage.debug_bounds("call-participant-0").expect("b's tile");
+    assert!(
+        presenter.origin.y < other.origin.y,
+        "the presenter first: {presenter:?} {other:?}"
+    );
+    let content = stage.debug_bounds("call-content").expect("the deck's place");
+    let strip = stage.debug_bounds("call-share-strip").expect("the strip");
+    assert!(content.size.width > strip.size.width && content.origin.x < strip.origin.x);
+    // View's Focus on content: the deck alone
+    click(stage, "call-view");
+    click(stage, "call-view-focus");
+    assert!(drawn(stage, "call-share-focus") && drawn(stage, "call-content"));
+    assert!(!drawn(stage, "call-share-strip"));
+    click(stage, "call-view");
+    click(stage, "call-view-gallery");
+    // content of another kind is a share all the same
+    meeting(&rig, deck(teams_core::ContentKind::Other));
+    assert!(drawn(stage, "call-content") && drawn(stage, "call-content-mark glyph"));
+    // a screen shared meanwhile shows instead of the deck
+    rig.send(Event::CallRemoteShare {
+        call: call(1),
+        on: true,
+    });
+    rig.cx.run_until_parked();
+    assert!(drawn(stage, "call-share") && !drawn(stage, "call-content"));
+    rig.send(Event::CallRemoteShare {
+        call: call(1),
+        on: false,
+    });
+    // it stops: the meeting as it was
+    meeting(&rig, teams_core::MeetingState::default());
+    assert!(!drawn(stage, "call-share-stage") && !drawn(stage, "call-content"));
+    assert!(drawn(stage, "call-participant-0") && drawn(stage, "call-participant-1"));
+}
+
 #[test]
 fn a_group_call_shares_its_screen_from_share_content_beside_the_people_as_teams_shows_it() {
     let feed = VideoFeed::new();

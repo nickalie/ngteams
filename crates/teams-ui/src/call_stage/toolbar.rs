@@ -213,7 +213,7 @@ impl CallStage {
             .children(transfer.into_iter().flatten())
             .when_some(hold_or_resume, |bar, hold| bar.child(hold).child(divider(palette)))
             .children(self.meeting_tools(active, palette, cx))
-            .child(self.view_menu(active.remote_share, palette, cx))
+            .child(self.view_menu(active.shows_share(), palette, cx))
             .children(self.controls_menu(active, palette, cx))
             .child(self.more(palette, cx))
             .child(divider(palette))

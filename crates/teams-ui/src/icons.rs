@@ -181,6 +181,8 @@ impl Glyph {
     pub const SCREEN_SHARE: Self = Self(include_bytes!("../assets/icons/square-arrow-up.svg"));
     /// A screen, window or tab to share.
     pub const MONITOR: Self = Self(include_bytes!("../assets/icons/monitor.svg"));
+    /// Content presented in a meeting (a share other than a screen's).
+    pub const PRESENTATION: Self = Self(include_bytes!("../assets/icons/presentation.svg"));
     pub const PIN: Self = Self(include_bytes!("../assets/icons/pin.svg"));
     pub const PIN_OFF: Self = Self(include_bytes!("../assets/icons/pin-off.svg"));
     pub const SEARCH: Self = Self(include_bytes!("../assets/icons/search.svg"));

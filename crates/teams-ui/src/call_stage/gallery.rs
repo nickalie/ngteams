@@ -4,7 +4,8 @@
 //! the others that pages the same way), the self view floating at its bottom right in a 1:1 call and the speaker view
 //! (in a stage too narrow to float beside the speaker view's strip, the strip's last tile) unless View hid it, and
 //! each tile's own menu (Pin for me, Unpin). While the far end shares its screen, the share fills the stage with the people's tiles (the account's own among them) in a strip on its right, paged when they
-//! don't fit, as Teams shows a share; View's Focus on content shows the share alone. Nothing leaves the stage: the
+//! don't fit, as Teams shows a share; a deck a meeting's presenter shows through content sharing takes the share's
+//! place ([`content`]); View's Focus on content shows the share alone. Nothing leaves the stage: the
 //! call's controls above it stay in sight and take every click, however many are in the call.
 use gpui::{Bounds, Pixels};
 use gpui_component::Disableable as _;
@@ -65,8 +66,9 @@ impl CallStage {
         let call = active.id.get();
         let faces = &self.faces;
         let lobby = crate::call_lobby::card(active, |mri| faces.picture(mri).cloned(), palette, cx);
-        // the far end's share fills the stage, the people beside it (the account's own tile among them)
-        let shared = active.remote_share && active.held.is_none() && active.status != CallStatus::Lobby;
+        // the far end's share (a screen's, or content a meeting's presenter shows) fills the stage, the people beside it
+        // (the account's own tile among them)
+        let shared = active.shows_share() && active.held.is_none() && active.status != CallStatus::Lobby;
         let area = self.paging.area_or(self.stage_estimate());
         let in_gallery = !tiles.is_empty() && self.self_in_gallery(active);
         let focus = self.focus_of(&tiles).filter(|_| tiles.len() > 1);
@@ -185,32 +187,44 @@ impl CallStage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let call = active.id.get();
-        // who the roster says shares (a group call's), else the far end
-        let sharing = active
-            .view
-            .participants
+        // content a meeting's presenter shows, while no screen is shared
+        let deck = active.meeting.content.as_ref().filter(|_| !active.remote_share);
+        // who presents it, else who the roster says shares (a group call's), else the far end
+        let sharing = active.presenter();
+        let sharer_tile = tiles
             .iter()
-            .find(|p| p.sharing)
-            .map(|p| p.mri.as_str());
-        let sharer = tiles
-            .iter()
-            .find(|tile| sharing.is_some() && tile.mri.as_deref() == sharing)
-            .or(tiles.first())
-            .map_or_else(|| title.clone(), |tile| tile.name.clone());
-        let shape = self.tiles.as_ref().and_then(|tiles| tiles.feed().picture(Tile::Share));
-        let picture = self.tiles.as_mut().and_then(|tiles| tiles.fill(Tile::Share, call));
+            .find(|tile| sharing.is_some() && tile.mri.as_deref() == sharing);
         let focus = self.layout == Layout::Focus;
-        let room = if focus {
-            area
+        let content = if let Some(share) = deck {
+            // the presenter's tile names them; the conversation's name, else someone, when they have none
+            let named = sharer_tile.map_or_else(
+                || {
+                    share
+                        .presenter_name
+                        .clone()
+                        .map_or_else(|| tr("Someone").into(), SharedString::from)
+                },
+                |tile| tile.name.clone(),
+            );
+            content::presented(share, named, palette)
         } else {
-            (area.0 - SHARE_STRIP.0 - SHARE_GAP, area.1)
+            let sharer = sharer_tile
+                .or(tiles.first())
+                .map_or_else(|| title.clone(), |tile| tile.name.clone());
+            let shape = self.tiles.as_ref().and_then(|tiles| tiles.feed().picture(Tile::Share));
+            let picture = self.tiles.as_mut().and_then(|tiles| tiles.fill(Tile::Share, call));
+            let room = if focus {
+                area
+            } else {
+                (area.0 - SHARE_STRIP.0 - SHARE_GAP, area.1)
+            };
+            // the picture as it is drawn in its room, letterboxed: the sharer's name goes on its corner
+            let drawn = picture.as_ref().and(shape).map(|shape| {
+                let room = Bounds::new(gpui::Point::default(), gpui::size(px(room.0), px(room.1)));
+                crate::video_surface::fitted(room, shape.width, shape.height)
+            });
+            share_content(picture, (sharer, drawn), palette)
         };
-        // the picture as it is drawn in its room, letterboxed: the sharer's name goes on its corner
-        let drawn = picture.as_ref().and(shape).map(|shape| {
-            let room = Bounds::new(gpui::Point::default(), gpui::size(px(room.0), px(room.1)));
-            crate::video_surface::fitted(room, shape.width, shape.height)
-        });
-        let content = share_content(picture, (sharer, drawn), palette);
         if focus {
             return div()
                 .debug_selector(|| "call-share-focus".to_owned())
@@ -492,11 +506,7 @@ impl CallStage {
             if let Some(speaking) = tiles.iter().find(|tile| tile.speaking) {
                 self.last_speaker.clone_from(&speaking.mri);
             }
-            let presenter = active
-                .remote_share
-                .then(|| view.participants.iter().find(|p| p.sharing))
-                .flatten()
-                .map(|p| p.mri.as_str());
+            let presenter = active.presenter();
             // stable: each group keeps the roster's order
             tiles.sort_by_key(|tile| {
                 let mri = tile.mri.as_deref();
@@ -921,7 +931,11 @@ fn tile_menu(
 
 /// A tile's name at its bottom left: a pin while pinned, its name, a speaker while it speaks and its microphone while
 /// muted.
-fn name_tag(name: SharedString, (speaking, muted, pinned): (bool, bool, bool), palette: Palette) -> gpui::Div {
+pub(super) fn name_tag(
+    name: SharedString,
+    (speaking, muted, pinned): (bool, bool, bool),
+    palette: Palette,
+) -> gpui::Div {
     div()
         .absolute()
         .bottom_2()

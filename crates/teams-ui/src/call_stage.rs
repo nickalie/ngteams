@@ -60,6 +60,7 @@
 mod caption_area;
 mod captions;
 mod chat_pane;
+mod content;
 pub use chat_pane::BUBBLE_FOR;
 mod controls;
 mod faces;
