@@ -1257,7 +1257,9 @@ policy/SDK change, retain the old directory for diagnosis and package to a new o
 PE imports with LLVM, copies every non-OS dependency recursively, and refuses anything unresolved. Only the declared
 Windows 11 components/API sets remain external; the MSVC CRT comes from VS's x64 redistributable directory. SDK
 licenses, exact component versions, the hash-verified Microsoft runtime license and a per-file SHA-256 manifest are
-included. The standard `bin`, `lib/gstreamer-1.0` and `libexec/gstreamer-1.0` layout also works when the SDK is absent.
+included. `media-pins.json` pins that license's `.docx` URL and SHA-256. If Microsoft moves the file, the packager takes
+the `.docx` link from the pinned license-terms page (`vc_license_page`), with the same hash check, and warns to update
+the URL. The standard `bin`, `lib/gstreamer-1.0` and `libexec/gstreamer-1.0` layout also works when the SDK is absent.
 Lab launches use that private runtime with a per-alias registry. The lab-contact rule still applies to live runs.
 
 The Windows decoder equivalents are libav for AAC/HEVC and dav1d/libav for AV1; WASAPI2 and Media Foundation provide

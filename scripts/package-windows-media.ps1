@@ -28,7 +28,24 @@ $pins = Get-Content -LiteralPath (Join-Path $root 'packaging/windows/media-pins.
 $license = Join-Path $root 'target/windows-vc-runtime-license.docx'
 if (!(Test-Path -LiteralPath $license)) {
     New-Item (Split-Path $license) -ItemType Directory -Force | Out-Null
-    Invoke-WebRequest $pins.vc_license_url -OutFile $license -TimeoutSec 120
+    $download = "$license.part"
+    try {
+        Invoke-WebRequest $pins.vc_license_url -OutFile $download -TimeoutSec 120
+    } catch {
+        # Microsoft moves the upload path; its license-terms page links the current copy and the hash pins the text.
+        Write-Warning "Pinned VC runtime license URL failed ($($_.Exception.Message)); reading $($pins.vc_license_page)."
+        $page = Invoke-WebRequest $pins.vc_license_page -TimeoutSec 120
+        $link = [regex]::Matches($page.Content, 'https://visualstudio\.microsoft\.com/wp-content/uploads/[^"''<>\s]+\.docx') |
+            Select-Object -First 1
+        if (!$link) { throw "Microsoft VC runtime license: no .docx link on $($pins.vc_license_page)." }
+        Write-Warning "Downloading the VC runtime license from $($link.Value); update vc_license_url in media-pins.json."
+        Invoke-WebRequest $link.Value -OutFile $download -TimeoutSec 120
+    }
+    $hash = (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash
+    if ($hash -ine $pins.vc_license_sha256) {
+        throw "Microsoft VC runtime license hash mismatch: got $hash, pinned $($pins.vc_license_sha256) (retained $download)."
+    }
+    Move-Item -LiteralPath $download -Destination $license -Force
 }
 if ((Get-FileHash -LiteralPath $license -Algorithm SHA256).Hash -ine $pins.vc_license_sha256) {
     throw 'Microsoft VC runtime license hash mismatch.'
