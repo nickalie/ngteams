@@ -4,7 +4,7 @@
 use teams_core::{Availability, ChatListing, NOTES};
 use teams_store::{Conversation, ConversationKind};
 
-use super::{Built, ChatKind, Face, Presence, Rows, Source, alone, arrange, halves, one_to_one};
+use super::{Built, ChatKind, Face, Presence, Rows, Source, alone, arrange, halves, one_to_one, unread_chats};
 use crate::session::{Change, ConnectionState};
 
 fn built(id: &str, preview: &str, unread: u64) -> Built {
@@ -39,6 +39,7 @@ fn favourites_go_first_in_their_order_and_empty_chats_only_once_opened() {
     let listing = ChatListing {
         favorites: Some(vec![NOTES.to_owned(), "fav".to_owned(), "gone".to_owned()]),
         empty: vec!["empty".to_owned(), "empty-unread".to_owned(), "opened".to_owned()],
+        muted: Vec::new(),
     };
     let notes = built(NOTES, "", 0);
     let (favorites, chats) = arrange(
@@ -52,6 +53,20 @@ fn favourites_go_first_in_their_order_and_empty_chats_only_once_opened() {
     let (favorites, chats) = arrange(vec![built("a", "hi", 0)], &ChatListing::default(), None, &[]);
     assert!(favorites.is_empty());
     assert_eq!(ids(&chats), vec!["a"]);
+}
+
+#[test]
+fn the_rail_count_leaves_out_the_notes_and_the_muted_chats() {
+    let mut notes = built(NOTES, "", 2);
+    notes.kind = ChatKind::Notes;
+    let favorites = vec![notes, built("fav", "yo", 1)];
+    let chats = vec![built("a", "hi", 3), built("read", "ok", 0), built("quiet", "sh", 4)];
+    let listing = ChatListing {
+        muted: vec!["quiet".to_owned()],
+        ..ChatListing::default()
+    };
+    assert_eq!(unread_chats(&favorites, &chats, &listing), 2);
+    assert_eq!(unread_chats(&favorites, &chats, &ChatListing::default()), 3);
 }
 
 #[test]

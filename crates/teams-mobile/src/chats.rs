@@ -150,7 +150,7 @@ pub struct ChatRow {
 pub struct ChatList {
     pub favorites: Vec<ChatRow>,
     pub chats: Vec<ChatRow>,
-    /// The listed chats with anything unread, as the rail's badge counts them.
+    /// The listed chats with anything unread but the muted ones, as the rail's badge counts them.
     pub unread_chats: u64,
 }
 
@@ -349,11 +349,7 @@ pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) 
         None
     };
     let (favorites, chats) = arrange(built, &listing, notes, &rows.opened_list());
-    let unread_chats = favorites
-        .iter()
-        .chain(&chats)
-        .filter(|row| row.kind != ChatKind::Notes && row.unread > 0)
-        .count();
+    let unread_chats = unread_chats(&favorites, &chats, &listing);
     let presence = watched(requests, &favorites, &chats).await;
     let shown = |rows: Vec<Built>| -> Vec<ChatRow> {
         rows.iter()
@@ -368,6 +364,16 @@ pub(crate) async fn list(requests: &EngineRequests, rows: &Rows, clock: &Clock) 
         chats: shown(chats),
         unread_chats: u64::try_from(unread_chats).unwrap_or(u64::MAX),
     })
+}
+
+/// The listed chats with anything unread, as the desktop rail counts them: not the notes, not a muted chat.
+fn unread_chats(favorites: &[Built], chats: &[Built], listing: &ChatListing) -> usize {
+    let muted: HashSet<&str> = listing.muted.iter().map(String::as_str).collect();
+    favorites
+        .iter()
+        .chain(chats)
+        .filter(|row| row.kind != ChatKind::Notes && row.unread > 0 && !muted.contains(row.id.as_str()))
+        .count()
 }
 
 /// The favourites in their order (`notes` the account's own notes' row, when it is one of them), and the other chats
