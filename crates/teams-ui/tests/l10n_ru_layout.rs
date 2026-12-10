@@ -1,5 +1,5 @@
 //! The layout of longer Russian words: the calendar's toolbar drops its labels so the date range shows whole, and shows
-//! them again when the bar grows or the language becomes English; and the
+//! them again when the bar grows, the font gets smaller or the language becomes English; and the
 //! font picker's translated first row still means the system font. A test program of its own, since the language
 //! shown is the process's.
 
@@ -19,6 +19,7 @@ use teams_ui::calendar_view::CalendarView;
 use teams_ui::l10n::{self, Choice, Language};
 use teams_ui::settings::Settings;
 use teams_ui::shell::Shell;
+use teams_ui::theme::{self, Appearance, FONT_SIZES};
 
 /// The language shown is the process's: one test at a time sets it.
 static LANGUAGE: Mutex<()> = Mutex::new(());
@@ -78,6 +79,17 @@ fn the_russian_calendar_toolbar_drops_its_labels_to_show_the_whole_range() {
     for (wide, labels) in [(2000., true), (1300., false), (2000., true), (1300., false)] {
         assert_eq!(meet_now_at(cx, wide) > px(60.0), labels, "the labels at {wide}px");
     }
+    assert!(meet_now_at(cx, 2000.) > px(60.0), "the labels at 2000px");
+    font_size(cx, *FONT_SIZES.end());
+    assert!(
+        width(cx, "calendar-meet-now") < px(60.0),
+        "the largest font drops the labels at 2000px"
+    );
+    font_size(cx, Appearance::default().font_size);
+    assert!(
+        width(cx, "calendar-meet-now") > px(60.0),
+        "the labels show again at the default font"
+    );
 
     cx.update(|_, cx| l10n::set(Choice::Fixed(Language::English), cx));
     draw(cx);
@@ -85,6 +97,15 @@ fn the_russian_calendar_toolbar_drops_its_labels_to_show_the_whole_range() {
         width(cx, "calendar-meet-now") > px(60.0),
         "English keeps its labels after a live switch"
     );
+}
+
+fn font_size(cx: &mut VisualTestContext, font_size: u16) {
+    let appearance = Appearance {
+        font_size,
+        ..Appearance::default()
+    };
+    cx.update(|_, cx| theme::set_appearance(&appearance, cx));
+    draw(cx);
 }
 
 fn meet_now_at(cx: &mut VisualTestContext, wide: f32) -> gpui::Pixels {

@@ -1,13 +1,13 @@
 //! A bar whose action buttons drop their labels when the bar is narrow, or, in a translation, when the labels leave
 //! too little room for a text that must show whole (a heading or a date range in longer words). Each bar measures
 //! itself while it draws, and draws again once when its choice changes. What it learned holds for one language and
-//! one font size: a live switch of either measures again.
+//! one font: a live switch of the language, the font size or the font family measures again.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{AnyElement, IntoElement as _, Pixels, Styled as _, WeakEntity, Window, div, px};
+use gpui::{AnyElement, IntoElement as _, Pixels, SharedString, Styled as _, WeakEntity, Window, div, px};
 
 use crate::l10n::{Language, current, translated};
 
@@ -21,8 +21,8 @@ pub struct Fit {
     /// The text's width as last measured, with what follows it in its box.
     text: Cell<Option<Pixels>>,
     beside: RefCell<HashMap<String, Pixels>>,
-    /// The language and the rem size that `text` and `beside` were measured in.
-    basis: Cell<Option<(Language, Pixels)>>,
+    /// The language, the rem size and the font family that `text` and `beside` were measured in.
+    basis: RefCell<Option<(Language, Pixels, SharedString)>>,
 }
 
 impl Fit {
@@ -34,11 +34,12 @@ impl Fit {
             drawn_compact: Cell::new(false),
             text: Cell::new(None),
             beside: RefCell::new(HashMap::new()),
-            basis: Cell::new(None),
+            basis: RefCell::new(None),
         })
     }
 
-    /// Whether the bar drops its labels in the layout `key` names. A text not measured yet counts as wide as the last.
+    /// Whether the bar drops its labels in the layout `key` names. A text not measured yet counts as wide as the last
+    /// in this language and font, and as a text that fits before the first.
     pub fn compact(&self, key: &str) -> bool {
         let width = self.width.get();
         width < self.below
@@ -58,8 +59,8 @@ impl Fit {
             let drawn = fit.compact(&key);
             fit.drawn_compact.set(drawn);
             fit.width.set(width);
-            let basis = Some((current(), window.rem_size()));
-            if fit.basis.replace(basis) != basis {
+            let basis = Some((current(), window.rem_size(), window.text_style().font_family));
+            if fit.basis.replace(basis.clone()) != basis {
                 fit.text.set(None);
                 fit.beside.borrow_mut().clear();
             }
