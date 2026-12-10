@@ -132,7 +132,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx))
+        .keyed(self.popup.root(), Self::popup_close(cx))
         .row(
             "manage-upload-app-file",
             menu_row("manage-upload-app-file", palette)
@@ -202,7 +202,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx))
+        .keyed(self.popup.root(), Self::popup_close(cx))
         .row(
             "manage-webhook-edit",
             menu_row("manage-webhook-edit", palette)

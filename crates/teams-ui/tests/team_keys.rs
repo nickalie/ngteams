@@ -1,6 +1,7 @@
 //! The teams' keyboard on GPUI's test context, over a fake core, in the kit's root (which takes Tab): the sidebar's
 //! rows and a team's "..." menu by keyboard, the "Create a channel" dialog's Tab order and its layout cards, "Your teams
-//! and channels" by keyboard, Manage team's tabs, Create team's kind cards, and the Ctrl+K commands for a team.
+//! and channels" by keyboard, Manage team's tabs, Create team's kind cards, the Ctrl+K commands for a team, and Tab and
+//! Shift+Tab out of each kind of menu.
 
 #![cfg(test)]
 
@@ -546,4 +547,188 @@ fn a_private_channels_people_are_found_and_picked_by_keyboard() {
     press(cx, "tab down enter");
     assert!(bounds(cx, "channel-picked-0").is_some());
     assert!(bounds(cx, "channel-person-0").is_none(), "the box was cleared");
+}
+
+// Tab and Shift+Tab in a menu close it and go on to the stop after (or before) what opened it, as Teams' menus do.
+
+#[test]
+fn tab_closes_the_sort_menu_and_goes_on_to_search_teams() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true), team(BETA, "Beta", false)]);
+    click(cx, "see-all-teams");
+    // Shift+Tab: Search teams, Shift+Tab: Sort, Enter opens its menu
+    press(cx, "shift-tab shift-tab enter");
+    assert!(bounds(cx, "teams-sort-za").is_some(), "the sort's menu opened");
+    press(cx, "tab");
+    assert!(bounds(cx, "teams-sort-za").is_none(), "Tab closes it");
+    cx.simulate_input("Beta");
+    assert!(
+        bounds(cx, "teams-row-1").is_none(),
+        "the keyboard went on to Search teams, which finds Beta only"
+    );
+    cx.update(|_, cx| {
+        let page = shell.read(cx).teams_page().cloned().expect("the page");
+        page.update(cx, |page, cx| page.set_query("", cx));
+    });
+    press(cx, "shift-tab enter");
+    assert!(
+        bounds(cx, "teams-sort-za").is_some(),
+        "Shift+Tab from Search teams: Sort"
+    );
+    press(cx, "shift-tab");
+    assert!(bounds(cx, "teams-sort-za").is_none(), "Shift+Tab closes it");
+    press(cx, "enter");
+    assert!(
+        bounds(cx, "teams-more-private").is_some() || bounds(cx, "teams-more-hidden").is_some(),
+        "the keyboard went back to \"N more\", which Enter opens"
+    );
+    press(cx, "escape");
+}
+
+/// Opens the dropdown `menu` by the pointer, then checks that Tab and Shift+Tab close it and leave the keyboard one
+/// stop past it: from there, Shift+Tab (or Tab) and Enter open it again.
+fn tab_and_shift_tab_leave(cx: &mut VisualTestContext, menu: &str, row: &str) {
+    click(cx, menu);
+    assert!(bounds(cx, row).is_some(), "{menu} opens");
+    press(cx, "tab");
+    assert!(bounds(cx, row).is_none(), "Tab closes {menu}");
+    press(cx, "shift-tab enter");
+    assert!(bounds(cx, row).is_some(), "Tab went one stop past {menu}");
+    press(cx, "shift-tab");
+    assert!(bounds(cx, row).is_none(), "Shift+Tab closes {menu}");
+    press(cx, "tab enter");
+    assert!(bounds(cx, row).is_some(), "Shift+Tab went one stop before {menu}");
+    press(cx, "escape");
+    assert!(bounds(cx, row).is_none());
+}
+
+#[test]
+fn tab_closes_the_tabs_dropdown_of_a_narrow_teams_page() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    cx.simulate_resize(gpui::size(px(700.0), px(700.0)));
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
+    assert!(
+        bounds(cx, "teams-tabs-menu").is_some(),
+        "a narrow header has the dropdown"
+    );
+    tab_and_shift_tab_leave(cx, "teams-tabs-menu", "teams-tabs-menu-teams");
+}
+
+#[test]
+fn tab_closes_the_tabs_dropdown_of_a_narrow_manage_team() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    cx.simulate_resize(gpui::size(px(760.0), px(700.0)));
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
+        });
+    });
+    tab_and_shift_tab_leave(cx, "manage-tabs-menu", "manage-tabs-menu-channels");
+}
+
+#[test]
+fn tab_closes_a_teams_menu_in_the_list_and_on_the_teams_page() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true), team(BETA, "Beta", false)]);
+    keyboard_to_last_team(cx);
+    press(cx, "shift-f10");
+    assert!(bounds(cx, "team-menu-1").is_some(), "Shift+F10 opens the menu");
+    press(cx, "tab");
+    assert!(bounds(cx, "team-menu-1").is_none(), "Tab closes it");
+    assert!(!sidebar_has_keyboard(&shell, cx), "and goes on past the list");
+    press(cx, "shift-tab");
+    assert!(sidebar_has_keyboard(&shell, cx), "Shift+Tab comes back to the list");
+    press(cx, "shift-f10 shift-tab");
+    assert!(bounds(cx, "team-menu-1").is_none(), "Shift+Tab closes it");
+    assert!(!sidebar_has_keyboard(&shell, cx), "and goes back past the list");
+
+    click(cx, "see-all-teams");
+    press(cx, "down shift-f10");
+    assert!(bounds(cx, "team-menu-1").is_some());
+    press(cx, "tab");
+    assert!(bounds(cx, "team-menu-1").is_none(), "Tab closes the page's menu");
+    assert!(bounds(cx, "teams-row-cursor").is_none(), "and goes on past the rows");
+    press(cx, "shift-tab");
+    assert!(
+        bounds(cx, "teams-row-cursor").is_some(),
+        "Shift+Tab comes back to the rows"
+    );
+}
+
+#[test]
+fn tab_closes_a_dialogs_menu_and_the_dialog_keeps_the_keyboard() {
+    let rig = Rig::start();
+    *rig.core.addable.lock().unwrap() = vec![person(common::LAB_B, "Lab B")];
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.team_chosen(team(ALPHA, "Alpha", true), TeamChoice::AddMember, window, cx);
+        });
+    });
+    cx.simulate_input("lab");
+    cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    // Tab: the one found, Enter picks them; Tab: their role, Enter: its menu
+    press(cx, "tab enter tab enter");
+    assert!(
+        bounds(cx, "add-members-role-0-owner").is_some(),
+        "the role's menu opened"
+    );
+    press(cx, "tab");
+    assert!(bounds(cx, "add-members-role-0-owner").is_none(), "Tab closes it");
+    assert!(
+        cx.update(|_, cx| shell.read(cx).team_dialog().is_some()),
+        "not the dialog"
+    );
+    press(cx, "shift-tab enter");
+    assert!(
+        bounds(cx, "add-members-role-0-owner").is_some(),
+        "Tab went one stop past the role"
+    );
+    press(cx, "shift-tab");
+    assert!(bounds(cx, "add-members-role-0-owner").is_none(), "Shift+Tab closes it");
+    assert!(cx.update(|_, cx| shell.read(cx).team_dialog().is_some()));
+}
+
+#[test]
+fn tab_closes_the_channel_type_list_without_a_choice() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_channel_dialog(team(ALPHA, "Alpha", true), window, cx);
+        });
+    });
+    click(cx, "channel-type");
+    assert!(bounds(cx, "channel-types").is_some(), "the box opens its kinds");
+    press(cx, "down tab");
+    assert!(bounds(cx, "channel-types").is_none(), "Tab closes them");
+    assert!(
+        cx.update(|_, cx| shell.read(cx).channel_dialog().is_some()),
+        "not the dialog"
+    );
+    press(cx, "shift-tab enter");
+    assert!(bounds(cx, "channel-types").is_some(), "Tab went one stop past the box");
+    press(cx, "shift-tab");
+    assert!(bounds(cx, "channel-types").is_none(), "Shift+Tab closes them");
+    press(cx, "tab enter");
+    assert!(
+        bounds(cx, "channel-types").is_some(),
+        "Shift+Tab went one stop before the box"
+    );
+}
+
+#[test]
+fn tab_closes_the_account_menu() {
+    let rig = Rig::start();
+    let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
+    let open = |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).status_menu_open());
+    click(cx, "title-account");
+    assert!(open(cx), "the avatar opens the account menu");
+    press(cx, "tab");
+    assert!(!open(cx), "Tab closes it");
+    click(cx, "title-account");
+    press(cx, "shift-tab");
+    assert!(!open(cx), "Shift+Tab closes it");
 }

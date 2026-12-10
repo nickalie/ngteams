@@ -13,6 +13,7 @@ use gpui::{
 use teams_store::Team;
 
 use crate::icons::Glyph;
+use crate::keyboard;
 use crate::l10n::tr;
 use crate::shell::menu_row;
 use crate::teams_page::PopupButton;
@@ -140,7 +141,7 @@ pub fn entries(team: &Team, read_only: bool) -> Vec<TeamChoice> {
 /// What a key does to the menu ([`key`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuKey {
-    /// Escape or Tab: the menu is to close.
+    /// Escape: the menu is to close.
     Close,
     /// Enter or Space on an entry.
     Choose(TeamChoice),
@@ -152,8 +153,7 @@ pub enum MenuKey {
 pub fn key(event: &KeyDownEvent, shown: &[TeamChoice], highlight: &mut Option<usize>) -> MenuKey {
     let last = shown.len().saturating_sub(1);
     match event.keystroke.key.as_str() {
-        // Tab leaves a menu as Escape does, as Teams' menus take it
-        "escape" | "tab" => return MenuKey::Close,
+        "escape" => return MenuKey::Close,
         "down" => *highlight = Some(highlight.map_or(0, |at| if at >= last { 0 } else { at + 1 })),
         "up" => *highlight = Some(highlight.map_or(last, |at| if at == 0 { last } else { at - 1 })),
         "home" => *highlight = Some(0),
@@ -185,12 +185,14 @@ pub struct Panel<'a> {
 }
 
 impl Panel<'_> {
-    /// Draws it: `choose` is told the entry clicked, `close` a click outside it and outside its "...".
+    /// Draws it: `choose` is told the entry clicked, `close` a click outside it and outside its "...", `keys` its keys;
+    /// `leave` closes it on Tab and Shift+Tab, the focus back on what opened it ([`keyboard::leaves_on_tab`]).
     pub fn render(
         self,
         choose: impl Fn(TeamChoice, &mut Window, &mut App) + Clone + 'static,
         close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
         keys: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+        leave: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Deferred {
         let Self {
             index,
@@ -230,7 +232,7 @@ impl Panel<'_> {
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    div()
+                    keyboard::leaves_on_tab(div(), leave)
                         .debug_selector(move || format!("team-menu-{index}"))
                         .track_focus(focus)
                         .occlude()

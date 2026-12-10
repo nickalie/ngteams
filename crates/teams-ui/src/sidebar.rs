@@ -858,7 +858,7 @@ impl Sidebar {
         let pressed = PopupButton::default();
         let menu = open.then(|| {
             let weak = cx.entity().downgrade();
-            let (chosen_from, closed, keys) = (weak.clone(), weak.clone(), weak);
+            let (chosen_from, closed, keys, left) = (weak.clone(), weak.clone(), weak.clone(), weak);
             let (chosen_team, keyed_team) = (id.to_owned(), id.to_owned());
             let shown = crate::team_menu::entries(team, read_only);
             crate::team_menu::Panel {
@@ -884,6 +884,9 @@ impl Sidebar {
                 },
                 move |event: &KeyDownEvent, window, cx| {
                     let _ = keys.update(cx, |this, cx| this.menu_key(&keyed_team, &shown, event, window, cx));
+                },
+                move |window, cx| {
+                    let _ = left.update(cx, |this, cx| this.close_team_menu(window, cx));
                 },
             )
         });

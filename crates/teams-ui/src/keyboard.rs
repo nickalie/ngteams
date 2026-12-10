@@ -6,15 +6,17 @@
 //!   ([`step`]: Left/Up and Right/Down move and choose, as Teams' tabs and radio cards do; only the chosen one is a tab
 //!   stop, so Tab passes the group in one step).
 //! - [`menu_keys`]: a popup menu of focusable rows (the rows are [`stop`]s): Up and Down move through them, Home and End
-//!   to the first and the last, Enter or Space picks, Escape and Tab close it. The opener keeps where the focus was
-//!   ([`Return`]) and gives it back on close, as Teams returns it to what opened the menu.
+//!   to the first and the last, Enter or Space picks, Escape closes it. The opener keeps where the focus was
+//!   ([`Return`]) and gives it back on close, as Teams returns it to what opened the menu. Tab and Shift+Tab close it
+//!   too and go on to the stop after (or before) what opened it, as Teams' menus do ([`leaves_on_tab`]).
 //! - [`submenu_escape`]: Escape in one of the kit's submenus closes that submenu alone and gives the keyboard back to
 //!   the menu it opened from, as Teams' menus do (the kit closes every level at once).
 //!
 //! - [`row`]: a row of controls that Tab passes as one stop, as Teams' toolbars are; arrows move inside it.
 //!
-//! Tab and Shift+Tab are the kit's root's ([`gpui_component::Root`]), except in a [`row`] and the places around it: a
-//! dialog traps them with the kit's `focus_trap`.
+//! Tab and Shift+Tab are the kit's root's ([`gpui_component::Root`]), except in a [`row`] and the places around it and
+//! in a popup menu: a dialog traps them with the kit's `focus_trap`. The root's binding comes before a key listener, so
+//! a popup menu takes them by a binding of its own key context.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -22,8 +24,8 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, KeystrokeEvent,
-    ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, rgb,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeystrokeEvent,
+    ParentElement as _, RenderOnce, SharedString, Stateful, Styled as _, Window, actions, rgb,
 };
 
 use crate::theme::Palette;
@@ -331,31 +333,81 @@ impl PopupFocus {
     }
 }
 
-/// A popup menu's keys on its root `root` (see the module docs); `close` closes it, the focus given back by the caller.
-pub fn menu_keys(
-    root: FocusHandle,
+/// The key context of a popup menu: Tab and Shift+Tab there leave the menu ([`leaves_on_tab`]), not the kit root's.
+const MENU: &str = "KeyedPopupMenu";
+
+actions!(popup_menu, [TabOut, TabBack]);
+
+/// Binds a popup menu's Tab and Shift+Tab; once, at start.
+pub fn bind(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", TabOut, Some(MENU)),
+        KeyBinding::new("shift-tab", TabBack, Some(MENU)),
+    ]);
+}
+
+/// A popup menu's keys on `menu`, whose focus handle is `root` (see the module docs); `close` closes it and gives the
+/// focus back to what opened it.
+pub fn menu_keys<E: InteractiveElement>(
+    menu: E,
+    root: &FocusHandle,
     close: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
-    move |event, window, cx| {
-        if event.keystroke.modifiers.modified() && event.keystroke.key != "tab" {
+) -> E {
+    let close = Rc::new(close);
+    let on_escape = Rc::clone(&close);
+    let keys_root = root.clone();
+    leaves_on_tab(menu, move |window, cx| close(window, cx)).on_key_down(move |event, window, cx| {
+        if event.keystroke.modifiers.modified() {
             return;
         }
         match event.keystroke.key.as_str() {
-            "down" => move_within(&root, true, window, cx),
-            "up" => move_within(&root, false, window, cx),
+            "down" => move_within(&keys_root, true, window, cx),
+            "up" => move_within(&keys_root, false, window, cx),
             "home" => {
-                root.focus(window, cx);
-                move_within(&root, true, window, cx);
+                keys_root.focus(window, cx);
+                move_within(&keys_root, true, window, cx);
             }
             "end" => {
-                root.focus(window, cx);
-                move_within(&root, false, window, cx);
+                keys_root.focus(window, cx);
+                move_within(&keys_root, false, window, cx);
             }
-            "escape" | "tab" => close(window, cx),
+            "escape" => on_escape(window, cx),
             _ => return,
         }
         cx.stop_propagation();
-    }
+    })
+}
+
+/// Tab and Shift+Tab in `menu`: `close` closes it and gives the focus back to what opened it, then the key acts there,
+/// so the focus goes on to the stop after (or before) the opener, as Teams' menus do.
+pub fn leaves_on_tab<E: InteractiveElement>(menu: E, close: impl Fn(&mut Window, &mut App) + 'static) -> E {
+    let close = Rc::new(close);
+    let back_close = Rc::clone(&close);
+    menu.key_context(MENU)
+        .on_action(move |_: &TabOut, window, cx| {
+            close(window, cx);
+            tab_from_opener(false, window, cx);
+        })
+        .on_action(move |_: &TabBack, window, cx| {
+            back_close(window, cx);
+            tab_from_opener(true, window, cx);
+        })
+}
+
+/// Presses Tab (Shift+Tab when `back`) again once the closed menu is drawn no more, so that the binding of the place
+/// that has the focus acts: the kit root's, a dialog's trap or a [`row`]'s.
+fn tab_from_opener(back: bool, window: &mut Window, cx: &mut App) {
+    let keystroke = gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            shift: back,
+            ..gpui::Modifiers::default()
+        },
+        key: "tab".to_owned(),
+        key_char: None,
+    };
+    window.defer(cx, move |window, cx| {
+        window.dispatch_keystroke(keystroke, cx);
+    });
 }
 
 /// A list of focusable rows' keys on its root `root` (people found under a box): Up and Down move through them, Home

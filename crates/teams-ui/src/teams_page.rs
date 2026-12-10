@@ -420,12 +420,12 @@ impl TeamsPage {
         cx.notify();
     }
 
-    /// The open popup's keys.
-    fn popup_keys(&self, cx: &mut Context<Self>) -> impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static {
+    /// What closes the open popup from its keys.
+    fn popup_close(cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut gpui::App) + 'static {
         let weak = cx.entity().downgrade();
-        keyboard::menu_keys(self.popup_focus.root().clone(), move |window, cx| {
+        move |window, cx| {
             let _ = weak.update(cx, |this, cx| this.close_popup(window, cx));
-        })
+        }
     }
 
     /// A click outside the popup: it closes, the focus where it clicked.
@@ -528,7 +528,7 @@ impl TeamsPage {
         let shown = self.tab;
         let menu = open.then(|| {
             let mut menu = popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
-                .keyed(self.popup_focus.root(), self.popup_keys(cx));
+                .keyed(self.popup_focus.root(), Self::popup_close(cx));
             for tab in PageTab::ALL {
                 let key = format!("teams-tabs-menu-{}", tab.key());
                 menu = menu.row(
@@ -576,7 +576,7 @@ impl TeamsPage {
         let open = self.popup == Some(Popup::CreateMenu);
         let menu = open.then(|| {
             popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
-                .keyed(self.popup_focus.root(), self.popup_keys(cx))
+                .keyed(self.popup_focus.root(), Self::popup_close(cx))
                 .row(
                     "teams-create-menu-create",
                     menu_row("teams-create-menu-create", palette)
@@ -697,7 +697,7 @@ impl TeamsPage {
         let left: Vec<Filter> = others.into_iter().filter(|filter| *filter != self.filter).collect();
         let menu = open.then(|| {
             let mut menu = popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
-                .keyed(self.popup_focus.root(), self.popup_keys(cx));
+                .keyed(self.popup_focus.root(), Self::popup_close(cx));
             for filter in left.iter().copied() {
                 let key = format!("teams-more-{}", filter.key());
                 menu = menu.row(
@@ -738,7 +738,7 @@ impl TeamsPage {
         let current = self.sort;
         let menu = open.then(|| {
             let mut menu = popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
-                .keyed(self.popup_focus.root(), self.popup_keys(cx));
+                .keyed(self.popup_focus.root(), Self::popup_close(cx));
             for sort in Sort::ALL {
                 let key = format!("teams-sort-{}", sort.key());
                 menu = menu.row(
@@ -959,7 +959,7 @@ impl TeamsPage {
         let menu = open.then(|| {
             let read_only = self.core.read_only();
             let weak = cx.entity().downgrade();
-            let (chosen_from, closed, keys) = (weak.clone(), weak.clone(), weak);
+            let (chosen_from, closed, keys, left) = (weak.clone(), weak.clone(), weak.clone(), weak);
             let chosen_team = id.clone();
             let shown = team_menu::entries(team, read_only);
             team_menu::Panel {
@@ -988,6 +988,9 @@ impl TeamsPage {
                     move |event: &KeyDownEvent, window, cx| {
                         let _ = keys.update(cx, |this, cx| this.menu_key(&id, &shown, event, window, cx));
                     }
+                },
+                move |window, cx| {
+                    let _ = left.update(cx, |this, cx| this.close_menu(window, cx));
                 },
             )
         });
@@ -1116,7 +1119,7 @@ impl TeamsPage {
         let current = self.period;
         let menu = open.then(|| {
             let mut menu = popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
-                .keyed(self.popup_focus.root(), self.popup_keys(cx));
+                .keyed(self.popup_focus.root(), Self::popup_close(cx));
             for period in [
                 AnalyticsPeriod::LastSevenDays,
                 AnalyticsPeriod::LastThirtyDays,
@@ -1311,14 +1314,10 @@ pub(crate) struct PopupMenu {
 }
 
 impl PopupMenu {
-    /// Takes the keyboard on `root` with `keys` ([`keyboard::menu_keys`]).
-    pub(crate) fn keyed(
-        self,
-        root: &FocusHandle,
-        keys: impl Fn(&KeyDownEvent, &mut Window, &mut gpui::App) + 'static,
-    ) -> Self {
+    /// Takes the keyboard on `root` ([`keyboard::menu_keys`]); `close` closes it, the focus back on what opened it.
+    pub(crate) fn keyed(self, root: &FocusHandle, close: impl Fn(&mut Window, &mut gpui::App) + 'static) -> Self {
         Self {
-            menu: self.menu.track_focus(root).on_key_down(keys),
+            menu: keyboard::menu_keys(self.menu.track_focus(root), root, close),
             ..self
         }
     }

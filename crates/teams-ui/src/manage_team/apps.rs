@@ -178,7 +178,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx))
+        .keyed(self.popup.root(), Self::popup_close(cx))
         .row(
             "manage-app-remove",
             menu_row("manage-app-remove", palette)
@@ -446,7 +446,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx));
+        .keyed(self.popup.root(), Self::popup_close(cx));
         for (value, words) in GIPHY_RATINGS {
             let key = format!("giphy-rating-{value}");
             menu = menu.row(
@@ -504,7 +504,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx));
+        .keyed(self.popup.root(), Self::popup_close(cx));
         let mut entries = vec![(None, tr("All Channels").to_owned())];
         entries.extend(
             team.channels

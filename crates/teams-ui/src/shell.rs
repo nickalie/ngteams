@@ -3515,9 +3515,9 @@ impl Shell {
             keyboard::stop(SharedString::from(key), row, palette)
         });
         let weak = cx.entity().downgrade();
-        let keys = keyboard::menu_keys(self.status_focus.root().clone(), move |window, cx| {
+        let close = move |window: &mut Window, cx: &mut App| {
             let _ = weak.update(cx, |this, cx| this.status_menu_done(window, cx));
-        });
+        };
         let reported = self.own_reporting(cx).map(|reporting| {
             div()
                 .debug_selector(|| "status-menu-reported".to_owned())
@@ -3548,7 +3548,8 @@ impl Shell {
             MenuAnchor::Rail => menu.left(px(RAIL_WIDTH + 4.0)).bottom(px(48.0)),
             MenuAnchor::TitleBar => menu.right(px(8.0)).top(px(TITLE_HEIGHT - 4.0)),
         };
-        menu.w(px(260.0))
+        keyboard::menu_keys(menu, self.status_focus.root(), close)
+            .w(px(260.0))
             .p_1()
             .flex()
             .flex_col()
@@ -3560,7 +3561,6 @@ impl Shell {
             .shadow_lg()
             .occlude()
             .track_focus(self.status_focus.root())
-            .on_key_down(keys)
             .on_mouse_down_out(
                 self.status_opener
                     .outside(cx.listener(|this, _, _, cx| this.close_status_menu(cx))),

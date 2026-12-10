@@ -884,7 +884,7 @@ impl ManageTeam {
                     cx.notify();
                 }),
             )
-            .keyed(self.popup.root(), self.popup_keys(cx));
+            .keyed(self.popup.root(), Self::popup_close(cx));
             for tab in shown.iter().copied() {
                 let key = format!("manage-tabs-menu-{}", tab.key());
                 menu = menu.row(
@@ -962,12 +962,12 @@ impl ManageTeam {
         cx.notify();
     }
 
-    /// The open popup's keys.
-    fn popup_keys(&self, cx: &mut Context<Self>) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+    /// What closes the open popup from its keys.
+    fn popup_close(cx: &mut Context<Self>) -> impl Fn(&mut Window, &mut App) + 'static {
         let weak = cx.entity().downgrade();
-        keyboard::menu_keys(self.popup.root().clone(), move |window, cx| {
+        move |window, cx| {
             let _ = weak.update(cx, |this, cx| this.close_popups(window, cx));
-        })
+        }
     }
 
     /// The Channels tab's filter chips, the words of its "N more" and that one's menu.
@@ -1008,7 +1008,7 @@ impl ManageTeam {
                     cx.notify();
                 }),
             )
-            .keyed(self.popup.root(), self.popup_keys(cx));
+            .keyed(self.popup.root(), Self::popup_close(cx));
             for filter in left.iter().copied() {
                 let key = format!("manage-channels-more-{}", filter.key());
                 menu = menu.row(
@@ -1429,7 +1429,7 @@ impl ManageTeam {
                     cx.notify();
                 }),
             )
-            .keyed(self.popup.root(), self.popup_keys(cx))
+            .keyed(self.popup.root(), Self::popup_close(cx))
             .row(
                 "manage-role-owner",
                 menu_row("manage-role-owner", palette)
@@ -1938,7 +1938,7 @@ impl ManageTeam {
                 cx.notify();
             }),
         )
-        .keyed(self.popup.root(), self.popup_keys(cx));
+        .keyed(self.popup.root(), Self::popup_close(cx));
         for period in [
             AnalyticsPeriod::LastSevenDays,
             AnalyticsPeriod::LastThirtyDays,

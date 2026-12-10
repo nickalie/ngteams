@@ -932,6 +932,12 @@ impl ChannelDialog {
                 }
             }))
             .on_key_down(cx.listener(Self::on_type_key))
+            .when(open, |face| {
+                let weak = cx.entity().downgrade();
+                keyboard::leaves_on_tab(face, move |window, cx| {
+                    let _ = weak.update(cx, |this, cx| this.close_types(window, cx));
+                })
+            })
             .child(
                 div()
                     .text_color(rgb(if placeholder {

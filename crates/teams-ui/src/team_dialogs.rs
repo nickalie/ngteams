@@ -550,16 +550,13 @@ impl CreateTeamDialog {
                     cx.notify();
                 }),
             )
-            .keyed(
-                self.general_popup.root(),
-                keyboard::menu_keys(self.general_popup.root().clone(), move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.general_menu = false;
-                        this.general_popup.closed(window, cx);
-                        cx.notify();
-                    });
-                }),
-            )
+            .keyed(self.general_popup.root(), move |window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.general_menu = false;
+                    this.general_popup.closed(window, cx);
+                    cx.notify();
+                });
+            })
             .row(
                 "create-team-general",
                 menu_row("create-team-general", palette)
@@ -996,16 +993,13 @@ impl AddMembersDialog {
                 cx.notify();
             }),
         )
-        .keyed(
-            self.role_popup.root(),
-            keyboard::menu_keys(self.role_popup.root().clone(), move |window, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.role_menu = None;
-                    this.role_popup.closed(window, cx);
-                    cx.notify();
-                });
-            }),
-        );
+        .keyed(self.role_popup.root(), move |window: &mut Window, cx: &mut App| {
+            let _ = weak.update(cx, |this, cx| {
+                this.role_menu = None;
+                this.role_popup.closed(window, cx);
+                cx.notify();
+            });
+        });
         for (role, words, key) in [
             (TeamRole::Member, "Member", "member"),
             (TeamRole::Owner, "Owner", "owner"),
@@ -1408,16 +1402,13 @@ impl EditTeamDialog {
                     cx.notify();
                 }),
             )
-            .keyed(
-                self.privacy_popup.root(),
-                keyboard::menu_keys(self.privacy_popup.root().clone(), move |window, cx| {
-                    let _ = weak.update(cx, |this, cx| {
-                        this.privacy_open = false;
-                        this.privacy_popup.closed(window, cx);
-                        cx.notify();
-                    });
-                }),
-            )
+            .keyed(self.privacy_popup.root(), move |window: &mut Window, cx: &mut App| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.privacy_open = false;
+                    this.privacy_popup.closed(window, cx);
+                    cx.notify();
+                });
+            })
             .row(
                 "edit-team-private",
                 menu_row("edit-team-private", palette)
