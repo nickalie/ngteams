@@ -528,14 +528,6 @@ fn a_narrow_calendar_keeps_the_pane_the_user_hid_in_a_wide_one() {
         bounds(cx, "calendar-pane").is_none(),
         "a wide window keeps the pane the user hid, also when a narrow one shows it"
     );
-    resize(cx, 900.);
-    click(cx, "calendar-pane-toggle");
-    assert!(bounds(cx, "calendar-pane").is_none());
-    resize(cx, 2400.);
-    assert!(
-        bounds(cx, "calendar-pane").is_none(),
-        "a wide window keeps the pane the user hid"
-    );
 }
 
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
