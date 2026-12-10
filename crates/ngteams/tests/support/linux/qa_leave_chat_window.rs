@@ -1343,6 +1343,17 @@ impl Service {
             .ok_or_else(|| format!("the post {text:?} refused").into())
     }
 
+    /// A request of `by`'s client: `method` to the mock's own origin at `path` (after the chat service's base).
+    fn request_as(&self, by: &str, method: reqwest::Method, path: &str) -> SandboxResult<reqwest::RequestBuilder> {
+        let url = format!("{}/api/chatsvc/amer/v1/{path}", self.mock.origin());
+        let token = self.mock.token(by).ok_or("no token")?;
+        Ok(reqwest::Client::new()
+            .request(method, url)
+            .bearer_auth(token)
+            .header("X-MS-Migration", "True")
+            .header("BehaviorOverride", "redirectAs404"))
+    }
+
     /// `by`'s client sends `method` to the mock's own origin at `path` (after the chat service's base) with `body`.
     fn send_as(
         &self,
@@ -1352,21 +1363,13 @@ impl Service {
         path: &str,
         body: Option<Value>,
     ) -> SandboxResult {
-        let url = format!("{}/api/chatsvc/amer/v1/{path}", self.mock.origin());
-        let token = self.mock.token(by).ok_or("no token")?;
-        let status = runtime.block_on(async {
-            let mut request = reqwest::Client::new()
-                .request(method, url)
-                .bearer_auth(token)
-                .header("X-MS-Migration", "True")
-                .header("BehaviorOverride", "redirectAs404");
-            if let Some(body) = body {
-                request = request
-                    .header("content-type", "application/json")
-                    .body(body.to_string());
-            }
-            request.send().await.map(|answer| answer.status().as_u16())
-        })?;
+        let mut request = self.request_as(by, method, path)?;
+        if let Some(body) = body {
+            request = request
+                .header("content-type", "application/json")
+                .body(body.to_string());
+        }
+        let status = runtime.block_on(async { request.send().await.map(|answer| answer.status().as_u16()) })?;
         if !(200..300).contains(&status) {
             return Err(format!("{path} answered {status}").into());
         }
@@ -1433,20 +1436,8 @@ impl Service {
 
     /// `by`'s client reads `path` (after the chat service's base) from the mock's own origin.
     fn read_as(&self, runtime: &tokio::runtime::Runtime, by: &str, path: &str) -> SandboxResult<Value> {
-        let url = format!("{}/api/chatsvc/amer/v1/{path}", self.mock.origin());
-        let token = self.mock.token(by).ok_or("no token")?;
-        let body = runtime.block_on(async {
-            reqwest::Client::new()
-                .get(url)
-                .bearer_auth(token)
-                .header("X-MS-Migration", "True")
-                .header("BehaviorOverride", "redirectAs404")
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await
-        })?;
+        let request = self.request_as(by, reqwest::Method::GET, path)?;
+        let body = runtime.block_on(async { request.send().await?.error_for_status()?.text().await })?;
         Ok(serde_json::from_str(&body)?)
     }
 
