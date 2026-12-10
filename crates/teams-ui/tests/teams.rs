@@ -1163,6 +1163,57 @@ fn a_thread_marked_unread_keeps_its_mark_while_another_channel_is_shown_and_ends
 }
 
 #[test]
+fn a_marked_thread_left_open_ends_its_mark_when_the_channel_shows_again_after_the_settings_or_a_chat() {
+    const THEIRS: &str = "1760000300100";
+    let ended = Action::MarkThreadUnread {
+        conversation: CHANNEL.to_owned(),
+        post: POST.to_owned(),
+        message_id: None,
+    };
+    for through_chat in [false, true] {
+        let rig = rig();
+        let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+        click(cx, &format!("replies-{POST}"));
+        hover(cx, THEIRS);
+        click(cx, "message-more");
+        click(cx, "action-mark-unread");
+        assert_eq!(thread_marks(&rig).len(), 1);
+
+        // the channel opened again while it is on screen: the thread never left, so its mark stands
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_channel_id(CHANNEL.to_owned(), window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(thread_marks(&rig).len(), 1, "through a chat: {through_chat}");
+
+        if through_chat {
+            shell.update_in(cx, |shell, window, cx| shell.open_chat(LAB_CHAT.to_owned(), window, cx));
+            cx.run_until_parked();
+            shell.update_in(cx, |shell, window, cx| {
+                shell.open_channel_id(CHANNEL.to_owned(), window, cx);
+            });
+        } else {
+            shell.update_in(cx, Shell::open_settings);
+            cx.run_until_parked();
+            shell.update_in(cx, Shell::show_chats);
+        }
+        cx.run_until_parked();
+        let (_, again) = thread(&shell, cx).expect("the thread shows again");
+        assert_eq!(
+            last_read_before(&again, cx).as_deref(),
+            Some(THEIRS),
+            "through a chat: {through_chat}"
+        );
+        assert_eq!(
+            thread_marks(&rig).last(),
+            Some(&ended),
+            "through a chat: {through_chat}"
+        );
+        assert_eq!(thread_marks(&rig).len(), 2, "through a chat: {through_chat}");
+    }
+}
+
+#[test]
 fn the_post_atop_its_thread_is_marked_unread_from_its_right_click_menu_and_a_reply_by_key_u() {
     const THEIRS: &str = "1760000300100";
     let rig = rig();

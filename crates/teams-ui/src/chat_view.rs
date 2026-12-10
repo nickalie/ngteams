@@ -4422,8 +4422,8 @@ impl ChatView {
         self.rebuild(cx);
     }
 
-    /// Ends the thread's mark made here, unless the app writes nothing.
-    fn end_thread_mark(&mut self, cx: &mut Context<Self>) {
+    /// Ends the thread's mark made here, unless the app writes nothing; "Last read" stays where it is.
+    pub fn end_thread_mark(&mut self, cx: &mut Context<Self>) {
         let Place::Thread { post } = &self.place else { return };
         if self.marked.standing != Standing::MadeHere {
             return;

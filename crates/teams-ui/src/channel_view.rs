@@ -408,6 +408,13 @@ impl ChannelView {
         self.marked_threads.clone().into_iter().chain(open).collect()
     }
 
+    /// The channel shown again after something else hid it: its open thread shows again, which ends that thread's mark.
+    pub fn shown_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(thread) = &self.thread {
+            thread.view.update(cx, ChatView::end_thread_mark);
+        }
+    }
+
     /// Takes the thread marks an earlier view of the channel kept ([`Self::thread_marks`]).
     pub fn keep_thread_marks(&mut self, marks: HashMap<String, i64>) {
         self.marked_threads.extend(marks);

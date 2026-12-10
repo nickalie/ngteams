@@ -2585,6 +2585,7 @@ impl Shell {
             .is_some_and(|(view, _)| view.read(cx).channel() == chosen.id);
         let listed = self.teams.read(cx).chosen(&chosen.id).is_some();
         self.channel_listed = listed || shown && self.channel_listed;
+        let on_screen = self.main == Main::Channel(chosen.id.clone());
         if shown {
             // opened again: synced again (an earlier sync may have failed, and no catch-up reads a channel)
             if let Some((view, kept)) = &mut self.channel {
@@ -2592,6 +2593,9 @@ impl Shell {
                     *kept = chosen.clone();
                 }
                 view.update(cx, ChannelView::sync);
+                if !on_screen {
+                    view.update(cx, ChannelView::shown_again);
+                }
             }
         } else {
             let drafts = self.channel_drafts(&chosen.id, cx);
