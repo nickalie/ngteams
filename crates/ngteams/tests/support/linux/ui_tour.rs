@@ -211,7 +211,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 408 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
+const STEPS: [Step; 5 + 412 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge

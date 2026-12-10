@@ -9,7 +9,7 @@ use gpui_component::menu::PopupMenu;
 
 use super::*;
 use crate::chat_leave::LeaveKind;
-use crate::chat_list::{leave_item, mark_item, mute_item};
+use crate::chat_list::{MORE_CHAT_OPTIONS, leave_item, mark_item, mute_item};
 
 /// The chat header's "More chat options" menu, while it is open, with the chat it opened on. Its entries act on that
 /// chat and hold its state from the time it opened, so the menu closes once the main view leaves that chat.
@@ -44,7 +44,7 @@ impl Shell {
         if self.core.read_only() {
             return None;
         }
-        let button = icon_button("chat-header-more", Glyph::ELLIPSIS, crate::chat_list::MORE_CHAT_OPTIONS)
+        let button = icon_button("chat-header-more", Glyph::ELLIPSIS, MORE_CHAT_OPTIONS)
             .small()
             .selected(self.header_more.menu_of(id).is_some())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_header_more(window, cx)));

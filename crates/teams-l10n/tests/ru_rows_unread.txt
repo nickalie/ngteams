@@ -157,6 +157,7 @@ crates/teams-ui/src/chat_find/view.rs: tr(label)
 crates/teams-ui/src/chat_find/view.rs: tr(self.filters.kind.label())
 crates/teams-ui/src/chat_find/view.rs: tr(self.title())
 crates/teams-ui/src/chat_find/view.rs: tr(tip)
+crates/teams-ui/src/chat_leave.rs: problem(words)
 crates/teams-ui/src/chat_list.rs: tr(crate::policy_notice::words(notice,false))
 crates/teams-ui/src/chat_people.rs: tr(if busy{ADDING}else{confirm_label})
 crates/teams-ui/src/chat_people.rs: tr(label) ×2
@@ -334,7 +335,6 @@ crates/teams-ui/src/share_file.rs: tr_shared(words)
 crates/teams-ui/src/share_file/message.rs: icon_button(tip)
 crates/teams-ui/src/shared_view.rs: tr(filter.label())
 crates/teams-ui/src/shell.rs: activity_app_toast(words.clone())
-crates/teams-ui/src/shell.rs: chat_pane(cx) of an unknown helper
 crates/teams-ui/src/shell.rs: header_button(cx) of an unknown helper ×2
 crates/teams-ui/src/shell.rs: main_pane(cx) of an unknown helper ×2
 crates/teams-ui/src/shell.rs: tr(item.label)

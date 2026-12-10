@@ -968,6 +968,29 @@ pub const WORDS: &[(&str, &str)] = &[
     ),
     ("{0} was removed from the chat.", "{0} удален(а) из чата."),
     ("{0} were removed from the chat.", "{0} удалены из чата."),
+    ("Leave this chat?", "Выйти из этого чата?"),
+    (
+        "This chat will stay in your list but you can hide it anytime or remove chat history now.",
+        "Этот чат останется в вашем списке, но вы можете скрыть его в любое время или удалить историю чата сейчас.",
+    ),
+    ("Remove chat history", "Удалить историю чата"),
+    ("Remove chat history?", "Удалить историю чата?"),
+    (
+        "This will remove the chat from your list and search. It affects you only.",
+        "Чат будет удален из вашего списка и поиска. Это касается только вас.",
+    ),
+    (
+        "We couldn't take you out of the chat. Check your connection and try again.",
+        "Не удалось вывести вас из чата. Проверьте подключение и повторите попытку.",
+    ),
+    (
+        "You left the chat, but we couldn't remove its history. Try again.",
+        "Вы вышли из чата, но не удалось удалить его историю. Повторите попытку.",
+    ),
+    (
+        "You can't send messages because you are not a member of the chat.",
+        "Вы не можете отправлять сообщения, так как не являетесь участником этого чата.",
+    ),
     ("You left the chat.", "Вы покинули чат."),
     ("{0} left the chat.", "{0} покинул(а) чат."),
     ("You removed {0} from the chat.", "Вы удалили {0} из чата."),

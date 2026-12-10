@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui::{
     AsyncWindowContext, Context, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, Render, SharedString, Styled as _, Task, WeakEntity, Window, div, rgb,
+    KeyDownEvent, ParentElement as _, Render, Styled as _, Task, WeakEntity, Window, div, rgb,
 };
 use gpui_component::Disableable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -204,14 +204,6 @@ impl LeaveChatDialog {
         cx.notify();
     }
 
-    /// Its title, its sentence and its button's word.
-    fn words(&self) -> (&'static str, &'static str, &'static str) {
-        match self.kind {
-            LeaveKind::Leave => (LEAVE_TITLE, LEAVE_ABOUT, "Leave"),
-            LeaveKind::RemoveHistory => (REMOVE_TITLE, REMOVE_ABOUT, "Remove"),
-        }
-    }
-
     /// The box and what it does, under it.
     fn tick(&self, cx: &mut Context<Self>) -> gpui::Div {
         let palette = theme::current(cx);
@@ -270,9 +262,9 @@ async fn removed(core: &dyn Core, chat: String, cx: &AsyncWindowContext) -> bool
 impl Render for LeaveChatDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
-        let (heading, about, confirm) = self.words();
+        let leave = self.kind == LeaveKind::Leave;
         let busy = self.busy();
-        let tick = (self.kind == LeaveKind::Leave).then(|| self.tick(cx));
+        let tick = leave.then(|| self.tick(cx));
         surface("chat-leave-dialog", palette, window)
             .key_context("TeamDialog")
             .track_focus(&self.focus)
@@ -282,8 +274,12 @@ impl Render for LeaveChatDialog {
                     this.cancel(cx);
                 }
             }))
-            .child(title(SharedString::from(heading)))
-            .child(div().text_sm().child(tr(about)))
+            .child(title(if leave { LEAVE_TITLE } else { REMOVE_TITLE }))
+            .child(
+                div()
+                    .text_sm()
+                    .child(tr(if leave { LEAVE_ABOUT } else { REMOVE_ABOUT })),
+            )
             .children(tick)
             .children(self.problem.map(|words| problem("chat-leave-problem", words)))
             .child(
@@ -300,7 +296,7 @@ impl Render for LeaveChatDialog {
                         "chat-leave-ok",
                         Button::new("chat-leave-ok")
                             .primary()
-                            .label(tr(confirm))
+                            .label(tr(if leave { "Leave" } else { "Remove" }))
                             .spinning(busy)
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
