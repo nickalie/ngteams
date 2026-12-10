@@ -484,7 +484,7 @@ impl CalendarView {
         format!("{}|{}", self.mode.key(), self.hidden.any())
     }
 
-    /// Records how much wider the date range wants to be while the labels show.
+    /// Records the date range's width, and what all but the range takes at the level the toolbar drew.
     fn measure_dates(&self, cx: &Context<Self>) -> AnyElement {
         Fit::measure_text(
             &self.toolbar_fit,
@@ -495,7 +495,11 @@ impl CalendarView {
     }
 
     fn measure_toolbar(&self, cx: &Context<Self>) -> AnyElement {
-        Fit::measure_bar(&self.toolbar_fit, self.fit_key(), cx.entity().downgrade())
+        Fit::measure_bar(
+            &self.toolbar_fit,
+            (self.fit_key(), self.title()),
+            cx.entity().downgrade(),
+        )
     }
 
     /// The view switcher: its icon, the view's name and a menu of the views, as Teams' has it: Day (its 1–7 days in a

@@ -449,12 +449,20 @@ impl TeamsPage {
             .font_weight(gpui::FontWeight::BOLD)
             .truncate()
             .child(title)
-            .child(Fit::measure_text(
-                &self.header_fit,
-                (HEADER.to_owned(), title.to_owned()),
-                px(0.0),
-                cx.entity().downgrade(),
-            ));
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .text_xl()
+                    .child(Fit::measure_text(
+                        &self.header_fit,
+                        (HEADER.to_owned(), title.to_owned()),
+                        px(0.0),
+                        cx.entity().downgrade(),
+                    )),
+            );
         let header = div()
             .relative()
             .flex_none()
@@ -466,7 +474,7 @@ impl TeamsPage {
             .border_color(rgb(palette.border))
             .child(Fit::measure_bar(
                 &self.header_fit,
-                HEADER.to_owned(),
+                (HEADER.to_owned(), title.to_owned()),
                 cx.entity().downgrade(),
             ));
         let header = if level == 0 {
@@ -1167,8 +1175,6 @@ impl TeamsPage {
     }
 }
 
-/// A tab of a page's header: its word, a line under the chosen one in the brand gradient, growing out from its middle
-/// as the tab is chosen.
 /// The narrow header's dropdown of the tabs: the tab shown and a chevron, in the brand colour while its menu is open.
 pub(crate) fn tabs_menu_button(
     id: &'static str,
@@ -1200,6 +1206,8 @@ pub(crate) fn tab_mark(shown: bool) -> gpui::Div {
         .when(shown, |mark| mark.child(Glyph::CHECK.icon().size(px(14.0))))
 }
 
+/// A tab of a page's header: its word, a line under the chosen one in the brand gradient, growing out from its middle
+/// as the tab is chosen.
 pub(crate) fn tab_button(
     id: String,
     label: &'static str,

@@ -205,8 +205,19 @@ fn calendar_fits(cx: &mut VisualTestContext, shell: &Entity<Shell>, (wide, font)
             assert!(bounds(cx, "calendar-pane").is_none(), "{at}: the pane hides by itself");
         }
         if mode == Mode::Month {
+            // the names' row stretches its cells to one height: a wide window gives the height of one line
+            resize(cx, 2400.);
             let one_line = drawn(cx, "calendar-month-name-friday").size.height;
-            for day in ["monday", "tuesday", "wednesday", "thursday", "saturday", "sunday"] {
+            resize(cx, wide);
+            for day in [
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
+            ] {
                 let name = drawn(cx, &format!("calendar-month-name-{day}"));
                 assert_eq!(name.size.height, one_line, "{at}: {day} stays on one line");
             }
@@ -388,6 +399,13 @@ fn the_calendar_toolbar_moves_the_range_into_more_options_when_it_has_no_room() 
     );
     assert!(bounds(cx, "calendar-filter").is_none(), "the Filter leaves the toolbar");
     assert_inside(cx, "calendar-new-more", 900., "beside the pane");
+    open_more_submenu(cx, 1, "calendar-mode-month");
+    click(cx, "calendar-mode-month");
+    let mode = cx.update(|_, cx| shell.read(cx).calendar_view().read(cx).mode());
+    assert_eq!(mode, Mode::Month, "the views in More options change the view");
+    open_more_submenu(cx, 2, "calendar-filter-clear");
+    cx.simulate_keystrokes("escape escape");
+    draw(cx);
     click(cx, "calendar-more");
     click(cx, "calendar-more-dates");
     assert!(
@@ -399,6 +417,58 @@ fn the_calendar_toolbar_moves_the_range_into_more_options_when_it_has_no_room() 
     for selector in ["calendar-dates", "calendar-mode", "calendar-filter", "calendar-pane"] {
         assert!(bounds(cx, selector).is_some(), "a wide calendar shows {selector} again");
     }
+}
+
+#[test]
+fn a_teams_header_settles_on_one_layout_at_every_width() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
+    for wide in (900_u16..=1600).step_by(10) {
+        resize(cx, f32::from(wide));
+        let row = bounds(cx, "teams-tab-teams").is_some();
+        // one more frame: a header that goes back and forth shows the other layout now
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+        cx.run_until_parked();
+        let again = cx.debug_bounds("teams-tab-teams").is_some();
+        assert_eq!(row, again, "{wide}px: the header keeps its layout");
+    }
+}
+
+/// Opens More options and the submenu at `row` (the range is row 0), which must show `item`.
+fn open_more_submenu(cx: &mut VisualTestContext, row: usize, item: &str) {
+    click(cx, "calendar-more");
+    cx.simulate_keystrokes(&format!("{}right", "down ".repeat(row + 1)));
+    draw(cx);
+    assert!(bounds(cx, item).is_some(), "More options holds {item}");
+}
+
+#[test]
+fn a_narrow_calendar_keeps_the_pane_the_user_hid_in_a_wide_one() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 2400.);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_calendar(window, cx)));
+    draw(cx);
+    click(cx, "calendar-pane-toggle");
+    assert!(bounds(cx, "calendar-pane").is_none(), "the user hides the pane");
+    resize(cx, 900.);
+    click(cx, "calendar-pane-toggle");
+    assert!(
+        bounds(cx, "calendar-pane").is_some(),
+        "a narrow window shows it on request"
+    );
+    click(cx, "calendar-pane-toggle");
+    assert!(bounds(cx, "calendar-pane").is_none());
+    resize(cx, 2400.);
+    assert!(
+        bounds(cx, "calendar-pane").is_none(),
+        "a wide window keeps the pane the user hid"
+    );
 }
 
 const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";

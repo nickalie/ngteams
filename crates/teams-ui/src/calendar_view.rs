@@ -252,7 +252,7 @@ pub struct CalendarView {
     /// Where the card opens: next to the point its event was clicked at (window coordinates), else centred.
     card_at: Option<gpui::Point<gpui::Pixels>>,
     scroll: ScrollHandle,
-    /// The toolbar's own available width, and the width its labels need beside the full date range.
+    /// The toolbar's width, the date range's, and at each of the toolbar's levels what all but the range takes.
     toolbar_fit: Rc<crate::fit::Fit>,
     /// The calendar is too narrow for its left pane ([`PANE_ROOM_REMS`]), as last laid out.
     narrow: Rc<std::cell::Cell<bool>>,

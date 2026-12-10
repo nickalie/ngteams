@@ -171,10 +171,10 @@ struct SettingBox {
     keys: &'static [&'static str],
 }
 
-/// The settings' sections that are boxes of the team's settings, as Teams lists them.
 /// The header's one layout, as its [`Fit`] keys it.
 const HEADER: &str = "header";
 
+/// The settings' sections that are boxes of the team's settings, as Teams lists them.
 const MEMBER_BOXES: [SettingBox; 9] = [
     SettingBox {
         selector: "create-update-channel",
@@ -373,10 +373,6 @@ pub struct ManageTeam {
     problem: Option<&'static str>,
     /// The tabs, Left and Right moving through them.
     tabs: Handles,
-    /// The tabs' row, which scrolls when a longer language leaves no room for all of them.
-    tab_scroll: gpui::ScrollHandle,
-    /// The tab the row last scrolled into view.
-    tab_in_view: std::cell::Cell<Option<ManageTab>>,
     /// The header's width, and whether the tabs leave the team's name room.
     header_fit: std::rc::Rc<Fit>,
     /// The narrow header's menu of the tabs is open.
@@ -443,8 +439,6 @@ impl ManageTeam {
             tags: None,
             problem: None,
             tabs: Handles::default(),
-            tab_scroll: gpui::ScrollHandle::new(),
-            tab_in_view: std::cell::Cell::new(None),
             header_fit: Fit::new(px(0.0)),
             tabs_menu_open: false,
             popup: PopupFocus::new(cx),
@@ -801,12 +795,20 @@ impl ManageTeam {
             .font_weight(gpui::FontWeight::BOLD)
             .truncate()
             .child(team.name.clone())
-            .child(Fit::measure_text(
-                &self.header_fit,
-                (HEADER.to_owned(), team.name.clone()),
-                px(0.0),
-                cx.entity().downgrade(),
-            ));
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .text_lg()
+                    .child(Fit::measure_text(
+                        &self.header_fit,
+                        (HEADER.to_owned(), team.name.clone()),
+                        px(0.0),
+                        cx.entity().downgrade(),
+                    )),
+            );
         let header = div()
             .relative()
             .flex_none()
@@ -818,7 +820,7 @@ impl ManageTeam {
             .border_color(rgb(palette.border))
             .child(Fit::measure_bar(
                 &self.header_fit,
-                HEADER.to_owned(),
+                (HEADER.to_owned(), team.name.clone()),
                 cx.entity().downgrade(),
             ))
             .child(avatar);
@@ -843,11 +845,6 @@ impl ManageTeam {
 
     /// The tabs in a row, Left and Right moving through them.
     fn tab_row(&self, shown: &[ManageTab], palette: Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        if self.tab_in_view.replace(Some(self.tab)) != Some(self.tab)
-            && let Some(at) = shown.iter().position(|tab| *tab == self.tab)
-        {
-            self.tab_scroll.scroll_to_item(at);
-        }
         let tabs: Vec<keyboard::Stop> = shown
             .iter()
             .copied()
@@ -877,8 +874,6 @@ impl ManageTeam {
             .flex()
             .items_center()
             .gap_3()
-            .overflow_x_scroll()
-            .track_scroll(&self.tab_scroll)
             .children(tabs)
     }
 

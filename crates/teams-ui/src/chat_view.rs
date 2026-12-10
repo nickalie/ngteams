@@ -230,6 +230,8 @@ const WORKFLOW_MENU_WIDTH: f32 = 300.0;
 const BAR_GAP: f32 = 2.0;
 /// The hover bar's more-options menu's least width, px: a longer row widens it.
 const MENU_WIDTH: f32 = 200.0;
+/// The more-options menu's most width, in rems so that a larger font keeps its rows whole.
+const MENU_MOST_REMS: f32 = 24.0;
 /// The space the menus keep from the window's edges.
 const MENU_MARGIN: f32 = 8.0;
 /// The width of a menu panel's border (`border_1`), px: its measured bounds are inside it.
@@ -5358,7 +5360,8 @@ impl ChatView {
         Some(deferred(placed).with_priority(1).into_any_element())
     }
 
-    /// The menu's panel of `entries`, at least `width` px wide; a click outside it, but not on its button at `button`, closes it.
+    /// The menu's panel of `entries`, at least `width` px wide and at most [`MENU_MOST_REMS`]; a click outside it, but
+    /// not on its button at `button`, closes it.
     fn menu_panel(
         &mut self,
         entries: Vec<AnyElement>,
@@ -5380,6 +5383,8 @@ impl ChatView {
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
             // as wide as its longest row, as Teams' menu is: a longer language must not cut a row
             .min_w(px(width))
+            // a workflow's long name is cut, as Teams' is, and does not widen the menu
+            .max_w(gpui::rems(MENU_MOST_REMS))
             .p_1()
             .flex()
             .flex_col()
