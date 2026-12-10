@@ -2878,8 +2878,9 @@ impl Shell {
         }
     }
 
-    /// Opens chat or channel `id` ([`Shell::open_chat`], [`Shell::open_channel_id`]) at its newest messages, with no
-    /// thread pane, as Teams opens a plain link to it.
+    /// Opens chat `id` ([`Shell::open_chat`]) or channel `id` at its newest messages, with no thread pane, as Teams
+    /// opens a plain link to it. A channel opens as [`Shell::open_channel`] opens it, but no thread shows again, so the
+    /// unread mark of a kept thread does not end.
     pub fn open_at_newest(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         // no thread shows again: the channel opens with none
         self.open_conversation(id.clone(), window, cx);
