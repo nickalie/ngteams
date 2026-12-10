@@ -4737,6 +4737,16 @@ fn a_one_to_one_call_shares_its_screen_from_share_content_and_stops_as_teams_sho
     // the red Stop sharing in Share's place
     assert!(drawn(stage, "call-stop-sharing"));
     assert!(!drawn(stage, "call-share"));
+    stage.simulate_keystrokes("ctrl-shift-m");
+    rig.cx.run_until_parked();
+    assert_eq!(
+        actions(&rig).last(),
+        Some(&CallAction::Mute {
+            call: call(1),
+            muted: true
+        }),
+        "the call's keys still work while it shares"
+    );
     click(stage, "call-stop-sharing");
     assert_eq!(
         actions(&rig).last(),

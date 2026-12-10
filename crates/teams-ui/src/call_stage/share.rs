@@ -84,8 +84,12 @@ impl CallStage {
         let menu = crate::keyboard::open_kit_menu_from(opener, window, cx, move |menu, _, _| {
             menu.min_w(px(340.0))
                 .item(
-                    PopupMenuItem::element(move |_, cx| share_content(cx)).on_click(move |_, _, cx| {
-                        let _ = stage.update(cx, |stage, cx| stage.ask(Ask::ToggleShare, cx));
+                    PopupMenuItem::element(move |_, cx| share_content(cx)).on_click(move |_, window, cx| {
+                        let _ = stage.update(cx, |stage, cx| {
+                            // Stop sharing replaces Share's button, so the keys cannot go back to it.
+                            stage.focus.focus(window, cx);
+                            stage.ask(Ask::ToggleShare, cx);
+                        });
                     }),
                 )
         });
