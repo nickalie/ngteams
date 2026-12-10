@@ -14,6 +14,8 @@
 //! - **The row menu**: its "Leave" with the box ticked sends the leave and the removal, and the chat goes.
 //! - **A refused leave** from the header menu: the dialog says so and the chat stays. Then a leave that goes.
 //! - **Another member's leave**: b leaves a chat; a sees the line and the new count.
+//! - **A roster change with the flyout open**: c takes a out of that chat, then adds a again. The open flyout follows
+//!   each change, and lists the account only while it is a member.
 //! - **A restart** keeps the chat left and keeps the removed chats out. b adds a again to a removed chat and writes:
 //!   the chat comes back.
 //!
@@ -41,8 +43,8 @@ use teams_auth::token::TokenError;
 use teams_core::Outbox;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts, Push};
 use teams_mock::{
-    AB_CHAT, ABC_CHAT, AMS_BASE, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MIDDLE_TIER_BASE,
-    PRESENCE_BASE, PROVISIONING_BASE, TrouterMock, USER_PROFILE_BASE,
+    AB_CHAT, ABC_CHAT, AMS_BASE, CHAT_BASE, CSA_BASE, ChatEvent, ChatServiceMock, EventKind, LAB_A, LAB_B, LAB_C,
+    MIDDLE_TIER_BASE, PRESENCE_BASE, PROVISIONING_BASE, TrouterMock, USER_PROFILE_BASE,
 };
 use teams_proto::{Author, Client as ChatClient, Credentials, HttpTransport, Mri};
 use teams_store::Store;
@@ -191,7 +193,8 @@ fn runs(
             walk.header_remove_history()?;
             walk.row_menu_leave_ticked()?;
             walk.refused_then_header_leave()?;
-            walk.other_member_leaves()
+            walk.other_member_leaves()?;
+            walk.roster_changes_with_the_flyout_open()
         })();
         if let Err(error) = outcome {
             return Err(run.fail(sandbox, &*error));
@@ -767,6 +770,12 @@ impl Walk<'_> {
                 state["people"]["members"]
             )
         });
+        expect(people_are(&state, &[LAB_B, LAB_C]), || {
+            format!(
+                "the flyout of the chat left lists {}, not b and c alone",
+                state["people"]
+            )
+        });
         self.stills("left-flyout")?;
         self.escape()?;
         let got = self.header_menu()?;
@@ -977,6 +986,56 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// c takes a out of the third group chat while a's flyout is open, then adds a again: the open flyout follows each
+    /// change, and lists the account only while it is a member.
+    fn roster_changes_with_the_flyout_open(&mut self) -> SandboxResult {
+        let chat = self.groups.other.clone();
+        self.open_chat(&chat)?;
+        self.people_flyout()?;
+        let state = self.run.state()?;
+        expect(people_are(&state, &[LAB_A, LAB_C]), || {
+            format!("before c takes a out, a's flyout lists {}", state["people"])
+        });
+        self.service.remove_as(self.runtime, LAB_C, &chat, LAB_A)?;
+        if let Err(error) = self.run.until("the open flyout without a", |state| {
+            people_are(state, &[LAB_C]) && is_in(&state["left"], &chat)
+        }) {
+            note(error.to_string());
+        }
+        thread::sleep(Duration::from_secs(2));
+        let state = self.run.state()?;
+        step(&format!("a taken out, the flyout open: people {}", state["people"]));
+        expect(people_are(&state, &[LAB_C]), || {
+            format!(
+                "after c took a out, the open flyout lists {}, not c alone",
+                state["people"]
+            )
+        });
+        self.stills("taken-out-flyout")?;
+        self.service.add_as(self.runtime, LAB_C, &chat, LAB_A)?;
+        self.service.pushes_of_the_add(self.runtime, LAB_A, &chat)?;
+        // the mock keeps no AddMember line in the history: c's line keeps a's removal from being the chat's last message
+        self.service.post(LAB_C, &chat, "Made-up line after c adds a again.")?;
+        if let Err(error) = self.run.until("the open flyout with a again", |state| {
+            people_are(state, &[LAB_A, LAB_C]) && !is_in(&state["left"], &chat)
+        }) {
+            note(error.to_string());
+        }
+        thread::sleep(Duration::from_secs(2));
+        let state = self.run.state()?;
+        step(&format!("a added again, the flyout open: people {}", state["people"]));
+        expect(people_are(&state, &[LAB_A, LAB_C]), || {
+            format!(
+                "after c added a again, the open flyout lists {}, not a and c",
+                state["people"]
+            )
+        });
+        self.stills("added-again-flyout")?;
+        self.escape()?;
+        step("a roster change with the flyout open");
+        Ok(())
+    }
+
     /// After the restart: the chat left stays left, the removed chats stay out, b's leave stays. Then b adds a to the
     /// first removed chat again and writes there: the chat comes back.
     fn after_restart(&mut self) -> SandboxResult {
@@ -1050,6 +1109,13 @@ impl Walk<'_> {
         step("after the restart");
         Ok(())
     }
+}
+
+/// The open flyout lists `mris` alone, in any order.
+fn people_are(state: &Value, mris: &[&str]) -> bool {
+    state["people"]["mris"]
+        .as_array()
+        .is_some_and(|got| got.len() == mris.len() && mris.iter().all(|mri| got.iter().any(|listed| listed == mri)))
 }
 
 fn is_in(list: &Value, chat: &str) -> bool {
@@ -1316,6 +1382,72 @@ impl Service {
             &format!("threads/{chat}/members/{member}"),
             None,
         )
+    }
+
+    /// What the service pushes to `added` after c adds it to `chat` again (the mock's add pushes nothing): the
+    /// `ThreadActivity/AddMember` line, in the form of the mock's `DeleteMember` line of `added` there, then the
+    /// thread's `ThreadUpdate` with its roster as it now stands.
+    fn pushes_of_the_add(&self, runtime: &tokio::runtime::Runtime, added: &str, chat: &str) -> SandboxResult {
+        let thread = self.read_as(runtime, LAB_C, &format!("threads/{chat}?view=msnp24Equivalent"))?;
+        let roster = thread["rosterVersion"]
+            .as_u64()
+            .ok_or("a thread without its roster version")?;
+        let page = self.read_as(
+            runtime,
+            LAB_C,
+            &format!("users/ME/conversations/{chat}/messages?view=msnp24Equivalent&pageSize=200"),
+        )?;
+        let removal = format!("<target>{added}</target></deletemember>");
+        let mut line = page["messages"]
+            .as_array()
+            .and_then(|messages| {
+                messages.iter().find(|message| {
+                    message["messagetype"] == "ThreadActivity/DeleteMember"
+                        && message["content"]
+                            .as_str()
+                            .is_some_and(|content| content.ends_with(&removal))
+                })
+            })
+            .cloned()
+            .ok_or("no DeleteMember line of the account to copy")?;
+        line["id"] = json!(roster.to_string());
+        line["version"] = json!(roster.to_string());
+        line["messagetype"] = json!("ThreadActivity/AddMember");
+        line["content"] = json!(format!(
+            "<addmember><eventtime>{roster}</eventtime><initiator>{LAB_C}</initiator><rosterVersion>{roster}</rosterVersion><target>{added}</target></addmember>"
+        ));
+        for (kind, resource) in [(EventKind::Message, line), (EventKind::ThreadUpdate, thread)] {
+            let from = if kind == EventKind::Message { LAB_C } else { chat };
+            self.mock.queue_event(
+                added,
+                ChatEvent {
+                    conversation: chat.to_owned(),
+                    from: from.to_owned(),
+                    kind,
+                    resource,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// `by`'s client reads `path` (after the chat service's base) from the mock's own origin.
+    fn read_as(&self, runtime: &tokio::runtime::Runtime, by: &str, path: &str) -> SandboxResult<Value> {
+        let url = format!("{}/api/chatsvc/amer/v1/{path}", self.mock.origin());
+        let token = self.mock.token(by).ok_or("no token")?;
+        let body = runtime.block_on(async {
+            reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .header("X-MS-Migration", "True")
+                .header("BehaviorOverride", "redirectAs404")
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await
+        })?;
+        Ok(serde_json::from_str(&body)?)
     }
 
     /// `by` adds `member` to the group chat `chat` with its whole history, as its Teams does.
@@ -1740,7 +1872,8 @@ fn state_of(shell: &Entity<Shell>, cx: &App) -> Value {
         .unwrap_or_default();
     let people = shell.read(cx).people().map(|people| {
         let people = people.read(cx);
-        json!({"chat": people.chat(), "members": people.members().len()})
+        let mris: Vec<&str> = people.members().iter().map(|person| person.mri.as_str()).collect();
+        json!({"chat": people.chat(), "members": people.members().len(), "mris": mris})
     });
     json!({
         "shown": shown,
