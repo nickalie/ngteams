@@ -86,6 +86,19 @@ class LabBundleTests(unittest.TestCase):
         self.assertIn(["defaults", "delete", "com.nickalie.ngteams.lab", "NSAutomaticWindowAnimationsEnabled"],
                       commands[1:])
 
+    def test_a_second_run_of_a_held_bundle_alias_leaves_the_first_run_s_bundle_state(self):
+        programs = self.bundle({"CFBundleIdentifier": "com.nickalie.ngteams.lab"}) / "Contents" / "MacOS"
+        for name in RUNNER.PROGRAMS:
+            program(programs / name)
+        with mock.patch.object(RUNNER, "LAB_HOME", self.root / "lab"):
+            RUNNER.run_dir("synthetic").joinpath("holder.pid").write_text(f"{os.getpid()} 4242 4243\n")
+            with mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                    mock.patch.object(RUNNER.subprocess, "run") as run, \
+                    mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO):
+                self.assertEqual(RUNNER.serve("synthetic", 1, self.root / "ngteams.app"), 1)
+        popen.assert_not_called()
+        run.assert_not_called()
+
     def test_a_broken_program_in_the_bundle_starts_nothing(self):
         programs = self.bundle({"CFBundleIdentifier": "com.nickalie.ngteams.lab"}) / "Contents" / "MacOS"
         program(programs / "ngteams", magic=b"!<ar")

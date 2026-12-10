@@ -467,8 +467,8 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
         for ending in (signal.SIGTERM, signal.SIGINT):
             signal.signal(ending, signal.SIG_IGN)
         signal.alarm(0)
-        stop_started(bundle, started)
         if claimed:
+            stop_started(bundle, started)
             (run_dir(alias) / "holder.pid").unlink(missing_ok=True)
             if srv:
                 srv_stop_unused()
