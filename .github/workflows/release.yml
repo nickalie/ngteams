@@ -365,7 +365,9 @@ jobs:
         run: |
           # the version the app's updater compares GitHub's latest release with (crates/teams-update)
           export NGTEAMS_RELEASE_VERSION="$VERSION"
-          cargo build --locked --release -p ngteams -p teams-signin --bin ngteams --bin ngteams-webview
+          cargo build --locked --release -p ngteams --bin ngteams
+          # on its own: in one build with ngteams, the sign-in worker gets the calls of teams-core and links GStreamer
+          cargo build --locked --release -p teams-signin --bin ngteams-webview
           cargo build --locked --release -p teams-ctl --bin ngteamsctl
       # The Developer ID secrets reach only this step. The keychain they go into lives through the packaging and its
       # checks, until "Remove the signing keychain" deletes it (that step runs whatever happened).
@@ -427,6 +429,11 @@ jobs:
               exit 1
             fi
           done
+          # the app starts its sign-in worker without DYLD_*: the worker must name no GStreamer library
+          if otool -L "$app/Contents/MacOS/ngteams-webview" | grep -F libgst; then
+            echo "::error::the sign-in worker links GStreamer"
+            exit 1
+          fi
           # display-free: the build identity and the control client's help touch no account or credential store
           identity=$("$app/Contents/MacOS/ngteams" --build-identity)
           [[ "$identity" == "$WORKSPACE_VERSION"$'\n'"$NGTEAMS_BUILD_COMMIT" ]] || { echo "build identity mismatch: $identity" >&2; exit 1; }

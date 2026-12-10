@@ -2,7 +2,8 @@
 """The macOS lab runner: the Mac's logged-in console is the macOS port's GUI place, as the win11 VM's console is
 Windows' (AGENTS.md's sandbox rule). Lab-marked builds only, one alias per run, short runs.
 
-    scripts/run-lab-macos.py --build-only              lab-marked build of ngteams and ngteams-webview in target/lab
+    scripts/run-lab-macos.py --build-only [--server]   lab-marked build of ngteams and ngteams-webview in target/lab
+                                                       (--server: ngteams-server and ngteamsctl too, for a srv alias)
     scripts/run-lab-macos.py <alias> [--timeout 600]   run `ngteams --lab <alias>` until it quits or the deadline
     scripts/run-lab-macos.py <alias> --app <ngteams.app>   the same from a packaged lab build's bundle, on its own
                                                        GStreamer runtime (`scripts/package-macos.sh` over target/lab);
@@ -22,6 +23,13 @@ socket where `ngteamsctl --lab <alias>` looks for it (`<alias>/ctl.sock` there).
 executable of a sane size: a link or strip cut short by a full disk leaves a small broken file that cargo still counts
 as built, so the build removes it to be linked again once there is room.
 
+srv-<x> aliases (srv-a, srv-b, srv-c, or any other srv-*) are synthetic users (srv-a@srv.lab.test, ...) on an own
+server (ngteams-server) that the runner starts on loopback, with SQLite, files and its own CA in `.srv-server/` beside
+the aliases. The runner creates the users, keeps their passwords 0600 there and signs the alias in before its window
+opens (`ngteams sign-in --lab <alias>`, the password on standard input): no password is typed. No Microsoft tenant is
+reached, so the lab-contact check is local: the srv users on that server. A srv run needs `--build-only --server`
+first. The server stops when the last srv alias stops; its data stays for the next run.
+
 A run from a bundle turns `AppKit`'s window animations off for the lab bundle's id while it runs: on a locked console
 a window's close animation never ends, and the window server keeps listing a closed window as on screen
 (CGWindowList), so the run's window checks would see windows the app has closed.
@@ -35,14 +43,18 @@ process that runs this script (System Settings > Privacy & Security > Screen Rec
 from __future__ import annotations
 
 import argparse
+import fcntl
 import os
 import plistlib
 import shutil
 import signal
+import secrets
 import socket
+import ssl
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -55,6 +67,9 @@ MACHO_MAGICS = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # what a link or strip cut short leaves (a few KB)
 MIN_PROGRAM = 256 << 10
 PROGRAMS = ("ngteams", "ngteams-webview")
+SERVER_PROGRAMS = ("ngteams-server", "ngteamsctl")
+SRV_DOMAIN = "srv.lab.test"
+SRV_USERS = ("srv-a", "srv-b", "srv-c")
 ANIMATIONS = "NSAutomaticWindowAnimationsEnabled"
 LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/"
               "lsregister")
@@ -129,15 +144,22 @@ def remove_built(programs: Path, name: str) -> None:
             path.unlink(missing_ok=True)
 
 
-def build() -> int:
+def build(server: bool) -> int:
     env = dict(os.environ)
     env.pop("TEAMS_PERSONAL_INSTALL", None)
     env["TEAMS_LAB_BUILD"] = "1"
     env["PKG_CONFIG_PATH"] = str(gstreamer() / "lib" / "pkgconfig")
-    command = ["cargo", "build", "--locked", "-p", "ngteams", "-p", "teams-signin", "--bin", "ngteams",
-               "--bin", "ngteams-webview", "--target-dir", str(lab_target())]
-    subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=3600)
-    broken = [(name, why) for name in PROGRAMS if (why := broken_program(target() / name))]
+    cargo = ["cargo", "build", "--locked", "--target-dir", str(lab_target())]
+    app = [*cargo, "-p", "ngteams", "--bin", "ngteams"]
+    if server:
+        app += ["-p", "ngteams-server", "-p", "teams-ctl", "--bin", "ngteams-server", "--bin", "ngteamsctl"]
+    # the worker on its own: in one build with ngteams, Cargo turns on the calls of teams-core for it too, and the
+    # linker keeps GStreamer for code it then strips
+    worker = [*cargo, "-p", "teams-signin", "--bin", "ngteams-webview"]
+    for command in (app, worker):
+        subprocess.run(command, cwd=ROOT, env=env, check=True, timeout=3600)
+    names = PROGRAMS + SERVER_PROGRAMS if server else PROGRAMS
+    broken = [(name, why) for name in names if (why := broken_program(target() / name))]
     for name, why in broken:
         print(f"the lab build is broken: {why}", file=sys.stderr)
         remove_built(target(), name)
@@ -145,7 +167,189 @@ def build() -> int:
         print("removed for a new link: free disk (a lab build needs ~7.5 GB at its peak) and build again",
               file=sys.stderr)
         return 1
+    if linked := gstreamer_links(target() / "ngteams-webview"):
+        print("the sign-in worker links GStreamer, which it cannot load without DYLD_*:", *linked, sep="\n  ",
+              file=sys.stderr)
+        return 1
     return 0
+
+
+def gstreamer_links(program: Path) -> list[str]:
+    """The GStreamer libraries `program` names (otool's tab-indented library lines)."""
+    listed = subprocess.run(["otool", "-L", str(program)], check=True, capture_output=True, text=True, timeout=60)
+    return [line.strip() for line in listed.stdout.splitlines() if line.startswith("\t") and "libgst" in line]
+
+
+# --- srv aliases: synthetic users on an own server on loopback (see the module docs) ---
+
+def srv_alias(alias: str) -> bool:
+    return alias.startswith("srv-")
+
+
+def srv_dir() -> Path:
+    path = LAB_HOME / ".srv-server"
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return path
+
+
+def srv_lock():
+    """The server's lock, held while a run starts or stops it: the caller keeps the returned file open."""
+    locks = LAB_HOME / ".runs" / ".locks"
+    locks.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock = open(locks / "srv-server.lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return lock
+
+
+def srv_pid() -> int | None:
+    """The PID of the runner's own server while it runs (a reused PID is another program's)."""
+    try:
+        pid = int((srv_dir() / "server.pid").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+    shown = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, check=False,
+                           timeout=60)
+    return pid if shown.stdout.startswith(str(target() / "ngteams-server") + " ") else None
+
+
+def srv_certificates(here: Path) -> None:
+    """The server's own CA and a leaf for 127.0.0.1 that it signs."""
+    leaf_ext = here / "leaf.ext"
+    leaf_ext.write_text("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                        "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n")
+    commands = [
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+         "-keyout", "ca.key", "-out", "ca.pem", "-days", "3650", "-subj", "/CN=ngteams lab srv CA",
+         "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
+        ["openssl", "req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+         "-keyout", "key.pem", "-subj", "/CN=127.0.0.1", "-out", "leaf.csr"],
+        ["openssl", "x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+         "-days", "825", "-extfile", "leaf.ext", "-out", "cert.pem"],
+    ]
+    with open(here / "setup.log", "ab") as log:
+        for command in commands:
+            subprocess.run(command, cwd=here, check=True, stdout=log, stderr=log, timeout=60)
+    for name in ("leaf.csr", "leaf.ext", "ca.srl"):
+        (here / name).unlink(missing_ok=True)
+    for name in ("ca.key", "key.pem"):
+        (here / name).chmod(0o600)
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def srv_server() -> tuple[str, Path, Path, bool]:
+    """The runner's own server, started unless it runs: its origin, CA, config, and if its database is new."""
+    here = srv_dir()
+    (here / "files").mkdir(exist_ok=True, mode=0o700)
+    ca, config = here / "ca.pem", here / "server.toml"
+    if not (ca.stat().st_size if ca.exists() else 0) or not (here / "cert.pem").exists():
+        srv_certificates(here)
+    port_file = here / "port"
+    if not port_file.exists():
+        port_file.write_text(f"{free_port()}\n")
+    port = int(port_file.read_text())
+    origin = f"https://127.0.0.1:{port}"
+    fresh = not (here / "server.sqlite").exists()
+    config.write_text(f'listen = "127.0.0.1:{port}"\npublic_origin = "{origin}"\n'
+                      f'database_url = "sqlite://{here}/server.sqlite"\nstorage_url = "file://{here}/files"\n\n'
+                      f'[tls]\ncert = "{here}/cert.pem"\nkey = "{here}/key.pem"\n\n'
+                      '[mixer]\nudp_listen = "127.0.0.1:0"\n')
+    if srv_pid() is not None:
+        return origin, ca, config, fresh
+    server = str(target() / "ngteams-server")
+    with open(here / "server.log", "ab") as log:
+        subprocess.run([server, "--config", str(config), "migrate"], check=True, stdout=log, stderr=log, timeout=300)
+        # a session of its own: it outlives this run, until the last srv alias stops
+        started = subprocess.Popen([server, "--config", str(config), "serve"], cwd=here, stdin=subprocess.DEVNULL,
+                                   stdout=log, stderr=log, start_new_session=True)
+    (here / "server.pid").write_text(f"{started.pid}\n")
+    trusted = ssl.create_default_context(cafile=str(ca))
+    for _ in range(300):
+        try:
+            with urllib.request.urlopen(f"{origin}/health/ready", context=trusted, timeout=2):
+                return origin, ca, config, fresh
+        except OSError:
+            if started.poll() is not None:
+                break
+            time.sleep(0.1)
+    raise SystemExit(f"the srv server did not become ready: {here / 'server.log'}")
+
+
+def srv_users(alias: str, config: Path) -> None:
+    """srv-a, srv-b, srv-c and this alias, each with a password of its own kept 0600 beside the server."""
+    here = srv_dir()
+    passwords = here / "passwords"
+    passwords.mkdir(exist_ok=True, mode=0o700)
+    server = [str(target() / "ngteams-server"), "--config", str(config), "user"]
+    with open(here / "setup.log", "ab") as log:
+        listed = subprocess.run([*server, "list"], check=True, capture_output=True, text=True, timeout=120).stdout
+        known = {line.split("\t", 1)[0] for line in listed.splitlines()}
+        for user in dict.fromkeys((*SRV_USERS, alias)):
+            upn = f"{user}@{SRV_DOMAIN}"
+            file = passwords / user
+            made = not file.exists() or not file.stat().st_size
+            if made:
+                file.touch(mode=0o600)
+                file.write_text(secrets.token_urlsafe(24) + "\n")
+            if upn not in known:
+                change = ["add", upn, "--name", f"Srv {user.removeprefix('srv-').upper()}"]
+            elif made:
+                change = ["reset-password", upn]
+            else:
+                continue
+            with open(file, "rb") as password:
+                subprocess.run([*server, *change], check=True, stdin=password, stdout=subprocess.DEVNULL,
+                               stderr=log, timeout=120)
+
+
+def srv_account(alias: str, origin: str, ca: Path, fresh: bool) -> None:
+    """The alias's one account, on that server: written again when it names another server or the server is new."""
+    directory = LAB_HOME / alias
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    file = directory / "accounts.toml"
+    server = f'server = "{origin}"'
+    if not fresh and file.exists() and server in file.read_text().splitlines():
+        return
+    new = file.with_suffix(".toml.new")
+    new.touch(mode=0o600)
+    new.write_text(f'[[account]]\nupn = "{alias}@{SRV_DOMAIN}"\n{server}\nca_file = \'{ca}\'\n')
+    new.replace(file)
+
+
+def srv_prepare(alias: str) -> None:
+    """The server up, its users made and the alias signed in, before its window opens. The caller holds
+    `srv_lock` until its holder is recorded, so a srv alias that stops meanwhile keeps the server."""
+    origin, ca, config, fresh = srv_server()
+    srv_users(alias, config)
+    srv_account(alias, origin, ca, fresh)
+    env = dict(os.environ, DYLD_FALLBACK_LIBRARY_PATH=str(gstreamer() / "lib"))
+    with open(srv_dir() / "passwords" / alias, "rb") as password:
+        signed = subprocess.run([str(target() / "ngteams"), "sign-in", "--lab", alias], stdin=password, env=env,
+                                capture_output=True, text=True, check=False, timeout=300)
+    if signed.returncode != 0:
+        raise SystemExit(f"{alias} could not sign in on {origin}: {signed.stderr.strip()}")
+    print(signed.stdout.strip())
+
+
+def srv_stop_unused() -> None:
+    """After a srv alias stops: the runner's own server stops once no srv alias runs."""
+    with srv_lock():
+        if any(holder(other.name) is not None for other in (LAB_HOME / ".runs").glob("srv-*")):
+            return
+        if (pid := srv_pid()) is not None:
+            os.kill(pid, signal.SIGTERM)
+            for _ in range(300):
+                if srv_pid() is None:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+            print(f"stopped the srv server (its data kept in {srv_dir()})")
+        (srv_dir() / "server.pid").unlink(missing_ok=True)
 
 
 def window_animations(on: bool) -> None:
@@ -212,12 +416,26 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
     if bundle and (refused := lab_bundle(bundle)):
         print(f"{refused}: package target/lab with scripts/package-macos.sh", file=sys.stderr)
         return 1
+    srv = srv_alias(alias)
+    if srv and bundle:
+        print("a srv alias runs only from target/lab, not from a bundle", file=sys.stderr)
+        return 1
     programs = bundle / "Contents" / "MacOS" if bundle else target()
     app = programs / "ngteams"
-    if broken := [why for name in PROGRAMS if (why := broken_program(programs / name))]:
-        print(f"no usable lab build ({'; '.join(broken)}): run scripts/run-lab-macos.py --build-only",
+    names = PROGRAMS + SERVER_PROGRAMS if srv else PROGRAMS
+    if broken := [why for name in names if (why := broken_program(programs / name))]:
+        server = " --server" if srv else ""
+        print(f"no usable lab build ({'; '.join(broken)}): run scripts/run-lab-macos.py --build-only{server}",
               file=sys.stderr)
         return 1
+    srv_held = srv_lock() if srv else None
+    if srv_held:
+        try:
+            srv_prepare(alias)
+        except (SystemExit, subprocess.SubprocessError, OSError):
+            srv_held.close()
+            srv_stop_unused()
+            raise
     if bundle:
         window_animations(on=False)
     here = run_dir(alias)
@@ -238,6 +456,8 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
             pass_fds=[app_end.fileno()], env=env, stdin=subprocess.DEVNULL, stdout=app_log, stderr=app_log)
         app_end.close()
     (here / "holder.pid").write_text(f"{os.getpid()} {child.pid} {broker.pid}\n")
+    if srv_held:
+        srv_held.close()
     ending = []
     signal.signal(signal.SIGTERM, lambda *_: ending.append(True))
     signal.signal(signal.SIGINT, lambda *_: ending.append(True))
@@ -259,6 +479,8 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
         subprocess.run([LSREGISTER, "-u", str(bundle)], check=False, capture_output=True, timeout=60)
     (here / "holder.pid").unlink(missing_ok=True)
     print(f"lab alias {alias} stopped (app exit {child.returncode}); logs in {here}")
+    if srv:
+        srv_stop_unused()
     return 0
 
 
@@ -302,6 +524,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("alias", nargs="?")
     parser.add_argument("--build-only", action="store_true")
+    parser.add_argument("--server", action="store_true", help="with --build-only: ngteams-server and ngteamsctl too")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--shot")
     parser.add_argument("--status", action="store_true")
@@ -311,7 +534,7 @@ def main() -> int:
     if sys.platform != "darwin":
         parser.error("this runner is the macOS one: use scripts/run-lab.sh (Linux) or scripts/run-lab.ps1 (Windows)")
     if args.build_only:
-        return build()
+        return build(args.server)
     if not args.alias or not alias_ok(args.alias):
         parser.error("give a lab alias: ASCII letters, digits, '_' and '-'")
     if args.stop:

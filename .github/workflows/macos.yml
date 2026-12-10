@@ -83,6 +83,14 @@ jobs:
           cargo test --locked -p ngteams --lib mac_app::
       - name: Sign-in guard and worker protocol, without a window
         run: cargo test --locked -p teams-signin --lib --test gate -- --test-threads=1
+      # built on its own, as the lab and release builds do: with ngteams, Cargo turns on the calls of teams-core for it
+      - name: The sign-in worker links no GStreamer (the app starts it without DYLD_*)
+        run: |
+          cargo build --locked -p teams-signin --bin ngteams-webview
+          if otool -L target/debug/ngteams-webview | grep -F libgst; then
+            echo "::error::the sign-in worker links GStreamer"
+            exit 1
+          fi
       - name: The sign-in bound's request rules, host list and host gate
         run: cargo test --locked -p teams-app --test classify --test signin_bound -- --test-threads=1
       - name: Notifications' tags and actions, and the Dock's badge server (no notification center reached)

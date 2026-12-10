@@ -96,6 +96,53 @@ class LabBundleTests(unittest.TestCase):
         run.assert_not_called()
 
 
+class SrvAliasTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        patched = mock.patch.object(RUNNER, "LAB_HOME", self.root / "lab")
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_only_srv_names_are_srv_aliases(self):
+        self.assertTrue(RUNNER.srv_alias("srv-a"))
+        self.assertFalse(RUNNER.srv_alias("a"))
+        self.assertFalse(RUNNER.srv_alias("macsynthetic"))
+
+    def test_a_srv_alias_does_not_run_from_a_bundle(self):
+        with mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                mock.patch.object(RUNNER.subprocess, "run") as run:
+            self.assertEqual(RUNNER.serve("srv-a", 1, self.root / "ngteams.app"), 1)
+        popen.assert_not_called()
+        run.assert_not_called()
+
+    def test_a_srv_alias_without_the_server_build_starts_nothing(self):
+        debug = self.root / "target" / "debug"
+        for name in RUNNER.PROGRAMS:
+            program(debug / name)
+        with mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "target")}), \
+                mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                mock.patch.object(RUNNER.subprocess, "run") as run:
+            self.assertEqual(RUNNER.serve("srv-a", 1), 1)
+        popen.assert_not_called()
+        run.assert_not_called()
+
+    def test_the_account_names_the_server_and_its_ca_and_stays_until_the_server_changes(self):
+        ca = self.root / "ca.pem"
+        RUNNER.srv_account("srv-a", "https://127.0.0.1:4433", ca, fresh=True)
+        file = self.root / "lab" / "srv-a" / "accounts.toml"
+        self.assertEqual(file.read_text(), '[[account]]\nupn = "srv-a@srv.lab.test"\n'
+                                           f'server = "https://127.0.0.1:4433"\nca_file = \'{ca}\'\n')
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        file.write_text(file.read_text() + "# kept\n")
+        RUNNER.srv_account("srv-a", "https://127.0.0.1:4433", ca, fresh=False)
+        self.assertIn("# kept", file.read_text())
+        RUNNER.srv_account("srv-a", "https://127.0.0.1:5544", ca, fresh=False)
+        self.assertNotIn("# kept", file.read_text())
+        self.assertIn('server = "https://127.0.0.1:5544"', file.read_text())
+
+
 class BuiltProgramTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -113,7 +160,7 @@ class BuiltProgramTests(unittest.TestCase):
         plain.chmod(0o644)
         self.assertIn("not executable", RUNNER.broken_program(plain))
 
-    def built(self, broken):
+    def built(self, broken, server=False, worker_links="\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n"):
         debug = self.root / "lab" / "debug"
         for name in RUNNER.PROGRAMS:
             if name == broken:
@@ -123,15 +170,46 @@ class BuiltProgramTests(unittest.TestCase):
             program(debug / "deps" / f"{name.replace('-', '_')}-0123456789abcdef")
             (debug / "deps" / f"{name.replace('-', '_')}-0123456789abcdef.dSYM").mkdir()
         program(debug / "deps" / "ngteamsctl-0123456789abcdef")
+        if server:
+            for name in RUNNER.SERVER_PROGRAMS:
+                program(debug / name)
+        listed = mock.Mock(stdout=f"{debug / 'ngteams-webview'}:\n{worker_links}")
         with mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "lab")}), \
-                mock.patch.object(RUNNER.subprocess, "run") as run:
-            code = RUNNER.build()
-        run.assert_called_once()
+                mock.patch.object(RUNNER.subprocess, "run", return_value=listed) as run:
+            code = RUNNER.build(server)
+        self.commands = [call.args[0] for call in run.call_args_list]
         return code, debug
+
+    def test_the_worker_is_built_apart_from_the_app(self):
+        self.built(None)
+        app, worker, otool = self.commands
+        self.assertIn("ngteams", app)
+        self.assertNotIn("teams-signin", app)
+        self.assertEqual(worker[worker.index("-p") + 1:], ["teams-signin", "--bin", "ngteams-webview"])
+        self.assertEqual(otool[:2], ["otool", "-L"])
+
+    def test_a_server_build_adds_the_server_and_its_control_client_to_the_app(self):
+        code, _ = self.built(None, server=True)
+        self.assertEqual(code, 0)
+        self.assertIn("ngteams-server", self.commands[0])
+        self.assertIn("ngteamsctl", self.commands[0])
+        self.assertNotIn("ngteams-server", self.commands[1])
+
+    def test_a_server_build_without_the_server_program_fails(self):
+        code, _ = self.built(None)
+        self.assertEqual(code, 0)
+        with mock.patch.dict(os.environ, {"NGTEAMS_LAB_TARGET": str(self.root / "lab")}), \
+                mock.patch.object(RUNNER.subprocess, "run"):
+            self.assertEqual(RUNNER.build(True), 1)
+
+    def test_a_worker_that_links_gstreamer_fails_the_build(self):
+        code, _ = self.built(None, worker_links="\t@rpath/libgstapp-1.0.0.dylib (compatibility version 2809.0.0)\n")
+        self.assertEqual(code, 1)
 
     def test_a_build_that_left_a_broken_program_fails_and_removes_it_for_a_new_link(self):
         code, debug = self.built("ngteams")
         self.assertEqual(code, 1)
+        self.assertEqual(len(self.commands), 2)
         self.assertFalse((debug / "ngteams").exists())
         self.assertEqual(sorted(path.name for path in (debug / "deps").iterdir()),
                          ["ngteams_webview-0123456789abcdef", "ngteams_webview-0123456789abcdef.dSYM",

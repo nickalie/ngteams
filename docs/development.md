@@ -1537,6 +1537,7 @@ cargo test --locked -p teams-platform -p teams-log -p teams-store -p teams-auth 
     -p teams-update -- --test-threads=1
 NGTEAMS_KEYCHAIN_TESTS=1 cargo test -p teams-auth --lib keychain   # needs an unlocked login keychain (not over SSH)
 scripts/run-lab-macos.py --build-only                     # lab-marked ngteams and ngteams-webview in target/lab
+scripts/run-lab-macos.py --build-only --server            # ngteams-server and ngteamsctl too, for a srv alias
 ```
 
 The call tests (`teams-media`, and `teams-core --test calls`) open many sockets and load GStreamer. Run them so:
@@ -1580,8 +1581,14 @@ macOS's ⌥/⌘ arrow keys.
 private socket pair, `--shot <name>` saving the run's own windows (`screencapture -l`, which needs the Screen
 Recording permission for the SSH session's process), `--status` and `--stop`; the app serves its control socket where
 `ngteamsctl --lab <alias>` looks for it; runs are short and every process stops with the run. State the lab-contact check before a run of a lab account; a synthetic alias (an `example.invalid`
-account, no tokens) stops at the sign-in window and reaches nobody. Lab devices stay refused on macOS (no device
-sandbox). With `--app`, the runner takes only a lab bundle (below) and takes it out of LaunchServices after the run.
+account, no tokens) stops at the sign-in window and reaches nobody. A `srv-*` alias (`srv-a`, `srv-b`, `srv-c`) is a
+synthetic user on an own server that the runner starts on loopback, as `scripts/run-lab.sh` does on Linux. Its
+data, CA and user passwords are in `.srv-server/` beside the aliases. The runner signs the alias in before the window
+opens, and stops the server when the last srv alias stops. Its lab-contact check is local: the srv users on that
+server. The build makes the sign-in worker in a `cargo build` of its own. In one build with `ngteams`, Cargo turns on
+the calls of `teams-core` for the worker too, and the worker then links GStreamer. The app starts the worker without
+`DYLD_*`, so a development worker that links GStreamer aborts at launch. The runner refuses such a worker. Lab devices
+stay refused on macOS (no device sandbox). With `--app`, the runner takes only a lab bundle (below) and takes it out of LaunchServices after the run.
 On a locked console (the usual state over SSH) `AppKit`'s close animation never ends, so the window server keeps
 listing a window the app has closed as on screen (CGWindowList), a few points larger; an `--app` run turns the lab
 bundle's window animations off while it runs, so check windows opening and closing on such a run.
