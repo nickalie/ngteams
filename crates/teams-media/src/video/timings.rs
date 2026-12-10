@@ -159,10 +159,11 @@ impl Clocks {
 static CLOCKS: Clocks = Clocks::new();
 static LAST: Mutex<Option<Report>> = Mutex::new(None);
 
+// Not `const { .. }`: with the emulated TLS of Android, clippy does not see the `const` and denies the item.
 thread_local! {
-    static TIMED: Cell<bool> = const { Cell::new(false) };
+    static TIMED: Cell<bool> = Cell::default();
     /// The time of the stages timed inside the stage timed now, so that stage leaves them out.
-    static INNER_NS: Cell<u64> = const { Cell::new(0) };
+    static INNER_NS: Cell<u64> = Cell::default();
 }
 
 /// Runs `run`, timed as `stage` when this thread is timed (see the module docs).
