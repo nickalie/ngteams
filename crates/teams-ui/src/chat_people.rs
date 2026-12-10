@@ -410,11 +410,12 @@ impl ChatPeople {
         }
     }
 
-    /// Reads the chat's people (a new group chat's are given), the account first, and asks their presence. A 1:1
-    /// chat the store lists nobody else in has the partner its id names, as the chat list shows it.
+    /// Reads the chat's people (a new group chat's are given), the account first unless it left the chat, and asks
+    /// their presence. A 1:1 chat the store lists nobody else in has the partner its id names, as the chat list shows it.
     fn load(&mut self, mut draft: Vec<Recipient>, cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
         let me = core.me().to_owned();
+        let left = self.left(cx);
         let (chat, of) = (self.chat.clone(), self.of);
         let partner = self.partner.clone();
         // a read again asks only the presence of the people it didn't show before
@@ -440,7 +441,9 @@ impl ChatPeople {
                 mris.push(partner.mri.clone());
                 draft.push(partner);
             }
-            mris.insert(0, me);
+            if !left {
+                mris.insert(0, me.clone());
+            }
             let mut members = Vec::with_capacity(mris.len());
             for mri in &mris {
                 let shown = core.person(mri.clone()).await.map(Shown::of);
@@ -465,7 +468,10 @@ impl ChatPeople {
                 };
                 members.push(person);
             }
-            crate::presence::watch(core.as_ref(), mris.iter().skip(1).filter(|mri| !watched.contains(mri)));
+            crate::presence::watch(
+                core.as_ref(),
+                mris.iter().filter(|mri| **mri != me && !watched.contains(mri)),
+            );
             let _ = this.update(cx, |this, cx| {
                 this.members = members;
                 this.agents = agents;
@@ -483,7 +489,7 @@ impl ChatPeople {
         &self.chat
     }
 
-    /// The chat's people as read, the account first.
+    /// The chat's people as read, the account first unless it left the chat.
     #[must_use]
     pub fn members(&self) -> &[Person] {
         &self.members

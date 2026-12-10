@@ -1062,6 +1062,23 @@ fn shows_talk_left(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
     click(cx, "chat-header-people");
     assert!(cx.debug_bounds("chat-people-leave").is_none());
     assert!(cx.debug_bounds("chat-people-add").is_none());
+    assert_eq!(
+        listed_people(shell, cx),
+        [LAB_B, LAB_C],
+        "Teams lists the others alone, not the account"
+    );
+}
+
+/// All the people the open flyout lists, in order.
+fn listed_people(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<String> {
+    let view = people(shell, cx);
+    cx.update(|_, cx| {
+        view.read(cx)
+            .members()
+            .iter()
+            .map(|person| person.mri.clone())
+            .collect()
+    })
 }
 
 #[test]
