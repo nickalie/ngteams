@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import plistlib
+import signal
 import tempfile
 import unittest
 from unittest import mock
@@ -145,12 +146,42 @@ class SrvAliasTests(unittest.TestCase):
                     mock.patch.object(RUNNER, "srv_stop_unused") as stop_unused, \
                     mock.patch.object(RUNNER.subprocess, "Popen") as popen:
                 if failure is RUNNER.RunEnded:
-                    self.assertEqual(RUNNER.serve("srv-a", 1), 0)
+                    self.assertEqual(RUNNER.serve("srv-a", 1), 1)
                 else:
                     self.assertRaises(type(failure), RUNNER.serve, "srv-a", 1)
                 stop_unused.assert_called_once()
                 popen.assert_not_called()
                 self.assertFalse((self.root / "lab" / ".runs" / "srv-a" / "holder.pid").exists())
+
+    def test_a_signal_in_the_srv_lock_wait_or_preparation_ends_the_run_and_restores_the_handlers(self):
+        self.srv_build()
+        before = {ending: signal.getsignal(ending) for ending in RUNNER.ENDINGS}
+        terminated = lambda *_: os.kill(os.getpid(), signal.SIGTERM)
+        for waiting in ("srv_lock", "srv_prepare"):
+            with self.subTest(waiting=waiting), \
+                    mock.patch.object(RUNNER, "srv_prepare"), \
+                    mock.patch.object(RUNNER, waiting, side_effect=terminated), \
+                    mock.patch.object(RUNNER, "srv_stop_unused") as stop_unused, \
+                    mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                    mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+                self.assertEqual(RUNNER.serve("srv-a", 60), 1)
+                self.assertIn("stopped before its app started", stderr.getvalue())
+                stop_unused.assert_called_once()
+                popen.assert_not_called()
+                self.assertEqual({ending: signal.getsignal(ending) for ending in RUNNER.ENDINGS}, before)
+                self.assertEqual(signal.alarm(0), 0)
+
+    def test_an_app_that_fails_to_start_stops_the_started_broker(self):
+        self.srv_build()
+        broker = mock.Mock(pid=4242, **{"poll.return_value": None})
+        with mock.patch.object(RUNNER, "srv_prepare"), \
+                mock.patch.object(RUNNER, "srv_stop_unused"), \
+                mock.patch.object(RUNNER, "descendants", return_value=[]), \
+                mock.patch.object(RUNNER.subprocess, "Popen", side_effect=[broker, OSError("no app")]):
+            self.assertRaises(OSError, RUNNER.serve, "srv-a", 60)
+        broker.terminate.assert_called_once()
+        self.assertFalse((self.root / "lab" / ".runs" / "srv-a" / "holder.pid").exists())
+        self.assertFalse(signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
     def test_the_server_of_any_checkout_on_the_shared_srv_data_is_the_runner_s(self):
         (RUNNER.srv_dir() / "server.pid").write_text("4242\n")
@@ -250,9 +281,14 @@ class BuiltProgramTests(unittest.TestCase):
                 mock.patch.object(RUNNER.subprocess, "run"):
             self.assertEqual(RUNNER.build(True), 1)
 
-    def test_a_worker_that_links_gstreamer_fails_the_build(self):
-        code, _ = self.built(None, worker_links="\t@rpath/libgstapp-1.0.0.dylib (compatibility version 2809.0.0)\n")
+    def test_a_worker_that_links_gstreamer_fails_the_build_without_a_rebuild(self):
+        with mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+            code, debug = self.built(
+                None, worker_links="\t@rpath/libgstapp-1.0.0.dylib (compatibility version 2809.0.0)\n")
         self.assertEqual(code, 1)
+        self.assertIn("links it again", stderr.getvalue())
+        self.assertNotIn("build again", stderr.getvalue())
+        self.assertIsNone(RUNNER.broken_program(debug / "ngteams-webview"))
 
     def test_a_build_that_left_a_broken_program_fails_and_removes_it_for_a_new_link(self):
         code, debug = self.built("ngteams")
