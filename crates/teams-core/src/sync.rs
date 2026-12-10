@@ -1787,8 +1787,9 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// none stored, or the list's can't be read (it may be newer). A list without one keeps the stored members. A
     /// group chat whose last message is a member event, or that an earlier catch-up kept to be synced again
     /// (`retried`), is read again even at the same roster version, which a leave doesn't move, as a push of it is
-    /// ([`CatchUp::reread_members`]); the account's own leave only takes it out of the people. Channels and the other
-    /// conversations that are no chat or meeting chat keep none.
+    /// ([`CatchUp::reread_members`]). The account's own leave or removal only takes it out of the people, at any
+    /// roster version: the thread it left can't be read. Channels and the other conversations that are no chat or
+    /// meeting chat keep none.
     async fn refresh_members(
         &self,
         store: &mut Store,
@@ -1797,6 +1798,14 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     ) -> Result<(), CatchUpError> {
         if !keeps_members(&listed.kind()) {
             return Ok(());
+        }
+        let group = store_kind(&listed.kind()) == ConversationKind::Group;
+        let member_event = listed.last_message().filter(|last| group && changes_members(last));
+        if member_event
+            .as_ref()
+            .is_some_and(|last| removes(last, self.me.as_str()))
+        {
+            return self.remove_me(store, &listed.id);
         }
         let newer = match (store.roster_version(&listed.id)?, listed.roster_version()) {
             (None, _) => true,
@@ -1808,15 +1817,10 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             let thread = self.waiting(store, reads.thread(&listed.id)).await?;
             return self.store_members(store, &thread);
         }
-        if store_kind(&listed.kind()) != ConversationKind::Group {
-            return Ok(());
+        if member_event.is_some() || (group && retried) {
+            return self.reread_members(store, &listed.id).await;
         }
-        match listed.last_message().filter(changes_members) {
-            Some(last) if removes(&last, self.me.as_str()) => self.remove_me(store, &listed.id),
-            Some(_) => self.reread_members(store, &listed.id).await,
-            None if retried => self.reread_members(store, &listed.id).await,
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -1919,9 +1923,9 @@ fn listing_changed(
     version > stored.version || (unreadable && advances(last_activity, stored.last_activity))
 }
 
-/// Whether `listed` is a thread the store forgot as deleted ([`Store::forget_conversation`]) that the list shows
-/// unchanged since: no newer version and no later last message (the rule [`listing_changed`] keeps for one the account
-/// couldn't read). A version it can't read may be newer: such a listing reads the thread again.
+/// Whether `listed` is a thread the store forgot (deleted, or its history removed; [`Store::forget_conversation`]) that
+/// the list shows unchanged since: no newer version and no later last message (the rule [`listing_changed`] keeps for
+/// one the account couldn't read). A version it can't read may be newer: such a listing reads the thread again.
 fn still_forgotten(store: &Store, listed: &chat::Conversation, version: Option<i64>) -> Result<bool, StoreError> {
     let Some(forgotten) = store.forgotten_thread(&listed.id)? else {
         return Ok(false);

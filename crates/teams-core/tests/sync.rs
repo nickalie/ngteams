@@ -1527,6 +1527,35 @@ async fn a_later_last_activity_under_an_unreadable_version_is_told_as_a_change()
 }
 
 #[tokio::test]
+async fn a_leave_listed_with_a_newer_roster_takes_the_account_out_though_its_thread_is_refused() {
+    let server = MockServer::start().await;
+    // the own server moves the roster version with a leave; the thread the account left is refused
+    let mut left = entry(1001, json!("1001"));
+    left["messagetype"] = json!("ThreadActivity/DeleteMember");
+    left["content"] = json!(format!(
+        "<deletemember><eventtime>1001</eventtime><initiator>{LAB_A}</initiator><target>{LAB_A}</target></deletemember>"
+    ));
+    let listed = json!({
+        "id": CHAT,
+        "version": 5,
+        "lastMessage": left,
+        "threadProperties": {"threadType": "chat", "rosterVersion": 5},
+    });
+    mount_list(&server, vec![listed], "l1").await;
+    refuse_reads(&server, "0def", 403, "AclCheckFailed").await;
+    let mut a = plain_account(&server);
+    a.store
+        .replace_members(CHAT, 1, &[Member::new(LAB_A, None), Member::new(LAB_B, None)])
+        .unwrap();
+
+    let report = a.catch_up.catch_up(&mut a.store).await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    let mris: Vec<String> = a.store.members(CHAT).unwrap().into_iter().map(|m| m.mri).collect();
+    assert_eq!(mris, [LAB_B]);
+    assert!(a.catch_up.take_changes().conversations.contains(&CHAT.to_owned()));
+}
+
+#[tokio::test]
 async fn a_listed_chats_topic_is_stored_as_its_name() {
     const MEETING: &str = "19:meeting_synthetic@thread.v2";
     const BLANK: &str = "19:synthetic-blank@thread.v2";
