@@ -3322,14 +3322,7 @@ where
                 conversation,
                 message_id,
             } => inbox::read_command(&self.store, conversation, message_id)?,
-            Action::CreateChat { others, topic } => {
-                let others: Vec<String> = others.iter().map(|other| other.as_str().to_owned()).collect();
-                let request =
-                    create_chat(self.outbox.me().mri(), &others, topic.as_deref()).ok_or(EngineError::NotAChat)?;
-                // kept as the request names it: trimmed, and none for a 1:1 chat or a blank name
-                let topic = request.topic().map(str::to_owned);
-                Command::CreateChat { others, topic }
-            }
+            Action::CreateChat { others, topic } => self.create_chat_command(&others, topic.as_deref())?,
             Action::AddMembers {
                 conversation,
                 members,
@@ -3359,6 +3352,14 @@ where
             | Action::EndUnreadMark { .. }
             | Action::MarkThreadUnread { .. }) => return Err(not_generic(&other)),
         })
+    }
+
+    fn create_chat_command(&self, others: &[Mri], topic: Option<&str>) -> Result<Command, EngineError> {
+        let others: Vec<String> = others.iter().map(|other| other.as_str().to_owned()).collect();
+        let request = create_chat(self.outbox.me().mri(), &others, topic).ok_or(EngineError::NotAChat)?;
+        // kept as the request names it: trimmed, and none for a 1:1 chat or a blank name
+        let topic = request.topic().map(str::to_owned);
+        Ok(Command::CreateChat { others, topic })
     }
 
     fn activity_undo_command(&self, row: i64) -> Result<Command, EngineError> {
