@@ -407,6 +407,11 @@ name = "qa_mute_chat_window"
 harness = false
 
 [[test]]
+# QA of task 1371: Leave of a group chat and Remove chat history in the app's window over the mock
+name = "qa_leave_chat_window"
+harness = false
+
+[[test]]
 # QA of task 660: Mark as unread from a message's menu and a chat row's menu in the app's window over the mock
 name = "qa_mark_unread_window"
 harness = false
