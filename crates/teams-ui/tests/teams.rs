@@ -1118,38 +1118,48 @@ fn a_reply_in_a_thread_is_marked_unread_from_its_more_options_and_the_mark_ends_
 #[test]
 fn a_thread_marked_unread_keeps_its_mark_while_another_channel_is_shown_and_ends_it_when_it_opens_again() {
     const THEIRS: &str = "1760000300100";
-    let rig = rig();
-    let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
-    click(cx, &format!("replies-{POST}"));
-    hover(cx, THEIRS);
-    click(cx, "message-more");
-    click(cx, "action-mark-unread");
-    assert_eq!(thread_marks(&rig).len(), 1);
+    // the marked thread is open when the channel is left, or was closed before
+    for closed_first in [false, true] {
+        let rig = rig();
+        let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+        click(cx, &format!("replies-{POST}"));
+        hover(cx, THEIRS);
+        click(cx, "message-more");
+        click(cx, "action-mark-unread");
+        assert_eq!(thread_marks(&rig).len(), 1);
+        if closed_first {
+            channel_view(&shell, cx).update(cx, ChannelView::close_thread);
+        }
 
-    // another channel replaces the channel's view while the marked thread is open, then the channel opens again
-    shell.update_in(cx, |shell, window, cx| {
-        shell.open_channel_id(TEAM.to_owned(), window, cx);
-    });
-    shell.update_in(cx, |shell, window, cx| {
-        shell.open_channel_id(CHANNEL.to_owned(), window, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(
-        thread_marks(&rig).len(),
-        1,
-        "a channel opened again does not end a thread's mark"
-    );
-    click(cx, &format!("replies-{POST}"));
-    let (_, again) = thread(&shell, cx).expect("the thread opens again");
-    assert_eq!(last_read_before(&again, cx).as_deref(), Some(THEIRS));
-    assert_eq!(
-        thread_marks(&rig).last(),
-        Some(&Action::MarkThreadUnread {
-            conversation: CHANNEL.to_owned(),
-            post: POST.to_owned(),
-            message_id: None,
-        })
-    );
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_channel_id(TEAM.to_owned(), window, cx);
+        });
+        shell.update_in(cx, |shell, window, cx| {
+            shell.open_channel_id(CHANNEL.to_owned(), window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            thread_marks(&rig).len(),
+            1,
+            "closed first: {closed_first}: a channel opened again does not end a thread's mark"
+        );
+        click(cx, &format!("replies-{POST}"));
+        let (_, again) = thread(&shell, cx).expect("the thread opens again");
+        assert_eq!(
+            last_read_before(&again, cx).as_deref(),
+            Some(THEIRS),
+            "closed first: {closed_first}"
+        );
+        assert_eq!(
+            thread_marks(&rig).last(),
+            Some(&Action::MarkThreadUnread {
+                conversation: CHANNEL.to_owned(),
+                post: POST.to_owned(),
+                message_id: None,
+            }),
+            "closed first: {closed_first}"
+        );
+    }
 }
 
 #[test]

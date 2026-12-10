@@ -2240,20 +2240,28 @@ async fn a_thread_mark_puts_the_reply_chain_bookmark_and_replaces_only_older_mar
 }
 
 #[tokio::test]
-async fn a_thread_mark_answered_with_a_5xx_is_failed_not_sent_again() {
+async fn a_thread_mark_with_no_answer_or_a_5xx_stays_pending_and_goes_out_later() {
     let setup = setup().await;
     let at = format!("/api/chatsvc/amer/v1/users/ME/conversations/{CHAT}/rcmetadata/1760000000001");
     Mock::given(method("PUT"))
         .and(path(at.as_str()))
         .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .with_priority(1)
         .mount(&setup.server)
         .await;
+    answered(&setup, "PUT", &at).await;
     let mut store = setup.open_store();
     let row = enqueue(&mut store, &thread_mark("1760000000001", None)).unwrap();
+    setup.fault(Fault::DropRequest);
 
-    let failed = send(&setup, &mut store, &row).await;
+    for _ in 0..2 {
+        let waiting = send(&setup, &mut store, &row).await;
+        assert_eq!(waiting.state, OutboxState::Pending, "{waiting:?}");
+        setup.clock.store(waiting.not_before.unwrap(), Ordering::SeqCst);
+    }
+    let sent = send(&setup, &mut store, &row).await;
 
-    // a thread's mark has no time: a second send could undo another client's end of it
-    assert_eq!(failed.state, OutboxState::Failed, "{failed:?}");
-    assert_eq!(requests_at(&setup, &at).await.len(), 1);
+    assert_eq!(sent.state, OutboxState::Sent, "{sent:?}");
+    assert_eq!(requests_at(&setup, &at).await.len(), 2, "the 502 and the send");
 }
