@@ -171,7 +171,7 @@ fn answer(window: WindowHandle<KitRoot>, desktop: Entity<Desktop>, cx: &mut App)
                 continue;
             }
             let reply = window
-                .update(cx, |kit, window, cx| on_window(kit, &desktop, verb, window, cx))
+                .update(cx, |kit, window, cx| on_window(kit, verb, window, cx))
                 .unwrap_or_else(|_| "no window".to_owned());
             say(&format!("re {seq} {reply}"));
         }
@@ -179,31 +179,13 @@ fn answer(window: WindowHandle<KitRoot>, desktop: Entity<Desktop>, cx: &mut App)
     .detach();
 }
 
-fn on_window(kit: &KitRoot, desktop: &Entity<Desktop>, verb: &str, window: &mut Window, cx: &mut App) -> String {
+fn on_window(kit: &KitRoot, verb: &str, window: &mut Window, cx: &mut App) -> String {
     let (head, rest) = verb.split_once(' ').unwrap_or((verb, ""));
     let Some(shell) = shell_of(kit, cx) else {
         return "no shell".to_owned();
     };
     match head {
         "state" => state_of(&shell, window, cx).to_string(),
-        "theme" => {
-            let key = if rest == "dark" {
-                teams_ui::theme::DARK_KEY
-            } else {
-                teams_ui::theme::LIGHT_KEY
-            };
-            let model = desktop.read(cx).settings().clone();
-            model.update(cx, |model, cx| {
-                model.change(
-                    move |settings| {
-                        settings.appearance.follow_system = false;
-                        settings.appearance.theme = key;
-                    },
-                    cx,
-                );
-            });
-            "ok".to_owned()
-        }
         "take-focus" => {
             shell.update(cx, |shell, cx| shell.take_focus(window, cx));
             "ok".to_owned()
