@@ -5824,6 +5824,17 @@ async fn a_leave_made_while_a_client_was_closed_reaches_its_people_with_the_next
 
 #[tokio::test]
 async fn a_leave_whose_people_read_failed_in_a_catch_up_is_taken_by_the_next_one() {
+    leave_read_fails_in_a_catch_up(true).await;
+}
+
+#[tokio::test]
+async fn a_leave_whose_people_read_failed_in_a_catch_up_is_taken_by_the_next_one_with_nothing_posted_after() {
+    leave_read_fails_in_a_catch_up(false).await;
+}
+
+/// a leaves while b is closed; b's first catch-up fails to read the people, and its next one, with the chat
+/// listed again when `posted_after` (else kept unsynced and not listed), takes the leave.
+async fn leave_read_fails_in_a_catch_up(posted_after: bool) {
     let lab = Lab::start().await;
     let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
     let dir = Arc::new(tempfile::tempdir().unwrap());
@@ -5855,9 +5866,43 @@ async fn a_leave_whose_people_read_failed_in_a_catch_up_is_taken_by_the_next_one
     assert_eq!(members_of(&b, &chat).await.len(), 3);
     b.shutdown();
 
-    lab.mock.post_as(LAB_C, &chat, "<p>after the leave</p>").unwrap();
+    if posted_after {
+        lab.mock.post_as(LAB_C, &chat, "<p>after the leave</p>").unwrap();
+    }
     let mut b = try_native_in(&lab, LAB_B, How::default(), dir).unwrap();
     b.ready().await;
+    let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];
+    others.sort();
+    assert_eq!(members_of(&b, &chat).await, others);
+    b.shutdown();
+}
+
+#[tokio::test]
+async fn a_leave_whose_people_read_failed_after_its_push_is_taken_by_the_next_catch_up() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut b = native(&lab, LAB_B, How::default());
+    b.ready().await;
+    b.failures_expected = true;
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+
+    // b's read of the people after the leave's push fails
+    lab.mock.refuse_next("GET", &format!("threads/{chat}"), 500).await;
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+    a.shutdown();
+    b.event(|event| matches!(event, Event::Failed { .. }).then_some(()))
+        .await;
+    assert_eq!(members_of(&b, &chat).await.len(), 3);
+    // the chat's newest message is a text, so its listing doesn't tell of the leave
+    lab.mock.post_as(LAB_C, &chat, "<p>after the leave</p>").unwrap();
+    b.event(|event| matches!(event, Event::CaughtUp { .. }).then_some(()))
+        .await;
     let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];
     others.sort();
     assert_eq!(members_of(&b, &chat).await, others);

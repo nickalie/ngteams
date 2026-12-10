@@ -29,10 +29,11 @@
 //!   older pending row of this run acts on the same message (an edit, a delete, a reaction or taking it back, a link's
 //!   preview taken off), for a read receipt or a chat's unread mark, on the same conversation's read horizon, for a
 //!   thread's unread mark, on the same thread's marks, for a group chat's rename, on the same chat's name, for a chat's
-//!   Mute or Unmute, on the same chat's alerts, for the notification settings, on those settings, or, for a status
-//!   follow, on the same person's follow; so a take-back sent while its reaction waits out a `Retry-After` can't be
-//!   undone by the reaction going out after it, nor a newer edit or name by an older one. Rows on anything else go out
-//!   meanwhile; a message post and a new chat wait for nothing.
+//!   Mute or Unmute, on the same chat's alerts, for a leave or a history removal, on the same chat's membership, for
+//!   the notification settings, on those settings, or, for a status follow, on the same person's follow; so a take-back
+//!   sent while its reaction waits out a `Retry-After` can't be undone by the reaction going out after it, nor a newer
+//!   edit or name by an older one. Rows on anything else go out meanwhile; a message post and a new chat wait for
+//!   nothing.
 //! - **Our own message coming back** ([`Outbox::receive`], for a Trouter delivery and a sync alike) is stored once
 //!   (by its id and version) and matched by its `clientmessageid` to its row, which becomes sent with the message's
 //!   id; it may come back before the post's answer does, and the answer then changes nothing. A row a message coming
@@ -1322,7 +1323,12 @@ impl<T: Transport<Error = HttpError>> Outbox<T> {
             | Command::NotificationSetting { .. }
             | Command::StatusFollow { .. }
             | Command::StatusUnfollow { .. }) => self.attempt_settings(command).await,
-            _ => Tried::NotSent("not a command of this kind".to_owned()),
+            Command::Send { .. }
+            | Command::Edit { .. }
+            | Command::Delete { .. }
+            | Command::React { .. }
+            | Command::ReadReceipt { .. }
+            | Command::RemoveLinkPreview { .. } => Tried::NotSent("not a command of this kind".to_owned()),
         }
     }
 

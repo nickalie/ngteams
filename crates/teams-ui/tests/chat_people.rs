@@ -1116,6 +1116,32 @@ fn a_leave_that_did_not_go_keeps_the_dialog_and_says_so() {
 }
 
 #[test]
+fn the_header_menu_open_on_one_chat_is_not_shown_under_the_next_one() {
+    let rig = seeded();
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-more");
+    assert!(cx.debug_bounds("chat-header-leave").is_some());
+    // a notification's click opens another chat, with no mouse-down in the window to close the menu
+    open(&shell, cx, CALL);
+    assert!(cx.debug_bounds("chat-header-more-menu").is_none());
+    assert!(cx.debug_bounds("chat-header-leave").is_none());
+    click(cx, "chat-header-more");
+    assert!(
+        cx.debug_bounds("chat-header-leave").is_some(),
+        "its own menu opens at once"
+    );
+    click(cx, "chat-header-leave");
+    assert!(leave_dialog(cx));
+    click(cx, "chat-leave-ok");
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(
+        matches!(actions.as_slice(), [Action::LeaveChat { conversation }] if conversation == CALL),
+        "{actions:?}"
+    );
+}
+
+#[test]
 fn a_chat_left_offers_remove_chat_history_from_its_header() {
     let rig = seeded();
     let removed = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Sent);

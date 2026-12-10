@@ -11,10 +11,20 @@ use super::*;
 use crate::chat_leave::LeaveKind;
 use crate::chat_list::{leave_item, mark_item, mute_item};
 
-/// The chat header's "More chat options" menu, while it is open.
+/// The chat header's "More chat options" menu, while it is open, with the chat it opened on: it shows only under that
+/// chat's header, as its entries act on that chat.
 #[derive(Default)]
 pub(super) struct More {
-    open: Option<(Entity<PopupMenu>, Subscription)>,
+    open: Option<(String, Entity<PopupMenu>, Subscription)>,
+}
+
+impl More {
+    fn menu_of(&self, chat: &str) -> Option<&Entity<PopupMenu>> {
+        self.open
+            .as_ref()
+            .filter(|(on, ..)| on == chat)
+            .map(|(_, menu, _)| menu)
+    }
 }
 
 impl Shell {
@@ -29,9 +39,9 @@ impl Shell {
         }
         let button = icon_button("chat-header-more", Glyph::ELLIPSIS, crate::chat_list::MORE_CHAT_OPTIONS)
             .small()
-            .selected(self.header_more.open.is_some())
+            .selected(self.header_more.menu_of(id).is_some())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_header_more(window, cx)));
-        let menu = self.header_more.open.as_ref().map(|(menu, _)| {
+        let menu = self.header_more.menu_of(id).map(|menu| {
             div().absolute().top(gpui::relative(1.0)).right_0().child(
                 gpui::deferred(
                     gpui::anchored()
@@ -57,11 +67,12 @@ impl Shell {
 
     /// Opens the open chat's "More chat options" menu, or closes it.
     pub fn toggle_header_more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.header_more.open.take().is_some() {
-            cx.notify();
+        let open = self.header_more.open.take();
+        cx.notify();
+        let Main::Chat(id) = &self.main else { return };
+        if open.is_some_and(|(on, ..)| on == *id) {
             return;
         }
-        let Main::Chat(id) = &self.main else { return };
         let Some(row) = self.list.read(cx).row(id) else { return };
         if self.core.read_only() {
             return;
@@ -81,6 +92,7 @@ impl Shell {
 
     fn open_header_more(&mut self, shown: HeaderMore, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
+        let on = shown.chat.clone();
         let menu = PopupMenu::build(window, cx, move |menu, _, _| {
             let HeaderMore {
                 chat,
@@ -117,7 +129,7 @@ impl Shell {
             cx.notify();
         });
         menu.focus_handle(cx).focus(window, cx);
-        self.header_more.open = Some((menu, dismissed));
+        self.header_more.open = Some((on, menu, dismissed));
         cx.notify();
     }
 

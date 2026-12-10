@@ -1738,15 +1738,24 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         Ok(())
     }
 
-    /// A group chat's members read again after a push said someone joined or left it: the service may leave its
-    /// `rosterVersion` where it was, so a roster of the same version that names other people replaces the stored one.
+    /// Stored chat `id`'s members read again as a thread. A leave may not move the `rosterVersion`, so a roster of
+    /// the stored version that names other people replaces the stored one too. A failed read keeps the chat to be
+    /// synced again ([`Store::set_unsynced`]), so the next catch-up reads it again.
     ///
     /// # Errors
     ///
     /// [`CatchUpError::Read`] when the read fails, [`CatchUpError::Store`] when the store does.
     pub(crate) async fn reread_members(&self, store: &mut Store, id: &str) -> Result<(), CatchUpError> {
         let reads = ChatReads::new(&self.client);
-        let thread = self.waiting(store, reads.thread(id)).await?;
+        let thread = match self.waiting(store, reads.thread(id)).await {
+            Ok(thread) => thread,
+            Err(error) => {
+                if let Err(kept) = store.set_unsynced(id) {
+                    log::warn!("catch-up: chat {id} can't be kept to read its people again: {kept}");
+                }
+                return Err(error.into());
+            }
+        };
         self.put_roster(store, &thread, Store::refresh_members)
     }
 
