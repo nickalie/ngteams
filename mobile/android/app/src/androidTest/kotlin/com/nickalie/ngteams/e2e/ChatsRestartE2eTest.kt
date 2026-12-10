@@ -16,8 +16,9 @@ import org.junit.runner.RunWith
 private const val STORE_MILLIS = 3_000L
 
 /**
- * A new process after [ChatScenariosE2eTest]: the chat list of the shown account comes from the store at once, with
- * the newest chats and the preview of the last message.
+ * A new process after [ChatScenariosE2eTest]: the chat list of the shown account shows within [STORE_MILLIS], with the
+ * newest chats and the preview of the last message. The server stays on, so a quick catch-up can also show these
+ * rows: the test does not prove that they come from the store.
  */
 @RunWith(AndroidJUnit4::class)
 class ChatsRestartE2eTest {
@@ -25,7 +26,7 @@ class ChatsRestartE2eTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun aNewProcessShowsTheChatListFromTheStoreAtOnce() {
+    fun aNewProcessShowsTheChatListQuickly() {
         compose.waitForTag("accounts")
         compose.waitForShown("Alex Example")
         compose.waitUntil(STORE_MILLIS) {

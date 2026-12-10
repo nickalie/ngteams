@@ -1,7 +1,7 @@
 //! A thread's own events as the lines of a chat (`teams_app::chat_text::thread_event`), in the desktop's words. Made-up
 //! data only.
 
-use teams_app::chat_text::{Naming, event_people, thread_event};
+use teams_app::chat_text::{Naming, ThreadEvent, event_people, thread_event};
 
 const ME: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
 const BEN: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
@@ -29,9 +29,13 @@ impl Naming for Names {
     }
 }
 
-/// The line of an event; empty for no line.
+/// The line of an event; empty for an event that Teams hides, "?" for one that this build does not read.
 fn line(kind: &str, content: &str, conversation: &str) -> String {
-    thread_event(kind, content, conversation, &Names).unwrap_or_default()
+    match thread_event(kind, content, conversation, &Names) {
+        Some(ThreadEvent::Line(text)) => text,
+        Some(ThreadEvent::Hidden) => String::new(),
+        None => "?".to_owned(),
+    }
 }
 
 fn members(mris: &[&str], temp: bool) -> String {
@@ -176,7 +180,7 @@ fn additions_are_worded_as_in_teams() {
     assert_eq!(line(kind, &add(BEN, &[BOT], ""), GROUP), "");
     // with no initiator it is a shape that no capture showed
     let unknown = format!("<addmember><eventtime>1</eventtime><target>{BEN}</target></addmember>");
-    assert_eq!(line(kind, &unknown, GROUP), "");
+    assert_eq!(line(kind, &unknown, GROUP), "?");
 }
 
 #[test]
@@ -234,16 +238,37 @@ fn the_chats_name_is_worded_as_in_teams() {
 }
 
 #[test]
-fn other_events_are_no_line() {
-    assert_eq!(line("ThreadActivity/RoleUpdate", "<roleupdate/>", GROUP), "");
+fn a_meeting_s_chat_policy_and_an_app_added_are_worded_as_in_teams() {
     assert_eq!(
         line(
             "ThreadActivity/MeetingPolicyUpdated",
-            "<meetingpolicyupdated><initiator>x</initiator><value>ChatEnabled</value></meetingpolicyupdated>",
+            "<meetingpolicyupdated><initiator>x</initiator><value>ChatDisabled</value></meetingpolicyupdated>",
             MEETING
         ),
-        ""
+        "Chat has been turned off for this meeting."
     );
+    let app = |by: &str| {
+        format!(
+            "<addcustomapp><initiator>{by}</initiator><target>made-up-app</target><targetname>Workflows</targetname></addcustomapp>"
+        )
+    };
+    assert_eq!(
+        line("ThreadActivity/AddCustomApp", &app(BEN), GROUP),
+        "Ben Bee added Workflows here. Try an action below to see how it works."
+    );
+    assert_eq!(
+        line("ThreadActivity/AddCustomApp", &app(ME), GROUP),
+        "You added Workflows here. Try an action below to see how it works."
+    );
+    assert_eq!(event_people("ThreadActivity/AddCustomApp", &app(BEN)), vec![BEN]);
+}
+
+#[test]
+fn an_event_this_build_does_not_read_is_told_apart_from_a_hidden_one() {
+    assert_eq!(line("ThreadActivity/RoleUpdate", "<roleupdate/>", GROUP), "?");
+    assert_eq!(line("ThreadActivity/AddMember", "<addmember/>", GROUP), "?");
+    assert_eq!(line("RichText/Html", "<p>hi</p>", GROUP), "?");
+    assert_eq!(line("ThreadActivity/AddMember", &add(BEN, &[BOT], ""), GROUP), "");
 }
 
 #[test]

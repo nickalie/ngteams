@@ -27,7 +27,10 @@
 #[path = "../tests/support/own_server.rs"]
 mod own_server;
 
-#[expect(dead_code, reason = "the harness reads no MRI and sends no plain rich text")]
+#[expect(
+    dead_code,
+    reason = "the harness reads no MRI, sends no plain rich text and adds no member"
+)]
 #[path = "../tests/support/peer.rs"]
 mod peer;
 
@@ -151,11 +154,7 @@ struct Acts {
 
 impl Acts {
     fn send(&mut self, text: &str) -> Result {
-        let id = self.write(Action::Send {
-            conversation: self.chat.clone(),
-            text: MessageText::plain(text)?,
-        })?;
-        self.last = Some(id);
+        self.last = Some(self.peer.send(&self.chat, text)?);
         Ok(())
     }
 
@@ -190,22 +189,12 @@ impl Acts {
     }
 
     fn chats(&mut self, count: &str) -> Result {
-        let others: Vec<Mri> = self
-            .server_users
-            .iter()
-            .map(|other| Mri::new(format!("8:orgid:{other}")))
-            .collect();
+        let others = self.server_users.each_ref().map(String::as_str);
         for _ in 0..count.parse::<usize>()? {
             self.made += 1;
             let at = self.made;
-            let chat = self.write(Action::CreateChat {
-                others: others.clone(),
-                topic: Some(format!("Made-up chat {at}")),
-            })?;
-            self.write(Action::Send {
-                conversation: chat,
-                text: MessageText::plain(&format!("Made-up chat {at} says hello"))?,
-            })?;
+            let chat = self.peer.group_with(&others, Some(&format!("Made-up chat {at}")))?;
+            self.peer.send(&chat, &format!("Made-up chat {at} says hello"))?;
         }
         Ok(())
     }
@@ -218,10 +207,10 @@ impl Acts {
         Ok(())
     }
 
-    /// Writes `action` as the peer; the id that the server gave.
-    fn write(&self, action: Action) -> Result<String> {
-        let done = futures_executor::block_on(self.peer.requests().write(action))?;
-        Ok(done.message_id.unwrap_or_default())
+    /// Writes `action` as the peer.
+    fn write(&self, action: Action) -> Result {
+        futures_executor::block_on(self.peer.requests().write(action))?;
+        Ok(())
     }
 }
 

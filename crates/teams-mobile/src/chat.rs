@@ -11,8 +11,9 @@
 //!   messages within 5 minutes of each other under one name and time. A message shows its sanitized rich text
 //!   ([`crate::rich`]), "Edited" once edited, "This message was deleted" once deleted. A meeting's start or end, a
 //!   recording's state and a transcript show as a line in Teams' words, and so do a thread's own events (members
-//!   added, joined, left or removed, the chat renamed: `chat_text::thread_event`). A call's records are not shown
-//!   yet; any other type that this build does not show says so.
+//!   added, joined, left or removed, the chat renamed, a meeting chat's chat policy, an app added:
+//!   `chat_text::thread_event`). A call's records and the events that Teams hides are not shown; any other type that
+//!   this build does not show says so.
 //! - **Read receipts** ([`ChatView::read`]): with the "send read receipts" switch on, the app calls it while the chat
 //!   shows at its newest message. The account's read horizon moves to the newest message from someone else after it,
 //!   one at a time. A chat that was marked unread when it opened loses its mark. Once the store shows the new horizon,
@@ -24,7 +25,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use teams_app::chat_text::{
-    self, Clock, DELETED, GROUP_MS, Naming as EventNaming, Preview, event_people, thread_event, unnamed,
+    self, Clock, DELETED, GROUP_MS, Naming as EventNaming, Preview, ThreadEvent, event_people, thread_event, unnamed,
 };
 use teams_core::engine::{Action, EngineRequests};
 use teams_core::{ChatListing, NOTES};
@@ -353,34 +354,31 @@ impl ChatView {
     }
 
     /// The names of the senders of `messages` and of the people that their thread events name, each asked one time:
-    /// the profile's, else the name the message gave; someone with neither is left out.
+    /// the profile's, else the name a message of theirs gave; someone with neither is left out. The senders come
+    /// first, so that the name a sender's message gave is not lost when an event names that sender too.
     async fn names(&self, messages: &[Message]) -> HashMap<String, String> {
+        let senders = messages.iter().filter_map(|message| {
+            let carried = message.sender_name.clone().filter(|name| !name.trim().is_empty());
+            message.sender.clone().map(|sender| (sender, carried))
+        });
+        let in_events = messages
+            .iter()
+            .flat_map(|message| event_people(&message.message_type, &message.content))
+            .map(|mri| (mri, None));
         let mut names = HashMap::new();
         let mut asked = std::collections::HashSet::new();
-        for message in messages {
-            let carried = message.sender_name.clone().filter(|name| !name.trim().is_empty());
-            let in_event = event_people(&message.message_type, &message.content)
-                .into_iter()
-                .map(|mri| (mri, None));
-            let people = message
-                .sender
-                .clone()
-                .map(|sender| (sender, carried))
-                .into_iter()
-                .chain(in_event);
-            for (mri, carried) in people {
-                if !asked.insert(mri.clone()) {
-                    continue;
-                }
-                let name = self
-                    .requests
-                    .person(mri.clone())
-                    .await
-                    .ok()
-                    .and_then(|person| person.name)
-                    .or(carried);
-                names.extend(name.map(|name| (mri, name)));
+        for (mri, carried) in senders.chain(in_events) {
+            if !asked.insert(mri.clone()) {
+                continue;
             }
+            let name = self
+                .requests
+                .person(mri.clone())
+                .await
+                .ok()
+                .and_then(|person| person.name)
+                .or(carried);
+            names.extend(name.map(|name| (mri, name)));
         }
         names
     }
@@ -784,17 +782,18 @@ fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
         })]));
     }
     if message.message_type.starts_with("ThreadActivity/") {
-        return thread_event(&message.message_type, &message.content, context.conversation, context).map(Body::Event);
+        return match thread_event(&message.message_type, &message.content, context.conversation, context) {
+            Some(ThreadEvent::Line(text)) => Some(Body::Event(text)),
+            Some(ThreadEvent::Hidden) => None,
+            // the thread's own: a line, never a message from a sender
+            None => Some(Body::Event(chat_text::UNSUPPORTED.to_owned())),
+        };
     }
     match chat_text::system_preview(&message.message_type, &message.content, context.conversation) {
         Preview::Said(text) => Some(Body::Event(text)),
         // a call's record: the desktop draws it as a line of its own (a later part here)
         Preview::Skipped if message.message_type.starts_with("Event/") || is_call_media(&message.message_type) => None,
-        Preview::Skipped => Some(Body::Blocks(vec![line(Span {
-            text: chat_text::UNSUPPORTED.to_owned(),
-            marks: vec![Mark::Italic],
-            ..Span::default()
-        })])),
+        Preview::Skipped => Some(unsupported()),
         Preview::Text => {
             let text = with_everyone_shown(parse_html(&message.content), message.properties.as_deref());
             let shown = blocks(&text, context.clock);
@@ -810,6 +809,15 @@ fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
             })]))
         }
     }
+}
+
+/// The italic line of a message that this build does not show.
+fn unsupported() -> Body {
+    Body::Blocks(vec![line(Span {
+        text: chat_text::UNSUPPORTED.to_owned(),
+        marks: vec![Mark::Italic],
+        ..Span::default()
+    })])
 }
 
 /// One line of one span.

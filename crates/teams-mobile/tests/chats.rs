@@ -25,6 +25,7 @@ use teams_proto::chat::{List, Marks, Node, Quote};
 const ONE: &str = "one@example.test";
 const CLEO: &str = "cleo@example.test";
 const PEER: &str = "peer@example.test";
+const DEE: &str = "dee@example.test";
 const WAIT: Duration = Duration::from_secs(60);
 
 fn clock() -> ClockRecord {
@@ -42,7 +43,7 @@ fn clock() -> ClockRecord {
 /// read receipts on; its running session; the peer's client.
 struct World {
     _dir: tempfile::TempDir,
-    _server: OwnServer,
+    server: OwnServer,
     mobile: std::sync::Arc<Mobile>,
     session: std::sync::Arc<AccountSession>,
     peer: Peer,
@@ -75,7 +76,7 @@ fn world(receipts: bool) -> TestResult<World> {
     let peer = Peer::start(&server, PEER, "Peer Example")?;
     Ok(World {
         _dir: dir,
-        _server: server,
+        server,
         mobile,
         session,
         peer,
@@ -435,5 +436,24 @@ fn the_notes_chat_s_header_names_the_account_as_its_row_does() -> TestResult {
     assert_eq!(page.header.faces.len(), 1);
     assert!(!page.header.faces[0].initials.is_empty());
     assert!(!page.header.muted);
+    Ok(())
+}
+
+#[test]
+fn a_thread_s_event_names_someone_who_never_wrote_in_the_chat() -> TestResult {
+    let world = world(true)?;
+    let dee = world.server.add_user(DEE, "Dee Example")?;
+    let group = world
+        .peer
+        .group_with(&[&world.one, &world.cleo], Some("Made-up additions"))?;
+    world.peer.send(&group, "Before the addition")?;
+    world.peer.add_to(&group, &[&dee])?;
+    let view = world.session.open_chat(group);
+    let added = "Peer Example added Dee Example to the chat.";
+    page_until(&view, |page| {
+        page.items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Event { text, .. } if text == added))
+    })?;
     Ok(())
 }

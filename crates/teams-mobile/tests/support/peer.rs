@@ -7,7 +7,7 @@ use teams_app::signin;
 use teams_auth::authz::Region;
 use teams_auth::secrets::{MemorySecretStore, Secret};
 use teams_core::engine::{Action, EngineRequests};
-use teams_core::{CallFloor, Transient, account};
+use teams_core::{CallFloor, ChatHistory, Transient, account};
 use teams_proto::chat::{MessageText, Node, RichText};
 use teams_proto::{Mri, PastedFormat, PastedPicture, sent_picture};
 
@@ -101,7 +101,8 @@ impl Peer {
         Ok(created.message_id.ok_or("the new chat's id")?)
     }
 
-    pub fn send(&self, chat: &str, text: &str) -> Result {
+    /// Sends `text` as one message; its id.
+    pub fn send(&self, chat: &str, text: &str) -> Result<String> {
         self.send_text(chat, MessageText::plain(text)?)
     }
 
@@ -111,7 +112,8 @@ impl Peer {
             nodes,
             truncated: false,
         };
-        self.send_text(chat, MessageText::new(text, [])?)
+        self.send_text(chat, MessageText::new(text, [])?)?;
+        Ok(())
     }
 
     /// Uploads [`PNG`] to the chat's media and sends it as a message with `caption` before it.
@@ -134,12 +136,26 @@ impl Peer {
         )
     }
 
-    fn send_text(&self, chat: &str, text: MessageText) -> Result {
+    fn send_text(&self, chat: &str, text: MessageText) -> Result<String> {
         let sent = futures_executor::block_on(self.requests.write(Action::Send {
             conversation: chat.to_owned(),
             text,
         }))?;
-        sent.message_id.ok_or("the server took no message")?;
+        Ok(sent.message_id.ok_or("the server took no message")?)
+    }
+
+    /// Adds the users of object ids `others` to the group chat `chat`, without its history.
+    pub fn add_to(&self, chat: &str, others: &[&str]) -> Result {
+        futures_executor::block_on(
+            self.requests.write(Action::AddMembers {
+                conversation: chat.to_owned(),
+                members: others
+                    .iter()
+                    .map(|other| Mri::new(format!("8:orgid:{other}")))
+                    .collect(),
+                history: ChatHistory::None,
+            }),
+        )?;
         Ok(())
     }
 

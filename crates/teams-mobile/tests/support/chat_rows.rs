@@ -165,10 +165,16 @@ fn a_message_shows_its_text_or_what_it_is() {
         message("9", BEN, NOW, "RichText/Media_CallLogTranscript", r#"{"CallId":"c-1"}"#),
         message("10", BEN, NOW, "Poll/Made-up", "<poll/>"),
     ];
-    let shown = items(CHAT, &messages, (None, None));
-    let shown = rows(&shown);
+    let shown_items = items(CHAT, &messages, (None, None));
+    let shown = rows(&shown_items);
     let ids: Vec<&str> = shown.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, vec!["1", "2", "3", "4", "6", "10"]);
+    // a thread's event of a shape that no capture showed is a line that says so
+    assert!(
+        shown_items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Event { id, text, .. } if id == "8" && text == "This message can't be shown here"))
+    );
     assert_eq!(first_text(shown[5]).0, "This message can't be shown here");
     assert_eq!(first_text(shown[0]), ("This message was deleted", &[Mark::Italic][..]));
     assert!(!shown[0].edited && shown[1].edited);
@@ -206,13 +212,15 @@ fn a_thread_s_own_event_is_a_line_in_teams_words() {
     let renamed = format!("<topicupdate><initiator>{BEN}</initiator><value>Lunch</value></topicupdate>");
     let added = format!("<addmember><initiator>{ME}</initiator><target>{CLEO}</target></addmember>");
     let left = format!("<deletemember><initiator>{BEN}</initiator><target>{BEN}</target></deletemember>");
+    let bot = format!("<addmember><initiator>{BEN}</initiator><target>28:made-up-bot</target></addmember>");
     let messages = [
         text("1", BEN, NOW - 2 * MINUTE),
         message("2", CHAT, NOW - MINUTE, "ThreadActivity/TopicUpdate", &renamed),
         message("3", CHAT, NOW - MINUTE, "ThreadActivity/AddMember", &added),
         message("4", CHAT, NOW - MINUTE, "ThreadActivity/DeleteMember", &left),
         message("5", CHAT, NOW - MINUTE, "ThreadActivity/RoleUpdate", "<roleupdate/>"),
-        text("6", BEN, NOW),
+        message("6", CHAT, NOW - MINUTE, "ThreadActivity/AddMember", &bot),
+        text("7", BEN, NOW),
     ];
     let shown = items(CHAT, &messages, (None, None));
     let lines: Vec<&str> = shown
@@ -228,6 +236,7 @@ fn a_thread_s_own_event_is_a_line_in_teams_words() {
             "Ben Bee changed the group name to Lunch.",
             "You added Unknown user to the chat.",
             "Ben Bee left the chat.",
+            "This message can't be shown here",
         ]
     );
     // an event ends a group

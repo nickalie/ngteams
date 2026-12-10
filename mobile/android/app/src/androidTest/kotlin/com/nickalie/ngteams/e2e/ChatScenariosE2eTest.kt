@@ -90,17 +90,20 @@ class ChatScenariosE2eTest {
     fun b_anEditAndADeleteOfThePeerShowInTheOpenChat() {
         showAlexChats()
         open("Sam Example")
+        // the first message comes after the "New messages" divider with a header; the next one continues its group
+        Harness.peerDoes("send A made-up message before the edit")
         Harness.peerDoes("send A made-up message to edit")
         compose.waitUntil(CHAT_MILLIS) { inChat("A made-up message to edit") }
         Harness.peerDoes("edit The made-up message after the edit")
         compose.waitUntil(CHAT_MILLIS) { inChat("The made-up message after the edit") }
-        // the edited message continues the group of Sam: its mark is under its bubble, not in a header
+        // the edited message has no header: its mark is under its bubble
         check(
             exists(
                 hasTestTag("message") and hasAnyDescendant(hasText("The made-up message after the edit")) and
-                    hasAnyDescendant(hasTestTag("message-edited")),
+                    hasAnyDescendant(hasTestTag("message-edited")) and
+                    !hasAnyDescendant(hasTestTag("message-sender")),
             ),
-        ) { "the edited message shows no \"Edited\" mark" }
+        ) { "the edited message without a header shows no \"Edited\" mark under its bubble" }
         compose.shot("chat-edited")
         Harness.peerDoes("delete")
         compose.waitUntil(CHAT_MILLIS) { inChat("This message was deleted") }
@@ -164,9 +167,13 @@ class ChatScenariosE2eTest {
         Harness.peerDoes("mute")
         compose.waitUntil(CHAT_MILLIS) { railCount(0) == before - 1 }
         Harness.peerDoes("send A made-up message to the muted chat")
+        // the list of Alex shows the message, so the account of the count has it; the rail counts only another account
+        compose.onNodeWithTag("rail-account-0").performClick()
+        compose.waitForShown("Alex Example")
         compose.waitUntil(CHAT_MILLIS) { rowOf("A made-up message to the muted chat") }
-        compose.waitForIdle()
-        SystemClock.sleep(SETTLE_MS)
+        compose.onNodeWithTag("rail-account-1").performClick()
+        compose.waitForShown("Sam Example")
+        compose.waitUntil(CHAT_MILLIS) { rowOf("Alex Example") }
         assertEquals(before - 1, railCount(0))
         compose.shot("chats-muted-not-counted")
 

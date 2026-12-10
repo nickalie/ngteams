@@ -450,7 +450,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   show in the open chat. A rotation keeps the open chat, and the back gesture closes it. A long list scrolls, and a new
   message moves its chat to the top. The second account has its own list. A muted chat leaves the rail's unread count.
   A rename of a group chat shows in the list and the header.
-- `ChatsRestartE2eTest`: in a new process, the chat list comes from the store at once.
+- `ChatsRestartE2eTest`: in a new process, the chat list shows within 3 s (from the store or from a quick catch-up:
+  the server stays on).
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.
