@@ -302,17 +302,14 @@ fn reacts(world: &World, view: &ChatView, chat: &str, hello: &str) -> TestResult
         }
     };
     set(true)?;
-    let page = page_until(view, |page| {
-        messages(page)
-            .iter()
-            .any(|message| message.id == hello && message.reactions.iter().any(|chip| chip.key == "like" && chip.mine))
-    })?;
+    // the reaction went out on its first attempt, so the chat was read again before `react` returned
+    let page = within(view.page(clock()))??;
     let chip = messages(&page)
         .into_iter()
         .find(|message| message.id == hello)
         .and_then(|message| message.reactions.first().cloned())
         .ok_or("the chip")?;
-    assert_eq!((chip.count, chip.glyph.as_str()), (1, "\u{1f44d}"));
+    assert_eq!((chip.count, chip.glyph.as_str(), chip.mine), (1, "\u{1f44d}", true));
     within(view.react(hello.to_owned(), "like".to_owned()))??;
     set(false)
 }

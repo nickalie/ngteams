@@ -1,6 +1,7 @@
 //! What an open chat writes, as the desktop's box and message actions write it (`teams_ui::compose`,
-//! `teams_ui::chat_view`). Every write goes out through the engine's outbox ([`EngineRequests::write`]), its only write
-//! path; nothing here builds a request or sends one again on its own.
+//! `teams_ui::chat_view`). Every write goes out through the engine's outbox
+//! ([`teams_core::engine::EngineRequests::write`]), its only write path; nothing here builds a request or sends one
+//! again on its own.
 //!
 //! - **Send** ([`ChatView::send`]): the box's draft ([`crate::compose`]), with a reply's quote of the message it
 //!   answers. A draft that `teams-proto` refuses comes back as [`MobileError::Refused`] with the reason, which the box
@@ -8,6 +9,8 @@
 //! - **Edit** ([`ChatView::edit_draft`], [`ChatView::edit`]): the message's text loaded into the box, and sent back
 //!   with the quote it keeps. **Delete** ([`ChatView::delete`]): the account's own message, soft-deleted.
 //! - **React** ([`ChatView::react`]): sets the account's reaction, or takes it back when the account set it already.
+//!   When its first attempt goes out, the chat is read again, because the store has the account's own reaction only
+//!   from a read or from a delivery of the message, and a delivery may not come.
 //! - **Mentions** ([`ChatView::mention_candidates`]): the chat's work accounts (the account left out) whose name holds what
 //!   was typed after `@`, at most [`PICKER_MAX`], each with their presence, then Everyone in a group chat of at most
 //!   [`EVERYONE_MAX_MEMBERS`] people, as the web client's picker lists them.
@@ -18,15 +21,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub use teams_app::compose::{EVERYONE_LABEL, EVERYONE_MAX_MEMBERS, PICKER_MAX, TYPING_EVERY};
 use teams_app::compose::{NAME_POLL, NAME_WAIT};
 use teams_core::Transient;
-use teams_core::engine::{Action, EngineRequests};
+use teams_core::engine::Action;
 use teams_proto::chat::{ComposeError, EVERYONE_MENTION_NAME, MessageText};
 use teams_proto::is_group_chat_id;
-use teams_store::{Message, OutboxEntry, OutboxState};
+use teams_store::{Message, OutboxState};
 
 use crate::chat::{ChatView, Extras};
 use crate::chats::{Face, Presence};
@@ -34,9 +37,6 @@ use crate::compose::{Draft, draft_of, mentioned, message_of, preview_of, quote_o
 use crate::error::MobileError;
 use crate::reactions::{ReactionChoice, chips, quick_reactions};
 use crate::writes::notes_of;
-
-/// How long the chat waits for a reaction's row to go out before it gives up on reading the chat again.
-const SETTLE_WAIT: Duration = Duration::from_secs(60);
 
 /// When each chat of a session last sent typing.
 pub(crate) type Typed = Arc<Mutex<HashMap<String, Instant>>>;
@@ -265,7 +265,8 @@ impl ChatView {
         .await
     }
 
-    /// Sets the account's reaction `key` on `message_id`, or takes it back when the account set it already.
+    /// Sets the account's reaction `key` on `message_id`, or takes it back when the account set it already, and reads
+    /// the chat again when it went out (see the module docs).
     ///
     /// # Errors
     /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
@@ -294,8 +295,9 @@ impl ChatView {
                 }
             })
             .await?;
-        let (requests, conversation) = (self.requests.clone(), self.conversation.clone());
-        self.teller.runtime.spawn(read_when_sent(requests, conversation, row));
+        if row.state == OutboxState::Sent {
+            let _ = self.requests.sync_conversation(self.conversation.clone()).await;
+        }
         Ok(())
     }
 
@@ -397,47 +399,9 @@ impl ChatView {
     }
 }
 
-/// Reads the chat again once the reaction `row` went out: the account's store has its own reaction only from a read
-/// or a delivery of the message, and a delivery may not come.
-async fn read_when_sent(requests: EngineRequests, conversation: String, row: OutboxEntry) {
-    let look = |id| {
-        let requests = requests.clone();
-        async move { requests.outbox_entry(id).await.ok().flatten() }
-    };
-    let read = || async {
-        let _ = requests.sync_conversation(conversation).await;
-    };
-    read_once_out(row, SETTLE_WAIT, look, read).await;
-}
-
-/// Calls `read` once `row` went out within `wait`; `look` reads the row as it now stands, none when it cannot.
-async fn read_once_out<F, Looked, R, Read>(mut row: OutboxEntry, wait: Duration, look: F, read: R)
-where
-    F: Fn(i64) -> Looked,
-    Looked: Future<Output = Option<OutboxEntry>>,
-    R: FnOnce() -> Read,
-    Read: Future<Output = ()>,
-{
-    let deadline = tokio::time::Instant::now() + wait;
-    while matches!(row.state, OutboxState::Pending | OutboxState::Sending) && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(NAME_POLL).await;
-        match look(row.id).await {
-            Some(now) => row = now,
-            None => return,
-        }
-    }
-    if row.state == OutboxState::Sent {
-        read().await;
-    }
-}
-
 /// The text of a message post's draft for a new chat ([`crate::new_chat`]).
 pub(crate) fn first_message(draft: &Draft) -> Result<MessageText, MobileError> {
     message_of(draft, &[])
         .map_err(|error| refused(&error))?
         .ok_or_else(empty)
 }
-
-#[cfg(test)]
-#[path = "../tests/support/chat_writes_settle.rs"]
-mod tests;
