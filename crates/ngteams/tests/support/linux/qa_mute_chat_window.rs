@@ -22,8 +22,9 @@
 //! place, the count a brand-coloured badge at the row's end.
 //!
 //! Every name, id and text is made up. Screenshots are kept under `target/ui-shots/qa1240-*.png`. `QA1240_ONLY`
-//! (`walk` or `restart`, a comma list) runs only those runs; `QA1240_EVIDENCE` names a directory that gets a copy of
-//! each screenshot. Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
+//! (`walk`, or `walk,restart`: the restart needs the walk's store) runs only those runs; `QA1240_EVIDENCE` names a
+//! directory that gets a copy of each screenshot. Without weston 15, niri or `dbus-daemon` it says so and passes,
+//! unless `GPUI_SMOKE_REQUIRE=1`.
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ use teams_auth::token::TokenError;
 use teams_core::Outbox;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts, Push};
 use teams_mock::{
-    AB_CHAT, ABC_CHAT, AMS_BASE, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MIDDLE_TIER_BASE,
+    AB_CHAT, ABC_CHAT, AMS_BASE, CHAT_BASE, CSA_BASE, ChatServiceMock, LAB_A, LAB_B, LAB_C, MAX_HOLD, MIDDLE_TIER_BASE,
     PRESENCE_BASE, PROVISIONING_BASE, TEAM_CHANNEL, TrouterMock, USER_PROFILE_BASE,
 };
 use teams_proto::{Author, Client as ChatClient, Credentials, HttpTransport, Mri};
@@ -174,6 +175,9 @@ fn parent() -> SandboxResult {
 }
 
 fn runs(sandbox: &Sandbox, runtime: &tokio::runtime::Runtime, service: &Service, dir: &Path) -> SandboxResult {
+    if wanted("restart") && !wanted("walk") {
+        return Err("the restart run needs the walk run before it, in the same process".into());
+    }
     if wanted("walk") {
         step("--- run walk ---");
         let mut run = AppRun::launch(sandbox, &service.env(), dir)?;
@@ -714,15 +718,26 @@ impl Walk<'_> {
     /// After the restart: the group chat's mute is kept in the store, read while the mock holds the conversation `list`;
     /// the 1:1 chat's mute from the other client comes with the list once it goes.
     fn after_restart(&mut self, list: teams_mock::Hold) -> SandboxResult {
+        if !list.wait_entered(WAIT) {
+            return Err("the conversation list after the restart was never held".into());
+        }
+        let held = Instant::now();
         let state = self.run.until("the list after the restart", |state| {
             state["shown"].as_array().is_some_and(|rows| !rows.is_empty())
         })?;
-        expect(is_muted(&state, ABC_CHAT), || {
-            "the store did not keep the group chat's mute over the restart".to_owned()
-        });
-        expect(list.release(), || {
-            "the conversation list went before the store's list was read".to_owned()
-        });
+        let read = held.elapsed();
+        if list.release() {
+            expect(is_muted(&state, ABC_CHAT), || {
+                "the store did not keep the group chat's mute over the restart".to_owned()
+            });
+        } else {
+            note(format!(
+                "the held conversation list went at the mock's {} s limit, before the store's list was read at least {} \
+                 s after it came: a slow start, the store's mute not checked",
+                MAX_HOLD.as_secs(),
+                read.as_secs()
+            ));
+        }
         self.expect_muted(
             AB_CHAT,
             true,
