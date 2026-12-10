@@ -50,7 +50,7 @@ sha256 = "cde8d041519369cf92c0270ae28c4b020e747219f9ef42604df9af07b07c4804"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-app/src/lib.rs"]
-sha256 = "7e3ee7e33bd7c88720e46f4d7a58da50734f35430b7f4e9144c3bd2468ca5ecd"
+sha256 = "70a291a156fba91162250bf6694f12303edb94f8d5ccb679da70421ccc9d8a82"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-mobile/src/lib.rs"]
