@@ -3,7 +3,9 @@
 //! header or a team's settings goes past the window's edge: as in Teams, the calendar's toolbar moves what has no
 //! room into "…", and a narrow header puts its title over a dropdown of the tabs. The title and the date range show
 //! whole when they show, and the month's weekday names stay on one line. A message's menu is as wide as its longest
-//! row. A test program of its own, since the language shown is the process's.
+//! row, also in a channel's thread. Each tab opens from a header's dropdown by the pointer and by the keyboard, and an
+//! open menu stays inside a window that gets narrow. A test program of its own, since the language shown is the
+//! process's.
 
 #![cfg(test)]
 
@@ -21,16 +23,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use chrono::NaiveDate;
 use common::Rig;
 use gpui::{
-    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    AppContext as _, Bounds, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, Pixels,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use teams_store::{ChannelKind, Message, Team, TeamAbout, TeamChannel};
 use teams_ui::ViewTrace;
 use teams_ui::calendar::Mode;
 use teams_ui::chat_view::ChatView;
 use teams_ui::l10n::{self, Choice, Language};
-use teams_ui::manage_team::ManageTab;
+use teams_ui::manage_team::{ManageTab, tabs_of};
 use teams_ui::settings::{Settings, SettingsModel};
 use teams_ui::shell::{Shell, ShellParts};
+use teams_ui::teams_page::PageTab;
 use teams_ui::theme::{self, Appearance, FONT_SIZES};
 use teams_ui::window::KitRoot;
 
@@ -635,4 +639,277 @@ fn a_message_menu_is_as_wide_as_its_longest_row_in_english_and_russian() {
         widths[0] > widths[1],
         "the Russian menu is wider than the English: {widths:?}"
     );
+}
+
+/// Presses each key of `keys`, down and up, as a person does: a focused control is clicked on the key's release.
+fn press(cx: &mut VisualTestContext, keys: &'static str) {
+    for spec in keys.split(' ') {
+        let Ok(keystroke) = Keystroke::parse(spec) else {
+            panic!("{spec} is a key");
+        };
+        draw(cx);
+        cx.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(KeyUpEvent { keystroke });
+        draw(cx);
+    }
+}
+
+fn teams_tab(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<PageTab> {
+    cx.update(|_, cx| shell.read(cx).teams_page().map(|page| page.read(cx).tab()))
+}
+
+fn manage_tab(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Option<ManageTab> {
+    cx.update(|_, cx| shell.read(cx).manage_team().map(|page| page.read(cx).tab()))
+}
+
+#[test]
+fn each_tab_opens_from_the_teams_page_dropdown_by_pointer_and_by_keyboard() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 1100.);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
+    assert!(bounds(cx, "teams-tab-teams").is_none(), "the tabs are in a dropdown");
+    let menu_row = |tab: PageTab| format!("teams-tabs-menu-{}", tab.key());
+    for tab in PageTab::ALL {
+        click(cx, "teams-tabs-menu");
+        for listed in PageTab::ALL {
+            assert_inside(cx, &menu_row(listed), 1100., "the open dropdown");
+        }
+        click(cx, &menu_row(tab));
+        assert_eq!(teams_tab(&shell, cx), Some(tab), "the dropdown opens {tab:?}");
+        assert!(bounds(cx, &menu_row(tab)).is_none(), "{tab:?} closes the dropdown");
+        assert_inside(cx, "teams-tabs-menu", 1100., &format!("{tab:?} chosen"));
+    }
+
+    click(cx, "teams-tabs-menu");
+    press(cx, "escape");
+    assert!(
+        bounds(cx, &menu_row(PageTab::Teams)).is_none(),
+        "Escape closes the dropdown"
+    );
+    press(cx, "shift-tab tab enter");
+    assert!(
+        bounds(cx, &menu_row(PageTab::Teams)).is_some(),
+        "Tab reaches the dropdown and Enter opens it"
+    );
+    press(cx, "home enter");
+    assert_eq!(
+        teams_tab(&shell, cx),
+        Some(PageTab::ALL[0]),
+        "Home, Enter: the first tab"
+    );
+    press(cx, "enter");
+    assert!(
+        bounds(cx, &menu_row(PageTab::Teams)).is_some(),
+        "the keyboard is back on the dropdown after a choice"
+    );
+    press(cx, "end enter");
+    assert_eq!(
+        teams_tab(&shell, cx),
+        PageTab::ALL.last().copied(),
+        "End, Enter: the last tab"
+    );
+    press(cx, "enter escape");
+    assert!(
+        bounds(cx, &menu_row(PageTab::Teams)).is_none(),
+        "Escape closes the dropdown"
+    );
+
+    resize(cx, 2400.);
+    assert!(bounds(cx, "teams-tabs-menu").is_none(), "a wide header has no dropdown");
+    assert!(
+        bounds(cx, &format!("teams-tab-{}", PageTab::Analytics.key())).is_some(),
+        "a wide header shows the tabs in a row again"
+    );
+}
+
+#[test]
+fn each_tab_opens_from_the_team_settings_dropdown_by_pointer_and_by_keyboard() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 1280.);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
+        });
+    });
+    draw(cx);
+    assert!(bounds(cx, "manage-tabs").is_none(), "the tabs are in a dropdown");
+    let tabs = tabs_of(&team());
+    let menu_row = |tab: ManageTab| format!("manage-tabs-menu-{}", tab.key());
+    choose_each_manage_tab(&shell, cx, &tabs);
+
+    let first = menu_row(tabs[0]);
+    click(cx, "manage-tabs-menu");
+    press(cx, "escape");
+    assert!(bounds(cx, &first).is_none(), "Escape closes the dropdown");
+    press(cx, "shift-tab tab enter");
+    assert!(
+        bounds(cx, &first).is_some(),
+        "Tab reaches the dropdown and Enter opens it"
+    );
+    press(cx, "home enter");
+    assert_eq!(manage_tab(&shell, cx), Some(tabs[0]), "Home, Enter: the first tab");
+    press(cx, "enter");
+    assert!(
+        bounds(cx, &first).is_some(),
+        "the keyboard is back on the dropdown after a choice"
+    );
+    press(cx, "end enter");
+    assert_eq!(manage_tab(&shell, cx), tabs.last().copied(), "End, Enter: the last tab");
+
+    click(cx, "manage-tabs-menu");
+    font_size(cx, Appearance::default().font_size);
+    resize(cx, 2400.);
+    assert!(
+        bounds(cx, "manage-tabs").is_some(),
+        "a wide header shows the tabs in a row"
+    );
+    assert!(
+        bounds(cx, &first).is_none(),
+        "the open dropdown closes in a wide header"
+    );
+    font_size(cx, *FONT_SIZES.end());
+    resize(cx, 1280.);
+    assert!(bounds(cx, "manage-tabs-menu").is_some(), "the narrow header is back");
+    assert!(bounds(cx, &first).is_none(), "the dropdown stays closed");
+}
+
+/// Chooses each of `tabs` from the team settings' dropdown, by the pointer.
+fn choose_each_manage_tab(shell: &Entity<Shell>, cx: &mut VisualTestContext, tabs: &[ManageTab]) {
+    let menu_row = |tab: ManageTab| format!("manage-tabs-menu-{}", tab.key());
+    for tab in tabs.iter().copied() {
+        click(cx, "manage-tabs-menu");
+        for listed in tabs.iter().copied() {
+            assert_inside(cx, &menu_row(listed), 1280., "the open dropdown");
+        }
+        click(cx, &menu_row(tab));
+        assert_eq!(manage_tab(shell, cx), Some(tab), "the dropdown opens {tab:?}");
+        assert!(bounds(cx, &menu_row(tab)).is_none(), "{tab:?} closes the dropdown");
+        assert!(
+            bounds(cx, "manage-tabs").is_none(),
+            "{tab:?}: the tabs stay in the dropdown"
+        );
+        assert_inside(cx, "manage-tabs-menu", 1280., &format!("{tab:?} chosen"));
+    }
+}
+
+const CHANNEL: &str = "19:team0001@thread.tacv2-two";
+const POST: &str = "1760000300000";
+const REPLY: &str = "1760000300100";
+
+fn channel_message(id: &str, content: &str) -> Message {
+    Message {
+        conversation_id: CHANNEL.to_owned(),
+        id: id.to_owned(),
+        arrival_time: 1_760_000_300_000,
+        compose_time: Some(1_760_000_300_000),
+        content: content.to_owned(),
+        ..theirs()
+    }
+}
+
+#[test]
+fn a_channels_message_menus_show_their_rows_whole_in_russian_in_the_posts_and_the_thread() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    rig.core.messages.lock().unwrap_or_else(PoisonError::into_inner).insert(
+        CHANNEL.to_owned(),
+        vec![
+            channel_message(REPLY, "<p>a reply, made up</p>"),
+            channel_message(POST, "<p>a post, made up</p>"),
+        ],
+    );
+    rig.core.roots.lock().unwrap_or_else(PoisonError::into_inner).insert(
+        CHANNEL.to_owned(),
+        [REPLY, POST].map(|id| (id.to_owned(), POST.to_owned())).to_vec(),
+    );
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 1280.);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_channel_id(CHANNEL.to_owned(), window, cx)));
+    for font in [Appearance::default().font_size, *FONT_SIZES.end()] {
+        font_size(cx, font);
+        right_click(cx, POST);
+        assert_rows_whole(
+            cx,
+            &["action-copy", "action-mark-unread"],
+            &format!("post, font {font}"),
+        );
+        click(cx, "action-reply-in-thread");
+        // a reply in a thread offers no Mark as unread
+        right_click(cx, REPLY);
+        assert_rows_whole(cx, &["action-copy"], &format!("reply, font {font}"));
+        press(cx, "escape");
+        // the thread shows the post too: closed, a right click on the post is on the channel's
+        click(cx, "channel-thread-close");
+    }
+}
+
+/// Each of `rows` in the open message menu: its words inside the row and the menu, on one line; the menu inside the
+/// 1280 px window.
+fn assert_rows_whole(cx: &mut VisualTestContext, rows: &[&str], at: &str) {
+    let menu = drawn(cx, "message-menu");
+    assert!(menu.right() <= px(1280.5), "{at}: the menu {menu:?} inside the window");
+    let line = drawn(cx, "action-copy-label").size.height;
+    for row in rows {
+        let label = drawn(cx, &format!("{row}-label"));
+        let whole = drawn(cx, row);
+        assert!(
+            label.right() <= whole.right() + px(0.5) && whole.right() <= menu.right() + px(0.5),
+            "{at}: {row}'s words {label:?} inside its row {whole:?} and the menu {menu:?}"
+        );
+        assert!(
+            label.size.height < line * 1.5,
+            "{at}: {row}'s words stay on one line: {label:?}, one line {line:?}"
+        );
+    }
+}
+
+/// A right click a little in from the left edge of the bubble of message `id`.
+fn right_click(cx: &mut VisualTestContext, id: &str) {
+    let bubble = drawn(cx, &format!("bubble-{id}"));
+    let at = point(bubble.left() + px(4.0), bubble.center().y);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    draw(cx);
+}
+
+#[test]
+fn an_open_menu_stays_inside_the_window_when_the_window_gets_narrow() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    rig.core
+        .messages
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(AB.to_owned(), vec![theirs()]);
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 1280.);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_calendar(window, cx)));
+    click(cx, "calendar-more");
+    assert!(bounds(cx, "calendar-refresh").is_some(), "More options opens");
+    resize(cx, 900.);
+    if bounds(cx, "calendar-refresh").is_some() {
+        assert_inside(cx, "calendar-refresh", 900., "More options after the resize");
+    }
+    assert_inside(cx, "calendar-more", 900., "the toolbar after the resize");
+    press(cx, "escape");
+
+    resize(cx, 1280.);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_chat(AB.to_owned(), window, cx)));
+    right_click(cx, "1");
+    assert!(bounds(cx, "message-menu").is_some(), "the message menu opens");
+    resize(cx, 900.);
+    if bounds(cx, "message-menu").is_some() {
+        assert_inside(cx, "message-menu", 900., "the message menu after the resize");
+        assert_inside(cx, "action-mark-unread", 900., "the message menu after the resize");
+    }
 }
