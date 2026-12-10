@@ -34,7 +34,7 @@ pub const WORDS: &[(&str, &str)] = &[
         "the app blocked it before it went out",
         "приложение заблокировало отправку",
     ),
-    ("it couldn't be sent", "не удалось отправить"),
+    ("it may not have been sent", "возможно, не отправлено"),
     ("the app couldn't send it", "приложению не удалось его отправить"),
     ("No chat open", "Чат не открыт"),
     (

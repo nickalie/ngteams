@@ -408,6 +408,7 @@ impl CalendarView {
             .gap_1()
             .border_b_1()
             .border_color(rgb(palette.border))
+            .child(self.measure_toolbar(cx))
             .child(selected_by(
                 "calendar-pane-toggle",
                 icon_button("calendar-pane-toggle", Glyph::PANEL_LEFT, pane_tip).on_click(cx.listener(
@@ -428,7 +429,6 @@ impl CalendarView {
             .child(separator(palette))
             .child(self.meet_now_button(palette, cx))
             .child(Self::new_button(palette, compact, cx))
-            .child(self.measure_toolbar(cx))
     }
 
     /// The date range keeps its full tooltip while its face shrinks beside the action buttons.
@@ -465,9 +465,9 @@ impl CalendarView {
         self.toolbar_fit.compact(&self.fit_key())
     }
 
-    /// All that changes the toolbar's widths: the range, the view's name and the Filter's mark.
+    /// All but the range that changes the toolbar's widths: the view's name and the Filter's mark.
     fn fit_key(&self) -> String {
-        format!("{}|{}|{}", self.title(), self.mode.key(), self.hidden.any())
+        format!("{}|{}", self.mode.key(), self.hidden.any())
     }
 
     /// Records how much wider the date range wants to be while the labels show.

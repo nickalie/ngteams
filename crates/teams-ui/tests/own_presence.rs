@@ -297,7 +297,7 @@ fn an_engine_error_is_named_in_the_menus_words() {
         .unwrap()
         .push_back(Err(EngineError::NotAChat));
     choose(&rig, &settings, ManualStatus::DoNotDisturb);
-    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
+    let failure = rig.cx.read(|cx| own.read(cx).failure().copied()).expect("shown");
     assert_eq!(failure.reason, Reason::AppError);
     assert_eq!(failure.reason.label(), "the app couldn't send it");
     assert_eq!(Reason::Blocked.label(), "the app blocked it before it went out");
@@ -335,12 +335,11 @@ fn a_failed_report_is_shown_and_never_sent_again() {
         }));
     choose(&rig, &settings, ManualStatus::Busy);
     assert_eq!(asked(&rig), [OwnStatus::Manual(ManualAvailability::Busy)]);
-    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
+    let failure = rig.cx.read(|cx| own.read(cx).failure().copied()).expect("shown");
     assert_eq!(failure.status, OwnStatus::Manual(ManualAvailability::Busy));
-    assert!(failure.why.contains("HTTP 500"), "{failure:?}");
     assert_eq!(failure.reason, Reason::NotSent);
     assert_eq!(own_presence::status_label(failure.status), "Busy");
-    assert_eq!(failure.reason.label(), "it couldn't be sent");
+    assert_eq!(failure.reason.label(), "it may not have been sent");
     assert!(
         written
             .lines()
@@ -381,9 +380,9 @@ fn a_report_that_waited_and_was_dropped_is_shown_and_a_typing_s_isn_t_its() {
             reason: "throttled again after waiting once".to_owned(),
         },
     ));
-    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
+    let failure = rig.cx.read(|cx| own.read(cx).failure().copied()).expect("shown");
     assert_eq!(failure.status, OwnStatus::Available);
-    assert!(failure.why.contains("throttled again"), "{failure:?}");
+    assert_eq!(failure.reason, Reason::NotSent);
     // not sent again sooner than the refresh; the refresh that goes through clears it
     wait(&rig, JUST_BEFORE_REFRESH);
     assert!(asked(&rig).is_empty());
@@ -419,7 +418,7 @@ fn a_waiting_manual_status_dropped_later_is_shown_as_not_set() {
         reporting_of(&rig, &own),
         Reporting::NotSet(Choice::Manual(ManualAvailability::Busy))
     );
-    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
+    let failure = rig.cx.read(|cx| own.read(cx).failure().copied()).expect("shown");
     assert_eq!(failure.status, OwnStatus::Manual(ManualAvailability::Busy));
 }
 
@@ -460,8 +459,7 @@ fn a_fence_denial_ends_the_reports_for_the_run() {
     registered(&rig);
     assert_eq!(asked(&rig), [OwnStatus::Available]);
     assert_eq!(reporting_of(&rig, &own), Reporting::Halted);
-    let failure = rig.cx.read(|cx| own.read(cx).failure().cloned()).expect("shown");
-    assert!(failure.why.contains("refused before sending"), "{failure:?}");
+    let failure = rig.cx.read(|cx| own.read(cx).failure().copied()).expect("shown");
     assert_eq!(failure.reason, Reason::Blocked);
     wait(&rig, AVAILABLE_REFRESH * 3);
     choose(&rig, &settings, ManualStatus::Busy);
@@ -564,7 +562,7 @@ fn the_account_menu_sets_a_manual_status_and_shows_what_is_reported() {
 
 #[test]
 fn the_account_menu_shows_a_failed_report() {
-    let (rig, _, _, cx) = shell_with_own(Settings::default());
+    let (rig, _, own, cx) = shell_with_own(Settings::default());
     rig.core
         .own_answers
         .lock()
@@ -575,6 +573,10 @@ fn the_account_menu_shows_a_failed_report() {
     registered(&rig);
     click(cx, "title-account");
     assert!(bounds(cx, "status-menu-failure").is_some());
+    let failure = cx.update(|_, cx| own.read(cx).failure().copied()).expect("shown");
+    let text = failure.menu_text();
+    assert_eq!(text, "Not reported (Available): it may not have been sent");
+    assert!(!text.contains("HTTP 403"), "{text}");
 }
 
 /// Opens the account menu and chooses `status` in it.

@@ -34,7 +34,7 @@ use teams_core::{Choice, EngineError, OwnPresencePolicy, OwnStatus, Reporting, T
 use teams_proto::ManualAvailability;
 
 use crate::bridge::Core;
-use crate::l10n::tr;
+use crate::l10n::{tr, trf};
 use crate::models::{FeedEvent, Models};
 use crate::settings::{Settings, SettingsModel};
 use crate::trace::{TraceLine, ViewTrace};
@@ -42,23 +42,32 @@ use crate::trace::{TraceLine, ViewTrace};
 /// How often the policy is looked at between inputs: the refresh comes due, and idle is noticed, within this.
 pub const POLICY_TICK: Duration = Duration::from_secs(5);
 
-/// A report that failed, as the account menu shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A report that failed, as the account menu shows it (the engine's reason stays in the log).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
     /// What it reported.
     pub status: OwnStatus,
-    /// Why it failed, as the log has it.
-    pub why: String,
-    /// What kind of failure it was, as the menu names it.
+    /// What kind of failure it was.
     pub reason: Reason,
 }
 
-/// The kind of a failed report, named in the interface's words (the engine's reason stays in the log).
+impl Failure {
+    /// The account menu's line for it.
+    #[must_use]
+    pub fn menu_text(self) -> String {
+        trf(
+            "Not reported ({0}): {1}",
+            &[&status_label(self.status), &self.reason.label()],
+        )
+    }
+}
+
+/// The kind of a failed report, named in the interface's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// The app refused to send it.
     Blocked,
-    /// It went out and failed, or could not go out.
+    /// It could not go out, or it went out and failed or its outcome is unknown (it may have arrived).
     NotSent,
     /// The app could not hand it to the service.
     AppError,
@@ -70,7 +79,7 @@ impl Reason {
     pub fn label(self) -> &'static str {
         tr(match self {
             Self::Blocked => "the app blocked it before it went out",
-            Self::NotSent => "it couldn't be sent",
+            Self::NotSent => "it may not have been sent",
             Self::AppError => "the app couldn't send it",
         })
     }
@@ -88,7 +97,7 @@ pub fn status_label(status: OwnStatus) -> &'static str {
     })
 }
 
-/// What a report sets, as the trace and the account menu name it.
+/// What a report sets, as the trace and the log name it.
 #[must_use]
 pub fn kind(status: OwnStatus) -> &'static str {
     match status {
@@ -329,7 +338,7 @@ impl OwnPresence {
                     "the account's own availability ({}) wasn't reported: {why}",
                     kind(status)
                 );
-                self.failure = Some(Failure { status, why, reason });
+                self.failure = Some(Failure { status, reason });
             }
             None => {
                 if self

@@ -104,6 +104,18 @@ fn the_calendar_filters_declined_events_sorts_reads_and_navigates_by_keyboard() 
 }
 
 #[test]
+fn the_english_calendar_toolbar_keeps_its_labels_in_a_wide_window() {
+    let rig = Rig::start();
+    let (view, cx, _) = window(&rig);
+    for mode in [Mode::WorkWeek, Mode::Day, Mode::Month] {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_mode(mode, cx)));
+        draw(cx);
+        let meet_now = cx.debug_bounds("calendar-meet-now").unwrap();
+        assert!(meet_now.size.width > px(60.0), "{mode:?}: Meet now keeps its label");
+    }
+}
+
+#[test]
 fn the_calendar_toolbar_keeps_its_actions_inside_a_narrow_window() {
     let rig = Rig::start();
     let (view, cx, _) = window(&rig);

@@ -14,7 +14,7 @@ use crate::clock::{self, HourCycle};
 use gpui_component::Sizable as _;
 
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{dates, tr, trf};
+use crate::l10n::{dates, tr, translated, trf};
 use crate::theme::Palette;
 
 impl CalendarView {
@@ -394,10 +394,18 @@ impl CalendarView {
         let in_month = date.month() == self.anchor.month();
         let is_today = date == today;
         let number = div()
-            .h(px(24.0))
-            .min_w(px(24.0))
-            .when(date.day() == 1, gpui::Styled::px_1p5)
-            .self_start()
+            .map(|number| {
+                if translated() {
+                    // a month's name in longer words needs a pill, not the day's circle
+                    number
+                        .h(px(24.0))
+                        .min_w(px(24.0))
+                        .when(date.day() == 1, gpui::Styled::px_1p5)
+                        .self_start()
+                } else {
+                    number.size(px(24.0))
+                }
+            })
             .flex()
             .items_center()
             .justify_center()

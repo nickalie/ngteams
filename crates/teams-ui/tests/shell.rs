@@ -986,6 +986,12 @@ fn the_font_picker_shows_a_family_chosen_elsewhere_and_the_settings_scroll() {
     let (shell, cx) = shell_window(&rig, settings, Arc::new(ViewTrace::off()));
     cx.update(|_, cx| shell.update(cx, Shell::show_settings));
     click(cx, "settings-page-appearance");
+    let nav = bounds(cx, "settings-nav").expect("drawn");
+    assert_eq!(
+        nav.size.width,
+        px(240.0),
+        "English keeps its page column at the largest font"
+    );
     let shown = |cx: &mut VisualTestContext| {
         let _ = bounds(cx, "settings");
         cx.update(|_, cx| shell.read(cx).settings_view().read(cx).shown_font(cx))

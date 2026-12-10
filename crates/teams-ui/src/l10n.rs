@@ -20,6 +20,13 @@ pub fn tr_shared(text: SharedString) -> SharedString {
     }
 }
 
+/// Whether the interface shows a translation: its layout fits the longer words, and English, the code's own text,
+/// keeps the layout it was built with.
+#[must_use]
+pub fn translated() -> bool {
+    current() != Language::English
+}
+
 /// Shows the interface in the language `choice` gives from the start, before any window opens (the sign-in window's
 /// and the menus' words too); [`follow_settings`] keeps it following the settings after.
 pub fn start(choice: Choice) {

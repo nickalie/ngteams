@@ -3478,7 +3478,7 @@ impl Shell {
         });
         let failure = self
             .own_presence()
-            .and_then(|own| own.read(cx).failure().cloned())
+            .and_then(|own| own.read(cx).failure().copied())
             .map(|failure| {
                 div()
                     .debug_selector(|| "status-menu-failure".to_owned())
@@ -3486,10 +3486,7 @@ impl Shell {
                     .pt_1()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(SharedString::from(trf(
-                        "Not reported ({0}): {1}",
-                        &[&own_presence::status_label(failure.status), &failure.reason.label()],
-                    )))
+                    .child(SharedString::from(failure.menu_text()))
             });
         let parts = self.account_menu_parts(palette, cx);
         let menu = div().debug_selector(|| "status-menu".to_owned()).absolute();

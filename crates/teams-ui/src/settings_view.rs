@@ -61,7 +61,7 @@ use crate::app_admin::{AppAdmin, ManageApps};
 use crate::clock::{self, HourCycle};
 use crate::effects::{EffectsPicker, PickerPlace};
 use crate::icons::{Glyph, icon_button, selected_by};
-use crate::l10n::{plural, tr, tr_shared, trf};
+use crate::l10n::{plural, tr, tr_shared, translated, trf};
 use crate::local_ai::Work;
 use crate::presence;
 use crate::settings::{LogLevel, ManualStatus, Settings, SettingsModel, TimeFormat, noise};
@@ -89,9 +89,9 @@ pub const IDLE_CHOICES: [u32; 6] = [1, 5, 10, 15, 30, 60];
 /// The key of the device row that follows the system (its test selector `<kind>-system`).
 pub const FOLLOW_SYSTEM: &str = "system";
 
-/// The page column's narrowest width, px.
+/// The page column's width, and in a translation its narrowest, px.
 const NAV_WIDTH: f32 = 240.0;
-/// The widest the page column grows for a longer language's titles, px.
+/// The widest the page column grows for a translation's titles, px.
 const NAV_MOST_WIDTH: f32 = 320.0;
 /// The page column's width in a narrow window, its pages' icons alone, px.
 const NAV_NARROW_WIDTH: f32 = 56.0;
@@ -336,9 +336,12 @@ impl Page {
     }
 }
 
-/// A page's title in the page column. An unseen bold copy sizes it, so the column keeps one width whichever page
-/// is shown, and a longer language widens the column rather than cutting the shown page's title.
+/// A page's title in the page column. In a translation an unseen bold copy sizes it, so the column keeps one width
+/// whichever page is shown, and longer words widen the column rather than cut the shown page's title.
 fn nav_title(title: &'static str) -> gpui::Div {
+    if !translated() {
+        return div().min_w_0().truncate().child(title);
+    }
     div()
         .min_w_0()
         .flex()
@@ -1591,8 +1594,10 @@ impl SettingsView {
             .map(|nav| {
                 if narrow {
                     nav.w(px(NAV_NARROW_WIDTH))
-                } else {
+                } else if translated() {
                     nav.min_w(px(NAV_WIDTH)).max_w(px(NAV_MOST_WIDTH))
+                } else {
+                    nav.w(px(NAV_WIDTH))
                 }
             })
             .h_full()

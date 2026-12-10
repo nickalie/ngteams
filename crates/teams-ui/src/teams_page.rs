@@ -38,6 +38,9 @@ use crate::teams_list::TeamsList;
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
+/// The header's one layout, as its [`Fit`] keys it.
+const HEADER: &str = "header";
+
 /// The page's tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PageTab {
@@ -457,6 +460,11 @@ impl TeamsPage {
             .gap_3()
             .border_b_1()
             .border_color(rgb(palette.border))
+            .child(Fit::measure_bar(
+                &self.header_fit,
+                HEADER.to_owned(),
+                cx.entity().downgrade(),
+            ))
             .child(
                 div()
                     .debug_selector(|| "teams-page-title".to_owned())
@@ -467,19 +475,14 @@ impl TeamsPage {
                     .child(title)
                     .child(Fit::measure_text(
                         &self.header_fit,
-                        (title.to_owned(), title.to_owned()),
+                        (HEADER.to_owned(), title.to_owned()),
                         px(0.0),
                         cx.entity().downgrade(),
                     )),
             )
             .children(tabs)
             .child(div().flex_1())
-            .child(self.create_button(palette, self.header_fit.compact(title), cx))
-            .child(Fit::measure_bar(
-                &self.header_fit,
-                title.to_owned(),
-                cx.entity().downgrade(),
-            ))
+            .child(self.create_button(palette, self.header_fit.compact(HEADER), cx))
     }
 
     /// Left and Right on a tab: the one next to it is shown, the keyboard on it, as Teams' tabs take them.
