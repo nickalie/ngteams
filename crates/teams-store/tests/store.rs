@@ -1626,7 +1626,7 @@ fn the_forgotten_threads_migration_keeps_the_conversations_and_forgets_none() ->
 
     let mut store = open(&dir)?;
     assert_eq!(store.schema_version()?, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 31);
+    assert_eq!(SCHEMA_VERSION, 32);
     assert_eq!(store.conversation(GROUP)?.map(|stored| stored.version), Some(3));
     assert_eq!(store.forgotten_thread(GROUP)?, None);
     store.forget_conversation(GROUP)?;
@@ -2275,7 +2275,7 @@ fn a_conversations_unsettled_rows_are_those_not_sent_of_any_run() {
 }
 
 #[test]
-fn the_unsettled_rows_come_with_every_later_row_of_their_conversation() {
+fn the_unsettled_rows_come_with_the_later_sent_writes_on_messages_of_their_conversation() {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = open(&dir).expect("open the store");
     let settle = |store: &mut Store, id: i64, outcome: &AttemptOutcome| {
@@ -2283,24 +2283,29 @@ fn the_unsettled_rows_come_with_every_later_row_of_their_conversation() {
         store.finish_attempt(id, outcome).expect("finish");
     };
     let sent = AttemptOutcome::Sent { message_id: None };
-    let before = store.enqueue(&send("1")).expect("sent before").id;
-    settle(&mut store, before, &sent);
-    assert!(store.outbox_unsettled_and_later(CHAT).expect("none").is_empty());
-    let failed = store.enqueue(&send("2")).expect("failed").id;
-    settle(
-        &mut store,
-        failed,
-        &AttemptOutcome::Denied {
-            reason: "outsider".to_owned(),
-        },
-    );
-    let elsewhere = NewOutboxEntry {
-        conversation_id: Some(GROUP.to_owned()),
-        ..send("3")
+    let refused = AttemptOutcome::Denied {
+        reason: "outsider".to_owned(),
     };
-    store.enqueue(&elsewhere).expect("another conversation's");
-    let after = store.enqueue(&send("4")).expect("sent after").id;
-    settle(&mut store, after, &sent);
+    let of = |kind: OutboxKind, cmid: &str| NewOutboxEntry { kind, ..send(cmid) };
+    let edit_before = store.enqueue(&of(OutboxKind::Edit, "1")).expect("edit before").id;
+    settle(&mut store, edit_before, &sent);
+    assert!(store.outbox_unsettled_and_later(CHAT).expect("none").is_empty());
+    let receipt = store.enqueue(&of(OutboxKind::ReadReceipt, "2")).expect("receipt").id;
+    settle(&mut store, receipt, &refused);
+    let edit_between = store.enqueue(&of(OutboxKind::Edit, "3")).expect("edit between").id;
+    settle(&mut store, edit_between, &sent);
+    let failed = store.enqueue(&of(OutboxKind::AddReaction, "4")).expect("failed").id;
+    settle(&mut store, failed, &refused);
+    store
+        .enqueue(&NewOutboxEntry {
+            conversation_id: Some(GROUP.to_owned()),
+            ..of(OutboxKind::Edit, "5")
+        })
+        .expect("another conversation's");
+    let post = store.enqueue(&send("6")).expect("post after").id;
+    settle(&mut store, post, &sent);
+    let edit_after = store.enqueue(&of(OutboxKind::Delete, "7")).expect("delete after").id;
+    settle(&mut store, edit_after, &sent);
 
     let ids: Vec<i64> = store
         .outbox_unsettled_and_later(CHAT)
@@ -2310,8 +2315,8 @@ fn the_unsettled_rows_come_with_every_later_row_of_their_conversation() {
         .collect();
     assert_eq!(
         ids,
-        [failed, after],
-        "the sent one before the oldest unsettled left out"
+        [receipt, failed, edit_after],
+        "a refused read receipt opens no window; posts and writes before the oldest unsent write on a message stay out"
     );
 }
 

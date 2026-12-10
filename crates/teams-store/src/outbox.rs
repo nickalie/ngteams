@@ -137,6 +137,17 @@ text_enum!(OutboxKind {
     RemoveLinkPreview => "remove_link_preview",
 });
 
+impl OutboxKind {
+    /// A write on a message that is there already: an edit, a delete, a reaction or a link preview's removal.
+    #[must_use]
+    pub fn acts_on_message(self) -> bool {
+        matches!(
+            self,
+            Self::Edit | Self::Delete | Self::AddReaction | Self::RemoveReaction | Self::RemoveLinkPreview
+        )
+    }
+}
+
 text_enum!(OutboxState {
     Pending => "pending",
     Sending => "sending",
@@ -380,19 +391,27 @@ impl Store {
         )
     }
 
-    /// A conversation's rows that aren't sent ([`Self::outbox_unsettled`]) and every row after the oldest of them, sent
-    /// ones too, oldest first: a newer write that went out makes an older failed one on the same thing out of date.
+    /// A conversation's rows that aren't sent ([`Self::outbox_unsettled`]) and the sent writes on a message (edits,
+    /// deletes, reactions, link preview removals) after the oldest unsent one of them, oldest first: a newer write that
+    /// went out makes an older failed one on the same message out of date.
     ///
     /// # Errors
     ///
     /// [`StoreError::Sqlite`] when the read fails.
     pub fn outbox_unsettled_and_later(&self, conversation_id: &str) -> Result<Vec<OutboxEntry>, StoreError> {
-        entries(
+        let mut rows = self.outbox_unsettled(conversation_id)?;
+        let Some(oldest) = rows.iter().find(|row| row.kind.acts_on_message()).map(|row| row.id) else {
+            return Ok(rows);
+        };
+        // the kinds written out, as the partial index `outbox_message_writes_by_conversation` names them
+        rows.extend(entries(
             &self.conn,
-            "conversation_id = ?1 AND id >= \
-             (SELECT min(id) FROM outbox WHERE conversation_id = ?1 AND state <> 'sent')",
-            [conversation_id],
-        )
+            "conversation_id = ?1 AND kind IN ('edit', 'delete', 'add_reaction', 'remove_reaction', \
+             'remove_link_preview') AND id > ?2 AND state = 'sent'",
+            params![conversation_id, oldest],
+        )?);
+        rows.sort_by_key(|row| row.id);
+        Ok(rows)
     }
 
     /// Rows a run that has ended left pending or in flight: never sent on their own, only through [`Store::resend`].

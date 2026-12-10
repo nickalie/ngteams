@@ -3,7 +3,8 @@
 //! path; nothing here builds a request or sends one again on its own.
 //!
 //! - **Send** ([`ChatView::send`]): the box's draft ([`crate::compose`]), with a reply's quote of the message it
-//!   answers. A draft that `teams-proto` refuses comes back as [`MobileError::Refused`], and the box keeps it.
+//!   answers. A draft that `teams-proto` refuses comes back as [`MobileError::Refused`] with the reason, which the box
+//!   shows.
 //! - **Edit** ([`ChatView::edit_draft`], [`ChatView::edit`]): the message's text loaded into the box, and sent back
 //!   with the quote it keeps. **Delete** ([`ChatView::delete`]): the account's own message, soft-deleted.
 //! - **React** ([`ChatView::react`]): sets the account's reaction, or takes it back when the account set it already.
@@ -184,8 +185,8 @@ impl ChatView {
     /// shows at once as the account's pending post.
     ///
     /// # Errors
-    /// [`MobileError::Refused`] for a draft that cannot be sent (the box keeps it), [`MobileError::NotFound`] when the
-    /// replied message is gone, [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
+    /// [`MobileError::Refused`] for a draft that cannot be sent, [`MobileError::NotFound`] when the replied message is
+    /// gone, [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
     pub async fn send(&self, draft: Draft, reply_to: Option<String>) -> Result<(), MobileError> {
         let quotes = match reply_to {
             Some(id) => {
@@ -403,26 +404,31 @@ async fn read_when_sent(requests: EngineRequests, conversation: String, row: Out
         let requests = requests.clone();
         async move { requests.outbox_entry(id).await.ok().flatten() }
     };
-    if went_out(row, SETTLE_WAIT, look).await {
+    let read = || async {
         let _ = requests.sync_conversation(conversation).await;
-    }
+    };
+    read_once_out(row, SETTLE_WAIT, look, read).await;
 }
 
-/// Whether `row` went out within `wait`; `look` reads it as it now stands, none when it cannot.
-async fn went_out<F, Looked>(mut row: OutboxEntry, wait: Duration, look: F) -> bool
+/// Calls `read` once `row` went out within `wait`; `look` reads the row as it now stands, none when it cannot.
+async fn read_once_out<F, Looked, R, Read>(mut row: OutboxEntry, wait: Duration, look: F, read: R)
 where
     F: Fn(i64) -> Looked,
     Looked: Future<Output = Option<OutboxEntry>>,
+    R: FnOnce() -> Read,
+    Read: Future<Output = ()>,
 {
     let deadline = tokio::time::Instant::now() + wait;
     while matches!(row.state, OutboxState::Pending | OutboxState::Sending) && tokio::time::Instant::now() < deadline {
         tokio::time::sleep(NAME_POLL).await;
         match look(row.id).await {
             Some(now) => row = now,
-            None => return false,
+            None => return,
         }
     }
-    row.state == OutboxState::Sent
+    if row.state == OutboxState::Sent {
+        read().await;
+    }
 }
 
 /// The text of a message post's draft for a new chat ([`crate::new_chat`]).

@@ -80,6 +80,12 @@ interface ComposerActions {
 
     /** The account types: the facade sends it at most once in a while, and only when the user lets it. */
     suspend fun typing()
+
+    /**
+     * The send waits for more than the outbox before its write is queued (a new chat is made first): the box keeps the
+     * draft and takes nothing more until it ends.
+     */
+    val waitsForSend: Boolean get() = false
 }
 
 /** The text of a facade error as the box shows it. */
@@ -97,7 +103,8 @@ fun MobileException.shown(): String =
  * bar over the box: Bold, Italic, Underline, Strikethrough, Code) and Send, the brand line along its foot while it has
  * the focus. A reply or an edit shows its bar over the box with a close mark. An `@` that starts a word opens the
  * mention picker over the box: a tap puts that person in as a mention. A send empties the box at once; what went wrong
- * with it shows over the box, and the box gets its text back when nothing was typed since.
+ * with it shows over the box, and the box gets its text back when it is still empty and not replying or editing. A send
+ * that [ComposerActions.waitsForSend] keeps the box as it is until the send ends.
  */
 @Composable
 fun Composer(
@@ -134,10 +141,8 @@ fun Composer(
         }
     }
     val send: () -> Unit = {
-        val (draft, mode) = state.take()
-        scope.launch {
-            actions.send(draft, mode)?.let { state.giveBack(draft, mode, it) }
-        }
+        val (draft, mode) = state.take(hold = actions.waitsForSend)
+        scope.launch { state.end(draft, mode, actions.send(draft, mode)) }
     }
     Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).testTag("composer")) {
         state.problem?.let {
@@ -333,6 +338,7 @@ private fun ComposeField(
     BasicTextField(
         value = state.value,
         onValueChange = state::change,
+        readOnly = state.held,
         modifier = modifier.padding(vertical = 10.dp).testTag("composer-text"),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),

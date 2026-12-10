@@ -1,6 +1,7 @@
 package com.nickalie.ngteams.ui
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -18,6 +19,7 @@ import com.nickalie.ngteams.ui.chats.ChatScreen
 import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.chats.NewChatScreen
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -84,6 +86,32 @@ class ComposerFlowTest {
                 .fetchSemanticsNodes()
                 .isEmpty()
         }
+    }
+
+    private fun assertBoxHolds(text: String) {
+        compose.onNode(hasTestTag("composer-text") and hasText(text)).assertIsDisplayed()
+    }
+
+    @Test
+    fun theBoxEmptiesWhenTheSendStartsAndKeepsWhatIsTypedMeanwhile() {
+        chat()
+        val gate = CompletableDeferred<Unit>()
+        view.gate = gate
+        compose.onNodeWithTag("composer-text").performTextInput("A made-up first")
+        compose.onNodeWithTag("composer-send").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { view.calls.contains("send") }
+        compose.onNodeWithTag("composer-text").performTextInput("more")
+        assertBoxHolds("more")
+        gate.complete(Unit)
+        compose.waitUntil(timeoutMillis = 5_000) { view.sent.isNotEmpty() }
+        assertEquals(
+            "A made-up first",
+            view.sent
+                .single()
+                .first.text,
+        )
+        compose.waitForIdle()
+        assertBoxHolds("more")
     }
 
     @Test
@@ -174,5 +202,28 @@ class ComposerFlowTest {
         assertEquals(listOf("8:orgid:cleo", "8:orgid:dee"), people)
         assertEquals("Made-up group", topic)
         assertEquals("A made-up first message", draft.text)
+    }
+
+    @Test
+    fun newMessageKeepsTheDraftAndTakesNoSecondSendUntilTheChatIsMade() {
+        val source = FakeChatSource()
+        val gate = CompletableDeferred<Unit>()
+        source.startGate = gate
+        source.startFailure = MobileException.Refused("The chat couldn't be made.")
+        compose.setContent {
+            NgTeamsTheme(themes().first()) { NewChatScreen(LiveAccount(source), onBack = {}, onStart = {}) }
+        }
+        compose.onNodeWithTag("new-chat-to").performTextInput("Cleo")
+        waitFor("new-chat-suggestion-0")
+        compose.onNodeWithTag("new-chat-suggestion-0").performClick()
+        compose.onNodeWithTag("composer-text").performTextInput("A made-up first message")
+        compose.onNodeWithTag("composer-send").performClick()
+        compose.waitUntil(timeoutMillis = 5_000) { source.started.isNotEmpty() }
+        compose.onNodeWithTag("composer-send").assertIsNotEnabled()
+        assertBoxHolds("A made-up first message")
+        gate.complete(Unit)
+        waitFor("composer-problem")
+        assertBoxHolds("A made-up first message")
+        assertEquals(1, source.started.size)
     }
 }

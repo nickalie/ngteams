@@ -117,14 +117,31 @@ class ComposerStateTest {
         val state = ComposerState()
         state.type("first")
         val (first, mode) = state.take()
-        state.giveBack(first, mode, "It failed.")
+        state.end(first, mode, "It failed.")
         assertEquals("first", state.value.text)
         assertEquals("It failed.", state.problem)
         val (again, _) = state.take()
         state.type("typed since")
-        state.giveBack(again, Mode.New, "It failed again.")
+        state.end(again, Mode.New, "It failed again.")
         assertEquals("typed since", state.value.text)
         assertEquals("It failed again.", state.problem)
+    }
+
+    @Test
+    fun aHeldSendKeepsTheDraftUntilItEnds() {
+        val state = ComposerState()
+        state.type("first")
+        val (first, mode) = state.take(hold = true)
+        assertEquals("first", state.value.text)
+        assertFalse(state.canSend)
+        state.end(first, mode, "It failed.")
+        assertEquals("first", state.value.text)
+        assertEquals("It failed.", state.problem)
+        assertTrue(state.canSend)
+        val (again, _) = state.take(hold = true)
+        state.end(again, Mode.New, null)
+        assertEquals("", state.value.text)
+        assertFalse(state.held)
     }
 
     @Test

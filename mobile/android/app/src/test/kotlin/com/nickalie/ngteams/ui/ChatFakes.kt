@@ -29,6 +29,7 @@ import com.nickalie.ngteams.core.ffi.SendNote
 import com.nickalie.ngteams.core.ffi.Span
 import com.nickalie.ngteams.core.ffi.TextSize
 import com.nickalie.ngteams.ui.chats.ChatSource
+import kotlinx.coroutines.CompletableDeferred
 
 /** A made-up PNG of 96 by 64 pixels in one colour (the facade's test peer sends the same one). */
 @Suppress("MagicNumber") // the bytes of a file
@@ -459,6 +460,9 @@ class FakeChatView(
     /** What [send] throws, if anything. */
     var refusal: MobileException? = null
 
+    /** What [send] waits for after it was called, if anything. */
+    var gate: CompletableDeferred<Unit>? = null
+
     /** Who [mentionCandidates] offers. */
     var candidates = listOf(candidate("Sam Example"), candidate("Cleo Sea"))
 
@@ -470,6 +474,7 @@ class FakeChatView(
         replyTo: String?,
     ) {
         calls += "send ${replyTo.orEmpty()}".trim()
+        gate?.await()
         refusal?.let { throw it }
         sent += draft to replyTo
     }
@@ -585,6 +590,12 @@ class FakeChatSource(
     /** The chats started: the people, the group name and the draft. */
     val started = mutableListOf<Triple<List<String>, String?, Draft>>()
 
+    /** What [startChat] waits for after it was called, if anything. */
+    var startGate: CompletableDeferred<Unit>? = null
+
+    /** What [startChat] throws after its gate, if anything. */
+    var startFailure: MobileException? = null
+
     override suspend fun findPeople(
         query: String,
         clock: ClockRecord,
@@ -600,6 +611,8 @@ class FakeChatSource(
         clock: ClockRecord,
     ): String {
         started += Triple(people, topic, draft)
+        startGate?.await()
+        startFailure?.let { throw it }
         return "new-chat"
     }
 }

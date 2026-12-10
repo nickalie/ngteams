@@ -2191,7 +2191,7 @@ impl EngineRequests {
         self.query(|reply| Query::OutboxUnsettled(conversation, reply))
     }
 
-    /// A conversation's outbox rows that aren't sent and every row after the oldest of them, sent ones too
+    /// A conversation's outbox rows that aren't sent and the later sent writes on its messages
     /// ([`Store::outbox_unsettled_and_later`]): what tells which of them a newer write made out of date.
     pub fn outbox_unsettled_and_later(&self, conversation: impl Into<String>) -> Reply<Vec<OutboxEntry>> {
         let conversation = conversation.into();

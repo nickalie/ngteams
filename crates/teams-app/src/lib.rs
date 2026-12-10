@@ -3,6 +3,8 @@
 //!
 //! - [`accounts`]: the accounts file and its paths, which the host gives.
 //! - [`chat_text`]: the words of a chat list row and a chat's messages: the preview line, names and times.
+//! - [`compose`]: the compose box's rules without GPUI: a reply's quote, the kept quotes, the picker and typing limits.
+//! - [`sending`]: the outbox rows as a chat shows them: their states, "Send again" and what is out of date.
 //! - [`admin`]: what an own server's administrator asks of it (Manage users, Manage apps), and the problems told.
 //! - [`settings`]: the settings file's data, its parse and render, and its private I/O.
 //! - [`forget`]: one account signed out and forgotten: its tokens, its region and its entry.

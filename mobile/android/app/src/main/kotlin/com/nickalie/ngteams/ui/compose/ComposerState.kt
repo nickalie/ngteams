@@ -62,8 +62,12 @@ class ComposerState {
     /** What went wrong with the last send, until the next change. */
     var problem: String? by mutableStateOf(null)
 
-    /** The box holds something to send. */
-    val canSend: Boolean get() = value.text.isNotBlank()
+    /** A send holds the box ([take]): it keeps its draft and takes no change until the send ends. */
+    var held by mutableStateOf(false)
+        private set
+
+    /** The box holds something to send and waits for no send. */
+    val canSend: Boolean get() = !held && value.text.isNotBlank()
 
     fun draft(): Draft = Draft(value.text, marks, mentions, links)
 
@@ -165,24 +169,34 @@ class ComposerState {
         problem = null
     }
 
-    /** Takes the draft and the mode for a send and empties the box, as the desktop's does when it queues the write. */
-    fun take(): Pair<Draft, Mode> {
+    /**
+     * Takes the draft and the mode for a send. The box empties, as the desktop's does when it queues the write; with
+     * [hold], the box keeps them and takes no change until the send [end]s.
+     */
+    fun take(hold: Boolean = false): Pair<Draft, Mode> {
         val taken = draft() to mode
-        clear()
+        if (hold) held = true else clear()
         return taken
     }
 
-    /** Gives back a [draft] whose send went wrong, with its [problem]; text typed since stays and is not replaced. */
-    fun giveBack(
+    /**
+     * Ends the send of [draft] as [mode] with its [problem], none when it went. A held box empties when it went and
+     * keeps its draft when not. An emptied box gets the draft back only while it is still empty and not replying or
+     * editing; text typed since stays.
+     */
+    fun end(
         draft: Draft,
         mode: Mode,
-        problem: String,
+        problem: String?,
     ) {
-        if (value.text.isEmpty() && this.mode == Mode.New) {
+        if (held) {
+            held = false
+            if (problem == null) clear()
+        } else if (problem != null && value.text.isEmpty() && this.mode == Mode.New) {
             load(draft)
             this.mode = mode
         }
-        this.problem = problem
+        problem?.let { this.problem = it }
     }
 
     /** Empties the box and ends a reply or an edit. */

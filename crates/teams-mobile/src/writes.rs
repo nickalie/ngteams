@@ -104,13 +104,13 @@ pub fn message_of(row: &OutboxEntry) -> Option<String> {
 /// What the chat shows of the account's writes.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Notes {
-    /// By message: the state of the newest write on it that is not out of date.
+    /// By message: the newest of the writes on it that is neither sent nor out of date.
     pub(crate) on_messages: HashMap<String, SendNote>,
     /// The posts whose message is not in `messages` yet, oldest first: the row's id, when it was made, its text.
     pub(crate) pending: Vec<(i64, i64, MessageText, SendNote)>,
 }
 
-/// The notes of `rows` (a conversation's rows that are not sent and the rows after them, sent ones too, oldest
+/// The notes of `rows` (a conversation's rows that are not sent and the later sent writes on its messages, oldest
 /// first): a newer row, also a sent one, makes an older one on the same thing out of date. `earlier`: the rows that
 /// an earlier session left.
 pub(crate) fn notes_of(rows: &[OutboxEntry], earlier: &HashSet<i64>, messages: &[Message], now_ms: i64) -> Notes {

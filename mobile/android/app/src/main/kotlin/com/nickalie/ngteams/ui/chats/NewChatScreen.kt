@@ -120,6 +120,8 @@ fun NewChatScreen(
                     }
 
                 override suspend fun typing() = Unit
+
+                override val waitsForSend = true
             }
         }
     Column(
