@@ -343,8 +343,11 @@ The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each s
 into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
 forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
 (`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`),
-an open chat (`chat_<theme>.png`) and the header of a muted chat (`chat-header-muted_<theme>.png`). `test` and `check`
-run the unit tests of the debug variants
+an open chat (`chat_<theme>.png`), the header of a muted chat (`chat-header-muted_<theme>.png`), and the writes of a chat:
+a formatted draft, the mention picker, a reply and an edit in the box (`composer-*_<theme>.png`), a message's sheet,
+the reaction picker and the question before a delete (`message-sheet_<theme>.png`, `reaction-picker_<theme>.png`,
+`message-delete_<theme>.png`), and New message (`new-chat_<theme>.png`). `test` and `check` run the unit tests of the
+debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
@@ -413,8 +416,14 @@ when the script ends. Through the control port (plain TCP on loopback, mapped in
 made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `picture <caption>` (a made-up PNG after
 the caption), `type`, `rich` (a message with each kind of rich text), and `edit <text>` and `delete` (on the last message
 that `send` sent). `chats <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat
-again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. The harness answers `ok` or
-`error <why>`. All data is synthetic and stays on loopback. The tests
+again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. The own server's origin names a
+gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
+opens it again. The `seen` lines check a write of the user at the peer's client: the harness syncs the peer and looks
+again for up to a minute. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
+`seen-mention`, `seen-reply` and `seen-edited` for one that also mentions the peer, is a reply or is edited,
+`seen-deleted` for the deletion of the message that the last check found, and `seen-reaction <key>` and
+`seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-chat <topic>|<html>`
+waits for a chat of that name with that message. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -453,6 +462,14 @@ The tests run in this order, and each class goes on from the app data of the cla
   and shows the crossed-out bell in its row and its header. A rename of a group chat shows in the list and the header.
 - `ChatsRestartE2eTest`: in a new process, the chat list shows within 3 s (from the store or from a quick catch-up:
   the server stays on).
+- `ComposerE2eTest`: plain and bold text, an @mention from the picker, a reply, a reaction from the sheet, its chip
+  and the reaction picker, an edit and a delete of the user's message. Each write reaches the peer. New message makes
+  a group chat of Sam and Casey with a name and its first message, and opens it.
+- `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
+  class ends, and its process ends with the message unsent.
+- `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process
+  left, with "Send again". The outbox sends a row that an earlier process left only on this tap, so that a post that
+  may have arrived does not go twice. After the tap, the peer gets the message.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

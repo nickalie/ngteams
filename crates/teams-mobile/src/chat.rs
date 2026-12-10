@@ -35,9 +35,12 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 use crate::chats::{ChatKind, Face, Naming, Presence, Rows, name_of, notes_naming};
+use crate::compose::{draft_of, rich_text_of};
 use crate::error::MobileError;
+use crate::reactions::ReactionChip;
 use crate::rich::{Block, Mark, Span, blocks};
 use crate::session::Change;
+use crate::writes::SendNote;
 
 /// How many messages one page holds.
 pub const PAGE: usize = 50;
@@ -56,6 +59,10 @@ const HORIZON_LOOK: Duration = Duration::from_millis(100);
 /// of the facade.
 pub(crate) struct Teller {
     pub(crate) receipts: Receipts,
+    /// Whether typing goes now: the switch of the settings.
+    pub(crate) typing: Receipts,
+    /// When each chat of the session last sent typing.
+    pub(crate) typed: crate::chat_writes::Typed,
     pub(crate) told: mpsc::WeakUnboundedSender<Change>,
     pub(crate) runtime: Handle,
 }
@@ -111,6 +118,10 @@ impl ChatHeader {
 
 /// One message of the chat.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a record of the app: each flag is a separate fact it draws"
+)]
 pub struct MessageRow {
     pub id: String,
     /// The account's own: drawn on the right, with no name or face.
@@ -124,6 +135,28 @@ pub struct MessageRow {
     pub edited: bool,
     /// What it shows: its text, or that it was deleted.
     pub blocks: Vec<Block>,
+    /// Its reactions, in the order they were first set.
+    pub reactions: Vec<ReactionChip>,
+    /// What the account can do with it: each is offered only when it applies.
+    pub actions: MessageActions,
+    /// The state of the account's write on it while it goes out (its post, an edit, a delete, a reaction).
+    pub note: Option<SendNote>,
+    /// A post of the account that is not in the store yet: its id names its outbox row.
+    pub pending: bool,
+}
+
+/// What the account can do with a message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a record of the app: each action is offered on its own"
+)]
+pub struct MessageActions {
+    pub reply: bool,
+    pub react: bool,
+    /// Its text can be loaded into the box: the account's own, not deleted, with only what the box holds.
+    pub edit: bool,
+    pub delete: bool,
 }
 
 /// One item of the chat's list.
@@ -254,9 +287,9 @@ impl Held {
 /// One open chat (see the module docs).
 #[derive(uniffi::Object)]
 pub struct ChatView {
-    requests: EngineRequests,
-    conversation: String,
-    teller: Teller,
+    pub(crate) requests: EngineRequests,
+    pub(crate) conversation: String,
+    pub(crate) teller: Teller,
     held: Arc<Mutex<Held>>,
 }
 
@@ -423,6 +456,7 @@ impl ChatView {
     /// # Errors
     /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`].
     pub async fn page(&self, clock: ClockRecord) -> Result<ChatPage, MobileError> {
+        let now_ms = clock.now_ms;
         let clock = clock.clock();
         let (horizon, mark) = self.marked().await?;
         let oldest = self.held().oldest.clone();
@@ -445,7 +479,12 @@ impl ChatView {
         let names = self.names(&messages).await;
         self.watch_senders(&messages).await;
         let me = self.requests.me().to_owned();
-        let newest = messages.first().map(|message| message.id.clone());
+        let extras = self.extras(&messages, now_ms).await?;
+        let newest = extras
+            .pending
+            .last()
+            .map(|(row, ..)| format!("pending-{row}"))
+            .or_else(|| messages.first().map(|message| message.id.clone()));
         let mut oldest_first = messages;
         oldest_first.reverse();
         let items = arrange(
@@ -454,6 +493,7 @@ impl ChatView {
                 me: &me,
                 names: &names,
                 clock: &clock,
+                extras: &extras,
             },
             &oldest_first,
             (horizon, mark),
@@ -664,6 +704,72 @@ struct Context<'a> {
     me: &'a str,
     names: &'a HashMap<String, String>,
     clock: &'a Clock,
+    extras: &'a Extras,
+}
+
+/// What the page shows besides the stored messages: their reactions, the account's writes on them, and its posts that
+/// are not in the store yet.
+#[derive(Default)]
+pub(crate) struct Extras {
+    /// By message.
+    pub(crate) reactions: HashMap<String, Vec<ReactionChip>>,
+    /// By message: the state of the newest write on it that is not out of date.
+    pub(crate) notes: HashMap<String, SendNote>,
+    /// The account's posts that are not in the store yet, oldest first: the row's id, its text and its state.
+    pub(crate) pending: Vec<(i64, i64, RichText, SendNote)>,
+    /// The app writes nothing: no action is offered.
+    pub(crate) read_only: bool,
+}
+
+impl Context<'_> {
+    /// What the account can do with `message`, which shows its text.
+    fn actions(&self, message: &Message) -> MessageActions {
+        let live = !self.extras.read_only && message.delete_time.is_none();
+        let own = message.sender.as_deref() == Some(self.me);
+        MessageActions {
+            reply: live && message.sender.is_some(),
+            react: live,
+            edit: live && own && editable(message),
+            delete: live && own,
+        }
+    }
+
+    /// The account's posts that are not in the store yet, as messages.
+    fn pending(&self) -> impl Iterator<Item = ChatItem> + '_ {
+        self.extras
+            .pending
+            .iter()
+            .map(|(row, created, text, note)| ChatItem::Message {
+                message: MessageRow {
+                    id: format!("pending-{row}"),
+                    own: true,
+                    header: true,
+                    sender: String::new(),
+                    face: Face::named(None, self.me),
+                    time: chat_text::message_time(*created, self.clock),
+                    edited: false,
+                    blocks: blocks(text, self.clock),
+                    reactions: Vec::new(),
+                    actions: MessageActions::default(),
+                    note: Some(note.clone()),
+                    pending: true,
+                },
+            })
+    }
+}
+
+/// Whether the box can load `message`'s text for an edit: a text or rich text message, not a forward, with only what
+/// a draft holds.
+fn editable(message: &Message) -> bool {
+    if message.message_type != "Text" && message.message_type != "RichText/Html" {
+        return false;
+    }
+    let text = rich_text_of(message);
+    let forward = text
+        .nodes
+        .iter()
+        .any(|node| matches!(node, teams_proto::chat::Node::Quote(quote) if quote.forward));
+    !forward && draft_of(&text, &crate::compose::mentioned(message.properties.as_deref())).is_some()
 }
 
 impl EventNaming for Context<'_> {
@@ -738,11 +844,16 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
                         time,
                         edited: message.edit_time.is_some() && message.delete_time.is_none(),
                         blocks,
+                        reactions: context.extras.reactions.get(&message.id).cloned().unwrap_or_default(),
+                        actions: context.actions(message),
+                        note: context.extras.notes.get(&message.id).cloned(),
+                        pending: false,
                     },
                 });
             }
         }
     }
+    items.extend(context.pending());
     items
 }
 

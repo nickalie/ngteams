@@ -66,6 +66,8 @@ import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
 import com.nickalie.ngteams.core.ffi.Presence
 import com.nickalie.ngteams.ui.common.Glyphs
+import com.nickalie.ngteams.ui.compose.Composer
+import com.nickalie.ngteams.ui.compose.ComposerState
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -128,6 +130,8 @@ fun ChatScreen(
     OlderHistory(view, list, page.takeIf { settled }, onHistory = { history = it }, onHold = { held += 1 })
     FollowNewest(list, page, onSettle = { settled = true })
     ReadReceipts(view, list, page)
+    val composer = remember(view) { ComposerState() }
+    val writes = rememberChatWrites(view, composer)
     Column(
         modifier =
             modifier
@@ -139,11 +143,13 @@ fun ChatScreen(
         Header(page?.header, onBack)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Box(modifier = Modifier.weight(1f)) {
-            page?.let { Messages(it, history, list, live.pictures) }
+            page?.let { Messages(it, history, list, live.pictures, writes) }
             JumpToNewest(list, page, Modifier.align(Alignment.BottomCenter))
         }
         TypingLine(live, view, chat)
+        Composer(composer, writes)
     }
+    writes.Overlays()
 }
 
 /**
@@ -214,10 +220,38 @@ private fun FollowNewest(
         if (shown == null) {
             list.scrollToItem(last)
             settled()
-        } else if (newest != shown && atEnd) {
+        } else if (newest != shown && (atEnd || ownNewest(page))) {
             list.animateScrollToItem(last)
         }
         shown = newest
+    }
+    KeepAtEnd(list)
+}
+
+/** The account's own message is the newest: what the user just sent shows, as in Teams. */
+private fun ownNewest(page: ChatPage): Boolean =
+    (page.items.lastOrNull { it is ChatItem.Message } as? ChatItem.Message)?.message?.own == true
+
+private fun lastShows(list: LazyListState): Boolean {
+    val info = list.layoutInfo
+    return info.totalItemsCount == 0 || (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - 1
+}
+
+/** A list at its end stays there when it gets shorter: the keyboard, a reply's bar or the format bar opens. */
+@Composable
+private fun KeepAtEnd(list: LazyListState) {
+    LaunchedEffect(list) {
+        var height = list.layoutInfo.viewportSize.height
+        var atEnd = !list.canScrollForward
+        snapshotFlow { list.layoutInfo.viewportSize.height to lastShows(list) }.collect { (now, end) ->
+            val count = list.layoutInfo.totalItemsCount
+            if (now < height && atEnd && count > 0) {
+                list.scrollToItem(count - 1)
+            } else {
+                atEnd = end
+            }
+            height = now
+        }
     }
 }
 
@@ -248,6 +282,7 @@ private fun Messages(
     history: History,
     list: LazyListState,
     pictures: Pictures,
+    taps: MessageTaps,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -261,7 +296,7 @@ private fun Messages(
                 is ChatItem.Day -> CenteredLine(item.label, Modifier.testTag("chat-day"))
                 is ChatItem.NewMessages -> NewMessages(item.label)
                 is ChatItem.Event -> CenteredLine("${item.text} · ${item.time}", Modifier.testTag("chat-event"))
-                is ChatItem.Message -> Message(item.message, pictures)
+                is ChatItem.Message -> Message(item.message, pictures, taps = taps)
             }
         }
     }

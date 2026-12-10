@@ -42,6 +42,73 @@ object Glyphs {
             "M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05",
         )
     val Check = lucide("check", "M20 6 9 17l-5-5")
+    val Bold = lucide("bold", "M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8")
+    val Italic = lucide("italic", "M19 4H10", "M14 20H5", "M15 4 9 20")
+    val Underline = lucide("underline", "M6 4v6a6 6 0 0 0 12 0V4", "M4 20h16")
+    val Strikethrough = lucide("strikethrough", "M16 4H9a3 3 0 0 0-2.83 4", "M14 12a4 4 0 0 1 0 8H6", "M4 12h16")
+    val SquareCode =
+        lucide(
+            "square-code",
+            "m10 9-3 3 3 3",
+            "m14 15 3-3-3-3",
+            "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
+        )
+    val Format =
+        lucide(
+            "a-large-small",
+            "m15 16 2.536-7.328a1.02 1.02 1 0 1 1.928 0L22 16",
+            "M15.697 14h5.606",
+            "m2 16 4.039-9.69a.5.5 0 0 1 .923 0L11 16",
+            "M3.304 13h6.392",
+        )
+    val Send =
+        lucide(
+            "send-horizontal",
+            "M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 " +
+                ".682.627l18-8.5a.5.5 0 0 0 0-.904z",
+            "M6 12h16",
+        )
+    val Reply = lucide("reply", "M20 18v-2a4 4 0 0 0-4-4H4", "m9 17-5-5 5-5")
+    val Pencil =
+        lucide(
+            "pencil",
+            "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 " +
+                ".623.622l4.353-1.32a2 2 0 0 0 .83-.497z",
+            "m15 5 4 4",
+        )
+    val Trash =
+        lucide(
+            "trash",
+            "M10 11v6",
+            "M14 11v6",
+            "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6",
+            "M3 6h18",
+            "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2",
+        )
+    val SmilePlus =
+        lucide(
+            "smile-plus",
+            "M22 11v1a10 10 0 1 1-9-10",
+            "M8 14s1.5 2 4 2 4-2 4-2",
+            "M9 9h.01",
+            "M15 9h.01",
+            "M16 5h6",
+            "M19 2v6",
+        )
+    val SquarePen =
+        lucide(
+            "square-pen",
+            "M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7",
+            "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 " +
+                "0 0 1 .506-.852z",
+        )
+    val Copy =
+        lucide(
+            "copy",
+            "M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2z",
+            "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2",
+        )
+    val Plus = lucide("plus", "M5 12h14", "M12 5v14")
     val UserRound = lucide("user-round", "M7 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0", "M20 21a8 8 0 0 0-16 0")
     val Clock = lucide("clock", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 6v6l4 2")
     val Minus = lucide("minus", "M5 12h14")

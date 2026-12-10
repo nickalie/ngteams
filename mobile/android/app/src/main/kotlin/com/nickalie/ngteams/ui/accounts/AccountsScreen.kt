@@ -23,7 +23,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -52,7 +54,9 @@ import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.ui.chats.ChatListPane
 import com.nickalie.ngteams.ui.chats.Danger
 import com.nickalie.ngteams.ui.chats.LiveAccount
+import com.nickalie.ngteams.ui.chats.NEW_CHAT
 import com.nickalie.ngteams.ui.chats.countText
+import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 
 private val RailWidth = 64.dp
@@ -329,7 +333,10 @@ private fun AccountPane(
             .then(if (palette.depth) Modifier else Modifier.border(1.dp, colors.outline, MaterialTheme.shapes.medium))
     if (live != null) {
         Column(modifier = pane.testTag("account-pane")) {
-            ChatListPane(live, onOpenChat, Modifier.weight(1f))
+            Box(modifier = Modifier.weight(1f)) {
+                ChatListPane(live, onOpenChat, Modifier.fillMaxSize())
+                NewChatButton({ onOpenChat(NEW_CHAT) }, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+            }
             if (problem) {
                 Text(
                     text = stringResource(R.string.account_not_done),
@@ -367,6 +374,22 @@ private fun AccountPane(
                 modifier = Modifier.testTag("account-problem"),
             )
         }
+    }
+}
+
+/** New message over the chat list: the desktop's "New message" (Ctrl+N), as the phone's Teams puts it. */
+@Composable
+private fun NewChatButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FloatingActionButton(
+        onClick = onClick,
+        modifier = modifier.testTag("new-chat"),
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+    ) {
+        Icon(Glyphs.SquarePen, contentDescription = stringResource(R.string.new_chat), modifier = Modifier.size(22.dp))
     }
 }
 

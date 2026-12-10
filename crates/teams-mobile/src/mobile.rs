@@ -412,6 +412,7 @@ impl Inner {
         }
         let started = start_engine(&self.files, &account, self.floor.clone(), store)?;
         let inner = Arc::downgrade(self);
+        let typing = Arc::downgrade(self);
         let session = Arc::new(
             AccountSession::over(
                 AccountInfo::of(&account, true),
@@ -423,6 +424,9 @@ impl Inner {
                 inner
                     .upgrade()
                     .is_some_and(|inner| inner.first_run.sends_read_receipts())
+            }))
+            .with_typing(Arc::new(move || {
+                typing.upgrade().is_some_and(|inner| inner.first_run.sends_typing())
             })),
         );
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);

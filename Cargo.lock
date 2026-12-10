@@ -13125,6 +13125,7 @@ dependencies = [
  "ngteams-server",
  "rcgen",
  "rustls-platform-verifier",
+ "serde_json",
  "teams-app",
  "teams-auth",
  "teams-core",

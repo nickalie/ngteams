@@ -4,6 +4,7 @@ import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.core.ffi.AccountSessionInterface
 import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ClockRecord
+import com.nickalie.ngteams.core.ffi.Draft
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.MobileInterface
 import com.nickalie.ngteams.core.ffi.NewAdminForm
@@ -27,6 +28,24 @@ private class SessionChats(
     override fun open(id: String) = session.openChat(id)
 
     override suspend fun picture(src: String) = session.picture(src)
+
+    override suspend fun findPeople(
+        query: String,
+        clock: ClockRecord,
+    ) = session.findPeople(query, clock)
+
+    override suspend fun chatWith(
+        people: List<String>,
+        topic: String?,
+        clock: ClockRecord,
+    ) = session.chatWith(people, topic, clock)
+
+    override suspend fun startChat(
+        people: List<String>,
+        topic: String?,
+        draft: Draft,
+        clock: ClockRecord,
+    ) = session.startChat(people, topic, draft, clock)
 }
 
 /** The account set and the own-server sign-in of the facade [mobile]. */

@@ -81,6 +81,7 @@ class ChatsShotTest(
                 .onAllNodes(
                     androidx.compose.ui.test
                         .hasTestTag("rich-picture"),
+                    useUnmergedTree = true,
                 ).fetchSemanticsNodes()
                 .isNotEmpty()
         }

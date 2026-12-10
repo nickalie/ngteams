@@ -86,6 +86,39 @@
   <string name="chat_jump_to_newest">Jump to newest</string>
   <string name="chat_forwarded">Forwarded</string>
   <string name="chat_picture">Picture</string>
+  <!-- The compose box and the message actions of the desktop (crates/teams-ui/src/compose.rs, chat_view.rs) -->
+  <string name="compose_placeholder">Type a message</string>
+  <string name="compose_send">Send</string>
+  <string name="compose_format">Format</string>
+  <string name="compose_bold">Bold</string>
+  <string name="compose_italic">Italic</string>
+  <string name="compose_underline">Underline</string>
+  <string name="compose_strike">Strikethrough</string>
+  <string name="compose_code">Code</string>
+  <string name="compose_replying">Replying to %1$s</string>
+  <string name="compose_cancel_reply">Cancel reply</string>
+  <string name="compose_editing">Editing your message</string>
+  <string name="compose_cancel_edit">Cancel editing</string>
+  <string name="compose_cant_edit">This message has formatting that this app can\'t edit.</string>
+  <string name="message_reply">Reply</string>
+  <string name="message_edit">Edit</string>
+  <string name="message_delete">Delete</string>
+  <string name="message_copy">Copy text</string>
+  <string name="message_more_reactions">More reactions</string>
+  <string name="message_confirm_delete">Delete this message?</string>
+  <string name="message_cancel">Cancel</string>
+  <string name="message_send_again">Send again</string>
+  <string name="reactions_title">Reactions</string>
+  <!-- New message of the desktop (crates/teams-ui/src/new_chat.rs) -->
+  <string name="new_chat">New message</string>
+  <string name="new_chat_to">To:</string>
+  <string name="new_chat_people_hint">Enter name or chat</string>
+  <string name="new_chat_remove">Remove %1$s</string>
+  <string name="new_chat_add_group_name">Add group name</string>
+  <string name="new_chat_remove_group_name">Remove group name</string>
+  <string name="new_chat_group_name">Group name:</string>
+  <string name="new_chat_starting">You\'re starting a new conversation</string>
+  <string name="new_chat_starting_hint">Type your first message below.</string>
   <!-- The self-update of the github build -->
   <string name="update_available_title">Update available</string>
   <string name="update_available">ngteams %1$s is available. Do you want to install it now?</string>

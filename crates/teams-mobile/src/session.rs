@@ -104,6 +104,8 @@ pub struct AccountSession {
     signed_out: Option<watch::Receiver<Option<SignedOut>>>,
     rows: Arc<Rows>,
     receipts: Receipts,
+    typing: Receipts,
+    typed: crate::chat_writes::Typed,
     /// The queue of the changes, for a change that the facade tells itself; weak, so the queue ends with the pump.
     told: mpsc::WeakUnboundedSender<Change>,
     runtime: Handle,
@@ -141,6 +143,8 @@ impl AccountSession {
             signed_out: state,
             rows,
             receipts: Arc::new(|| false),
+            typing: Arc::new(|| false),
+            typed: Arc::default(),
             told: queue_handle,
             runtime: runtime.clone(),
         }
@@ -151,6 +155,21 @@ impl AccountSession {
     pub(crate) fn with_receipts(mut self, receipts: Receipts) -> Self {
         self.receipts = receipts;
         self
+    }
+
+    /// The session, typing going while `typing` says so.
+    #[must_use]
+    pub(crate) fn with_typing(mut self, typing: Receipts) -> Self {
+        self.typing = typing;
+        self
+    }
+
+    pub(crate) const fn requests(&self) -> &EngineRequests {
+        &self.requests
+    }
+
+    pub(crate) const fn runtime(&self) -> &Handle {
+        &self.runtime
     }
 
     /// Whether its session signed out: its one [`Change::SignedOut`] can already be pulled, so a new run needs this.
@@ -222,6 +241,8 @@ impl AccountSession {
             id,
             Teller {
                 receipts: Arc::clone(&self.receipts),
+                typing: Arc::clone(&self.typing),
+                typed: Arc::clone(&self.typed),
                 told: self.told.clone(),
                 runtime: self.runtime.clone(),
             },

@@ -3,8 +3,10 @@ package com.nickalie.ngteams.ui.chats
 // The parts of an open chat (ChatScreen.kt): its header, its rows, "Jump to newest" and the typing line.
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +69,7 @@ import com.nickalie.ngteams.core.ffi.MessageRow
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
 import com.nickalie.ngteams.core.ffi.Presence
+import com.nickalie.ngteams.core.ffi.SendNote
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.delay
@@ -167,15 +170,42 @@ internal fun NewMessages(
     }
 }
 
+/** What a message's own controls do: the long press, a reaction chip, and "Send again". */
+internal interface MessageTaps {
+    fun open(message: MessageRow)
+
+    fun react(
+        message: MessageRow,
+        key: String,
+    )
+
+    fun sendAgain(note: SendNote)
+}
+
+/** Taps that do nothing: a list that offers no action. */
+internal object NoTaps : MessageTaps {
+    override fun open(message: MessageRow) = Unit
+
+    override fun react(
+        message: MessageRow,
+        key: String,
+    ) = Unit
+
+    override fun sendAgain(note: SendNote) = Unit
+}
+
 /**
  * One message: someone else's on the left under their face, name and time (the first of their group); the account's
- * own on the right in its tint. "Edited" follows the time, or the bubble when no header shows.
+ * own on the right in its tint. "Edited" follows the time, or the bubble when no header shows. Its reactions show
+ * under the bubble, then where the account's write on it stands. A long press opens its actions.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Message(
     message: MessageRow,
     pictures: Pictures,
     modifier: Modifier = Modifier,
+    taps: MessageTaps = NoTaps,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalTeamsPalette.current
@@ -219,12 +249,15 @@ internal fun Message(
                                     RoundedCornerShape(8.dp),
                                 )
                             },
-                        ).padding(horizontal = 12.dp, vertical = 8.dp)
+                        ).combinedClickable(onClick = {}, onLongClick = { taps.open(message) })
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("message-body"),
             )
             if (message.edited && !message.header) {
                 EditedMark(Modifier.padding(start = 12.dp, end = 12.dp, top = 2.dp))
             }
+            ReactionChips(message, onReact = { key -> taps.react(message, key) })
+            message.note?.let { NoteLine(it, onSendAgain = taps::sendAgain) }
         }
     }
 }

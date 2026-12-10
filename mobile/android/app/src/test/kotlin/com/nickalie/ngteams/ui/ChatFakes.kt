@@ -1,6 +1,8 @@
 package com.nickalie.ngteams.ui
 
+import com.nickalie.ngteams.core.ffi.Again
 import com.nickalie.ngteams.core.ffi.Block
+import com.nickalie.ngteams.core.ffi.Candidate
 import com.nickalie.ngteams.core.ffi.Cell
 import com.nickalie.ngteams.core.ffi.ChatHeader
 import com.nickalie.ngteams.core.ffi.ChatItem
@@ -10,13 +12,20 @@ import com.nickalie.ngteams.core.ffi.ChatPage
 import com.nickalie.ngteams.core.ffi.ChatRow
 import com.nickalie.ngteams.core.ffi.ChatViewInterface
 import com.nickalie.ngteams.core.ffi.ClockRecord
+import com.nickalie.ngteams.core.ffi.Draft
 import com.nickalie.ngteams.core.ffi.Face
 import com.nickalie.ngteams.core.ffi.Mark
+import com.nickalie.ngteams.core.ffi.MessageActions
 import com.nickalie.ngteams.core.ffi.MessageRow
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
+import com.nickalie.ngteams.core.ffi.PersonChoice
 import com.nickalie.ngteams.core.ffi.Picture
 import com.nickalie.ngteams.core.ffi.Presence
+import com.nickalie.ngteams.core.ffi.ReactionChip
+import com.nickalie.ngteams.core.ffi.ReactionChoice
+import com.nickalie.ngteams.core.ffi.Replying
+import com.nickalie.ngteams.core.ffi.SendNote
 import com.nickalie.ngteams.core.ffi.Span
 import com.nickalie.ngteams.core.ffi.TextSize
 import com.nickalie.ngteams.ui.chats.ChatSource
@@ -322,6 +331,9 @@ fun message(
     own: Boolean = false,
     header: Boolean = true,
     edited: Boolean = false,
+    reactions: List<ReactionChip> = emptyList(),
+    note: SendNote? = null,
+    pending: Boolean = false,
 ) = ChatItem.Message(
     MessageRow(
         id = id,
@@ -332,8 +344,24 @@ fun message(
         time = time,
         edited = edited,
         blocks = blocks.toList(),
+        reactions = reactions,
+        actions =
+            if (pending) {
+                MessageActions(reply = false, react = false, edit = false, delete = false)
+            } else {
+                MessageActions(reply = true, react = true, edit = own, delete = own)
+            },
+        note = note,
+        pending = pending,
     ),
 )
+
+fun chip(
+    key: String,
+    glyph: String,
+    count: Int,
+    mine: Boolean = false,
+) = ReactionChip(key = key, glyph = glyph, count = count.toUInt(), mine = mine, offered = true)
 
 /** A chat with each kind of item and block. */
 @Suppress("LongMethod") // one made-up chat, item after item
@@ -424,6 +452,81 @@ class FakeChatView(
 ) : ChatViewInterface {
     val pages = ArrayDeque(pages.toList())
     val calls = mutableListOf<String>()
+
+    /** The drafts sent, with the message each replied to or edited. */
+    val sent = mutableListOf<Pair<Draft, String?>>()
+
+    /** What [send] throws, if anything. */
+    var refusal: MobileException? = null
+
+    /** Who [mentionCandidates] offers. */
+    var candidates = listOf(candidate("Sam Example"), candidate("Cleo Sea"))
+
+    /** What [editDraft] loads. */
+    var loaded: Draft? = Draft("Thanks, I read it.", emptyList(), emptyList(), emptyList())
+
+    override suspend fun send(
+        draft: Draft,
+        replyTo: String?,
+    ) {
+        calls += "send ${replyTo.orEmpty()}".trim()
+        refusal?.let { throw it }
+        sent += draft to replyTo
+    }
+
+    override suspend fun edit(
+        messageId: String,
+        draft: Draft,
+    ) {
+        calls += "edit $messageId"
+        sent += draft to messageId
+    }
+
+    override suspend fun editDraft(messageId: String): Draft? {
+        calls += "editDraft $messageId"
+        return loaded
+    }
+
+    override suspend fun delete(messageId: String) {
+        calls += "delete $messageId"
+    }
+
+    override suspend fun react(
+        messageId: String,
+        key: String,
+    ) {
+        calls += "react $messageId $key"
+    }
+
+    override suspend fun replying(messageId: String): Replying {
+        calls += "replying $messageId"
+        return Replying(messageId, "Sam Example", "the plan is here")
+    }
+
+    override suspend fun quickReactions(): List<ReactionChoice> =
+        listOf(
+            ReactionChoice("like", "\uD83D\uDC4D", "Like"),
+            ReactionChoice("heart", "\u2764\uFE0F", "Heart"),
+            ReactionChoice("laugh", "\uD83D\uDE06", "Laugh"),
+            ReactionChoice("surprised", "\uD83D\uDE2E", "Surprised"),
+            ReactionChoice("sad", "\uD83D\uDE41", "Sad"),
+            ReactionChoice("angry", "\uD83D\uDE20", "Angry"),
+        )
+
+    override suspend fun mentionCandidates(query: String): List<Candidate> {
+        calls += "mentions $query"
+        return candidates.filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    override suspend fun typing(): Boolean {
+        calls += "typing"
+        return true
+    }
+
+    override suspend fun resend(row: Long) {
+        calls += "resend $row"
+    }
+
     var older = Older.BEGINNING
 
     /** What the next calls of [older] answer, before [older]. */
@@ -475,4 +578,94 @@ class FakeChatSource(
     }
 
     override suspend fun picture(src: String): Picture? = if (src == PICTURE_SRC) Picture(PNG, "image/png") else null
+
+    /** Who the "To:" line offers. */
+    var people = listOf(person("Cleo Sea", "Made-up designer"), person("Dee Example", "dee@example.test"))
+
+    /** The chats started: the people, the group name and the draft. */
+    val started = mutableListOf<Triple<List<String>, String?, Draft>>()
+
+    override suspend fun findPeople(
+        query: String,
+        clock: ClockRecord,
+    ): List<PersonChoice> {
+        calls += "people $query"
+        return people.filter { it.name.contains(query, ignoreCase = true) }
+    }
+
+    override suspend fun chatWith(
+        people: List<String>,
+        topic: String?,
+        clock: ClockRecord,
+    ): String? = null
+
+    override suspend fun startChat(
+        people: List<String>,
+        topic: String?,
+        draft: Draft,
+        clock: ClockRecord,
+    ): String {
+        started += Triple(people, topic, draft)
+        return "new-chat"
+    }
+}
+
+fun candidate(name: String) =
+    Candidate(
+        mri = "8:orgid:${name.substringBefore(' ').lowercase()}",
+        name = name,
+        detail = null,
+        face = face(name),
+        presence = Presence.AVAILABLE,
+        everyone = false,
+    )
+
+fun person(
+    name: String,
+    detail: String?,
+) = PersonChoice(
+    mri = "8:orgid:${name.substringBefore(' ').lowercase()}",
+    name = name,
+    detail = detail,
+    face = face(name),
+    presence = Presence.UNKNOWN,
+)
+
+/** [samplePage] with reactions on Sam's first message and a post of Alex that failed and waits to be sent again. */
+fun writesPage(): ChatPage {
+    val page = samplePage()
+    val items =
+        page.items.map { item ->
+            if (item !is ChatItem.Message) return@map item
+            when (item.message.id) {
+                "1" -> {
+                    ChatItem.Message(
+                        item.message.copy(
+                            reactions =
+                                listOf(chip("like", "👍", 2, mine = true), chip("heart", "❤️", 1)),
+                        ),
+                    )
+                }
+
+                "4" -> {
+                    ChatItem.Message(
+                        item.message.copy(
+                            note =
+                                SendNote(
+                                    row = 7L,
+                                    text = "Failed to send",
+                                    problem = true,
+                                    again = Again.YES,
+                                    warning = null,
+                                ),
+                        ),
+                    )
+                }
+
+                else -> {
+                    item
+                }
+            }
+        }
+    return page.copy(items = items)
 }

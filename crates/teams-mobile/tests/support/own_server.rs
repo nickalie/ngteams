@@ -32,6 +32,12 @@ pub struct OwnServer {
 impl OwnServer {
     /// Starts it on a runtime of its own.
     pub fn start() -> TestResult<Self> {
+        Self::start_at(None).map(|(server, _)| server)
+    }
+
+    /// Starts it on a runtime of its own, and where it listens; its origin names `public` (a gate in front of it)
+    /// when one is given.
+    pub fn start_at(public: Option<u16>) -> TestResult<(Self, std::net::SocketAddr)> {
         let dir = tempfile::tempdir()?;
         let ca_key = KeyPair::generate()?;
         let mut ca = CertificateParams::new(Vec::new())?;
@@ -57,10 +63,10 @@ impl OwnServer {
             .build()?;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let database = dir.path().join("server.sqlite");
-        let (origin, app) = runtime.block_on(async {
+        let (origin, app, listen) = runtime.block_on(async {
             let listener = Listener::bind(([127, 0, 0, 1], 0).into())?;
             let address = listener.local_addr()?;
-            let origin = format!("https://127.0.0.1:{}", address.port());
+            let origin = format!("https://127.0.0.1:{}", public.unwrap_or(address.port()));
             let config = Config {
                 listen: address,
                 public_origin: origin.parse()?,
@@ -73,16 +79,17 @@ impl OwnServer {
             tokio::spawn(listener.serve(router, Some(tls), async move {
                 let _ = stopped.await;
             }));
-            TestResult::Ok((origin, app))
+            TestResult::Ok((origin, app, address))
         })?;
-        Ok(Self {
+        let server = Self {
             origin,
             ca_file,
             app,
             runtime: Some(runtime),
             stop: Some(stop),
             _dir: dir,
-        })
+        };
+        Ok((server, listen))
     }
 
     /// Adds the user `upn`, named `name`, with [`PASSWORD`]; its object id.

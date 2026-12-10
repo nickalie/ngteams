@@ -40,6 +40,8 @@ teams-proto.workspace = true
 teams-store.workspace = true
 # the theme catalog
 teams-theme.workspace = true
+# an outbox row's command read back from its payload, and a message's mentions read from its properties
+serde_json.workspace = true
 thiserror.workspace = true
 # the runtime of the facade's own work (two workers), the queues of the event pull, and the wait of a read receipt
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }

@@ -12,6 +12,8 @@ import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ChatList
 import com.nickalie.ngteams.core.ffi.ChatViewInterface
 import com.nickalie.ngteams.core.ffi.ClockRecord
+import com.nickalie.ngteams.core.ffi.Draft
+import com.nickalie.ngteams.core.ffi.PersonChoice
 import com.nickalie.ngteams.core.ffi.Picture
 import java.util.TimeZone
 
@@ -22,6 +24,27 @@ interface ChatSource {
     fun open(id: String): ChatViewInterface
 
     suspend fun picture(src: String): Picture?
+
+    /** Who New message's "To:" line offers for [query]. */
+    suspend fun findPeople(
+        query: String,
+        clock: ClockRecord,
+    ): List<PersonChoice>
+
+    /** The chat of [people] (and the group name [topic]) that exists already, if one does. */
+    suspend fun chatWith(
+        people: List<String>,
+        topic: String?,
+        clock: ClockRecord,
+    ): String?
+
+    /** Sends [draft] as the first message to [people]; the chat it went to. */
+    suspend fun startChat(
+        people: List<String>,
+        topic: String?,
+        draft: Draft,
+        clock: ClockRecord,
+    ): String
 }
 
 /** How long a typing signal holds without another one, as on the desktop (`teams_ui::models::TYPING_TIMEOUT`). */

@@ -34,6 +34,9 @@ import com.nickalie.ngteams.ui.accounts.Ask
 import com.nickalie.ngteams.ui.accounts.RunEnd
 import com.nickalie.ngteams.ui.chats.ChatScreen
 import com.nickalie.ngteams.ui.chats.CountUnread
+import com.nickalie.ngteams.ui.chats.LiveAccount
+import com.nickalie.ngteams.ui.chats.NEW_CHAT
+import com.nickalie.ngteams.ui.chats.NewChatScreen
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
 import com.nickalie.ngteams.ui.signin.KeptSignIn
@@ -145,6 +148,21 @@ fun Start(
     }
 }
 
+/** The chat [open] of the shown account, or New message in its place; [onOpen] opens another one, or none. */
+@Composable
+private fun OpenChat(
+    open: String,
+    live: LiveAccount,
+    onOpen: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (open == NEW_CHAT) {
+        NewChatScreen(live = live, onBack = { onOpen(null) }, onStart = onOpen, modifier = modifier)
+    } else {
+        ChatScreen(live = live, chat = open, onBack = { onOpen(null) }, modifier = modifier)
+    }
+}
+
 /**
  * The accounts of [set]: the sign-in while there is none or one is asked for, else the rail and the shown account.
  * Each account runs while it shows in the list. [held] says on the first sign-in that the settings file could not be
@@ -175,7 +193,7 @@ fun Accounts(
     val open = state.openChat
     val live = shown?.let { state.live[it.id] }
     if (!state.signingIn && open != null && live != null) {
-        ChatScreen(live = live, chat = open, onBack = { state.openChat = null }, modifier = modifier)
+        OpenChat(open, live, onOpen = { id -> state.openChat = id }, modifier = modifier)
     } else if (state.signingIn || shown == null) {
         val again = (state.asking as? Ask.Again)?.account
         val signIn = remember(state.asked, again) { kept.form(state.asked, again) }

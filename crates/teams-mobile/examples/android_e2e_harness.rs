@@ -4,7 +4,9 @@
 //!
 //! It starts:
 //! - an own server (`ngteams-server` in-process, SQLite in a temporary directory) behind TLS with a certificate of a
-//!   made-up certificate authority, with an administrator, two made-up users, a made-up user whose password must
+//!   made-up certificate authority, and in front of it a gate on the port that its origin names: the gate forwards
+//!   each connection until the control port says `block`, then cuts each one and refuses new ones until `unblock`,
+//!   as a network that goes down; with an administrator, two made-up users, a made-up user whose password must
 //!   change, a 1:1 chat that holds two messages the second user sent, and a group chat with [`HISTORY`] messages of
 //!   that user, more than one page of the chat service, for the older history;
 //! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
@@ -19,8 +21,14 @@
 //! message, `picture <caption>` sends a made-up picture after the caption, `type` sends a typing signal, `rich` sends
 //! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
-//! mutes the 1:1 chat for the user, from a second client of the user. Nothing else is taken. Made-up data only;
-//! nothing leaves loopback.
+//! mutes the 1:1 chat for the user, from a second client of the user. `block` and `unblock` close and open the gate.
+//!
+//! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to a
+//! minute): in the 1:1 chat, `seen <html>` (a message whose content holds it), `seen-mention <html>` (one that also
+//! mentions the peer), `seen-reply <html>` (a reply), `seen-edited <html>` (an edited one), `seen-deleted` (the last
+//! message that a check found is deleted), `seen-reaction <key>` and `seen-no-reaction <key>` (the user's reaction on
+//! the last message that `send` sent); `seen-chat <topic>|<html>` (a chat of that name with that message). Nothing else
+//! is taken. Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
 
@@ -34,11 +42,14 @@ mod own_server;
 #[path = "../tests/support/peer.rs"]
 mod peer;
 
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use own_server::{OwnServer, PASSWORD};
 use peer::Peer;
@@ -46,6 +57,7 @@ use teams_core::engine::Action;
 use teams_mock::ChatServiceMock;
 use teams_proto::Mri;
 use teams_proto::chat::{Code, CodeRun, List, Marks, MessageText, Node, Quote, RichText, Token};
+use teams_store::Message;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -69,7 +81,9 @@ fn main() -> Result {
     let (ready, stop) = (PathBuf::from(ready), PathBuf::from(stop));
     let parent = std::os::unix::process::parent_id();
 
-    let server = OwnServer::start()?;
+    let front = TcpListener::bind(("127.0.0.1", 0))?;
+    let (server, listen) = OwnServer::start_at(Some(front.local_addr()?.port()))?;
+    let gate = Gate::start(front, listen);
     server.add_admin()?;
     let user = server.add_user(USER, "Alex Example")?;
     server.add_user(PEER, "Sam Example")?;
@@ -96,6 +110,8 @@ fn main() -> Result {
             history: history.clone(),
             last: None,
             made: 0,
+            found: None,
+            gate,
         };
         let me = Peer::start(&server, USER, "Alex Example")?;
         std::thread::spawn(move || serve(&control, &mut acts, &me));
@@ -150,7 +166,13 @@ struct Acts {
     last: Option<String>,
     /// How many group chats `chats` made.
     made: usize,
+    /// The last message that a check found.
+    found: Option<String>,
+    gate: Gate,
 }
+
+/// How long a check waits for the peer to see a write: less than the test's wait for the answer, so it gets the why.
+const SEEN: Duration = Duration::from_secs(45);
 
 impl Acts {
     fn send(&mut self, text: &str) -> Result {
@@ -205,6 +227,107 @@ impl Acts {
             topic: topic.to_owned(),
         })?;
         Ok(())
+    }
+
+    /// The user's MRI.
+    fn user(&self) -> String {
+        format!("8:orgid:{}", self.server_users[0])
+    }
+
+    /// Waits until the peer's store holds a message of `chat` that `wanted` takes, syncing it first each time; it is
+    /// then the message that a later check names.
+    fn seen(&mut self, chat: &str, wanted: impl Fn(&Message) -> bool) -> Result {
+        let deadline = Instant::now() + SEEN;
+        let requests = self.peer.requests().clone();
+        loop {
+            let _ = futures_executor::block_on(requests.sync_conversation(chat.to_owned()));
+            let page = futures_executor::block_on(requests.messages(chat.to_owned(), None, 50))?;
+            if let Some(found) = page.messages.iter().find(|message| wanted(message)) {
+                self.found = Some(found.id.clone());
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                let newest: Vec<&str> = page
+                    .messages
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(|message| message.content.as_str())
+                    .collect();
+                return Err(format!("the peer did not see it; its newest messages: {newest:?}").into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Answers one check of the user's writes (see the module docs).
+    fn check(&mut self, action: &str, rest: &str) -> Result {
+        let chat = self.chat.clone();
+        let peer = self.peer.mri();
+        match action {
+            "seen" => self.seen(&chat, |message| message.content.contains(rest)),
+            "seen-mention" => self.seen(&chat, |message| {
+                message.content.contains(rest)
+                    && message
+                        .properties
+                        .as_deref()
+                        .is_some_and(|properties| properties.contains(&peer))
+            }),
+            "seen-reply" => self.seen(&chat, |message| {
+                message.content.contains(rest) && message.content.contains("schema.skype.com/Reply")
+            }),
+            "seen-edited" => self.seen(&chat, |message| {
+                message.edit_time.is_some() && message.content.contains(rest)
+            }),
+            "seen-deleted" => {
+                let found = self.found.clone().ok_or("no message was found before")?;
+                self.seen(&chat, |message| message.id == found && message.delete_time.is_some())
+            }
+            "seen-reaction" | "seen-no-reaction" => self.reacted(rest, action == "seen-reaction"),
+            "seen-chat" => self.seen_chat(rest),
+            _ => Err(format!("unknown check {action}").into()),
+        }
+    }
+
+    /// Waits until the user's reaction `key` on the last message that `send` sent is set (`on`) or taken back.
+    fn reacted(&self, key: &str, on: bool) -> Result {
+        let last = self.last.clone().ok_or("no message was sent")?;
+        let user = self.user();
+        let requests = self.peer.requests().clone();
+        let deadline = Instant::now() + SEEN;
+        loop {
+            let _ = futures_executor::block_on(requests.sync_conversation(self.chat.clone()));
+            let reactions = futures_executor::block_on(requests.reactions(self.chat.clone(), last.clone()))?;
+            if reactions
+                .iter()
+                .any(|reaction| reaction.key == key && reaction.user == user)
+                == on
+            {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("the reaction {key} is not {}", if on { "set" } else { "taken back" }).into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Waits until the peer has a chat named as `rest` says before its `|`, with a message that holds what follows.
+    fn seen_chat(&mut self, rest: &str) -> Result {
+        let (topic, needle) = rest.split_once('|').ok_or("seen-chat <topic>|<html>")?;
+        let requests = self.peer.requests().clone();
+        let deadline = Instant::now() + SEEN;
+        loop {
+            let _ = futures_executor::block_on(requests.sync());
+            let chats = futures_executor::block_on(requests.conversations(1000))?;
+            if let Some(chat) = chats.into_iter().find(|chat| chat.topic.as_deref() == Some(topic)) {
+                return self.seen(&chat.id, |message| message.content.contains(needle));
+            }
+            if Instant::now() > deadline {
+                return Err(format!("the peer has no chat {topic}").into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
     }
 
     /// Writes `action` as the peer.
@@ -276,6 +399,7 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
     let mut reply = stream.try_clone()?;
     for line in BufReader::new(stream).lines() {
         let line = line?;
+        eprintln!("android_e2e_harness: control: {line}");
         let (action, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
         let done = match action {
             "send" => acts.send(rest),
@@ -286,6 +410,15 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
             "delete" => acts.delete(),
             "chats" => acts.chats(rest),
             "rename" => acts.rename(rest),
+            "block" => {
+                acts.gate.block();
+                Ok(())
+            }
+            "unblock" => {
+                acts.gate.unblock();
+                Ok(())
+            }
+            check if check.starts_with("seen") => acts.check(check, rest),
             "mute" => futures_executor::block_on(me.requests().write(Action::MuteChat {
                 conversation: acts.chat.clone(),
                 muted: true,
@@ -296,8 +429,89 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
         };
         match done {
             Ok(()) => writeln!(reply, "ok")?,
-            Err(error) => writeln!(reply, "error {error}")?,
+            Err(error) => {
+                eprintln!("android_e2e_harness: control: {action} failed: {error}");
+                writeln!(reply, "error {error}")?;
+            }
         }
+    }
+    Ok(())
+}
+
+/// The gate in front of the own server (see the module docs).
+struct Gate {
+    blocked: Arc<AtomicBool>,
+    /// Each forwarded connection by its number: the app's side and the server's.
+    live: Arc<Mutex<HashMap<u64, (TcpStream, TcpStream)>>>,
+}
+
+impl Gate {
+    /// Forwards each connection of `front` to `server` on threads of its own.
+    fn start(front: TcpListener, server: SocketAddr) -> Self {
+        let gate = Self {
+            blocked: Arc::default(),
+            live: Arc::default(),
+        };
+        let (blocked, live) = (Arc::clone(&gate.blocked), Arc::clone(&gate.live));
+        let numbers = AtomicU64::new(0);
+        std::thread::spawn(move || {
+            for app in front.incoming().flatten() {
+                if blocked.load(Ordering::SeqCst) {
+                    let _ = app.shutdown(Shutdown::Both);
+                    continue;
+                }
+                let Ok(to) = TcpStream::connect(server) else {
+                    continue;
+                };
+                let number = numbers.fetch_add(1, Ordering::SeqCst);
+                if let Err(error) = forward(number, app, to, &live) {
+                    eprintln!("android_e2e_harness: the gate did not forward a connection: {error}");
+                }
+            }
+        });
+        gate
+    }
+
+    /// Cuts each connection and refuses new ones.
+    fn block(&self) {
+        self.blocked.store(true, Ordering::SeqCst);
+        let cut: Vec<(TcpStream, TcpStream)> = self
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|(_, pair)| pair)
+            .collect();
+        for (app, server) in cut {
+            let _ = app.shutdown(Shutdown::Both);
+            let _ = server.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn unblock(&self) {
+        self.blocked.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Copies `app` to `server` and back on two threads, until either side ends; the pair is live until then.
+fn forward(
+    number: u64,
+    app: TcpStream,
+    server: TcpStream,
+    live: &Arc<Mutex<HashMap<u64, (TcpStream, TcpStream)>>>,
+) -> std::io::Result<()> {
+    live.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(number, (app.try_clone()?, server.try_clone()?));
+    let copies = [(app.try_clone()?, server.try_clone()?), (server, app)];
+    for (mut from, mut to) in copies {
+        let live = Arc::clone(live);
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut from, &mut to);
+            let _ = to.shutdown(Shutdown::Both);
+            let _ = from.shutdown(Shutdown::Both);
+            live.lock().unwrap_or_else(PoisonError::into_inner).remove(&number);
+        });
     }
     Ok(())
 }

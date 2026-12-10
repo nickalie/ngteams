@@ -54,13 +54,13 @@ sha256 = "7e3ee7e33bd7c88720e46f4d7a58da50734f35430b7f4e9144c3bd2468ca5ecd"
 reason = "module declarations and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-mobile/src/lib.rs"]
-sha256 = "7ca22124f0089ea1b4cd86530b255adc262d4f60e9a9112525e3a0be951a5060"
+sha256 = "ef95b124db2b6a59b8254510696639d77d8541f5fbcfa4e581543e27ba52a55d"
 reason = "module declarations, re-exports, documentation and UniFFI's scaffolding macro; no executable items of its own"
 
 [unmapped_sources."crates/teams-mobile/src/android.rs"]
 sha256 = "a5efa607230278f2eb10d5b6e59bff4bf713f1f5e7cdcee2f23d0ca2733b1495"
 reason = "Android-only JNI_OnLoad glue: the platform TLS verifier's and libwebrtc's init with the app's context, and the logcat line of a failed load; selected by cfg(target_os = \"android\") in lib.rs, checked and built by the Android check workflow"
-context = { "crates/teams-mobile/src/lib.rs" = "7ca22124f0089ea1b4cd86530b255adc262d4f60e9a9112525e3a0be951a5060" }
+context = { "crates/teams-mobile/src/lib.rs" = "ef95b124db2b6a59b8254510696639d77d8541f5fbcfa4e581543e27ba52a55d" }
 
 [unmapped_sources."crates/teams-media/src/devices/android.rs"]
 sha256 = "d6cba99fbc3bc2bbca63bf9fa2a7edd772ab93ba21dde7b5e3fe66c8db082ec1"

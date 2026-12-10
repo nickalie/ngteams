@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use super::{
-    ChatHeader, ChatItem, ClockRecord, Context, Failed, Held, MessageRow, arrange, lock, settle_on, tell_when_read,
+    ChatHeader, ChatItem, ClockRecord, Context, Extras, Failed, Held, MessageRow, arrange, lock, settle_on,
+    tell_when_read,
 };
 use crate::MobileError;
 use crate::chats::{ChatKind, Face, Naming, Presence};
@@ -65,11 +66,13 @@ fn text(id: &str, sender: &str, at: i64) -> Message {
 fn items(conversation: &str, messages: &[Message], marked: (Option<i64>, Option<i64>)) -> Vec<ChatItem> {
     let names = HashMap::from([(BEN.to_owned(), "Ben Bee".to_owned())]);
     let clock = clock();
+    let extras = Extras::default();
     let context = Context {
         conversation,
         me: ME,
         names: &names,
         clock: &clock,
+        extras: &extras,
     };
     arrange(&context, messages, marked)
 }
