@@ -13,6 +13,10 @@ fn fixture() -> Value {
     let filled = FIXTURE
         .replace("<mri:recorder>", teams_proto::captions::CAPTION_SERVICE_MRI)
         .replace("<mri:a>", A)
+        .replace("<mri:b>", B)
+        .replace("<guid:1>", "00000000-0000-4000-8000-0000000c0001")
+        .replace("<guid:2>", "00000000-0000-4000-8000-0000000c0002")
+        .replace("<guid:3>", "00000000-0000-4000-8000-0000000c0003")
         .replace("<code:1>", "1112223334445")
         .replace("<key:1>", "SyntheticJoinKey01")
         .replace("<thread:1>", "19%3ameeting_SyntheticMeeting0001%40thread.v2");
@@ -115,6 +119,55 @@ fn a_conversation_update_tells_the_timer_the_lock_and_how_to_join_once_each_chan
     let [state] = &told[..] else { panic!("{told:#?}") };
     assert!(!state.locked && state.timer.is_none() && state.join.is_some());
     let _ = call;
+}
+
+#[test]
+fn a_content_share_is_told_from_its_start_through_a_new_presenter_to_its_stop() {
+    let now = Instant::now();
+    let (mut calls, _call) = up(now);
+    let updates = callback(&calls, "conversationUpdate");
+    let started = fixture()["content_sharing_started"].clone();
+    calls.on_delivery(&delivery(&updates, &started), Observed::Nothing, now);
+    let told = meeting_told(&effects(&mut calls));
+    let [state] = &told[..] else { panic!("{told:#?}") };
+    let share = state.content.as_ref().expect("the share");
+    assert_eq!(share.session, "00000000-0000-4000-8000-0000000c0001");
+    assert_eq!(share.presenter.as_str(), B);
+    assert_eq!(share.presenter_name, None);
+    assert_eq!(share.subject.as_deref(), Some("Synthetic deck.pptx"));
+    assert_eq!(share.kind, crate::ContentKind::PowerPoint);
+    // the same again tells nothing, nor does an update that says nothing of the modalities
+    calls.on_delivery(&delivery(&updates, &started), Observed::Nothing, now);
+    calls.on_delivery(
+        &delivery(&updates, &json!({"sequenceNumber": 42})),
+        Observed::Nothing,
+        now,
+    );
+    assert!(meeting_told(&effects(&mut calls)).is_empty());
+    // another presenter takes control: their name when given, an identifier of no known kind
+    let mut taken = started.clone();
+    taken["activeModalities"]["contentSharing"]["presenter"]["id"] = json!(A);
+    taken["activeModalities"]["contentSharing"]["presenter"]["displayName"] = json!("Synthetic A");
+    taken["activeModalities"]["contentSharing"]["identifier"] = json!("not base64 at all");
+    calls.on_delivery(&delivery(&updates, &taken), Observed::Nothing, now);
+    let told = meeting_told(&effects(&mut calls));
+    let [state] = &told[..] else { panic!("{told:#?}") };
+    let share = state.content.as_ref().expect("the share");
+    assert_eq!(
+        (share.presenter.as_str(), share.presenter_name.as_deref(), share.kind),
+        (A, Some("Synthetic A"), crate::ContentKind::Other)
+    );
+    // the modalities without a content share: it stopped
+    let stopped = fixture()["content_sharing_stopped"].clone();
+    calls.on_delivery(&delivery(&updates, &stopped), Observed::Nothing, now);
+    let told = meeting_told(&effects(&mut calls));
+    let [state] = &told[..] else { panic!("{told:#?}") };
+    assert_eq!(state.content, None);
+    // a share without its session or its presenter is none
+    let mut nameless = started;
+    nameless["activeModalities"]["contentSharing"]["presenter"] = json!({"id": ""});
+    calls.on_delivery(&delivery(&updates, &nameless), Observed::Nothing, now);
+    assert!(meeting_told(&effects(&mut calls)).is_empty());
 }
 
 #[test]

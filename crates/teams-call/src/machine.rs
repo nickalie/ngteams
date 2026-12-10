@@ -2523,4 +2523,4 @@ mod captions;
 #[path = "meeting.rs"]
 mod meeting;
 pub(crate) use meeting::Meeting;
-pub use meeting::{MeetingState, Recording, Transcription};
+pub use meeting::{ContentKind, ContentShare, MeetingState, Recording, Transcription};

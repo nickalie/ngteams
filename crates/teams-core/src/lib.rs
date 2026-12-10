@@ -115,7 +115,7 @@ pub use teams::{ChatListing, READING_TEAMS, TEAMS_MAX_AGE, TEAMS_RETRY, TeamsRea
 pub use teams_call::meeting_push::{MeetingStartPush, StartKind as MeetingStartKind};
 /// A call, how it ended and how its services ended it, as [`Event::Call`] and [`Event::RingEnded`] tell them.
 pub use teams_call::{CallError, CallId, End, Identity, RemoteEnd};
-pub use teams_call::{MeetingState, Recording, Transcription};
+pub use teams_call::{ContentKind, ContentShare, MeetingState, Recording, Transcription};
 pub use teams_proto::{
     Attendee, CalendarEvent, ChannelEventRef, ChannelMeetup, EventAttendee, EventDraft, EventKind, EventReminder,
     EventResponse, EventShowAs, EventTime, FloatingTime, FullEvent, MeetingChannel, MeetingCode, MeetingDetails,

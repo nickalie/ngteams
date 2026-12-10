@@ -266,16 +266,17 @@ fn plain(event: &Event) -> String {
     }
 }
 
-/// What a meeting shares, by kind: never its join link or passcode, nor who records.
+/// What a meeting shares, by kind: never its join link or passcode, nor who records or presents, nor what.
 fn call_meeting(call: crate::CallId, state: &teams_call::MeetingState) -> String {
     format!(
-        "call {}: timer {:?}, locked {}, join info {}, recording {}, transcribing {}",
+        "call {}: timer {:?}, locked {}, join info {}, recording {}, transcribing {}, content shared {:?}",
         call.get(),
         state.timer.as_ref().map(|timer| timer.state),
         state.locked,
         state.join.is_some(),
         state.recording.is_some(),
-        state.transcribing.is_some()
+        state.transcribing.is_some(),
+        state.content.as_ref().map(|content| content.kind)
     )
 }
 

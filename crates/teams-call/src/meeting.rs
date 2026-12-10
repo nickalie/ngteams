@@ -43,6 +43,54 @@ pub struct MeetingState {
     /// The organizer muted the account (Mute all): the version of the endpoint's mutes it came as, while its main
     /// audio stays muted by them. A newer one is a new mute (Teams' "You've been muted").
     pub muted_by_organizer: Option<u64>,
+    /// Someone presents content through Teams' content sharing (`PowerPoint` Live), as the conversation tells it.
+    pub content: Option<ContentShare>,
+}
+
+/// What someone presents through Teams' content sharing rather than as a screen's video (`PowerPoint` Live), as the
+/// conversation's `activeModalities.contentSharing` tells it (`docs/protocol/content-sharing.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentShare {
+    /// The sharing session (`sessionId`): another one is another share.
+    pub session: String,
+    /// Who presents (`presenter.id`).
+    pub presenter: Mri,
+    /// Their name, when the conversation gives it (`presenter.displayName`, which Teams leaves out).
+    pub presenter_name: Option<String>,
+    /// What is presented, as Teams titles it (`subject`: the deck's file name).
+    pub subject: Option<String>,
+    /// Which kind of content it is, from the share's `identifier`.
+    pub kind: ContentKind,
+}
+
+/// Which kind of content a [`ContentShare`] presents: the `type` its `identifier` (base64 JSON) names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContentKind {
+    /// A `PowerPoint` Live deck (`ppt`).
+    PowerPoint,
+    /// Another kind, or none named.
+    #[default]
+    Other,
+}
+
+impl ContentKind {
+    /// The kind the share's `identifier` names. Only its `type` is read: the rest carries the file's links (one with
+    /// a credential in it), which nothing here keeps.
+    fn of_identifier(identifier: Option<&str>) -> Self {
+        use base64::Engine as _;
+        let kind = identifier
+            .and_then(|text| {
+                base64::engine::general_purpose::STANDARD_NO_PAD
+                    .decode(text.trim_end_matches('='))
+                    .ok()
+            })
+            .and_then(|json| serde_json::from_slice::<Value>(&json).ok())
+            .and_then(|json| json.get("type").and_then(Value::as_str).map(str::to_owned));
+        match kind.as_deref() {
+            Some("ppt") => Self::PowerPoint,
+            _ => Self::Other,
+        }
+    }
 }
 
 impl MeetingState {
@@ -109,7 +157,43 @@ fn conversation_update(cloud: &teams_proto::Cloud, body: &[u8]) -> Option<Conver
         locked: teams_proto::meeting_locked(&body),
         join: MeetingJoinInfo::read_in(cloud, &body),
         options: teams_proto::MeetingOptions::of_capability(&body),
+        content: content_share(&body),
     })
+}
+
+/// What a conversation update tells of a content share.
+enum ContentTold {
+    /// Nothing: it names no modalities.
+    Unsaid,
+    /// This share runs.
+    Shares(ContentShare),
+    /// Its modalities name no content share (none runs, or the last one stopped).
+    Nothing,
+}
+
+/// The content share the conversation `body` tells of.
+fn content_share(body: &Value) -> ContentTold {
+    let Some(modalities) = body.get("activeModalities") else {
+        return ContentTold::Unsaid;
+    };
+    let share = modalities.get("contentSharing").filter(|share| share.is_object());
+    let share = share.and_then(|share| {
+        let text = |pointer: &str| {
+            share
+                .pointer(pointer)
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        Some(ContentShare {
+            session: text("/sessionId")?,
+            presenter: Mri::new(text("/presenter/id")?),
+            presenter_name: text("/presenter/displayName"),
+            subject: text("/subject"),
+            kind: ContentKind::of_identifier(share.get("identifier").and_then(Value::as_str)),
+        })
+    });
+    share.map_or(ContentTold::Nothing, ContentTold::Shares)
 }
 
 /// What a `conversationUpdate` tells of the meeting.
@@ -118,6 +202,7 @@ struct ConversationUpdate {
     locked: Option<bool>,
     join: Option<MeetingJoinInfo>,
     options: Option<teams_proto::MeetingOptions>,
+    content: ContentTold,
 }
 
 /// Whether the bot records and transcribes now, each with who started it (`userId`, which stays once it stopped:
@@ -151,6 +236,7 @@ impl Meeting {
             locked,
             join,
             options,
+            content,
         }) = conversation_update(cloud, body)
         else {
             return false;
@@ -172,6 +258,11 @@ impl Meeting {
         }
         if let Some(options) = options {
             self.state.options = self.state.options.updated(options);
+        }
+        match content {
+            ContentTold::Unsaid => {}
+            ContentTold::Shares(share) => self.state.content = Some(share),
+            ContentTold::Nothing => self.state.content = None,
         }
         self.state != before
     }

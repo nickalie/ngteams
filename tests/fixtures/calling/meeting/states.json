@@ -1,5 +1,5 @@
 {
-  "_synthetic": "Shaped like a meeting call's conversationUpdate and rosterUpdate deliveries (docs/protocol/calling.md, 'More of a running call', seen 2026-11-06); every id, code, passcode, name and time is made up; the placeholders (<mri:\u2026>, <guid:\u2026>, <code:\u2026>, <key:\u2026>, <thread:\u2026>) are filled in by the tests.",
+  "_synthetic": "Shaped like a meeting call's conversationUpdate and rosterUpdate deliveries (docs/protocol/calling.md, 'More of a running call', seen 2026-11-06; the content sharing ones docs/protocol/content-sharing.md, seen 2026-12-10); the identifier names only a type and a made-up file; every id, code, passcode, name and time is made up; the placeholders (<mri:\u2026>, <guid:\u2026>, <code:\u2026>, <key:\u2026>, <thread:\u2026>) are filled in by the tests.",
   "conversation_update": {
     "conversationController": "https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv-zz-01-prod-aks.conv.skype.com/conv/SyntheticConversation0?i=0-0-0-0&e=1",
     "sequenceNumber": 12,
@@ -232,5 +232,48 @@
     },
     "type": "Delta",
     "sequenceNumber": 33
+  },
+  "content_sharing_started": {
+    "sequenceNumber": 40,
+    "subject": "",
+    "activeModalities": {
+      "call": {
+        "callModalities": ["Audio", "Video"]
+      },
+      "groupChat": null,
+      "contentSharing": {
+        "sessionId": "<guid:1>",
+        "contentSharingCorrelationId": "<guid:2>",
+        "identifier": "eyJ0eXBlIjoicHB0IiwibmFtZSI6IlN5bnRoZXRpYyBkZWNrLnBwdHgifQ==",
+        "presenter": {
+          "id": "<mri:b>",
+          "displayName": null,
+          "propertyBag": null,
+          "resourceId": null,
+          "endpointId": "00000000-0000-0000-0000-000000000000",
+          "participantId": "<guid:3>",
+          "languageId": null,
+          "hidden": false
+        },
+        "subject": "Synthetic deck.pptx",
+        "sessionState": null,
+        "links": {
+          "contentSharingController": "https://api.flightproxy.teams.microsoft.com/api/v2/ep/conv-zz-01-prod-aks.conv.skype.com/conv/SyntheticConversation0/joinModality?controller=https%3a%2f%2fapi.flightproxy.teams.microsoft.com%2fapi%2fv2%2fep%2fcss-zz-01-prod-aks.css.skype.com%2fcontentshare%2fSyntheticShare0&i=0-0-0-0&e=1",
+          "removeParticipantSession": "https://api.flightproxy.teams.microsoft.com/api/v2/ep/css-zz-01-prod-aks.css.skype.com/contentshare/SyntheticShare0/removeParticipantSession"
+        }
+      },
+      "lobby": null
+    }
+  },
+  "content_sharing_stopped": {
+    "sequenceNumber": 41,
+    "subject": "",
+    "activeModalities": {
+      "call": {
+        "callModalities": ["Audio", "Video"]
+      },
+      "groupChat": null,
+      "lobby": null
+    }
   }
 }
