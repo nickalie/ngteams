@@ -402,6 +402,11 @@ name = "qa_file_drop_own_window"
 harness = false
 
 [[test]]
+# QA of task 1240: Mute and Unmute of a chat from its row menu and its header menu in the app's window over the mock
+name = "qa_mute_chat_window"
+harness = false
+
+[[test]]
 # QA of task 660: Mark as unread from a message's menu and a chat row's menu in the app's window over the mock
 name = "qa_mark_unread_window"
 harness = false
