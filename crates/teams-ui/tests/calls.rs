@@ -4793,6 +4793,27 @@ fn the_share_shortcut_opens_the_same_picker_and_respects_hold() {
 }
 
 #[test]
+fn tab_and_shift_tab_close_share_content_and_go_on_past_share() {
+    let feed = VideoFeed::new();
+    let (_rig, stage) = one_to_one_video_call(&feed);
+    click(stage, "call-share");
+    assert!(drawn(stage, "call-share-content"));
+    stage.simulate_keystrokes("tab");
+    assert!(!drawn(stage, "call-share-content"), "Tab closes the flyout");
+    stage.simulate_keystrokes("shift-tab enter");
+    assert!(drawn(stage, "call-share-content"), "Tab went one stop past Share");
+    stage.simulate_keystrokes("shift-tab");
+    assert!(!drawn(stage, "call-share-content"), "Shift+Tab closes the flyout");
+    stage.simulate_keystrokes("tab enter");
+    assert!(
+        drawn(stage, "call-share-content"),
+        "Shift+Tab went one stop before Share"
+    );
+    stage.simulate_keystrokes("escape");
+    assert!(!drawn(stage, "call-share-content"));
+}
+
+#[test]
 fn the_media_keys_do_nothing_while_the_account_holds_the_call_as_teams_greys_them() {
     let feed = VideoFeed::new();
     let rig = video_calling(&feed);

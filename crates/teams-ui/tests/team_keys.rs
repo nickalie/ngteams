@@ -585,8 +585,8 @@ fn tab_closes_the_sort_menu_and_goes_on_to_search_teams() {
     press(cx, "escape");
 }
 
-/// Opens the dropdown `menu` by the pointer, then checks that Tab and Shift+Tab close it and leave the keyboard one
-/// stop past it: from there, Shift+Tab (or Tab) and Enter open it again.
+/// Opens the dropdown `menu` by the pointer (which gives it the keys), then checks that Tab and Shift+Tab close it and
+/// leave the keyboard one stop past it: from there, Shift+Tab (or Tab) and Enter open it again.
 fn tab_and_shift_tab_leave(cx: &mut VisualTestContext, menu: &str, row: &str) {
     click(cx, menu);
     assert!(bounds(cx, row).is_some(), "{menu} opens");
@@ -730,5 +730,22 @@ fn tab_closes_the_account_menu() {
 fn tab_closes_a_kit_menu_a_channels_menu_in_the_list() {
     let rig = Rig::start();
     let (_shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
-    tab_and_shift_tab_leave(cx, "tree-channel-more-1", "channel-menu-panel-tree-1");
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    // a click leaves the keys where they were, so the menu gives them back there
+    for key in ["tab", "shift-tab"] {
+        let opener = focused(cx).expect("the window has the keys");
+        click(cx, "tree-channel-more-1");
+        assert!(
+            bounds(cx, "channel-menu-panel-tree-1").is_some(),
+            "the channel's menu opens"
+        );
+        press(cx, key);
+        assert!(bounds(cx, "channel-menu-panel-tree-1").is_none(), "{key} closes it");
+        let left = focused(cx);
+        assert_ne!(left.as_ref(), Some(&opener), "{key} goes on");
+        cx.update(|window, cx| opener.focus(window, cx));
+        press(cx, key);
+        assert_eq!(left, focused(cx), "{key} goes where it goes from the opener");
+        cx.update(|window, cx| opener.focus(window, cx));
+    }
 }

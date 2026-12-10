@@ -3,7 +3,7 @@
 //! Stop sharing in its place. Teams' other entries (Microsoft Whiteboard, `PowerPoint` Live, Excel Live, Browse OneDrive,
 //! Browse my computer) are Microsoft's web apps and files shared through them: none of them is offered here.
 use super::*;
-use gpui::{DismissEvent, Focusable as _};
+use gpui::{DismissEvent, FocusHandle, Focusable as _};
 use gpui_component::popover::Popover;
 
 impl CallStage {
@@ -30,8 +30,10 @@ impl CallStage {
             return Some(stop_sharing(self.caption("Stop sharing"), palette, cx));
         }
         let stage = cx.weak_entity();
-        let menu = self.share_menu.clone();
+        let menu = self.share_menu.as_ref().map(|(menu, _)| menu.clone());
+        let button = self.share_button.clone();
         let trigger = toolbar::frame_button("call-share", palette, cx)
+            .track_focus(&self.share_button)
             .h(px(48.0))
             .child(toolbar::tool_face(Glyph::SCREEN_SHARE, self.caption("Share")))
             .tooltip_with_action(tr("Share content"), &OpenShareCall, None);
@@ -42,22 +44,32 @@ impl CallStage {
             .anchor(Anchor::TopRight)
             .open(menu.is_some())
             .on_open_change(move |open, window, cx| {
-                let _ = stage.update(cx, |stage, cx| stage.set_share_open(*open, window, cx));
+                let _ = stage.update(cx, |stage, cx| {
+                    if *open {
+                        stage.open_share(Some(button.clone()), window, cx);
+                    } else {
+                        stage.close_share(cx);
+                    }
+                });
             })
             .content(move |_, _, _| div().children(menu.clone()));
-        if let Some(menu) = &self.share_menu {
+        if let Some((menu, _)) = &self.share_menu {
             popover = popover.track_focus(&menu.focus_handle(cx));
         }
         Some(selected_by("call-share", popover).into_any_element())
     }
 
-    pub(super) fn set_share_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !open {
-            self.share_menu = None;
-            self.share_dismiss = None;
-            cx.notify();
-            return;
-        }
+    pub(super) fn share_shortcut(&mut self, _: &OpenShareCall, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_share(window.focused(cx), window, cx);
+    }
+
+    fn close_share(&mut self, cx: &mut Context<Self>) {
+        self.share_menu = None;
+        cx.notify();
+    }
+
+    /// Opens Share's flyout, which gives the keys back to `opener` (the Popover holds them when it calls back).
+    pub(super) fn open_share(&mut self, opener: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) {
         if self.share_menu.is_some()
             || !self.live(cx).is_some_and(|active| {
                 self.takes_share(&active, cx)
@@ -69,7 +81,7 @@ impl CallStage {
             return;
         }
         let stage = cx.weak_entity();
-        let menu = crate::keyboard::open_kit_menu(window, cx, move |menu, _, _| {
+        let menu = crate::keyboard::open_kit_menu_from(opener, window, cx, move |menu, _, _| {
             menu.min_w(px(340.0))
                 .item(
                     PopupMenuItem::element(move |_, cx| share_content(cx)).on_click(move |_, _, cx| {
@@ -77,12 +89,8 @@ impl CallStage {
                     }),
                 )
         });
-        self.share_dismiss = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
-            this.share_menu = None;
-            this.share_dismiss = None;
-            cx.notify();
-        }));
-        self.share_menu = Some(menu);
+        let dismiss = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| this.close_share(cx));
+        self.share_menu = Some((menu, dismiss));
         cx.notify();
     }
 }

@@ -18,8 +18,8 @@
 //! in a popup menu: a dialog traps them with the kit's `focus_trap`. The root's binding comes before a key listener, so
 //! our popup menus take them by a binding of their own key context ([`bind`]). In one of the kit's menus, a keystroke
 //! interceptor that [`bind`] registers takes them and closes the menu with the kit's Cancel; the kit's menu binds them
-//! too, but only for a menu inside an element that takes [`TabOut`] (the compose tool menus). A kit menu that our code
-//! builds is opened by [`open_kit_menu`], so that its Cancel gives the focus back to what opened it.
+//! too, but only for a menu inside an element that takes [`TabOut`] (the compose tool menus). Every other kit menu that
+//! our code builds is opened by [`open_kit_menu`], so that its Cancel gives the focus back to what opened it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -394,7 +394,16 @@ pub fn open_kit_menu(
     cx: &mut App,
     build: impl FnOnce(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu,
 ) -> Entity<PopupMenu> {
-    let opener = window.focused(cx);
+    open_kit_menu_from(window.focused(cx), window, cx, build)
+}
+
+/// [`open_kit_menu`] for a menu whose opener no longer has the focus: a kit `Popover` takes it before it calls back.
+pub fn open_kit_menu_from(
+    opener: Option<FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(PopupMenu, &mut Window, &mut gpui::Context<PopupMenu>) -> PopupMenu,
+) -> Entity<PopupMenu> {
     let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
         let menu = build(menu, window, cx);
         match opener {

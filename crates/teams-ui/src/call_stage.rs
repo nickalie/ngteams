@@ -248,8 +248,10 @@ pub struct CallStage {
     tiles: Option<Tiles>,
     /// The side pane open.
     pane: Pane,
-    share_menu: Option<Entity<PopupMenu>>,
-    share_dismiss: Option<Subscription>,
+    /// Share's flyout while it is open, and the watch on its close.
+    share_menu: Option<(Entity<PopupMenu>, Subscription)>,
+    /// Share's button, which the flyout gives the keys back to.
+    share_button: FocusHandle,
     /// The video effects' pane's picker, while it is open.
     effects: Option<Entity<EffectsPicker>>,
     /// The call's chat, once the Chat pane showed it.
@@ -425,7 +427,7 @@ impl CallStage {
             tiles,
             pane: Pane::None,
             share_menu: None,
-            share_dismiss: None,
+            share_button: cx.focus_handle(),
             effects: None,
             chat: None,
             chat_unread: chat_pane::Unread::default(),
@@ -1319,7 +1321,7 @@ impl Render for CallStage {
             .on_action(cx.listener(|this, _: &ToggleCameraCall, _, cx| this.ask(Ask::ToggleCamera, cx)))
             .on_action(cx.listener(|this, _: &HangUpCall, _, cx| this.ask(Ask::HangUp, cx)))
             .on_action(cx.listener(|this, _: &ToggleHandCall, _, cx| this.toggle_hand(cx)))
-            .on_action(cx.listener(|this, _: &OpenShareCall, window, cx| this.set_share_open(true, window, cx)))
+            .on_action(cx.listener(Self::share_shortcut))
             .on_action(cx.listener(|this, _: &CallChat, _, cx| this.act_on_end(false, cx)))
             .on_action(cx.listener(|this, _: &JoinCall, _, cx| this.act_on_end(true, cx)))
             .relative()
