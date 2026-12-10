@@ -507,6 +507,11 @@ name = "qa_account_picture_window"
 harness = false
 
 [[test]]
+# QA of task 1485: Tab and Shift+Tab close a popup menu and go on past its opener, in the app's window over the mock
+name = "qa_tab_menus_window"
+harness = false
+
+[[test]]
 # QA of task 1174: Ctrl+F in an open chat or channel opens Find in chat, in the app's window over the mock
 name = "qa_chat_find_window"
 harness = false
