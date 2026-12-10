@@ -53,13 +53,14 @@
 //! and taking it back, a link's preview taken off, a read receipt, a new chat and people added to a group chat; the engine (M1 Task 18) builds them from what the user asks
 //! for. Only a message post can be looked for by its `clientmessageid`, so only its row is checked and tried again
 //! after an attempt whose outcome is unknown; any other such row is failed rather than risk doing it twice, except an
-//! unread mark ([`Command::UnreadMark`]), of a chat or of a thread in it: it sets the account's own bookmark to the
-//! user's newest choice for it, so a second send does no harm. After a network error, a token request that got no
-//! answer or a 5xx, or a throttle (of the service or the token service) it stays pending with no limit on its
-//! attempts and is tried again after [`RESEND_WAIT`], doubled
+//! unread mark ([`Command::UnreadMark`], of a chat or of a thread): it sets the account's own bookmark, so a second
+//! send does no harm. After a network error, a token request that got no answer or a 5xx, or a throttle (of the
+//! service or the token service) it stays pending with no limit on its attempts and is tried again after
+//! [`RESEND_WAIT`], doubled
 //! for each attempt up to [`RESEND_MAX_WAIT`] (or after a longer wait the throttle asks for), however long the network
-//! is down; a 4xx other than throttling (a 401 again after a refreshed token too) still fails it. Only the newest mark of a chat, or of a thread in it, goes out: a newer one
-//! fails this run's older pending ones unsent ([`replace_older_marks`]). The sync the check relies on is the [`ConversationSync`] seam, which
+//! is down; a 4xx other than throttling (a 401 again after a refreshed token too) still fails it. Only the newest mark
+//! of a chat, or of a thread, goes out: a newer one fails this run's older pending ones unsent ([`replace_older_marks`]).
+//! The sync the check relies on is the [`ConversationSync`] seam, which
 //! M1 Task 17's catch-up sync fills.
 
 mod call;
@@ -655,7 +656,7 @@ pub fn enqueue(store: &mut Store, command: &Command) -> Result<OutboxEntry, Outb
 }
 
 /// Fails this run's pending unread marks of `newer`'s chat, or of its thread, that are older than `newer`, an unread
-/// mark just queued: only the newest mark of a chat, or of a thread in it, goes out. Returns them as they now stand; none for any other row.
+/// mark just queued: only the newest mark of each goes out. Returns them as they now stand; none for any other row.
 ///
 /// # Errors
 ///
@@ -1628,7 +1629,7 @@ fn resend_wait(row: &OutboxEntry) -> Duration {
 }
 
 /// Whether a second send of `row` does no harm: an unread mark, of a chat or of a thread, sets the account's own
-/// bookmark to the user's newest choice for it (a newer mark replaces it, [`replace_older_marks`]).
+/// bookmark (`docs/backlog/thread-mark-resent-after-another-clients-end.md`: a thread's mark has no time).
 fn resendable(row: &OutboxEntry) -> bool {
     row.kind == OutboxKind::UnreadMark
 }
