@@ -193,7 +193,12 @@ impl CalendarView {
 }
 
 /// The Filter's drop-down: Clear filters, then each group's heading and its kinds, ticked while shown.
-fn filter_items(menu: PopupMenu, view: &WeakEntity<CalendarView>, hidden: Hidden, palette: Palette) -> PopupMenu {
+pub(super) fn filter_items(
+    menu: PopupMenu,
+    view: &WeakEntity<CalendarView>,
+    hidden: Hidden,
+    palette: Palette,
+) -> PopupMenu {
     let clear = view.clone();
     let mut menu = menu.min_w(px(220.0)).scrollable(true).max_h(px(520.0)).item(
         PopupMenuItem::element(|_, _| {

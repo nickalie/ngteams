@@ -1,9 +1,10 @@
-//! QA of task 1401: the views where longer Russian words had to fit (the calendar's toolbar in the work week and the
-//! month, "Your teams and channels", a team's settings with its last tab chosen), drawn in the private UI sandbox at
-//! two screen widths, in Russian and in English, at the default and the largest font. Each window is a child over the
+//! QA of tasks 1401 and 1463: the views that must fit a narrow window, a larger font and longer Russian words (the
+//! calendar's toolbar in the work week and the month, "Your teams and channels", a team's settings with its last tab
+//! chosen, a message's More options), drawn in the private UI sandbox at two screen widths, in Russian and in English, at the default and the
+//! largest font, in Teams Light, and at 900 px and the largest font in Teams Dark too. Each window is a child over the
 //! fake engine (`common`); the parent keeps each screenshot as
-//! `target/ui-shots/qa-l10n-fit-<width>-<language>-<font>-<surface>.png`. All values are made up and nothing leaves
-//! the process.
+//! `target/ui-shots/qa-l10n-fit-<width>-<language>-<font>[-dark]-<surface>.png`. All values are made up and nothing
+//! leaves the process.
 //!
 //! Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
@@ -28,14 +29,14 @@ use std::{fs, mem};
 use chrono::NaiveDate;
 use common::{FakeCore, FakeEvents};
 use gpui::{App, AppContext as _, Entity, Window};
-use teams_store::{ChannelKind, Team, TeamAbout, TeamChannel};
+use teams_store::{ChannelKind, Message, Team, TeamAbout, TeamChannel};
 use teams_ui::calendar::Mode;
 use teams_ui::desktop::{Desktop, DesktopParts};
 use teams_ui::l10n::{Choice, Language};
 use teams_ui::manage_team::ManageTab;
 use teams_ui::settings::{Settings, SettingsModel};
 use teams_ui::shell::{Shell, ShellParts};
-use teams_ui::theme::{Appearance, FONT_SIZES, LIGHT_KEY};
+use teams_ui::theme::{Appearance, DARK_KEY, FONT_SIZES, LIGHT_KEY};
 use teams_ui::{Bridge, Core, Models, ViewTrace};
 use tokio::sync::mpsc;
 #[path = "../window_fixture.rs"]
@@ -43,7 +44,7 @@ use tokio::sync::mpsc;
 mod fixture;
 use fixture::{Running, Sandbox, SandboxResult, sized_sandbox_or_skip};
 
-/// Which mode the child runs in: `<language>:<font>:<surface>`.
+/// Which mode the child runs in: `<language>:<font>[-dark]:<surface>`.
 const CHILD_ENV: &str = "TEAMS_UI_QA_L10N_FIT_WINDOW";
 const APP_ID: &str = "ngteams-qa-l10n-fit-test";
 const STARTUP: Duration = Duration::from_secs(90);
@@ -53,8 +54,17 @@ const WIDTHS: [u32; 2] = [1280, 900];
 const HEIGHT: u32 = 800;
 const LANGUAGES: [&str; 2] = ["ru", "en"];
 const FONTS: [&str; 2] = ["default", "largest"];
-const SURFACES: [&str; 4] = ["calendar", "calendar-month", "teams-page", "team-settings"];
+/// The narrow window's largest font, in Teams Dark as well.
+const DARK: &str = "largest-dark";
+const SURFACES: [&str; 5] = [
+    "calendar",
+    "calendar-month",
+    "teams-page",
+    "team-settings",
+    "message-menu",
+];
 const ALPHA: &str = "19:team0001@thread.tacv2";
+const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
 
 pub(super) fn main() -> ExitCode {
     let outcome = match std::env::var(CHILD_ENV) {
@@ -91,8 +101,9 @@ fn parent() -> SandboxResult {
         let Some(sandbox) = sized_sandbox_or_skip("teams-ui qa l10n fit window", Some((width, HEIGHT)))? else {
             return Ok(());
         };
+        let dark = (width == 900).then_some(DARK);
         for language in LANGUAGES {
-            for font in FONTS {
+            for font in FONTS.into_iter().chain(dark) {
                 for surface in SURFACES {
                     let mode = format!("{language}:{font}:{surface}");
                     shot(&sandbox, width, &mode)
@@ -155,6 +166,25 @@ fn team() -> Team {
     }
 }
 
+/// A made-up message of the a–b chat from b, whose menu offers Mark as unread.
+fn theirs() -> Message {
+    Message {
+        conversation_id: AB.to_owned(),
+        id: "1".to_owned(),
+        version: 1,
+        client_message_id: None,
+        sender: Some(common::LAB_B.to_owned()),
+        sender_name: Some("Lab Bee".to_owned()),
+        message_type: "RichText/Html".to_owned(),
+        content: "<p>theirs, made up</p>".to_owned(),
+        properties: None,
+        arrival_time: 1_767_268_800_000,
+        compose_time: Some(1_767_268_800_000),
+        edit_time: None,
+        delete_time: None,
+    }
+}
+
 fn child(mode: &str) -> SandboxResult {
     fixture::window_allowed()?;
     let mut parts = mode.splitn(3, ':');
@@ -166,16 +196,17 @@ fn child(mode: &str) -> SandboxResult {
     } else {
         Language::English
     };
-    let font_size = if font == "largest" {
+    let font_size = if font.starts_with("largest") {
         *FONT_SIZES.end()
     } else {
         Appearance::default().font_size
     };
+    let theme = if font.ends_with("-dark") { DARK_KEY } else { LIGHT_KEY };
     let settings = Settings {
         language: Choice::Fixed(language),
         appearance: Appearance {
             follow_system: false,
-            theme: LIGHT_KEY,
+            theme,
             font_size,
             ..Appearance::default()
         },
@@ -202,6 +233,10 @@ fn child(mode: &str) -> SandboxResult {
 fn engine(cx: &mut App) -> (Arc<dyn Core>, Models) {
     let core = Arc::new(FakeCore::default());
     *core.teams.lock().unwrap_or_else(PoisonError::into_inner) = Some(vec![team()]);
+    core.messages
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(AB.to_owned(), vec![theirs()]);
     let (events, received) = mpsc::unbounded_channel();
     let source = FakeEvents {
         events: received,
@@ -280,6 +315,15 @@ fn show(surface: &str, window: &mut Window, cx: &mut App) -> bool {
             });
         }
         "teams-page" => shell.open_teams_page(window, cx),
+        "message-menu" => {
+            shell.open_chat(AB.to_owned(), window, cx);
+            if let Some(chat) = shell.chat().cloned() {
+                chat.update(cx, |chat, cx| {
+                    chat.select(Some("1".to_owned()), cx);
+                    chat.toggle_options("1", cx);
+                });
+            }
+        }
         _ => shell.open_manage_team(ALPHA.to_owned(), ManageTab::Tags, window, cx),
     });
     true

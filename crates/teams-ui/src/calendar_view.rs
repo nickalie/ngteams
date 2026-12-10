@@ -52,9 +52,9 @@ use std::time::Duration as StdDuration;
 
 use chrono::{Datelike as _, NaiveDate, NaiveDateTime};
 use gpui::{
-    AsyncApp, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, ScrollHandle, Styled as _, Task, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px, rgb,
+    AnyElement, AsyncApp, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, ScrollHandle, Styled as _, Task, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::button::Button;
@@ -97,6 +97,9 @@ const MIN_MINUTES: i64 = 21;
 const GUTTER: f32 = 60.0;
 /// The left pane's width, px.
 const PANE_WIDTH: f32 = 280.0;
+/// Below this width in rems the calendar hides its left pane by itself, as Teams' does in a narrow window or at a
+/// larger zoom.
+const PANE_ROOM_REMS: f32 = 70.0;
 /// How often the shown events are read again while the calendar is shown.
 const REFRESH: StdDuration = StdDuration::from_mins(5);
 /// How often the current time's line moves.
@@ -150,6 +153,8 @@ enum Toggle {
     Split,
     /// "People's calendars" is folded.
     PeopleFolded,
+    /// The left pane is shown in a narrow calendar, where it is hidden unless the user shows it.
+    PaneShownNarrow,
 }
 
 /// The switches on.
@@ -249,6 +254,8 @@ pub struct CalendarView {
     scroll: ScrollHandle,
     /// The toolbar's own available width, and the width its labels need beside the full date range.
     toolbar_fit: Rc<crate::fit::Fit>,
+    /// The calendar is too narrow for its left pane ([`PANE_ROOM_REMS`]), as last laid out.
+    narrow: Rc<std::cell::Cell<bool>>,
     _ticker: Task<()>,
 }
 
@@ -304,9 +311,43 @@ impl CalendarView {
             others: people::Others::default(),
             card_at: None,
             scroll: ScrollHandle::new(),
-            toolbar_fit: crate::fit::Fit::new(pane::COMPACT_BELOW),
+            toolbar_fit: crate::fit::Fit::with_levels(pane::COMPACT_BELOW, pane::NO_LABELS, pane::RANGE_IN_MORE),
+            narrow: Rc::new(std::cell::Cell::new(false)),
             _ticker: ticker,
         }
+    }
+
+    /// Whether the left pane shows: in a wide calendar unless the user hid it, in a narrow one only when the user
+    /// showed it.
+    #[must_use]
+    pub fn pane_shown(&self) -> bool {
+        if self.narrow.get() {
+            self.toggles.on(Toggle::PaneShownNarrow)
+        } else {
+            !self.toggles.on(Toggle::PaneHidden)
+        }
+    }
+
+    /// Shows the left pane, or hides it.
+    pub fn flip_pane(&mut self, cx: &mut Context<Self>) {
+        self.toggles.flip(if self.narrow.get() {
+            Toggle::PaneShownNarrow
+        } else {
+            Toggle::PaneHidden
+        });
+        cx.notify();
+    }
+
+    /// Measures the calendar's width: put first in the calendar, which must be `relative`.
+    fn measure_room(&self, cx: &Context<Self>) -> AnyElement {
+        let narrow = Rc::clone(&self.narrow);
+        let view = cx.entity().downgrade();
+        crate::fit::overlay(move |width, window| {
+            let now = width < window.rem_size() * PANE_ROOM_REMS;
+            if narrow.replace(now) != now {
+                crate::fit::redraw(&view, window);
+            }
+        })
     }
 
     /// The calendar is shown (`true`, from the rail) or hidden: shown, it reads the days it shows and takes the focus.
@@ -1263,9 +1304,11 @@ impl Render for CalendarView {
             .key_context("Calendar")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .relative()
             .size_full()
             .flex()
-            .when(!self.toggles.on(Toggle::PaneHidden), |calendar| {
+            .child(self.measure_room(cx))
+            .when(self.pane_shown(), |calendar| {
                 calendar.child(self.left_pane(palette, cx))
             })
             .child(main)

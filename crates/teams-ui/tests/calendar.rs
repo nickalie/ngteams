@@ -127,6 +127,8 @@ fn the_calendar_toolbar_keeps_its_actions_inside_a_narrow_window() {
             draw(cx);
             let toolbar = cx.debug_bounds("calendar-toolbar").unwrap();
             assert!(toolbar.right() <= px(width), "the toolbar fits its parent");
+            // the range, the view switcher and the Filter go into "…" when the toolbar has no room for them
+            let moved = ["calendar-dates", "calendar-mode", "calendar-filter"];
             for selector in [
                 "calendar-pane-toggle",
                 "calendar-today",
@@ -141,16 +143,27 @@ fn the_calendar_toolbar_keeps_its_actions_inside_a_narrow_window() {
                 "calendar-new",
                 "calendar-new-more",
             ] {
-                let bounds = cx.debug_bounds(selector).unwrap();
+                let Some(bounds) = cx.debug_bounds(selector) else {
+                    assert!(moved.contains(&selector), "{selector} remains reachable");
+                    continue;
+                };
                 assert!(bounds.size.width > px(0.0), "{selector} remains reachable");
                 assert!(bounds.left() >= toolbar.left(), "{selector} stays after the pane");
                 assert!(bounds.right() <= toolbar.right(), "{selector} stays inside the toolbar");
             }
         }
     }
+    assert!(
+        cx.debug_bounds("calendar-pane").is_none(),
+        "a narrow calendar hides its pane by itself"
+    );
     click(cx, "calendar-pane-toggle");
+    assert!(
+        cx.debug_bounds("calendar-pane").is_some(),
+        "the toggle shows the pane in a narrow calendar"
+    );
     let new = cx.debug_bounds("calendar-new-more").unwrap();
-    assert!(new.right() <= px(948.0), "the actions also fit after hiding the pane");
+    assert!(new.right() <= px(948.0), "the actions also fit beside the pane");
     click(cx, "calendar-pane-toggle");
     click(cx, "calendar-meet-now");
     assert!(cx.debug_bounds("calendar-meet-now-name").is_some());

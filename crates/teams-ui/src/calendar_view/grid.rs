@@ -17,6 +17,11 @@ use crate::icons::{Glyph, icon_button, selected_by};
 use crate::l10n::{dates, tr, translated, trf};
 use crate::theme::Palette;
 
+/// Today's disc in a day's header, in rems so that it grows with the font: 36 px at the default 14 px.
+const HEADER_DISC_REMS: f32 = 36.0 / 14.0;
+/// A month day's number disc, in rems: 24 px at the default font.
+const MONTH_DISC_REMS: f32 = 24.0 / 14.0;
+
 impl CalendarView {
     /// The time grid of the days shown: their headers, the all-day strip, and the hours with the events; in Split view
     /// each calendar ticked has its own columns side by side, under its name and its close.
@@ -345,14 +350,17 @@ impl CalendarView {
                     "Saturday",
                     "Sunday",
                 ]
+                // Teams keeps each name on one line: a narrow column cuts it, never breaks it mid-word
                 .map(|name| {
                     div()
+                        .debug_selector(move || format!("calendar-month-name-{}", name.to_lowercase()))
                         .flex_1()
                         .w_0()
                         .px_2()
                         .py_2()
                         .text_sm()
                         .text_color(rgb(palette.muted_foreground))
+                        .truncate()
                         .child(tr(name))
                 }),
             );
@@ -398,12 +406,12 @@ impl CalendarView {
                 if translated() {
                     // a month's name in longer words needs a pill, not the day's circle
                     number
-                        .h(px(24.0))
-                        .min_w(px(24.0))
+                        .h(gpui::rems(MONTH_DISC_REMS))
+                        .min_w(gpui::rems(MONTH_DISC_REMS))
                         .when(date.day() == 1, gpui::Styled::px_1p5)
                         .self_start()
                 } else {
-                    number.size(px(24.0))
+                    number.size(gpui::rems(MONTH_DISC_REMS))
                 }
             })
             .flex()
@@ -474,8 +482,10 @@ fn day_header(date: NaiveDate, today: NaiveDate, palette: Palette, cx: &mut Cont
         .w_0()
         .min_w_0()
         .relative()
-        .h(px(68.0))
+        // a larger font makes the header taller rather than lay the weekday over the number
+        .min_h(px(68.0))
         .px_4()
+        .py_1()
         .flex()
         .flex_col()
         .justify_center()
@@ -507,7 +517,7 @@ fn day_header(date: NaiveDate, today: NaiveDate, palette: Palette, cx: &mut Cont
                 .when(is_today, |number| {
                     number
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .size(px(36.0))
+                        .size(gpui::rems(HEADER_DISC_REMS))
                         .ml(px(-6.0))
                         .flex()
                         .items_center()

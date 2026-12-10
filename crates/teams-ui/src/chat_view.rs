@@ -228,7 +228,7 @@ const BAR_BUTTON: f32 = 28.0;
 const WORKFLOW_MENU_WIDTH: f32 = 300.0;
 /// The hover bar's padding and the gap between its buttons, px.
 const BAR_GAP: f32 = 2.0;
-/// The hover bar's more-options menu's width, px.
+/// The hover bar's more-options menu's least width, px: a longer row widens it.
 const MENU_WIDTH: f32 = 200.0;
 /// The space the menus keep from the window's edges.
 const MENU_MARGIN: f32 = 8.0;
@@ -5358,7 +5358,7 @@ impl ChatView {
         Some(deferred(placed).with_priority(1).into_any_element())
     }
 
-    /// The menu's panel of `entries`, `width` px wide; a click outside it, but not on its button at `button`, closes it.
+    /// The menu's panel of `entries`, at least `width` px wide; a click outside it, but not on its button at `button`, closes it.
     fn menu_panel(
         &mut self,
         entries: Vec<AnyElement>,
@@ -5378,7 +5378,8 @@ impl ChatView {
             .track_scroll(&self.menu_keys.scroll)
             // a click in the menu leaves the focus where it is (the compose box, as in Teams)
             .capture_any_mouse_down(|_, window, _| window.prevent_default())
-            .w(px(width))
+            // as wide as its longest row, as Teams' menu is: a longer language must not cut a row
+            .min_w(px(width))
             .p_1()
             .flex()
             .flex_col()
@@ -5793,6 +5794,7 @@ fn menu_entry_parts(
         colour,
     } = entry;
     let selector = id.clone();
+    let label_selector = id.clone();
     let row = div()
         .id(id.clone())
         .debug_selector(move || selector.to_string())
@@ -5817,7 +5819,13 @@ fn menu_entry_parts(
                 .justify_center()
                 .child(icon),
         )
-        .child(div().flex_1().child(label))
+        .child(
+            div()
+                .debug_selector(move || format!("{label_selector}-label"))
+                .flex_1()
+                .whitespace_nowrap()
+                .child(label),
+        )
         .children(key);
     crate::keyboard::stop(id, row, palette).into_any_element()
 }

@@ -82,9 +82,12 @@ fn the_russian_calendar_toolbar_drops_its_labels_to_show_the_whole_range() {
     assert!(meet_now_at(cx, 2000.) > px(60.0), "the labels at 2000px");
     font_size(cx, *FONT_SIZES.end());
     assert!(
-        width(cx, "calendar-meet-now") < px(60.0),
-        "the largest font drops the labels at 2000px"
+        cx.debug_bounds("calendar-filter").is_none(),
+        "at the largest font the Filter goes into More options first, as in Teams"
     );
+    let toolbar = cx.debug_bounds("calendar-toolbar").unwrap();
+    let new_more = cx.debug_bounds("calendar-new-more").unwrap();
+    assert!(new_more.right() <= toolbar.right(), "{new_more:?} inside {toolbar:?}");
     font_size(cx, Appearance::default().font_size);
     assert!(
         width(cx, "calendar-meet-now") > px(60.0),

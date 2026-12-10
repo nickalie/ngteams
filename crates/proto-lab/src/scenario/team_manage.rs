@@ -211,10 +211,6 @@ async fn step(
     let (alias, page, drive) = (target.alias, target.page, &mut *target.drive);
     let (verb, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
     match verb {
-        "wait" => {
-            tokio::time::sleep(Duration::from_secs(rest.parse().unwrap_or(1))).await;
-            Ok("waited".to_owned())
-        }
         "shot" => Ok(save_screenshot_as(alias, page, rest)
             .await
             .unwrap_or_else(|| "no screenshot".to_owned())),
@@ -261,7 +257,19 @@ async fn step(
             Ok("inserted".to_owned())
         }
         "seen" => Ok(writes_seen(drive, report, &mut target.seen, services).await),
+        other => page_step(page, other, rest).await,
+    }
+}
+
+/// A step on the page itself rather than its content: `wait`, `hold` and `size`.
+async fn page_step(page: &LabSession, verb: &str, rest: &str) -> Result<String, ScenarioError> {
+    match verb {
+        "wait" => {
+            tokio::time::sleep(Duration::from_secs(rest.parse().unwrap_or(1))).await;
+            Ok("waited".to_owned())
+        }
         "hold" => hold(page, rest),
+        "size" => resize(page, rest).await,
         other => Ok(format!("unknown step {other}")),
     }
 }
@@ -281,6 +289,31 @@ async fn at_point(drive: &mut Driver, verb: &str, rest: &str) -> Result<String, 
     }
     drive.pointer_click_at("a pointer's click", x, y).await?;
     Ok("clicked".to_owned())
+}
+
+/// A `size <width> <height> [zoom]` step: the window's size in screen pixels, at the browser zoom `zoom` (1 when
+/// left out), as a narrow window or a larger text shows the page.
+async fn resize(page: &LabSession, rest: &str) -> Result<String, ScenarioError> {
+    let mut words = rest.split_whitespace().map(|word| word.parse::<f64>().unwrap_or(0.0));
+    let (width, height) = (words.next().unwrap_or(0.0), words.next().unwrap_or(0.0));
+    let zoom = words.next().filter(|zoom| *zoom > 0.0).unwrap_or(1.0);
+    if width < 1.0 || height < 1.0 {
+        return Ok("no size".to_owned());
+    }
+    page.cdp()
+        .call(
+            Some(page.page()),
+            "Emulation.setDeviceMetricsOverride",
+            serde_json::json!({
+                "width": (width / zoom).round(),
+                "height": (height / zoom).round(),
+                "deviceScaleFactor": zoom,
+                "mobile": false,
+            }),
+        )
+        .await
+        .map_err(|error| ScenarioError::Setup(format!("can't size the page: {error}")))?;
+    Ok("sized".to_owned())
 }
 
 /// A `hold` step: from now on every request of its method whose URL its pattern finds a match in (and whose body holds,

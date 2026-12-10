@@ -360,7 +360,7 @@ fn manage_teams_tabs_move_by_arrows() {
 }
 
 #[test]
-fn manage_teams_tabs_scroll_to_the_chosen_one_in_a_narrow_window() {
+fn manage_teams_tabs_go_into_a_dropdown_in_a_narrow_window() {
     let rig = Rig::start();
     let (shell, cx) = shell_window(&rig, vec![team(ALPHA, "Alpha", true)]);
     cx.simulate_resize(gpui::size(px(760.0), px(700.0)));
@@ -369,27 +369,28 @@ fn manage_teams_tabs_scroll_to_the_chosen_one_in_a_narrow_window() {
             shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
         });
     });
-    let row = bounds(cx, "manage-tabs").unwrap();
-    let last = |cx: &mut VisualTestContext| {
-        let tabs = [
-            "channels",
-            "members",
-            "pending-requests",
-            "settings",
-            "analytics",
-            "apps",
-            "tags",
-        ];
-        tabs.iter()
-            .filter_map(|key| bounds(cx, &format!("manage-tab-{key}")))
-            .max_by(|one, other| one.left().partial_cmp(&other.left()).unwrap())
-            .unwrap()
-    };
-    assert!(last(cx).right() > row.right(), "the last tab is past the row's end");
-    click(cx, "manage-tab-channels");
-    press(cx, "end");
-    let shown = last(cx);
-    assert!(shown.right() <= row.right() + px(0.5), "{shown:?} in {row:?}");
+    let tab =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| shell.read(cx).manage_team().map(|page| page.read(cx).tab()));
+    assert!(
+        bounds(cx, "manage-tabs").is_none(),
+        "a narrow header has no row of tabs"
+    );
+    click(cx, "manage-tabs-menu");
+    assert!(
+        bounds(cx, "manage-tabs-menu-channels").is_some(),
+        "the menu lists the tabs"
+    );
+    click(cx, "manage-tabs-menu-tags");
+    assert_eq!(tab(cx), Some(ManageTab::Tags));
+    assert!(
+        bounds(cx, "manage-tabs-menu-channels").is_none(),
+        "a tab chosen closes the menu"
+    );
+    cx.simulate_resize(gpui::size(px(1600.0), px(700.0)));
+    assert!(
+        bounds(cx, "manage-tab-tags").is_some(),
+        "a wide header shows the row again"
+    );
 }
 
 #[test]

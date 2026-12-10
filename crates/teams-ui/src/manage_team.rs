@@ -38,13 +38,14 @@ use teams_proto::{
 use teams_store::Team;
 
 use crate::bridge::Core;
+use crate::fit::Fit;
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard::{self, Handles, PopupFocus};
 use crate::l10n::{plural, tr, trf};
 use crate::shell::menu_row;
 use crate::team_menu::TeamChoice;
 use crate::teams_list::TeamsList;
-use crate::teams_page::{centered, chip_base, popup_menu, tab_button, with_popup};
+use crate::teams_page::{centered, chip_base, popup_menu, tab_button, tab_mark, tabs_menu_button, with_popup};
 use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
@@ -171,6 +172,9 @@ struct SettingBox {
 }
 
 /// The settings' sections that are boxes of the team's settings, as Teams lists them.
+/// The header's one layout, as its [`Fit`] keys it.
+const HEADER: &str = "header";
+
 const MEMBER_BOXES: [SettingBox; 9] = [
     SettingBox {
         selector: "create-update-channel",
@@ -373,6 +377,10 @@ pub struct ManageTeam {
     tab_scroll: gpui::ScrollHandle,
     /// The tab the row last scrolled into view.
     tab_in_view: std::cell::Cell<Option<ManageTab>>,
+    /// The header's width, and whether the tabs leave the team's name room.
+    header_fit: std::rc::Rc<Fit>,
+    /// The narrow header's menu of the tabs is open.
+    tabs_menu_open: bool,
     /// The keyboard on the open popup ("N more", a role, the time period).
     popup: PopupFocus,
     reading: Vec<Task<()>>,
@@ -437,6 +445,8 @@ impl ManageTeam {
             tabs: Handles::default(),
             tab_scroll: gpui::ScrollHandle::new(),
             tab_in_view: std::cell::Cell::new(None),
+            header_fit: Fit::new(px(0.0)),
+            tabs_menu_open: false,
             popup: PopupFocus::new(cx),
             reading: Vec::new(),
             writing: None,
@@ -775,12 +785,64 @@ impl ManageTeam {
         search
     }
 
+    /// The header: the team's picture, its name and the tabs. A narrow header puts a smaller name over a dropdown of the
+    /// tabs, as Teams' does.
     fn header(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let avatar = self.teams.read(cx).avatar(team, 32.0, false, palette);
         let mut shown = tabs_of(team);
         if !self.apps_shown_at_all() {
             shown.retain(|tab| *tab != ManageTab::Apps);
         }
+        let narrow = self.header_fit.compact(HEADER);
+        let name = div()
+            .debug_selector(|| "manage-team-name".to_owned())
+            .relative()
+            .min_w_0()
+            .font_weight(gpui::FontWeight::BOLD)
+            .truncate()
+            .child(team.name.clone())
+            .child(Fit::measure_text(
+                &self.header_fit,
+                (HEADER.to_owned(), team.name.clone()),
+                px(0.0),
+                cx.entity().downgrade(),
+            ));
+        let header = div()
+            .relative()
+            .flex_none()
+            .px_5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(palette.border))
+            .child(Fit::measure_bar(
+                &self.header_fit,
+                HEADER.to_owned(),
+                cx.entity().downgrade(),
+            ))
+            .child(avatar);
+        if narrow {
+            // a larger font makes the stacked header taller
+            return header.min_h(px(60.0)).py_1().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(name.w_full())
+                    .child(self.tabs_menu(&shown, palette, cx)),
+            );
+        }
+        header
+            .h(px(60.0))
+            .child(name.text_lg())
+            .child(self.tab_row(&shown, palette, cx))
+    }
+
+    /// The tabs in a row, Left and Right moving through them.
+    fn tab_row(&self, shown: &[ManageTab], palette: Palette, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         if self.tab_in_view.replace(Some(self.tab)) != Some(self.tab)
             && let Some(at) = shown.iter().position(|tab| *tab == self.tab)
         {
@@ -792,7 +854,7 @@ impl ManageTeam {
             .map(|tab| {
                 let key = format!("manage-tab-{}", tab.key());
                 let chosen = self.tab == tab;
-                let order = shown.clone();
+                let order = shown.to_vec();
                 keyboard::stop(
                     key.clone(),
                     tab_button(key.clone(), tr(tab.label()), chosen, palette, cx)
@@ -807,37 +869,62 @@ impl ManageTeam {
             })
             .collect();
         div()
-            .h(px(60.0))
+            .id("manage-tabs")
+            .debug_selector(|| "manage-tabs".to_owned())
+            // the name gives up its room first: when it is cut, the header puts the tabs in a dropdown
             .flex_none()
-            .px_5()
+            .h_full()
             .flex()
             .items_center()
             .gap_3()
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .child(avatar)
-            .child(
-                div()
-                    .debug_selector(|| "manage-team-name".to_owned())
-                    .flex_none()
-                    .text_lg()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .child(team.name.clone()),
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll)
+            .children(tabs)
+    }
+
+    /// The narrow header's tabs: the tab shown and a menu of all of them.
+    fn tabs_menu(&self, shown: &[ManageTab], palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let open = self.tabs_menu_open;
+        let menu = open.then(|| {
+            let mut menu = popup_menu(
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.tabs_menu_open = false;
+                    cx.notify();
+                }),
             )
-            .child(
-                div()
-                    .id("manage-tabs")
-                    .debug_selector(|| "manage-tabs".to_owned())
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.tab_scroll)
-                    .children(tabs),
-            )
+            .keyed(self.popup.root(), self.popup_keys(cx));
+            for tab in shown.iter().copied() {
+                let key = format!("manage-tabs-menu-{}", tab.key());
+                menu = menu.row(
+                    key.clone(),
+                    menu_row(key, palette)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.close_popups(window, cx);
+                            this.show_tab(tab, cx);
+                        }))
+                        .child(tab_mark(tab == self.tab))
+                        .child(tr(tab.label())),
+                    palette,
+                );
+            }
+            menu
+        });
+        with_popup(
+            keyboard::stop(
+                "manage-tabs-menu",
+                tabs_menu_button("manage-tabs-menu", tr(self.tab.label()), open, palette).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        let open = !this.tabs_menu_open;
+                        this.close_popups(window, cx);
+                        this.tabs_menu_open = open;
+                        this.popup_toggled(open, window, cx);
+                    },
+                )),
+                palette,
+            ),
+            menu,
+        )
     }
 
     /// Left and Right on a tab: the one next to it is shown, the keyboard on it, as Teams' tabs take them.
@@ -879,6 +966,7 @@ impl ManageTeam {
         self.upload_menu = false;
         self.channel_menu_open = false;
         self.giphy_open = false;
+        self.tabs_menu_open = false;
         self.popup.closed(window, cx);
         cx.notify();
     }

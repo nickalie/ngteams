@@ -41,6 +41,10 @@ use crate::trace::{TraceLine, ViewTrace};
 /// The header's one layout, as its [`Fit`] keys it.
 const HEADER: &str = "header";
 
+/// The header's most compact level: at level 1 a smaller title goes over a dropdown of the tabs, and at this one
+/// Create team drops its label too.
+const HEADER_LAST: usize = 2;
+
 /// The page's tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PageTab {
@@ -205,6 +209,7 @@ impl EventEmitter<TeamsPageEvent> for TeamsPage {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Popup {
     CreateMenu,
+    Tabs,
     MoreFilters,
     Sort,
     Period,
@@ -228,7 +233,7 @@ pub struct TeamsPage {
     popup_focus: PopupFocus,
     /// The tabs, Left and Right moving through them.
     tabs: Handles,
-    /// The header's width, and whether Create team leaves the title room.
+    /// The header's width, and how much of it Create team and the title take.
     header_fit: Rc<Fit>,
     /// The rows' keyboard: Up and Down move [`Self::row_cursor`].
     rows_focus: FocusHandle,
@@ -260,7 +265,7 @@ impl TeamsPage {
             menu_focus: cx.focus_handle(),
             popup_focus: PopupFocus::new(cx),
             tabs: Handles::default(),
-            header_fit: Fit::new(px(0.0)),
+            header_fit: Fit::with_levels(px(0.0), 0, HEADER_LAST),
             rows_focus: cx.focus_handle().tab_stop(true),
             row_cursor: None,
             invites: None,
@@ -432,8 +437,62 @@ impl TeamsPage {
         cx.notify();
     }
 
-    /// The header: the title, the tabs and Create team with its dropdown.
+    /// The header: the title, the tabs and Create team with its dropdown. A narrow header puts a smaller title over a
+    /// dropdown of the tabs, as Teams' does.
     fn header(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let level = self.header_fit.level(HEADER);
+        let title = tr("Your teams and channels");
+        let heading = div()
+            .debug_selector(|| "teams-page-title".to_owned())
+            .relative()
+            .min_w_0()
+            .font_weight(gpui::FontWeight::BOLD)
+            .truncate()
+            .child(title)
+            .child(Fit::measure_text(
+                &self.header_fit,
+                (HEADER.to_owned(), title.to_owned()),
+                px(0.0),
+                cx.entity().downgrade(),
+            ));
+        let header = div()
+            .relative()
+            .flex_none()
+            .px_6()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(palette.border))
+            .child(Fit::measure_bar(
+                &self.header_fit,
+                HEADER.to_owned(),
+                cx.entity().downgrade(),
+            ));
+        let header = if level == 0 {
+            header
+                .h(px(60.0))
+                .child(heading.text_xl())
+                .child(self.tab_row(palette, cx))
+                .child(div().flex_1())
+        } else {
+            // a larger font makes the stacked header taller
+            header.min_h(px(60.0)).py_1().child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(heading.w_full())
+                    .child(self.tabs_menu(palette, cx)),
+            )
+        };
+        header.child(self.create_button(palette, level >= HEADER_LAST, cx))
+    }
+
+    /// The tabs in a row, Left and Right moving through them.
+    fn tab_row(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let tabs = PageTab::ALL.map(|tab| {
             let key = format!("teams-tab-{}", tab.key());
             let chosen = self.tab == tab;
@@ -449,40 +508,48 @@ impl TeamsPage {
             .handle(&self.tabs.get(&key, cx))
             .tab_stop(chosen)
         });
-        let title = tr("Your teams and channels");
         div()
-            .relative()
-            .h(px(60.0))
+            .debug_selector(|| "teams-tabs".to_owned())
             .flex_none()
-            .px_6()
+            .h_full()
             .flex()
             .items_center()
             .gap_3()
-            .border_b_1()
-            .border_color(rgb(palette.border))
-            .child(Fit::measure_bar(
-                &self.header_fit,
-                HEADER.to_owned(),
-                cx.entity().downgrade(),
-            ))
-            .child(
-                div()
-                    .debug_selector(|| "teams-page-title".to_owned())
-                    .relative()
-                    .text_xl()
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .truncate()
-                    .child(title)
-                    .child(Fit::measure_text(
-                        &self.header_fit,
-                        (HEADER.to_owned(), title.to_owned()),
-                        px(0.0),
-                        cx.entity().downgrade(),
-                    )),
-            )
             .children(tabs)
-            .child(div().flex_1())
-            .child(self.create_button(palette, self.header_fit.compact(HEADER), cx))
+    }
+
+    /// The narrow header's tabs: the tab shown and a menu of all of them.
+    fn tabs_menu(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let open = self.popup == Some(Popup::Tabs);
+        let shown = self.tab;
+        let menu = open.then(|| {
+            let mut menu = popup_menu(palette, cx.listener(|this, _, _, cx| this.popup_clicked_out(cx)))
+                .keyed(self.popup_focus.root(), self.popup_keys(cx));
+            for tab in PageTab::ALL {
+                let key = format!("teams-tabs-menu-{}", tab.key());
+                menu = menu.row(
+                    key.clone(),
+                    menu_row(key, palette)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.show_tab(tab, cx);
+                            this.popup_focus.closed(window, cx);
+                        }))
+                        .child(tab_mark(tab == shown))
+                        .child(tab.label()),
+                    palette,
+                );
+            }
+            menu
+        });
+        with_popup(
+            keyboard::stop(
+                "teams-tabs-menu",
+                tabs_menu_button("teams-tabs-menu", shown.label(), open, palette)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_popup(Popup::Tabs, window, cx))),
+                palette,
+            ),
+            menu,
+        )
     }
 
     /// Left and Right on a tab: the one next to it is shown, the keyboard on it, as Teams' tabs take them.
@@ -586,11 +653,13 @@ impl TeamsPage {
         chips.push(self.more_filters(others, palette, cx));
         chips.push(self.sort_button(palette, cx));
         div()
+            .debug_selector(|| "teams-toolbar".to_owned())
             .flex_none()
             .px_6()
             .pt_6()
             .pb_3()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_3()
             .children(chips)
@@ -1100,6 +1169,37 @@ impl TeamsPage {
 
 /// A tab of a page's header: its word, a line under the chosen one in the brand gradient, growing out from its middle
 /// as the tab is chosen.
+/// The narrow header's dropdown of the tabs: the tab shown and a chevron, in the brand colour while its menu is open.
+pub(crate) fn tabs_menu_button(
+    id: &'static str,
+    label: &'static str,
+    open: bool,
+    palette: Palette,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .max_w_full()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded_md()
+        .text_sm()
+        .text_color(rgb(if open { palette.brand } else { palette.muted_foreground }))
+        .cursor_pointer()
+        .hover(move |button| button.text_color(rgb(palette.brand)))
+        .child(div().min_w_0().truncate().child(label))
+        .child(Glyph::CHEVRON_DOWN.icon().size(px(12.0)).flex_none())
+}
+
+/// The check before the tab shown in a menu of tabs, or its room.
+pub(crate) fn tab_mark(shown: bool) -> gpui::Div {
+    div()
+        .w(px(14.0))
+        .flex_none()
+        .when(shown, |mark| mark.child(Glyph::CHECK.icon().size(px(14.0))))
+}
+
 pub(crate) fn tab_button(
     id: String,
     label: &'static str,

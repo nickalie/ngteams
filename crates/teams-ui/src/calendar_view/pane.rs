@@ -19,6 +19,12 @@ use crate::theme::Palette;
 
 /// Below this toolbar width the labels drop in every language.
 pub(super) const COMPACT_BELOW: gpui::Pixels = px(900.0);
+/// The toolbar's levels, as its [`Fit`] counts them, in the order Teams' toolbar gives up its room: Filter goes into
+/// "…" first, then the action labels drop, then the view switcher goes into "…", and last the date range.
+pub(super) const FILTER_IN_MORE: usize = 1;
+pub(super) const NO_LABELS: usize = 2;
+pub(super) const VIEW_IN_MORE: usize = 3;
+pub(super) const RANGE_IN_MORE: usize = 4;
 /// The range's gap and chevron after its words.
 const DATES_CHEVRON: gpui::Pixels = px(22.0);
 
@@ -366,11 +372,12 @@ impl CalendarView {
     /// The toolbar over the grid.
     pub(super) fn toolbar(&self, palette: Palette, cx: &mut Context<Self>) -> gpui::Div {
         let mode = self.mode;
-        let compact = self.compact_toolbar();
-        let pane_tip = if self.toggles.on(Toggle::PaneHidden) {
-            "Show the calendar pane"
-        } else {
+        let level = self.toolbar_level();
+        let compact = level >= NO_LABELS;
+        let pane_tip = if self.pane_shown() {
             "Hide the calendar pane"
+        } else {
+            "Show the calendar pane"
         };
         let today = Button::new("calendar-today")
             .icon(Glyph::CALENDAR_TODAY.icon())
@@ -411,21 +418,23 @@ impl CalendarView {
             .child(self.measure_toolbar(cx))
             .child(selected_by(
                 "calendar-pane-toggle",
-                icon_button("calendar-pane-toggle", Glyph::PANEL_LEFT, pane_tip).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.toggles.flip(Toggle::PaneHidden);
-                        cx.notify();
-                    },
-                )),
+                icon_button("calendar-pane-toggle", Glyph::PANEL_LEFT, pane_tip)
+                    .on_click(cx.listener(|this, _, _, cx| this.flip_pane(cx))),
             ))
             .child(separator(palette))
             .child(selected_by("calendar-today", today))
             .child(selected_by("calendar-previous", previous))
             .child(selected_by("calendar-next", next))
-            .child(selected_by("calendar-dates", self.dates_button(cx)).flex_1().min_w_0())
-            .child(self.mode_switcher(cx))
-            .child(self.filter_menu(palette, cx))
-            .child(Self::more_menu(cx))
+            .map(|bar| {
+                if level < RANGE_IN_MORE {
+                    bar.child(selected_by("calendar-dates", self.dates_button(cx)).flex_1().min_w_0())
+                } else {
+                    bar.child(div().flex_1())
+                }
+            })
+            .when(level < VIEW_IN_MORE, |bar| bar.child(self.mode_switcher(cx)))
+            .when(level < FILTER_IN_MORE, |bar| bar.child(self.filter_menu(palette, cx)))
+            .child(self.more_menu(level, palette, cx))
             .child(separator(palette))
             .child(self.meet_now_button(palette, cx))
             .child(Self::new_button(palette, compact, cx))
@@ -456,19 +465,18 @@ impl CalendarView {
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)).flex_none())
                     .child(self.measure_dates(cx)),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.picker = match this.picker {
-                    Some(_) => None,
-                    None => Some(this.anchor.with_day(1).unwrap_or(this.anchor)),
-                };
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.flip_picker(cx)))
     }
 
     /// Teams drops the toolbar's action labels when its calendar grid becomes narrow, or when the labels leave no room
-    /// for the whole date range (a longer language).
+    /// for the whole date range (a longer language, a larger font).
     pub(super) fn compact_toolbar(&self) -> bool {
-        self.toolbar_fit.compact(&self.fit_key())
+        self.toolbar_level() >= NO_LABELS
+    }
+
+    /// How much of the toolbar has gone into "…" or lost its labels.
+    pub(super) fn toolbar_level(&self) -> usize {
+        self.toolbar_fit.level(&self.fit_key())
     }
 
     /// All but the range that changes the toolbar's widths: the view's name and the Filter's mark.
@@ -510,33 +518,47 @@ impl CalendarView {
                         .child(mode.label())
                         .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0))),
                 )
-                .dropdown_menu(move |menu, window, cx| {
-                    let days_view = view.clone();
-                    let menu = menu.min_w(px(200.0)).submenu_with_icon(
-                        Some(Glyph::CALENDAR.icon()),
-                        tr("Day"),
-                        window,
-                        cx,
-                        move |menu, _, _| days_menu(menu, &days_view, mode, days),
-                    );
-                    let menu = Mode::ALL
-                        .iter()
-                        .filter(|choice| **choice != Mode::Day)
-                        .fold(menu, |menu, choice| menu.item(mode_item(view.clone(), *choice, mode)));
-                    menu.separator().item(split_item(view.clone(), split))
-                }),
+                .dropdown_menu(move |menu, window, cx| views_menu(menu, &view, (mode, days, split), window, cx)),
         )
         .into_any_element()
     }
 
-    /// "…": Refresh.
-    pub(super) fn more_menu(cx: &mut Context<Self>) -> AnyElement {
+    /// "…": what the toolbar has no room for (the date range, the view switcher, the Filter), then Refresh.
+    pub(super) fn more_menu(&self, level: usize, palette: Palette, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
+        let (mode, days, split, hidden) = (self.mode, self.days, self.split(), self.hidden());
+        let title = self.title();
         selected_by(
             "calendar-more",
-            icon_button("calendar-more", Glyph::MORE, "More options").dropdown_menu(move |menu, _, _| {
-                let view = view.clone();
-                menu.min_w(px(180.0)).item(
+            icon_button("calendar-more", Glyph::MORE, "More options").dropdown_menu(move |menu, window, cx| {
+                let mut menu = menu.min_w(px(220.0));
+                if level >= RANGE_IN_MORE {
+                    menu = menu.item(dates_item(view.clone(), title.clone()));
+                }
+                if level >= VIEW_IN_MORE {
+                    let views = view.clone();
+                    menu = menu.submenu_with_icon(
+                        Some(Glyph::CALENDAR_DAYS.icon()),
+                        mode.label(),
+                        window,
+                        cx,
+                        move |menu, window, cx| views_menu(menu, &views, (mode, days, split), window, cx),
+                    );
+                }
+                if level >= FILTER_IN_MORE {
+                    let filters = view.clone();
+                    menu = menu
+                        .submenu_with_icon(
+                            Some(Glyph::LIST_FILTER.icon()),
+                            tr("Filter"),
+                            window,
+                            cx,
+                            move |menu, _, _| super::filter::filter_items(menu, &filters, hidden, palette),
+                        )
+                        .separator();
+                }
+                let refresh = view.clone();
+                menu.item(
                     PopupMenuItem::element(|_, _| {
                         div()
                             .debug_selector(|| "calendar-refresh".to_owned())
@@ -547,12 +569,21 @@ impl CalendarView {
                             .child(tr("Refresh"))
                     })
                     .on_click(move |_, _, cx: &mut App| {
-                        let _ = view.update(cx, |view, cx| view.read(true, cx));
+                        let _ = refresh.update(cx, |view, cx| view.read(true, cx));
                     }),
                 )
             }),
         )
         .into_any_element()
+    }
+
+    /// Opens the month picker, or closes it.
+    fn flip_picker(&mut self, cx: &mut Context<Self>) {
+        self.picker = match self.picker {
+            Some(_) => None,
+            None => Some(self.anchor.with_day(1).unwrap_or(self.anchor)),
+        };
+        cx.notify();
     }
 
     /// The split New: the brand button and its menu's chevron.
@@ -782,6 +813,45 @@ fn new_item(
             let slot = view.next_slot();
             view.new_event(slot, online, cx);
         });
+    })
+}
+
+/// The views: Day (its 1–7 days in a submenu), Work week, Week, Month, and Split view.
+fn views_menu(
+    menu: gpui_component::menu::PopupMenu,
+    view: &gpui::WeakEntity<CalendarView>,
+    (mode, days, split): (Mode, u8, bool),
+    window: &mut gpui::Window,
+    cx: &mut Context<gpui_component::menu::PopupMenu>,
+) -> gpui_component::menu::PopupMenu {
+    let days_view = view.clone();
+    let menu = menu.min_w(px(200.0)).submenu_with_icon(
+        Some(Glyph::CALENDAR.icon()),
+        tr("Day"),
+        window,
+        cx,
+        move |menu, _, _| days_menu(menu, &days_view, mode, days),
+    );
+    let menu = Mode::ALL
+        .iter()
+        .filter(|choice| **choice != Mode::Day)
+        .fold(menu, |menu, choice| menu.item(mode_item(view.clone(), *choice, mode)));
+    menu.separator().item(split_item(view.clone(), split))
+}
+
+/// "…"'s date range, when the toolbar has no room for it: chosen, the month picker.
+fn dates_item(view: gpui::WeakEntity<CalendarView>, title: String) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .debug_selector(|| "calendar-more-dates".to_owned())
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(Glyph::CALENDAR.icon().size(px(14.0)))
+            .child(title.clone())
+    })
+    .on_click(move |_, _, cx: &mut App| {
+        let _ = view.update(cx, CalendarView::flip_picker);
     })
 }
 

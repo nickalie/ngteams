@@ -1,7 +1,9 @@
-//! QA of task 1401: longer Russian words in narrow windows and at the largest font. The title of "Your teams and
-//! channels" shows whole because Create team drops its label, the tabs of a team's settings scroll so the chosen tab
-//! shows, and the calendar's toolbar drops its labels for the whole range and keeps its actions inside a narrow
-//! window. A test program of its own, since the language shown is the process's.
+//! QA of tasks 1401 and 1463: longer Russian words, narrow windows and the largest font. In English and in Russian,
+//! at 900 and 1280 px and at the default and the largest font, no control of the calendar's toolbar, the teams page's
+//! header or a team's settings goes past the window's edge: as in Teams, the calendar's toolbar moves what has no
+//! room into "…", and a narrow header puts its title over a dropdown of the tabs. The title and the date range show
+//! whole when they show, and the month's weekday names stay on one line. A message's menu is as wide as its longest
+//! row. A test program of its own, since the language shown is the process's.
 
 #![cfg(test)]
 
@@ -10,15 +12,21 @@
     reason = "the helpers every test file shares; these tests use some of them"
 )]
 mod common;
+// the shell's and a chat view's parts over the rig
+#[path = "common/parts.rs"]
+mod parts;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::NaiveDate;
 use common::Rig;
-use gpui::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
-use teams_store::{ChannelKind, Team, TeamAbout, TeamChannel};
+use gpui::{
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+};
+use teams_store::{ChannelKind, Message, Team, TeamAbout, TeamChannel};
 use teams_ui::ViewTrace;
-use teams_ui::calendar_view::CalendarView;
+use teams_ui::calendar::Mode;
+use teams_ui::chat_view::ChatView;
 use teams_ui::l10n::{self, Choice, Language};
 use teams_ui::manage_team::ManageTab;
 use teams_ui::settings::{Settings, SettingsModel};
@@ -92,13 +100,13 @@ fn font_size(cx: &mut VisualTestContext, font_size: u16) {
     draw(cx);
 }
 
-/// The shell in the kit's root, as the app opens it, with one team, in Russian.
-fn russian_shell(rig: &Rig) -> (Entity<Shell>, &'static mut VisualTestContext) {
-    l10n::start(Choice::Fixed(Language::Russian));
+/// The shell in the kit's root, as the app opens it, with one team, in `language`.
+fn shell_in(rig: &Rig, language: Language) -> (Entity<Shell>, &'static mut VisualTestContext) {
+    l10n::start(Choice::Fixed(language));
     rig.cx.update(teams_ui::window::init);
     *rig.core.teams.lock().unwrap_or_else(PoisonError::into_inner) = Some(vec![team()]);
     let settings = Settings {
-        language: Choice::Fixed(Language::Russian),
+        language: Choice::Fixed(language),
         ..Settings::default()
     };
     let parts = ShellParts {
@@ -123,48 +131,197 @@ fn russian_shell(rig: &Rig) -> (Entity<Shell>, &'static mut VisualTestContext) {
     (shell, cx)
 }
 
-/// The title of the teams page is whole when its width is the one it has in a window wide enough for all.
-fn assert_title_whole(cx: &mut VisualTestContext, whole: Pixels, at: &str) {
-    let title = drawn(cx, "teams-page-title");
-    let create = drawn(cx, "teams-create");
+fn click(cx: &mut VisualTestContext, selector: &str) {
+    let found = drawn(cx, selector);
+    cx.simulate_mouse_move(found.center(), None, Modifiers::none());
+    cx.simulate_click(found.center(), Modifiers::none());
+    draw(cx);
+}
+
+fn language(cx: &mut VisualTestContext, language: Language) {
+    cx.update(|_, cx| l10n::set(Choice::Fixed(language), cx));
+    draw(cx);
+}
+
+fn assert_inside(cx: &mut VisualTestContext, selector: &str, wide: f32, at: &str) {
+    let found = drawn(cx, selector);
     assert!(
-        title.size.width + px(1.0) >= whole,
-        "{at}: the title is cut: {title:?}, whole {whole:?}"
+        found.right() <= px(wide) + px(0.5) && found.size.width > px(0.0),
+        "{at}: {selector} {found:?} inside the {wide}px window"
     );
-    assert!(title.right() <= create.left(), "{at}: {title:?} before {create:?}");
+}
+
+/// The width `selector` has in a window wide enough for all, at this language and font.
+fn whole_width(cx: &mut VisualTestContext, selector: &str, wide: f32) -> Option<Pixels> {
+    resize(cx, 2400.);
+    let whole = bounds(cx, selector).map(|found| found.size.width);
+    resize(cx, wide);
+    whole
+}
+
+/// `selector` shows whole when it shows: as wide as `whole`, and not cut by the window.
+fn assert_whole_when_shown(cx: &mut VisualTestContext, selector: &str, whole: Option<Pixels>, at: &str) {
+    if let (Some(shown), Some(whole)) = (bounds(cx, selector), whole) {
+        assert!(
+            shown.size.width + px(1.0) >= whole,
+            "{at}: {selector} is cut: {shown:?}, whole {whole:?}"
+        );
+    }
+}
+
+/// The sizes the fit is checked at: 900 and 1280 px, at the default and the largest font.
+fn sizes() -> [(f32, u16); 4] {
+    let (default, largest) = (Appearance::default().font_size, *FONT_SIZES.end());
+    [(900., default), (900., largest), (1280., largest), (1280., default)]
+}
+
+fn calendar_fits(cx: &mut VisualTestContext, shell: &Entity<Shell>, (wide, font): (f32, u16), at: &str) {
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_calendar(window, cx)));
+    let view = cx.update(|_, cx| shell.read(cx).calendar_view().clone());
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            if let Some(date) = NaiveDate::from_ymd_opt(2026, 12, 9) {
+                view.go_to(date, cx);
+            }
+        });
+    });
+    for mode in [Mode::WorkWeek, Mode::Month] {
+        cx.update(|_, cx| view.update(cx, |view, cx| view.set_mode(mode, cx)));
+        let at = format!("{at} calendar {mode:?}");
+        let whole = whole_width(cx, "calendar-dates-text", wide);
+        let toolbar = drawn(cx, "calendar-toolbar");
+        assert!(toolbar.right() <= px(wide) + px(0.5), "{at}: {toolbar:?} inside");
+        for selector in [
+            "calendar-today",
+            "calendar-more",
+            "calendar-meet-now",
+            "calendar-new",
+            "calendar-new-more",
+        ] {
+            assert_inside(cx, selector, wide, &at);
+        }
+        assert_whole_when_shown(cx, "calendar-dates-text", whole, &at);
+        if wide < 1000. || font > Appearance::default().font_size {
+            assert!(bounds(cx, "calendar-pane").is_none(), "{at}: the pane hides by itself");
+        }
+        if mode == Mode::Month {
+            let one_line = drawn(cx, "calendar-month-name-friday").size.height;
+            for day in ["monday", "tuesday", "wednesday", "thursday", "saturday", "sunday"] {
+                let name = drawn(cx, &format!("calendar-month-name-{day}"));
+                assert_eq!(name.size.height, one_line, "{at}: {day} stays on one line");
+            }
+        }
+    }
+}
+
+fn teams_page_fits(cx: &mut VisualTestContext, shell: &Entity<Shell>, wide: f32, at: &str) {
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
+    let at = format!("{at} teams page");
+    let whole = whole_width(cx, "teams-page-title", wide);
+    for selector in ["teams-create", "teams-create-more", "teams-search", "teams-sort"] {
+        assert_inside(cx, selector, wide, &at);
+    }
+    let tabs = bounds(cx, "teams-tab-teams").is_some();
+    assert!(
+        tabs != bounds(cx, "teams-tabs-menu").is_some(),
+        "{at}: the tabs show in a row or in a dropdown"
+    );
+    if tabs {
+        assert_inside(cx, "teams-tab-analytics", wide, &at);
+        assert_whole_when_shown(cx, "teams-page-title", whole, &at);
+    } else {
+        assert_inside(cx, "teams-tabs-menu", wide, &at);
+    }
+}
+
+fn team_settings_fit(cx: &mut VisualTestContext, shell: &Entity<Shell>, wide: f32, at: &str) {
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Tags, window, cx);
+        });
+    });
+    let at = format!("{at} team settings");
+    draw(cx);
+    if bounds(cx, "manage-tabs").is_some() {
+        let row = drawn(cx, "manage-tabs");
+        assert!(row.right() <= px(wide) + px(0.5), "{at}: {row:?} inside");
+        for key in ["channels", "members", "settings", "tags"] {
+            let tab = drawn(cx, &format!("manage-tab-{key}"));
+            assert!(
+                tab.left() >= row.left() - px(0.5) && tab.right() <= row.right() + px(0.5),
+                "{at}: the {key} tab {tab:?} shows whole in {row:?}"
+            );
+        }
+    } else {
+        assert_inside(cx, "manage-tabs-menu", wide, &at);
+    }
 }
 
 #[test]
-fn the_russian_teams_page_title_shows_whole_in_a_narrower_window_and_at_the_largest_font() {
+fn no_header_or_toolbar_control_goes_past_a_narrow_window_in_english_or_russian_at_any_font() {
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     let rig = Rig::start();
-    let (shell, cx) = russian_shell(&rig);
+    let (shell, cx) = shell_in(&rig, Language::English);
+    for shown in [Language::English, Language::Russian] {
+        language(cx, shown);
+        for (wide, font) in sizes() {
+            let at = format!("{shown:?} {wide}px font {font}");
+            font_size(cx, font);
+            resize(cx, wide);
+            calendar_fits(cx, &shell, (wide, font), &at);
+            teams_page_fits(cx, &shell, wide, &at);
+            team_settings_fit(cx, &shell, wide, &at);
+        }
+    }
+}
+
+#[test]
+fn a_narrow_teams_page_puts_its_title_over_a_dropdown_of_the_tabs() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
     resize(cx, 2400.);
     cx.update(|window, cx| shell.update(cx, |shell, cx| shell.open_teams_page(window, cx)));
     let whole = drawn(cx, "teams-page-title").size.width;
     let labelled = drawn(cx, "teams-create").size.width;
-    resize(cx, 1100.);
-    assert_title_whole(cx, whole, "1100px");
     assert!(
-        drawn(cx, "teams-create").size.width < labelled,
-        "Create team drops its label at 1100px"
+        bounds(cx, "teams-tabs-menu").is_none(),
+        "a wide header shows the tabs in a row"
     );
-    resize(cx, 2400.);
+    resize(cx, 1100.);
+    assert!(
+        bounds(cx, "teams-tab-teams").is_none(),
+        "1100px: the tabs leave the row"
+    );
+    let title = drawn(cx, "teams-page-title");
+    assert!(
+        title.size.width + px(1.0) >= whole,
+        "1100px: the title is whole: {title:?}"
+    );
     assert_eq!(
         drawn(cx, "teams-create").size.width,
         labelled,
-        "Create team shows its label again in a wide window"
+        "Create team keeps its label"
     );
-
-    font_size(cx, *FONT_SIZES.end());
-    let whole = drawn(cx, "teams-page-title").size.width;
-    resize(cx, 1600.);
-    assert_title_whole(cx, whole, "1600px at the largest font");
+    click(cx, "teams-tabs-menu");
+    click(cx, "teams-tabs-menu-analytics");
+    assert!(bounds(cx, "teams-tabs-menu-teams").is_none(), "the menu closes");
+    let tab = cx.update(|_, cx| shell.read(cx).teams_page().map(|page| page.read(cx).tab()));
+    assert_eq!(tab, Some(teams_ui::teams_page::PageTab::Analytics));
+    resize(cx, 2400.);
+    assert!(
+        bounds(cx, "teams-tab-analytics").is_some(),
+        "a wide header shows the tabs again"
+    );
+    assert_eq!(drawn(cx, "teams-create").size.width, labelled);
 
     font_size(cx, Appearance::default().font_size);
     resize(cx, 1280.);
-    cx.update(|_, cx| l10n::set(Choice::Fixed(Language::English), cx));
-    draw(cx);
+    language(cx, Language::English);
+    assert!(
+        bounds(cx, "teams-tab-teams").is_some(),
+        "English shows the tabs in a row at 1280px"
+    );
     let english = drawn(cx, "teams-create").size.width;
     assert!(
         english > px(60.0),
@@ -172,121 +329,142 @@ fn the_russian_teams_page_title_shows_whole_in_a_narrower_window_and_at_the_larg
     );
 }
 
-fn assert_in_view(cx: &mut VisualTestContext, key: &str, at: &str) {
-    let row = drawn(cx, "manage-tabs");
-    let tab = drawn(cx, &format!("manage-tab-{key}"));
+#[test]
+fn a_narrow_team_settings_header_puts_the_name_over_a_dropdown_of_the_tabs() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
+    let rig = Rig::start();
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 1280.);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_manage_team(ALPHA.to_owned(), ManageTab::Tags, window, cx);
+        });
+    });
+    draw(cx);
+    assert!(bounds(cx, "manage-tabs").is_none(), "the tabs leave the row");
+    click(cx, "manage-tabs-menu");
+    click(cx, "manage-tabs-menu-members");
+    let tab = cx.update(|_, cx| shell.read(cx).manage_team().map(|page| page.read(cx).tab()));
+    assert_eq!(tab, Some(ManageTab::Members));
+    assert!(bounds(cx, "manage-tabs-menu-tags").is_none(), "the menu closes");
+    font_size(cx, Appearance::default().font_size);
+    resize(cx, 2400.);
     assert!(
-        tab.left() >= row.left() - px(0.5) && tab.right() <= row.right() + px(0.5),
-        "{at}: {key} {tab:?} in {row:?}"
+        bounds(cx, "manage-tab-members").is_some(),
+        "a wide header shows the tabs in a row"
     );
 }
 
-fn show_tab(cx: &mut VisualTestContext, shell: &Entity<Shell>, tab: ManageTab) {
-    cx.update(|_, cx| {
-        let page = shell
-            .read(cx)
-            .manage_team()
-            .cloned()
-            .unwrap_or_else(|| panic!("the team settings are open"));
-        page.update(cx, |page, cx| page.show_tab(tab, cx));
-    });
-    draw(cx);
-}
-
 #[test]
-fn the_russian_team_settings_tabs_scroll_to_the_chosen_tab_at_the_largest_font() {
+fn the_calendar_toolbar_moves_the_range_into_more_options_when_it_has_no_room() {
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     let rig = Rig::start();
-    let (shell, cx) = russian_shell(&rig);
-    for (wide, font) in [(1000., Appearance::default().font_size), (1600., *FONT_SIZES.end())] {
-        let at = format!("{wide}px, font {font}");
-        font_size(cx, font);
-        resize(cx, wide);
-        cx.update(|window, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
-            });
-        });
-        draw(cx);
-        assert_in_view(cx, "channels", &at);
-        show_tab(cx, &shell, ManageTab::Tags);
-        assert_in_view(cx, "tags", &at);
-        let row = drawn(cx, "manage-tabs");
-        let channels = drawn(cx, "manage-tab-channels");
-        assert!(
-            channels.left() < row.left(),
-            "{at}: the tabs overflow the row: {channels:?} in {row:?}"
-        );
-        show_tab(cx, &shell, ManageTab::Channels);
-        assert_in_view(cx, "channels", &at);
+    let (shell, cx) = shell_in(&rig, Language::Russian);
+    resize(cx, 900.);
+    font_size(cx, *FONT_SIZES.end());
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.show_calendar(window, cx)));
+    draw(cx);
+    assert!(
+        bounds(cx, "calendar-pane").is_none(),
+        "a narrow calendar hides its pane by itself"
+    );
+    assert!(
+        bounds(cx, "calendar-dates").is_some(),
+        "the range has room without the pane"
+    );
+    click(cx, "calendar-pane-toggle");
+    assert!(
+        bounds(cx, "calendar-pane").is_some(),
+        "the user can show the pane in a narrow window"
+    );
+    assert!(
+        bounds(cx, "calendar-dates").is_none(),
+        "beside the pane the range leaves the toolbar"
+    );
+    assert!(
+        bounds(cx, "calendar-mode").is_none(),
+        "the view switcher leaves the toolbar"
+    );
+    assert!(bounds(cx, "calendar-filter").is_none(), "the Filter leaves the toolbar");
+    assert_inside(cx, "calendar-new-more", 900., "beside the pane");
+    click(cx, "calendar-more");
+    click(cx, "calendar-more-dates");
+    assert!(
+        bounds(cx, "calendar-picker").is_some(),
+        "the range in More options opens the month picker"
+    );
+    font_size(cx, Appearance::default().font_size);
+    resize(cx, 2400.);
+    for selector in ["calendar-dates", "calendar-mode", "calendar-filter", "calendar-pane"] {
+        assert!(bounds(cx, selector).is_some(), "a wide calendar shows {selector} again");
+    }
+}
+
+const AB: &str = "19:00000000-0000-4000-8000-00000000000a_00000000-0000-4000-8000-00000000000b@unq.gbl.spaces";
+
+/// A made-up message of the a–b chat from b.
+fn theirs() -> Message {
+    Message {
+        conversation_id: AB.to_owned(),
+        id: "1".to_owned(),
+        version: 1,
+        client_message_id: None,
+        sender: Some(common::LAB_B.to_owned()),
+        sender_name: Some("Lab Bee".to_owned()),
+        message_type: "RichText/Html".to_owned(),
+        content: "<p>theirs, made up</p>".to_owned(),
+        properties: None,
+        arrival_time: 1_767_268_800_000,
+        compose_time: Some(1_767_268_800_000),
+        edit_time: None,
+        delete_time: None,
     }
 }
 
 #[test]
-fn the_russian_calendar_toolbar_drops_its_labels_for_the_whole_range_and_keeps_its_actions_in_a_narrow_window() {
+fn a_message_menu_is_as_wide_as_its_longest_row_in_english_and_russian() {
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     l10n::start(Choice::Fixed(Language::Russian));
     let rig = Rig::start();
+    rig.core
+        .messages
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(AB.to_owned(), vec![theirs()]);
     rig.cx.update(teams_ui::window::init);
-    let core = rig.core.clone();
-    let calls = rig.models.calls.clone();
-    let trace = Arc::new(ViewTrace::off());
+    let parts = parts::parts(&rig, Settings::default(), Arc::new(ViewTrace::off()));
     let app: &'static mut TestAppContext = Box::leak(Box::new(rig.cx.clone()));
-    let (root, cx) = app.add_window_view(|window, cx| {
-        let view = cx.new(|cx| CalendarView::new(core, calls, trace, cx));
-        KitRoot::new(view, window, cx)
-    });
-    let view = cx.update(|_, cx| {
-        root.read(cx)
-            .view()
-            .clone()
-            .downcast::<CalendarView>()
-            .unwrap_or_else(|_| panic!("the root is the calendar"))
-    });
-    resize(cx, 2400.);
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            if let Some(date) = NaiveDate::from_ymd_opt(2026, 12, 9) {
-                view.go_to(date, cx);
-            }
-            view.set_shown(true, window, cx);
-        });
-    });
-    let default = Appearance::default().font_size;
-    let largest = *FONT_SIZES.end();
-    for mode in [
-        teams_ui::calendar::Mode::WorkWeek,
-        teams_ui::calendar::Mode::Month,
-        teams_ui::calendar::Mode::Day,
-    ] {
-        cx.update(|_, cx| view.update(cx, |view, cx| view.set_mode(mode, cx)));
-        for (wide, font, room) in [(900., default, false), (1300., default, true), (1280., largest, false)] {
-            font_size(cx, font);
-            resize(cx, 2400.);
-            let whole = drawn(cx, "calendar-dates-text").size.width;
-            resize(cx, wide);
-            let at = format!("{mode:?} {wide}px font {font}");
-            let toolbar = drawn(cx, "calendar-toolbar");
-            let new_more = drawn(cx, "calendar-new-more");
+    let (_view, cx) = app.add_window_view(|window, cx| ChatView::new(parts, AB.to_owned(), window, cx));
+    cx.simulate_resize(size(px(800.0), px(600.0)));
+    draw(cx);
+    let mut widths = Vec::new();
+    for shown in [Language::Russian, Language::English] {
+        language(cx, shown);
+        let bubble = drawn(cx, "bubble-1");
+        let at = point(bubble.left() + px(4.0), bubble.center().y);
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        draw(cx);
+        let menu = drawn(cx, "message-menu");
+        for row in ["action-reply", "action-copy", "action-mark-unread"] {
+            let label = drawn(cx, &format!("{row}-label"));
+            let whole = drawn(cx, row);
             assert!(
-                new_more.right() <= toolbar.right() + px(0.5),
-                "{at}: {new_more:?} inside {toolbar:?}"
+                label.right() <= whole.right() + px(0.5) && whole.right() <= menu.right() + px(0.5),
+                "{shown:?}: {row}'s words {label:?} inside its row {whole:?} and the menu {menu:?}"
             );
             assert!(
-                drawn(cx, "calendar-meet-now").size.width < px(60.0),
-                "{at}: Meet now shows its icon alone"
+                label.size.height < px(30.0),
+                "{shown:?}: {row}'s words stay on one line: {label:?}"
             );
-            if room {
-                assert!(
-                    toolbar.size.width >= px(900.0),
-                    "{at}: the bar is wide enough for the labels by width: {toolbar:?}"
-                );
-                let dates = drawn(cx, "calendar-dates-text").size.width;
-                assert!(
-                    dates + px(1.0) >= whole,
-                    "{at}: the range is cut: {dates:?}, whole {whole:?}"
-                );
-            }
         }
+        widths.push(menu.size.width);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
     }
+    assert!(
+        widths[0] > widths[1],
+        "the Russian menu is wider than the English: {widths:?}"
+    );
 }
