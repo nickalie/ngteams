@@ -11,14 +11,21 @@ use super::*;
 use crate::chat_leave::LeaveKind;
 use crate::chat_list::{leave_item, mark_item, mute_item};
 
-/// The chat header's "More chat options" menu, while it is open, with the chat it opened on: it shows only under that
-/// chat's header, as its entries act on that chat.
+/// The chat header's "More chat options" menu, while it is open, with the chat it opened on. Its entries act on that
+/// chat and hold its state from the time it opened, so the menu closes once the main view leaves that chat.
 #[derive(Default)]
 pub(super) struct More {
     open: Option<(String, Entity<PopupMenu>, Subscription)>,
 }
 
 impl More {
+    /// Closes the menu unless `main` still shows the chat it opened on.
+    pub(super) fn keep_on(&mut self, main: &Main) {
+        if !matches!((main, &self.open), (Main::Chat(id), Some((on, ..))) if id == on) {
+            self.open = None;
+        }
+    }
+
     fn menu_of(&self, chat: &str) -> Option<&Entity<PopupMenu>> {
         self.open
             .as_ref()

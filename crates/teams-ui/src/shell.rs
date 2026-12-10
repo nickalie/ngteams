@@ -3955,6 +3955,7 @@ impl Render for Shell {
         self.sync_activity_active(window, cx);
         self.sync_new_message_row(cx);
         self.history.note(&self.main);
+        self.header_more.keep_on(&self.main);
         let suggestions = self.search_suggestions(palette, window, cx);
         let overlay = |view: AnyView| {
             div()

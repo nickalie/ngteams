@@ -1126,6 +1126,12 @@ fn the_header_menu_open_on_one_chat_is_not_shown_under_the_next_one() {
     open(&shell, cx, CALL);
     assert!(cx.debug_bounds("chat-header-more-menu").is_none());
     assert!(cx.debug_bounds("chat-header-leave").is_none());
+    open(&shell, cx, TALK);
+    assert!(
+        cx.debug_bounds("chat-header-more-menu").is_none(),
+        "the menu closed when its chat was left"
+    );
+    open(&shell, cx, CALL);
     click(cx, "chat-header-more");
     assert!(
         cx.debug_bounds("chat-header-leave").is_some(),
