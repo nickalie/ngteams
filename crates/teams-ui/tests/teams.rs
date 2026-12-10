@@ -1163,6 +1163,58 @@ fn a_thread_marked_unread_keeps_its_mark_while_another_channel_is_shown_and_ends
 }
 
 #[test]
+fn the_post_atop_its_thread_is_marked_unread_from_its_right_click_menu_and_a_reply_by_key_u() {
+    const THEIRS: &str = "1760000300100";
+    let rig = rig();
+    let (shell, cx) = opened(&rig, Arc::new(ViewTrace::off()));
+    click(cx, &format!("replies-{POST}"));
+    let (_, view) = thread(&shell, cx).expect("the thread opens");
+    right_click_bubble(cx, POST);
+    assert!(
+        bounds(cx, "message-menu").is_some(),
+        "the post's menu opens in its thread"
+    );
+    click(cx, "action-mark-unread");
+    assert_eq!(
+        thread_marks(&rig),
+        [Action::MarkThreadUnread {
+            conversation: CHANNEL.to_owned(),
+            post: POST.to_owned(),
+            message_id: Some(POST.to_owned()),
+        }]
+    );
+    assert_eq!(last_read_before(&view, cx).as_deref(), Some(POST));
+
+    cx.update(|window, cx| view.read(cx).focus_handle().clone().focus(window, cx));
+    view.update(cx, |view, cx| view.select(Some(THEIRS.to_owned()), cx));
+    draw(cx);
+    cx.simulate_keystrokes("u");
+    draw(cx);
+    assert_eq!(
+        thread_marks(&rig).last(),
+        Some(&Action::MarkThreadUnread {
+            conversation: CHANNEL.to_owned(),
+            post: POST.to_owned(),
+            message_id: Some(THEIRS.to_owned()),
+        })
+    );
+    assert_eq!(
+        last_read_before(&view, cx).as_deref(),
+        Some(THEIRS),
+        "Last read moves to the newer mark"
+    );
+    assert!(
+        !rig.core
+            .actions
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|action| matches!(action, Action::MarkUnread { .. } | Action::EndUnreadMark { .. })),
+        "the channel's own mark stays as it was"
+    );
+}
+
+#[test]
 fn the_accounts_own_reply_in_a_thread_is_deleted_from_its_more_options_after_asking() {
     const MINE: &str = "1760000300200";
     let rig = rig();
