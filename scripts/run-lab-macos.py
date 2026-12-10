@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import math
 import os
 import plistlib
 import shutil
@@ -201,13 +202,23 @@ def srv_dir() -> Path:
     return path
 
 
-def srv_lock():
-    """The server's lock, held while a run starts or stops it: the caller keeps the returned file open."""
+@contextlib.contextmanager
+def srv_lock(wait: float = math.inf):
+    """The server's lock, held while a run starts or stops it; yields False when `wait` seconds pass first."""
     locks = LAB_HOME / ".runs" / ".locks"
     locks.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock = open(locks / "srv-server.lock", "w")
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    return lock
+    with open(locks / "srv-server.lock", "w") as lock:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(0.2)
+        yield True
 
 
 def srv_pid() -> int | None:
@@ -342,7 +353,11 @@ def srv_prepare(alias: str) -> None:
 
 def srv_stop_unused() -> None:
     """After a srv alias stops: the runner's own server stops once no srv alias runs."""
-    with srv_lock():
+    # the run's end ignores TERM and INT: a run that prepares longer keeps the server and checks again at its own end
+    with srv_lock(wait=120) as locked:
+        if not locked:
+            print("the srv server lock stayed held: the srv server is not stopped", file=sys.stderr)
+            return
         if any(holder(other.name) is not None for other in (LAB_HOME / ".runs").glob("srv-*")):
             return
         if (pid := srv_pid()) is not None:
@@ -414,9 +429,6 @@ def stopped(process: subprocess.Popen, grace: float) -> None:
 
 
 def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
-    if holder(alias) is not None:
-        print(f"lab alias {alias} is already running: --stop it first", file=sys.stderr)
-        return 1
     if bundle and (refused := lab_bundle(bundle)):
         print(f"{refused}: package target/lab with scripts/package-macos.sh", file=sys.stderr)
         return 1
@@ -439,10 +451,14 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
     handlers = {ending: signal.signal(ending, end_run) for ending in ENDINGS}
     signal.alarm(max(timeout, 1))
     started: list[subprocess.Popen] = []
+    claimed = False
     try:
         with contextlib.suppress(RunEnded):
-            # a srv alias that stops meanwhile keeps the server while this run prepares and records its holder
+            # under the srv lock, a srv alias that stops meanwhile sees this run's claim and keeps the server
             with srv_lock() if srv else contextlib.nullcontext():
+                if not (claimed := claim(alias)):
+                    print(f"lab alias {alias} is already running: --stop it first", file=sys.stderr)
+                    return 1
                 if srv:
                     srv_prepare(alias)
                 child = start(alias, programs / "ngteams", bundle, started)
@@ -452,9 +468,10 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
             signal.signal(ending, signal.SIG_IGN)
         signal.alarm(0)
         stop_started(bundle, started)
-        (run_dir(alias) / "holder.pid").unlink(missing_ok=True)
-        if srv:
-            srv_stop_unused()
+        if claimed:
+            (run_dir(alias) / "holder.pid").unlink(missing_ok=True)
+            if srv:
+                srv_stop_unused()
         for ending, handler in handlers.items():
             signal.signal(ending, handler)
     if len(started) < 2:
@@ -465,6 +482,14 @@ def serve(alias: str, timeout: int, bundle: Path | None = None) -> int:
 
 
 ENDINGS = (signal.SIGTERM, signal.SIGINT, signal.SIGALRM)
+
+
+def claim(alias: str) -> bool:
+    """The alias for this run, unless another run holds it: `start` adds the app and broker to the record."""
+    if holder(alias) is not None:
+        return False
+    (run_dir(alias) / "holder.pid").write_text(f"{os.getpid()}\n")
+    return True
 
 
 class RunEnded(Exception):

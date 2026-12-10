@@ -428,7 +428,7 @@ jobs:
               echo "::error::${program#"$app"/} links the build's GStreamer prefix"
               exit 1
             fi
-            # the app starts its sign-in worker without DYLD_*: the worker must name no GStreamer library
+            # the worker is built on its own and needs no GStreamer: a link means the calls features leaked into it
             if [[ "${program##*/}" == ngteams-webview ]] && grep -F libgst <<< "$linked"; then
               echo "::error::the sign-in worker links GStreamer"
               exit 1

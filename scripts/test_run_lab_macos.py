@@ -166,7 +166,8 @@ class SrvAliasTests(unittest.TestCase):
                     mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
                 self.assertEqual(RUNNER.serve("srv-a", 60), 1)
                 self.assertIn("stopped before its app started", stderr.getvalue())
-                stop_unused.assert_called_once()
+                # a run that ended before it claimed the alias leaves the server to the run that holds the lock
+                self.assertEqual(stop_unused.call_count, 0 if waiting == "srv_lock" else 1)
                 popen.assert_not_called()
                 self.assertEqual({ending: signal.getsignal(ending) for ending in RUNNER.ENDINGS}, before)
                 self.assertEqual(signal.alarm(0), 0)
@@ -181,6 +182,48 @@ class SrvAliasTests(unittest.TestCase):
             self.assertRaises(OSError, RUNNER.serve, "srv-a", 60)
         broker.terminate.assert_called_once()
         self.assertFalse((self.root / "lab" / ".runs" / "srv-a" / "holder.pid").exists())
+
+    def test_a_second_run_of_a_held_alias_starts_nothing_and_leaves_the_first_run_s_record(self):
+        self.srv_build()
+        record = RUNNER.run_dir("srv-a") / "holder.pid"
+        record.write_text(f"{os.getpid()} 4242 4243\n")
+        with mock.patch.object(RUNNER, "srv_prepare") as prepare, \
+                mock.patch.object(RUNNER, "srv_stop_unused") as stop_unused, \
+                mock.patch.object(RUNNER.subprocess, "Popen") as popen, \
+                mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+            self.assertEqual(RUNNER.serve("srv-a", 60), 1)
+        self.assertIn("already running", stderr.getvalue())
+        prepare.assert_not_called()
+        stop_unused.assert_not_called()
+        popen.assert_not_called()
+        self.assertEqual(record.read_text(), f"{os.getpid()} 4242 4243\n")
+
+    def test_the_server_stops_only_when_no_other_srv_alias_holds_a_run(self):
+        RUNNER.run_dir("srv-a")
+        real_kill = os.kill
+        for other, stops in [(None, True), (os.getpid(), False), (2 ** 22 + 1, True)]:
+            if other is not None:
+                (RUNNER.run_dir("srv-b") / "holder.pid").write_text(f"{other}\n")
+            with self.subTest(other=other), \
+                    mock.patch.object(RUNNER, "srv_pid", side_effect=[4242, None]), \
+                    mock.patch.object(RUNNER.os, "kill",
+                                      side_effect=lambda pid, sent: pid == 4242 or real_kill(pid, sent)) as kill:
+                RUNNER.srv_stop_unused()
+                self.assertEqual(mock.call(4242, signal.SIGTERM) in kill.call_args_list, stops)
+
+    def test_a_held_srv_lock_does_not_hold_the_run_s_end_past_its_wait(self):
+        with RUNNER.srv_lock() as held:
+            self.assertTrue(held)
+            with RUNNER.srv_lock(wait=0) as second:
+                self.assertFalse(second)
+            with mock.patch.object(RUNNER, "srv_pid") as srv_pid, \
+                    mock.patch.object(RUNNER.time, "monotonic", side_effect=[0, 60, 121]), \
+                    mock.patch.object(RUNNER.time, "sleep") as slept, \
+                    mock.patch.object(RUNNER.sys, "stderr", new_callable=io.StringIO) as stderr:
+                RUNNER.srv_stop_unused()
+            srv_pid.assert_not_called()
+            slept.assert_called_once()
+            self.assertIn("lock stayed held", stderr.getvalue())
 
     def test_the_server_of_any_checkout_on_the_shared_srv_data_is_the_runner_s(self):
         config = RUNNER.srv_dir() / "server.toml"
