@@ -247,7 +247,11 @@ fn open(settings: Settings, surface: &str, cx: &mut App) -> gpui::Result<()> {
     let surface = surface.to_owned();
     window.update(cx, |_, window, _| {
         after_frames(window, FRAMES, move |window, cx| {
-            show(&surface, window, cx);
+            if !show(&surface, window, cx) {
+                say("no shell");
+                cx.quit();
+                return;
+            }
             window.refresh();
             after_frames(window, FRAMES, |_, _| say("ready"));
         });
@@ -255,11 +259,10 @@ fn open(settings: Settings, surface: &str, cx: &mut App) -> gpui::Result<()> {
     Ok(())
 }
 
-/// Puts the window in `surface`'s state.
-fn show(surface: &str, window: &mut Window, cx: &mut App) {
+/// Puts the window in `surface`'s state; false when the window shows no shell.
+fn show(surface: &str, window: &mut Window, cx: &mut App) -> bool {
     let Some(shell) = shown_shell(window, cx) else {
-        say("no shell");
-        return;
+        return false;
     };
     shell.update(cx, |shell, cx| match surface {
         "calendar" | "calendar-month" => {
@@ -279,6 +282,7 @@ fn show(surface: &str, window: &mut Window, cx: &mut App) {
         "teams-page" => shell.open_teams_page(window, cx),
         _ => shell.open_manage_team(ALPHA.to_owned(), ManageTab::Tags, window, cx),
     });
+    true
 }
 
 /// The shell `window` shows, read from the window itself (its handle can't be read while it draws).
