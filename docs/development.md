@@ -416,14 +416,17 @@ when the script ends. Through the control port (plain TCP on loopback, mapped in
 made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `picture <caption>` (a made-up PNG after
 the caption), `type`, `rich` (a message with each kind of rich text), and `edit <text>` and `delete` (on the last message
 that `send` sent). `chats <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat
-again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. The own server's origin names a
+again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's
+reaction on the message that the last check found. The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
 opens it again. The `seen` lines check a write of the user at the peer's client: the harness syncs the peer and looks
 again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
 `seen-mention`, `seen-reply` and `seen-edited` for one that also mentions the peer, is a reply or is edited,
 `seen-deleted` for the deletion of the message that the last check found, and `seen-reaction <key>` and
-`seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-chat <topic>|<html>`
-waits for a chat of that name with that message. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+`seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-once <html>` waits for
+the message, then waits 10 seconds more and fails if two messages hold the text. `seen-chat <topic>|<html>` waits for
+a chat of that name with that message. `seen-own <html>` waits until a chat of the user's second client has a message
+that holds the text. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -465,11 +468,17 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `ComposerE2eTest`: plain and bold text, an @mention from the picker, a reply, a reaction from the sheet, its chip
   and the reaction picker, an edit and a delete of the user's message. Each write reaches the peer. New message makes
   a group chat of Sam and Casey with a name and its first message, and opens it.
+- `ComposerScenariosE2eTest`: italic, code, a link and an emoji reach the peer, and a sent message shows before the
+  server answers. The sheet of the peer's message has no Edit and no Delete. A chip counts the reactions of each
+  person and shows a skin tone. New message to one person opens a new 1:1 chat, and to Sam opens the chat that
+  exists. A message sent while the gate is closed shows "Waiting to send", and after `unblock` the peer gets it
+  once. The keyboard keeps the newest message in view. Two tests are ignored until the box keeps its draft after a
+  rotation and after the back gesture.
 - `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
   class ends, and its process ends with the message unsent.
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process
   left, with "Send again". The outbox sends a row that an earlier process left only on this tap, so that a post that
-  may have arrived does not go twice. After the tap, the peer gets the message.
+  may have arrived does not go twice. After the tap, the peer gets the message once.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

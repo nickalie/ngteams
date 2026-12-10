@@ -16,7 +16,7 @@ private const val LEFT_MILLIS = 60_000L
 /**
  * A new process after [QueuedSendE2eTest], with the server in reach again. The outbox kept the message through the
  * process kill. It does not send it by itself: the outbox sends a row that an earlier process left only on the
- * user's "Send again". The tap sends it, and the peer's client gets it.
+ * user's "Send again". The tap sends it, and the peer's client gets it once.
  */
 @RunWith(AndroidJUnit4::class)
 class QueuedSendRestartE2eTest {
@@ -34,7 +34,7 @@ class QueuedSendRestartE2eTest {
         if (compose.exists(hasTestTag("send-again-dialog"))) {
             compose.onNodeWithTag("send-again-confirm").performClick()
         }
-        Harness.peerDoes("seen $QUEUED")
+        Harness.peerDoes("seen-once $QUEUED")
         compose.waitUntil(LEFT_MILLIS) { !compose.exists(hasTestTag("message-send-again")) }
         compose.shot("composer-sent-after-restart")
     }

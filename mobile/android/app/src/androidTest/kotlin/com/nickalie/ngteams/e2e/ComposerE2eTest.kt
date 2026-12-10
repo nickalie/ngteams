@@ -210,7 +210,7 @@ internal fun ComposeTestRule.longPress(text: String) {
 }
 
 /** Types [name] in the "To:" box of New message, and takes the first person offered. */
-private fun ComposeTestRule.pickPerson(name: String) {
+internal fun ComposeTestRule.pickPerson(name: String) {
     onNodeWithTag("new-chat-to").performTextReplacement(name)
     waitUntil(WRITE_MILLIS) {
         exists(hasTestTag("new-chat-suggestion-0") and hasAnyDescendant(hasText(name, substring = true)))

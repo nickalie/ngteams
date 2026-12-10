@@ -21,14 +21,17 @@
 //! message, `picture <caption>` sends a made-up picture after the caption, `type` sends a typing signal, `rich` sends
 //! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
-//! mutes the 1:1 chat for the user, from a second client of the user. `block` and `unblock` close and open the gate.
+//! mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's reaction on the
+//! last message that a check found. `block` and `unblock` close and open the gate.
 //!
 //! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
 //! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
 //! `seen-mention <html>` (one that also mentions the peer), `seen-reply <html>` (a reply), `seen-edited <html>` (an
 //! edited one), `seen-deleted` (the last message that a check found is deleted), `seen-reaction <key>` and
-//! `seen-no-reaction <key>` (the user's reaction on the last message that `send` sent); `seen-chat <topic>|<html>` (a
-//! chat of that name with that message). Nothing else is taken. Made-up data only; nothing leaves loopback.
+//! `seen-no-reaction <key>` (the user's reaction on the last message that `send` sent), `seen-once <html>` (exactly one
+//! message holds it, also after [`ONCE`]); `seen-chat <topic>|<html>` (a chat of that name with that message);
+//! `seen-own <html>` (a chat of the user's second client has a message that holds it). Nothing else is taken.
+//! Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
 
@@ -173,6 +176,8 @@ struct Acts {
 
 /// How long a check waits for the peer to see a write: less than the test's wait for the answer, so it gets the why.
 const SEEN: Duration = Duration::from_secs(45);
+/// How long `seen-once` waits after the first copy for a second one: more than one try of the outbox.
+const ONCE: Duration = Duration::from_secs(10);
 
 impl Acts {
     fn send(&mut self, text: &str) -> Result {
@@ -206,6 +211,15 @@ impl Acts {
         self.write(Action::Delete {
             conversation: self.chat.clone(),
             message_id: self.last.clone().ok_or("no message to delete")?,
+        })?;
+        Ok(())
+    }
+
+    fn react(&self, key: &str) -> Result {
+        self.write(Action::React {
+            conversation: self.chat.clone(),
+            message_id: self.found.clone().ok_or("no message was found before")?,
+            key: key.to_owned(),
         })?;
         Ok(())
     }
@@ -284,8 +298,29 @@ impl Acts {
                 self.seen(&chat, |message| message.id == found && message.delete_time.is_some())
             }
             "seen-reaction" | "seen-no-reaction" => self.reacted(rest, action == "seen-reaction"),
+            "seen-once" => self.seen_once(rest),
             "seen-chat" => self.seen_chat(rest),
             _ => Err(format!("unknown check {action}").into()),
+        }
+    }
+
+    /// Waits until the peer sees a message that holds `needle`, then waits [`ONCE`] more and fails if two hold it.
+    fn seen_once(&mut self, needle: &str) -> Result {
+        let chat = self.chat.clone();
+        self.seen(&chat, |message| message.content.contains(needle))?;
+        std::thread::sleep(ONCE);
+        let requests = self.peer.requests().clone();
+        let _ = futures_executor::block_on(requests.sync_conversation(chat.clone()));
+        let page = futures_executor::block_on(requests.messages(chat, None, 50))?;
+        let copies = page
+            .messages
+            .iter()
+            .filter(|message| message.delete_time.is_none() && message.content.contains(needle))
+            .count();
+        if copies == 1 {
+            Ok(())
+        } else {
+            Err(format!("the peer has {copies} messages that hold it").into())
         }
     }
 
@@ -385,6 +420,26 @@ fn rich_nodes() -> Vec<Node> {
     ]
 }
 
+/// Waits until a chat of `me`, the user's second client, has a message that holds `needle`.
+fn seen_own(me: &Peer, needle: &str) -> Result {
+    let requests = me.requests().clone();
+    let deadline = Instant::now() + SEEN;
+    loop {
+        let _ = futures_executor::block_on(requests.sync());
+        for chat in futures_executor::block_on(requests.conversations(1000))? {
+            let _ = futures_executor::block_on(requests.sync_conversation(chat.id.clone()));
+            let page = futures_executor::block_on(requests.messages(chat.id, None, 50))?;
+            if page.messages.iter().any(|message| message.content.contains(needle)) {
+                return Ok(());
+            }
+        }
+        if Instant::now() > deadline {
+            return Err("no chat of the user's second client has it".into());
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
 /// Takes the control connections one after the other (see the module docs).
 fn serve(control: &TcpListener, acts: &mut Acts, me: &Peer) {
     for stream in control.incoming().flatten() {
@@ -410,6 +465,8 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
             "delete" => acts.delete(),
             "chats" => acts.chats(rest),
             "rename" => acts.rename(rest),
+            "react" => acts.react(rest),
+            "seen-own" => seen_own(me, rest),
             "block" => {
                 acts.gate.block();
                 Ok(())
