@@ -1851,10 +1851,7 @@ impl ChatView {
             return;
         }
         self.shown = if shown { Visibility::Shown } else { Visibility::Hidden };
-        if shown && matches!(self.place, Place::Thread { .. }) {
-            // a thread shown again is opened again: its mark made here ends, "Last read" stays
-            self.end_thread_mark(cx);
-        } else if shown {
+        if shown {
             // shown again: the chat is opened again, so a mark made here or on the chat list ends
             if self.marked.standing == Standing::MadeHere && self.marked.writing > 0 {
                 // the store has no mark to read yet (a catch-up holds its write): the end goes after it
@@ -4370,7 +4367,7 @@ impl ChatView {
         };
         self.receipt = None;
         // a channel's post gets "Last read" over it and "New" beside its header, as Teams marks it at once
-        self.marked.at = (!matches!(self.place, Place::Thread { .. })).then_some(arrival - 1);
+        self.marked.at = Some(arrival - 1);
         self.marked.standing = Standing::MadeHere;
         self.marked.made += 1;
         self.marked.writing += 1;

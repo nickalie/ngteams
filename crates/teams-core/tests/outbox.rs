@@ -2240,6 +2240,31 @@ async fn a_thread_mark_puts_the_reply_chain_bookmark_and_replaces_only_older_mar
 }
 
 #[tokio::test]
+async fn a_throttled_thread_mark_holds_only_the_later_marks_of_its_thread() {
+    let setup = setup().await;
+    let at = format!("/api/chatsvc/amer/v1/users/ME/conversations/{CHAT}/rcmetadata/1760000000001");
+    throttled_once(&setup, "PUT", &at).await;
+    answered(&setup, "PUT", &at.replace("1760000000001", "1760000000009")).await;
+    answered(&setup, "PUT", PROPERTIES).await;
+    let mut store = setup.open_store();
+    let throttled = enqueue(&mut store, &thread_mark("1760000000001", Some("1760000000002"))).unwrap();
+    assert_eq!(send(&setup, &mut store, &throttled).await.state, OutboxState::Pending);
+
+    for command in [
+        read_up_to("1001"),
+        mark(Some("1760000000005")),
+        thread_mark("1760000000009", None),
+    ] {
+        let row = enqueue(&mut store, &command).unwrap();
+        let sent = send(&setup, &mut store, &row).await;
+        assert_eq!(sent.state, OutboxState::Sent, "{command:?}: {sent:?}");
+    }
+    let later = enqueue(&mut store, &thread_mark("1760000000001", None)).unwrap();
+    assert_eq!(send(&setup, &mut store, &later).await, later);
+    assert_eq!(requests_at(&setup, &at).await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_thread_mark_with_no_answer_or_a_5xx_stays_pending_and_goes_out_later() {
     let setup = setup().await;
     let at = format!("/api/chatsvc/amer/v1/users/ME/conversations/{CHAT}/rcmetadata/1760000000001");

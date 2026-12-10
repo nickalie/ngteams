@@ -53,8 +53,9 @@
 //! and taking it back, a link's preview taken off, a read receipt, a new chat and people added to a group chat; the engine (M1 Task 18) builds them from what the user asks
 //! for. Only a message post can be looked for by its `clientmessageid`, so only its row is checked and tried again
 //! after an attempt whose outcome is unknown; any other such row is failed rather than risk doing it twice, except an
-//! unread mark ([`Command::UnreadMark`], of a chat or of a thread): it sets the account's own bookmark, so a second
-//! send does no harm. After a network error, a token request that got no answer or a 5xx, or a throttle (of the
+//! unread mark ([`Command::UnreadMark`]): a chat's mark sets the account's own bookmark as of its time, so a second
+//! send does no harm; a thread's mark carries no time but is resent the same way
+//! (`docs/backlog/thread-mark-resent-after-another-clients-end.md`). After a network error, a token request that got no answer or a 5xx, or a throttle (of the
 //! service or the token service) it stays pending with no limit on its attempts and is tried again after
 //! [`RESEND_WAIT`], doubled
 //! for each attempt up to [`RESEND_MAX_WAIT`] (or after a longer wait the throttle asks for), however long the network
@@ -256,6 +257,8 @@ pub enum Lane<'a> {
     Topic { conversation: &'a str },
     /// A chat's Mute and Unmute rows: an older Mute sent after a newer Unmute would mute it again.
     Alerts { conversation: &'a str },
+    /// The unread mark of one thread in a channel: it moves no read horizon, so it waits only for its own thread.
+    ThreadMark { conversation: &'a str, post: &'a str },
 }
 
 /// What an edit sends again of the message it changes, as the store had it when the edit was asked for: its
@@ -385,6 +388,11 @@ impl Command {
                 conversation,
                 message_id,
             }),
+            Self::UnreadMark {
+                conversation,
+                post: Some(post),
+                ..
+            } => Some(Lane::ThreadMark { conversation, post }),
             // a mark goes in order with the receipts: "Mark as read" moves the horizon, then ends the mark
             Self::ReadReceipt { conversation, .. } | Self::UnreadMark { conversation, .. } => {
                 Some(Lane::ReadHorizon { conversation })
@@ -1628,8 +1636,8 @@ fn resend_wait(row: &OutboxEntry) -> Duration {
     RESEND_WAIT.saturating_mul(1 << doublings).min(RESEND_MAX_WAIT)
 }
 
-/// Whether a second send of `row` does no harm: an unread mark, of a chat or of a thread, sets the account's own
-/// bookmark (`docs/backlog/thread-mark-resent-after-another-clients-end.md`: a thread's mark has no time).
+/// Whether `row` goes out again after an unknown outcome: an unread mark, of a chat or of a thread (a thread's mark
+/// has no time: `docs/backlog/thread-mark-resent-after-another-clients-end.md`).
 fn resendable(row: &OutboxEntry) -> bool {
     row.kind == OutboxKind::UnreadMark
 }
