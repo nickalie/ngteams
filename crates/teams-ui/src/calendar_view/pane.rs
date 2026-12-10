@@ -446,7 +446,13 @@ impl CalendarView {
                     .items_center()
                     .gap_2()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().text_ellipsis().child(self.title()))
+                    .child(
+                        div()
+                            .debug_selector(|| "calendar-dates-text".to_owned())
+                            .min_w_0()
+                            .text_ellipsis()
+                            .child(self.title()),
+                    )
                     .child(Glyph::CHEVRON_DOWN.icon().size(px(14.0)).flex_none())
                     .child(self.measure_dates(cx)),
             )

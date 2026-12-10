@@ -1,7 +1,7 @@
 //! QA of task 1401: longer Russian words in narrow windows and at the largest font. The title of "Your teams and
 //! channels" shows whole because Create team drops its label, the tabs of a team's settings scroll so the chosen tab
-//! shows, and the calendar's toolbar keeps the range and its actions inside a narrow window. A test program of its
-//! own, since the language shown is the process's.
+//! shows, and the calendar's toolbar drops its labels for the whole range and keeps its actions inside a narrow
+//! window. A test program of its own, since the language shown is the process's.
 
 #![cfg(test)]
 
@@ -30,15 +30,6 @@ use teams_ui::window::KitRoot;
 static LANGUAGE: Mutex<()> = Mutex::new(());
 
 const ALPHA: &str = "19:team0001@thread.tacv2";
-const TABS: [&str; 7] = [
-    "channels",
-    "members",
-    "pending-requests",
-    "settings",
-    "analytics",
-    "apps",
-    "tags",
-];
 
 fn team() -> Team {
     let channel = |id: String, name: &str, general: bool| TeamChannel {
@@ -181,12 +172,25 @@ fn the_russian_teams_page_title_shows_whole_in_a_narrower_window_and_at_the_larg
     );
 }
 
-/// The tab of the team's settings that is furthest right.
-fn last_tab(cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    TABS.iter()
-        .filter_map(|key| bounds(cx, &format!("manage-tab-{key}")))
-        .max_by(|one, other| f32::from(one.left()).total_cmp(&f32::from(other.left())))
-        .unwrap_or_else(|| panic!("the tabs are drawn"))
+fn assert_in_view(cx: &mut VisualTestContext, key: &str, at: &str) {
+    let row = drawn(cx, "manage-tabs");
+    let tab = drawn(cx, &format!("manage-tab-{key}"));
+    assert!(
+        tab.left() >= row.left() - px(0.5) && tab.right() <= row.right() + px(0.5),
+        "{at}: {key} {tab:?} in {row:?}"
+    );
+}
+
+fn show_tab(cx: &mut VisualTestContext, shell: &Entity<Shell>, tab: ManageTab) {
+    cx.update(|_, cx| {
+        let page = shell
+            .read(cx)
+            .manage_team()
+            .cloned()
+            .unwrap_or_else(|| panic!("the team settings are open"));
+        page.update(cx, |page, cx| page.show_tab(tab, cx));
+    });
+    draw(cx);
 }
 
 #[test]
@@ -194,32 +198,32 @@ fn the_russian_team_settings_tabs_scroll_to_the_chosen_tab_at_the_largest_font()
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     let rig = Rig::start();
     let (shell, cx) = russian_shell(&rig);
-    for (wide, font) in [(1280., Appearance::default().font_size), (1600., *FONT_SIZES.end())] {
+    for (wide, font) in [(1000., Appearance::default().font_size), (1600., *FONT_SIZES.end())] {
+        let at = format!("{wide}px, font {font}");
         font_size(cx, font);
         resize(cx, wide);
-        for (tab, key) in [(ManageTab::Channels, "channels"), (ManageTab::Tags, "tags")] {
-            cx.update(|window, cx| {
-                shell.update(cx, |shell, cx| {
-                    shell.open_manage_team(ALPHA.to_owned(), tab, window, cx);
-                });
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_manage_team(ALPHA.to_owned(), ManageTab::Channels, window, cx);
             });
-            let row = drawn(cx, "manage-tabs");
-            let chosen = drawn(cx, &format!("manage-tab-{key}"));
-            assert!(
-                chosen.left() >= row.left() - px(0.5) && chosen.right() <= row.right() + px(0.5),
-                "{wide}px, font {font}: {key} {chosen:?} in {row:?}"
-            );
-        }
+        });
+        draw(cx);
+        assert_in_view(cx, "channels", &at);
+        show_tab(cx, &shell, ManageTab::Tags);
+        assert_in_view(cx, "tags", &at);
         let row = drawn(cx, "manage-tabs");
+        let channels = drawn(cx, "manage-tab-channels");
         assert!(
-            last_tab(cx).right() <= row.right() + px(0.5),
-            "{wide}px, font {font}: Tags is in view"
+            channels.left() < row.left(),
+            "{at}: the tabs overflow the row: {channels:?} in {row:?}"
         );
+        show_tab(cx, &shell, ManageTab::Channels);
+        assert_in_view(cx, "channels", &at);
     }
 }
 
 #[test]
-fn the_russian_calendar_toolbar_keeps_the_range_and_its_actions_in_a_narrow_window() {
+fn the_russian_calendar_toolbar_drops_its_labels_for_the_whole_range_and_keeps_its_actions_in_a_narrow_window() {
     let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     l10n::start(Choice::Fixed(Language::Russian));
     let rig = Rig::start();
@@ -248,27 +252,41 @@ fn the_russian_calendar_toolbar_keeps_the_range_and_its_actions_in_a_narrow_wind
             view.set_shown(true, window, cx);
         });
     });
+    let default = Appearance::default().font_size;
+    let largest = *FONT_SIZES.end();
     for mode in [
         teams_ui::calendar::Mode::WorkWeek,
         teams_ui::calendar::Mode::Month,
         teams_ui::calendar::Mode::Day,
     ] {
         cx.update(|_, cx| view.update(cx, |view, cx| view.set_mode(mode, cx)));
-        font_size(cx, Appearance::default().font_size);
-        for (wide, font) in [(900., Appearance::default().font_size), (1280., *FONT_SIZES.end())] {
+        for (wide, font, room) in [(900., default, false), (1300., default, true), (1280., largest, false)] {
             font_size(cx, font);
+            resize(cx, 2400.);
+            let whole = drawn(cx, "calendar-dates-text").size.width;
             resize(cx, wide);
+            let at = format!("{mode:?} {wide}px font {font}");
             let toolbar = drawn(cx, "calendar-toolbar");
-            let dates = drawn(cx, "calendar-dates");
             let new_more = drawn(cx, "calendar-new-more");
             assert!(
                 new_more.right() <= toolbar.right() + px(0.5),
-                "{mode:?} {wide}px font {font}: {new_more:?} inside {toolbar:?}"
+                "{at}: {new_more:?} inside {toolbar:?}"
             );
             assert!(
-                dates.size.width > px(0.0),
-                "{mode:?} {wide}px font {font}: the range shows"
+                drawn(cx, "calendar-meet-now").size.width < px(60.0),
+                "{at}: Meet now shows its icon alone"
             );
+            if room {
+                assert!(
+                    toolbar.size.width >= px(900.0),
+                    "{at}: the bar is wide enough for the labels by width: {toolbar:?}"
+                );
+                let dates = drawn(cx, "calendar-dates-text").size.width;
+                assert!(
+                    dates + px(1.0) >= whole,
+                    "{at}: the range is cut: {dates:?}, whole {whole:?}"
+                );
+            }
         }
     }
 }
