@@ -1,4 +1,5 @@
-//! The layout of longer Russian words: the calendar's toolbar drops its labels so the date range shows whole; and the
+//! The layout of longer Russian words: the calendar's toolbar drops its labels so the date range shows whole, and shows
+//! them again when the bar grows or the language becomes English; and the
 //! font picker's translated first row still means the system font. A test program of its own, since the language
 //! shown is the process's.
 
@@ -8,7 +9,7 @@ pub mod common;
 #[path = "common/parts.rs"]
 mod parts;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::NaiveDate;
 use common::Rig;
@@ -18,6 +19,9 @@ use teams_ui::calendar_view::CalendarView;
 use teams_ui::l10n::{self, Choice, Language};
 use teams_ui::settings::Settings;
 use teams_ui::shell::Shell;
+
+/// The language shown is the process's: one test at a time sets it.
+static LANGUAGE: Mutex<()> = Mutex::new(());
 
 fn draw(cx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -37,6 +41,7 @@ fn width(cx: &mut VisualTestContext, selector: &'static str) -> gpui::Pixels {
 
 #[test]
 fn the_russian_calendar_toolbar_drops_its_labels_to_show_the_whole_range() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     l10n::start(Choice::Fixed(Language::Russian));
     let rig = Rig::start();
     rig.cx.update(teams_ui::window::init);
@@ -69,6 +74,23 @@ fn the_russian_calendar_toolbar_drops_its_labels_to_show_the_whole_range() {
     assert!(width(cx, "calendar-dates") > px(150.0), "the range has room");
     let new_more = cx.debug_bounds("calendar-new-more").unwrap();
     assert!(new_more.right() <= toolbar.right(), "{new_more:?} inside {toolbar:?}");
+
+    for (wide, labels) in [(2000., true), (1300., false), (2000., true), (1300., false)] {
+        assert_eq!(meet_now_at(cx, wide) > px(60.0), labels, "the labels at {wide}px");
+    }
+
+    cx.update(|_, cx| l10n::set(Choice::Fixed(Language::English), cx));
+    draw(cx);
+    assert!(
+        width(cx, "calendar-meet-now") > px(60.0),
+        "English keeps its labels after a live switch"
+    );
+}
+
+fn meet_now_at(cx: &mut VisualTestContext, wide: f32) -> gpui::Pixels {
+    cx.simulate_resize(size(px(wide), px(850.)));
+    draw(cx);
+    width(cx, "calendar-meet-now")
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
@@ -82,6 +104,7 @@ fn click(cx: &mut VisualTestContext, selector: &'static str) {
 
 #[test]
 fn the_russian_system_font_row_clears_the_font_family() {
+    let _language = LANGUAGE.lock().unwrap_or_else(PoisonError::into_inner);
     l10n::start(Choice::Fixed(Language::Russian));
     let rig = Rig::start();
     rig.cx.update(teams_ui::window::init);

@@ -1,6 +1,7 @@
 //! A bar whose action buttons drop their labels when the bar is narrow, or, in a translation, when the labels leave
 //! too little room for a text that must show whole (a heading or a date range in longer words). Each bar measures
-//! itself while it draws, and draws again once when its choice changes.
+//! itself while it draws, and draws again once when its choice changes. What it learned holds for one language and
+//! one font size: a live switch of either measures again.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -8,7 +9,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, IntoElement as _, Pixels, Styled as _, WeakEntity, Window, div, px};
 
-use crate::l10n::translated;
+use crate::l10n::{Language, current, translated};
 
 /// The bar's width and the text's, and, for each layout of the bar, the width all but the text takes while the
 /// labels show. The caller's key names all that changes that width (a view's name, a mark on a button), not the text.
@@ -20,6 +21,8 @@ pub struct Fit {
     /// The text's width as last measured, with what follows it in its box.
     text: Cell<Option<Pixels>>,
     beside: RefCell<HashMap<String, Pixels>>,
+    /// The language and the rem size that `text` and `beside` were measured in.
+    basis: Cell<Option<(Language, Pixels)>>,
 }
 
 impl Fit {
@@ -31,6 +34,7 @@ impl Fit {
             drawn_compact: Cell::new(false),
             text: Cell::new(None),
             beside: RefCell::new(HashMap::new()),
+            basis: Cell::new(None),
         })
     }
 
@@ -54,6 +58,11 @@ impl Fit {
             let drawn = fit.compact(&key);
             fit.drawn_compact.set(drawn);
             fit.width.set(width);
+            let basis = Some((current(), window.rem_size()));
+            if fit.basis.replace(basis) != basis {
+                fit.text.set(None);
+                fit.beside.borrow_mut().clear();
+            }
             if drawn != fit.compact(&key) {
                 redraw(&view, window);
             }
@@ -70,7 +79,7 @@ impl Fit {
         view: WeakEntity<V>,
     ) -> AnyElement {
         if !translated() {
-            return div().into_any_element();
+            return div().absolute().into_any_element();
         }
         let fit = Rc::clone(fit);
         overlay(move |room, window| {
