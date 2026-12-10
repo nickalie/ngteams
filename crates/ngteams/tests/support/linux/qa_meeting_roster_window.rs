@@ -11,6 +11,8 @@
 //!   no other participant and the invitees do not stand in for them; the window's title is the meeting's subject; People shows
 //!   one row in its first section (a) and ten in its second ("Others invited (10)"). Shots of the stage and of People.
 //! - **b joins, then leaves** (`b_joins_then_leaves`): b's tile and row come (two rows, then nine), then go (one, ten).
+//! - **A deck presented** (`content_share`): b and c join, c presents a deck through content sharing (`PowerPoint`
+//!   Live): shots of the stage in Teams Light and Dark, then after the share stops; b and c leave.
 //! - **Not people** (`not_people`): the account's own entry under its MRI in upper case with two endpoints and the
 //!   camera on, and a nameless app (`28:`) that only listens: neither is a participant, People stays 1 + 10. An
 //!   invitee who joins after them shows that the app applied both entries.
@@ -192,9 +194,10 @@ fn i32_of(value: u32) -> i32 {
 
 type Check = (&'static str, fn(&mut User<'_>) -> SandboxResult);
 
-const CHECKS: [Check; 20] = [
+const CHECKS: [Check; 21] = [
     ("meeting_alone", meeting_alone),
     ("b_joins_then_leaves", b_joins_then_leaves),
+    ("content_share", content_share),
     ("not_people", not_people),
     ("lobby", lobby),
     ("keyboard", keyboard),
@@ -1362,6 +1365,43 @@ fn themes(user: &mut User<'_>) -> SandboxResult {
         user.shot(&format!("theme-stage-alone-{theme}"))?;
     }
     user.set_theme("light")
+}
+
+/// b and c join and c presents a deck through content sharing (`PowerPoint` Live): the deck takes the stage, c named,
+/// the people beside it, in Teams Light and Dark; the share stops: the stage as before; b and c leave.
+fn content_share(user: &mut User<'_>) -> SandboxResult {
+    let meeting = user.meeting()?;
+    ensure(
+        user.mock
+            .join_made_up(&meeting.call, &[(LAB_B, "Lab B"), (LAB_C, "Lab C")]),
+        || "b and c did not join on the mock".to_owned(),
+    )?;
+    user.until_participants("b and c in the call", &[LAB_B, LAB_C])?;
+    ensure(
+        user.mock
+            .present_made_up(&meeting.call, Some((LAB_C, "Quarterly review.pptx"))),
+        || "no meeting call to present in".to_owned(),
+    )?;
+    for theme in ["light", "dark"] {
+        user.set_theme(theme)?;
+        user.park()?;
+        thread::sleep(SETTLE);
+        user.shot(&format!("content-{theme}"))?;
+    }
+    user.set_theme("light")?;
+    ensure(user.mock.present_made_up(&meeting.call, None), || {
+        "no meeting call to stop presenting in".to_owned()
+    })?;
+    user.park()?;
+    thread::sleep(SETTLE);
+    user.shot("content-stopped")?;
+    for mri in [LAB_B, LAB_C] {
+        ensure(user.mock.leave_made_up(&meeting.call, mri), || {
+            format!("{mri} did not leave on the mock")
+        })?;
+    }
+    user.until_participants("b and c gone", &[])?;
+    Ok(())
 }
 
 /// a calls b in their 1:1 chat; before b answers, the call names b.

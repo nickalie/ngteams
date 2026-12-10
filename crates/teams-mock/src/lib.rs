@@ -1022,6 +1022,20 @@ impl ChatServiceMock {
         roster::told_whole(&mut state, index, mri, entry)
     }
 
+    /// `presenter` (an MRI) presents the deck `subject` through content sharing in group call `id`, or (`None`) the
+    /// share stops: everyone in it told at their `conversationUpdate` callbacks in the captured shape
+    /// (`activeModalities.contentSharing`, docs/protocol/content-sharing.md), with a made-up session and an identifier
+    /// naming only its type. `false` without such a group call.
+    #[must_use = "false says there was no such group call"]
+    pub fn present_made_up(&self, id: &str, presenter: Option<(&str, &str)>) -> bool {
+        let mut state = self.lock();
+        let Some(index) = state.calling.calls.iter().position(|call| call.id == id) else {
+            return false;
+        };
+        roster::presented(&mut state, index, presenter);
+        true
+    }
+
     /// `mri`, someone [`Self::join_made_up`] made up, leaves group call `id`: everyone left is told. `false` when it
     /// wasn't in it.
     #[must_use = "false says nobody left"]

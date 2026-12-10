@@ -124,6 +124,37 @@ pub(crate) fn meeting_changed(state: &mut State, index: usize, body: &Value) {
     }
 }
 
+/// `presenter` (its MRI and the deck's name) presents through content sharing in call `index`, or (`None`) nobody
+/// does: everyone in it told at their `conversationUpdate` callbacks, the share in `activeModalities.contentSharing` or
+/// the modalities without it.
+pub(crate) fn presented(state: &mut State, index: usize, presenter: Option<(&str, &str)>) {
+    let Some(call) = state.calling.calls.get(index) else {
+        return;
+    };
+    let mut modalities = json!({"call": {"callModalities": ["Audio"]}, "groupChat": null, "lobby": null});
+    if let Some((mri, subject)) = presenter {
+        // base64 of {"type":"ppt","name":"Deck.pptx"}: a type and a made-up name, no file links
+        modalities["contentSharing"] = json!({
+            "sessionId": "00000000-0000-4000-8000-0000000c5001",
+            "contentSharingCorrelationId": "00000000-0000-4000-8000-0000000c5002",
+            "identifier": "eyJ0eXBlIjoicHB0IiwibmFtZSI6IkRlY2sucHB0eCJ9",
+            "presenter": {"id": mri, "displayName": null, "endpointId": "00000000-0000-0000-0000-000000000000"},
+            "subject": subject,
+            "sessionState": null,
+        });
+    }
+    let update = json!({"conversationController": Value::Null, "activeModalities": modalities});
+    let links: Vec<String> = call
+        .roster
+        .iter()
+        .filter(|party| party.active)
+        .filter_map(|party| party.updates.clone())
+        .collect();
+    for link in links {
+        state.call_back(Some(&link), update.clone());
+    }
+}
+
 /// `mri`'s endpoint in call `index` reports itself muted (`muted`) or not: everyone is told when that changed.
 pub(crate) fn muted(state: &mut State, index: usize, mri: &str, muted: bool) {
     let Some(call) = state.calling.calls.get_mut(index) else {
