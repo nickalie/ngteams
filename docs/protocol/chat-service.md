@@ -265,15 +265,15 @@ and c alone, made for it; the leave and the history removal were sent:
 - **The list after**: the web bundle hides a conversation whose own `properties.clearHistoryTime` is not before its
   newest message (read from the bundle, not from a capture of the list).
 
-ngteams follows this: the flyout's, the row menu's and the header menu's "Leave" (the header's menu offers only
-"Mark as read"/"Mark as unread" with it), the dialog, `Action::LeaveChat` (one outbox row, `RemoveChatMember` on the
-account's own MRI), then with the box `Action::RemoveChatHistory` (one row, `ClearChatHistory`, the time of the newest
-stored message that counts). Once the leave went through, the store takes the account out of the chat's people, and
-the chat shows the not-a-member box. Once the history went, the store forgets the chat, and a later listing that
-carries its `clearHistoryTime` doesn't bring it back while nothing newer came; no other chat opens by itself. Unlike
-Teams, the dialog stays open until the outbox settles the row, and says so when it failed. Another member's client
-reads the chat's people again on a `DeleteMember` or `AddMember` message, and takes a roster of the same
-`rosterVersion` that names other people.
+ngteams follows this: the flyout's, the row menu's and the header menu's "Leave" (both menus offer "Mark as read"/"Mark
+as unread" and "Mute"/"Unmute" over it; a chat left offers no Mute), the dialog, `Action::LeaveChat` (one outbox row,
+`RemoveChatMember` on the account's own MRI), then with the box `Action::RemoveChatHistory` (one row,
+`ClearChatHistory`, the time of the newest stored message that counts). Once the leave went through, the store takes the
+account out of the chat's people, and the chat shows the not-a-member box. Once the history went, the store forgets the
+chat, and a later listing that carries its `clearHistoryTime` doesn't bring it back while nothing newer came; no other
+chat opens by itself. Unlike Teams, the dialog stays open until the outbox settles the row, and says so when it failed.
+Another member's client reads the chat's people again on a `DeleteMember` or `AddMember` message, and takes a roster of
+the same `rosterVersion` that names other people.
 
 ### Naming a group chat
 

@@ -1074,6 +1074,7 @@ fn the_box_ticked_removes_the_history_too_and_the_chat_leaves_the_pane() {
     let (shell, cx) = shell_window(&rig);
     open(&shell, cx, TALK);
     click(cx, "chat-header-more");
+    assert!(cx.debug_bounds("chat-header-mute").is_some());
     click(cx, "chat-header-leave");
     assert!(leave_dialog(cx));
     click(cx, "chat-leave-tick");
@@ -1123,7 +1124,12 @@ fn a_chat_left_offers_remove_chat_history_from_its_header() {
     open(&shell, cx, TALK);
     left_talk(&rig, cx);
     click(cx, "chat-header-more");
+    assert!(cx.debug_bounds("chat-header-mark-unread").is_some());
     assert!(cx.debug_bounds("chat-header-leave").is_none());
+    assert!(
+        cx.debug_bounds("chat-header-mute").is_none(),
+        "Teams offers no Mute on a chat left"
+    );
     click(cx, "chat-header-remove-history");
     assert!(cx.debug_bounds("chat-leave-tick").is_none(), "Remove asks no more");
     click(cx, "chat-leave-ok");
@@ -1155,6 +1161,10 @@ fn a_group_chat_s_row_menu_offers_leave_and_a_one_to_one_chat_s_does_not() {
     cx.simulate_keystrokes("escape");
     draw(cx);
     row_menu(&shell, cx, TALK, "chat-row-1");
+    assert!(
+        cx.debug_bounds("chat-row-mute").is_some(),
+        "Mute over the rule, as Teams orders them"
+    );
     click(cx, "chat-row-leave");
     assert!(leave_dialog(cx));
     assert!(rig.core.actions.lock().unwrap().is_empty(), "the dialog asks first");

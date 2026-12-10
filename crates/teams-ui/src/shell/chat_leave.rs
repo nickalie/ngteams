@@ -124,20 +124,12 @@ impl Shell {
             menu.min_w(px(200.0))
                 .item(mark_item("chat-header", unread).on_click(move |_, _, cx| {
                     let (weak, chat) = &marked;
-                    let _ = weak.update(cx, |this, cx| {
-                        this.header_more.open = None;
-                        this.list.update(cx, |list, cx| list.mark(chat, unread, cx));
-                        cx.notify();
-                    });
+                    let _ = weak.update(cx, |this, cx| this.header_mark(chat, unread, cx));
                 }))
                 .when_some(muted, |menu, muted| {
                     menu.item(mute_item("chat-header", muted).on_click(move |_, _, cx| {
                         let (weak, chat) = &muting;
-                        let _ = weak.update(cx, |this, cx| {
-                            this.header_more.open = None;
-                            this.list.update(cx, |list, cx| list.mute(chat, !muted, cx));
-                            cx.notify();
-                        });
+                        let _ = weak.update(cx, |this, cx| this.header_mute(chat, !muted, cx));
                     }))
                 })
                 .when_some(last, move |menu, kind| {
@@ -145,16 +137,11 @@ impl Shell {
                         LeaveKind::RemoveHistory => (crate::chat_leave::REMOVE_HISTORY, Glyph::TRASH, "remove-history"),
                         LeaveKind::Leave => (crate::chat_people::LEAVE, Glyph::USER_LEFT, "leave"),
                     };
-                    menu.separator()
-                        .item(
-                            more_item(format!("chat-header-{key}"), label, glyph).on_click(move |_, window, cx| {
-                                let (weak, chat) = &gone;
-                                let _ = weak.update(cx, |this, cx| {
-                                    this.header_more.open = None;
-                                    this.open_leave(chat.clone(), kind, window, cx);
-                                });
-                            }),
-                        )
+                    let entry = more_item(format!("chat-header-{key}"), label, glyph);
+                    menu.separator().item(entry.on_click(move |_, window, cx| {
+                        let (weak, chat) = &gone;
+                        let _ = weak.update(cx, |this, cx| this.header_leave(chat, kind, window, cx));
+                    }))
                 })
         });
         let dismissed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
@@ -164,6 +151,26 @@ impl Shell {
         menu.focus_handle(cx).focus(window, cx);
         self.header_more.open = Some((menu, dismissed));
         cx.notify();
+    }
+
+    /// The header menu's "Mark as read" (`read`) or "Mark as unread" on `chat`.
+    fn header_mark(&mut self, chat: &str, read: bool, cx: &mut Context<Self>) {
+        self.header_more.open = None;
+        self.list.update(cx, |list, cx| list.mark(chat, read, cx));
+        cx.notify();
+    }
+
+    /// The header menu's "Mute" (`muted`) or "Unmute" on `chat`.
+    fn header_mute(&mut self, chat: &str, muted: bool, cx: &mut Context<Self>) {
+        self.header_more.open = None;
+        self.list.update(cx, |list, cx| list.mute(chat, muted, cx));
+        cx.notify();
+    }
+
+    /// The header menu's "Leave" or "Remove chat history" on `chat`: its dialog.
+    fn header_leave(&mut self, chat: &str, kind: LeaveKind, window: &mut Window, cx: &mut Context<Self>) {
+        self.header_more.open = None;
+        self.open_leave(chat.to_owned(), kind, window, cx);
     }
 }
 

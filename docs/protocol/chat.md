@@ -278,8 +278,11 @@ Each write is the account's own property: nobody else is told.
   (`Command::MuteChat`), and shows the chat muted when the service took it. A muted chat draws the bell, shows no
   unread count, is left out of the rail's and the tray's count, and shows no banner but for a mention of the account
   by name. Fixture: none; the tests' frames are synthetic, in the own server's shape.
-- Not done: Move to section, Notify when available, Manage apps, Set workflows, Copy link, Remove chat history and
-  Hide in these menus, and Schedule meeting and Share screen in the header's.
+- Both menus add a group chat's "Leave" under a rule. On a chat the account left, Teams' header menu offers no
+  Mute, and "Remove chat history" in place of Leave. ngteams does the same
+  ([chat-service.md](chat-service.md#leaving-a-group-chat)).
+- Not done: Move to section, Notify when available, Manage apps, Set workflows, Copy link and Hide in these menus,
+  and Schedule meeting and Share screen in the header's.
 
 ## The account's own notes
 
