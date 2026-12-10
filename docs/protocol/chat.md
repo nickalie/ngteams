@@ -257,8 +257,9 @@ Each write is the account's own property: nobody else is told.
   ([calendar.md](calendar.md#turning-a-meetings-alerts-off)). The own server's activity rules tell a muted chat's
   member only of a mention by name ([server.md](../server.md)); the native client's desktop banners do the same.
 - **The native client** reads `properties.alerts` from the list and from a `ConversationUpdate` that carries it (one
-  without it changes nothing), keeps it in the store (`chat_alerts`), and offers Mute and Unmute in the row's menu and
-  in the header's "..." (with Mark as read or unread). It sends `SetChatAlerts` through the outbox
+  without it changes nothing; a value in another form keeps what the store has), keeps it in the store
+  (`chat_alerts`), and offers Mute and Unmute on a 1:1, group or meeting chat (not the notes or a channel) in the
+  row's menu and in the header's "..." (with Mark as read or unread). It sends `SetChatAlerts` through the outbox
   (`Command::MuteChat`), and shows the chat muted when the service took it. A muted chat draws the bell, shows no
   unread count, is left out of the rail's and the tray's count, and shows no banner but for a mention of the account
   by name. Fixture: none; the tests' frames are synthetic, in the own server's shape.

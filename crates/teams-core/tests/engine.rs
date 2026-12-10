@@ -4943,6 +4943,44 @@ async fn a_chat_muted_shows_muted_at_once_and_the_account_s_other_clients_learn_
 }
 
 #[tokio::test]
+async fn the_list_keeps_a_mute_when_its_alerts_are_in_an_unknown_form_and_unmutes_the_chat_without_them() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Lab trio 42", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let quiet = How {
+        push: false,
+        csa: true,
+        ..How::default()
+    };
+    let mut a = native(&lab, LAB_A, quiet);
+    let report = a.handle.sync().await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    let muted = a
+        .write(Action::MuteChat {
+            conversation: chat.clone(),
+            muted: true,
+        })
+        .await;
+    assert_eq!(muted.state, OutboxState::Sent, "{muted:?}");
+    muted_as(&mut a, &chat, true).await;
+
+    for unknown in [json!(false), Value::Null, json!("maybe")] {
+        assert!(
+            lab.mock
+                .set_chat_property(LAB_A, &chat, "alerts", Some(unknown.clone()))
+        );
+        let report = a.handle.sync().await.unwrap();
+        assert!(report.failed.is_empty(), "{report:?}");
+        assert_eq!(muted_of(&a).await, std::slice::from_ref(&chat), "{unknown}");
+    }
+
+    assert!(lab.mock.set_chat_property(LAB_A, &chat, "alerts", None));
+    let report = a.handle.sync().await.unwrap();
+    assert!(report.failed.is_empty(), "{report:?}");
+    muted_as(&mut a, &chat, false).await;
+    a.shutdown();
+}
+
+#[tokio::test]
 async fn neither_a_channel_nor_a_chat_the_store_does_not_know_is_muted() {
     let lab = Lab::start().await;
     let mut a = native(&lab, LAB_A, How::default());

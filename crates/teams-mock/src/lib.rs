@@ -351,6 +351,27 @@ impl ChatServiceMock {
             .insert(name.to_owned(), serde_json::Value::String(text.into()));
     }
 
+    /// Sets the own property `name` of `mri` on `chat` to `value` in any JSON form, or takes it away with `None`, and
+    /// lists the chat as changed; `false` when the mock has no such chat.
+    #[must_use = "false says the mock has no such chat"]
+    pub fn set_chat_property(&self, mri: &str, chat: &str, name: &str, value: Option<serde_json::Value>) -> bool {
+        let mut state = self.lock();
+        let version = state.tick();
+        let Some(conversation) = state.conversation_mut(chat) else {
+            return false;
+        };
+        conversation.version = version;
+        let own = state
+            .own_properties
+            .entry((mri.to_owned(), chat.to_owned()))
+            .or_default();
+        match value {
+            Some(value) => own.insert(name.to_owned(), value),
+            None => own.remove(name),
+        };
+        true
+    }
+
     /// Starts the mock's Trouter over this mock's world, on a free loopback port of its own: it delivers the events
     /// queued here to the sockets of registered endpoints (see [`TrouterMock`]), and the registrar it needs is served
     /// on this mock's own origin.
