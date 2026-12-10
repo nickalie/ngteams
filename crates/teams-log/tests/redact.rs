@@ -461,11 +461,12 @@ fn a_gzipped_delivery_body_is_logged_inflated_and_redacted_as_json() {
     });
     let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
     assert!(!shown.contains(&token), "{shown}");
-    assert!(shown.contains(r#"\"skypetoken\":\"[redacted]\""#), "{shown}");
-    assert!(
-        shown.contains(r#"{\"direction\":\"sendonly\",\"label\":\"applicationsharing-video\",\"sourceId\":212}"#),
-        "{shown}"
-    );
+    // key order differs with serde_json's `preserve_order`, which a workspace build turns on
+    let frame: serde_json::Value = serde_json::from_str(shown.strip_prefix("3:::").unwrap()).unwrap();
+    let body: serde_json::Value = serde_json::from_str(frame["body"].as_str().unwrap()).unwrap();
+    let mut expected: serde_json::Value = serde_json::from_str(&roster).unwrap();
+    expected["skypetoken"] = REDACTED.into();
+    assert_eq!(body, expected, "{shown}");
     // a content share's identifier: base64 JSON with `/`s, whose parts between them the last pass would leave
     let identifier = "eyJ0eXBlIjoicHB0eCIsImZpbGVHZXRVcmwiOiJodHRwczovL2NvbnRvc28tbXkuc2hhcmVwb2ludC5jb20v\
                       ZG93bmxvYWQuYXNweD90ZW1wYXV0aD1zeW50aGV0aWMifQ/abc/def+ghijklmnopqrstuvwxyz0123456789";
