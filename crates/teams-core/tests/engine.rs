@@ -5704,3 +5704,108 @@ async fn the_history_of_a_chat_left_is_removed_with_its_newest_message_s_time_an
     assert!(stored.iter().all(|conversation| conversation.id != chat), "forgotten");
     a.shutdown();
 }
+
+#[tokio::test]
+async fn a_history_removal_throttled_once_keeps_its_row_for_its_owner_and_a_late_push_brings_no_chat_back() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+
+    a.next_write.store(429, Ordering::SeqCst);
+    let removal = a
+        .write(Action::RemoveChatHistory {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(removal.state, OutboxState::Pending, "{removal:?}");
+    a.event(|event| {
+        matches!(event, Event::Outbox(row) if row.id == removal.id && row.state == OutboxState::Sent).then_some(())
+    })
+    .await;
+    let kept = a.handle.outbox_entry(removal.id).await.unwrap();
+    assert_eq!(kept.map(|row| row.state), Some(OutboxState::Sent));
+    let stored = a.handle.conversations(100).await.unwrap();
+    assert!(stored.iter().all(|conversation| conversation.id != chat), "forgotten");
+
+    // the leave's own event, pushed after the removal, doesn't read the forgotten chat back
+    let reads = thread_reads_of(&lab, &chat).await;
+    lab.trouter.deliver_chat(LAB_A, &left_delivery(&chat, LAB_A));
+    lab.trouter
+        .deliver_chat(LAB_A, &control_delivery(AB_CHAT, LAB_B, "Control/Typing"));
+    a.event(|event| matches!(event, Event::Typing { conversation, .. } if conversation == AB_CHAT).then_some(()))
+        .await;
+    assert_eq!(thread_reads_of(&lab, &chat).await, reads);
+    let stored = a.handle.conversations(100).await.unwrap();
+    assert!(
+        stored.iter().all(|conversation| conversation.id != chat),
+        "still forgotten"
+    );
+    a.shutdown();
+}
+
+#[tokio::test]
+async fn a_write_still_to_go_to_a_chat_whose_history_is_removed_is_told_failed() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    a.next_write.store(429, Ordering::SeqCst);
+    let waiting = a.write(send(&chat, "made-up words that wait")).await;
+    assert_eq!(waiting.state, OutboxState::Pending, "{waiting:?}");
+    for action in [
+        Action::LeaveChat {
+            conversation: chat.clone(),
+        },
+        Action::RemoveChatHistory {
+            conversation: chat.clone(),
+        },
+    ] {
+        let row = a.write(action).await;
+        assert_eq!(row.state, OutboxState::Sent, "{row:?}");
+    }
+    let failed = a
+        .event(|event| match event {
+            Event::Outbox(row) if row.id == waiting.id && row.state != OutboxState::Pending => Some(row.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(failed.state, OutboxState::Failed, "{failed:?}");
+    assert_eq!(a.handle.outbox_entry(waiting.id).await.unwrap(), None);
+    a.shutdown();
+}
+
+#[tokio::test]
+async fn a_leave_made_while_a_client_was_closed_reaches_its_people_with_the_next_catch_up() {
+    let lab = Lab::start().await;
+    let chat = lab.mock.add_group("Leave trio", &[LAB_A, LAB_B, LAB_C]).unwrap();
+    let dir = Arc::new(tempfile::tempdir().unwrap());
+    let mut b = try_native_in(&lab, LAB_B, How::default(), Arc::clone(&dir)).unwrap();
+    b.ready().await;
+    assert_eq!(members_of(&b, &chat).await.len(), 3);
+    b.shutdown();
+
+    // a leaves while b is closed, the roster version unmoved
+    let mut a = native(&lab, LAB_A, How::default());
+    a.ready().await;
+    let left = a
+        .write(Action::LeaveChat {
+            conversation: chat.clone(),
+        })
+        .await;
+    assert_eq!(left.state, OutboxState::Sent, "{left:?}");
+    a.shutdown();
+
+    let mut b = try_native_in(&lab, LAB_B, How::default(), dir).unwrap();
+    b.ready().await;
+    let mut others = vec![LAB_B.to_owned(), LAB_C.to_owned()];
+    others.sort();
+    assert_eq!(members_of(&b, &chat).await, others);
+    b.shutdown();
+}

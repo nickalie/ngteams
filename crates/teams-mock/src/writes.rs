@@ -590,8 +590,9 @@ fn removed_line(base: &str, conversation: &world::Conversation, initiator: &str,
 }
 
 /// `PUT v1/users/ME/conversations/<chat>/properties?name=clearHistoryTime` with `{"clearHistoryTime": <ms>}` (a
-/// number): the caller's own property of a chat it is, or was, in, kept as given; answered 200. A chat the mock doesn't
-/// know is 404, a body of another form 400.
+/// number): the caller's own property of any chat the mock knows, kept as given; answered 200. The mock keeps no past
+/// members, so it doesn't check the caller is, or was, in it. A chat the mock doesn't know is 404, a body of another
+/// form 400.
 pub(crate) fn clear_history(state: &mut State, call: &Call<'_>, chat: &str) -> ResponseTemplate {
     if state.conversation(chat).is_none() {
         return status(404);

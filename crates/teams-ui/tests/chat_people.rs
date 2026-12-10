@@ -1159,3 +1159,54 @@ fn a_group_chat_s_row_menu_offers_leave_and_a_one_to_one_chat_s_does_not() {
     assert!(leave_dialog(cx));
     assert!(rig.core.actions.lock().unwrap().is_empty(), "the dialog asks first");
 }
+
+#[test]
+fn escape_does_not_close_the_leave_dialog_while_its_leave_is_out() {
+    let rig = seeded();
+    *rig.core.hold_writes.lock().unwrap() = true;
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    click(cx, "chat-leave-ok");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(leave_dialog(cx), "the leave is still out");
+
+    let held = std::mem::take(&mut *rig.core.held_writes.lock().unwrap());
+    for answer in held {
+        answer.send(Ok(common::outbox_row(7, OutboxKind::LeaveChat, OutboxState::Sent)));
+    }
+    draw(cx);
+    assert!(!leave_dialog(cx));
+}
+
+#[test]
+fn a_leave_the_engine_finds_made_already_goes_on_to_the_history() {
+    let rig = seeded();
+    rig.core
+        .write_errors
+        .lock()
+        .unwrap()
+        .push_back(teams_core::EngineError::NotAMember {
+            conversation: TALK.to_owned(),
+        });
+    let removed = common::outbox_row(8, OutboxKind::ClearHistory, OutboxState::Sent);
+    rig.core.write_answers.lock().unwrap().push_back(removed);
+    let (shell, cx) = shell_window(&rig);
+    open(&shell, cx, TALK);
+    click(cx, "chat-header-people");
+    click(cx, "chat-people-leave");
+    click(cx, "chat-leave-tick");
+    click(cx, "chat-leave-ok");
+    let actions = rig.core.actions.lock().unwrap().clone();
+    assert!(
+        matches!(
+            actions.as_slice(),
+            [Action::LeaveChat { .. }, Action::RemoveChatHistory { .. }]
+        ),
+        "{actions:?}"
+    );
+    assert!(!leave_dialog(cx));
+    assert_eq!(main(&shell, cx), Main::Nothing);
+}

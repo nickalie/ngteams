@@ -31,8 +31,9 @@ use crate::l10n::tr;
 /// How often a write's row is looked at while it is still going out.
 const SETTLE_EVERY: Duration = Duration::from_millis(500);
 
-/// A write's outbox row once the outbox settled it (sent, failed, denied...), none when the write was refused. A
-/// throttled or uncertain write already owns its row: it is watched, never written again.
+/// A write's outbox row once the outbox settled it (sent, failed, denied...), none when the write was refused or its
+/// row went with its forgotten chat. A throttled or uncertain write already owns its row: it is watched, never written
+/// again.
 pub(crate) async fn settled_row(
     core: &dyn Core,
     reply: Reply<OutboxEntry>,
@@ -63,8 +64,9 @@ async fn settle(
         executor.timer(SETTLE_EVERY).await;
         match core.outbox_entry(row.id).await {
             Ok(Some(updated)) => row = updated,
+            Ok(None) => return None,
             Err(EngineError::Stopped) if until_stopped => return None,
-            Ok(None) | Err(_) => {}
+            Err(_) => {}
         }
     }
     Some(row)

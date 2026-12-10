@@ -284,10 +284,21 @@ fn entries(conn: &Connection, filter: &str, values: impl rusqlite::Params) -> Re
 }
 
 /// Removes every row of `conversation_id` (a conversation being forgotten: none of them can go out any more, nor be
-/// resent); returns those that weren't sent, as they stood, oldest first.
-pub(crate) fn forget_rows(conn: &Connection, conversation_id: &str) -> Result<Vec<OutboxEntry>, StoreError> {
-    let unsent = entries(conn, "conversation_id = ?1 AND state <> 'sent'", [conversation_id])?;
-    conn.execute("DELETE FROM outbox WHERE conversation_id = ?1", [conversation_id])?;
+/// resent), but row `kept`; returns those that weren't sent, as they stood, oldest first.
+pub(crate) fn forget_rows(
+    conn: &Connection,
+    conversation_id: &str,
+    kept: Option<i64>,
+) -> Result<Vec<OutboxEntry>, StoreError> {
+    let unsent = entries(
+        conn,
+        "conversation_id = ?1 AND id IS NOT ?2 AND state <> 'sent'",
+        params![conversation_id, kept],
+    )?;
+    conn.execute(
+        "DELETE FROM outbox WHERE conversation_id = ?1 AND id IS NOT ?2",
+        params![conversation_id, kept],
+    )?;
     Ok(unsent)
 }
 

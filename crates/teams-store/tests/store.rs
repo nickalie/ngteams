@@ -1512,6 +1512,29 @@ fn held_of(store: &Store, id: &str) -> Result<Vec<&'static str>, StoreError> {
 }
 
 #[test]
+fn a_chat_whose_history_was_removed_is_forgotten_but_for_the_removal_s_own_row() -> Result<(), StoreError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = with_chat(&dir)?;
+    store.upsert_conversation(&conversation(GROUP, ConversationKind::Group, 1))?;
+    keep_all_of(&mut store, GROUP)?;
+    let sent = store
+        .outbox_by_client_message_id(&format!("{GROUP}-sent"))?
+        .expect("the sent row");
+
+    let forgot = store.forget_history(GROUP, sent.id)?;
+    assert!(forgot.stored);
+    let waiting = format!("{GROUP}-waiting");
+    let unsent: Vec<&str> = forgot.unsent.iter().map(|row| row.client_message_id.as_str()).collect();
+    assert_eq!(unsent, [waiting.as_str()]);
+    assert_eq!(held_of(&store, GROUP)?, ["outbox"], "the kept row alone");
+    assert_eq!(
+        store.outbox_entry(sent.id)?.map(|row| row.state),
+        Some(OutboxState::Sent)
+    );
+    Ok(())
+}
+
+#[test]
 fn a_forgotten_conversation_leaves_nothing_of_it_and_the_others_stay() -> Result<(), StoreError> {
     let dir = tempfile::tempdir().expect("tempdir");
     let mut store = with_chat(&dir)?;

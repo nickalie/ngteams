@@ -3818,7 +3818,7 @@ where
             && matches!(row.kind, OutboxKind::LeaveChat | OutboxKind::ClearHistory)
             && let Some(conversation) = row.conversation_id.clone()
         {
-            self.left(row.kind, conversation);
+            self.left(row, conversation);
         }
         // people added: the chat's roster as it now stands, for its people and its name
         if row.kind == OutboxKind::AddMembers
@@ -3831,15 +3831,17 @@ where
     }
 
     /// The account's leave went through: the chat's stored people lose the account, which can no longer read them. Its
-    /// history removed: the chat is forgotten, so it leaves the list and the search.
-    fn left(&mut self, kind: OutboxKind, conversation: String) {
-        let changed = if kind == OutboxKind::LeaveChat {
+    /// history removed: the chat is forgotten, so it leaves the list and the search, but the removal's row stays for
+    /// its owner, and the chat's writes still to go fail.
+    fn left(&mut self, row: &OutboxEntry, conversation: String) {
+        let changed = if row.kind == OutboxKind::LeaveChat {
             let me = self.me().to_owned();
             self.store.remove_member(&conversation, &me)
         } else {
-            self.store
-                .forget_conversation(&conversation)
-                .map(|forgot| forgot.stored)
+            self.store.forget_history(&conversation, row.id).map(|forgot| {
+                self.outbox.forgotten(forgot.unsent);
+                forgot.stored
+            })
         };
         match changed {
             Ok(true) => self.emit(Event::ConversationChanged { conversation }),
@@ -4193,7 +4195,8 @@ where
             self.inbox.teams().note_activity();
         }
         let added = match self.add_if_unknown(&conversation).await {
-            Ok(added) => added,
+            Ok(Known::Forgotten) => return,
+            Ok(known) => known == Known::Added,
             Err(error) => return self.missed("adding a delivery's conversation", error),
         };
         match self.catch_up.receive_message(&mut self.store, &conversation, message) {
@@ -4234,8 +4237,7 @@ where
     /// may not move its roster version. The account itself gone (it left, or was removed) is only taken out of the
     /// stored people: it can't read them any more.
     async fn on_member_event(&mut self, conversation: &str, message: &chat::Message) {
-        let kind = message.message_type.as_str();
-        if !matches!(kind, "ThreadActivity/DeleteMember" | "ThreadActivity/AddMember") {
+        if !crate::sync::changes_members(message) {
             return;
         }
         match self.store.conversation(conversation) {
@@ -4243,10 +4245,8 @@ where
             Ok(_) => return,
             Err(error) => return self.missed("reading a member event's chat", error),
         }
-        let me = self.me().to_owned();
-        if let Some(chat::ChatEvent::MembersRemoved(removed)) = chat::chat_event(kind, &message.content)
-            && ((removed.initiator == me && removed.targets.is_empty()) || removed.targets.contains(&me))
-        {
+        if crate::sync::removes(message, self.me()) {
+            let me = self.me().to_owned();
             match self.store.remove_member(conversation, &me) {
                 Ok(true) => self.emit(Event::ConversationChanged {
                     conversation: conversation.to_owned(),
@@ -4261,13 +4261,19 @@ where
         }
     }
 
-    /// Adds a conversation the store doesn't know (a thread read); whether it did.
-    async fn add_if_unknown(&mut self, conversation: &str) -> Result<bool, EngineError> {
+    /// Adds a conversation the store doesn't know (a thread read); whether it did. One the store forgot (deleted, or
+    /// its history removed) isn't read again for a push, which may only echo the forget: the next catch-up's list
+    /// tells whether it came back.
+    async fn add_if_unknown(&mut self, conversation: &str) -> Result<Known, EngineError> {
         if self.store.conversation(conversation)?.is_some() {
-            return Ok(false);
+            return Ok(Known::Stored);
+        }
+        if self.store.forgotten_thread(conversation)?.is_some() {
+            self.catch_up_later();
+            return Ok(Known::Forgotten);
         }
         self.catch_up.add_conversation(&mut self.store, conversation).await?;
-        Ok(true)
+        Ok(Known::Added)
     }
 
     fn on_horizon(&mut self, conversation: String, horizon: &chat::ConsumptionHorizon) {
@@ -4293,15 +4299,24 @@ where
         }
         self.notice(&conversation);
         match self.add_if_unknown(&conversation).await {
-            Ok(true) => {
+            Ok(Known::Added) => {
                 if let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
                     self.missed("syncing a new conversation", error);
                 }
             }
-            Ok(false) => self.emit(Event::ConversationChanged { conversation }),
+            Ok(Known::Stored) => self.emit(Event::ConversationChanged { conversation }),
+            Ok(Known::Forgotten) => {}
             Err(error) => self.missed("adding a changed conversation", error),
         }
     }
+}
+
+/// What [`Core::add_if_unknown`] found of a pushed conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Known {
+    Stored,
+    Added,
+    Forgotten,
 }
 
 /// Tells the engine's owner `event`, logged first at its own level (a failure's warning at `warn` too).

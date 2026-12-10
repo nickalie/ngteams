@@ -12,7 +12,7 @@
 //!   leaves it ([`TeamDialogEvent::ChatHidden`]). Teams closed its dialog at once and said nothing when its leave
 //!   failed; here the dialog stays and says so, and a leave that went but whose history didn't asks only for that.
 //!
-//! Escape or Cancel closes it. Traced: `chat-leave opened`, `left`, `removed` (the chat), never a name.
+//! Escape or Cancel closes it, but not while its writes are out. Traced: `chat-leave opened`, `left`, `removed` (the chat), never a name.
 
 use std::sync::Arc;
 
@@ -23,7 +23,7 @@ use gpui::{
 use gpui_component::Disableable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use teams_core::Action;
+use teams_core::{Action, EngineError, Reply};
 use teams_store::OutboxState;
 
 use crate::bridge::Core;
@@ -135,6 +135,13 @@ impl LeaveChatDialog {
         self.problem
     }
 
+    /// Closes it, unless its writes are out: closing then would drop what is still to go, and its outcome.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if !self.busy() {
+            cx.emit(TeamDialogEvent::Closed);
+        }
+    }
+
     /// Leave, or Remove: the writes go out one after the other (see the module docs).
     pub fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() || self.core.read_only() {
@@ -152,7 +159,7 @@ impl LeaveChatDialog {
                     let action = Action::LeaveChat {
                         conversation: chat.clone(),
                     };
-                    if !sent(core.as_ref(), core.write(action), cx).await {
+                    if !left(core.as_ref(), action, cx).await {
                         outcome = Outcome::NotLeft;
                     }
                 }
@@ -239,8 +246,17 @@ enum Outcome {
     Done { removed: bool },
 }
 
+/// Whether the account is out of the chat: the outbox sent its leave, or the engine finds it gone already (a leave
+/// whose outcome wasn't known, whose own event came after).
+async fn left(core: &dyn Core, leave: Action, cx: &AsyncWindowContext) -> bool {
+    match core.write(leave).await {
+        Err(EngineError::NotAMember { .. }) => true,
+        answer => sent(core, Reply::ready(answer), cx).await,
+    }
+}
+
 /// Whether the outbox sent the row `reply` names.
-async fn sent(core: &dyn Core, reply: teams_core::Reply<teams_store::OutboxEntry>, cx: &AsyncWindowContext) -> bool {
+async fn sent(core: &dyn Core, reply: Reply<teams_store::OutboxEntry>, cx: &AsyncWindowContext) -> bool {
     settled_row(core, reply, cx.background_executor())
         .await
         .is_some_and(|row| row.state == OutboxState::Sent)
@@ -255,10 +271,10 @@ impl Render for LeaveChatDialog {
         surface("chat-leave-dialog", palette, window)
             .key_context("TeamDialog")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     cx.stop_propagation();
-                    cx.emit(TeamDialogEvent::Closed);
+                    this.cancel(cx);
                 }
             }))
             .child(title(SharedString::from(heading)))
@@ -273,7 +289,7 @@ impl Render for LeaveChatDialog {
                             .outline()
                             .label(tr("Cancel"))
                             .disabled(busy)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TeamDialogEvent::Closed))),
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                     ))
                     .child(selected_by(
                         "chat-leave-ok",
