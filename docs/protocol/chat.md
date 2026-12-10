@@ -243,7 +243,8 @@ in a lab team's General channel. Each write is the account's own property: nobod
 - The native client sends the thread's mark through the outbox (as the bookmark's mark: queued while it gets no answer
   or a 5xx, one newest mark per thread) and shows "Last read" in the thread. The store keeps no thread mark: the app
   remembers the marks made in a channel until it quits, also while another channel is shown, and ends each when its
-  thread opens again. It does not read `rcmetadata`, so a thread marked on another client shows no mark here.
+  thread opens again, or when its channel shows again (after the settings, the calendar or a chat) with that thread
+  still open. It does not read `rcmetadata`, so a thread marked on another client shows no mark here.
 - Not seen: the push delivery of a bookmark to the account's other endpoints (the own server sends a
   `ConversationUpdate` naming `consumptionHorizonBookmark`; the native client stores a bookmark from any
   `ConversationUpdate`), the push of a thread's mark, and a channel row's own mark.

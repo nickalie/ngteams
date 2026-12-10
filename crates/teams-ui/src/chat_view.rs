@@ -4388,7 +4388,8 @@ impl ChatView {
     }
 
     /// "Mark as unread" in a post's thread: "Last read" before the message, and the thread's own mark written. The store
-    /// keeps no thread mark, so the view keeps it until the thread opens again ([`Self::thread_mark`]).
+    /// keeps no thread mark, so the view keeps it until the thread shows again: opened again, or still open when its
+    /// channel shows again ([`Self::thread_mark`], [`Self::end_thread_mark`]).
     fn mark_thread_unread(&mut self, post: String, message: &str, arrival: i64, cx: &mut Context<Self>) {
         self.marked.at = Some(arrival - 1);
         self.marked.standing = Standing::MadeHere;
