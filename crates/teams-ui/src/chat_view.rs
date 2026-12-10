@@ -4006,7 +4006,7 @@ impl ChatView {
         let superseded = sending::superseded(rows.values());
         let mut notes: HashMap<String, Vec<Note>> = HashMap::new();
         let shown = rows.values().filter(|row| {
-            sending::shown_on_message(row.kind) && row.state != OutboxState::Sent && !superseded.contains(&row.id)
+            row.kind.acts_on_message() && row.state != OutboxState::Sent && !superseded.contains(&row.id)
         });
         for row in shown {
             let target = sending::command_of(row).and_then(|command| command.message_id().map(str::to_owned));

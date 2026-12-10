@@ -222,9 +222,3 @@ pub fn superseded<'a>(rows: impl IntoIterator<Item = &'a OutboxEntry>) -> HashSe
     }
     out
 }
-
-/// Whether a row of `kind` shows on the message it acts on.
-#[must_use]
-pub fn shown_on_message(kind: OutboxKind) -> bool {
-    kind.acts_on_message()
-}

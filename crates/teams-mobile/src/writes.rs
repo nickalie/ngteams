@@ -95,7 +95,7 @@ pub fn posted_text(row: &OutboxEntry) -> Option<MessageText> {
 /// The message a write acts on, for a row that shows on its message.
 #[must_use]
 pub fn message_of(row: &OutboxEntry) -> Option<String> {
-    if !sending::shown_on_message(row.kind) {
+    if !row.kind.acts_on_message() {
         return None;
     }
     command_of(row)?.message_id().map(str::to_owned)

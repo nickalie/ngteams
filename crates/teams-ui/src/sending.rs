@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::BackgroundExecutor;
-pub use teams_app::sending::{Again, Note, RowState, command_of, shown_on_message, superseded};
+pub use teams_app::sending::{Again, Note, RowState, command_of, superseded};
 use teams_core::{Command, EngineError, Reply};
 use teams_store::{OutboxEntry, OutboxKind, OutboxState};
 

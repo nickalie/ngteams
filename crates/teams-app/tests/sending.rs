@@ -1,7 +1,7 @@
 //! The account's writes as a chat shows them (`teams_app::sending`): each outbox row's state, "send again", and the
 //! rows that a newer write on the same thing makes out of date. Made-up rows only.
 
-use teams_app::sending::{Again, Note, RowState, command_of, shown_on_message, superseded};
+use teams_app::sending::{Again, Note, RowState, command_of, superseded};
 use teams_core::{Command, Sent};
 use teams_proto::chat::MessageText;
 use teams_store::{OutboxEntry, OutboxKind, OutboxState};
@@ -141,7 +141,7 @@ fn a_write_on_a_message_names_what_it_does() {
     for (command, text) in cases {
         let failed = row(1, &command, OutboxState::Failed);
         assert_eq!(Note::of(&failed, false, 0).text(), text);
-        assert_eq!(shown_on_message(failed.kind), failed.kind != OutboxKind::Send);
+        assert_eq!(failed.kind.acts_on_message(), failed.kind != OutboxKind::Send);
     }
     let mut unreadable = row(1, &edit("m"), OutboxState::Failed);
     unreadable.payload = "not json".to_owned();
