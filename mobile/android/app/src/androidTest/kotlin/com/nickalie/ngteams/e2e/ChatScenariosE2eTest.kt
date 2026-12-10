@@ -187,7 +187,7 @@ class ChatScenariosE2eTest {
         // the last test muted the chat with Sam for Alex
         val bellInRow = hasTestTag("avatar-muted") and hasAnyAncestor(row("Sam Example"))
         compose.waitUntil(CHAT_MILLIS) { exists(bellInRow) }
-        check(!exists(hasTestTag("presence-available") and hasAnyAncestor(row("Sam Example")))) {
+        check(!exists(anyPresenceBadge() and hasAnyAncestor(row("Sam Example")))) {
             "the muted row shows a presence badge"
         }
         compose.shot("chats-muted-bell")
@@ -239,6 +239,11 @@ class ChatScenariosE2eTest {
             hasAnyAncestor(hasTestTag("chat-rows"))
 
     private fun rowOf(text: String) = exists(row(text))
+
+    private fun anyPresenceBadge() =
+        SemanticsMatcher("has a presence badge tag") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("presence-") == true
+        }
 
     private fun inMessages() = hasAnyAncestor(hasTestTag("chat-messages"))
 

@@ -449,8 +449,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   unread count. The history chat loads its older messages up to "This is the beginning of the chat".
 - `ChatScenariosE2eTest`: each kind of rich text shows, and a link opens its address. An edit and a delete of the peer
   show in the open chat. A rotation keeps the open chat, and the back gesture closes it. A long list scrolls, and a new
-  message moves its chat to the top. The second account has its own list. A muted chat leaves the rail's unread count.
-  A rename of a group chat shows in the list and the header.
+  message moves its chat to the top. The second account has its own list. A muted chat leaves the rail's unread count
+  and shows the crossed-out bell in its row and its header. A rename of a group chat shows in the list and the header.
 - `ChatsRestartE2eTest`: in a new process, the chat list shows within 3 s (from the store or from a quick catch-up:
   the server stays on).
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
