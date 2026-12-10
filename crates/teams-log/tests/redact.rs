@@ -441,6 +441,48 @@ fn a_signed_link_s_sig_is_redacted_in_every_escaped_form() {
     }
 }
 
+fn gzip_base64(text: &str) -> String {
+    use base64::Engine as _;
+    use std::io::Write as _;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(text.as_bytes()).unwrap();
+    base64::engine::general_purpose::STANDARD.encode(encoder.finish().unwrap())
+}
+
+#[test]
+fn a_gzipped_delivery_body_is_logged_inflated_and_redacted_as_json() {
+    let token = skypetoken("g");
+    // long enough that its base64 would be one opaque run the last pass takes whole
+    let streams = vec![r#"{"label":"applicationsharing-video","sourceId":212,"direction":"sendonly"}"#; 20].join(",");
+    let roster = format!(r#"{{"participants":{{"8:orgid:a":{{"mediaStreams":[{streams}]}}}},"skypetoken":"{token}"}}"#);
+    let delivery = serde_json::json!({
+        "id": 9, "method": "POST", "url": "/v4/f/AbC-dE_1/callAgent/x/conversation/rosterUpdate/",
+        "headers": {"X-Microsoft-Skype-Content-Encoding": "gzip"}, "body": gzip_base64(&roster),
+    });
+    let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
+    assert!(!shown.contains(&token), "{shown}");
+    assert!(shown.contains(r#"\"skypetoken\":\"[redacted]\""#), "{shown}");
+    assert!(
+        shown.contains(r#"{\"direction\":\"sendonly\",\"label\":\"applicationsharing-video\",\"sourceId\":212}"#),
+        "{shown}"
+    );
+    // inflated text that isn't JSON stays gzip'd, so the last pass takes it whole as before
+    let delivery = serde_json::json!({
+        "id": 11, "method": "POST", "url": "/v4/f/AbC-dE_1/x", "headers": {"X-Microsoft-Skype-Content-Encoding": "gzip"},
+        "body": gzip_base64(&format!("not json, token {token} {}", "padding ".repeat(30))),
+    });
+    let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
+    assert!(!shown.contains(&token) && !shown.contains("not json"), "{shown}");
+    // a body that says gzip and isn't stays as it came, and the last pass still takes its long run
+    let garbage = "A".repeat(200);
+    let delivery = serde_json::json!({
+        "id": 10, "method": "POST", "url": "/v4/f/AbC-dE_1/x", "headers": {"x-microsoft-skype-content-encoding": "GZIP"},
+        "body": garbage,
+    });
+    let shown = redact::line(&redact::frame(&format!("3:::{delivery}")));
+    assert!(!shown.contains(&garbage), "{shown}");
+}
+
 #[test]
 fn a_link_nested_in_another_s_query_and_a_delivery_s_body_are_redacted() {
     let sig = signature("n");

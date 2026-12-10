@@ -5,7 +5,8 @@
 //!   a JSON, form or query field of those names (`access_token`, `refresh_token`, `id_token`, `skypeToken`, `token`,
 //!   Trouter's `connectparams` `sig`, the registrar's `aesKey`, a signed link's `key`, …) and of sign-in's (`code`, `code_verifier`,
 //!   `client_secret`, …: [`secret_param`]), JSON's at any depth (a string that is itself JSON, a Trouter delivery's
-//!   `body`, read as JSON too); the arguments of Trouter's `user.authenticate`; a URL's query and fragment wherever
+//!   `body`, read as JSON too, inflated first when its headers say it is gzip'd base64, so the last pass doesn't take
+//!   the whole compressed run for a token); the arguments of Trouter's `user.authenticate`; a URL's query and fragment wherever
 //!   one is written (a request's, a header's value, a string in JSON).
 //! - **`<name>=<value>` anywhere** ([`params`]): a credential's name followed by `=` in any text, after any separator
 //!   in any of its escaped forms (`&`, `&amp;`, `&#38;`, `&#x26;`, `%26`, `%2526`, `\u0026`, a space, a quote, the
@@ -365,6 +366,7 @@ fn json_with(value: &mut Value, mask: &dyn Fn(&str) -> String) {
     while let Some(value) = pending.pop() {
         match value {
             Value::Object(fields) => {
+                inflate_gzipped_body(fields);
                 let authenticate = fields
                     .get("name")
                     .and_then(Value::as_str)
@@ -382,6 +384,45 @@ fn json_with(value: &mut Value, mask: &dyn Fn(&str) -> String) {
             Value::Number(_) | Value::Bool(_) | Value::Null => {}
         }
     }
+}
+
+/// The most a gzip'd delivery body is inflated to for the log; a larger one stays as it came.
+const MAX_INFLATED: u64 = 16 * 1024 * 1024;
+
+/// A Trouter delivery whose headers say its `body` is gzip'd base64 (`X-Microsoft-Skype-Content-Encoding: gzip`, a
+/// call's roster and its other deliveries) gets that body inflated, to be redacted as the JSON it is; one that doesn't
+/// inflate to JSON stays as it came, for the last pass to take whole.
+fn inflate_gzipped_body(fields: &mut serde_json::Map<String, Value>) {
+    let gzipped = fields
+        .get("headers")
+        .and_then(Value::as_object)
+        .is_some_and(|headers| {
+            headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("x-microsoft-skype-content-encoding")
+                    && value.as_str().is_some_and(|value| value.eq_ignore_ascii_case("gzip"))
+            })
+        });
+    if !gzipped {
+        return;
+    }
+    if let Some(Value::String(body)) = fields.get_mut("body")
+        && let Some(inflated) = gunzip_base64(body)
+    {
+        *body = inflated;
+    }
+}
+
+fn gunzip_base64(body: &str) -> Option<String> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    let compressed = base64::engine::general_purpose::STANDARD.decode(body).ok()?;
+    let mut inflated = String::new();
+    flate2::read::GzDecoder::new(compressed.as_slice())
+        .take(MAX_INFLATED + 1)
+        .read_to_string(&mut inflated)
+        .ok()?;
+    let json = serde_json::from_str::<Value>(&inflated).is_ok();
+    (json && inflated.len() as u64 <= MAX_INFLATED).then_some(inflated)
 }
 
 /// A JSON string's text redacted in place ([`json`]): as JSON when it is a JSON object or array, otherwise as a URL

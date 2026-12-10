@@ -13,6 +13,9 @@ license.workspace = true
 log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
 # bodies and frames read as JSON, so their token fields are redacted by name
 serde_json.workspace = true
+# a Trouter delivery's gzip'd base64 body, inflated so it is redacted as JSON rather than taken whole for a token
+base64.workspace = true
+flate2.workspace = true
 teams-platform.workspace = true
 
 [dev-dependencies]
