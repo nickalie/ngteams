@@ -179,6 +179,20 @@ class ChatsFlowTest {
     }
 
     @Test
+    fun aNewMessageThatAddsNoRowStillReads() {
+        // a reply to an old post: the rows stay as they were, the held messages do not
+        val first = samplePage()
+        val view = FakeChatView("sam", first, first.copy(newestHeld = "7"))
+        val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
+        compose.mainClock.autoAdvance = true
+        compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, "sam", onBack = {}) } }
+        compose.waitUntil(timeoutMillis = 5_000) { "read" in view.calls }
+        compose.runOnIdle { live.changed(listOf(Change.Messages("sam"))) }
+        compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 5_000) { view.calls.count { it == "read" } >= 2 }
+    }
+
+    @Test
     fun anOlderPageThatShowsNothingNewLoadsTheNextOne() {
         // the older pages hold only messages that do not show: the page stays as it was
         val view =

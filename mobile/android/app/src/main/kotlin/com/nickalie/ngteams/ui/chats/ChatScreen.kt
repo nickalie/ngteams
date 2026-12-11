@@ -281,9 +281,10 @@ private fun ReadReceipts(
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val atNewest by remember(list) { derivedStateOf { !list.canScrollForward } }
     val front = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    // a new reply in a channel changes the page but not its newest row, and its receipt goes too
-    LaunchedEffect(view, page, atNewest, front) {
-        if (page == null || !atNewest || !front) return@LaunchedEffect
+    val shows = page != null
+    val held = page?.newestHeld
+    LaunchedEffect(view, shows, held, atNewest, front) {
+        if (!shows || !atNewest || !front) return@LaunchedEffect
         delay(READ_DEBOUNCE_MS)
         try {
             view.read()

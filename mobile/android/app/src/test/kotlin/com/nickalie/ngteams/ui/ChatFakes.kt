@@ -453,6 +453,7 @@ fun samplePage(): ChatPage {
         items = items,
         beginning = true,
         newest = "6",
+        newestHeld = "6",
     )
 }
 

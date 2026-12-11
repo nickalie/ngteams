@@ -200,6 +200,10 @@ fn shows_the_post_with_one_reply(page: &ChatPage, post: &str) -> TestResult {
         Some(post),
         "a hidden reply is not the newest row"
     );
+    assert!(
+        page.newest_held.is_some() && page.newest_held.as_deref() != Some(post),
+        "the hidden reply is the newest held message"
+    );
     let replies = shown[0].replies.as_ref().ok_or("the replies")?;
     assert_eq!((replies.count, replies.label.as_str()), (1, "1 reply"));
     assert_eq!(replies.faces.len(), 1);

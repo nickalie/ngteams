@@ -238,6 +238,17 @@ pub enum ChatItem {
     },
 }
 
+impl ChatItem {
+    /// The id of a message's or an event's row; `None` for a divider.
+    fn id(&self) -> Option<String> {
+        match self {
+            ChatItem::Message { message } => Some(message.id.clone()),
+            ChatItem::Event { id, .. } => Some(id.clone()),
+            ChatItem::Day { .. } | ChatItem::NewMessages { .. } => None,
+        }
+    }
+}
+
 /// The chat as the view holds it now.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ChatPage {
@@ -249,8 +260,10 @@ pub struct ChatPage {
     pub items: Vec<ChatItem>,
     /// The view holds the chat's first message: nothing is older.
     pub beginning: bool,
-    /// The newest shown row's id: when it changes, a new row shows.
+    /// The id of the newest row in `items`: when it changes, a new row shows.
     pub newest: Option<String>,
+    /// The id of the newest message the view holds, shown or not: when it changes, a read receipt can be due.
+    pub newest_held: Option<String>,
 }
 
 /// What [`ChatView::older`] found.
@@ -619,18 +632,13 @@ impl ChatView {
             Some(channel) => self.channel_header(channel),
             None => self.header().await?,
         };
+        let newest_held = messages.first().map(|message| message.id.clone());
         let (mut shown, mut others) = self.place.split(messages, &roots);
-        let newest_shown = shown.first().map(|message| message.id.clone());
         // a channel's replies are not shown, but their senders name the summaries under the posts
         let names = self.names(shown.iter().chain(&others)).await;
         self.watch_senders(&shown).await;
         let me = self.requests.me().to_owned();
         let extras = self.extras(&shown, now_ms).await?;
-        let newest = extras
-            .pending
-            .last()
-            .map(|(row, ..)| format!("pending-{row}"))
-            .or(newest_shown);
         shown.reverse();
         others.reverse();
         let replies = self.place.replies(&others, &roots, &names, &clock);
@@ -647,6 +655,7 @@ impl ChatView {
             &shown,
             (horizon, mark),
         );
+        let newest = items.iter().rev().find_map(ChatItem::id);
         Ok(ChatPage {
             header,
             place: match self.place {
@@ -658,6 +667,7 @@ impl ChatView {
             items,
             beginning,
             newest,
+            newest_held,
         })
     }
 
