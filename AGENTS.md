@@ -46,7 +46,8 @@ These protect real people, the user's account and the user's data. They hold for
   rule is the agent's responsibility during lab runs.
 - The lab marker selects lab mode only: isolated alias directories, the `ngteams-lab` credential namespace and a UI
   sandbox. The install marker gates other modes; `.github/workflows/release.yml` builds with it too, on GitHub, never
-  an agent's machine. A `test-support` build refuses to run, except the Android `qa` app, whose made-up Entra stays on loopback.
+  an agent's machine. A `test-support` build refuses to run, except the Android `qa` app, whose made-up Entra stays
+  on loopback.
 - Mention a lab constraint only when the change touches lab code, in one sentence.
 
 ## Checks
@@ -64,7 +65,8 @@ What the tooling enforces when it runs:
 - `cargo test -p fixture-guard` fails on an unmarked fixture or a secret in any `tests/fixtures/` or `docs/`.
 - `scripts/coverage.sh --require-target` fails any runtime crate below 90% in lines, functions or regions; without
   that flag, the script checks the saved standalone floors in `coverage.toml`.
-- A binary built with `test-support` (anything `cargo test`, `--all-targets` or `--all-features` built) refuses to run.
+- A binary built with `test-support` (anything `cargo test`, `--all-targets` or `--all-features` built) refuses to run,
+  except the Android `qa` app.
 
 ### Live runs
 
