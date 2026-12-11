@@ -12,6 +12,8 @@
 //!   ([`Block`]); [`AccountSession::picture`]: a message's picture through the engine's download path.
 //! - [`Mobile::microsoft_sign_in`]: a Microsoft 365 sign-in in the app's `WebView` ([`MicrosoftSignIn`]), bound to the
 //!   desktop's sign-in hosts and guarded by its rules.
+//! - [`AccountSession::teams`] and [`AccountSession::open_channel`]: the teams list and a team's channel, its posts
+//!   and their threads ([`AccountSession::open_thread`]) in the same [`ChatView`]; [`AccountSession::team_picture`].
 //! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
 //! - [`themes`]: the theme catalog, from the same constants as the desktop's.
 //! - [`Mobile::first_run`], [`Mobile::choose_first_run`] and [`Mobile::confirm_first_run`]: the first run's screen of
@@ -51,13 +53,17 @@ mod own;
 mod reactions;
 mod rich;
 mod session;
+mod teams;
 mod theme;
 mod writes;
 
-pub use chat::{ChatHeader, ChatItem, ChatPage, ChatView, ClockRecord, MessageActions, MessageRow, Older};
-pub use chat_writes::{Candidate, EVERYONE_LABEL, PICKER_MAX, Replying, TYPING_EVERY};
+pub use chat::{
+    ChannelHeader, ChatHeader, ChatItem, ChatPage, ChatView, ClockRecord, MessageActions, MessageRow, Older, REPLIERS,
+    Replies, THREAD_TITLE, ViewPlace,
+};
+pub use chat_writes::{CHANNEL_LABEL, Candidate, EVERYONE_LABEL, PICKER_MAX, Replying, TEAM_LABEL, TYPING_EVERY};
 pub use chats::{ChatKind, ChatList, ChatRow, Face, Presence};
-pub use compose::{Draft, LinkRange, MarkRange, MentionQuery, MentionRange, mention_query};
+pub use compose::{Draft, LinkRange, MarkRange, MentionQuery, MentionRange, MentionTarget, mention_query};
 pub use config::{Config, Platform, PlatformError};
 pub use error::MobileError;
 pub use first_run::{FirstRunChoices, FirstRunStatus};
@@ -68,6 +74,7 @@ pub use own::{NewAdminForm, OwnServerForm, OwnSignInEnd};
 pub use reactions::{ReactionCategory, ReactionChip, ReactionChoice, reaction_catalog};
 pub use rich::{Block, Cell, Mark, Span, TextSize};
 pub use session::{AccountSession, Change, ConnectionState, Picture};
+pub use teams::{ChannelKind, ChannelRow, LOADING, NO_TEAMS, TeamList, TeamRow, TeamsState, UNREADABLE};
 pub use theme::{ThemeRecord, themes};
 pub use writes::{Again, SendNote};
 

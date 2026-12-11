@@ -15,6 +15,7 @@ import com.nickalie.ngteams.core.ffi.ClockRecord
 import com.nickalie.ngteams.core.ffi.Draft
 import com.nickalie.ngteams.core.ffi.Face
 import com.nickalie.ngteams.core.ffi.Mark
+import com.nickalie.ngteams.core.ffi.MentionTarget
 import com.nickalie.ngteams.core.ffi.MessageActions
 import com.nickalie.ngteams.core.ffi.MessageRow
 import com.nickalie.ngteams.core.ffi.MobileException
@@ -24,11 +25,16 @@ import com.nickalie.ngteams.core.ffi.Picture
 import com.nickalie.ngteams.core.ffi.Presence
 import com.nickalie.ngteams.core.ffi.ReactionChip
 import com.nickalie.ngteams.core.ffi.ReactionChoice
+import com.nickalie.ngteams.core.ffi.Replies
 import com.nickalie.ngteams.core.ffi.Replying
 import com.nickalie.ngteams.core.ffi.SendNote
 import com.nickalie.ngteams.core.ffi.Span
+import com.nickalie.ngteams.core.ffi.TeamList
 import com.nickalie.ngteams.core.ffi.TextSize
+import com.nickalie.ngteams.core.ffi.ViewPlace
 import com.nickalie.ngteams.ui.chats.ChatSource
+import com.nickalie.ngteams.ui.chats.channelTarget
+import com.nickalie.ngteams.ui.chats.threadTarget
 import kotlinx.coroutines.CompletableDeferred
 
 /** A made-up PNG of 96 by 64 pixels in one colour (the facade's test peer sends the same one). */
@@ -335,6 +341,7 @@ fun message(
     reactions: List<ReactionChip> = emptyList(),
     note: SendNote? = null,
     pending: Boolean = false,
+    replies: Replies? = null,
 ) = ChatItem.Message(
     MessageRow(
         id = id,
@@ -354,6 +361,7 @@ fun message(
             },
         note = note,
         pending = pending,
+        replies = replies,
     ),
 )
 
@@ -440,6 +448,8 @@ fun samplePage(): ChatPage {
                 Presence.AVAILABLE,
                 false,
             ),
+        place = ViewPlace.CHAT,
+        channel = null,
         items = items,
         beginning = true,
         newest = "6",
@@ -569,6 +579,7 @@ class FakeChatView(
 class FakeChatSource(
     var list: ChatList = sampleList(),
     private val views: Map<String, FakeChatView> = emptyMap(),
+    var teamList: TeamList = sampleTeams(),
 ) : ChatSource {
     val calls = mutableListOf<String>()
 
@@ -591,6 +602,26 @@ class FakeChatSource(
     }
 
     override suspend fun picture(src: String): Picture? = if (src == PICTURE_SRC) Picture(PNG, "image/png") else null
+
+    override suspend fun teams(): TeamList {
+        calls += "teams"
+        return teamList
+    }
+
+    override fun openChannel(id: String): ChatViewInterface {
+        calls += "channel $id"
+        return views[channelTarget(id)] ?: FakeChatView(id, channelPage())
+    }
+
+    override fun openThread(
+        channel: String,
+        post: String,
+    ): ChatViewInterface {
+        calls += "thread $channel $post"
+        return views[threadTarget(channel, post)] ?: FakeChatView(channel, threadPage())
+    }
+
+    override suspend fun teamPicture(team: String): Picture? = null
 
     /** Who the "To:" line offers. */
     var people = listOf(person("Cleo Sea", "Made-up designer"), person("Dee Example", "dee@example.test"))
@@ -632,7 +663,7 @@ fun candidate(name: String) =
         detail = null,
         face = face(name),
         presence = Presence.AVAILABLE,
-        everyone = false,
+        kind = MentionTarget.PERSON,
     )
 
 fun person(

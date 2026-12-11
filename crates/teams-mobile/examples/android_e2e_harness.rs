@@ -8,7 +8,8 @@
 //!   each connection until the control port says `block`, then cuts each one and refuses new ones until `unblock`,
 //!   as a network that goes down; with an administrator, two made-up users, a made-up user whose password must
 //!   change, a 1:1 chat that holds two messages the second user sent, and a group chat with [`HISTORY`] messages of
-//!   that user, more than one page of the chat service, for the older history;
+//!   that user, more than one page of the chat service, for the older history; and a team of the second user,
+//!   [`TEAM`], with the user on it, its channel [`CHANNEL`] and in it a post ([`POST`]) with one reply ([`REPLY`]);
 //! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
 //! - the mock chat service of `teams-mock` (its world of made-up accounts and chats) and its Trouter, for the Microsoft
 //!   paths;
@@ -26,9 +27,9 @@
 //! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
 //! mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's reaction on the
-//! last message that a check found. `block` and `unblock` close and open the gate. `decoy` answers `ok <n>`: how many
-//! connections reached the made-up Entra's decoy port. `chatsvc down` makes the made-up Entra's chat service answer
-//! 503, and `chatsvc up` makes it answer again.
+//! last message that a check found. `post <text>` posts in [`CHANNEL`]. `block` and `unblock` close and open the gate.
+//! `decoy` answers `ok <n>`: how many connections reached the made-up Entra's decoy port. `chatsvc down` makes the
+//! made-up Entra's chat service answer 503, and `chatsvc up` makes it answer again.
 //!
 //! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
 //! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
@@ -36,7 +37,9 @@
 //! edited one), `seen-deleted` (the last message that a check found is deleted), `seen-reaction <key>` and
 //! `seen-no-reaction <key>` (the user's reaction on the last message that `send` sent), `seen-once <html>` (exactly one
 //! message holds it, also after [`ONCE`]); `seen-chat <topic>|<html>` (a chat of that name with that message);
-//! `seen-own <html>` (a chat of the user's second client has a message that holds it). Nothing else is taken.
+//! `seen-own <html>` (a chat of the user's second client has a message that holds it). In [`CHANNEL`]:
+//! `seen-post <html>` (a post), `seen-thread-reply <html>` (a reply in the thread of [`POST`]) and
+//! `seen-channel-mention <html>` (a post that mentions the channel as a channel). Nothing else is taken.
 //! Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
@@ -91,6 +94,12 @@ const MESSAGES: [&str; 2] = ["Hello from the e2e harness", "A second made-up mes
 const HISTORY_TOPIC: &str = "Made-up history";
 /// How many messages the history chat holds: more than one page of the chat service.
 const HISTORY: usize = 230;
+/// The team of the peer that the user is on.
+const TEAM: &str = "Made-up Team";
+/// The channel of [`TEAM`] with the made-up post.
+const CHANNEL: &str = "Plans";
+const POST: &str = "A made-up post from the harness";
+const REPLY: &str = "A made-up reply from the harness";
 
 fn main() -> Result {
     let mut args = std::env::args_os().skip(1);
@@ -111,6 +120,7 @@ fn main() -> Result {
     let setup_code = new.setup_code()?;
     let (peer, chat, history) = seed_chats(&server, &user, &casey)?;
     let entra = Arc::new(FakeEntra::start()?);
+    let (channel, post) = seed_team(&peer, &user)?;
     let control = TcpListener::bind(("127.0.0.1", 0))?;
     let control_port = control.local_addr()?.port().to_string();
     {
@@ -120,6 +130,8 @@ fn main() -> Result {
             server_users: [user.clone(), casey.clone()],
             chat: chat.clone(),
             history: history.clone(),
+            channel: channel.clone(),
+            post,
             last: None,
             made: 0,
             found: None,
@@ -154,6 +166,8 @@ fn main() -> Result {
             ("chat", &chat),
             ("history", &history),
             ("history_topic", HISTORY_TOPIC),
+            ("team", TEAM),
+            ("channel", CHANNEL),
             ("control_port", &control_port),
             ("mock_origin", &mock.origin()),
             ("trouter_origin", trouter.origin()),
@@ -188,6 +202,15 @@ fn seed_chats(server: &OwnServer, user: &str, casey: &str) -> Result<(Peer, Stri
     Ok((peer, chat, history))
 }
 
+/// The peer's [`TEAM`] with the user on it, its [`CHANNEL`] and in it [`POST`] with [`REPLY`]: the channel and the post.
+fn seed_team(peer: &Peer, user: &str) -> Result<(String, String)> {
+    let (team, group) = peer.make_team(TEAM, &[user])?;
+    let channel = peer.make_channel(&team, &group, CHANNEL)?;
+    let post = peer.send(&channel, POST)?;
+    peer.reply(&channel, &post, REPLY)?;
+    Ok((channel, post))
+}
+
 /// What the control port makes the peer do, and what it keeps between the actions.
 struct Acts {
     peer: Peer,
@@ -195,6 +218,10 @@ struct Acts {
     server_users: [String; 2],
     chat: String,
     history: String,
+    /// The thread of [`CHANNEL`].
+    channel: String,
+    /// The id of [`POST`].
+    post: String,
     /// The last message that `send` sent.
     last: Option<String>,
     /// How many group chats `chats` made.
@@ -331,6 +358,21 @@ impl Acts {
             "seen-reaction" | "seen-no-reaction" => self.reacted(rest, action == "seen-reaction"),
             "seen-once" => self.seen_once(rest),
             "seen-chat" => self.seen_chat(rest),
+            "seen-post" => {
+                let channel = self.channel.clone();
+                self.seen(&channel, |message| message.content.contains(rest))
+            }
+            "seen-thread-reply" => self.seen_thread_reply(rest),
+            "seen-channel-mention" => {
+                let channel = self.channel.clone();
+                self.seen(&channel, |message| {
+                    message.content.contains(rest)
+                        && message
+                            .properties
+                            .as_deref()
+                            .is_some_and(|properties| properties.contains(r#"mentionType\":\"channel"#))
+                })
+            }
             _ => Err(format!("unknown check {action}").into()),
         }
     }
@@ -379,6 +421,19 @@ impl Acts {
     }
 
     /// Waits until the peer has a chat named as `rest` says before its `|`, with a message that holds what follows.
+    /// Waits for a reply that holds `needle` in the thread of [`POST`]: the store keeps it in the channel, under its post.
+    fn seen_thread_reply(&mut self, needle: &str) -> Result {
+        let channel = self.channel.clone();
+        self.seen(&channel, |message| message.content.contains(needle))?;
+        let found = self.found.clone().ok_or("no reply was found")?;
+        let roots = futures_executor::block_on(self.peer.requests().reply_roots(channel))?;
+        if roots.contains(&(found, self.post.clone())) {
+            Ok(())
+        } else {
+            Err("the message is not a reply to the harness's post".into())
+        }
+    }
+
     fn seen_chat(&mut self, rest: &str) -> Result {
         let (topic, needle) = rest.split_once('|').ok_or("seen-chat <topic>|<html>")?;
         let requests = self.peer.requests().clone();
@@ -504,6 +559,7 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
         let done = match action {
             "send" => acts.send(rest),
             "picture" => acts.peer.send_picture(&acts.chat, rest),
+            "post" => acts.peer.send(&acts.channel, rest).map(drop),
             "type" => acts.peer.types(&acts.chat),
             "rich" => acts.rich(),
             "edit" => acts.edit(rest),

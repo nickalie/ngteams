@@ -376,8 +376,10 @@ page (`ms-page-loading_<theme>.png`, `ms-page-failed_<theme>.png`), the accounts
 an open chat (`chat_<theme>.png`), the header of a muted chat (`chat-header-muted_<theme>.png`), and the writes of a chat:
 a formatted draft, a draft with a list and a quote, the mention picker, a reply and an edit in the box
 (`composer-*_<theme>.png`), a message's sheet, the reaction picker and the question before a delete
-(`message-sheet_<theme>.png`, `reaction-picker_<theme>.png`, `message-delete_<theme>.png`), and New message
-(`new-chat_<theme>.png`). `test` and `check` run the unit tests of the debug variants
+(`message-sheet_<theme>.png`, `reaction-picker_<theme>.png`, `message-delete_<theme>.png`), New message
+(`new-chat_<theme>.png`), and the teams: the Teams tab (`teams_<theme>.png`), a channel's posts
+(`channel_<theme>.png`), a post's thread (`thread_<theme>.png`) and the mention picker of a channel
+(`channel-mention_<theme>.png`). `test` and `check` run the unit tests of the debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
@@ -439,7 +441,8 @@ The harness (`crates/teams-mobile/examples/android_e2e_harness.rs`) is a host to
 so it builds with the dev-dependencies of the crate and never goes into the app. It starts an own server
 (`ngteams-server` in-process on SQLite) behind TLS with a certificate of a made-up certificate authority (`rcgen`).
 The server has an administrator, two made-up users, a made-up user whose password must change, a 1:1 chat with
-two messages, and a group chat ("Made-up history") with 230 messages, more than one page of the chat service. It
+two messages, a group chat ("Made-up history") with 230 messages, more than one page of the chat service, and a team
+of the peer ("Made-up Team") with the user on it, its channel "Plans" and in it a post with one reply. It
 starts a second own server with no administrator and makes its setup code. The harness also starts
 the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, and a made-up Entra behind TLS with a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
@@ -459,7 +462,7 @@ made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `pic
 the caption), `type`, `rich` (a message with each kind of rich text), and `edit <text>` and `delete` (on the last message
 that `send` sent). `chats <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat
 again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's
-reaction on the message that the last check found. The own server's origin names a
+reaction on the message that the last check found. `post <text>` posts in "Plans". The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
 opens it again. `decoy` answers `ok <n>`: the connections that reached the decoy port. `chatsvc down` makes the
 made-up Entra's chat service answer 503, and `chatsvc up` makes it answer again. The `seen` lines check a write
@@ -470,7 +473,9 @@ again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a 
 `seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-once <html>` waits for
 the message, then waits 10 seconds more and fails if two messages hold the text. `seen-chat <topic>|<html>` waits for
 a chat of that name with that message. `seen-own <html>` waits until a chat of the user's second client has a message
-that holds the text. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+that holds the text. In "Plans", `seen-post <html>` waits for a post, `seen-thread-reply <html>` for a reply in the
+thread of the harness's post, and `seen-channel-mention <html>` for a post that mentions the channel as a channel
+(`mentionType` `channel`). The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -524,6 +529,10 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `ComposerDraftsE2eTest`: a rotation and the back gesture keep the marks, the format bar, a reply and an edit, and
   each still goes to its message. The drafts of two chats and of two accounts stay apart. "Sign out and remove"
   takes the drafts of the account away, and the test then signs Sam in again.
+- `ChannelsE2eTest`: the Teams tab shows the harness's team and "Plans". The channel shows the harness's post with
+  "1 reply", and a new post of the peer comes live. A post from the box reaches the peer, and so does a mention of
+  the channel from the picker, as a channel mention. "Reply" opens the post's thread, a reply there reaches the post's
+  thread at the peer, and "Back" shows the channel again.
 - `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
   class ends, and its process ends with the message unsent.
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process

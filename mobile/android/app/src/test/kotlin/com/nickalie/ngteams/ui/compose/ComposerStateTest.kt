@@ -8,6 +8,7 @@ import com.nickalie.ngteams.core.ffi.LinkRange
 import com.nickalie.ngteams.core.ffi.Mark
 import com.nickalie.ngteams.core.ffi.MarkRange
 import com.nickalie.ngteams.core.ffi.MentionRange
+import com.nickalie.ngteams.core.ffi.MentionTarget
 import com.nickalie.ngteams.core.ffi.Presence
 import com.nickalie.ngteams.ui.face
 import org.junit.Assert.assertEquals
@@ -19,7 +20,7 @@ import org.junit.Test
 /** The box's text, marks and mentions follow each change of the field. */
 class ComposerStateTest {
     private val sam =
-        Candidate("8:orgid:sam", "Sam Example", null, face("Sam Example"), Presence.AVAILABLE, false)
+        Candidate("8:orgid:sam", "Sam Example", null, face("Sam Example"), Presence.AVAILABLE, MentionTarget.PERSON)
 
     private fun ComposerState.type(text: String) {
         val at = value.selection.start
@@ -39,7 +40,7 @@ class ComposerStateTest {
         state.mention(sam)
         assertEquals("Bold Sam Example ", state.value.text)
         assertEquals(listOf(MarkRange(0u, 4u, Mark.BOLD)), state.marks)
-        assertEquals(listOf(MentionRange(5u, 16u, "8:orgid:sam")), state.mentions)
+        assertEquals(listOf(MentionRange(5u, 16u, "8:orgid:sam", MentionTarget.PERSON)), state.mentions)
     }
 
     @Test
@@ -86,7 +87,7 @@ class ComposerStateTest {
         state.change(TextFieldValue(state.value.text, TextRange(0)))
         state.type("S")
         assertEquals("SSam Example ", state.value.text)
-        assertEquals(listOf(MentionRange(1u, 12u, "8:orgid:sam")), state.mentions)
+        assertEquals(listOf(MentionRange(1u, 12u, "8:orgid:sam", MentionTarget.PERSON)), state.mentions)
     }
 
     @Test
@@ -97,7 +98,7 @@ class ComposerStateTest {
         state.mention(sam)
         assertEquals("Hello Sam Example ", state.value.text)
         assertEquals(listOf(MarkRange(0u, 6u, Mark.BOLD), MarkRange(17u, 18u, Mark.BOLD)), state.marks)
-        assertEquals(listOf(MentionRange(6u, 17u, "8:orgid:sam")), state.mentions)
+        assertEquals(listOf(MentionRange(6u, 17u, "8:orgid:sam", MentionTarget.PERSON)), state.mentions)
     }
 
     @Test
@@ -154,7 +155,7 @@ class ComposerStateTest {
         state.change(TextFieldValue("@Sa", TextRange(3)))
         state.mention(sam)
         assertEquals("Sam Example ", state.value.text)
-        assertEquals(listOf(MentionRange(0u, 11u, "8:orgid:sam")), state.mentions)
+        assertEquals(listOf(MentionRange(0u, 11u, "8:orgid:sam", MentionTarget.PERSON)), state.mentions)
         state.change(TextFieldValue("plain", TextRange(5)))
         state.mention(sam)
         assertEquals("plain", state.value.text)

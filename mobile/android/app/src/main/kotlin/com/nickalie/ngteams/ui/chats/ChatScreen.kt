@@ -65,9 +65,12 @@ import com.nickalie.ngteams.core.ffi.MessageRow
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
 import com.nickalie.ngteams.core.ffi.Presence
+import com.nickalie.ngteams.core.ffi.ViewPlace
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.compose.Composer
 import com.nickalie.ngteams.ui.compose.ComposerState
+import com.nickalie.ngteams.ui.teams.ChannelTop
+import com.nickalie.ngteams.ui.teams.Post
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -98,6 +101,10 @@ internal enum class History { More, Loading, Nothing, Beginning }
  * the list nears its top, the typing line, and "Jump to newest" while the list is scrolled up. A new message scrolls
  * in while the list is at its newest. While the chat shows at its newest message, the read receipt goes. [composer] is
  * the chat's box, which the caller keeps with its draft while the chat does not show.
+ *
+ * [chat] is an open target ([Target]): a team's channel shows the same way, with its team and name on top, its posts
+ * as cards with their replies summed up under them and "Reply" ([onOpenThread] opens the post's thread), and its box
+ * "Message in <channel>"; a post's thread shows the post on top, its replies under it, and its box "Reply in thread".
  */
 @Composable
 fun ChatScreen(
@@ -106,10 +113,11 @@ fun ChatScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     composer: ComposerState = remember(live, chat) { ComposerState() },
+    onOpenThread: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    val view: ChatViewInterface = remember(live, chat) { live.source.open(chat) }
+    val view: ChatViewInterface = remember(live, chat) { live.source.view(chat) }
     var page: ChatPage? by remember(view) { mutableStateOf(null) }
     var history by remember(view) { mutableStateOf(History.More) }
     var held by remember(view) { mutableIntStateOf(0) }
@@ -132,7 +140,8 @@ fun ChatScreen(
     OlderHistory(view, list, page.takeIf { settled }, onHistory = { history = it }, onHold = { held += 1 })
     FollowNewest(list, page, onSettle = { settled = true })
     ReadReceipts(view, list, page)
-    val writes = rememberChatWrites(view, composer)
+    val place = page?.place ?: placeOf(chat)
+    val writes = rememberChatWrites(view, composer, onOpenThread.takeIf { place == ViewPlace.CHANNEL })
     Column(
         modifier =
             modifier
@@ -141,14 +150,20 @@ fun ChatScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .testTag("chat"),
     ) {
-        Header(page?.header, onBack)
+        val shown = page
+        val channel = shown?.channel
+        if (shown != null && channel != null) {
+            ChannelTop(shown.header.name, channel, live.teamPictures, onBack)
+        } else {
+            Header(page?.header, onBack)
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Box(modifier = Modifier.weight(1f)) {
             page?.let { Messages(it, history, list, live.pictures, writes) }
             JumpToNewest(list, page, Modifier.align(Alignment.BottomCenter))
         }
-        TypingLine(live, view, chat)
-        Composer(composer, writes)
+        if (place == ViewPlace.CHAT) TypingLine(live, view, chat)
+        Composer(composer, writes, placeholder = placeholder(place, channel?.name))
     }
     writes.Overlays()
 }
@@ -291,13 +306,29 @@ private fun Messages(
         modifier = modifier.fillMaxSize().testTag("chat-messages"),
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
-        item(key = "top") { Top(history) }
+        item(key = "top") { Top(history, place = page.place) }
+        val post = page.channel?.post
         items(page.items, key = ::itemKey) { item ->
             when (item) {
-                is ChatItem.Day -> CenteredLine(item.label, Modifier.testTag("chat-day"))
-                is ChatItem.NewMessages -> NewMessages(item.label)
-                is ChatItem.Event -> CenteredLine("${item.text} · ${item.time}", Modifier.testTag("chat-event"))
-                is ChatItem.Message -> Message(item.message, pictures, taps = taps)
+                is ChatItem.Day -> {
+                    CenteredLine(item.label, Modifier.testTag("chat-day"))
+                }
+
+                is ChatItem.NewMessages -> {
+                    NewMessages(item.label)
+                }
+
+                is ChatItem.Event -> {
+                    CenteredLine("${item.text} · ${item.time}", Modifier.testTag("chat-event"))
+                }
+
+                is ChatItem.Message -> {
+                    when {
+                        page.place == ViewPlace.CHANNEL -> Post(item.message, pictures, taps, replyable = true)
+                        item.message.id == post -> Post(item.message, pictures, taps, replyable = false)
+                        else -> Message(item.message, pictures, taps = taps)
+                    }
+                }
             }
         }
     }
@@ -309,4 +340,28 @@ private fun itemKey(item: ChatItem): String =
         is ChatItem.NewMessages -> "new-messages"
         is ChatItem.Event -> "event-${item.id}"
         is ChatItem.Message -> "message-${item.message.id}"
+    }
+
+/** What the box says while it is empty: a chat's default, a channel's "Message in <channel>", a thread's own. */
+@Composable
+private fun placeholder(
+    place: ViewPlace,
+    channel: String?,
+): String? =
+    when (place) {
+        ViewPlace.CHAT -> {
+            null
+        }
+
+        ViewPlace.CHANNEL -> {
+            if (channel.isNullOrEmpty()) {
+                stringResource(R.string.channel_placeholder_unnamed)
+            } else {
+                stringResource(R.string.channel_placeholder, channel)
+            }
+        }
+
+        ViewPlace.THREAD -> {
+            stringResource(R.string.thread_placeholder)
+        }
     }

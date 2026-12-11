@@ -54,8 +54,14 @@ sealed interface Ask {
 
 private const val ASK_NEW = "new"
 
+/** What the pane of the shown account lists, as the tabs of the phone's Teams. */
+enum class PaneTab { CHAT, TEAMS }
+
 /** Where the saver keeps the open chat. */
 private const val OPEN_CHAT = 3
+
+/** Where the saver keeps the pane's tab. */
+private const val TAB = 4
 private const val ASK_AGAIN = "again:"
 
 /**
@@ -95,6 +101,9 @@ class AccountsState(
 
     /** The chat of the shown account that shows over the accounts, if one does: a row opens it, "Back" closes it. */
     var openChat: String? by mutableStateOf(null)
+
+    /** What the pane of the shown account lists: its chats or its teams. */
+    var tab: PaneTab by mutableStateOf(PaneTab.CHAT)
 
     /** The sign-in shows: there is no account, or one was asked. */
     val signingIn: Boolean get() = accounts?.isEmpty() == true || asking != null
@@ -196,7 +205,7 @@ class AccountsState(
                             Ask.New -> ASK_NEW
                             is Ask.Again -> ASK_AGAIN + asking.account.id
                         }
-                    listOf(state.shown, ask, state.asked, state.openChat)
+                    listOf(state.shown, ask, state.asked, state.openChat, state.tab.name)
                 },
                 restore = { saved ->
                     AccountsState(set).apply {
@@ -206,6 +215,7 @@ class AccountsState(
                         againId = ask?.removePrefix(ASK_AGAIN)?.takeIf { ask.startsWith(ASK_AGAIN) }
                         asked = saved[2] as Int
                         openChat = saved[OPEN_CHAT] as String?
+                        tab = PaneTab.entries.firstOrNull { it.name == saved.getOrNull(TAB) } ?: PaneTab.CHAT
                     }
                 },
             )

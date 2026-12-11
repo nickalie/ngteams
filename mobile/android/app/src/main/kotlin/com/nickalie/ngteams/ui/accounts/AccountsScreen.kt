@@ -51,10 +51,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
-import com.nickalie.ngteams.ui.chats.ChatListPane
 import com.nickalie.ngteams.ui.chats.Danger
 import com.nickalie.ngteams.ui.chats.LiveAccount
-import com.nickalie.ngteams.ui.chats.NEW_CHAT
 import com.nickalie.ngteams.ui.chats.countText
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
@@ -92,6 +90,8 @@ fun AccountsScreen(
     modifier: Modifier = Modifier,
     problem: Boolean = false,
     live: (String) -> LiveAccount? = { null },
+    tab: PaneTab = PaneTab.CHAT,
+    onTab: (PaneTab) -> Unit = {},
 ) {
     val palette = LocalTeamsPalette.current
     Row(
@@ -110,6 +110,8 @@ fun AccountsScreen(
             live = live(shown.id).takeIf { end == null },
             onSignInAgain = { actions.onSignInAgain(shown) },
             onOpenChat = actions.onOpenChat,
+            tab = tab,
+            onTab = onTab,
         )
     }
 }
@@ -309,8 +311,9 @@ private fun RailBadge(
 }
 
 /**
- * The shown account: its chat list while it runs ([live]); else its name and what tells it apart, or that it is
- * signed out, with "Sign in".
+ * The shown account: while it runs ([live]), its chat list or its teams ([tab]), with the tabs Chat and Teams under
+ * them, as the phone's Teams has them; else its name and what tells it apart, or that it is signed out, with
+ * "Sign in".
  */
 @Composable
 private fun AccountPane(
@@ -321,6 +324,8 @@ private fun AccountPane(
     onSignInAgain: () -> Unit,
     onOpenChat: (String) -> Unit,
     modifier: Modifier = Modifier,
+    tab: PaneTab = PaneTab.CHAT,
+    onTab: (PaneTab) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalTeamsPalette.current
@@ -332,19 +337,7 @@ private fun AccountPane(
             .background(colors.background)
             .then(if (palette.depth) Modifier else Modifier.border(1.dp, colors.outline, MaterialTheme.shapes.medium))
     if (live != null) {
-        Column(modifier = pane.testTag("account-pane")) {
-            Box(modifier = Modifier.weight(1f)) {
-                ChatListPane(live, onOpenChat, Modifier.fillMaxSize())
-                NewChatButton({ onOpenChat(NEW_CHAT) }, Modifier.align(Alignment.BottomEnd).padding(16.dp))
-            }
-            if (problem) {
-                Text(
-                    text = stringResource(R.string.account_not_done),
-                    color = colors.error,
-                    modifier = Modifier.padding(16.dp).testTag("account-problem"),
-                )
-            }
-        }
+        RunningPane(live, problem, onOpenChat, tab, onTab, pane)
         return
     }
     Column(
@@ -379,7 +372,7 @@ private fun AccountPane(
 
 /** New message over the chat list: the desktop's "New message" (Ctrl+N), as the phone's Teams puts it. */
 @Composable
-private fun NewChatButton(
+internal fun NewChatButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

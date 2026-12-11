@@ -164,7 +164,8 @@ class ComposerState {
         val replaced = text.substring(0, at) + candidate.name + " " + text.substring(cursor)
         val end = at + candidate.name.length
         change(TextFieldValue(replaced, TextRange(end + 1)))
-        mentions = (mentions + MentionRange(at.toUInt(), end.toUInt(), candidate.mri)).sortedBy { it.start }
+        val added = MentionRange(at.toUInt(), end.toUInt(), candidate.mri, candidate.kind)
+        mentions = (mentions + added).sortedBy { it.start }
         // a mention's name carries no marks; the marks around it stay
         marks =
             normalized(
@@ -267,7 +268,8 @@ internal class Shift(
     fun mention(mention: MentionRange): MentionRange? {
         val span = mention.span()
         val inside = span.overlaps(removed) || (span.start < prefix && prefix < span.end)
-        return if (inside) null else MentionRange(start(span.start).toUInt(), end(span.end).toUInt(), mention.mri)
+        if (inside) return null
+        return MentionRange(start(span.start).toUInt(), end(span.end).toUInt(), mention.mri, mention.kind)
     }
 
     fun link(link: LinkRange): LinkRange? {

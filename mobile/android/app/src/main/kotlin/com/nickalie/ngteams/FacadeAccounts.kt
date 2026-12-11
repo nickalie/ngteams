@@ -36,6 +36,17 @@ private class SessionChats(
 
     override suspend fun picture(src: String) = session.picture(src)
 
+    override suspend fun teams() = session.teams()
+
+    override fun openChannel(id: String) = session.openChannel(id)
+
+    override fun openThread(
+        channel: String,
+        post: String,
+    ) = session.openThread(channel, post)
+
+    override suspend fun teamPicture(team: String) = session.teamPicture(team)
+
     override suspend fun findPeople(
         query: String,
         clock: ClockRecord,

@@ -18,15 +18,20 @@
 //!   reply's quote kept as it was, a flat list's items and a plain quote's lines as lines of their kind. A text with
 //!   other formats (nested lists, headings, colours, code blocks, pictures) is not loaded, so an edit never drops what
 //!   the box cannot show.
+//! - **In a channel** ([`message_in`]): a mention of the channel or of its team ([`MentionTarget`]) goes in the form
+//!   that `teams-proto` writes for one ([`teams_proto::chat::PlaceMentions`]), checked against the channel it goes to.
 //! - **The mention picker** ([`mention_query`]): an `@` that starts a word, on the cursor's line, at most
 //!   [`MENTION_QUERY_MAX`] characters back, and with no mention between it and the cursor, opens it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub use teams_app::compose::rich_text_of;
 use teams_app::compose::{MENTION_QUERY_MAX, is_kept_quote, quote_line, quote_time};
 use teams_proto::Mri;
-use teams_proto::chat::{ComposeError, List, Marks, MessageText, Node, Quote, RichText, find_links};
+use teams_proto::chat::{
+    ComposeError, List, Marks, MentionKind, MentionedPlace, MessageText, Node, PlaceMentions, Quote, RichText,
+    find_links,
+};
 use teams_store::Message;
 
 use crate::rich::Mark;
@@ -69,6 +74,48 @@ pub struct MentionRange {
     pub start: u32,
     pub end: u32,
     pub mri: String,
+    /// What `mri` names: a person, everyone in a group chat, or a channel or its team.
+    pub kind: MentionTarget,
+}
+
+/// What a mention names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum MentionTarget {
+    /// A person (or a bot), by MRI.
+    #[default]
+    Person,
+    /// Everyone in a group chat, by the chat's id.
+    Everyone,
+    /// The team's channel the message goes to, by its id.
+    Channel,
+    /// That channel's team, by its id (its general channel's).
+    Team,
+}
+
+impl MentionTarget {
+    fn of(kind: &MentionKind) -> Self {
+        match kind {
+            MentionKind::Everyone => Self::Everyone,
+            MentionKind::Channel => Self::Channel,
+            MentionKind::Team => Self::Team,
+            _ => Self::Person,
+        }
+    }
+
+    const fn place(self) -> Option<MentionedPlace> {
+        match self {
+            Self::Channel => Some(MentionedPlace::Channel),
+            Self::Team => Some(MentionedPlace::Team),
+            Self::Person | Self::Everyone => None,
+        }
+    }
+}
+
+/// Where a channel's message goes: the channel and its team, by their ids.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChannelPlace {
+    pub channel: String,
+    pub team: String,
 }
 
 /// A link to `href` over `start..end` of a draft's text (UTF-16 units).
@@ -170,24 +217,53 @@ struct Cover {
 /// What `teams-proto` refuses in a message's text: a mention of anyone but a work account or everyone in a group chat,
 /// a link that is not `http`, `https` or `mailto`, a text too long.
 pub fn message_of(draft: &Draft, quotes: &[Node]) -> Result<Option<MessageText>, ComposeError> {
+    message_in(draft, quotes, None)
+}
+
+/// [`message_of`] for a message in `place`, a team's channel (or a post's thread in it), when one is given: its
+/// mentions of that channel and of its team go as such.
+///
+/// # Errors
+/// As [`message_of`]; a mention of another channel or team, or of one outside a channel, too.
+pub fn message_in(
+    draft: &Draft,
+    quotes: &[Node],
+    place: Option<&ChannelPlace>,
+) -> Result<Option<MessageText>, ComposeError> {
     let (nodes, mentioned) = nodes_of(draft);
     if nodes.is_empty() {
         return Ok(None);
     }
     let mut all = quotes.to_vec();
     all.extend(nodes);
-    MessageText::new(
-        RichText {
-            nodes: all,
-            truncated: false,
-        },
-        mentioned,
-    )
+    let text = RichText {
+        nodes: all,
+        truncated: false,
+    };
+    let items: BTreeMap<String, MentionedPlace> = mentioned
+        .iter()
+        .filter_map(|(item_id, _, kind)| Some((item_id.clone(), kind.place()?)))
+        .collect();
+    let mentioned = mentioned.into_iter().map(|(item_id, mri, _)| (item_id, mri));
+    match place {
+        Some(place) if !items.is_empty() => {
+            let places = PlaceMentions {
+                channel: place.channel.clone(),
+                team: place.team.clone(),
+                items,
+            };
+            MessageText::new_in_channel(&teams_proto::Cloud::Microsoft, text, mentioned, places)
+        }
+        _ => MessageText::new(text, mentioned),
+    }
     .map(Some)
 }
 
+/// One mention of a draft: its `item_id`, its MRI and what it names.
+type Mentioned = (String, Mri, MentionTarget);
+
 /// The blocks of `draft`, and the MRI each of its mentions names by its `item_id` (`0`, `1`, … in order).
-fn nodes_of(draft: &Draft) -> (Vec<Node>, Vec<(String, Mri)>) {
+fn nodes_of(draft: &Draft) -> (Vec<Node>, Vec<Mentioned>) {
     let chars = Chars::of(&draft.text);
     let covers = covers(draft, &chars);
     let lines = lines(&chars.chars);
@@ -306,7 +382,7 @@ fn spaced(line: &[char]) -> Vec<char> {
 
 /// The nodes of one line: its runs of one cover, a mention once, the runs of one link in one link, and the web
 /// addresses of the rest made links.
-fn line_nodes(draft: &Draft, text: &[char], covers: &[Cover], mentioned: &mut Vec<(String, Mri)>) -> Vec<Node> {
+fn line_nodes(draft: &Draft, text: &[char], covers: &[Cover], mentioned: &mut Vec<Mentioned>) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::new();
     let mut at = 0;
     while at < text.len() {
@@ -320,7 +396,8 @@ fn line_nodes(draft: &Draft, text: &[char], covers: &[Cover], mentioned: &mut Ve
         let run: String = text[at..end].iter().collect();
         if let Some(index) = cover.mention {
             let item_id = mentioned.len().to_string();
-            mentioned.push((item_id.clone(), Mri::new(draft.mentions[index].mri.clone())));
+            let mention = &draft.mentions[index];
+            mentioned.push((item_id.clone(), Mri::new(mention.mri.clone()), mention.kind));
             nodes.push(Node::Mention {
                 item_id,
                 text: run.replace('\u{a0}', " "),
@@ -397,10 +474,10 @@ pub fn preview_of(message: &Message) -> String {
     quote_line(message, rich_text_of(message))
 }
 
-/// The MRI of each mention that a message's `properties.mentions` names, by its `item_id`; nothing when it is not in a
-/// captured form.
+/// The MRI of each mention that a message's `properties.mentions` names, with what it names, by its `item_id`; nothing
+/// when it is not in a captured form.
 #[must_use]
-pub fn mentioned(properties: Option<&str>) -> HashMap<String, String> {
+pub fn mentioned(properties: Option<&str>) -> HashMap<String, (String, MentionTarget)> {
     let Some(properties) = properties.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok()) else {
         return HashMap::new();
     };
@@ -408,7 +485,10 @@ pub fn mentioned(properties: Option<&str>) -> HashMap<String, String> {
     match serde_json::from_value::<teams_proto::chat::Message>(message).map(|message| message.mentions()) {
         Ok(teams_proto::chat::Field::Known(mentions)) => mentions
             .into_iter()
-            .filter_map(|mention| Some((mention.item_id, mention.mri?)))
+            .filter_map(|mention| {
+                let kind = MentionTarget::of(&mention.kind);
+                Some((mention.item_id, (mention.mri?, kind)))
+            })
             .collect(),
         _ => HashMap::new(),
     }
@@ -417,7 +497,7 @@ pub fn mentioned(properties: Option<&str>) -> HashMap<String, String> {
 /// `text` loaded back as a draft for an edit, with the quotes it keeps; `mentioned` names the MRI of each mention by
 /// its `item_id`. `None` when the text has what a draft cannot hold (see the module docs).
 #[must_use]
-pub fn draft_of(text: &RichText, mentioned: &HashMap<String, String>) -> Option<(Draft, Vec<Node>)> {
+pub fn draft_of(text: &RichText, mentioned: &HashMap<String, (String, MentionTarget)>) -> Option<(Draft, Vec<Node>)> {
     if text.truncated {
         return None;
     }
@@ -484,7 +564,7 @@ struct Loader<'a> {
     line: usize,
     /// Whether a break in the line now loaded starts another line; a list's item and a quote's line are one line.
     breaks: bool,
-    mentioned: &'a HashMap<String, String>,
+    mentioned: &'a HashMap<String, (String, MentionTarget)>,
 }
 
 impl Loader<'_> {
@@ -548,11 +628,12 @@ impl Loader<'_> {
             }
             Node::Mention { item_id, text } if link.is_none() => {
                 let (start, end) = self.push(text);
-                let mri = self.mentioned.get(item_id)?;
+                let (mri, kind) = self.mentioned.get(item_id)?;
                 self.draft.mentions.push(MentionRange {
                     start,
                     end,
                     mri: mri.clone(),
+                    kind: *kind,
                 });
             }
             Node::Link { href, children } if link.is_none() => {

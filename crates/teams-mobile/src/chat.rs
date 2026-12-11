@@ -19,8 +19,15 @@
 //!   one at a time. A chat that was marked unread when it opened loses its mark. Once the store shows the new horizon,
 //!   the account tells the chat changed, so the list reads its unread count again.
 //! - **Typing** ([`ChatView::typing_line`]): who is typing, by name.
+//! - **A team's channel** ([`crate::AccountSession::open_channel`]) shows as the desktop's channel view
+//!   (`teams_ui::channel_view`): its posts, each with its own header and its replies summed up under it ([`Replies`]:
+//!   how many, who replied, when the last came), the newest at the bottom. A post's "Reply in thread" opens its thread
+//!   ([`crate::AccountSession::open_thread`]): the post and its replies, written to the post's reply chain. Which post a message
+//!   belongs to is the engine's (`reply_roots`); a message without one recorded is a post. When the channel shows at
+//!   its newest message, its read horizon moves there ([`ChatView::read`]), whatever the switch of read receipts says,
+//!   as Teams marks a channel read when it is opened; a thread moves no horizon. A channel sends no typing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -30,6 +37,7 @@ use teams_app::chat_text::{
 use teams_core::engine::{Action, EngineRequests};
 use teams_core::{ChatListing, NOTES};
 use teams_proto::chat::{RichText, is_call_media, parse_html, with_everyone_shown};
+use teams_proto::reply_chain_id;
 use teams_store::{Message, PageCursor, counts_unread};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -40,12 +48,17 @@ use crate::error::MobileError;
 use crate::reactions::ReactionChip;
 use crate::rich::{Block, Mark, Span, blocks};
 use crate::session::Change;
+use crate::teams::{ChannelInfo, ChannelKind, channel_info};
 use crate::writes::SendNote;
 
 /// How many messages one page holds.
 pub const PAGE: usize = 50;
 /// How many of the newest senders the view watches the presence of.
 pub const SENDERS_WATCHED: usize = 8;
+/// The most repliers a post's summary shows, as the desktop's (`teams_ui::chat_view::channel::REPLIERS`).
+pub const REPLIERS: usize = 3;
+/// The title of a post's thread: the desktop's words.
+pub const THREAD_TITLE: &str = "Thread";
 
 /// Whether read receipts go now: the switch of the settings, read when one is due.
 pub(crate) type Receipts = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -143,6 +156,47 @@ pub struct MessageRow {
     pub note: Option<SendNote>,
     /// A post of the account that is not in the store yet: its id names its outbox row.
     pub pending: bool,
+    /// A channel's post: its replies summed up under it; none without any, and none outside a channel's posts.
+    pub replies: Option<Replies>,
+}
+
+/// A channel post's replies, summed up under it, in the desktop's words.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Replies {
+    pub count: u32,
+    /// "1 reply", "3 replies".
+    pub label: String,
+    /// "Last reply 10:42".
+    pub last: String,
+    /// The faces of the newest repliers, at most [`REPLIERS`], the newest first.
+    pub faces: Vec<Face>,
+}
+
+/// Where a view is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum ViewPlace {
+    Chat,
+    /// A team's channel: its posts.
+    Channel,
+    /// A post's thread in a channel: the post and its replies.
+    Thread,
+}
+
+/// The top of a channel's view, or of a post's thread.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelHeader {
+    /// The channel's id.
+    pub channel: String,
+    /// The channel's name: what the box says it writes in.
+    pub name: String,
+    pub team: String,
+    pub team_name: String,
+    /// The team's face until its picture is read.
+    pub team_initials: String,
+    pub team_colour: u32,
+    pub kind: ChannelKind,
+    /// A thread's post.
+    pub post: Option<String>,
 }
 
 /// What the account can do with a message.
@@ -161,6 +215,7 @@ pub struct MessageActions {
 
 /// One item of the chat's list.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+#[expect(clippy::large_enum_variant, reason = "a UniFFI enum's variant cannot hold a Box")]
 pub enum ChatItem {
     /// A day separator.
     Day {
@@ -185,6 +240,9 @@ pub enum ChatItem {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ChatPage {
     pub header: ChatHeader,
+    pub place: ViewPlace,
+    /// A channel's or a thread's top: `None` in a chat, and while the stored teams do not name the channel.
+    pub channel: Option<ChannelHeader>,
     /// Oldest first.
     pub items: Vec<ChatItem>,
     /// The view holds the chat's first message: nothing is older.
@@ -290,18 +348,85 @@ pub struct ChatView {
     pub(crate) requests: EngineRequests,
     pub(crate) conversation: String,
     pub(crate) teller: Teller,
+    pub(crate) place: Place,
+    /// A channel's team and name, once the stored teams named them.
+    found: Mutex<Option<ChannelInfo>>,
     held: Arc<Mutex<Held>>,
+}
+
+/// Where a view is (see the module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Chat,
+    Channel,
+    Thread { post: String },
 }
 
 impl ChatView {
     pub(crate) fn open(requests: EngineRequests, conversation: String, teller: Teller, rows: &Rows) -> Self {
         rows.opened(&conversation);
+        Self::open_in(requests, conversation, Place::Chat, teller)
+    }
+
+    /// The view of `conversation` in `place`: a chat, a team's channel, or a post's thread in one.
+    pub(crate) fn open_in(requests: EngineRequests, conversation: String, place: Place, teller: Teller) -> Self {
         Self {
             requests,
             conversation,
             teller,
+            place,
+            found: Mutex::new(None),
             held: Arc::default(),
         }
+    }
+
+    /// Where its box writes: a thread's post's reply chain, else the conversation.
+    pub(crate) fn writes_to(&self) -> String {
+        match &self.place {
+            Place::Thread { post } => {
+                reply_chain_id(&self.conversation, post).unwrap_or_else(|| self.conversation.clone())
+            }
+            Place::Chat | Place::Channel => self.conversation.clone(),
+        }
+    }
+
+    /// The channel's team and name, when the view is in a channel and the stored teams name it.
+    pub(crate) async fn channel(&self) -> Result<Option<ChannelInfo>, MobileError> {
+        if self.place == Place::Chat {
+            return Ok(None);
+        }
+        if let Some(found) = self.found.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+            return Ok(Some(found));
+        }
+        let found = channel_info(&self.requests, &self.conversation).await?;
+        found.clone_into(&mut self.found.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(found)
+    }
+
+    /// The post each stored message of the channel belongs to, by message; empty in a chat.
+    async fn roots(&self) -> Result<HashMap<String, String>, MobileError> {
+        if self.place == Place::Chat {
+            return Ok(HashMap::new());
+        }
+        Ok(self
+            .requests
+            .reply_roots(self.conversation.clone())
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// The oldest message a thread's window reads back to: its post, when the store has it and it is older than
+    /// `oldest`. Any other view's is `oldest`.
+    async fn thread_oldest(&self, oldest: Option<(i64, String)>) -> Result<Option<(i64, String)>, MobileError> {
+        let Place::Thread { post } = &self.place else {
+            return Ok(oldest);
+        };
+        let Some(post) = self.requests.message(self.conversation.clone(), post.clone()).await? else {
+            return Ok(oldest);
+        };
+        let at = (post.arrival_time, post.id);
+        Ok(Some(oldest.map_or(at.clone(), |held| held.min(at))))
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -459,8 +584,10 @@ impl ChatView {
         let now_ms = clock.now_ms;
         let clock = clock.clock();
         let (horizon, mark) = self.marked().await?;
-        let oldest = self.held().oldest.clone();
+        let held_oldest = self.held().oldest.clone();
+        let oldest = self.thread_oldest(held_oldest).await?;
         let (messages, next) = self.read_window(oldest.as_ref()).await?;
+        let roots = self.roots().await?;
         {
             let mut held = self.held();
             held.next = next;
@@ -472,10 +599,18 @@ impl ChatView {
         let history_complete = self.requests.history_complete(self.conversation.clone()).await?;
         let beginning = {
             let mut held = self.held();
-            held.beginning |= held.next.is_none() && history_complete == Some(true);
+            let post_held = match &self.place {
+                Place::Thread { post } => messages.iter().any(|message| message.id == *post),
+                Place::Chat | Place::Channel => false,
+            };
+            held.beginning |= post_held || (held.next.is_none() && history_complete == Some(true));
             held.beginning
         };
-        let header = self.header().await?;
+        let channel = self.channel().await?;
+        let header = match &channel {
+            Some(channel) => self.channel_header(channel),
+            None => self.header().await?,
+        };
         let names = self.names(&messages).await;
         self.watch_senders(&messages).await;
         let me = self.requests.me().to_owned();
@@ -487,6 +622,11 @@ impl ChatView {
             .or_else(|| messages.first().map(|message| message.id.clone()));
         let mut oldest_first = messages;
         oldest_first.reverse();
+        let replies = self.replies(&oldest_first, &roots, &names, &clock);
+        let shown: Vec<Message> = oldest_first
+            .into_iter()
+            .filter(|message| self.shows(message, &roots))
+            .collect();
         let items = arrange(
             &Context {
                 conversation: &self.conversation,
@@ -494,12 +634,20 @@ impl ChatView {
                 names: &names,
                 clock: &clock,
                 extras: &extras,
+                place: &self.place,
+                replies: &replies,
             },
-            &oldest_first,
+            &shown,
             (horizon, mark),
         );
         Ok(ChatPage {
             header,
+            place: match self.place {
+                Place::Chat => ViewPlace::Chat,
+                Place::Channel => ViewPlace::Channel,
+                Place::Thread { .. } => ViewPlace::Thread,
+            },
+            channel: channel.map(|channel| self.channel_record(channel)),
             items,
             beginning,
             newest,
@@ -546,10 +694,10 @@ impl ChatView {
     /// # Errors
     /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the write's kind.
     pub async fn read(&self) -> Result<bool, MobileError> {
-        if self.requests.read_only() {
+        if self.requests.read_only() || matches!(self.place, Place::Thread { .. }) {
             return Ok(false);
         }
-        let receipts = (self.teller.receipts)();
+        let receipts = self.place == Place::Channel || (self.teller.receipts)();
         let Some(due) = self.held().claim(self.requests.me(), &self.conversation, receipts) else {
             return Ok(false);
         };
@@ -588,6 +736,106 @@ impl ChatView {
             names.push(person.unwrap_or_else(|| unnamed(&mri).to_owned()));
         }
         chat_text::typing_line(&names)
+    }
+}
+
+impl ChatView {
+    /// Whether the view shows `message`: a chat every one; a channel its posts; a thread its post and its replies.
+    fn shows(&self, message: &Message, roots: &HashMap<String, String>) -> bool {
+        let root = roots.get(&message.id).map_or(message.id.as_str(), String::as_str);
+        match &self.place {
+            Place::Chat => true,
+            Place::Channel => root == message.id,
+            Place::Thread { post } => root == post,
+        }
+    }
+
+    /// The replies of the channel's posts among `messages` (the oldest first), by post: how many (a reply that shows,
+    /// not deleted), who replied, the newest first, and when the last came. None outside a channel's posts.
+    fn replies(
+        &self,
+        messages: &[Message],
+        roots: &HashMap<String, String>,
+        names: &HashMap<String, String>,
+        clock: &Clock,
+    ) -> HashMap<String, Replies> {
+        let mut replies: HashMap<String, (u32, Vec<Face>, i64)> = HashMap::new();
+        if self.place != Place::Channel {
+            return HashMap::new();
+        }
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
+        for message in messages.iter().rev() {
+            let Some(post) = roots.get(&message.id).filter(|post| **post != message.id) else {
+                continue;
+            };
+            let shown = message.delete_time.is_none()
+                && !message.message_type.starts_with("Control/")
+                && !message.message_type.starts_with("ThreadActivity/");
+            if !shown {
+                continue;
+            }
+            let summary = replies
+                .entry(post.clone())
+                .or_insert_with(|| (0, Vec::new(), message.arrival_time));
+            summary.0 += 1;
+            let sender = message.sender.as_deref().unwrap_or_default();
+            if summary.1.len() < REPLIERS && seen.insert((post.as_str(), sender)) {
+                let name = names.get(sender).map(String::as_str);
+                summary.1.push(Face::named(name, unnamed(sender)));
+            }
+        }
+        replies
+            .into_iter()
+            .map(|(post, (count, faces, last))| {
+                let label = if count == 1 {
+                    "1 reply".to_owned()
+                } else {
+                    format!("{count} replies")
+                };
+                let last = format!("Last reply {}", chat_text::message_time(last, clock));
+                (
+                    post,
+                    Replies {
+                        count,
+                        label,
+                        last,
+                        faces,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// The header of a channel's view, or of a post's thread in it.
+    fn channel_header(&self, channel: &ChannelInfo) -> ChatHeader {
+        let name = match &self.place {
+            Place::Thread { .. } => THREAD_TITLE.to_owned(),
+            Place::Chat | Place::Channel => channel.name.clone(),
+        };
+        ChatHeader {
+            name,
+            kind: ChatKind::Other,
+            faces: Vec::new(),
+            partner: None,
+            presence: Presence::Unknown,
+            muted: false,
+        }
+    }
+
+    fn channel_record(&self, channel: ChannelInfo) -> ChannelHeader {
+        ChannelHeader {
+            team_initials: teams_app::chat_text::team_initials(&channel.team_name),
+            team_colour: teams_app::chat_text::team_colour(&channel.team_name),
+            channel: channel.channel,
+            name: channel.name,
+            team: channel.team,
+            team_name: channel.team_name,
+            kind: channel.kind,
+            post: match &self.place {
+                Place::Thread { post } => Some(post.clone()),
+                Place::Chat | Place::Channel => None,
+            },
+        }
     }
 }
 
@@ -705,6 +953,9 @@ struct Context<'a> {
     names: &'a HashMap<String, String>,
     clock: &'a Clock,
     extras: &'a Extras,
+    place: &'a Place,
+    /// A channel's posts' replies, by post.
+    replies: &'a HashMap<String, Replies>,
 }
 
 /// What the page shows besides the stored messages: their reactions, the account's writes on them, and its posts that
@@ -726,8 +977,10 @@ impl Context<'_> {
     fn actions(&self, message: &Message) -> MessageActions {
         let live = !self.extras.read_only && message.delete_time.is_none();
         let own = message.sender.as_deref() == Some(self.me);
+        // in a thread, what is written is a reply already
+        let thread = matches!(self.place, Place::Thread { .. });
         MessageActions {
-            reply: live && message.sender.is_some(),
+            reply: live && message.sender.is_some() && !thread,
             react: live,
             edit: live && own && editable(message),
             delete: live && own,
@@ -753,6 +1006,7 @@ impl Context<'_> {
                     actions: MessageActions::default(),
                     note: Some(note.clone()),
                     pending: true,
+                    replies: None,
                 },
             })
     }
@@ -828,7 +1082,10 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
                 });
             }
             Body::Blocks(blocks) => {
-                let header = new_day || divider || !before.is_some_and(|before| continues(before, message));
+                let header = new_day
+                    || divider
+                    || *context.place == Place::Channel
+                    || !before.is_some_and(|before| continues(before, message));
                 before = Some(message);
                 let name = message.sender.as_ref().and_then(|sender| context.names.get(sender));
                 let sender = name
@@ -848,6 +1105,7 @@ fn arrange(context: &Context<'_>, messages: &[Message], (horizon, mark): (Option
                         actions: context.actions(message),
                         note: context.extras.notes.get(&message.id).cloned(),
                         pending: false,
+                        replies: context.replies.get(&message.id).cloned(),
                     },
                 });
             }

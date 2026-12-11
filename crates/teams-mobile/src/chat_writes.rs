@@ -13,9 +13,14 @@
 //!   from a read or from a delivery of the message, and a delivery may not come.
 //! - **Mentions** ([`ChatView::mention_candidates`]): the chat's work accounts (the account left out) whose name holds what
 //!   was typed after `@`, at most [`PICKER_MAX`], each with their presence, then Everyone in a group chat of at most
-//!   [`EVERYONE_MAX_MEMBERS`] people, as the web client's picker lists them.
+//!   [`EVERYONE_MAX_MEMBERS`] people, as the web client's picker lists them. In a team's channel (or a post's thread
+//!   in one), the people are the team's for a standard channel and the channel's own for a private or a shared one, as
+//!   on the desktop, and after them the channel and its team, by their names, when the name or the word "channel" or
+//!   "team" holds what was typed.
+//! - **In a channel** a post goes to the channel, a thread's reply to its post's reply chain, each with its mentions of
+//!   the channel and of its team ([`crate::compose::message_in`]).
 //! - **Typing** ([`ChatView::typing`]): a transient write, never a stored row, at most once per [`TYPING_EVERY`] per
-//!   chat, and only with the "send typing" switch on.
+//!   chat, and only with the "send typing" switch on. A channel sends none, as on the desktop.
 //! - **Send again** ([`ChatView::resend`]): the engine's explicit resend of a failed row or of a row that an earlier
 //!   session left, which the app asks for only after the user chose it ([`crate::writes`]).
 
@@ -31,27 +36,37 @@ use teams_proto::chat::{ComposeError, EVERYONE_MENTION_NAME, MessageText};
 use teams_proto::is_group_chat_id;
 use teams_store::{Message, OutboxState};
 
-use crate::chat::{ChatView, Extras};
+use crate::chat::{ChatView, Extras, Place};
 use crate::chats::{Face, Presence};
-use crate::compose::{Draft, draft_of, mentioned, message_of, preview_of, quote_of, rich_text_of};
+use crate::compose::{
+    ChannelPlace, Draft, MentionTarget, draft_of, mentioned, message_in, message_of, preview_of, quote_of, rich_text_of,
+};
 use crate::error::MobileError;
 use crate::reactions::{ReactionChoice, chips, quick_reactions};
+use crate::teams::{ChannelInfo, ChannelKind};
 use crate::writes::notes_of;
 
 /// When each chat of a session last sent typing.
 pub(crate) type Typed = Arc<Mutex<HashMap<String, Instant>>>;
 
-/// Someone the mention picker offers: a member of the chat by MRI, or everyone in a group chat (by the chat's id).
+/// Someone the mention picker offers: a member of the chat by MRI, everyone in a group chat (by the chat's id), or a
+/// channel or its team (by its id).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Candidate {
     pub mri: String,
     pub name: String,
-    /// What shows under the name: Everyone's label.
+    /// What shows under the name: Everyone's label, or what a channel's or a team's mention does.
     pub detail: Option<String>,
     pub face: Face,
     pub presence: Presence,
-    pub everyone: bool,
+    /// What the mention names.
+    pub kind: MentionTarget,
 }
+
+/// What the picker says under a channel. No capture showed the web client's words.
+pub const CHANNEL_LABEL: &str = "Notify everyone in this channel";
+/// What the picker says under a team.
+pub const TEAM_LABEL: &str = "Notify everyone in this team";
 
 /// What the box shows over its text while it writes a reply.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -137,6 +152,32 @@ impl ChatView {
         Ok(())
     }
 
+    /// The channel and the team that a message written here may mention; `None` in a chat, and in a channel that the
+    /// stored teams do not name.
+    async fn place_of(&self) -> Result<Option<ChannelPlace>, MobileError> {
+        Ok(self.channel().await?.map(|channel| ChannelPlace {
+            channel: channel.channel,
+            team: channel.team,
+        }))
+    }
+
+    /// The people the picker may offer here, each with the name that a read gave: a standard channel's are its
+    /// team's (the engine keeps no channel's members), else the conversation's members, named by a lookup.
+    async fn people(&self, channel: Option<&ChannelInfo>) -> Result<Vec<(String, Option<String>)>, MobileError> {
+        if let Some(channel) = channel.filter(|channel| channel.kind == ChannelKind::Standard) {
+            let roster = self.requests.team_roster(channel.team.clone()).await?;
+            return Ok(roster
+                .into_iter()
+                .map(|member| {
+                    let name = Some(member.name).filter(|name| !name.trim().is_empty());
+                    (member.mri, name)
+                })
+                .collect());
+        }
+        let members = self.requests.members(self.conversation.clone()).await?;
+        Ok(members.into_iter().map(|member| (member.mri, None)).collect())
+    }
+
     /// The reactions of `messages`, the account's writes on them and its posts not in the store yet
     /// ([`crate::writes`]); `now_ms` is the time now.
     pub(crate) async fn extras(&self, messages: &[Message], now_ms: i64) -> Result<Extras, MobileError> {
@@ -168,7 +209,15 @@ impl ChatView {
             .iter()
             .map(|row| row.id)
             .collect();
-        let notes = notes_of(&rows, &earlier, messages, now_ms);
+        let mut notes = notes_of(&rows, &earlier, messages, now_ms);
+        let chain = self.writes_to();
+        if chain != self.conversation {
+            // a thread's posts not stored yet are its chain's rows; the channel's are new posts
+            let replies = self.requests.outbox_unsettled_and_later(chain).await?;
+            let in_thread = notes_of(&replies, &earlier, messages, now_ms);
+            notes.on_messages.extend(in_thread.on_messages);
+            notes.pending = in_thread.pending;
+        }
         extras.notes = notes.on_messages;
         extras.pending = notes
             .pending
@@ -197,11 +246,12 @@ impl ChatView {
             }
             None => Vec::new(),
         };
-        let text = message_of(&draft, &quotes)
+        let place = self.place_of().await?;
+        let text = message_in(&draft, &quotes, place.as_ref())
             .map_err(|error| refused(&error))?
             .ok_or_else(empty)?;
         self.write(Action::Send {
-            conversation: self.conversation.clone(),
+            conversation: self.writes_to(),
             text,
         })
         .await
@@ -242,7 +292,8 @@ impl ChatView {
                     reason: "This message can't be edited here.".to_owned(),
                 }
             })?;
-        let text = message_of(&draft, &quotes)
+        let place = self.place_of().await?;
+        let text = message_in(&draft, &quotes, place.as_ref())
             .map_err(|error| refused(&error))?
             .ok_or_else(empty)?;
         self.write(Action::Edit {
@@ -318,13 +369,27 @@ impl ChatView {
     pub async fn mention_candidates(&self, query: String) -> Result<Vec<Candidate>, MobileError> {
         let me = self.requests.me().to_owned();
         let query = query.to_lowercase();
-        let members = self.requests.members(self.conversation.clone()).await?;
+        let channel = self.channel().await?;
+        let members = self.people(channel.as_ref()).await?;
         let people: Vec<&str> = members
             .iter()
-            .map(|member| member.mri.as_str())
+            .map(|(mri, _)| mri.as_str())
             .filter(|mri| *mri != me && mri.starts_with("8:orgid:"))
             .collect();
-        let names = self.member_names(&people).await;
+        let looked: Vec<&str> = members
+            .iter()
+            .filter(|(mri, name)| people.contains(&mri.as_str()) && name.is_none())
+            .map(|(mri, _)| mri.as_str())
+            .collect();
+        let mut looked_up = looked.iter().copied().zip(self.member_names(&looked).await);
+        let names: Vec<String> = members
+            .iter()
+            .filter(|(mri, _)| people.contains(&mri.as_str()))
+            .map(|(_, name)| match name {
+                Some(name) => name.clone(),
+                None => looked_up.next().map(|(_, name)| name).unwrap_or_default(),
+            })
+            .collect();
         let mut found = Vec::new();
         for (mri, name) in people.iter().zip(names) {
             if found.len() == PICKER_MAX {
@@ -343,7 +408,7 @@ impl ChatView {
                 name,
                 detail: None,
                 presence,
-                everyone: false,
+                kind: MentionTarget::Person,
             });
         }
         let everyone = is_group_chat_id(&self.conversation)
@@ -356,16 +421,21 @@ impl ChatView {
                 detail: Some(EVERYONE_LABEL.to_owned()),
                 face: Face::of(EVERYONE_MENTION_NAME),
                 presence: Presence::Unknown,
-                everyone: true,
+                kind: MentionTarget::Everyone,
             });
         }
+        found.extend(
+            channel
+                .map(|channel| places_offered(&channel, &query))
+                .unwrap_or_default(),
+        );
         Ok(found)
     }
 
     /// Tells the chat that the account types, at most once per [`TYPING_EVERY`], only while the "send typing" switch
     /// is on; a signal that fails is dropped. Whether one went.
     pub async fn typing(&self) -> bool {
-        if self.requests.read_only() || !(self.teller.typing)() {
+        if self.requests.read_only() || self.place != Place::Chat || !(self.teller.typing)() {
             return false;
         }
         {
@@ -397,6 +467,41 @@ impl ChatView {
         self.requests.resend(row).await?;
         Ok(())
     }
+}
+
+/// The channel and its team as the picker offers them for `query` (lower case): each when its name, or the word
+/// "channel" or "team", holds it.
+fn places_offered(channel: &ChannelInfo, query: &str) -> Vec<Candidate> {
+    let offer = |mri: &str, name: &str, word: &str, detail: &str, kind| {
+        let wanted = name.to_lowercase().contains(query) || word.contains(query);
+        wanted.then(|| Candidate {
+            mri: mri.to_owned(),
+            name: name.to_owned(),
+            detail: Some(detail.to_owned()),
+            face: Face::of(name),
+            presence: Presence::Unknown,
+            kind,
+        })
+    };
+    [
+        offer(
+            &channel.channel,
+            &channel.name,
+            "channel",
+            CHANNEL_LABEL,
+            MentionTarget::Channel,
+        ),
+        offer(
+            &channel.team,
+            &channel.team_name,
+            "team",
+            TEAM_LABEL,
+            MentionTarget::Team,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// The text of a message post's draft for a new chat ([`crate::new_chat`]).

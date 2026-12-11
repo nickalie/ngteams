@@ -36,6 +36,7 @@ use crate::models::Models;
 use crate::team_menu::TeamChoice;
 use crate::theme::Palette;
 use crate::trace::{TraceLine, ViewTrace};
+pub(crate) use teams_app::chat_text::team_colour;
 
 /// A channel row's height, px.
 pub const CHANNEL_HEIGHT: f32 = 32.0;
@@ -636,20 +637,4 @@ impl TeamsList {
             }))
             .into_any_element()
     }
-}
-
-/// The colour of a team's initials: one of the service's by its name, the same for a name each time.
-pub(crate) fn team_colour(name: &str) -> u32 {
-    const COLOURS: [u32; 8] = [
-        0x0020_8c5c,
-        0x0014_8a8f,
-        0x0077_4dff,
-        0x00e6_1a3a,
-        0x0000_6fe6,
-        0x00d6_10a9,
-        0x0066_6666,
-        0x00c8_5a00,
-    ];
-    let sum: usize = name.bytes().map(usize::from).sum();
-    COLOURS[sum % COLOURS.len()]
 }

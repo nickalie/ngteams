@@ -18,7 +18,7 @@ use support::own_server::{self, OwnServer, PASSWORD};
 use support::{TestResult, block_on, config, within, xor_platform};
 use teams_mobile::{
     AccountSession, Again, ChatItem, ChatPage, ChatView, ClockRecord, Draft, FirstRunChoices, LinkRange, Mark,
-    MarkRange, MentionRange, MessageRow, Mobile, MobileError, OwnServerForm, OwnSignInEnd,
+    MarkRange, MentionRange, MentionTarget, MessageRow, Mobile, MobileError, OwnServerForm, OwnSignInEnd,
 };
 use teams_store::Message;
 
@@ -191,6 +191,7 @@ fn sends_marks_links_and_a_mention(world: &World, view: &ChatView, chat: &str) -
             start: 3,
             end: 15,
             mri: peer_mri.clone(),
+            kind: MentionTarget::Person,
         }],
         links: vec![LinkRange {
             start: 26,
@@ -363,6 +364,7 @@ fn the_mention_picker_offers_the_members_and_everyone_in_a_group() -> TestResult
             start: 0,
             end: 8,
             mri: group.clone(),
+            kind: MentionTarget::Everyone,
         }],
         ..draft("Everyone look")
     };

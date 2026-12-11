@@ -33,11 +33,14 @@ sealed interface Loaded {
 /**
  * The pictures of messages: read through the engine's download path ([ChatSource.picture], which keeps them for the
  * run and on disk), decoded off the main thread at about the size they are drawn at (a photo's original is far
- * bigger), and kept decoded while they fit [KEPT_BYTES].
+ * bigger), and kept decoded while they fit [KEPT_BYTES]. [readPicture] reads one by its key: a message picture's
+ * `src`, or a team's id ([ChatSource.teamPicture]).
  */
 class Pictures(
-    private val source: ChatSource,
+    private val readPicture: suspend (String) -> Picture?,
 ) {
+    constructor(source: ChatSource) : this(source::picture)
+
     private val kept =
         object : LruCache<String, ImageBitmap>(KEPT_BYTES) {
             override fun sizeOf(
@@ -58,7 +61,7 @@ class Pictures(
     /** Reads [src]: a read that fails on the way is not kept, so a later look reads it again. */
     private suspend fun read(src: String): Loaded =
         try {
-            decode(src, source.picture(src))
+            decode(src, readPicture(src))
         } catch (_: MobileException) {
             Loaded.Failed
         }

@@ -81,7 +81,7 @@ RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 CLASSES=(FirstRunE2eTest SignInFormE2eTest RotationFirstE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest
   LaterSignInE2eTest RotationLaterE2eTest FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest
   ChatsE2eTest ChatScenariosE2eTest ChatsRestartE2eTest ComposerE2eTest ComposerScenariosE2eTest ComposerToolsE2eTest
-  ComposerDraftsE2eTest QueuedSendE2eTest QueuedSendRestartE2eTest MicrosoftSignInE2eTest MicrosoftSignInScenariosE2eTest
+  ComposerDraftsE2eTest ChannelsE2eTest QueuedSendE2eTest QueuedSendRestartE2eTest MicrosoftSignInE2eTest MicrosoftSignInScenariosE2eTest
   MicrosoftSignInRestartE2eTest MicrosoftChatsFailedE2eTest HarnessReachE2eTest MicrosoftSignInCertificateE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"

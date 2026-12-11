@@ -67,12 +67,15 @@ fn items(conversation: &str, messages: &[Message], marked: (Option<i64>, Option<
     let names = HashMap::from([(BEN.to_owned(), "Ben Bee".to_owned())]);
     let clock = clock();
     let extras = Extras::default();
+    let replies = HashMap::new();
     let context = Context {
         conversation,
         me: ME,
         names: &names,
         clock: &clock,
         extras: &extras,
+        place: &crate::chat::Place::Chat,
+        replies: &replies,
     };
     arrange(&context, messages, marked)
 }

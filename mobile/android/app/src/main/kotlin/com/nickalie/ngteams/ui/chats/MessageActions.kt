@@ -145,7 +145,7 @@ interface MessageMenu {
 
 /**
  * The long press's sheet: the quick reactions and "More reactions" on top, then the actions that apply to [message]:
- * Reply, Edit, Copy text, Delete (in red).
+ * Reply (a channel post's "Reply in thread"), Edit, Copy text, Delete (in red).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -153,6 +153,7 @@ internal fun MessageSheet(
     message: MessageRow,
     quick: List<ReactionChoice>,
     menu: MessageMenu,
+    replyWords: Int = R.string.message_reply,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
@@ -198,7 +199,7 @@ internal fun MessageSheet(
             HorizontalDivider(color = colors.outline)
         }
         val actions = message.actions
-        if (actions.reply) SheetAction(Glyphs.Reply, R.string.message_reply, "sheet-reply", onClick = menu::reply)
+        if (actions.reply) SheetAction(Glyphs.Reply, replyWords, "sheet-reply", onClick = menu::reply)
         if (actions.edit) SheetAction(Glyphs.Pencil, R.string.message_edit, "sheet-edit", onClick = menu::edit)
         if (!message.pending) SheetAction(Glyphs.Copy, R.string.message_copy, "sheet-copy", onClick = menu::copy)
         if (actions.delete) {

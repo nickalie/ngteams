@@ -7,6 +7,7 @@
 //! app's executor, and a cancelled pull loses no change. When the session stops, the pump stops the engine and waits for
 //! its thread; a pull then gets [`MobileError::Stopped`] once the queue is empty.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use teams_auth::session::SignedOut;
@@ -15,10 +16,11 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
-use crate::chat::{ChatView, ClockRecord, Receipts, Teller};
+use crate::chat::{ChatView, ClockRecord, Place, Receipts, Teller};
 use crate::chats::{self, ChatList, Rows};
 use crate::error::MobileError;
 use crate::mobile::AccountInfo;
+use crate::teams::{self, TeamList};
 
 /// What changed in an account: the app asks the account again for what it shows.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -90,6 +92,7 @@ pub(crate) fn change_of(event: &Event) -> Option<Change> {
             })
         }
         Event::Teams => Some(Change::Teams),
+        Event::Failed { during, .. } if *during == teams_core::READING_TEAMS => Some(Change::Teams),
         Event::Presence { mri, .. } => Some(Change::Presence { mri: mri.clone() }),
         Event::Profile { mri } => Some(Change::Person { mri: mri.clone() }),
         _ => None,
@@ -112,6 +115,8 @@ pub struct AccountSession {
     /// The queue of the changes, for a change that the facade tells itself; weak, so the queue ends with the pump.
     told: mpsc::WeakUnboundedSender<Change>,
     runtime: Handle,
+    /// The last read of the teams failed: set by the pump, cleared when the teams changed.
+    teams_failed: Arc<AtomicBool>,
 }
 
 /// A message's picture, as the engine's download path read it.
@@ -136,7 +141,12 @@ impl AccountSession {
         let requests = engine.requests();
         let state = signed_out.clone();
         let rows = Arc::new(Rows::default());
-        let pump = runtime.spawn(pump(engine, signed_out, queue, stopped, Arc::clone(&rows)));
+        let teams_failed = Arc::new(AtomicBool::new(false));
+        let watched = Watched {
+            rows: Arc::clone(&rows),
+            teams_failed: Arc::clone(&teams_failed),
+        };
+        let pump = runtime.spawn(pump(engine, signed_out, queue, stopped, watched));
         Self {
             info: AccountInfo { running: true, ..info },
             requests,
@@ -150,6 +160,17 @@ impl AccountSession {
             typed: Arc::default(),
             told: queue_handle,
             runtime: runtime.clone(),
+            teams_failed,
+        }
+    }
+
+    fn teller(&self) -> Teller {
+        Teller {
+            receipts: Arc::clone(&self.receipts),
+            typing: Arc::clone(&self.typing),
+            typed: Arc::clone(&self.typed),
+            told: self.told.clone(),
+            runtime: self.runtime.clone(),
         }
     }
 
@@ -239,18 +260,54 @@ impl AccountSession {
     /// Opens the chat `id` ([`crate::chat`]).
     #[must_use]
     pub fn open_chat(&self, id: String) -> Arc<ChatView> {
-        Arc::new(ChatView::open(
+        Arc::new(ChatView::open(self.requests.clone(), id, self.teller(), &self.rows))
+    }
+
+    /// The teams list ([`crate::teams`]).
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the read's kind.
+    pub async fn teams(&self) -> Result<TeamList, MobileError> {
+        teams::list(&self.requests, self.teams_failed.load(Ordering::SeqCst)).await
+    }
+
+    /// Opens the team's channel `id`: its posts, as a [`ChatView`] in a channel ([`crate::chat`]).
+    #[must_use]
+    pub fn open_channel(&self, id: String) -> Arc<ChatView> {
+        Arc::new(ChatView::open_in(
             self.requests.clone(),
             id,
-            Teller {
-                receipts: Arc::clone(&self.receipts),
-                typing: Arc::clone(&self.typing),
-                typed: Arc::clone(&self.typed),
-                told: self.told.clone(),
-                runtime: self.runtime.clone(),
-            },
-            &self.rows,
+            Place::Channel,
+            self.teller(),
         ))
+    }
+
+    /// Opens the thread of the post `post` in the team's channel `channel`: the post and its replies, its box writing to
+    /// the post's reply chain ([`crate::chat`]).
+    #[must_use]
+    pub fn open_thread(&self, channel: String, post: String) -> Arc<ChatView> {
+        Arc::new(ChatView::open_in(
+            self.requests.clone(),
+            channel,
+            Place::Thread { post },
+            self.teller(),
+        ))
+    }
+
+    /// The picture of the team `team`, read through the engine (the service makes one for a team that set none);
+    /// `None` for a team that the stored teams do not name or that has none.
+    ///
+    /// # Errors
+    /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] (the next ask reads again).
+    pub async fn team_picture(&self, team: String) -> Result<Option<Picture>, MobileError> {
+        let Some(ask) = teams::picture_ask(&self.requests, &team).await? else {
+            return Ok(None);
+        };
+        let picture = self.requests.team_picture(ask).await?;
+        Ok(picture.map(|picture| Picture {
+            bytes: picture.bytes.clone(),
+            mime: format!("image/{}", picture.format.extension().replace("jpg", "jpeg")),
+        }))
     }
 
     /// The picture of a message's image `src`, read through the engine's download path (kept for the run and cached
@@ -296,7 +353,7 @@ async fn pump(
     mut signed_out: Option<watch::Receiver<Option<SignedOut>>>,
     queue: mpsc::UnboundedSender<Change>,
     mut stopped: oneshot::Receiver<()>,
-    rows: Arc<Rows>,
+    watched: Watched,
 ) {
     loop {
         tokio::select! {
@@ -311,7 +368,7 @@ async fn pump(
             event = engine.next_event() => {
                 let Some(event) = event else { break };
                 if let Some(change) = change_of(&event) {
-                    rows.note(&change);
+                    watched.note(&event, &change);
                     if queue.send(change).is_err() {
                         break;
                     }
@@ -320,6 +377,23 @@ async fn pump(
         }
     }
     let _ = tokio::task::spawn_blocking(move || engine.shutdown()).await;
+}
+
+/// What the pump keeps up to date besides the queue: the chat list's rows, and whether the teams could not be read.
+struct Watched {
+    rows: Arc<Rows>,
+    teams_failed: Arc<AtomicBool>,
+}
+
+impl Watched {
+    fn note(&self, event: &Event, change: &Change) {
+        self.rows.note(change);
+        match event {
+            Event::Teams => self.teams_failed.store(false, Ordering::SeqCst),
+            Event::Failed { .. } if *change == Change::Teams => self.teams_failed.store(true, Ordering::SeqCst),
+            _ => {}
+        }
+    }
 }
 
 /// Whether the session signed out: `false` when its state can no longer change.

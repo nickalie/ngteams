@@ -17,6 +17,7 @@ import com.nickalie.ngteams.core.ffi.Draft
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.PersonChoice
 import com.nickalie.ngteams.core.ffi.Picture
+import com.nickalie.ngteams.core.ffi.TeamList
 import java.util.TimeZone
 
 /** What the chat screens read of a running account: the facade's session, or a fake in a test. */
@@ -29,6 +30,21 @@ interface ChatSource {
     fun open(id: String): ChatViewInterface
 
     suspend fun picture(src: String): Picture?
+
+    /** The teams list. */
+    suspend fun teams(): TeamList
+
+    /** The team's channel [id]: its posts. */
+    fun openChannel(id: String): ChatViewInterface
+
+    /** The thread of the post [post] in the channel [channel]. */
+    fun openThread(
+        channel: String,
+        post: String,
+    ): ChatViewInterface
+
+    /** The picture of the team [team], when it has one. */
+    suspend fun teamPicture(team: String): Picture?
 
     /** Who New message's "To:" line offers for [query]. */
     suspend fun findPeople(
@@ -62,6 +78,9 @@ class LiveAccount(
 
     /** The pictures of its messages, decoded. */
     val pictures = Pictures(source)
+
+    /** The pictures of its teams, by team, decoded. */
+    val teamPictures = Pictures(source::teamPicture)
 
     /** The listed chats with anything unread, as the last load of the list counted them. */
     var unreadChats by mutableLongStateOf(0L)

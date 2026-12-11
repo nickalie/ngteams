@@ -111,6 +111,7 @@ fn a_mention_names_its_mri_and_shows_its_name() {
         start: 3,
         end: 14,
         mri: SAM.to_owned(),
+        kind: MentionTarget::Person,
     }];
     let text = message_of(&mention, &[])
         .ok()
@@ -171,11 +172,13 @@ fn an_overlapping_mention_or_link_is_left_out() {
             start: 0,
             end: 3,
             mri: SAM.to_owned(),
+            kind: MentionTarget::Person,
         },
         MentionRange {
             start: 2,
             end: 5,
             mri: SAM.to_owned(),
+            kind: MentionTarget::Person,
         },
     ];
     overlap.links = vec![LinkRange {
@@ -249,6 +252,7 @@ fn a_sent_message_loads_back_as_the_same_draft() {
         start: 3,
         end: 14,
         mri: SAM.to_owned(),
+        kind: MentionTarget::Person,
     }];
     sent.links = vec![LinkRange {
         start: 19,
@@ -261,10 +265,10 @@ fn a_sent_message_loads_back_as_the_same_draft() {
         mark: Mark::Bold,
     }];
     let text = message_of(&sent, &[]).ok().flatten().unwrap_or_else(|| unreachable!());
-    let mentioned: HashMap<String, String> = text
+    let mentioned: HashMap<String, (String, MentionTarget)> = text
         .mentioned()
         .iter()
-        .map(|(id, mri)| (id.clone(), mri.as_str().to_owned()))
+        .map(|(id, mri)| (id.clone(), (mri.as_str().to_owned(), MentionTarget::Person)))
         .collect();
     let (loaded, quotes) = draft_of(&parse_html(text.html()), &mentioned).unwrap_or_else(|| unreachable!());
     assert_eq!(loaded, sent);
@@ -305,7 +309,10 @@ fn the_mentions_of_a_message_come_from_its_properties() {
     let properties = format!(
         r#"{{"mentions":"[{{\"@type\":\"http://schema.skype.com/Mention\",\"itemid\":0,\"mri\":\"{SAM}\",\"mentionType\":\"person\",\"displayName\":\"Sam\"}}]"}}"#
     );
-    assert_eq!(mentioned(Some(&properties)).get("0").map(String::as_str), Some(SAM));
+    assert_eq!(
+        mentioned(Some(&properties)).get("0").map(|(mri, _)| mri.as_str()),
+        Some(SAM)
+    );
     assert!(mentioned(None).is_empty());
     assert!(mentioned(Some("not json")).is_empty());
     assert!(mentioned(Some(r#"{"mentions":7}"#)).is_empty());
@@ -328,6 +335,7 @@ fn an_at_that_starts_a_word_opens_the_picker() {
         start: 0,
         end: 12,
         mri: SAM.to_owned(),
+        kind: MentionTarget::Person,
     }];
     assert_eq!(mention_query(&crossed, 5), None);
     assert_eq!(mention_query(&crossed, 15).map(|found| found.at), Some(13));

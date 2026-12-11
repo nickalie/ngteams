@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.nickalie.ngteams.R
@@ -39,6 +40,8 @@ internal class ChatWrites(
     private val composer: ComposerState,
     private val scope: CoroutineScope,
     private val context: Context,
+    /** In a channel's posts: opens a post's thread, where a reply goes. */
+    private val onThread: ((String) -> Unit)? = null,
 ) : ComposerActions,
     MessageTaps {
     /** The message whose long-press sheet shows. */
@@ -83,6 +86,10 @@ internal class ChatWrites(
         key: String,
     ) = write { view.react(message.id, key) }
 
+    override fun thread(message: MessageRow) {
+        if (!message.pending) onThread?.invoke(message.id)
+    }
+
     override fun sendAgain(note: SendNote) {
         if (note.again == Again.AFTER_WARNING) {
             warning = note
@@ -106,7 +113,12 @@ internal class ChatWrites(
 
             override fun reply() {
                 sheet = null
-                write { composer.mode = Mode.Reply(view.replying(message.id)) }
+                val thread = onThread
+                if (thread != null) {
+                    thread(message.id)
+                } else {
+                    write { composer.mode = Mode.Reply(view.replying(message.id)) }
+                }
             }
 
             override fun edit() {
@@ -174,7 +186,8 @@ internal class ChatWrites(
     @Composable
     fun Overlays() {
         val quick by produceState(emptyList(), view) { value = view.quickReactions() }
-        sheet?.let { MessageSheet(it, quick, menu(it)) }
+        val reply = if (onThread != null) R.string.message_reply_thread else R.string.message_reply
+        sheet?.let { MessageSheet(it, quick, menu(it), reply) }
         picking?.let { message ->
             val mine =
                 message.reactions
@@ -194,10 +207,14 @@ internal class ChatWrites(
 internal fun rememberChatWrites(
     view: ChatViewInterface,
     composer: ComposerState,
+    onThread: ((String) -> Unit)? = null,
 ): ChatWrites {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    return remember(view, composer) { ChatWrites(view, composer, scope, context) }
+    val thread = onThread?.let { rememberUpdatedState(it) }
+    return remember(view, composer, thread != null) {
+        ChatWrites(view, composer, scope, context, thread?.let { state -> { post -> state.value(post) } })
+    }
 }
 
 /** A message's text as plain text: its lines, each block on its own line. */

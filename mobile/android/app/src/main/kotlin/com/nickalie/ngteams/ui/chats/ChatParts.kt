@@ -70,6 +70,7 @@ import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
 import com.nickalie.ngteams.core.ffi.Presence
 import com.nickalie.ngteams.core.ffi.SendNote
+import com.nickalie.ngteams.core.ffi.ViewPlace
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.delay
@@ -128,12 +129,23 @@ internal fun Header(
 internal fun Top(
     history: History,
     modifier: Modifier = Modifier,
+    place: ViewPlace = ViewPlace.CHAT,
 ) {
+    // a thread starts at its post, which shows on top: no line, as on the desktop
+    if (place == ViewPlace.THREAD && history == History.Beginning) return
     val words =
         when (history) {
-            History.More, History.Loading -> R.string.chat_loading_older
-            History.Nothing -> R.string.chat_no_older
-            History.Beginning -> R.string.chat_beginning
+            History.More, History.Loading -> {
+                R.string.chat_loading_older
+            }
+
+            History.Nothing -> {
+                R.string.chat_no_older
+            }
+
+            History.Beginning -> {
+                if (place == ViewPlace.CHANNEL) R.string.channel_beginning else R.string.chat_beginning
+            }
         }
     CenteredLine(stringResource(words), modifier.testTag("chat-top-${history.name.lowercase()}"))
 }
@@ -170,9 +182,12 @@ internal fun NewMessages(
     }
 }
 
-/** What a message's own controls do: the long press, a reaction chip, and "Send again". */
+/** What a message's own controls do: the long press, a reaction chip, "Send again", and a channel post's thread. */
 internal interface MessageTaps {
     fun open(message: MessageRow)
+
+    /** A channel post's "Reply" or its replies' summary: its thread. */
+    fun thread(message: MessageRow) = Unit
 
     fun react(
         message: MessageRow,

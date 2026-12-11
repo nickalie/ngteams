@@ -266,6 +266,24 @@ pub fn initials_colour(name: &str) -> u8 {
     u8::try_from(sum % 6).unwrap_or(0)
 }
 
+/// The colour (`0xRRGGBB`) of a team's face while it has no picture: one of Teams' eight, the same name, the same
+/// colour.
+#[must_use]
+pub fn team_colour(name: &str) -> u32 {
+    const COLOURS: [u32; 8] = [
+        0x0020_8c5c,
+        0x0014_8a8f,
+        0x0077_4dff,
+        0x00e6_1a3a,
+        0x0000_6fe6,
+        0x00d6_10a9,
+        0x0066_6666,
+        0x00c8_5a00,
+    ];
+    let sum: usize = name.bytes().map(usize::from).sum();
+    COLOURS[sum % COLOURS.len()]
+}
+
 /// The other one a 1:1 chat's id names (`19:<oid>_<oid>@unq.gbl.spaces`), as a work account's MRI, when one of the
 /// two is `me`.
 #[must_use]

@@ -90,7 +90,8 @@ fun MobileException.shown(): String =
     }
 
 /**
- * The compose box under a chat's messages, as the desktop's: a rounded box with "Type a message", Format (the format
+ * The compose box under a chat's messages, as the desktop's: a rounded box with "Type a message" (or [placeholder]: a
+ * channel's "Message in <channel>", a thread's "Reply in thread"), Format (the format
  * bar over the box: Bold, Italic, Underline, Strikethrough, the bulleted and numbered lists, Quote, Insert link and
  * Code), Emoji (the emoji picker) and Send, the brand line along its foot while it has the focus. A reply or an edit
  * shows its bar over the box with a close mark. An `@` that starts a word opens the mention picker over the box: a tap
@@ -103,6 +104,7 @@ fun Composer(
     state: ComposerState,
     actions: ComposerActions,
     modifier: Modifier = Modifier,
+    placeholder: String? = null,
 ) {
     val scope = rememberCoroutineScope()
     var offered by remember { mutableStateOf<List<Candidate>>(emptyList()) }
@@ -157,7 +159,7 @@ fun Composer(
         }
         ModeBar(state)
         Box(modifier = Modifier.fillMaxWidth()) {
-            ComposeBox(state, onSend = send)
+            ComposeBox(state, onSend = send, placeholder = placeholder)
         }
     }
 }
@@ -272,6 +274,7 @@ private fun MentionPicker(
 private fun ComposeBox(
     state: ComposerState,
     onSend: () -> Unit,
+    placeholder: String?,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = LocalTeamsPalette.current
@@ -311,7 +314,7 @@ private fun ComposeBox(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            ComposeField(state, focus, Modifier.weight(1f))
+            ComposeField(state, focus, placeholder, Modifier.weight(1f))
             EmojiAndSend(state, onEmoji = { picking = true }, onSend = onSend)
         }
     }
@@ -366,6 +369,7 @@ private fun EmojiAndSend(
 private fun ComposeField(
     state: ComposerState,
     focus: MutableInteractionSource,
+    placeholder: String?,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -388,7 +392,7 @@ private fun ComposeField(
             Box {
                 if (state.value.text.isEmpty() && state.kinds.kindAt(0) == LineKind.PARAGRAPH) {
                     Text(
-                        text = stringResource(R.string.compose_placeholder),
+                        text = placeholder ?: stringResource(R.string.compose_placeholder),
                         style = MaterialTheme.typography.bodyLarge,
                         color = LocalTeamsPalette.current.mutedForeground,
                         maxLines = 1,

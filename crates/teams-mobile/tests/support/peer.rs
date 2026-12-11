@@ -7,9 +7,12 @@ use teams_app::signin;
 use teams_auth::authz::Region;
 use teams_auth::secrets::{MemorySecretStore, Secret};
 use teams_core::engine::{Action, EngineRequests};
-use teams_core::{CallFloor, ChatHistory, Transient, account};
+use teams_core::{CallFloor, ChannelDraft, ChatHistory, Transient, account};
 use teams_proto::chat::{MessageText, Node, RichText};
-use teams_proto::{Mri, PastedFormat, PastedPicture, sent_picture};
+use teams_proto::{
+    ChannelLayout, Mri, NewChannel, NewChannelKind, NewTeam, PastedFormat, PastedPicture, TeamRole, TeamWrite,
+    reply_chain_id, sent_picture,
+};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -157,6 +160,54 @@ impl Peer {
             }),
         )?;
         Ok(())
+    }
+
+    /// A new team named `name`, with its "General" channel, and the users of object ids `others` on it as members; its
+    /// thread (the General channel's id) and its group.
+    pub fn make_team(&self, name: &str, others: &[&str]) -> Result<(String, String)> {
+        let create = TeamWrite::Create(NewTeam {
+            name: name.to_owned(),
+            description: format!("{name}'s made-up people"),
+            first_channel: "General".to_owned(),
+            public: false,
+        });
+        let written = futures_executor::block_on(self.requests.team_write(create, None))?;
+        let (team, group) = written.created.ok_or("the new team")?;
+        let group = group.ok_or("the new team's group")?;
+        let add = TeamWrite::AddMembers {
+            team: team.clone(),
+            group: group.clone(),
+            members: others
+                .iter()
+                .map(|other| (Mri::new(format!("8:orgid:{other}")), TeamRole::Member))
+                .collect(),
+        };
+        futures_executor::block_on(self.requests.team_write(add, None))?;
+        Ok((team, group))
+    }
+
+    /// A new standard channel named `name` in the team `team` of group `group`, shown to everyone; its thread.
+    pub fn make_channel(&self, team: &str, group: &str, name: &str) -> Result<String> {
+        let draft = ChannelDraft {
+            channel: NewChannel {
+                team: team.to_owned(),
+                group: group.to_owned(),
+                mailbox: None,
+                name: name.to_owned(),
+                description: format!("About {name}"),
+                kind: NewChannelKind::Standard,
+                layout: ChannelLayout::Threads,
+            },
+            show_by_default: true,
+        };
+        let made = futures_executor::block_on(self.requests.create_channel(draft))?;
+        Ok(made.thread.ok_or("the new channel's thread")?)
+    }
+
+    /// Sends `text` as a reply to the post `post` of the channel `channel`; its id.
+    pub fn reply(&self, channel: &str, post: &str, text: &str) -> Result<String> {
+        let chain = reply_chain_id(channel, post).ok_or("the post's reply chain")?;
+        self.send(&chain, text)
     }
 
     /// The engine's requests, for the harness's other actions of the peer.

@@ -39,6 +39,9 @@ import com.nickalie.ngteams.ui.chats.CountUnread
 import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.chats.NEW_CHAT
 import com.nickalie.ngteams.ui.chats.NewChatScreen
+import com.nickalie.ngteams.ui.chats.Target
+import com.nickalie.ngteams.ui.chats.backFrom
+import com.nickalie.ngteams.ui.chats.threadTarget
 import com.nickalie.ngteams.ui.compose.ComposerState
 import com.nickalie.ngteams.ui.compose.KeptDrafts
 import com.nickalie.ngteams.ui.signin.ActivityPages
@@ -160,7 +163,10 @@ fun Start(
     }
 }
 
-/** The chat [open] of the shown account, or New message in its place; [onOpen] opens another one, or none. */
+/**
+ * The chat, channel or thread [open] of the shown account ([com.nickalie.ngteams.ui.chats.Target]), or New message in
+ * its place; [onOpen] opens another one, or none. "Back" from a thread shows its channel again.
+ */
 @Composable
 private fun OpenChat(
     open: String,
@@ -172,7 +178,15 @@ private fun OpenChat(
     if (open == NEW_CHAT) {
         NewChatScreen(live = live, onBack = { onOpen(null) }, onStart = onOpen, modifier = modifier)
     } else {
-        ChatScreen(live = live, chat = open, onBack = { onOpen(null) }, modifier = modifier, composer = composer)
+        val channel = Target.of(open) as? Target.Channel
+        ChatScreen(
+            live = live,
+            chat = open,
+            onBack = { onOpen(backFrom(open)) },
+            modifier = modifier,
+            composer = composer,
+            onOpenThread = { post -> channel?.let { onOpen(threadTarget(it.id, post)) } },
+        )
     }
 }
 
@@ -231,25 +245,39 @@ fun Accounts(
             scope = kept.viewModelScope,
         )
     } else {
-        AccountsScreen(
-            accounts = accounts,
-            shown = shown,
-            end = state.end(shown.id),
-            signedOut = { id -> state.end(id) == RunEnd.SignedOut },
-            actions =
-                AccountActions(
-                    onShow = state::show,
-                    onAdd = { state.ask(Ask.New) },
-                    onSignInAgain = { account -> state.ask(Ask.Again(account)) },
-                    onSignOut = { id -> scope.launch { state.signOut(id) } },
-                    onRemove = { id -> scope.launch { state.remove(id) } },
-                    onOpenChat = { id -> state.openChat = id },
-                ),
-            modifier = modifier,
-            problem = state.problem,
-            live = { id -> state.live[id] },
-        )
+        ShownAccounts(state, accounts, shown, modifier)
     }
+}
+
+/** The accounts' rail and the shown account [shown], which runs. */
+@Composable
+private fun ShownAccounts(
+    state: AccountsState,
+    accounts: List<AccountInfo>,
+    shown: AccountInfo,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    AccountsScreen(
+        accounts = accounts,
+        shown = shown,
+        end = state.end(shown.id),
+        signedOut = { id -> state.end(id) == RunEnd.SignedOut },
+        actions =
+            AccountActions(
+                onShow = state::show,
+                onAdd = { state.ask(Ask.New) },
+                onSignInAgain = { account -> state.ask(Ask.Again(account)) },
+                onSignOut = { id -> scope.launch { state.signOut(id) } },
+                onRemove = { id -> scope.launch { state.remove(id) } },
+                onOpenChat = { id -> state.openChat = id },
+            ),
+        modifier = modifier,
+        problem = state.problem,
+        live = { id -> state.live[id] },
+        tab = state.tab,
+        onTab = { tab -> state.tab = tab },
+    )
 }
 
 /**

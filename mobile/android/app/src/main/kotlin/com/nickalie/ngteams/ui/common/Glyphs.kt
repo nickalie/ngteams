@@ -160,6 +160,34 @@ object Glyphs {
                 "2 0 0 1 2 2z",
             "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1",
         )
+    val Lock =
+        lucide(
+            "lock",
+            "M5 11h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z",
+            "M7 11V7a5 5 0 0 1 10 0v4",
+        )
+    val ChevronDown = lucide("chevron-down", "m6 9 6 6 6-6")
+    val ChevronRight = lucide("chevron-right", "m9 18 6-6-6-6")
+    val UsersRound =
+        lucide(
+            "users-round",
+            "M18 21a8 8 0 0 0-16 0",
+            "M5 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0",
+            "M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3",
+        )
+    val Chat =
+        lucide(
+            "chat",
+            "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5" +
+                "a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+        )
+    val Archive =
+        lucide(
+            "archive",
+            "M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z",
+            "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8",
+            "M10 12h4",
+        )
 }
 
 private fun lucide(
