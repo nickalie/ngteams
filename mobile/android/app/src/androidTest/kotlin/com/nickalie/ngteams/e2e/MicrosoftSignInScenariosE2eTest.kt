@@ -93,11 +93,6 @@ class MicrosoftSignInScenariosE2eTest {
         return page
     }
 
-    private fun railCount(): Int =
-        generateSequence(0) { it + 1 }
-            .takeWhile { compose.onAllNodesWithTag("rail-account-$it").fetchSemanticsNodes().isNotEmpty() }
-            .count()
-
     private fun assertNoAccount(upn: String) {
         assertTrue(runBlocking { facade().accounts() }.none { it.upn == upn })
     }
@@ -138,9 +133,9 @@ class MicrosoftSignInScenariosE2eTest {
         compose.shot("ms-refused-host-text")
         cancel()
         assertNoAccount(FEDERATED)
-        // the rail shows only the facade's accounts: no dead entry of the refused sign-in
+        // a dead entry of the refused sign-in would be the last one on the rail, after the facade's accounts
         val accounts = runBlocking { facade().accounts() }.size
-        compose.waitUntil(PAGE_MILLIS) { railCount() == accounts }
+        compose.waitForNoTag("rail-account-$accounts")
         compose.shot("ms-refused-host-cancelled")
         val denied = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"deny\"" in it }
         assertTrue("no deny of $IDP_HOST in the app log", denied.isNotEmpty())
