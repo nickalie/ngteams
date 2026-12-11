@@ -8,11 +8,13 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngteams.MainActivity
+import com.nickalie.ngteams.startFacade
 import com.nickalie.ngteams.ui.signin.EXTRA_PAGE
 import com.nickalie.ngteams.ui.signin.SignInActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,6 +110,19 @@ class MicrosoftSignInRestartE2eTest {
         for (secret in SECRETS) {
             assertTrue("logcat holds $secret", secret !in logcat)
             assertTrue("the app log holds $secret", app.none { secret in it })
+        }
+    }
+
+    companion object {
+        /**
+         * Before the activity starts its runs: a new process signs in at Microsoft, and the made-up account's region
+         * names the made-up Entra. The app's own start of the facade, so its platform seals the tokens.
+         */
+        @JvmStatic
+        @BeforeClass
+        fun useTheMadeUpEntra() {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            startFacade(context).useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem)
         }
     }
 }
