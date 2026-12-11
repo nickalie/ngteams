@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -122,7 +122,8 @@ fun ChatScreen(
     var history by remember(view) { mutableStateOf(History.More) }
     var held by remember(view) { mutableIntStateOf(0) }
     var settled by remember(view) { mutableStateOf(false) }
-    val list = rememberLazyListState()
+    // the caller can show another target in the same place: its list starts at its own place
+    val list = rememberSaveable(chat, saver = LazyListState.Saver) { LazyListState() }
     LaunchedEffect(view) {
         try {
             view.sync()
@@ -159,7 +160,7 @@ fun ChatScreen(
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Box(modifier = Modifier.weight(1f)) {
-            page?.let { Messages(it, history, list, live.pictures, writes) }
+            page?.let { Messages(it, if (it.beginning) History.Beginning else history, list, live.pictures, writes) }
             JumpToNewest(list, page, Modifier.align(Alignment.BottomCenter))
         }
         if (place == ViewPlace.CHAT) TypingLine(live, view, chat)
@@ -220,10 +221,10 @@ private fun FollowNewest(
     page: ChatPage?,
     onSettle: () -> Unit,
 ) {
-    var shown: String? by remember { mutableStateOf(null) }
+    var shown: String? by remember(list) { mutableStateOf(null) }
     val newest = page?.newest
     val settled by rememberUpdatedState(onSettle)
-    LaunchedEffect(newest) {
+    LaunchedEffect(list, newest) {
         if (newest == null) return@LaunchedEffect
         // the list lays the page's items (and its top) out after this composition
         val count = page.items.size + 1

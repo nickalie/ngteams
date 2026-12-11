@@ -1,11 +1,17 @@
 package com.nickalie.ngteams.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import com.nickalie.ngteams.Accounts
@@ -13,6 +19,7 @@ import com.nickalie.ngteams.core.ffi.MentionTarget
 import com.nickalie.ngteams.core.ffi.TeamList
 import com.nickalie.ngteams.core.ffi.TeamsState
 import com.nickalie.ngteams.core.ffi.themes
+import com.nickalie.ngteams.ui.chats.ChatScreen
 import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.chats.Target
 import com.nickalie.ngteams.ui.chats.backFrom
@@ -118,6 +125,43 @@ class TeamsFlowTest {
                 .single()
         assertEquals(CHANNEL, mention.mri)
         assertEquals(MentionTarget.CHANNEL, mention.kind)
+    }
+
+    @Test
+    fun aThreadAndItsChannelInTheSamePlaceSayNoOlderMessagesLoad() {
+        // the app shows a channel, its thread and the channel again in one place, as "Reply" and "Back" do
+        val channel = FakeChatView(CHANNEL, channelPage())
+        val thread = FakeChatView(CHANNEL, threadPage())
+        val live =
+            LiveAccount(
+                FakeChatSource(
+                    views = mapOf(channelTarget(CHANNEL) to channel, threadTarget(CHANNEL, "101") to thread),
+                ),
+            )
+        var target by mutableStateOf(channelTarget(CHANNEL))
+        compose.mainClock.autoAdvance = true
+        compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, target, onBack = {}) } }
+        showsTheWholeHistory("I do.")
+        compose.onNodeWithText("This is the beginning of the channel").assertExists()
+
+        compose.runOnIdle { target = threadTarget(CHANNEL, "101") }
+        showsTheWholeHistory("Me too.")
+        compose.onAllNodes(hasTestTag("chat-top-beginning")).assertCountEquals(0)
+
+        compose.runOnIdle { target = channelTarget(CHANNEL) }
+        showsTheWholeHistory("I do.")
+        assertTrue("older" !in channel.calls + thread.calls)
+    }
+
+    /** Waits until [newest] shows at the list's end, and checks that no note of older messages shows over the list. */
+    private fun showsTheWholeHistory(newest: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodes(hasText(newest)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("chat-messages").performScrollToIndex(0)
+        compose.waitForIdle()
+        compose.onNodeWithText("Loading older messages…").assertDoesNotExist()
+        compose.onNodeWithText("No older messages came").assertDoesNotExist()
     }
 
     @Test
