@@ -9,7 +9,8 @@
 //!   a loopback port off the bound, which counts the connections that reach it.
 //! - `POST /login`: the sign-in form, refused without `locked=1`. It redirects to the request's redirect URI with a new code and the state.
 //! - `POST /oauth2/v2.0/token`: the code (its PKCE verifier checked against the authorize request's challenge) or the
-//!   refresh token, for made-up tokens and an unsigned ID token that names the account.
+//!   refresh token, for made-up tokens and an unsigned ID token that names the account. It refuses each code of
+//!   [`TOKEN_REFUSED`].
 //! - `POST /api/authsvc/v1.0/authz`: a made-up skypetoken and a region on this origin.
 
 use std::collections::HashMap;
@@ -40,6 +41,8 @@ pub const MS_NAME: &str = "Morgan Example";
 pub const STAY: &str = "stay@example.test";
 /// The account whose page goes to its identity provider.
 pub const FEDERATED: &str = "federated@example.test";
+/// The account whose code the token endpoint refuses: a failed token answer.
+pub const TOKEN_REFUSED: &str = "refused@example.test";
 /// The identity provider's host, off the bound.
 pub const IDP_HOST: &str = "idp.example.test";
 /// The made-up tenant.
@@ -313,7 +316,8 @@ async fn token(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String,
                 return refused("invalid_grant");
             };
             let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(field("code_verifier").as_bytes()));
-            if challenge != asked.challenge || field("redirect_uri") != asked.redirect_uri {
+            if challenge != asked.challenge || field("redirect_uri") != asked.redirect_uri || asked.upn == TOKEN_REFUSED
+            {
                 return refused("invalid_grant");
             }
             axum::Json(tokens(&asked.upn, issued)).into_response()

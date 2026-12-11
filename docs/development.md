@@ -436,7 +436,7 @@ the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
 endpoint that checks the PKCE verifier, and an authz. Its page for the account `STAY` waits, its page for
 the account `FEDERATED` goes to `idp.example.test` (off the bound), and its page for any other account sends its form
-at once. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
+at once. Its token endpoint refuses each code of the account `TOKEN_REFUSED`. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
 Only the qa build can sign in there: `scripts/build-android.sh` builds the test-support library (`teams-mobile` with
 feature `test-support`, x86_64 only) for a qa task into `core/generated/jniLibs-qa`, and the other builds refuse to run
 on it. It writes the origins, the CA files,
@@ -519,6 +519,13 @@ The tests run in this order, and each class goes on from the app data of the cla
   and its close stores nothing. A page that goes to its identity provider is refused, and the close names the host. A
   sign-in catches the redirect, and the account shows with its tokens sealed by the Keystore key. No request of the
   pages reaches the decoy port.
+- `MicrosoftSignInScenariosE2eTest`: the choice and the work account check show the desktop's texts. A refused
+  identity provider host goes to the app log as a deny, its text names `idp_hosts`, and "Cancel" stores nothing. A
+  failed token answer, and a page whose certificate another certificate authority signed, end with the desktop's
+  text and no account. A rotation keeps the window and its page.
+- `MicrosoftSignInRestartE2eTest`: in a new process, the Microsoft account and an own-server account show side by side.
+  A sign-in window that the system starts again after a process death closes at once and stores nothing. Neither
+  logcat nor the app log holds a code or a token of the made-up Entra.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.
