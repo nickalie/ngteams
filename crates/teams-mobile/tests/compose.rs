@@ -165,6 +165,7 @@ fn a_message_a_reply_an_edit_a_delete_and_a_reaction_reach_the_peer() -> TestRes
     assert!(theirs.actions.reply && theirs.actions.react && !theirs.actions.edit && !theirs.actions.delete);
 
     sends_marks_links_and_a_mention(&world, &view, &chat)?;
+    receipt_goes_for_the_peer_s_message(&view, &hello)?;
     let own = replies(&world, &view, &chat, &hello)?;
     edits(&world, &view, &chat, &own)?;
     reacts(&world, &view, &chat, &hello)?;
@@ -174,6 +175,18 @@ fn a_message_a_reply_an_edit_a_delete_and_a_reaction_reach_the_peer() -> TestRes
     assert!(!within(view.typing())?);
     assert_eq!(within(view.quick_reactions())?.len(), 6);
     assert!(within(view.resend(i64::MAX))?.is_err());
+    Ok(())
+}
+
+/// The account's own message is the newest, but the receipt key stays on the peer's message below it.
+fn receipt_goes_for_the_peer_s_message(view: &ChatView, hello: &str) -> TestResult {
+    let page = page_until(view, |page| {
+        messages(page).last().is_some_and(|last| last.own && !last.pending)
+    })?;
+    let newest = messages(&page).last().map(|last| last.id.clone());
+    assert_eq!(page.newest, newest);
+    assert_ne!(page.newest.as_deref(), Some(hello));
+    assert_eq!(page.newest_readable.as_deref(), Some(hello));
     Ok(())
 }
 
