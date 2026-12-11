@@ -1,6 +1,5 @@
 package com.nickalie.ngteams.e2e
 
-import android.os.SystemClock
 import android.util.Base64
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -17,9 +16,6 @@ import org.junit.runner.RunWith
 
 private const val STAY = "stay@example.test"
 private const val PAGE_MILLIS = 30_000L
-
-/** The time after the page starts in which the desktop says that a page of a refused certificate did not load. */
-private const val REFUSED_MILLIS = 10_000L
 
 private const val CLOSED = "the sign-in stored nothing: the sign-in window was closed before the sign-in finished"
 
@@ -47,9 +43,8 @@ class MicrosoftSignInCertificateE2eTest {
         compose.type("account", STAY)
         compose.send()
         compose.waitUntil(PAGE_MILLIS) { pageShown() }
-        SystemClock.sleep(REFUSED_MILLIS)
+        compose.waitForText("The sign-in page didn't load: its certificate isn't trusted")
         compose.shot("ms-bad-certificate")
-        compose.waitForText("The sign-in page didn't load:", substring = true)
         compose.onNodeWithTag("ms-page-close").performClick()
         compose.waitUntil(PAGE_MILLIS) { !pageShown() }
         compose.waitForText(CLOSED)
