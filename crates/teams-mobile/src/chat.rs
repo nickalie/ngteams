@@ -57,6 +57,8 @@ pub const PAGE: usize = 50;
 pub const SENDERS_WATCHED: usize = 8;
 /// The most repliers a post's summary shows, as the desktop's (`teams_ui::chat_view::channel::REPLIERS`).
 pub const REPLIERS: usize = 3;
+/// The prefix of the types of a thread's own events (`ThreadActivity/AddMember`, …).
+pub(crate) const THREAD_EVENT: &str = "ThreadActivity/";
 /// The title of a post's thread: the desktop's words.
 pub const THREAD_TITLE: &str = "Thread";
 
@@ -351,6 +353,8 @@ pub struct ChatView {
     pub(crate) place: Place,
     /// A channel's team and name, once the stored teams named them.
     found: Mutex<Option<ChannelInfo>>,
+    /// A standard channel's team roster, once the mention picker read it.
+    pub(crate) roster: Mutex<Option<Vec<crate::chat_writes::Offered>>>,
     held: Arc<Mutex<Held>>,
 }
 
@@ -376,6 +380,7 @@ impl ChatView {
             teller,
             place,
             found: Mutex::new(None),
+            roster: Mutex::new(None),
             held: Arc::default(),
         }
     }
@@ -427,6 +432,18 @@ impl ChatView {
         };
         let at = (post.arrival_time, post.id);
         Ok(Some(oldest.map_or(at.clone(), |held| held.min(at))))
+    }
+
+    /// Whether the view holds its beginning, now that it read `messages`: a thread once it holds its post, any view
+    /// once nothing older is stored and the store holds the whole history (`complete`).
+    fn at_beginning(&self, messages: &[Message], complete: bool) -> bool {
+        let mut held = self.held();
+        let post_held = match &self.place {
+            Place::Thread { post } => messages.iter().any(|message| message.id == *post),
+            Place::Chat | Place::Channel => false,
+        };
+        held.beginning |= post_held || (held.next.is_none() && complete);
+        held.beginning
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -514,13 +531,12 @@ impl ChatView {
     /// The names of the senders of `messages` and of the people that their thread events name, each asked one time:
     /// the profile's, else the name a message of theirs gave; someone with neither is left out. The senders come
     /// first, so that the name a sender's message gave is not lost when an event names that sender too.
-    async fn names(&self, messages: &[Message]) -> HashMap<String, String> {
-        let senders = messages.iter().filter_map(|message| {
+    async fn names(&self, messages: impl Iterator<Item = &Message> + Clone) -> HashMap<String, String> {
+        let senders = messages.clone().filter_map(|message| {
             let carried = message.sender_name.clone().filter(|name| !name.trim().is_empty());
             message.sender.clone().map(|sender| (sender, carried))
         });
         let in_events = messages
-            .iter()
             .flat_map(|message| event_people(&message.message_type, &message.content))
             .map(|mri| (mri, None));
         let mut names = HashMap::new();
@@ -597,36 +613,32 @@ impl ChatView {
             }
         }
         let history_complete = self.requests.history_complete(self.conversation.clone()).await?;
-        let beginning = {
-            let mut held = self.held();
-            let post_held = match &self.place {
-                Place::Thread { post } => messages.iter().any(|message| message.id == *post),
-                Place::Chat | Place::Channel => false,
-            };
-            held.beginning |= post_held || (held.next.is_none() && history_complete == Some(true));
-            held.beginning
-        };
+        let beginning = self.at_beginning(&messages, history_complete == Some(true));
         let channel = self.channel().await?;
         let header = match &channel {
             Some(channel) => self.channel_header(channel),
             None => self.header().await?,
         };
-        let names = self.names(&messages).await;
-        self.watch_senders(&messages).await;
+        let newest_read = messages.first().map(|message| message.id.clone());
+        let (mut shown, mut others): (Vec<Message>, Vec<Message>) = messages
+            .into_iter()
+            .partition(|message| self.place.shows(message, &roots));
+        if self.place != Place::Channel {
+            others.clear();
+        }
+        // a channel's replies are not shown, but their senders name the summaries under the posts
+        let names = self.names(shown.iter().chain(&others)).await;
+        self.watch_senders(&shown).await;
         let me = self.requests.me().to_owned();
-        let extras = self.extras(&messages, now_ms).await?;
+        let extras = self.extras(&shown, now_ms).await?;
         let newest = extras
             .pending
             .last()
             .map(|(row, ..)| format!("pending-{row}"))
-            .or_else(|| messages.first().map(|message| message.id.clone()));
-        let mut oldest_first = messages;
-        oldest_first.reverse();
-        let replies = self.replies(&oldest_first, &roots, &names, &clock);
-        let shown: Vec<Message> = oldest_first
-            .into_iter()
-            .filter(|message| self.shows(message, &roots))
-            .collect();
+            .or(newest_read);
+        shown.reverse();
+        others.reverse();
+        let replies = self.place.replies(&others, &roots, &names, &clock);
         let items = arrange(
             &Context {
                 conversation: &self.conversation,
@@ -689,7 +701,8 @@ impl ChatView {
     }
 
     /// Moves the account's read horizon to the newest message from someone else, when one is due and read receipts
-    /// go; ends the chat's unread mark when it had one as it opened. Whether a write went.
+    /// go (in a channel, whatever the switch says; never in a thread); ends the chat's unread mark when it had one as
+    /// it opened. Whether a write went.
     ///
     /// # Errors
     /// [`MobileError::Stopped`] when the engine stopped, else [`MobileError::Failed`] with the write's kind.
@@ -739,12 +752,14 @@ impl ChatView {
     }
 }
 
-impl ChatView {
-    /// Whether the view shows `message`: a chat every one; a channel its posts; a thread its post and its replies.
+impl Place {
+    /// Whether the view shows `message`: a chat every one; a channel its posts; a thread its post and its replies. A
+    /// channel's own events are no posts: the web client reads a channel with `filterSystemMessage=true`.
     fn shows(&self, message: &Message, roots: &HashMap<String, String>) -> bool {
         let root = roots.get(&message.id).map_or(message.id.as_str(), String::as_str);
-        match &self.place {
+        match self {
             Place::Chat => true,
+            _ if message.message_type.starts_with(THREAD_EVENT) => false,
             Place::Channel => root == message.id,
             Place::Thread { post } => root == post,
         }
@@ -760,7 +775,7 @@ impl ChatView {
         clock: &Clock,
     ) -> HashMap<String, Replies> {
         let mut replies: HashMap<String, (u32, Vec<Face>, i64)> = HashMap::new();
-        if self.place != Place::Channel {
+        if *self != Place::Channel {
             return HashMap::new();
         }
         let mut seen: HashSet<(&str, &str)> = HashSet::new();
@@ -770,7 +785,7 @@ impl ChatView {
             };
             let shown = message.delete_time.is_none()
                 && !message.message_type.starts_with("Control/")
-                && !message.message_type.starts_with("ThreadActivity/");
+                && !message.message_type.starts_with(THREAD_EVENT);
             if !shown {
                 continue;
             }
@@ -805,7 +820,9 @@ impl ChatView {
             })
             .collect()
     }
+}
 
+impl ChatView {
     /// The header of a channel's view, or of a post's thread in it.
     fn channel_header(&self, channel: &ChannelInfo) -> ChatHeader {
         let name = match &self.place {
@@ -1150,7 +1167,7 @@ fn body(context: &Context<'_>, message: &Message) -> Option<Body> {
             ..Span::default()
         })]));
     }
-    if message.message_type.starts_with("ThreadActivity/") {
+    if message.message_type.starts_with(THREAD_EVENT) {
         return match thread_event(&message.message_type, &message.content, context.conversation, context) {
             Some(ThreadEvent::Line(text)) => Some(Body::Event(text)),
             Some(ThreadEvent::Hidden) => None,

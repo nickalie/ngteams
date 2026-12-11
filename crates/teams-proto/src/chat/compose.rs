@@ -446,7 +446,7 @@ impl MessageText {
 
     /// The group chats whose everyone the message mentions, by the chat's id. Such a mention adds nobody to a write's
     /// target: it reaches the members of the chat the write goes to, and a write sends it only to that chat
-    /// ([`Self::mentions_everyone_only_in`]).
+    /// ([`Self::mentions_only_within`]).
     #[must_use]
     pub fn everyone(&self) -> &BTreeSet<String> {
         &self.everyone
@@ -459,11 +459,12 @@ impl MessageText {
         self.places.as_deref()
     }
 
-    /// Whether every mention of everyone it holds is of `conversation`, the chat a write of it goes to (true without
-    /// one), and a text written in a channel goes to that channel or a post's chain in it: a mention of everyone in
-    /// another chat, or of another channel or team, isn't sent.
+    /// Whether no mention it holds reaches beyond `conversation`, the chat a write of it goes to: every mention of
+    /// everyone is of it (true without one), and a text written in a channel goes to that channel or a post's chain in
+    /// it. A write that fails this check isn't sent: it would mention everyone of another chat, or another channel or
+    /// team.
     #[must_use]
-    pub fn mentions_everyone_only_in(&self, conversation: &str) -> bool {
+    pub fn mentions_only_within(&self, conversation: &str) -> bool {
         self.everyone.iter().all(|chat| chat == conversation)
             && self
                 .places

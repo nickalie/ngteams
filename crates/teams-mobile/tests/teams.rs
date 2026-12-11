@@ -41,10 +41,11 @@ fn clock() -> ClockRecord {
 
 struct World {
     _dir: tempfile::TempDir,
-    _server: OwnServer,
+    server: OwnServer,
     _mobile: Arc<Mobile>,
     session: Arc<AccountSession>,
     peer: Peer,
+    one: String,
     team: String,
     plans: String,
 }
@@ -71,7 +72,7 @@ fn world() -> TestResult<World> {
         other => return Err(format!("not signed in: {other:?}").into()),
     };
     let peer = Peer::start(&server, PEER, "Peer Example")?;
-    let (team, group) = peer.make_team(TEAM_NAME, &[&one])?;
+    let (team, group) = peer.make_team(TEAM_NAME, &[one.as_str()])?;
     let plans = peer.make_channel(&team, &group, "Plans")?;
     let session = block_on(mobile.account(account.id))?;
     listed(&session, |list| {
@@ -79,10 +80,11 @@ fn world() -> TestResult<World> {
     })?;
     Ok(World {
         _dir: dir,
-        _server: server,
+        server,
         _mobile: mobile,
         session,
         peer,
+        one,
         team,
         plans,
     })
@@ -283,6 +285,52 @@ fn the_picker_offers_the_channel_and_its_team() -> TestResult {
         only_team.iter().map(|candidate| candidate.kind).collect::<Vec<_>>(),
         [MentionTarget::Team]
     );
+    Ok(())
+}
+
+/// The names of the people that the picker of `view` offers, once it offers the channel.
+fn people_offered(view: &ChatView) -> TestResult<Vec<String>> {
+    within(view.sync())??;
+    let offered = until("the channel's picker", || {
+        let found = within(view.mention_candidates(String::new()))??;
+        Ok(found
+            .iter()
+            .any(|candidate| candidate.kind == MentionTarget::Channel)
+            .then_some(found))
+    })?;
+    Ok(offered
+        .into_iter()
+        .filter(|candidate| candidate.kind == MentionTarget::Person)
+        .map(|candidate| candidate.name)
+        .collect())
+}
+
+#[test]
+fn a_private_channel_s_picker_offers_its_people_and_a_standard_one_its_team_s() -> TestResult {
+    let world = world()?;
+    let third = world.server.add_user("third@example.test", "Third Example")?;
+    let (team, group) = world
+        .peer
+        .make_team("Second Made-up Team", &[world.one.as_str(), third.as_str()])?;
+    let standard = world.peer.make_channel(&team, &group, "Open")?;
+    let one = format!("8:orgid:{}", world.one);
+    let private = world
+        .peer
+        .make_private_channel(&team, &group, "Closed", &[one.as_str()])?;
+    let list = listed(&world.session, |list| {
+        team_of(list, &team).is_some_and(|row| row.channels.iter().any(|channel| channel.id == private))
+    })?;
+    let kind = team_of(&list, &team)
+        .and_then(|row| row.channels.iter().find(|channel| channel.id == private))
+        .map(|channel| channel.kind);
+    assert_eq!(kind, Some(ChannelKind::Private));
+
+    let mut in_team = people_offered(&world.session.open_channel(standard))?;
+    in_team.sort();
+    assert_eq!(in_team, ["Peer Example", "Third Example"]);
+    // not the team's roster; the engine keeps no channel's members yet (docs/backlog/private-channel-members.md)
+    let in_channel = people_offered(&world.session.open_channel(private))?;
+    assert!(!in_channel.iter().any(|name| name == "Third Example"), "{in_channel:?}");
     Ok(())
 }
 

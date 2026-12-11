@@ -113,8 +113,8 @@ impl SendMessage {
 /// `conversationLink` it sends (`blah/<chat>`), and `clientmessageid` when the request has one.
 impl Prepared for SendMessage {
     fn wire(&self) -> Option<Wire> {
-        // a mention of everyone in another chat would reach beyond the target: no route for it
-        if !self.text.mentions_everyone_only_in(&self.conversation) {
+        // a mention of everyone in another chat, or of another channel or team, would reach beyond the target
+        if !self.text.mentions_only_within(&self.conversation) {
             return None;
         }
         let compose_time = iso_time(self.compose_time_ms);
@@ -227,7 +227,8 @@ impl EditMessage {
 /// `properties.edittime` the same time in milliseconds.
 impl Prepared for EditMessage {
     fn wire(&self) -> Option<Wire> {
-        if !self.text.mentions_everyone_only_in(&self.conversation) {
+        // the same check as a send's: no mention may reach beyond the target
+        if !self.text.mentions_only_within(&self.conversation) {
             return None;
         }
         let compose_time = iso_time(self.original.compose_time_ms);

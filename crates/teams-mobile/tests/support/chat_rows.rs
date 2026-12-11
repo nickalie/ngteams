@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
 use super::{
-    ChatHeader, ChatItem, ClockRecord, Context, Extras, Failed, Held, MessageRow, arrange, lock, settle_on,
+    ChatHeader, ChatItem, ClockRecord, Context, Extras, Failed, Held, MessageRow, Place, arrange, lock, settle_on,
     tell_when_read,
 };
 use crate::MobileError;
@@ -407,4 +407,48 @@ fn the_header_of_a_chat_on_the_listing_s_muted_list_shows_muted() {
     assert_eq!(muted.presence, Presence::Busy);
     assert_eq!(muted.partner.as_deref(), Some(ME));
     assert!(!header("loud").muted);
+}
+
+#[test]
+fn a_channel_shows_its_posts_and_a_thread_its_post_and_replies_but_no_event() {
+    let post = text("1", BEN, NOW - DAY);
+    let reply = text("2", ME, NOW - MINUTE);
+    let added = message("3", BEN, NOW, "ThreadActivity/AddMember", "<addmember/>");
+    let roots = HashMap::from([("2".to_owned(), "1".to_owned())]);
+    let shown = |place: &Place| -> Vec<&str> {
+        [&post, &reply, &added]
+            .into_iter()
+            .filter(|message| place.shows(message, &roots))
+            .map(|message| message.id.as_str())
+            .collect()
+    };
+    assert_eq!(shown(&Place::Chat), ["1", "2", "3"]);
+    assert_eq!(shown(&Place::Channel), ["1"]);
+    assert_eq!(shown(&Place::Thread { post: "1".to_owned() }), ["1", "2"]);
+}
+
+#[test]
+fn a_post_s_replies_count_no_deleted_control_or_event_reply() {
+    let mut deleted = text("3", ME, NOW - 3 * MINUTE);
+    deleted.delete_time = Some(NOW - MINUTE);
+    let replies = [
+        text("2", BEN, NOW - 4 * MINUTE),
+        deleted,
+        message("4", ME, NOW - 2 * MINUTE, "Control/Typing", ""),
+        message("5", ME, NOW - MINUTE, "ThreadActivity/AddMember", "<addmember/>"),
+    ];
+    let roots: HashMap<String, String> = ["2", "3", "4", "5"]
+        .into_iter()
+        .map(|id| (id.to_owned(), "1".to_owned()))
+        .collect();
+    let names = HashMap::from([(BEN.to_owned(), "Ben Bee".to_owned())]);
+    let summed = Place::Channel.replies(&replies, &roots, &names, &clock());
+    let summary = summed.get("1").expect("the post's replies");
+    assert_eq!((summary.count, summary.label.as_str()), (1, "1 reply"));
+    assert_eq!(summary.faces.len(), 1);
+    assert!(
+        Place::Thread { post: "1".to_owned() }
+            .replies(&replies, &roots, &names, &clock())
+            .is_empty()
+    );
 }

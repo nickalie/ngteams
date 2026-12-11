@@ -20,7 +20,7 @@ use teams_trouter::{Down, Options, Stop, Trouter, TrouterCredentials};
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 
-use super::{AccountSession, Change, ConnectionState, change_of};
+use super::{AccountSession, Change, ConnectionState, Watched, change_of};
 use crate::error::MobileError;
 use crate::mobile::AccountInfo;
 
@@ -366,4 +366,22 @@ async fn a_pull_ends_on_the_last_connection_state_of_its_batch() {
         super::pull(&changes, 8).await,
         Ok(vec![Change::Teams, state(ConnectionState::Connected)])
     );
+}
+
+#[test]
+fn a_failed_teams_read_marks_the_teams_unreadable_until_a_read_goes() {
+    let watched = Watched {
+        rows: Arc::default(),
+        teams_failed: Arc::default(),
+    };
+    let failed = Event::Failed {
+        during: teams_core::READING_TEAMS,
+        error: engine::EngineError::Stopped,
+    };
+    let change = change_of(&failed).unwrap();
+    assert_eq!(change, Change::Teams);
+    watched.note(&failed, &change);
+    assert!(watched.teams_failed.load(std::sync::atomic::Ordering::SeqCst));
+    watched.note(&Event::Teams, &Change::Teams);
+    assert!(!watched.teams_failed.load(std::sync::atomic::Ordering::SeqCst));
 }

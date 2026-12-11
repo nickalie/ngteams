@@ -358,21 +358,18 @@ impl Acts {
             "seen-reaction" | "seen-no-reaction" => self.reacted(rest, action == "seen-reaction"),
             "seen-once" => self.seen_once(rest),
             "seen-chat" => self.seen_chat(rest),
-            "seen-post" => {
-                let channel = self.channel.clone();
-                self.seen(&channel, |message| message.content.contains(rest))
+            "seen-post" => self.seen_in_channel(None, |message| message.content.contains(rest)),
+            "seen-thread-reply" => {
+                let post = self.post.clone();
+                self.seen_in_channel(Some(&post), |message| message.content.contains(rest))
             }
-            "seen-thread-reply" => self.seen_thread_reply(rest),
-            "seen-channel-mention" => {
-                let channel = self.channel.clone();
-                self.seen(&channel, |message| {
-                    message.content.contains(rest)
-                        && message
-                            .properties
-                            .as_deref()
-                            .is_some_and(|properties| properties.contains(r#"mentionType\":\"channel"#))
-                })
-            }
+            "seen-channel-mention" => self.seen_in_channel(None, |message| {
+                message.content.contains(rest)
+                    && message
+                        .properties
+                        .as_deref()
+                        .is_some_and(|properties| properties.contains(r#"mentionType\":\"channel"#))
+            }),
             _ => Err(format!("unknown check {action}").into()),
         }
     }
@@ -420,20 +417,25 @@ impl Acts {
         }
     }
 
-    /// Waits until the peer has a chat named as `rest` says before its `|`, with a message that holds what follows.
-    /// Waits for a reply that holds `needle` in the thread of [`POST`]: the store keeps it in the channel, under its post.
-    fn seen_thread_reply(&mut self, needle: &str) -> Result {
+    /// Waits for a message that `wanted` takes in the harness's channel: a reply in the thread of `post`, else a post of
+    /// its own. The store keeps both in the channel, a reply under its post.
+    fn seen_in_channel(&mut self, post: Option<&str>, wanted: impl Fn(&Message) -> bool) -> Result {
         let channel = self.channel.clone();
-        self.seen(&channel, |message| message.content.contains(needle))?;
-        let found = self.found.clone().ok_or("no reply was found")?;
+        self.seen(&channel, wanted)?;
+        let found = self.found.clone().ok_or("no message was found")?;
         let roots = futures_executor::block_on(self.peer.requests().reply_roots(channel))?;
-        if roots.contains(&(found, self.post.clone())) {
+        let root = roots
+            .iter()
+            .find(|(id, _)| *id == found)
+            .map_or(found.as_str(), |(_, root)| root.as_str());
+        if root == post.unwrap_or(&found) {
             Ok(())
         } else {
-            Err("the message is not a reply to the harness's post".into())
+            Err(format!("the message is under the post {root}, not where it was looked for").into())
         }
     }
 
+    /// Waits until the peer has a chat named as `rest` says before its `|`, with a message that holds what follows.
     fn seen_chat(&mut self, rest: &str) -> Result {
         let (topic, needle) = rest.split_once('|').ok_or("seen-chat <topic>|<html>")?;
         let requests = self.peer.requests().clone();

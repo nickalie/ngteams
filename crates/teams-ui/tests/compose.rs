@@ -1079,8 +1079,8 @@ fn everyone_picked_is_a_mention_of_the_chat_adding_nobody() {
     let built = message_text(text, &mentions, &[]).unwrap().expect("a message");
     assert!(built.participants().is_empty(), "it adds nobody to the target");
     assert!(built.everyone().contains(GROUP));
-    assert!(built.mentions_everyone_only_in(GROUP));
-    assert!(!built.mentions_everyone_only_in(AB));
+    assert!(built.mentions_only_within(GROUP));
+    assert!(!built.mentions_only_within(AB));
 }
 
 #[test]

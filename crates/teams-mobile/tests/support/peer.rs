@@ -188,6 +188,29 @@ impl Peer {
 
     /// A new standard channel named `name` in the team `team` of group `group`, shown to everyone; its thread.
     pub fn make_channel(&self, team: &str, group: &str, name: &str) -> Result<String> {
+        Ok(self.new_channel(team, group, name, NewChannelKind::Standard)?.0)
+    }
+
+    /// A new private channel named `name` in the team `team` of group `group`, with `others` (MRIs) in it besides the
+    /// peer; its thread.
+    pub fn make_private_channel(&self, team: &str, group: &str, name: &str, others: &[&str]) -> Result<String> {
+        let (thread, made) = self.new_channel(team, group, name, NewChannelKind::Private)?;
+        let channel_group = made.ok_or("the new channel's group")?;
+        let members = others.iter().map(|other| (*other).to_owned()).collect();
+        let failed = futures_executor::block_on(self.requests.add_channel_members(group, channel_group, members))?;
+        if !failed.is_empty() {
+            return Err(format!("not added to the channel: {failed:?}").into());
+        }
+        Ok(thread)
+    }
+
+    fn new_channel(
+        &self,
+        team: &str,
+        group: &str,
+        name: &str,
+        kind: NewChannelKind,
+    ) -> Result<(String, Option<String>)> {
         let draft = ChannelDraft {
             channel: NewChannel {
                 team: team.to_owned(),
@@ -195,13 +218,13 @@ impl Peer {
                 mailbox: None,
                 name: name.to_owned(),
                 description: format!("About {name}"),
-                kind: NewChannelKind::Standard,
+                kind,
                 layout: ChannelLayout::Threads,
             },
-            show_by_default: true,
+            show_by_default: kind == NewChannelKind::Standard,
         };
         let made = futures_executor::block_on(self.requests.create_channel(draft))?;
-        Ok(made.thread.ok_or("the new channel's thread")?)
+        Ok((made.thread.ok_or("the new channel's thread")?, made.group))
     }
 
     /// Sends `text` as a reply to the post `post` of the channel `channel`; its id.

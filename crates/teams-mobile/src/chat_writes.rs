@@ -48,6 +48,8 @@ use crate::writes::notes_of;
 
 /// When each chat of a session last sent typing.
 pub(crate) type Typed = Arc<Mutex<HashMap<String, Instant>>>;
+/// Someone the mention picker may offer, by MRI, with the name that a read gave.
+pub(crate) type Offered = (String, Option<String>);
 
 /// Someone the mention picker offers: a member of the chat by MRI, everyone in a group chat (by the chat's id), or a
 /// channel or its team (by its id).
@@ -162,17 +164,25 @@ impl ChatView {
     }
 
     /// The people the picker may offer here, each with the name that a read gave: a standard channel's are its
-    /// team's (the engine keeps no channel's members), else the conversation's members, named by a lookup.
-    async fn people(&self, channel: Option<&ChannelInfo>) -> Result<Vec<(String, Option<String>)>, MobileError> {
+    /// team's (the engine keeps no channel's members), read from the service once per view, else the conversation's
+    /// members, named by a lookup.
+    async fn people(&self, channel: Option<&ChannelInfo>) -> Result<Vec<Offered>, MobileError> {
         if let Some(channel) = channel.filter(|channel| channel.kind == ChannelKind::Standard) {
-            let roster = self.requests.team_roster(channel.team.clone()).await?;
-            return Ok(roster
+            if let Some(roster) = self.roster.lock().unwrap_or_else(PoisonError::into_inner).clone() {
+                return Ok(roster);
+            }
+            let roster: Vec<_> = self
+                .requests
+                .team_roster(channel.team.clone())
+                .await?
                 .into_iter()
                 .map(|member| {
                     let name = Some(member.name).filter(|name| !name.trim().is_empty());
                     (member.mri, name)
                 })
-                .collect());
+                .collect();
+            *self.roster.lock().unwrap_or_else(PoisonError::into_inner) = Some(roster.clone());
+            return Ok(roster);
         }
         let members = self.requests.members(self.conversation.clone()).await?;
         Ok(members.into_iter().map(|member| (member.mri, None)).collect())
@@ -186,10 +196,9 @@ impl ChatView {
             read_only: self.requests.read_only(),
             ..Extras::default()
         };
-        for message in messages
-            .iter()
-            .filter(|message| message.delete_time.is_none() && !message.message_type.starts_with("ThreadActivity/"))
-        {
+        for message in messages.iter().filter(|message| {
+            message.delete_time.is_none() && !message.message_type.starts_with(crate::chat::THREAD_EVENT)
+        }) {
             let reactions = self
                 .requests
                 .reactions(self.conversation.clone(), message.id.clone())
@@ -371,25 +380,21 @@ impl ChatView {
         let query = query.to_lowercase();
         let channel = self.channel().await?;
         let members = self.people(channel.as_ref()).await?;
-        let people: Vec<&str> = members
+        let offered: Vec<&Offered> = members
             .iter()
+            .filter(|(mri, _)| *mri != me && mri.starts_with("8:orgid:"))
+            .collect();
+        let nameless: Vec<&str> = offered
+            .iter()
+            .filter(|(_, name)| name.is_none())
             .map(|(mri, _)| mri.as_str())
-            .filter(|mri| *mri != me && mri.starts_with("8:orgid:"))
             .collect();
-        let looked: Vec<&str> = members
-            .iter()
-            .filter(|(mri, name)| people.contains(&mri.as_str()) && name.is_none())
-            .map(|(mri, _)| mri.as_str())
-            .collect();
-        let mut looked_up = looked.iter().copied().zip(self.member_names(&looked).await);
-        let names: Vec<String> = members
-            .iter()
-            .filter(|(mri, _)| people.contains(&mri.as_str()))
-            .map(|(_, name)| match name {
-                Some(name) => name.clone(),
-                None => looked_up.next().map(|(_, name)| name).unwrap_or_default(),
-            })
-            .collect();
+        let mut looked_up = self.member_names(&nameless).await.into_iter();
+        let people: Vec<&str> = offered.iter().map(|(mri, _)| mri.as_str()).collect();
+        let names = offered.iter().map(|(_, name)| match name {
+            Some(name) => name.clone(),
+            None => looked_up.next().unwrap_or_default(),
+        });
         let mut found = Vec::new();
         for (mri, name) in people.iter().zip(names) {
             if found.len() == PICKER_MAX {
@@ -433,7 +438,7 @@ impl ChatView {
     }
 
     /// Tells the chat that the account types, at most once per [`TYPING_EVERY`], only while the "send typing" switch
-    /// is on; a signal that fails is dropped. Whether one went.
+    /// is on and never in a channel or a thread; a signal that fails is dropped. Whether one went.
     pub async fn typing(&self) -> bool {
         if self.requests.read_only() || self.place != Place::Chat || !(self.teller.typing)() {
             return false;

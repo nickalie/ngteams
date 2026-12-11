@@ -795,8 +795,8 @@ async fn a_mention_of_everyone_goes_only_to_the_chat_it_names() -> TestResult {
     let text = mentioning_everyone();
     assert!(text.participants().is_empty());
     assert_eq!(text.everyone(), &BTreeSet::from([ABC_CHAT.to_owned()]));
-    assert!(text.mentions_everyone_only_in(ABC_CHAT));
-    assert!(!text.mentions_everyone_only_in(AC_CHAT));
+    assert!(text.mentions_only_within(ABC_CHAT));
+    assert!(!text.mentions_only_within(AC_CHAT));
     // Posted or edited anywhere else, it has no wire form and the transport sends nothing.
     for write in [
         ChatWrite::Send(SendMessage::new(AC_CHAT, lab_a(), text.clone())),
@@ -1646,9 +1646,9 @@ async fn a_mention_of_the_channel_and_of_its_team_is_sent_with_their_kinds_and_n
     assert!(text.everyone().is_empty());
     assert_eq!(text.places().map(|places| places.items.len()), Some(2));
     let chain = format!("{PLANS_THREAD};messageid=1760000000000");
-    assert!(text.mentions_everyone_only_in(PLANS_THREAD));
-    assert!(text.mentions_everyone_only_in(&chain));
-    assert!(!text.mentions_everyone_only_in(TEAM_THREAD));
+    assert!(text.mentions_only_within(PLANS_THREAD));
+    assert!(text.mentions_only_within(&chain));
+    assert!(!text.mentions_only_within(TEAM_THREAD));
 
     let sent = read_listed(sent(ChatWrite::Send(SendMessage::new(PLANS_THREAD, lab_a(), text))).await?)?;
     let body = sent.body.ok_or("no body")?;

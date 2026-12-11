@@ -473,9 +473,9 @@ again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a 
 `seen-no-reaction <key>` for the user's reaction on the last message that `send` sent. `seen-once <html>` waits for
 the message, then waits 10 seconds more and fails if two messages hold the text. `seen-chat <topic>|<html>` waits for
 a chat of that name with that message. `seen-own <html>` waits until a chat of the user's second client has a message
-that holds the text. In "Plans", `seen-post <html>` waits for a post, `seen-thread-reply <html>` for a reply in the
-thread of the harness's post, and `seen-channel-mention <html>` for a post that mentions the channel as a channel
-(`mentionType` `channel`). The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+that holds the text. In "Plans", `seen-post <html>` waits for a post (not a reply), `seen-thread-reply <html>` for a
+reply in the thread of the harness's post, and `seen-channel-mention <html>` for a post (not a reply) that mentions the
+channel as a channel (`mentionType` `channel`). The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -516,7 +516,7 @@ The tests run in this order, and each class goes on from the app data of the cla
   the server stays on).
 - `ChannelsE2eTest`: the Teams tab shows the harness's team and "Plans". The channel shows the harness's post with
   "1 reply", and a new post of the peer comes live. A post from the box reaches the peer, and so does a mention of
-  the channel from the picker, as a channel mention. "Reply" opens the post's thread, a reply there reaches the post's
+  the channel from the picker, as a channel mention. The post's "1 reply" summary opens its thread, a reply there reaches the post's
   thread at the peer, and "Back" shows the channel again.
 - `ComposerE2eTest`: plain and bold text, an @mention from the picker, a reply, a reaction from the sheet, its chip
   and the reaction picker, an edit and a delete of the user's message. Each write reaches the peer. New message makes
