@@ -45,7 +45,6 @@ import com.nickalie.ngteams.ui.signin.ActivityPages
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
 import com.nickalie.ngteams.ui.signin.KeptSignIn
-import com.nickalie.ngteams.ui.signin.PageWindows
 import com.nickalie.ngteams.ui.signin.SignInScreen
 import com.nickalie.ngteams.ui.signin.SignIns
 import com.nickalie.ngteams.ui.start.StartScreen
@@ -87,18 +86,16 @@ fun startFacade(context: Context): Mobile {
 /**
  * The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. The first
  * run shows until it is confirmed, then the sign-in or the accounts. [keepCa] keeps a certificate authority file that
- * the user picked. [update] is the self-update of the `github` build, if it is on. [pages] shows the page of a
- * Microsoft sign-in.
+ * the user picked. [update] is the self-update of the `github` build, if it is on.
  */
 @Composable
 fun App(
     mobile: Mobile,
     keepCa: suspend (Uri) -> CaChoice,
     update: AppUpdate? = null,
-    pages: PageWindows? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    val windows = pages ?: remember(context) { ActivityPages(context) }
+    val windows = remember(context) { ActivityPages(context) }
     val accounts = remember(mobile, windows) { FacadeAccounts(mobile, windows) }
     FacadeTheme(mobile::activeTheme) {
         Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun) { held ->

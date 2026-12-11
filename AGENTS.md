@@ -46,7 +46,7 @@ These protect real people, the user's account and the user's data. They hold for
   rule is the agent's responsibility during lab runs.
 - The lab marker selects lab mode only: isolated alias directories, the `ngteams-lab` credential namespace and a UI
   sandbox. The install marker gates other modes; `.github/workflows/release.yml` builds with it too, on GitHub, never
-  an agent's machine. A `test-support` build refuses to run.
+  an agent's machine. A `test-support` build refuses to run, except the Android `qa` app, whose made-up Entra stays on loopback.
 - Mention a lab constraint only when the change touches lab code, in one sentence.
 
 ## Checks

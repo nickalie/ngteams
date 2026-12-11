@@ -312,8 +312,9 @@ of a subresource get only the host gate (`docs/backlog/android-sign-in-guard-red
 gets an empty 403. The redirect to the `nativeclient` URI is caught before it loads, and the facade redeems its code.
 JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission request and
 service workers are off. Each sign-in has a WebView profile of its own, deleted after it (without the profile feature
-of the WebView, the cookies and web storage are cleared before and after). A WebView without the proxy feature fails
-the sign-in. The close button and the back gesture close the page, and the sign-in stores nothing. A page that does
+of the WebView, the cookies and web storage are cleared before and after). Before the page's own scripts, each frame
+runs the desktop's page script (`teams_app::signin_bound::page::PAGE_SCRIPT`), which removes WebRTC, WebSockets and
+workers. A WebView without the proxy feature or the document-start script feature fails the sign-in. The close button and the back gesture close the page, and the sign-in stores nothing. A page that does
 not load and a refused identity provider host show the desktop's words.
 
 The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate
@@ -435,7 +436,7 @@ the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
 endpoint that checks the PKCE verifier, and an authz. Its page for the account `STAY` waits, its page for
 the account `FEDERATED` goes to `idp.example.test` (off the bound), and its page for any other account sends its form
-at once. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
+at once. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
 Only the qa build can sign in there: `scripts/build-android.sh` builds the test-support library (`teams-mobile` with
 feature `test-support`, x86_64 only) for a qa task into `core/generated/jniLibs-qa`, and the other builds refuse to run
 on it. It writes the origins, the CA files,

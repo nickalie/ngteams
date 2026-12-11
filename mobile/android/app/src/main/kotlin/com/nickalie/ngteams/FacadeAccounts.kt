@@ -15,8 +15,8 @@ import com.nickalie.ngteams.ui.accounts.AccountSet
 import com.nickalie.ngteams.ui.accounts.RunEnd
 import com.nickalie.ngteams.ui.chats.ChatSource
 import com.nickalie.ngteams.ui.chats.LiveAccount
+import com.nickalie.ngteams.ui.signin.ActivityPages
 import com.nickalie.ngteams.ui.signin.OpenPage
-import com.nickalie.ngteams.ui.signin.PageWindows
 import com.nickalie.ngteams.ui.signin.SignIns
 
 /** The changes that one pull takes at most. */
@@ -48,7 +48,7 @@ private class SessionChats(
 /** The account set and the sign-ins of the facade [mobile]; [pages] shows the page of a Microsoft sign-in. */
 class FacadeAccounts(
     private val mobile: MobileInterface,
-    private val pages: PageWindows,
+    private val pages: ActivityPages,
 ) : AccountSet,
     SignIns {
     override suspend fun accounts(): List<AccountInfo> = mobile.accounts()

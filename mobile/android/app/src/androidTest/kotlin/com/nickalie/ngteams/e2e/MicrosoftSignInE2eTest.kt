@@ -7,7 +7,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import com.nickalie.ngteams.MainActivity
+import com.nickalie.ngteams.ui.signin.SignInActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,7 +39,8 @@ private const val CLOSED = "the sign-in stored nothing: the sign-in window was c
 
 /**
  * The Microsoft 365 sign-in in the app's sign-in window, against the made-up Entra of the harness (the test-support
- * library of the qa build): a page that does not load says so and a close stores nothing; a page that goes to an
+ * library of the qa build): a page that does not load says so, again after a recreation of the window, and a close
+ * stores nothing; a page that goes to an
  * identity provider is refused and the close names its host; a sign-in catches the redirect, and the account's tokens
  * are sealed with the Keystore key. The made-up Entra refuses the form of a page where WebSockets or WebRTC stay: the
  * sign-in then does not finish. No request of the pages reaches the decoy port off their bound. Made-up accounts
@@ -76,6 +80,26 @@ class MicrosoftSignInE2eTest {
         waitForPage(shown = false)
     }
 
+    private fun shownPage(): SignInActivity? {
+        var page: SignInActivity? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            page =
+                ActivityLifecycleMonitorRegistry
+                    .getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<SignInActivity>()
+                    .firstOrNull()
+        }
+        return page
+    }
+
+    /** Recreates the sign-in window, as a change of the font scale or the locale does: the sign-in goes on. */
+    private fun recreatePage() {
+        val old = checkNotNull(shownPage())
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(old::recreate)
+        compose.waitUntil(PAGE_MILLIS) { shownPage().let { it != null && it !== old } }
+    }
+
     private fun cancel() {
         compose.onNodeWithTag("sign-in-cancel").performScrollTo().performClick()
         compose.waitForTag("accounts")
@@ -87,6 +111,8 @@ class MicrosoftSignInE2eTest {
         signIn(STAY)
         compose.waitForText("The sign-in page didn't load:", substring = true)
         compose.shot("ms-page-not-loaded")
+        recreatePage()
+        compose.waitForText("The sign-in page didn't load:", substring = true)
         close()
         compose.waitForText(CLOSED)
         compose.shot("ms-sign-in-closed")

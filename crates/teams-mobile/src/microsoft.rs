@@ -396,7 +396,8 @@ impl MicrosoftSignIn {
         self.shared.answer(SignInAnswer::Closed);
     }
 
-    /// The page cannot go on (its web process ended): the sign-in stores nothing, for `reason`.
+    /// The page cannot go on (its web process ended, or the WebView cannot keep it in its bound): the sign-in stores
+    /// nothing, for `reason`.
     pub fn fail(&self, reason: String) {
         self.shared.answer(SignInAnswer::Failed(reason));
     }

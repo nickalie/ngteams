@@ -55,19 +55,14 @@ object SignInPages {
     fun none(): Boolean = open.isEmpty()
 }
 
-/** Shows the page of a Microsoft sign-in: the app's [SignInActivity]. Tests give their own. */
-fun interface PageWindows {
-    fun show(page: OpenPage)
-}
-
 /** The extra of the intent of [SignInActivity]: the id of its page in [SignInPages]. */
 const val EXTRA_PAGE = "com.nickalie.ngteams.sign-in-page"
 
 /** Opens [SignInActivity] for each page, from the context of the app. */
 class ActivityPages(
     private val context: Context,
-) : PageWindows {
-    override fun show(page: OpenPage) {
+) {
+    fun show(page: OpenPage) {
         val intent =
             Intent(context, SignInActivity::class.java)
                 .putExtra(EXTRA_PAGE, SignInPages.put(page))
