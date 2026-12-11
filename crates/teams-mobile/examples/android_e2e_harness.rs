@@ -11,7 +11,8 @@
 //!   that user, more than one page of the chat service, for the older history; and a team of the second user,
 //!   [`TEAM`], with the user on it, its channel [`CHANNEL`] and in it a post ([`POST`]) with one reply ([`REPLY`]), its
 //!   private channel [`PRIVATE`] with the user in it and its channel [`LATER`] that the user hid; and two more teams
-//!   of the second user with the user on them, [`OTHER_TEAM`] and [`QUIET_TEAM`], which the user hid;
+//!   of the second user with the user on them, [`OTHER_TEAM`] and [`QUIET_TEAM`], of which the user hid only
+//!   [`QUIET_TEAM`];
 //! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
 //! - the mock chat service of `teams-mock` (its world of made-up accounts and chats) and its Trouter, for the Microsoft
 //!   paths;
@@ -215,9 +216,9 @@ fn seed_chats(server: &OwnServer, user: &str, casey: &str) -> Result<(Peer, Stri
     Ok((peer, chat, history))
 }
 
-/// The peer's [`TEAM`] with the user on it, its [`CHANNEL`] and in it [`POST`] with [`REPLY`], its [`PRIVATE`] and
-/// [`LATER`], which the user (`me`) hides, then [`OTHER_TEAM`] and [`QUIET_TEAM`], which the user hides: the channel
-/// and the post.
+/// The peer's [`TEAM`] with the user on it, its [`CHANNEL`] and in it [`POST`] with [`REPLY`], its [`PRIVATE`] with the
+/// user (`me`) in it, its [`LATER`], which the user hides, then [`OTHER_TEAM`] and [`QUIET_TEAM`], of which the user
+/// hides only [`QUIET_TEAM`]: the channel and the post.
 fn seed_team(peer: &Peer, me: &Peer, user: &str) -> Result<(String, String)> {
     let (team, group) = peer.make_team(TEAM, &[user])?;
     let channel = peer.make_channel(&team, &group, CHANNEL)?;
@@ -372,11 +373,7 @@ impl Acts {
         match action {
             "seen" => self.seen(&chat, |message| message.content.contains(rest)),
             "seen-mention" => self.seen(&chat, |message| {
-                message.content.contains(rest)
-                    && message
-                        .properties
-                        .as_deref()
-                        .is_some_and(|properties| properties.contains(&peer))
+                message.content.contains(rest) && mentions(message, &peer)
             }),
             "seen-reply" => self.seen(&chat, |message| {
                 message.content.contains(rest) && message.content.contains("schema.skype.com/Reply")
