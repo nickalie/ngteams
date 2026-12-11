@@ -32,6 +32,9 @@ private const val TOKEN_REFUSED = "refused@example.test"
 
 private const val PAGE_MILLIS = 30_000L
 
+/** How long a close takes at most when its click does not miss. */
+private const val CLICK_MILLIS = 5_000L
+
 private const val CLOSED = "the sign-in stored nothing: the sign-in window was closed before the sign-in finished"
 private const val STORED_NOTHING = "the sign-in stored nothing:"
 
@@ -70,8 +73,15 @@ class MicrosoftSignInScenariosE2eTest {
         }
     }
 
+    /** Closes the window; a click again if it still shows: a click during a relayout after a rotation can miss. */
     private fun close() {
         compose.onNodeWithTag("ms-page-close").performClick()
+        val gone =
+            runCatching {
+                compose.waitUntil(CLICK_MILLIS) { compose.onAllNodesWithTag("ms-page").fetchSemanticsNodes().isEmpty() }
+            }.isSuccess
+        // the window can also go in the meantime: then there is nothing to click
+        if (!gone) runCatching { compose.onNodeWithTag("ms-page-close").performClick() }
         waitForPage(shown = false)
     }
 
