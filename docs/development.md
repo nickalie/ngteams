@@ -496,6 +496,11 @@ class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the
 `logcat.txt` and a screenshot (`failure.png`). A failure before the boot (for example in the build) has neither. The
 shots that the tests take (`shot()`) go to `qa-shots/`.
 
+The composer tests touch a node through `tap()` (or `longPress()`). It first waits until the window of the node has the
+focus and the node stays in one place. A sheet that opens and the on-screen keyboard move nodes outside the idle state
+of Compose, and a touch then misses. A text action (`typeIn()`, `typeAtCursor()`) waits for the keyboard if the system
+shows one. The GitHub runner shows it. On the AVD of the host, the hardware keyboard hides it.
+
 The `android-app` job of the [Android check](ci.md#android-check) runs the same script on the KVM of the GitHub runner.
 
 ## `proto-lab`

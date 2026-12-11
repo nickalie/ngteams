@@ -6,7 +6,6 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso
@@ -56,10 +55,10 @@ class ComposerDraftsE2eTest {
         Harness.peerDoes("send $TO_ANSWER")
         compose.waitUntil(WRITE_MILLIS) { compose.inChat(TO_ANSWER) }
         compose.longPress(TO_ANSWER)
-        compose.onNodeWithTag("sheet-reply").performClick()
+        compose.tap("sheet-reply")
         compose.waitForTag("composer-replying")
-        compose.onNodeWithTag("composer-format").performClick()
-        compose.onNodeWithTag("format-bold").performClick()
+        compose.tap("composer-format")
+        compose.tap("format-bold")
         compose.write(DRAFT_REPLY)
 
         compose.activityRule.scenario.recreate()
@@ -83,7 +82,7 @@ class ComposerDraftsE2eTest {
         Harness.peerDoes("seen $TO_EDIT")
         compose.waitUntil(WRITE_MILLIS) { compose.inChat(TO_EDIT) }
         compose.longPress(TO_EDIT)
-        compose.onNodeWithTag("sheet-edit").performClick()
+        compose.tap("sheet-edit")
         compose.waitForTag("composer-editing")
         compose.write(DRAFT_EDIT)
 
@@ -123,7 +122,7 @@ class ComposerDraftsE2eTest {
     @Test
     fun d_aRemovedAccountTakesItsDrafts() {
         compose.showAlexChats()
-        compose.onNodeWithTag("rail-account-1").performClick()
+        compose.tap("rail-account-1")
         compose.waitForShown("Sam Example")
         compose.signInAgainIfSignedOut()
         compose.openChatOf("Alex Example")
@@ -133,23 +132,23 @@ class ComposerDraftsE2eTest {
         compose.holds(DRAFT_GONE, "composer-draft-other-account")
         compose.closeChat()
 
-        compose.onNodeWithTag("rail-account-0").performClick()
+        compose.tap("rail-account-0")
         compose.openSamChat()
         compose.stillEmpty("the box of Alex shows the draft of the account of Sam")
         compose.closeChat()
 
         val mobile = facade()
         val before = runBlocking { mobile.accounts() }.first { it.upn == Harness.peer }.id
-        compose.onNodeWithTag("rail-account-1").performClick()
+        compose.tap("rail-account-1")
         compose.waitForShown("Sam Example")
-        compose.onNodeWithTag("rail-status").performClick()
+        compose.tap("rail-status")
         compose.waitForTag("account-menu-remove")
-        compose.onNodeWithTag("account-menu-remove").performClick()
+        compose.tap("account-menu-remove")
         // the rail moves the accounts after Sam up, so the place of Sam does not show the removal
         compose.waitUntil(WRITE_MILLIS) { runBlocking { mobile.accounts() }.none { it.upn == Harness.peer } }
         compose.waitForShown("Alex Example")
 
-        compose.onNodeWithTag("rail-add-account").performClick()
+        compose.tap("rail-add-account")
         compose.signIn(Harness.peer, "Sam Example")
         val after = runBlocking { mobile.accounts() }.first { it.upn == Harness.peer }.id
         assertEquals("the account of Sam has a new id after the new sign-in", before, after)
@@ -157,7 +156,7 @@ class ComposerDraftsE2eTest {
         compose.stillEmpty("the box shows the draft of the removed account")
         compose.shot("composer-draft-after-removal")
         compose.closeChat()
-        compose.onNodeWithTag("rail-account-0").performClick()
+        compose.tap("rail-account-0")
         compose.waitForShown("Alex Example")
     }
 }
@@ -174,7 +173,7 @@ internal fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActi
 
 /** Opens the format bar if it is closed. */
 internal fun ComposeTestRule.showFormatBar() {
-    if (!exists(hasTestTag("format-bar"))) onNodeWithTag("composer-format").performClick()
+    if (!exists(hasTestTag("format-bar"))) tap("composer-format")
     waitForTag("format-bar")
 }
 
@@ -208,7 +207,7 @@ private fun ComposeTestRule.keepsTheEdit(name: String) {
 
 private fun ComposeTestRule.signInAgainIfSignedOut() {
     if (!exists(hasTestTag("account-signed-out"))) return
-    onNodeWithTag("account-sign-in").performClick()
+    tap("account-sign-in")
     waitForText("Enter your password to sign in", substring = true)
     type("password", Harness.password)
     send()

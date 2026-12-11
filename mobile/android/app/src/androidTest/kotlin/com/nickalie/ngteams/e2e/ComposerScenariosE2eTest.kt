@@ -12,9 +12,7 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso
@@ -69,17 +67,17 @@ class ComposerScenariosE2eTest {
         compose.waitUntil(AT_ONCE_MILLIS) { compose.inChat("A made-up message that shows at once") }
         Harness.peerDoes("seen A made-up message that shows at once")
 
-        compose.onNodeWithTag("composer-format").performClick()
-        compose.onNodeWithTag("format-italic").performClick()
+        compose.tap("composer-format")
+        compose.tap("format-italic")
         compose.write("Italic made-up words")
         compose.sendBox()
         Harness.peerDoes("seen <i>Italic made-up words</i>")
-        compose.onNodeWithTag("format-code").performClick()
+        compose.tap("format-code")
         compose.write("made_up_code")
         compose.shot("composer-code")
         compose.sendBox()
         Harness.peerDoes("seen <code>made_up_code</code>")
-        compose.onNodeWithTag("composer-format").performClick()
+        compose.tap("composer-format")
 
         compose.write("A made-up link https://example.com/made-up")
         compose.sendBox()
@@ -111,7 +109,7 @@ class ComposerScenariosE2eTest {
         Harness.peerDoes("seen A made-up message to react on")
 
         compose.longPress("A made-up message to react on")
-        compose.onNodeWithTag("pick-like").performClick()
+        compose.tap("pick-like")
         Harness.peerDoes("seen-reaction like")
         Harness.peerDoes("react like")
         Harness.peerDoes("react yes-tone3")
@@ -119,7 +117,7 @@ class ComposerScenariosE2eTest {
         compose.onNodeWithTag("chat-messages").performScrollToNode(hasAnyDescendant(hasTestTag("reaction-yes-tone3")))
         compose.shot("reaction-chips-counted")
 
-        compose.onNodeWithTag("reaction-like").performClick()
+        compose.tap("reaction-like")
         Harness.peerDoes("seen-no-reaction like")
         compose.waitUntil(SCENARIO_MILLIS) { compose.chip("like", "1") }
     }
@@ -127,7 +125,7 @@ class ComposerScenariosE2eTest {
     @Test
     fun d_newMessageToOnePersonOpensTheirChat() {
         compose.showAlexChats()
-        compose.onNodeWithTag("new-chat").performClick()
+        compose.tap("new-chat")
         compose.waitForTag("new-chat-screen")
         compose.pickPerson("Casey")
         compose.write("A made-up first message to Casey")
@@ -140,7 +138,7 @@ class ComposerScenariosE2eTest {
         Espresso.pressBack()
         compose.waitForTag("chat-list")
 
-        compose.onNodeWithTag("new-chat").performClick()
+        compose.tap("new-chat")
         compose.waitForTag("new-chat-screen")
         compose.pickPerson("Sam")
         compose.write("A made-up message from New message to Sam")
@@ -157,7 +155,7 @@ class ComposerScenariosE2eTest {
         Harness.peerDoes("block")
         try {
             compose.write(OFFLINE)
-            compose.onNodeWithTag("composer-send").performClick()
+            compose.tap("composer-send")
             compose.waitUntil(AT_ONCE_MILLIS) { compose.inChat(OFFLINE) }
             compose.waitUntil(SCENARIO_MILLIS) { compose.exists(hasTestTag("message-note")) }
             compose.shot("composer-offline")
@@ -179,7 +177,7 @@ class ComposerScenariosE2eTest {
         // the AVD has a hardware keyboard, which hides the on-screen keyboard unless this setting is on
         shell("settings put secure show_ime_with_hard_keyboard 1")
         try {
-            compose.onNodeWithTag("composer-text").performClick()
+            compose.tap("composer-text")
             compose.waitUntil(SCENARIO_MILLIS) { compose.keyboardShows() }
             compose.waitForIdle()
             compose.shot("composer-keyboard")
@@ -215,44 +213,44 @@ class ComposerScenariosE2eTest {
     @Test
     fun i_listsAQuoteALinkAndAnEmojiFromThePickerReachThePeer() {
         compose.openSamChat()
-        compose.onNodeWithTag("composer-format").performClick()
-        compose.onNodeWithTag("format-bullets").performClick()
+        compose.tap("composer-format")
+        compose.tap("format-bullets")
         compose.write("A made-up first point\nA made-up second point")
         compose.shot("composer-bullets")
         compose.sendBox()
         Harness.peerDoes("seen <ul><li>A made-up first point</li><li>A made-up second point</li></ul>")
 
-        compose.onNodeWithTag("format-numbers").performClick()
+        compose.tap("format-numbers")
         compose.write("A made-up first step\nA made-up second step")
         compose.shot("composer-numbers")
         compose.sendBox()
         Harness.peerDoes("seen <ol><li>A made-up first step</li><li>A made-up second step</li></ol>")
 
-        compose.onNodeWithTag("format-quote").performClick()
+        compose.tap("format-quote")
         compose.write("A made-up quoted line")
         compose.shot("composer-quote")
         compose.sendBox()
         Harness.peerDoes("seen <blockquote><p>A made-up quoted line</p></blockquote>")
 
         compose.write("Read ")
-        compose.onNodeWithTag("format-link").performClick()
+        compose.tap("format-link")
         compose.waitForTag("link-dialog")
-        compose.onNodeWithTag("link-text").performTextReplacement("the made-up plan")
-        compose.onNodeWithTag("link-address").performTextReplacement("example.com/made-up-plan")
+        compose.typeIn("link-text", "the made-up plan")
+        compose.typeIn("link-address", "example.com/made-up-plan")
         compose.shot("composer-link-dialog")
-        compose.onNodeWithTag("link-insert").performClick()
+        compose.tap("link-insert")
         compose.waitUntil(KEPT_MILLIS) { compose.boxText() == "Read the made-up plan" }
         compose.shot("composer-link")
         compose.sendBox()
         Harness.peerDoes("seen <a href=\"https://example.com/made-up-plan\"")
         Harness.peerDoes("seen >the made-up plan</a>")
-        compose.onNodeWithTag("composer-format").performClick()
+        compose.tap("composer-format")
 
         compose.write("A made-up grin ")
-        compose.onNodeWithTag("composer-emoji").performClick()
+        compose.tap("composer-emoji")
         compose.waitForTag("emoji-picker")
         compose.shot("composer-emoji-picker")
-        compose.onNodeWithTag("pick-$GRIN_KEY").performClick()
+        compose.tap("pick-$GRIN_KEY")
         compose.waitUntil(KEPT_MILLIS) { compose.boxText() == "A made-up grin $GRIN" }
         compose.shot("composer-emoji")
         compose.sendBox()
@@ -263,13 +261,13 @@ class ComposerScenariosE2eTest {
 }
 
 // reads the output to its end: a close at once can stop the command before it runs
-internal fun shell(command: String) {
+internal fun shell(command: String): String {
     val output =
         InstrumentationRegistry
             .getInstrumentation()
             .uiAutomation
             .executeShellCommand(command)
-    ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
+    return ParcelFileDescriptor.AutoCloseInputStream(output).use { String(it.readBytes()) }
 }
 
 private fun ComposeTestRule.chip(

@@ -14,11 +14,8 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.TextRange
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.rules.ActivityScenarioRule
@@ -56,18 +53,18 @@ class ComposerToolsE2eTest {
     fun a_anEditLoadsAListAndAQuoteBack() {
         compose.openSamChat()
         compose.showFormatBar()
-        compose.onNodeWithTag("format-bullets").performClick()
+        compose.tap("format-bullets")
         compose.write(POINTS)
         compose.sendBox()
         Harness.peerDoes("seen <ul><li>A made-up point to edit</li>")
-        compose.onNodeWithTag("format-quote").performClick()
+        compose.tap("format-quote")
         compose.write(QUOTED)
         compose.sendBox()
         Harness.peerDoes("seen <blockquote><p>$QUOTED</p></blockquote>")
 
         compose.scrollTo("A made-up point to edit")
         compose.longPress("A made-up point to edit")
-        compose.onNodeWithTag("sheet-edit").performClick()
+        compose.tap("sheet-edit")
         compose.waitForTag("composer-editing")
         compose.holds(POINTS.lines().joinToString("\n") { BULLET + it }, "composer-edit-list")
         compose.showFormatBar()
@@ -78,7 +75,7 @@ class ComposerToolsE2eTest {
 
         compose.scrollTo(QUOTED)
         compose.longPress(QUOTED)
-        compose.onNodeWithTag("sheet-edit").performClick()
+        compose.tap("sheet-edit")
         compose.waitForTag("composer-editing")
         compose.holds(QUOTE + QUOTED, "composer-edit-quote")
         compose.onNodeWithTag("format-quote").assertIsOn()
@@ -91,17 +88,17 @@ class ComposerToolsE2eTest {
     fun b_enterOnAnEmptyItemOrQuoteLineEndsIt() {
         compose.openSamChat()
         compose.showFormatBar()
-        compose.onNodeWithTag("format-bullets").performClick()
+        compose.tap("format-bullets")
         compose.write("A made-up item before the end")
         compose.endTheBlock("format-bullets", BULLET, "A made-up item before the end", "composer-list-ended")
-        compose.onNodeWithTag("composer-text").performTextInput("A made-up line after the list")
+        compose.typeAtCursor("composer-text", "A made-up line after the list")
         compose.sendBox()
         Harness.peerDoes("seen <ul><li>A made-up item before the end</li></ul><p>A made-up line after the list</p>")
 
-        compose.onNodeWithTag("format-quote").performClick()
+        compose.tap("format-quote")
         compose.write("A made-up quote before the end")
         compose.endTheBlock("format-quote", QUOTE, "A made-up quote before the end", "composer-quote-ended")
-        compose.onNodeWithTag("composer-text").performTextInput("A made-up line after the quote")
+        compose.typeAtCursor("composer-text", "A made-up line after the quote")
         compose.sendBox()
         Harness.peerDoes(
             "seen <blockquote><p>A made-up quote before the end</p></blockquote><p>A made-up line after the quote</p>",
@@ -113,34 +110,35 @@ class ComposerToolsE2eTest {
         compose.openSamChat()
         compose.showFormatBar()
         compose.write("A made-up link to remove: ")
-        compose.onNodeWithTag("format-link").performClick()
+        compose.tap("format-link")
         compose.waitForTag("link-dialog")
         check(!compose.exists(hasTestTag("link-remove"))) { "Link shows Remove link with no link at the cursor" }
         compose.onNodeWithTag("link-insert").assertIsNotEnabled()
         for (bad in listOf("not an address", "javascript:alert(1)", "ftp://example.com/made-up")) {
-            compose.onNodeWithTag("link-address").performTextReplacement(bad)
+            compose.typeIn("link-address", bad)
             compose.waitForIdle()
             compose.onNodeWithTag("link-insert").assertIsNotEnabled()
         }
         compose.shot("composer-link-refused")
-        compose.onNodeWithTag("link-text").performTextReplacement("the made-up old link")
-        compose.onNodeWithTag("link-address").performTextReplacement("example.com/made-up-old")
-        compose.onNodeWithTag("link-insert").assertIsEnabled().performClick()
+        compose.typeIn("link-text", "the made-up old link")
+        compose.typeIn("link-address", "example.com/made-up-old")
+        compose.onNodeWithTag("link-insert").assertIsEnabled()
+        compose.tap("link-insert")
         val box = "A made-up link to remove: the made-up old link"
         compose.holds(box, "composer-link-inserted")
 
         compose.onNodeWithTag("composer-text").performTextInputSelection(TextRange(box.length - 3))
-        compose.onNodeWithTag("format-link").performClick()
+        compose.tap("format-link")
         compose.waitForTag("link-remove")
         assertEquals("the made-up old link", compose.fieldText("link-text"))
         assertEquals("https://example.com/made-up-old", compose.fieldText("link-address"))
         compose.shot("composer-link-remove")
-        compose.onNodeWithTag("link-remove").performClick()
+        compose.tap("link-remove")
         compose.waitForNoTag("link-dialog")
-        compose.onNodeWithTag("format-link").performClick()
+        compose.tap("format-link")
         compose.waitForTag("link-dialog")
         check(!compose.exists(hasTestTag("link-remove"))) { "the link is still there after Remove link" }
-        compose.onNodeWithTag("link-cancel").performClick()
+        compose.tap("link-cancel")
         compose.waitForNoTag("link-dialog")
         compose.sendBox()
         Harness.peerDoes("seen <p>$box</p>")
@@ -153,16 +151,16 @@ class ComposerToolsE2eTest {
             compose.waitUntil(WRITE_MILLIS) { compose.isNight() }
             compose.openSamChat()
             compose.showFormatBar()
-            compose.onNodeWithTag("format-bullets").performClick()
+            compose.tap("format-bullets")
             compose.write("A made-up dark point\nA made-up second dark point")
             compose.shot("dark-composer-bullets")
             check(compose.drawsDark("format-bar")) { "the format bar does not draw the dark theme" }
-            compose.onNodeWithTag("format-link").performClick()
+            compose.tap("format-link")
             compose.waitForTag("link-dialog")
             compose.shot("dark-composer-link-dialog")
-            compose.onNodeWithTag("link-cancel").performClick()
+            compose.tap("link-cancel")
             compose.waitForNoTag("link-dialog")
-            compose.onNodeWithTag("composer-emoji").performClick()
+            compose.tap("composer-emoji")
             compose.waitForTag("emoji-picker")
             compose.shot("dark-composer-emoji-picker")
             Espresso.pressBack()
@@ -184,11 +182,11 @@ private fun ComposeTestRule.endTheBlock(
     line: String,
     name: String,
 ) {
-    onNodeWithTag("composer-text").performTextInput("\n")
+    typeAtCursor("composer-text", "\n")
     val next = runCatching { waitUntil(KEPT_MILLIS) { boxText() == "$mark$line\n$mark" } }
     check(next.isSuccess) { "after one Enter, the box holds \"${boxText()}\"" }
     onNodeWithTag(tool).assertIsOn()
-    onNodeWithTag("composer-text").performTextInput("\n")
+    typeAtCursor("composer-text", "\n")
     waitForIdle()
     shot(name)
     assertEquals("$mark$line\n", boxText())

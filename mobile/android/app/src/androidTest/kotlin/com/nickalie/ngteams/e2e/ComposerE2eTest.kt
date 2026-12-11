@@ -14,8 +14,6 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -50,20 +48,20 @@ class ComposerE2eTest {
         compose.sendBox()
         Harness.peerDoes("seen A made-up message from the box")
 
-        compose.onNodeWithTag("composer-format").performClick()
-        compose.onNodeWithTag("format-bold").performClick()
+        compose.tap("composer-format")
+        compose.tap("format-bold")
         compose.write("Bold made-up words")
         compose.shot("composer-formatted")
         compose.sendBox()
         Harness.peerDoes("seen <strong>Bold made-up words</strong>")
         // closes the format bar; ComposerStateTest checks that a send leaves no mark for the next message
-        compose.onNodeWithTag("composer-format").performClick()
+        compose.tap("composer-format")
 
         compose.write("Hello @Sa")
         compose.waitForTag("mention-candidate-0")
         compose.shot("composer-mention-picker")
-        compose.onNodeWithTag("mention-candidate-0").performClick()
-        compose.onNodeWithTag("composer-text").performTextInput("a made-up mention")
+        compose.tap("mention-candidate-0")
+        compose.typeAtCursor("composer-text", "a made-up mention")
         compose.sendBox()
         Harness.peerDoes("seen-mention a made-up mention")
         compose.waitUntil(WRITE_MILLIS) { compose.inChat("a made-up mention", substring = true) }
@@ -77,25 +75,25 @@ class ComposerE2eTest {
 
         compose.longPress("A made-up message to answer")
         compose.shot("message-sheet")
-        compose.onNodeWithTag("pick-like").performClick()
+        compose.tap("pick-like")
         Harness.peerDoes("seen-reaction like")
         compose.waitForTag("reaction-like")
         compose.onNodeWithTag("chat-messages").performScrollToNode(hasAnyDescendant(hasTestTag("reaction-like")))
         compose.shot("message-reaction")
-        compose.onNodeWithTag("reaction-like").performClick()
+        compose.tap("reaction-like")
         Harness.peerDoes("seen-no-reaction like")
 
         compose.longPress("A made-up message to answer")
-        compose.onNodeWithTag("sheet-more-reactions").performClick()
+        compose.tap("sheet-more-reactions")
         compose.waitForTag("reaction-picker")
         compose.shot("reaction-picker")
         compose.onNodeWithTag("reaction-grid").performScrollToNode(hasTestTag("pick-heart"))
-        compose.onNodeWithTag("pick-heart").performClick()
+        compose.tap("pick-heart")
         Harness.peerDoes("seen-reaction heart")
 
         // the reply quotes the message's words, so it comes after the long presses that find them
         compose.longPress("A made-up message to answer")
-        compose.onNodeWithTag("sheet-reply").performClick()
+        compose.tap("sheet-reply")
         compose.waitForTag("composer-replying")
         compose.write("A made-up reply")
         compose.shot("composer-replying")
@@ -108,19 +106,19 @@ class ComposerE2eTest {
         compose.openSamChat()
         compose.waitUntil(WRITE_MILLIS) { compose.inChat("A made-up message from the box") }
         compose.longPress("A made-up message from the box")
-        compose.onNodeWithTag("sheet-edit").performClick()
+        compose.tap("sheet-edit")
         compose.waitForTag("composer-editing")
-        compose.onNodeWithTag("composer-text").performTextReplacement("A made-up message after the edit")
+        compose.typeIn("composer-text", "A made-up message after the edit")
         compose.shot("composer-editing")
         compose.sendBox()
         Harness.peerDoes("seen-edited A made-up message after the edit")
         compose.waitUntil(WRITE_MILLIS) { compose.inChat("A made-up message after the edit") }
 
         compose.longPress("A made-up message after the edit")
-        compose.onNodeWithTag("sheet-delete").performClick()
+        compose.tap("sheet-delete")
         compose.waitForTag("delete-dialog")
         compose.shot("message-delete")
-        compose.onNodeWithTag("delete-confirm").performClick()
+        compose.tap("delete-confirm")
         Harness.peerDoes("seen-deleted")
         compose.waitUntil(WRITE_MILLIS) { !compose.inChat("A made-up message after the edit") }
     }
@@ -128,12 +126,12 @@ class ComposerE2eTest {
     @Test
     fun d_newMessageMakesAGroupChatWithItsFirstMessage() {
         compose.showAlexChats()
-        compose.onNodeWithTag("new-chat").performClick()
+        compose.tap("new-chat")
         compose.waitForTag("new-chat-screen")
         compose.pickPerson("Sam")
         compose.pickPerson("Casey")
-        compose.onNodeWithTag("new-chat-name-toggle").performClick()
-        compose.onNodeWithTag("new-chat-name").performTextReplacement(NEW_TOPIC)
+        compose.tap("new-chat-name-toggle")
+        compose.typeIn("new-chat-name", NEW_TOPIC)
         compose.write("A made-up first message")
         compose.shot("new-chat")
         compose.sendBox()
@@ -169,10 +167,7 @@ internal fun ComposeTestRule.openChatOf(name: String) {
 }
 
 /** Puts [text] in the box of the screen. */
-internal fun ComposeTestRule.write(text: String) {
-    onNodeWithTag("composer-text").performTextReplacement(text)
-    waitForIdle()
-}
+internal fun ComposeTestRule.write(text: String) = typeIn("composer-text", text)
 
 internal fun ComposeTestRule.inChat(
     text: String,
@@ -187,7 +182,7 @@ internal fun ComposeTestRule.exists(matcher: SemanticsMatcher) =
  * with its words.
  */
 internal fun ComposeTestRule.sendBox() {
-    onNodeWithTag("composer-send").performClick()
+    tap("composer-send")
     waitUntil(WRITE_MILLIS) { exists(hasTestTag("composer-problem")) || boxText().isNullOrEmpty() }
     val problem =
         onAllNodes(hasTestTag("composer-problem"), useUnmergedTree = true)
@@ -202,17 +197,18 @@ internal fun ComposeTestRule.sendBox() {
 /** Long-presses the bubble of the message that shows [text], and waits for its sheet. */
 internal fun ComposeTestRule.longPress(text: String) {
     val shows = hasText(text, substring = true)
-    onAllNodes(hasTestTag("message-body") and (shows or hasAnyDescendant(shows)), useUnmergedTree = true)[0]
-        .performTouchInput { longClick() }
+    val body = hasTestTag("message-body") and (shows or hasAnyDescendant(shows))
+    waitUntilStill(body, useUnmergedTree = true)
+    onAllNodes(body, useUnmergedTree = true)[0].performTouchInput { longClick() }
     waitForTag("message-sheet")
 }
 
 /** Types [name] in the "To:" box of New message, and takes the first person offered. */
 internal fun ComposeTestRule.pickPerson(name: String) {
-    onNodeWithTag("new-chat-to").performTextReplacement(name)
+    typeIn("new-chat-to", name)
     waitUntil(WRITE_MILLIS) {
         exists(hasTestTag("new-chat-suggestion-0") and hasAnyDescendant(hasText(name, substring = true)))
     }
-    onNodeWithTag("new-chat-suggestion-0").performClick()
+    tap("new-chat-suggestion-0")
     waitUntil(WRITE_MILLIS) { exists(hasAnyAncestor(hasTestTag("new-chat-person-0"))) }
 }
