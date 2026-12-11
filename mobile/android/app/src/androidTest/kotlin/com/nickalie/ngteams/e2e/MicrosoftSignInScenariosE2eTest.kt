@@ -40,9 +40,9 @@ private const val STORED_NOTHING = "the sign-in stored nothing:"
 
 /**
  * The QA scenarios of the Microsoft 365 sign-in against the made-up Entra of the harness, as a user does them: the
- * choice and the work account check, a refused host in the diagnostic log and its dialog, a failed token answer, and a
- * rotation while the window shows. Each failure ends with the desktop's text and no signed-in account; an entry that
- * the user added a host to stays, signed out. Made-up accounts only. It runs after [MicrosoftSignInE2eTest], with its
+ * choice and the work account check, a refused host in the diagnostic log and its dialog, a sign-in that finishes after
+ * the user adds the host, a failed token answer, and a rotation while the window shows. Each failure ends with the
+ * desktop's text and no signed-in account. Made-up accounts only. It runs after [MicrosoftSignInE2eTest], with its
  * accounts.
  */
 @RunWith(AndroidJUnit4::class)
@@ -107,6 +107,9 @@ class MicrosoftSignInScenariosE2eTest {
     /** The app log's lines of a refused request to the identity provider's host. */
     private fun refusals(): List<String> = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"deny\"" in it }
 
+    private fun signedIn(upn: String): Boolean =
+        runBlocking { facade().accounts() }.any { it.upn == upn && it.signedIn }
+
     private fun assertNoAccount(upn: String) {
         assertTrue(runBlocking { facade().accounts() }.none { it.upn == upn })
     }
@@ -129,7 +132,7 @@ class MicrosoftSignInScenariosE2eTest {
     }
 
     @Test
-    fun aRefusedHostIsLoggedAndAddedOnConsentAndItsEntryKeepsIt() {
+    fun aRefusedHostIsLoggedAndAddedOnConsentAndTheSignInFinishes() {
         runBlocking { facade().useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem) }
         signIn(FEDERATED)
         compose.waitForNoTag("ms-page-status")
@@ -139,25 +142,19 @@ class MicrosoftSignInScenariosE2eTest {
         compose.waitForTag("ms-host-dialog")
         compose.shot("ms-refused-host-dialog")
         assertNoAccount(FEDERATED)
-        // the host goes to the account's bound and the sign-in starts again: its close names no host
-        val before = refusals().size
+        // the host goes to the account's bound and the sign-in starts again: the page goes to the identity provider
+        // of the harness, which sends the form back to the made-up Entra, and the redirect closes the window
         compose.onNodeWithTag("ms-host-add").performClick()
-        waitForPage(shown = true)
-        compose.waitForNoTag("ms-page-status")
-        // the page goes to the host again: close it only after that request is decided
-        compose.waitUntil(PAGE_MILLIS) { refusals().size > before }
-        close()
-        compose.waitForText(CLOSED)
+        compose.waitUntil(PAGE_MILLIS) { signedIn(FEDERATED) }
+        waitForPage(shown = false)
+        compose.waitForTag("accounts")
+        compose.waitForShown("Made-up Person")
         compose.waitForNoTag("ms-host-dialog")
-        compose.shot("ms-refused-host-text")
-        cancel()
-        // the entry keeps the added host for its next sign-in, and shows on the rail signed out
-        val accounts = runBlocking { facade().accounts() }
-        val kept = accounts.single { it.upn == FEDERATED }
-        assertTrue(!kept.signedIn)
-        compose.waitForTag("rail-account-${accounts.indexOf(kept)}")
-        compose.shot("ms-refused-host-cancelled")
-        runBlocking { facade().remove(kept.id) }
+        compose.shot("ms-refused-host-signed-in")
+        val allowed = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"allow\"" in it }
+        assertTrue("no allow of $IDP_HOST in the app log", allowed.isNotEmpty())
+        val signedIn = runBlocking { facade().accounts() }.single { it.upn == FEDERATED }
+        runBlocking { facade().remove(signedIn.id) }
         val denied = refusals()
         assertTrue("no deny of $IDP_HOST in the app log", denied.isNotEmpty())
         assertTrue(denied.none { "made-up=1" in it })

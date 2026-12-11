@@ -19,21 +19,24 @@
 # The logs, the instrumentation output and the shots of the tests (qa-shots/) go to target/android-e2e/ (a screenshot
 # and logcat too after a failure or the timeout, if the emulator runs).
 #
-# Usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]
+# Usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS] [--class NAME]...
 #   --no-build  use the APKs and the harness of the last build
 #   --timeout   the limit of the whole run (default 1800)
+#   --class     run only this class, in the fixed order (more than one is permitted); give it the classes whose app
+#               data it needs too
 #
 # Environment: ANDROID_HOME (default ~/Android/Sdk); NGTEAMS_AVD_HOME (default ~/.local/share/ngteams-android/avd);
 # NGTEAMS_E2E_PORT (the console port of the emulator, even, default 5580).
 set -euo pipefail
 
 usage() {
-  echo "usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS]" >&2
+  echo "usage: scripts/android-e2e.sh [--no-build] [--timeout SECONDS] [--class NAME]..." >&2
   exit 2
 }
 
 BUILD=1
 LIMIT=1800
+ONLY=()
 while (($#)); do
   case "$1" in
     --no-build)
@@ -43,6 +46,11 @@ while (($#)); do
     --timeout)
       (($# >= 2)) && [[ "$2" =~ ^[1-9][0-9]*$ ]] || usage
       LIMIT="$2"
+      shift 2
+      ;;
+    --class)
+      (($# >= 2)) && [[ "$2" =~ ^[A-Za-z0-9]+$ ]] || usage
+      ONLY+=("$2")
       shift 2
       ;;
     *) usage ;;
@@ -77,6 +85,16 @@ CLASSES=(FirstRunE2eTest SignInFormE2eTest RotationFirstE2eTest SignInErrorsE2eT
   MicrosoftSignInRestartE2eTest MicrosoftChatsFailedE2eTest HarnessReachE2eTest MicrosoftSignInCertificateE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
+if ((${#ONLY[@]})); then
+  for name in "${ONLY[@]}"; do
+    [[ " ${CLASSES[*]} " == *" $name "* ]] || { echo "android-e2e: no test class $name" >&2; exit 2; }
+  done
+  kept=()
+  for class in "${CLASSES[@]}"; do
+    [[ " ${ONLY[*]} " != *" $class "* ]] || kept+=("$class")
+  done
+  CLASSES=("${kept[@]}")
+fi
 
 fail() {
   echo "android-e2e: $*" >&2

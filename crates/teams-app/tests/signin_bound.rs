@@ -242,6 +242,9 @@ fn a_page_on_the_bound_is_https_on_a_host_of_it_without_user_info() -> TestResul
     let local = SignInHosts::for_tests(&["127.0.0.1"], 8080);
     assert!(local.admits_url("http://127.0.0.1:8080/authorize"));
     assert!(!local.admits_url("http://127.0.0.1:8081/authorize"));
+    // a test's bound reaches each host on loopback, the real bound looks each up
+    assert_eq!(local.address("idp.example.test"), "127.0.0.1");
+    assert_eq!(hosts.address("login.microsoftonline.com"), "login.microsoftonline.com");
     Ok(())
 }
 

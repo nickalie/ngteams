@@ -410,6 +410,7 @@ because its version name (`-qa`) is not a release version.
 scripts/android-e2e.sh                 # build the qa APKs and the harness, then boot, install and test
 scripts/android-e2e.sh --no-build      # use the APKs and the harness of the last build
 scripts/android-e2e.sh --timeout 1200  # the limit of the whole run in seconds (default 1800)
+scripts/android-e2e.sh --class FirstRunE2eTest --class MicrosoftSignInE2eTest  # only these classes, in the fixed order
 ```
 
 The script does these steps:
@@ -443,8 +444,10 @@ starts a second own server with no administrator and makes its setup code. The h
 the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, and a made-up Entra behind TLS with a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
 endpoint that checks the PKCE verifier, and an authz. Its page for the account `STAY` waits, its page for
-the account `FEDERATED` goes to `idp.example.test` (off the bound), and its page for any other account sends its form
-at once. Its token endpoint refuses each code of the account `TOKEN_REFUSED`. Its authz names its own origin for the chat
+the account `FEDERATED` goes to `idp.example.test` on the same port (off the bound until the user adds the host), and
+its page for any other account sends its form
+at once. Its identity provider page on `idp.example.test` sends the form back to the made-up Entra. The test bound of
+the qa build reaches each of its hosts on `127.0.0.1`, so the gate needs no DNS name for that host. Its token endpoint refuses each code of the account `TOKEN_REFUSED`. Its authz names its own origin for the chat
 service, and it sends those requests on to the mock chat service: the account `MS_USER` is the mock's account a,
 so its chats load from the mock. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
 Only the qa build can sign in there: `scripts/build-android.sh` builds the test-support library (`teams-mobile` with
@@ -533,7 +536,7 @@ The tests run in this order, and each class goes on from the app data of the cla
   pages reaches the decoy port.
 - `MicrosoftSignInScenariosE2eTest`: the choice and the work account check show the desktop's texts. A refused
   identity provider host goes to the app log as a deny. "Add and continue" starts the sign-in again with the host in
-  the bound. After "Cancel", the entry keeps the host and shows signed out on the rail. A failed token answer ends
+  the bound: the page goes to the identity provider page of the made-up Entra on that host, and the sign-in finishes. A failed token answer ends
   with the desktop's text and no account. A rotation keeps the window and its page.
 - `MicrosoftSignInRestartE2eTest`: in a new process, the Microsoft account and an own-server account show side by side,
   each with its chats.

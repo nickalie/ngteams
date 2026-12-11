@@ -151,7 +151,7 @@ fn gate(guard: &impl GateLog, hosts: &SignInHosts, stream: &TcpStream) {
         }
     }
     guard.tunnel(&host, port);
-    let Ok(upstream) = TcpStream::connect((host.as_str(), port)) else {
+    let Ok(upstream) = TcpStream::connect((hosts.address(&host), port)) else {
         let mut stream = stream;
         let _ = stream.write_all(UNREACHABLE);
         return;

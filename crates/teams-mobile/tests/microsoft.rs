@@ -237,17 +237,23 @@ fn the_microsoft_account_s_chats_load_from_the_chat_service_that_authz_names() -
     Ok(())
 }
 
+/// The identity provider's page of `entra`: on [`IDP_HOST`], on the made-up Entra's port.
+fn idp_url(entra: &FakeEntra) -> String {
+    format!("{}/adfs/ls/?made-up=1", entra.origin.replace("127.0.0.1", IDP_HOST))
+}
+
 /// A navigation to the identity provider is refused, and the close names its host (the host alone). No entry stays.
-/// Only that host can then be added, and the next sign-in has it in its bound: its close names no host, and the
-/// entry keeps the host.
-fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> TestResult {
+/// Only that host can then be added, and the next sign-in has it in its bound: its page goes through the gate to the
+/// identity provider, which sends the form back to the made-up Entra, and the sign-in finishes. The entry keeps the
+/// host.
+fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path, entra: &FakeEntra) -> TestResult {
     assert!(matches!(
         block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())),
         Err(MobileError::Refused { .. })
     ));
     let federated = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
     within(federated.page())?.ok_or("no page")?;
-    let idp = format!("https://{IDP_HOST}/adfs/ls/?made-up=1");
+    let idp = idp_url(entra);
     assert_eq!(federated.decide("GET", &idp, false), PageVerdict::Deny);
     assert_eq!(federated.decide("GET", &idp, true), PageVerdict::Deny);
     federated.close_page();
@@ -272,26 +278,58 @@ fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> 
     assert!(block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())).is_err());
 
     let again = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
-    within(again.page())?.ok_or("no page")?;
-    assert_eq!(again.decide("GET", &idp, true), PageVerdict::Deny);
-    again.close_page();
-    let reason = failed(within(again.finish())??)?;
-    assert!(reason.contains("closed before the sign-in finished"), "{reason}");
+    let page = within(again.page())?.ok_or("no page")?;
+    let account = sign_in_through_the_identity_provider(&again, &page, entra)?;
+    assert_eq!(account.upn, FEDERATED);
+    assert!(account.signed_in);
     let kept = std::fs::read_to_string(dir.join("files/config/accounts.toml"))?;
     assert!(
         kept.contains(&format!("idp_hosts = [\"{IDP_HOST}\"]")),
-        "a failed sign-in keeps the added host: {kept}"
+        "the signed-in entry keeps the added host: {kept}"
     );
     within(mobile.remove(FEDERATED.to_owned()))??;
     Ok(())
 }
 
+/// The page goes to the identity provider, now on the bound, through the gate (the test bound reaches its host on
+/// loopback). Its form goes back to the made-up Entra, and the guard catches the redirect.
+fn sign_in_through_the_identity_provider(
+    sign_in: &MicrosoftSignIn,
+    page: &SignInPage,
+    entra: &FakeEntra,
+) -> TestResult<AccountInfo> {
+    let web = tokio::runtime::Runtime::new()?;
+    let client = page_client(page, entra)?;
+    assert_eq!(sign_in.decide("GET", &page.authorize, true), PageVerdict::Allow);
+    let html = web.block_on(async { client.get(&page.authorize).send().await?.text().await })?;
+    let state = state_of(&page.authorize)?;
+    let idp = format!("{}&state={state}", idp_url(entra));
+    assert!(html.contains(&idp), "{html}");
+    assert_eq!(sign_in.decide("GET", &idp, true), PageVerdict::Allow);
+    let html = web.block_on(async { client.get(&idp).send().await?.text().await })?;
+    let login = format!("{}/login", entra.origin);
+    assert!(html.contains(&format!("action=\"{login}\"")), "{html}");
+    assert_eq!(sign_in.decide("POST", &login, true), PageVerdict::Allow);
+    let form = client
+        .post(&login)
+        .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(format!("state={state}&locked=1"));
+    let answer = web.block_on(async { form.send().await })?;
+    let redirect = answer
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .ok_or("no redirect")?
+        .to_str()?
+        .to_owned();
+    assert_eq!(sign_in.decide("GET", &redirect, true), PageVerdict::Redirect);
+    signed(within(sign_in.finish())??)
+}
+
 /// A refused host that the user did not add ("Don't add") cannot be added after a later sign-in that refused no host.
-fn a_refused_host_not_added_goes_with_the_next_sign_in(mobile: &Mobile) -> TestResult {
+fn a_refused_host_not_added_goes_with_the_next_sign_in(mobile: &Mobile, entra: &FakeEntra) -> TestResult {
     let federated = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
     within(federated.page())?.ok_or("no page")?;
-    let idp = format!("https://{IDP_HOST}/adfs/ls/?made-up=1");
-    assert_eq!(federated.decide("GET", &idp, true), PageVerdict::Deny);
+    assert_eq!(federated.decide("GET", &idp_url(entra), true), PageVerdict::Deny);
     federated.close_page();
     assert!(matches!(
         within(federated.finish())??,
@@ -325,8 +363,8 @@ fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -
         "the account that signed in nowhere goes"
     );
 
-    refused_host_is_added_only_after_its_refusal(&mobile, dir.path())?;
-    a_refused_host_not_added_goes_with_the_next_sign_in(&mobile)?;
+    refused_host_is_added_only_after_its_refusal(&mobile, dir.path(), &entra)?;
+    a_refused_host_not_added_goes_with_the_next_sign_in(&mobile, &entra)?;
 
     let broken = mobile.microsoft_sign_in(MS_USER.to_owned())?;
     within(broken.page())?.ok_or("no page")?;

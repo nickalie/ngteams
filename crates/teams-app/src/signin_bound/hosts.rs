@@ -41,6 +41,8 @@ pub struct SignInHosts {
     /// The identity provider's hosts, which also take a `POST` on any path.
     idp: Vec<String>,
     port: u16,
+    /// A test's bound: the gate reaches each host on `127.0.0.1`, with no DNS lookup.
+    loopback: bool,
 }
 
 /// Why an identity provider host was refused.
@@ -79,10 +81,12 @@ impl SignInHosts {
             hosts,
             idp: idp_hosts.to_vec(),
             port: HTTPS_PORT,
+            loopback: false,
         })
     }
 
-    /// Any hosts on `port`, as given. Tests only (`test-support`): a local server stands in for Entra.
+    /// Any hosts on `port`, as given, each reached on `127.0.0.1`. Tests only (`test-support`): a local server stands
+    /// in for Entra and the identity provider.
     #[cfg(feature = "test-support")]
     #[must_use]
     pub fn for_tests(hosts: &[&str], port: u16) -> Self {
@@ -90,7 +94,14 @@ impl SignInHosts {
             hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
             idp: Vec::new(),
             port,
+            loopback: true,
         }
+    }
+
+    /// Where the gate connects for `host`, a host that it admits: the host itself, or `127.0.0.1` in a test's bound.
+    #[must_use]
+    pub fn address<'a>(&self, host: &'a str) -> &'a str {
+        if self.loopback { "127.0.0.1" } else { host }
     }
 
     /// Whether the gate opens a tunnel to `host`:`port`.

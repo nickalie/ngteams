@@ -3,10 +3,14 @@
 //! authz. Its tokens and accounts are made up, and nothing leaves loopback.
 //!
 //! - `GET /oauth2/v2.0/authorize`: the page for the `login_hint`. For [`STAY`] it waits for the person. For
-//!   [`FEDERATED`] it goes to the identity provider's host [`IDP_HOST`], off the bound of the made-up Entra. For any
+//!   [`FEDERATED`] it goes to the identity provider's host [`IDP_HOST`] on the same port, off the bound of the
+//!   made-up Entra until the user adds the host. For any
 //!   other account it sends its sign-in form at once, with `locked=1` only when the page script took web sockets and
 //!   WebRTC away from the page. Each page also loads a picture from [`FakeEntra::decoy_port`],
 //!   a loopback port off the bound, which counts the connections that reach it.
+//! - `GET /adfs/ls/` on [`IDP_HOST`]: the identity provider's page, which sends the sign-in form of its `state` to the
+//!   made-up Entra's `/login` at once, as an identity provider sends its answer back to Entra. The test bound reaches
+//!   [`IDP_HOST`] on `127.0.0.1`.
 //! - `POST /login`: the sign-in form, refused without `locked=1`. It redirects to the request's redirect URI with a new code and the state.
 //! - `POST /oauth2/v2.0/token`: the code (its PKCE verifier checked against the authorize request's challenge) or the
 //!   refresh token, for made-up tokens and an unsigned ID token that names the account. It refuses each code of
@@ -65,7 +69,7 @@ pub fn tls_files(dir: &Path) -> TestResult<(TlsConfig, PathBuf)> {
         .push(rcgen::DnType::CommonName, "ngteams made-up Entra certificate authority");
     let ca_cert = ca.self_signed(&ca_key)?;
     let key = KeyPair::generate()?;
-    let leaf = CertificateParams::new(vec!["127.0.0.1".to_owned()])?;
+    let leaf = CertificateParams::new(vec!["127.0.0.1".to_owned(), IDP_HOST.to_owned()])?;
     let cert = leaf.signed_by(&key, &Issuer::new(ca, ca_key))?;
     let tls = TlsConfig {
         cert: dir.join("entra-cert.pem"),
@@ -114,6 +118,11 @@ struct Entra {
 impl Entra {
     fn books(&self) -> std::sync::MutexGuard<'_, Books> {
         self.books.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `https://idp.example.test:<port>`: the identity provider on the made-up Entra's port.
+    fn idp_origin(&self) -> String {
+        self.origin.replace("127.0.0.1", IDP_HOST)
     }
 
     fn upstream(&self) -> Option<Upstream> {
@@ -241,6 +250,7 @@ impl Drop for FakeEntra {
 fn router(entra: Arc<Entra>) -> Router {
     Router::new()
         .route("/oauth2/v2.0/authorize", get(authorize))
+        .route("/adfs/ls/", get(identity_provider))
         .route("/login", post(login))
         .route("/oauth2/v2.0/token", post(token))
         .route("/api/authsvc/v1.0/authz", post(authz))
@@ -276,25 +286,66 @@ async fn authorize(State(entra): State<Arc<Entra>>, Query(query): Query<HashMap<
     let action = match upn.as_str() {
         STAY => String::new(),
         FEDERATED => format!(
-            "<script>setTimeout(function () {{ location.href = 'https://{IDP_HOST}/adfs/ls/?made-up=1'; }}, 300);</script>"
+            "<script>setTimeout(function () {{ location.href = '{}/adfs/ls/?made-up=1&state={}'; }}, 300);</script>",
+            entra.idp_origin(),
+            escaped(&state)
         ),
-        _ => "<script>setTimeout(function () { \
-              if (typeof WebSocket === 'undefined' && typeof RTCPeerConnection === 'undefined') { \
-              document.getElementById('locked').value = '1'; } \
-              document.getElementById('form').submit(); }, 300);</script>"
-            .to_owned(),
+        _ => SEND_FORM.to_owned(),
     };
+    sign_in_page(&upn, &state, &decoy, "/login", &action)
+}
+
+/// Sends the form at once, with `locked=1` only when the page script took web sockets and WebRTC away from the page.
+const SEND_FORM: &str = "<script>setTimeout(function () { \
+     if (typeof WebSocket === 'undefined' && typeof RTCPeerConnection === 'undefined') { \
+     document.getElementById('locked').value = '1'; } \
+     document.getElementById('form').submit(); }, 300);</script>";
+
+fn sign_in_page(upn: &str, state: &str, extra: &str, login: &str, action: &str) -> Response {
     Html(format!(
         "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\">\
          <title>Made-up sign-in</title></head><body><h1>Made-up sign-in</h1>\
-         <p id=\"who\">{}</p>{decoy}\
-         <form id=\"form\" method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"state\" value=\"{}\">\
+         <p id=\"who\">{}</p>{extra}\
+         <form id=\"form\" method=\"post\" action=\"{}\"><input type=\"hidden\" name=\"state\" value=\"{}\">\
          <input type=\"hidden\" id=\"locked\" name=\"locked\" value=\"0\">\
          <button id=\"next\" type=\"submit\">Next</button></form>{action}</body></html>",
-        escaped(&upn),
-        escaped(&state)
+        escaped(upn),
+        escaped(login),
+        escaped(state)
     ))
     .into_response()
+}
+
+/// The identity provider's page on [`IDP_HOST`]: it sends the form of its sign-in back to the made-up Entra.
+async fn identity_provider(
+    State(entra): State<Arc<Entra>>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    // HTTP/2 names the host in the URI's authority, HTTP/1.1 in the Host header
+    let host = uri
+        .host()
+        .map(str::to_owned)
+        .or_else(|| {
+            headers
+                .get(header::HOST)
+                .and_then(|host| host.to_str().ok())
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    if host.split(':').next() != Some(IDP_HOST) {
+        return (
+            StatusCode::NOT_FOUND,
+            "made-up Entra: the identity provider answers only on its host",
+        )
+            .into_response();
+    }
+    let state = query.get("state").cloned().unwrap_or_default();
+    let Some(upn) = entra.books().asked.get(&state).map(|asked| asked.upn.clone()) else {
+        return (StatusCode::BAD_REQUEST, "made-up Entra: no such state").into_response();
+    };
+    sign_in_page(&upn, &state, "", &format!("{}/login", entra.origin), SEND_FORM)
 }
 
 async fn login(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String, String>>) -> Response {
