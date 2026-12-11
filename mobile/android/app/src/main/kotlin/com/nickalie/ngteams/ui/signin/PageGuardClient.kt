@@ -17,6 +17,9 @@ import java.io.ByteArrayInputStream
 /** The words of the desktop when the page's web process ends. */
 const val WEB_PROCESS_ENDED = "the page's web process ended"
 
+/** The reason of a page that did not load because its certificate is not trusted. */
+const val UNTRUSTED_CERTIFICATE = "its certificate isn't trusted"
+
 private const val FORBIDDEN = 403
 
 /** The empty 403 that a refused request gets. */
@@ -36,7 +39,11 @@ class PageGuardClient(
     private val onEnd: () -> Unit,
     private val onStatus: (PageStatus) -> Unit,
 ) : WebViewClient() {
+    /** The URL of the main frame's latest request: a refused certificate of it means the page did not load. */
+    @Volatile private var mainFrame: String? = null
+
     private fun decide(request: WebResourceRequest): PageVerdict {
+        if (request.isForMainFrame) mainFrame = request.url.toString()
         val verdict = signIn.decide(request.method ?: "GET", request.url.toString(), request.isForMainFrame)
         if (verdict == PageVerdict.REDIRECT) onEnd()
         return verdict
@@ -102,7 +109,18 @@ class PageGuardClient(
         error: SslError,
     ) {
         val der = error.certificate.x509Certificate?.encoded
-        if (der != null && signIn.trustsCertificate(der)) handler.proceed() else handler.cancel()
+        if (der != null && signIn.trustsCertificate(der)) {
+            handler.proceed()
+            return
+        }
+        handler.cancel()
+        // the WebView reports no load error after a cancel
+        refused(error.url)
+    }
+
+    /** The certificate of [url] was refused: the page did not load when [url] is its main frame's. */
+    internal fun refused(url: String?) {
+        notLoaded(url != null && url == mainFrame, url.orEmpty(), UNTRUSTED_CERTIFICATE)
     }
 
     override fun onRenderProcessGone(

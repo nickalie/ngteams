@@ -18,6 +18,7 @@ import com.nickalie.ngteams.ui.signin.PageGuardClient
 import com.nickalie.ngteams.ui.signin.PageStatus
 import com.nickalie.ngteams.ui.signin.SignInActivity
 import com.nickalie.ngteams.ui.signin.SignInPages
+import com.nickalie.ngteams.ui.signin.UNTRUSTED_CERTIFICATE
 import com.nickalie.ngteams.ui.signin.WEB_PROCESS_ENDED
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -126,6 +127,18 @@ class MicrosoftPageTest {
             listOf(PageStatus.Loading, PageStatus.Shown, PageStatus.Failed(failure), PageStatus.Loading),
             statuses,
         )
+    }
+
+    @Test
+    fun aRefusedCertificateOfTheMainFrameSaysThePageDidNotLoad() {
+        val statuses = mutableListOf<PageStatus>()
+        val client = PageGuardClient(FakeSignIn(), onEnd = {}, onStatus = { statuses += it })
+        client.shouldInterceptRequest(view, request(AUTHORIZE))
+        client.refused("https://made-up.example.test/pixel.gif")
+        client.refused(null)
+        assertEquals(emptyList<PageStatus>(), statuses)
+        client.refused(AUTHORIZE)
+        assertEquals(listOf(PageStatus.Failed(UNTRUSTED_CERTIFICATE)), statuses)
     }
 
     @Test
