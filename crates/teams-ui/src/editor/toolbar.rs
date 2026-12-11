@@ -22,7 +22,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Disableable as _, Selectable as _, Sizable as _, Size};
-pub use teams_app::compose::link_address;
+use teams_app::compose::link_address;
 use teams_proto::chat::{FontSize, Marks, Rgb};
 
 use super::doc::Kind;

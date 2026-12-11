@@ -92,6 +92,15 @@ pub fn one_line_of(text: RichText) -> String {
     cut
 }
 
+/// Whether the renderer opens `href`: an absolute `http`, `https` or `mailto` URL.
+#[must_use]
+pub fn opens(href: &str) -> bool {
+    let lower = href.trim_start().to_ascii_lowercase();
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+}
+
 /// The address a link is made to: as typed with a scheme the renderer opens (`http`, `https`, `mailto`), an address
 /// with `@` and no scheme a `mailto:` one, any other `https://`; `None` when nothing was typed or it names another
 /// scheme.
@@ -100,13 +109,10 @@ pub fn link_address(typed: &str) -> Option<String> {
     if typed.is_empty() || typed.chars().any(char::is_whitespace) {
         return None;
     }
-    let lower = typed.to_ascii_lowercase();
-    if ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
+    if opens(typed) {
         return Some(typed.to_owned());
     }
+    let lower = typed.to_ascii_lowercase();
     if typed.contains("://") || lower.starts_with("javascript:") {
         return None;
     }

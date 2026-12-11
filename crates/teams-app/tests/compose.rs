@@ -1,6 +1,7 @@
-//! The compose box's shared rules (`teams_app::compose`): the address a link is made to.
+//! The compose box's shared rules (`teams_app::compose`): the address a link is made to, and the links the renderer
+//! opens.
 
-use teams_app::compose::link_address;
+use teams_app::compose::{link_address, opens};
 
 #[test]
 fn a_link_s_address_gets_a_scheme_the_renderer_opens() {
@@ -31,4 +32,10 @@ fn a_link_s_address_that_opens_nothing_safe_is_refused() {
     assert_eq!(link_address("ftp://example.com"), None);
     assert_eq!(link_address("example .com"), None);
     assert_eq!(link_address(""), None);
+}
+
+#[test]
+fn the_renderer_opens_only_http_https_and_mailto() {
+    assert!(opens(" HTTPS://example.com") && opens("http://example.com") && opens("mailto:me@example.com"));
+    assert!(!opens("tel:123") && !opens("example.com"));
 }

@@ -53,6 +53,7 @@ use gpui::{
     UnderlineStyle, Window, div, px, rgb,
 };
 use serde_json::{Value, json};
+pub use teams_app::compose::opens;
 use teams_proto::InlinePicture;
 use teams_proto::chat::{
     Code, Field, FontSize, Image, List, Marks, Mention, MentionKind, Node, Quote, RichText, SpanStyle, Sticker, Table,
@@ -1163,15 +1164,6 @@ impl<'a> Builder<'a> {
         self.end_block();
         self.blocks
     }
-}
-
-/// Whether the renderer opens `href`: an absolute `http`, `https` or `mailto` URL.
-#[must_use]
-pub fn opens(href: &str) -> bool {
-    let lower = href.trim_start().to_ascii_lowercase();
-    ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
 }
 
 /// The relative luminance of `color` (0xRRGGBB), as WCAG computes it.
