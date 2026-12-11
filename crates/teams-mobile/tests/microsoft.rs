@@ -120,7 +120,7 @@ fn send_the_form(
     let form = client
         .post(&login)
         .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(format!("state={state}"));
+        .body(format!("state={state}&locked=1"));
     let answer = web.block_on(async { form.send().await })?;
     assert_eq!(answer.status(), reqwest::StatusCode::FOUND);
     let redirect = answer

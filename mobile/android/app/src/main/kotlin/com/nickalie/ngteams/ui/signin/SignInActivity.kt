@@ -56,8 +56,9 @@ private const val NO_PAGE_SCRIPT = "this phone's WebView can't lock the sign-in 
  * - An ephemeral session: a WebView profile of its own for each sign-in, deleted after it; without profiles, the
  *   cookies and web storage are cleared before and after.
  *
- * The close button and the back gesture close the page: the sign-in stores nothing. A change of the configuration
- * (rotation, theme, font size, density, locale, keyboard) keeps the page (`configChanges` in the manifest).
+ * The close button and the back gesture close the page: the sign-in stores nothing. Only a finish ends the sign-in. A
+ * change of the configuration that the manifest declares keeps the page (`configChanges`); any other recreation of the
+ * activity loads the page again in the same sign-in.
  */
 class SignInActivity : ComponentActivity() {
     private var id: String? = null
@@ -166,13 +167,7 @@ class SignInActivity : ComponentActivity() {
             view.destroy()
         }
         web = null
-        // a sign-in that the redirect or a failure already answered keeps that answer
-        open?.signIn?.closePage()
-        SignInPages.remove(id)
-        // the override is the process's: a newer sign-in's page may already use it
-        if (proxied && SignInPages.none() && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            ProxyController.getInstance().clearProxyOverride(mainExecutor) {}
-        }
+        if (isFinishing) endSignIn()
         val name = profile
         if (name != null) {
             // after the WebView went: a profile in use cannot go
@@ -185,6 +180,16 @@ class SignInActivity : ComponentActivity() {
             clearSessions()
         }
         super.onDestroy()
+    }
+
+    private fun endSignIn() {
+        // a sign-in that the redirect or a failure already answered keeps that answer
+        open?.signIn?.closePage()
+        SignInPages.remove(id)
+        // the override is the process's: a newer sign-in's page may already use it
+        if (proxied && SignInPages.none() && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            ProxyController.getInstance().clearProxyOverride(mainExecutor) {}
+        }
     }
 
     /** The profiles that a sign-in of an ended process left. */

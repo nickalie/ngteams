@@ -25,10 +25,10 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
-    <!-- Microsoft's sign-in page in the only WebView of the app; a change of the configuration keeps the page -->
+    <!-- Microsoft's sign-in page in the only WebView of the app; a declared change of the configuration keeps the page -->
     <activity
         android:name=".ui.signin.SignInActivity"
-        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|fontWeightAdjustment|colorMode|grammaticalGender|mcc|mnc|touchscreen"
         android:exported="false"
         android:windowSoftInputMode="adjustResize" />
   </application>

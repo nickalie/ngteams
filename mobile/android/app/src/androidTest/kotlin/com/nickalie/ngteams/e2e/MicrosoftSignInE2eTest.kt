@@ -38,7 +38,8 @@ private const val CLOSED = "the sign-in stored nothing: the sign-in window was c
  * The Microsoft 365 sign-in in the app's sign-in window, against the made-up Entra of the harness (the test-support
  * library of the qa build): a page that does not load says so and a close stores nothing; a page that goes to an
  * identity provider is refused and the close names its host; a sign-in catches the redirect, and the account's tokens
- * are sealed with the Keystore key. No request of the pages reaches the decoy port off their bound. Made-up accounts
+ * are sealed with the Keystore key. The made-up Entra refuses the form of a page where WebSockets or WebRTC stay: the
+ * sign-in then does not finish. No request of the pages reaches the decoy port off their bound. Made-up accounts
  * only. It runs after [ChatsRestartE2eTest], with its accounts.
  */
 @RunWith(AndroidJUnit4::class)

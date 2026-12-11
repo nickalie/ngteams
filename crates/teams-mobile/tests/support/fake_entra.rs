@@ -4,9 +4,10 @@
 //!
 //! - `GET /oauth2/v2.0/authorize`: the page for the `login_hint`. For [`STAY`] it waits for the person. For
 //!   [`FEDERATED`] it goes to the identity provider's host [`IDP_HOST`], off the bound of the made-up Entra. For any
-//!   other account it sends its sign-in form at once. Each page also loads a picture from [`FakeEntra::decoy_port`],
+//!   other account it sends its sign-in form at once, with `locked=1` only when the page script took web sockets and
+//!   WebRTC away from the page. Each page also loads a picture from [`FakeEntra::decoy_port`],
 //!   a loopback port off the bound, which counts the connections that reach it.
-//! - `POST /login`: the sign-in form. It redirects to the request's redirect URI with a new code and the state.
+//! - `POST /login`: the sign-in form, refused without `locked=1`. It redirects to the request's redirect URI with a new code and the state.
 //! - `POST /oauth2/v2.0/token`: the code (its PKCE verifier checked against the authorize request's challenge) or the
 //!   refresh token, for made-up tokens and an unsigned ID token that names the account.
 //! - `POST /api/authsvc/v1.0/authz`: a made-up skypetoken and a region on this origin.
@@ -221,13 +222,18 @@ async fn authorize(State(entra): State<Arc<Entra>>, Query(query): Query<HashMap<
         FEDERATED => format!(
             "<script>setTimeout(function () {{ location.href = 'https://{IDP_HOST}/adfs/ls/?made-up=1'; }}, 300);</script>"
         ),
-        _ => "<script>setTimeout(function () { document.getElementById('form').submit(); }, 300);</script>".to_owned(),
+        _ => "<script>setTimeout(function () { \
+              if (typeof WebSocket === 'undefined' && typeof RTCPeerConnection === 'undefined') { \
+              document.getElementById('locked').value = '1'; } \
+              document.getElementById('form').submit(); }, 300);</script>"
+            .to_owned(),
     };
     Html(format!(
         "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\">\
          <title>Made-up sign-in</title></head><body><h1>Made-up sign-in</h1>\
          <p id=\"who\">{}</p>{decoy}\
          <form id=\"form\" method=\"post\" action=\"/login\"><input type=\"hidden\" name=\"state\" value=\"{}\">\
+         <input type=\"hidden\" id=\"locked\" name=\"locked\" value=\"0\">\
          <button id=\"next\" type=\"submit\">Next</button></form>{action}</body></html>",
         escaped(&upn),
         escaped(&state)
@@ -236,6 +242,9 @@ async fn authorize(State(entra): State<Arc<Entra>>, Query(query): Query<HashMap<
 }
 
 async fn login(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String, String>>) -> Response {
+    if form.get("locked").map(String::as_str) != Some("1") {
+        return (StatusCode::BAD_REQUEST, "made-up Entra: the page script did not run").into_response();
+    }
     let state = form.get("state").cloned().unwrap_or_default();
     let mut books = entra.books();
     let Some(asked) = books.asked.remove(&state) else {

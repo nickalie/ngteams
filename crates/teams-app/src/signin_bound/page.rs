@@ -12,8 +12,9 @@ use super::decisions::{Outcome, record};
 use super::egress::GateLog;
 use super::hosts::SignInHosts;
 
-/// The script that runs before each frame's own scripts on every platform's sign-in page: it removes the APIs that
-/// reach the network past the proxy and the guard (WebRTC's UDP, web sockets, workers, beacons).
+/// The script that runs before each frame's own scripts on the Windows, macOS and Android sign-in pages (Linux's WPE
+/// window turns these features off as settings): it removes the APIs that reach the network past the proxy and the
+/// guard (WebRTC's UDP, web sockets, workers, beacons).
 pub const PAGE_SCRIPT: &str = r"(() => {
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport',
                         'WebSocket', 'WebSocketStream', 'Worker', 'SharedWorker']) {

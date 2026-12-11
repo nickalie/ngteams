@@ -7,7 +7,8 @@
 //! - **The page script.** Before the page's own scripts, each frame runs [`PAGE_SCRIPT`], the desktop's, which removes
 //!   the APIs that go past the proxy (WebRTC, web sockets, workers). A `WebView` that cannot run it fails the sign-in.
 //! - **The guard.** The app asks [`MicrosoftSignIn::decide`] for each request and each navigation of the page. The
-//!   desktop's rules decide ([`PageGuard`]), and each decision goes to the diagnostic log, without query values.
+//!   desktop's rules decide ([`PageGuard`]), and each decision goes to the diagnostic log, without query values. The
+//!   redirect hops of a subresource get only the host gate (`docs/backlog/android-sign-in-guard-redirects.md`).
 //! - **The redirect.** The redirect to the request's redirect URI is caught before it loads: its URL goes to the
 //!   sign-in, which checks its state and redeems its code. Only the token endpoint and authz of the account's cloud
 //!   get the code and the tokens.

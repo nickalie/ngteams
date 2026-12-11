@@ -307,7 +307,8 @@ network goes only through the desktop's host gate (`teams_app::signin_bound::egr
 the gate as its proxy (androidx.webkit `ProxyController`, with no implicit bypass) while the window shows, and the gate
 opens tunnels only to Entra's sign-in hosts and the account's identity provider hosts on 443. The WebView asks the
 facade about each request and each navigation (`MicrosoftSignIn::decide`). The desktop's rules decide
-(`teams_app::signin_bound::page`), and each decision goes to the diagnostic log without query values. A refused request
+(`teams_app::signin_bound::page`), and each decision goes to the diagnostic log without query values. The redirect hops
+of a subresource get only the host gate (`docs/backlog/android-sign-in-guard-redirects.md`). A refused request
 gets an empty 403. The redirect to the `nativeclient` URI is caught before it loads, and the facade redeems its code.
 JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission request and
 service workers are off. Each sign-in has a WebView profile of its own, deleted after it (without the profile feature
