@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -349,6 +350,46 @@ class SignInFlowTest {
         // a stopped facade is said as for an own server
         send()
         status("The sign-in did not go through. Try again.")
+    }
+
+    @Test
+    fun aRefusedHostIsAddedAfterTheUserAgreesAndTheSignInContinues() {
+        val morgan = AccountInfo("morgan@example.test", "morgan@example.test", "Morgan Example", null, true, false)
+        val signIns =
+            FakeSignIns().apply {
+                microsoftEnds += MicrosoftSignInEnd.HostRefused("idp.example.test")
+                microsoftEnds += MicrosoftSignInEnd.Signed(morgan)
+            }
+        show(signIns, kind = Kind.Microsoft)
+        type("account", morgan.upn)
+        send()
+        compose.waitUntil { compose.onAllNodesWithTag("ms-host-dialog").fetchSemanticsNodes().isNotEmpty() }
+        compose
+            .onNodeWithText(
+                "The sign-in went to idp.example.test, your organization's sign-in page. Add it to the sign-in " +
+                    "pages of ${morgan.upn} and continue?",
+            ).assertExists()
+        compose.onNodeWithTag("ms-host-add").performClick()
+        compose.waitUntil { signed.isNotEmpty() }
+        assertEquals(listOf(morgan), signed)
+        assertEquals(
+            listOf("microsoft ${morgan.upn}", "allowHost ${morgan.upn} idp.example.test", "microsoft ${morgan.upn}"),
+            signIns.calls,
+        )
+    }
+
+    @Test
+    fun aRefusedHostThatTheUserDoesNotAddIsNamedWithoutAFile() {
+        val signIns = FakeSignIns().apply { microsoftEnds += MicrosoftSignInEnd.HostRefused("idp.example.test") }
+        show(signIns, kind = Kind.Microsoft)
+        type("account", "morgan@example.test")
+        send()
+        compose.waitUntil { compose.onAllNodesWithTag("ms-host-dialog").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("ms-host-decline").performClick()
+        compose.onNodeWithTag("ms-host-dialog").assertDoesNotExist()
+        status("the sign-in window refused idp.example.test, your organization's sign-in page")
+        assertEquals(listOf("microsoft morgan@example.test"), signIns.calls)
+        assertEquals(emptyList<AccountInfo>(), signed)
     }
 
     @Test

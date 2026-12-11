@@ -577,6 +577,14 @@ class FakeChatSource(
         return list
     }
 
+    /** What [sync] throws, if a test set it. */
+    var syncFails: MobileException? = null
+
+    override suspend fun sync() {
+        calls += "sync"
+        syncFails?.let { throw it }
+    }
+
     override fun open(id: String): ChatViewInterface {
         calls += "open $id"
         return views[id] ?: FakeChatView(id, samplePage())

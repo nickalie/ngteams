@@ -315,7 +315,13 @@ service workers are off. Each sign-in has a WebView profile of its own, deleted 
 of the WebView, the cookies and web storage are cleared before and after). Before the page's own scripts, each frame
 runs the desktop's page script (`teams_app::signin_bound::page::PAGE_SCRIPT`), which removes WebRTC, WebSockets and
 workers. A WebView without the proxy feature or the document-start script feature fails the sign-in. The close button and the back gesture close the page, and the sign-in stores nothing. A page that does
-not load and a refused identity provider host show the desktop's words.
+not load, also for a certificate that the system does not trust, shows the desktop's words. A phone cannot edit
+`accounts.toml`: when the page went to an identity provider host off the bound, a dialog names the host. "Add and
+continue" adds it to the account's `idp_hosts` (`Mobile::add_idp_host`, only the host that the last sign-in refused)
+and starts the sign-in again. "Don't add" shows the refusal without a file path. A sign-in that stores nothing leaves
+no entry that no sign-in named. When an account runs, the app starts one catch-up: without a push channel, the engine
+catches up only when asked. If the chat service does not answer and the list is empty, the pane shows "We couldn't
+load your chats" with "Try again", not "No chats yet".
 
 The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate
 authority file from the file picker of the system. The app keeps a copy of that file in `files/config/certificates`.
@@ -362,9 +368,11 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
 
 The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each screen for each of the seven themes
 into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
-forms (`sign-in*_<theme>.png`, `sign-in-microsoft_<theme>.png` for Microsoft 365), the sign-in window over Microsoft's
+forms (`sign-in*_<theme>.png`, `sign-in-microsoft_<theme>.png` for Microsoft 365, `sign-in-ms-host_<theme>.png` for
+the dialog that adds a refused host), the sign-in window over Microsoft's
 page (`ms-page-loading_<theme>.png`, `ms-page-failed_<theme>.png`), the accounts with their rail, their menu and a signed-out account
-(`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`),
+(`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`,
+`chats-failed_<theme>.png` when the chat service did not answer),
 an open chat (`chat_<theme>.png`), the header of a muted chat (`chat-header-muted_<theme>.png`), and the writes of a chat:
 a formatted draft, a draft with a list and a quote, the mention picker, a reply and an edit in the box
 (`composer-*_<theme>.png`), a message's sheet, the reaction picker and the question before a delete
@@ -436,7 +444,9 @@ the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
 endpoint that checks the PKCE verifier, and an authz. Its page for the account `STAY` waits, its page for
 the account `FEDERATED` goes to `idp.example.test` (off the bound), and its page for any other account sends its form
-at once. Its token endpoint refuses each code of the account `TOKEN_REFUSED`. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
+at once. Its token endpoint refuses each code of the account `TOKEN_REFUSED`. Its authz names its own origin for the chat
+service, and it sends those requests on to the mock chat service: the account `MS_USER` is the mock's account a,
+so its chats load from the mock. Its form sends `locked=1` only when the page script ran, and its `/login` refuses a form without it. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
 Only the qa build can sign in there: `scripts/build-android.sh` builds the test-support library (`teams-mobile` with
 feature `test-support`, x86_64 only) for a qa task into `core/generated/jniLibs-qa`, and the other builds refuse to run
 on it. It writes the origins, the CA files,
@@ -516,14 +526,17 @@ The tests run in this order, and each class goes on from the app data of the cla
   left, with "Send again". The outbox sends a row that an earlier process left only on this tap, so that a post that
   may have arrived does not go twice. After the tap, the peer gets the message once.
 - `MicrosoftSignInE2eTest`: the Microsoft 365 sign-in against the made-up Entra. A page that does not load says so,
-  and its close stores nothing. A page that goes to its identity provider is refused, and the close names the host. A
-  sign-in catches the redirect, and the account shows with its tokens sealed by the Keystore key. No request of the
+  and its close stores nothing. A page that goes to its identity provider is refused, and the close asks to add the
+  host; "Don't add" names it and stores nothing. A sign-in catches the redirect, and the account shows with its
+  tokens sealed by the Keystore key and its chats from the mock. No request of the
   pages reaches the decoy port.
 - `MicrosoftSignInScenariosE2eTest`: the choice and the work account check show the desktop's texts. A refused
-  identity provider host goes to the app log as a deny, its text names `idp_hosts`, and "Cancel" stores nothing. A
+  identity provider host goes to the app log as a deny. "Add and continue" starts the sign-in again with the host in
+  the bound, and "Cancel" leaves no entry on the rail. A
   failed token answer, and a page whose certificate another certificate authority signed, end with the desktop's
   text and no account. A rotation keeps the window and its page.
-- `MicrosoftSignInRestartE2eTest`: in a new process, the Microsoft account and an own-server account show side by side.
+- `MicrosoftSignInRestartE2eTest`: in a new process, the Microsoft account and an own-server account show side by side,
+  each with its chats.
   A sign-in window that the system starts again after a process death closes at once and stores nothing. Neither
   logcat nor the app log holds a code or a token of the made-up Entra.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate

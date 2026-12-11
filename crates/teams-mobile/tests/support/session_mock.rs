@@ -10,7 +10,8 @@ use teams_auth::session::{AccessToken, Renewal, SignedOut};
 use teams_auth::token::TokenError;
 use teams_core::Availability;
 use teams_core::Outbox;
-use teams_core::engine::{self, Action, EngineHandle, EngineOptions, Event, Parts, Push};
+use teams_core::engine::{self, Action, Cause, EngineHandle, EngineOptions, Event, Parts, Push};
+use teams_core::sync::CatchUpError;
 use teams_mock::{AB_CHAT, CHAT_BASE, ChatServiceMock, LAB_A, LAB_B, TrouterMock};
 use teams_proto::chat::MessageText;
 use teams_proto::{Author, Client, Credentials, HttpTransport, Mri};
@@ -299,6 +300,13 @@ fn each_event_that_the_app_shows_makes_its_change() {
             Some(Change::Conversation { id: chat() }),
         ),
         (Event::Teams, Some(Change::Teams)),
+        (
+            Event::CatchUpFailed {
+                cause: Cause::Retry,
+                error: CatchUpError::TooManyPages,
+            },
+            Some(Change::CatchUpFailed),
+        ),
         (
             Event::Presence {
                 mri: mri(),

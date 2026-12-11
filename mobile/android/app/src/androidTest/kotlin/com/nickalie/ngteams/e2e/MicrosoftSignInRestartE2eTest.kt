@@ -60,6 +60,7 @@ class MicrosoftSignInRestartE2eTest {
         compose.onNodeWithTag("rail-account-$morgan").performClick()
         compose.waitForShown("Morgan Example")
         compose.onNodeWithTag("account-signed-out").assertDoesNotExist()
+        compose.waitForTag("chat-row-0")
         compose.shot("ms-side-by-side-microsoft")
         compose.onNodeWithTag("rail-account-$alex").performClick()
         compose.waitForShown("Alex Example")

@@ -18,6 +18,8 @@ import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.signin.ActivityPages
 import com.nickalie.ngteams.ui.signin.OpenPage
 import com.nickalie.ngteams.ui.signin.SignIns
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** The changes that one pull takes at most. */
 private const val PULL: UInt = 64u
@@ -27,6 +29,8 @@ private class SessionChats(
     private val session: AccountSessionInterface,
 ) : ChatSource {
     override suspend fun chats(clock: ClockRecord) = session.chats(clock)
+
+    override suspend fun sync() = session.sync()
 
     override fun open(id: String) = session.openChat(id)
 
@@ -69,7 +73,11 @@ class FacadeAccounts(
             }
         val running = LiveAccount(SessionChats(session))
         live(running)
-        return pull(session, running)
+        return coroutineScope {
+            // the first catch-up: a push channel that does not connect never starts one
+            val first = launch { running.catchUp() }
+            pull(session, running).also { first.cancel() }
+        }
     }
 
     /** Pulls the changes of [session] into [running] until it ends. */
@@ -98,6 +106,11 @@ class FacadeAccounts(
         signIn.page()?.let { page -> pages.show(OpenPage(signIn, page)) }
         return signIn.finish()
     }
+
+    override suspend fun allowHost(
+        upn: String,
+        host: String,
+    ) = mobile.addIdpHost(upn, host)
 
     override suspend fun needsAdmin(server: OwnServerForm): Boolean? = mobile.ownNeedsAdmin(server)
 

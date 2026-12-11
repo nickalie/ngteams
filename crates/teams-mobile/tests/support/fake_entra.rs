@@ -12,6 +12,8 @@
 //!   refresh token, for made-up tokens and an unsigned ID token that names the account. It refuses each code of
 //!   [`TOKEN_REFUSED`].
 //! - `POST /api/authsvc/v1.0/authz`: a made-up skypetoken and a region on this origin.
+//! - `/api/chatsvc/…`: after [`FakeEntra::chat_through`], the requests go on to a mock chat service (`teams-mock`, plain
+//!   HTTP on loopback), and [`MS_USER`] is an account of the mock's world. Else 404.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -45,6 +47,8 @@ pub const FEDERATED: &str = "federated@example.test";
 pub const TOKEN_REFUSED: &str = "refused@example.test";
 /// The identity provider's host, off the bound.
 pub const IDP_HOST: &str = "idp.example.test";
+/// The access token of [`MS_USER`] after [`FakeEntra::chat_through`]: the mock chat service takes it as its account's.
+pub const MS_ACCESS_TOKEN: &str = "made-up-access-token-ms";
 /// The made-up tenant.
 pub const TENANT: &str = "00000000-0000-4000-8000-00000000e171";
 
@@ -90,15 +94,37 @@ struct Books {
     issued: usize,
 }
 
+/// The mock chat service behind the made-up Entra, and the object id that [`MS_USER`] has there.
+#[derive(Clone)]
+struct Upstream {
+    origin: String,
+    oid: String,
+}
+
 struct Entra {
     origin: String,
     decoy_port: u16,
     books: Mutex<Books>,
+    upstream: Mutex<Option<Upstream>>,
+    client: reqwest::Client,
 }
 
 impl Entra {
     fn books(&self) -> std::sync::MutexGuard<'_, Books> {
         self.books.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn upstream(&self) -> Option<Upstream> {
+        self.upstream.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The object id of a made-up account: one per name, or the mock's for [`MS_USER`] after
+    /// [`FakeEntra::chat_through`].
+    fn object_id(&self, upn: &str) -> String {
+        match self.upstream() {
+            Some(upstream) if upn == MS_USER => upstream.oid,
+            _ => object_id(upn),
+        }
     }
 }
 
@@ -113,6 +139,7 @@ pub struct FakeEntra {
     /// The port off the bound that each page asks for a picture.
     pub decoy_port: u16,
     decoys: Arc<AtomicUsize>,
+    entra: Arc<Entra>,
     runtime: Option<tokio::runtime::Runtime>,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
     _dir: tempfile::TempDir,
@@ -139,18 +166,24 @@ impl FakeEntra {
             .enable_all()
             .build()?;
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let origin = runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        let (origin, entra) = runtime.block_on(async {
             let listener = Listener::bind(([127, 0, 0, 1], 0).into())?;
             let origin = format!("https://127.0.0.1:{}", listener.local_addr()?.port());
             let entra = Arc::new(Entra {
                 origin: origin.clone(),
                 decoy_port,
                 books: Mutex::new(Books::default()),
+                upstream: Mutex::new(None),
+                client,
             });
-            tokio::spawn(listener.serve(router(entra), Some(tls), async move {
+            tokio::spawn(listener.serve(router(Arc::clone(&entra)), Some(tls), async move {
                 let _ = stopped.await;
             }));
-            TestResult::Ok(origin)
+            TestResult::Ok((origin, entra))
         })?;
         Ok(Self {
             origin,
@@ -158,6 +191,7 @@ impl FakeEntra {
             cert_file,
             decoy_port,
             decoys,
+            entra,
             runtime: Some(runtime),
             stop: Some(stop),
             _dir: dir,
@@ -167,6 +201,16 @@ impl FakeEntra {
     /// How many connections reached the decoy port.
     pub fn decoy_hits(&self) -> usize {
         self.decoys.load(Ordering::SeqCst)
+    }
+
+    /// From now on [`MS_USER`] is the account `oid` of the mock chat service at `origin` (`http://127.0.0.1:<port>`),
+    /// with the access token [`MS_ACCESS_TOKEN`], and authz names this origin's chat service, which sends each request
+    /// on to the mock's. The caller gives the mock's account that token.
+    pub fn chat_through(&self, origin: &str, oid: &str) {
+        *self.entra.upstream.lock().unwrap_or_else(PoisonError::into_inner) = Some(Upstream {
+            origin: origin.trim_end_matches('/').to_owned(),
+            oid: oid.to_owned(),
+        });
     }
 
     /// The certificate authority's PEM.
@@ -192,6 +236,7 @@ fn router(entra: Arc<Entra>) -> Router {
         .route("/login", post(login))
         .route("/oauth2/v2.0/token", post(token))
         .route("/api/authsvc/v1.0/authz", post(authz))
+        .fallback(chat_service)
         .with_state(entra)
 }
 
@@ -270,12 +315,12 @@ fn object_id(upn: &str) -> String {
     format!("00000000-0000-4000-8000-{hex}")
 }
 
-fn id_token(upn: &str) -> String {
+fn id_token(entra: &Entra, upn: &str) -> String {
     let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"RS256","kid":"made-up"}"#);
     let name = if upn == MS_USER { MS_NAME } else { "Made-up Person" };
     let claims = json!({
         "aud": teams_auth::token::TEAMS_NATIVE_CLIENT_ID,
-        "oid": object_id(upn),
+        "oid": entra.object_id(upn),
         "tid": TENANT,
         "preferred_username": upn,
         "name": name,
@@ -286,14 +331,19 @@ fn id_token(upn: &str) -> String {
     )
 }
 
-fn tokens(upn: &str, issued: usize) -> Value {
+fn tokens(entra: &Entra, upn: &str, issued: usize) -> Value {
+    let access = if upn == MS_USER && entra.upstream().is_some() {
+        MS_ACCESS_TOKEN.to_owned()
+    } else {
+        format!("made-up-access-token-{issued}")
+    };
     json!({
         "token_type": "Bearer",
         "scope": "https://api.spaces.skype.com/.default openid profile offline_access",
         "expires_in": 3600,
-        "access_token": format!("made-up-access-token-{issued}"),
+        "access_token": access,
         "refresh_token": format!("made-up-refresh-token-{}", object_id(upn)),
-        "id_token": id_token(upn),
+        "id_token": id_token(entra, upn),
     })
 }
 
@@ -320,7 +370,7 @@ async fn token(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String,
             {
                 return refused("invalid_grant");
             }
-            axum::Json(tokens(&asked.upn, issued)).into_response()
+            axum::Json(tokens(&entra, &asked.upn, issued)).into_response()
         }
         "refresh_token" => {
             let refresh = field("refresh_token");
@@ -328,7 +378,7 @@ async fn token(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String,
                 .into_iter()
                 .find(|upn| refresh == format!("made-up-refresh-token-{}", object_id(upn)));
             match upn {
-                Some(upn) => axum::Json(tokens(upn, issued)).into_response(),
+                Some(upn) => axum::Json(tokens(&entra, upn, issued)).into_response(),
                 None => refused("invalid_grant"),
             }
         }
@@ -338,6 +388,8 @@ async fn token(State(entra): State<Arc<Entra>>, Form(form): Form<HashMap<String,
 
 async fn authz(State(entra): State<Arc<Entra>>) -> Response {
     let origin = &entra.origin;
+    // the mock's chat service answers on its region's path
+    let region = if entra.upstream().is_some() { "amer" } else { "madeup" };
     axum::Json(json!({
         "tokens": {
             "skypeToken": "made-up-skypetoken-0123456789",
@@ -348,11 +400,50 @@ async fn authz(State(entra): State<Arc<Entra>>) -> Response {
         "partition": "madeup01",
         "regionGtms": {
             "authService": format!("{origin}/api/authsvc"),
-            "chatServiceAfd": format!("{origin}/api/chatsvc/madeup"),
+            "chatServiceAfd": format!("{origin}/api/chatsvc/{region}"),
         },
         "regionSettings": {},
         "licenseDetails": {"isTeamsEnabled": true},
         "isMultiGeo": false,
     }))
     .into_response()
+}
+
+/// A request of the chat service, sent on to the mock's after [`FakeEntra::chat_through`]; 404 for anything else.
+async fn chat_service(State(entra): State<Arc<Entra>>, request: axum::extract::Request) -> Response {
+    let (parts, body) = request.into_parts();
+    let path = parts
+        .uri
+        .path_and_query()
+        .map_or("/", axum::http::uri::PathAndQuery::as_str);
+    let Some(upstream) = entra.upstream().filter(|_| path.starts_with("/api/chatsvc/")) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(body) = axum::body::to_bytes(body, 16 << 20).await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let mut sent = entra
+        .client
+        .request(parts.method, format!("{}{path}", upstream.origin))
+        .body(body);
+    for (name, value) in &parts.headers {
+        if name != header::HOST && name != header::CONTENT_LENGTH {
+            sent = sent.header(name, value);
+        }
+    }
+    let Ok(answer) = sent.send().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = answer.status();
+    let headers = answer.headers().clone();
+    let Ok(bytes) = answer.bytes().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let mut response = (status, bytes).into_response();
+    for (name, value) in &headers {
+        if name != header::CONTENT_LENGTH && name != header::TRANSFER_ENCODING {
+            response.headers_mut().insert(name, value.clone());
+        }
+    }
+    response
 }

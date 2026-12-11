@@ -25,6 +25,8 @@ use crate::mobile::AccountInfo;
 pub enum Change {
     /// The conversation list changed (a catch-up ran).
     Conversations,
+    /// A catch-up that the engine ran on its own failed: the chat service did not answer. It is tried again.
+    CatchUpFailed,
     /// A conversation's properties, read state or last message changed.
     Conversation { id: String },
     /// A conversation's messages changed (a new one, an edit, the account's own send as it settled).
@@ -65,6 +67,7 @@ pub(crate) fn change_of(event: &Event) -> Option<Change> {
         Event::Disconnected { .. } => connection(ConnectionState::Disconnected),
         Event::PushStopped(_) => connection(ConnectionState::Stopped),
         Event::CaughtUp { .. } => Some(Change::Conversations),
+        Event::CatchUpFailed { .. } => Some(Change::CatchUpFailed),
         Event::Message { conversation, .. } => Some(Change::Messages {
             conversation: conversation.clone(),
         }),

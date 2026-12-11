@@ -14,7 +14,8 @@
 //!   paths;
 //! - a made-up Entra (`tests/support/fake_entra.rs`) behind TLS with a certificate of a second made-up certificate
 //!   authority: the authorize page, sign-in form, token endpoint and authz of the Microsoft 365 sign-in, and a decoy
-//!   port off its bound that counts the connections that reach it.
+//!   port off its bound that counts the connections that reach it. Its chat service is the mock's: the Microsoft 365
+//!   account that signs in is the mock's lab account a, and its chats load from the mock.
 //!
 //! Then it writes `key=value` lines to `READY_FILE` (the origins, the CA files, the users, the password, the setup
 //! code and the control port) and runs until `STOP_FILE` exists or its parent process ends.
@@ -69,6 +70,7 @@ use fake_entra::FakeEntra;
 
 use own_server::{OwnServer, PASSWORD};
 use peer::Peer;
+use teams_auth::cloud::Cloud;
 use teams_core::engine::Action;
 use teams_mock::ChatServiceMock;
 use teams_proto::Mri;
@@ -139,7 +141,9 @@ fn main() -> Result {
         .worker_threads(1)
         .enable_all()
         .build()?;
-    let mock = runtime.block_on(ChatServiceMock::start())?;
+    let mock = runtime.block_on(ChatServiceMock::start_for_cloud(Cloud::own(&entra.origin)?))?;
+    mock.set_token(teams_mock::LAB_A, fake_entra::MS_ACCESS_TOKEN);
+    entra.chat_through(&mock.origin(), teams_mock::LAB_A.trim_start_matches("8:orgid:"));
     let trouter = mock.start_trouter()?;
 
     write_ready(

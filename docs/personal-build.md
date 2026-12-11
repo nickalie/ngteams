@@ -226,7 +226,8 @@ The guard's known redirect/process gaps are described in
 even when a request is not seen by the per-page guard. This is a host bound, not a promise that the guard sees
 all requests. WebSockets, beacons, service workers, WebRTC, new windows and downloads are disabled, with an
 ephemeral session. A refused provider host is reported by host name only so the user can decide whether to add it;
-nothing updates `idp_hosts` automatically.
+nothing updates `idp_hosts` automatically. The phone app, which cannot edit `accounts.toml`, asks in a dialog that
+names the host, and adds only that host after the user agrees.
 
 The user completes supported multi-factor and federated prompts in that window. Unsupported device-bound flows,
 WebAuthn/security keys or client certificates are reported, not worked around. Conditional Access is respected:

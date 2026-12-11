@@ -12,6 +12,7 @@ use teams_app::accounts::{AccountFiles, PersonalAccount, PersonalPaths};
 use teams_app::forget::{self, ForgetError, Forgot, StoreFile};
 use teams_app::settings::{Settings, SettingsFile};
 use teams_app::signin;
+use teams_app::signin_bound::hosts::SignInHosts;
 use teams_auth::authz::Region;
 use teams_auth::secrets::Secret;
 use teams_auth::secrets::sealed::{SealedFileStore, Sealer};
@@ -77,6 +78,9 @@ struct Inner {
     first_run: FirstRun,
     /// Where a Microsoft 365 account signs in and its engine goes: Microsoft, or a test's made-up Entra.
     target: Mutex<Target>,
+    /// The identity provider's host that the last sign-in of each account refused: the only host that
+    /// [`Mobile::add_idp_host`] adds to it.
+    refused: Mutex<BTreeMap<String, String>>,
 }
 
 static STARTED: Mutex<Option<Arc<Mobile>>> = Mutex::new(None);
@@ -107,6 +111,7 @@ impl Mobile {
                 starting: Mutex::new(BTreeMap::new()),
                 first_run,
                 target: Mutex::new(Target::default()),
+                refused: Mutex::new(BTreeMap::new()),
             }),
         }))
     }
@@ -233,6 +238,16 @@ impl Mobile {
             ended
         });
         Ok(Arc::new(MicrosoftSignIn::new(shared, ended)))
+    }
+
+    /// Adds `host` to the identity provider hosts of the Microsoft 365 account `upn`, after the user confirmed it: the
+    /// next sign-in of `upn` ([`Mobile::microsoft_sign_in`]) may go there. Only the host that the last sign-in of `upn`
+    /// refused ([`MicrosoftSignInEnd::HostRefused`]) is added, as the user adds it to `idp_hosts` on the desktop.
+    ///
+    /// # Errors
+    /// [`MobileError::Refused`] when the last sign-in of `upn` refused no such host, or why the entry was not saved.
+    pub async fn add_idp_host(&self, upn: String, host: String) -> Result<(), MobileError> {
+        self.blocking(move |inner, _| inner.add_idp_host(&upn, &host)).await
     }
 
     /// Puts a made-up Entra at `origin` (`https://127.0.0.1:<port>`, its certificate signed by `ca_pem`) in place of
@@ -399,8 +414,54 @@ impl Inner {
                     account: AccountInfo::of(&account, false),
                 }
             }
-            Err(reason) => MicrosoftSignInEnd::Failed { reason },
+            Err(reason) => {
+                // the phone cannot edit `accounts.toml`: an entry that no sign-in named is of no use
+                self.drop_unnamed(key);
+                match window.refused_host() {
+                    Some(host) => {
+                        self.refused_hosts().insert(key.to_owned(), host.clone());
+                        MicrosoftSignInEnd::HostRefused { host }
+                    }
+                    None => MicrosoftSignInEnd::Failed { reason },
+                }
+            }
         }
+    }
+
+    fn refused_hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the Microsoft 365 entry `key` out of the accounts file when no sign-in named it.
+    fn drop_unnamed(&self, key: &str) {
+        let paths = &self.files.paths;
+        let held = PersonalAccount::find(paths, key).ok().flatten();
+        if held.is_some_and(|held| held.server.is_none() && !held.is_signed_in())
+            && PersonalAccount::remove(paths, key).is_err()
+        {
+            log::warn!("the entry of a sign-in that stored nothing did not go");
+        }
+    }
+
+    fn add_idp_host(&self, upn: &str, host: &str) -> Result<(), MobileError> {
+        let key = PersonalAccount::pending(upn)?.id();
+        let lock = self.start_lock(&key);
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.refused_hosts().get(&key).map(String::as_str) != Some(host) {
+            return Err(MobileError::Refused {
+                reason: "the last sign-in of this account refused no such host".to_owned(),
+            });
+        }
+        let mut account = self.files.ask_for(upn)?;
+        if !account.idp_hosts.iter().any(|held| held == host) {
+            account.idp_hosts.push(host.to_owned());
+            SignInHosts::entra_with(&account.idp_hosts).map_err(|error| MobileError::Refused {
+                reason: error.to_string(),
+            })?;
+            account.save(&self.files.paths)?;
+        }
+        self.refused_hosts().remove(&key);
+        Ok(())
     }
 
     fn settings_file(&self) -> SettingsFile {

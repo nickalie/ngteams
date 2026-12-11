@@ -14,6 +14,7 @@ import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ChatItem
 import com.nickalie.ngteams.core.ffi.ChatList
 import com.nickalie.ngteams.core.ffi.ConnectionState
+import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.Older
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.chats.ChatScreen
@@ -125,6 +126,31 @@ class ChatsFlowTest {
         compose.waitForIdle()
         compose.onNodeWithText("Sam Example").assertIsDisplayed()
         assertEquals(2L, running.unreadChats)
+    }
+
+    @Test
+    fun aFailedCatchUpIsNotAnEmptyListAndTryAgainCatchesUp() {
+        val source = FakeChatSource(ChatList(emptyList(), emptyList(), 0u))
+        val running = LiveAccount(source)
+        accounts(FakeAccountSet(alex).apply { live[alex.id] = running })
+        compose.onNodeWithTag("chat-list-empty").assertIsDisplayed()
+
+        compose.runOnIdle { running.changed(listOf(Change.CatchUpFailed)) }
+        compose.onNodeWithTag("chat-list-failed").assertIsDisplayed()
+        compose.onNodeWithText("We couldn't load your chats").assertIsDisplayed()
+        compose.onNodeWithTag("chat-list-empty").assertDoesNotExist()
+
+        source.syncFails = MobileException.Failed("made-up")
+        compose.onNodeWithTag("chat-list-retry").performClick()
+        compose.waitUntil { source.calls.count { it == "sync" } == 1 }
+        compose.onNodeWithTag("chat-list-failed").assertIsDisplayed()
+
+        source.syncFails = null
+        source.list = sampleList()
+        compose.onNodeWithTag("chat-list-retry").performClick()
+        compose.waitUntil { !running.catchUpFailed }
+        compose.runOnIdle { running.changed(listOf(Change.Conversations)) }
+        compose.onNodeWithText("Sam Example").assertIsDisplayed()
     }
 
     @Test

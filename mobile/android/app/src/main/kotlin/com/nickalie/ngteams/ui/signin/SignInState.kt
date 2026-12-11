@@ -73,6 +73,12 @@ interface SignIns {
         password: String,
     ): OwnSignInEnd
 
+    /** Adds [host], which the last sign-in of [upn] refused, to the sign-in pages of [upn], after the user agreed. */
+    suspend fun allowHost(
+        upn: String,
+        host: String,
+    )
+
     suspend fun createAdmin(
         server: OwnServerForm,
         admin: NewAdminForm,
@@ -111,10 +117,17 @@ data class CaChoice(
     val path: String,
 )
 
-/** A text to show: a text of the app ([res]) or a text of the facade ([text]). */
+/** A text to show: a text of the app ([res], with [arg] if it has one) or a text of the facade ([text]). */
 data class Said(
     @param:StringRes val res: Int? = null,
     val text: String? = null,
+    val arg: String? = null,
+)
+
+/** The identity provider's [host] that the sign-in of [upn] refused: the user can add it. */
+data class RefusedHost(
+    val upn: String,
+    val host: String,
 )
 
 /** The sign-in that the server took only to have the password replaced. */
@@ -169,6 +182,10 @@ class SignInState(
     /** What the line under the form says. */
     var problem: Said? by mutableStateOf(null)
         private set
+
+    /** The host that the dialog asks the user to add, while it shows. */
+    var refusedHost: RefusedHost? by mutableStateOf(null)
+        internal set
 
     private var refused: Refused? = null
     private var askedAbout: OwnServerForm? = null
@@ -262,6 +279,7 @@ class SignInState(
         } else {
             working = true
             problem = null
+            refusedHost = null
             val ended =
                 try {
                     send(signIns, stage)
@@ -312,8 +330,8 @@ class SignInState(
     private suspend fun send(
         signIns: SignIns,
         stage: Stage,
-    ): OwnSignInEnd {
-        if (stage == Stage.SignIn && kind == Kind.Microsoft) return signIns.microsoftAsOwn(account.trim())
+    ): OwnSignInEnd? {
+        if (stage == Stage.SignIn && kind == Kind.Microsoft) return microsoft(signIns, account.trim())
         return when (stage) {
             Stage.SignIn -> {
                 val form = form()
@@ -345,7 +363,13 @@ class SignInState(
     private fun after(ended: OwnSignInEnd?): AccountInfo? {
         when (ended) {
             null -> {
-                problem = Said(res = R.string.sign_in_stopped)
+                val host = refusedHost?.host
+                problem =
+                    if (host != null) {
+                        Said(res = R.string.ms_host_refused, arg = host)
+                    } else {
+                        Said(res = R.string.sign_in_stopped)
+                    }
             }
 
             is OwnSignInEnd.Signed -> {
@@ -431,12 +455,46 @@ fun looksLikeAccount(text: String): Boolean {
     return "." in domain && '@' !in domain && text.none(Char::isWhitespace)
 }
 
-/** The Microsoft 365 sign-in of [upn], its end in the words of the own-server steps. */
-private suspend fun SignIns.microsoftAsOwn(upn: String): OwnSignInEnd =
-    when (val ended = microsoft(upn)) {
-        is MicrosoftSignInEnd.Signed -> OwnSignInEnd.Signed(ended.account)
-        is MicrosoftSignInEnd.Failed -> OwnSignInEnd.Failed(ended.reason)
+/** The Microsoft 365 sign-in of [upn], its end in the words of the own-server steps; `null` for a refused host. */
+private suspend fun SignInState.microsoft(
+    signIns: SignIns,
+    upn: String,
+): OwnSignInEnd? =
+    when (val ended = signIns.microsoft(upn)) {
+        is MicrosoftSignInEnd.Signed -> {
+            OwnSignInEnd.Signed(ended.account)
+        }
+
+        is MicrosoftSignInEnd.Failed -> {
+            OwnSignInEnd.Failed(ended.reason)
+        }
+
+        is MicrosoftSignInEnd.HostRefused -> {
+            refusedHost = RefusedHost(upn, ended.host)
+            null
+        }
     }
+
+/** "Add and continue": the host goes to the account's sign-in pages, and the sign-in starts again. */
+suspend fun SignInState.addHost(signIns: SignIns): AccountInfo? {
+    val asked = refusedHost?.takeUnless { working }
+    refusedHost = null
+    val added =
+        asked != null &&
+            try {
+                signIns.allowHost(asked.upn, asked.host)
+                true
+            } catch (_: MobileException) {
+                say(Said(res = R.string.sign_in_stopped))
+                false
+            }
+    return if (added) submit(signIns) else null
+}
+
+/** "Don't add": the dialog goes, and the line under the form names the host. */
+fun SignInState.declineHost() {
+    refusedHost = null
+}
 
 /** Chooses where the account is, while the choice shows and no call runs; the line under the form goes. */
 fun SignInState.choose(chosen: Kind) {

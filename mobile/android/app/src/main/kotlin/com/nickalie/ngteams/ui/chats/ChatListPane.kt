@@ -1,5 +1,6 @@
 package com.nickalie.ngteams.ui.chats
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,7 @@ import com.nickalie.ngteams.core.ffi.ChatRow
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
+import kotlinx.coroutines.launch
 
 private val RowAvatar = 44.dp
 private val ListHeaderHeight = 48.dp
@@ -90,6 +94,11 @@ fun ChatListPane(
         val shown = list
         when {
             shown == null -> {}
+
+            shown.favorites.isEmpty() && shown.chats.isEmpty() && live.catchUpFailed -> {
+                val scope = rememberCoroutineScope()
+                ChatsNotLoaded(onRetry = { scope.launch { live.catchUp() } })
+            }
 
             shown.favorites.isEmpty() && shown.chats.isEmpty() -> {
                 NoChats()
@@ -234,8 +243,32 @@ private const val MAX_COUNT = 99L
 /** The list with no chat: an icon in a tinted circle, a title and what to expect. */
 @Composable
 private fun NoChats(modifier: Modifier = Modifier) {
+    EmptyList(R.string.chats_none_title, R.string.chats_none, modifier.testTag("chat-list-empty"))
+}
+
+/** The list with no chat because the chat service did not answer: why, and "Try again". */
+@Composable
+private fun ChatsNotLoaded(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    EmptyList(R.string.chats_failed_title, R.string.chats_failed, modifier.testTag("chat-list-failed")) {
+        OutlinedButton(onClick = onRetry, modifier = Modifier.testTag("chat-list-retry")) {
+            Text(stringResource(R.string.chats_try_again))
+        }
+    }
+}
+
+/** An icon in a tinted circle, [title], [text] and [action], in the middle of the list. */
+@Composable
+private fun EmptyList(
+    @StringRes title: Int,
+    @StringRes text: Int,
+    modifier: Modifier = Modifier,
+    action: @Composable () -> Unit = {},
+) {
     Column(
-        modifier = modifier.fillMaxSize().padding(32.dp).testTag("chat-list-empty"),
+        modifier = modifier.fillMaxSize().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
@@ -251,16 +284,17 @@ private fun NoChats(modifier: Modifier = Modifier) {
             )
         }
         Text(
-            text = stringResource(R.string.chats_none_title),
+            text = stringResource(title),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onBackground,
         )
         Text(
-            text = stringResource(R.string.chats_none),
+            text = stringResource(text),
             style = MaterialTheme.typography.bodyMedium,
             color = LocalTeamsPalette.current.mutedForeground,
             textAlign = TextAlign.Center,
         )
+        action()
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.nickalie.ngteams.DESKTOP_THEME_KEYS
+import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ChatList
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.accounts.AccountActions
@@ -37,9 +38,13 @@ class ChatsShotTest(
     private val alex = account("alex@example.test", "Alex Example")
     private val sam = account("sam@example.test", "Sam Example")
 
-    private fun list(chats: ChatList) {
+    private fun list(
+        chats: ChatList,
+        failed: Boolean = false,
+    ) {
         val theme = themes().first { it.key == key }
         val shown = LiveAccount(FakeChatSource(chats))
+        if (failed) shown.changed(listOf(Change.CatchUpFailed))
         val other = LiveAccount(FakeChatSource()).apply { unreadChats = 3 }
         compose.setContent {
             NgTeamsTheme(theme) {
@@ -69,6 +74,13 @@ class ChatsShotTest(
         list(ChatList(emptyList(), emptyList(), 0u))
         compose.onNodeWithTag("chat-list-empty").assertIsDisplayed()
         compose.onNodeWithTag("accounts").captureRoboImage("src/test/screenshots/chats-empty_$key.png")
+    }
+
+    @Test
+    fun failedChatList() {
+        list(ChatList(emptyList(), emptyList(), 0u), failed = true)
+        compose.onNodeWithTag("chat-list-failed").assertIsDisplayed()
+        compose.onNodeWithTag("accounts").captureRoboImage("src/test/screenshots/chats-failed_$key.png")
     }
 
     @Test

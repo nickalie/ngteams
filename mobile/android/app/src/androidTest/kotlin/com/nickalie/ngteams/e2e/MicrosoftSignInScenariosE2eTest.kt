@@ -37,8 +37,9 @@ private const val STORED_NOTHING = "the sign-in stored nothing:"
 
 /**
  * The QA scenarios of the Microsoft 365 sign-in against the made-up Entra of the harness, as a user does them: the
- * choice and the work account check, a refused host in the diagnostic log, a failed token answer, and a rotation while
- * the window shows. Each failure ends with the desktop's text and no account. Made-up accounts only. It runs after [MicrosoftSignInE2eTest], with its accounts.
+ * choice and the work account check, a refused host in the diagnostic log and its dialog, a failed token answer, and a
+ * rotation while the window shows. Each failure ends with the desktop's text and no account. Made-up accounts only.
+ * It runs after [MicrosoftSignInE2eTest], with its accounts.
  */
 @RunWith(AndroidJUnit4::class)
 class MicrosoftSignInScenariosE2eTest {
@@ -92,6 +93,11 @@ class MicrosoftSignInScenariosE2eTest {
         return page
     }
 
+    private fun railCount(): Int =
+        generateSequence(0) { it + 1 }
+            .takeWhile { compose.onAllNodesWithTag("rail-account-$it").fetchSemanticsNodes().isNotEmpty() }
+            .count()
+
     private fun assertNoAccount(upn: String) {
         assertTrue(runBlocking { facade().accounts() }.none { it.upn == upn })
     }
@@ -114,17 +120,27 @@ class MicrosoftSignInScenariosE2eTest {
     }
 
     @Test
-    fun aRefusedHostIsLoggedAndTheUserCanCancel() {
+    fun aRefusedHostIsLoggedAddedOnConsentAndLeavesNoEntry() {
         runBlocking { facade().useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem) }
         signIn(FEDERATED)
         compose.waitForNoTag("ms-page-status")
         close()
-        compose.waitForText("the sign-in window refused $IDP_HOST", substring = true)
-        compose.waitForText("idp_hosts", substring = true)
+        compose.waitForTag("ms-host-dialog")
+        compose.shot("ms-refused-host-dialog")
+        assertNoAccount(FEDERATED)
+        // the host goes to the account's bound and the sign-in starts again: its close names no host
+        compose.onNodeWithTag("ms-host-add").performClick()
+        waitForPage(shown = true)
+        compose.waitForNoTag("ms-page-status")
+        close()
+        compose.waitForText(CLOSED)
+        compose.waitForNoTag("ms-host-dialog")
         compose.shot("ms-refused-host-text")
         cancel()
-        // the desktop keeps the entry of a refused host, for its idp_hosts: it holds no tokens
-        assertTrue(runBlocking { facade().accounts() }.none { it.upn == FEDERATED && it.signedIn })
+        assertNoAccount(FEDERATED)
+        // the rail shows only the facade's accounts: no dead entry of the refused sign-in
+        val accounts = runBlocking { facade().accounts() }.size
+        compose.waitUntil(PAGE_MILLIS) { railCount() == accounts }
         compose.shot("ms-refused-host-cancelled")
         val denied = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"deny\"" in it }
         assertTrue("no deny of $IDP_HOST in the app log", denied.isNotEmpty())

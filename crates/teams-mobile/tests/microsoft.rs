@@ -14,9 +14,11 @@ use std::path::Path;
 use base64::Engine as _;
 use std::time::Duration;
 
-use fake_entra::{FEDERATED, FakeEntra, IDP_HOST, MS_NAME, MS_USER, STAY};
+use fake_entra::{FEDERATED, FakeEntra, IDP_HOST, MS_ACCESS_TOKEN, MS_NAME, MS_USER, STAY};
 use support::{TestResult, block_on, config, within, xor_platform};
-use teams_mobile::{AccountInfo, MicrosoftSignIn, MicrosoftSignInEnd, Mobile, MobileError, PageVerdict, SignInPage};
+use teams_mobile::{
+    AccountInfo, ClockRecord, MicrosoftSignIn, MicrosoftSignInEnd, Mobile, MobileError, PageVerdict, SignInPage,
+};
 
 fn facade(dir: &tempfile::TempDir, entra: &FakeEntra) -> TestResult<std::sync::Arc<Mobile>> {
     let mobile = Mobile::open(&config(dir, xor_platform()))?;
@@ -52,14 +54,14 @@ fn url_of(text: &str) -> TestResult<reqwest::Url> {
 fn signed(end: MicrosoftSignInEnd) -> TestResult<AccountInfo> {
     match end {
         MicrosoftSignInEnd::Signed { account } => Ok(account),
-        MicrosoftSignInEnd::Failed { reason } => Err(format!("not signed in: {reason}").into()),
+        other => Err(format!("not signed in: {other:?}").into()),
     }
 }
 
 fn failed(end: MicrosoftSignInEnd) -> TestResult<String> {
     match end {
         MicrosoftSignInEnd::Failed { reason } => Ok(reason),
-        MicrosoftSignInEnd::Signed { account } => Err(format!("signed in: {account:?}").into()),
+        other => Err(format!("not a failure: {other:?}").into()),
     }
 }
 
@@ -186,6 +188,95 @@ fn a_sign_in_through_the_gated_page_catches_the_redirect_and_seals_the_tokens() 
     check_the_account(&mobile, dir.path(), &account)
 }
 
+fn clock() -> ClockRecord {
+    ClockRecord {
+        now_ms: 1_700_000_000_000,
+        zone: "UTC".to_owned(),
+        utc_offset_minutes: 0,
+        twelve_hour: false,
+    }
+}
+
+/// Signs in [`MS_USER`] through the gated page, as the app's window does.
+fn sign_in_ms_user(mobile: &Mobile, entra: &FakeEntra) -> TestResult<AccountInfo> {
+    let sign_in = mobile.microsoft_sign_in(MS_USER.to_owned())?;
+    let page = within(sign_in.page())?.ok_or("no page")?;
+    let web = tokio::runtime::Runtime::new()?;
+    let client = load_the_page(&sign_in, &page, entra, &web)?;
+    send_the_form(&sign_in, &page, entra, &client, &web)?;
+    signed(within(sign_in.finish())??)
+}
+
+#[test]
+fn the_microsoft_account_s_chats_load_from_the_chat_service_that_authz_names() -> TestResult {
+    let entra = FakeEntra::start()?;
+    let services = tokio::runtime::Runtime::new()?;
+    let cloud = teams_auth::cloud::Cloud::own(&entra.origin)?;
+    let mock = services.block_on(teams_mock::ChatServiceMock::start_for_cloud(cloud))?;
+    assert!(mock.set_token(teams_mock::LAB_A, MS_ACCESS_TOKEN));
+    let oid = teams_mock::LAB_A.trim_start_matches("8:orgid:");
+    entra.chat_through(&mock.origin(), oid);
+    let dir = tempfile::tempdir()?;
+    let mobile = facade(&dir, &entra)?;
+
+    let account = sign_in_ms_user(&mobile, &entra)?;
+    let session = within(mobile.account(account.id.clone()))??;
+    within(session.sync())??;
+    let list = within(session.chats(clock()))??;
+    assert!(
+        !list.chats.is_empty() || !list.favorites.is_empty(),
+        "no chats of the mock's account"
+    );
+    within(mobile.remove(account.id))??;
+    Ok(())
+}
+
+/// A navigation to the identity provider is refused, and the close names its host (the host alone). No entry stays.
+/// Only that host can then be added, and the next sign-in has it in its bound: its close names no host.
+fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> TestResult {
+    assert!(matches!(
+        block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())),
+        Err(MobileError::Refused { .. })
+    ));
+    let federated = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
+    within(federated.page())?.ok_or("no page")?;
+    let idp = format!("https://{IDP_HOST}/adfs/ls/?made-up=1");
+    assert_eq!(federated.decide("GET", &idp, false), PageVerdict::Deny);
+    assert_eq!(federated.decide("GET", &idp, true), PageVerdict::Deny);
+    federated.close_page();
+    assert_eq!(
+        within(federated.finish())??,
+        MicrosoftSignInEnd::HostRefused {
+            host: IDP_HOST.to_owned()
+        }
+    );
+    assert!(block_on(mobile.accounts())?.is_empty(), "the refused entry goes");
+    assert!(matches!(
+        block_on(mobile.add_idp_host(FEDERATED.to_owned(), "other.example.test".to_owned())),
+        Err(MobileError::Refused { .. })
+    ));
+    block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned()))?;
+    let accounts = std::fs::read_to_string(dir.join("files/config/accounts.toml"))?;
+    assert!(
+        accounts.contains(&format!("idp_hosts = [\"{IDP_HOST}\"]")),
+        "{accounts}"
+    );
+    // one confirmation adds one host one time
+    assert!(block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())).is_err());
+
+    let again = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
+    within(again.page())?.ok_or("no page")?;
+    assert_eq!(again.decide("GET", &idp, true), PageVerdict::Deny);
+    again.close_page();
+    let reason = failed(within(again.finish())??)?;
+    assert!(reason.contains("closed before the sign-in finished"), "{reason}");
+    assert!(
+        block_on(mobile.accounts())?.is_empty(),
+        "the entry that no sign-in named goes"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -> TestResult {
     let entra = FakeEntra::start()?;
@@ -203,24 +294,7 @@ fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -
         "the account that signed in nowhere goes"
     );
 
-    // a navigation to the identity provider is refused, and the close names its host (the host alone)
-    let federated = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
-    within(federated.page())?.ok_or("no page")?;
-    let idp = format!("https://{IDP_HOST}/adfs/ls/?made-up=1");
-    assert_eq!(federated.decide("GET", &idp, false), PageVerdict::Deny);
-    assert_eq!(federated.decide("GET", &idp, true), PageVerdict::Deny);
-    federated.close_page();
-    let reason = failed(within(federated.finish())??)?;
-    assert!(reason.contains(&format!("refused {IDP_HOST}")), "{reason}");
-    assert!(
-        reason.contains("idp_hosts") && !reason.contains("made-up=1"),
-        "{reason}"
-    );
-    let kept = block_on(mobile.accounts())?;
-    assert_eq!(
-        kept.iter().map(|account| account.upn.as_str()).collect::<Vec<_>>(),
-        [FEDERATED]
-    );
+    refused_host_is_added_only_after_its_refusal(&mobile, dir.path())?;
 
     let broken = mobile.microsoft_sign_in(MS_USER.to_owned())?;
     within(broken.page())?.ok_or("no page")?;

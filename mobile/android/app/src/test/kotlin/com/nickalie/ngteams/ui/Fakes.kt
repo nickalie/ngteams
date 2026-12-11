@@ -67,6 +67,17 @@ class FakeSignIns(
         return microsoftEnds.removeFirstOrNull() ?: throw MobileException.Stopped()
     }
 
+    /** What [allowHost] throws, if a test set it. */
+    var allowHostFails: MobileException? = null
+
+    override suspend fun allowHost(
+        upn: String,
+        host: String,
+    ) {
+        calls += "allowHost $upn $host"
+        allowHostFails?.let { throw it }
+    }
+
     override suspend fun needsAdmin(server: OwnServerForm): Boolean? {
         calls += "needsAdmin ${server.address} ${server.caFile}"
         return needsAdmin

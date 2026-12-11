@@ -23,10 +23,12 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,21 +66,18 @@ fun SignInScreen(
     held: Boolean = false,
     scope: CoroutineScope = rememberCoroutineScope(),
 ) {
-    val status = remember { BringIntoViewRequester() }
-    // the keyboard can cover the end of the form, where a problem shows
-    var problems by remember { mutableIntStateOf(0) }
-    LaunchedEffect(problems) { if (problems > 0) status.bringIntoView() }
+    val (status, problem) = rememberProblemInView()
     val submit: () -> Unit = {
         scope.launch {
             val stage = state.stage
             val account = state.submit(signIns)
             when {
                 account != null -> onSignIn(account)
-                state.stage == stage && state.problem != null -> problems += 1
+                state.stage == stage && state.problem != null -> problem()
             }
         }
     }
-    val pick = rememberCaPick(state, keepCa, onProblem = { problems += 1 })
+    val pick = rememberCaPick(state, keepCa, onProblem = problem)
     val scroll = rememberScrollState()
     // a new form starts at its title, as the desktop's card shows it whole
     LaunchedEffect(state.stage) { scroll.scrollTo(0) }
@@ -125,6 +124,67 @@ fun SignInScreen(
             Buttons(state, onSend = submit, onCancel = onCancel)
         }
     }
+    RefusedHost(state, signIns, scope, onSignIn, onProblem = problem)
+}
+
+/** The place of the problem line, and what brings it into view after each new problem. */
+@Composable
+private fun rememberProblemInView(): Pair<BringIntoViewRequester, () -> Unit> {
+    val status = remember { BringIntoViewRequester() }
+    // the keyboard can cover the end of the form, where a problem shows
+    var problems by remember { mutableIntStateOf(0) }
+    LaunchedEffect(problems) { if (problems > 0) status.bringIntoView() }
+    return status to { problems += 1 }
+}
+
+/** The dialog of a refused identity provider host, while [state] has one; [onProblem] when the line shows. */
+@Composable
+private fun RefusedHost(
+    state: SignInState,
+    signIns: SignIns,
+    scope: CoroutineScope,
+    onSignIn: (AccountInfo) -> Unit,
+    onProblem: () -> Unit,
+) {
+    val asked = state.refusedHost ?: return
+    HostDialog(
+        asked,
+        onAdd = {
+            scope.launch {
+                val account = state.addHost(signIns)
+                if (account != null) onSignIn(account) else onProblem()
+            }
+        },
+        onDecline = {
+            state.declineHost()
+            onProblem()
+        },
+    )
+}
+
+/** Asks the user to add the identity provider's host that the sign-in refused, as the desktop's `idp_hosts`. */
+@Composable
+private fun HostDialog(
+    asked: RefusedHost,
+    onAdd: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDecline,
+        confirmButton = {
+            TextButton(onClick = onAdd, modifier = Modifier.testTag("ms-host-add")) {
+                Text(stringResource(R.string.ms_host_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDecline, modifier = Modifier.testTag("ms-host-decline")) {
+                Text(stringResource(R.string.ms_host_decline))
+            }
+        },
+        title = { Text(stringResource(R.string.ms_host_title)) },
+        text = { Text(stringResource(R.string.ms_host_text, asked.host, asked.upn)) },
+        modifier = Modifier.testTag("ms-host-dialog"),
+    )
 }
 
 /** "Choose file": the file picker of the system, then [keepCa] keeps the file; [onProblem] when it refuses it. */
@@ -192,6 +252,7 @@ private fun Status(
     val text =
         when {
             state.working -> stringResource(state.workingText)
+            problem?.res != null && problem.arg != null -> stringResource(problem.res, problem.arg)
             problem?.res != null -> stringResource(problem.res)
             else -> problem?.text
         } ?: return

@@ -65,6 +65,11 @@
   <string name="ms_page_loading">Loading the sign-in page…</string>
   <string name="ms_page_failed">The sign-in page didn\'t load: %1$s</string>
   <string name="ms_page_close">Close</string>
+  <string name="ms_host_refused">the sign-in window refused %1$s, your organization\'s sign-in page</string>
+  <string name="ms_host_title">Add your organization\'s sign-in page?</string>
+  <string name="ms_host_text">The sign-in went to %1$s, your organization\'s sign-in page. Add it to the sign-in pages of %2$s and continue?</string>
+  <string name="ms_host_add">Add and continue</string>
+  <string name="ms_host_decline">Don\'t add</string>
   <string name="sign_in_stopped">The sign-in did not go through. Try again.</string>
   <!-- The account rail and the account menu of the desktop (crates/teams-ui/src/shell.rs, shell/account_menu.rs) -->
   <string name="rail_add_account">Add an account</string>
@@ -80,6 +85,9 @@
   <string name="chats_chats">Chats</string>
   <string name="chats_none_title">No chats yet</string>
   <string name="chats_none">When someone writes to you, the chat shows here.</string>
+  <string name="chats_failed_title">We couldn\'t load your chats</string>
+  <string name="chats_failed">Check your connection and try again.</string>
+  <string name="chats_try_again">Try again</string>
   <!-- The presence badge of the desktop (crates/teams-ui/src/presence.rs) -->
   <string name="presence_available">Available</string>
   <string name="presence_busy">Busy</string>

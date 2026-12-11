@@ -13,7 +13,9 @@
 //!   sign-in, which checks its state and redeems its code. Only the token endpoint and authz of the account's cloud
 //!   get the code and the tokens.
 //! - **Refusals.** A closed page before the redirect stores nothing. If the page refused to go to an identity
-//!   provider's host, the user is told that host, as on the desktop ([`signin::failure`]).
+//!   provider's host, the sign-in ends with that host ([`MicrosoftSignInEnd::HostRefused`]): the phone cannot edit
+//!   `accounts.toml`, so the app asks the user to add it ([`crate::Mobile::add_idp_host`]) and signs in again. The
+//!   host passed the desktop's rule ([`SignInHosts::idp_candidate`]) before the app can name it.
 //!
 //! A `test-support` build (the `qa` app of the e2e tests) can put a made-up Entra on loopback in place of Microsoft's
 //! ([`crate::Mobile::use_test_microsoft`]). Any other build refuses it, so its tokens go only to Microsoft.
@@ -73,6 +75,9 @@ pub enum MicrosoftSignInEnd {
     Signed { account: AccountInfo },
     /// The sign-in stored nothing, for `reason` (what the user is told).
     Failed { reason: String },
+    /// The sign-in stored nothing: the page went to `host`, an identity provider's host off the account's bound. The
+    /// app asks the user to add it ([`crate::Mobile::add_idp_host`]).
+    HostRefused { host: String },
 }
 
 /// The Microsoft endpoints and the page bound of a sign-in: Microsoft's, or in a `test-support` build a made-up Entra.
@@ -120,7 +125,10 @@ impl Target {
     fn hosts(&self, account: &PersonalAccount) -> Result<SignInHosts, SignInError> {
         #[cfg(feature = "test-support")]
         if let Some(test) = &self.test {
-            return Ok(SignInHosts::for_tests(&[test_target::HOST], test.port));
+            // the hosts that the user added: refused off the made-up port, but no longer named on a close
+            let mut hosts = vec![test_target::HOST];
+            hosts.extend(account.idp_hosts.iter().map(String::as_str));
+            return Ok(SignInHosts::for_tests(&hosts, test.port));
         }
         let _ = self;
         Ok(SignInHosts::entra_with(&account.idp_hosts)?)
@@ -184,6 +192,8 @@ struct OpenPage {
 /// What the app and the sign-in's window share.
 pub(crate) struct Shared {
     page: Mutex<Page>,
+    /// The host that the close named ([`SignInAnswer::Refused`]).
+    refused: Mutex<Option<String>>,
     changed: tokio::sync::watch::Sender<u64>,
     target: Target,
 }
@@ -192,6 +202,7 @@ impl Shared {
     pub(crate) fn new(target: Target) -> Arc<Self> {
         Arc::new(Self {
             page: Mutex::new(Page::Waiting),
+            refused: Mutex::new(None),
             changed: tokio::sync::watch::Sender::new(0),
             target,
         })
@@ -312,13 +323,22 @@ impl Shared {
             }
             Page::Over => return,
         };
+        let Some(sender) = open.answer.take() else {
+            return;
+        };
         let answer = match (answer, open.refused.take()) {
-            (SignInAnswer::Closed, Some(host)) => SignInAnswer::Refused(host),
+            (SignInAnswer::Closed, Some(host)) => {
+                *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(host.clone());
+                SignInAnswer::Refused(host)
+            }
             (answer, _) => answer,
         };
-        if let Some(sender) = open.answer.take() {
-            let _ = sender.send(answer);
-        }
+        let _ = sender.send(answer);
+    }
+
+    /// The host that the close of the page named, if it named one.
+    pub(crate) fn refused_host(&self) -> Option<String> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     pub(crate) fn trusts(&self, certificate: &[u8]) -> bool {
@@ -396,7 +416,7 @@ impl MicrosoftSignIn {
         self.shared.answer(SignInAnswer::Closed);
     }
 
-    /// The page cannot go on (its web process ended, or the WebView cannot keep it in its bound): the sign-in stores
+    /// The page cannot go on (its web process ended, or the `WebView` cannot keep it in its bound): the sign-in stores
     /// nothing, for `reason`.
     pub fn fail(&self, reason: String) {
         self.shared.answer(SignInAnswer::Failed(reason));

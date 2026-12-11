@@ -7,12 +7,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ChatList
 import com.nickalie.ngteams.core.ffi.ChatViewInterface
 import com.nickalie.ngteams.core.ffi.ClockRecord
 import com.nickalie.ngteams.core.ffi.Draft
+import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.PersonChoice
 import com.nickalie.ngteams.core.ffi.Picture
 import java.util.TimeZone
@@ -20,6 +22,9 @@ import java.util.TimeZone
 /** What the chat screens read of a running account: the facade's session, or a fake in a test. */
 interface ChatSource {
     suspend fun chats(clock: ClockRecord): ChatList
+
+    /** Catches the account up with its chat service now. */
+    suspend fun sync()
 
     fun open(id: String): ChatViewInterface
 
@@ -61,6 +66,21 @@ class LiveAccount(
     /** The listed chats with anything unread, as the last load of the list counted them. */
     var unreadChats by mutableLongStateOf(0L)
 
+    /** The last catch-up failed: the chat service did not answer. A catch-up that goes through clears it. */
+    var catchUpFailed by mutableStateOf(false)
+        private set
+
+    /** Catches the account up now: without a push channel, the engine catches up only when asked. */
+    suspend fun catchUp() {
+        catchUpFailed =
+            try {
+                source.sync()
+                false
+            } catch (_: MobileException) {
+                true
+            }
+    }
+
     /** By chat: who types there (MRIs), until when. */
     private val typing = mutableStateMapOf<String, Map<String, Long>>()
 
@@ -79,7 +99,15 @@ class LiveAccount(
                     chats = true
                 }
 
-                is Change.Conversations,
+                is Change.CatchUpFailed -> {
+                    catchUpFailed = true
+                }
+
+                is Change.Conversations -> {
+                    catchUpFailed = false
+                    chats = true
+                }
+
                 is Change.Conversation,
                 is Change.Teams,
                 is Change.Person,

@@ -194,7 +194,7 @@ fun Accounts(
 ) {
     val state = rememberSaveable(set, saver = AccountsState.saver(set)) { AccountsState(set) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(state) { state.load() }
+    LaunchedEffect(state, state.asked) { state.load() }
     LaunchedEffect(state, kept.signedIn) {
         kept.signedIn?.let { account ->
             state.signed(account)

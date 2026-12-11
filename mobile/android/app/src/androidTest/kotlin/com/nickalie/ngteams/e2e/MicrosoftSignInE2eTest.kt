@@ -40,9 +40,9 @@ private const val CLOSED = "the sign-in stored nothing: the sign-in window was c
 /**
  * The Microsoft 365 sign-in in the app's sign-in window, against the made-up Entra of the harness (the test-support
  * library of the qa build): a page that does not load says so, again after a recreation of the window, and a close
- * stores nothing; a page that goes to an
- * identity provider is refused and the close names its host; a sign-in catches the redirect, and the account's tokens
- * are sealed with the Keystore key. The made-up Entra refuses the form of a page where WebSockets or WebRTC stay: the
+ * stores nothing; a page that goes to an identity provider is refused and the close asks to add its host, then names
+ * it; a sign-in catches the redirect, the account's tokens are sealed with the Keystore key, and its chats load from
+ * the mock chat service. The made-up Entra refuses the form of a page where WebSockets or WebRTC stay: the
  * sign-in then does not finish. No request of the pages reaches the decoy port off their bound. Made-up accounts
  * only. It runs after [ChatsRestartE2eTest], with its accounts.
  */
@@ -128,9 +128,14 @@ class MicrosoftSignInE2eTest {
         compose.waitForNoTag("ms-page-status")
         compose.shot("ms-page-federated")
         close()
-        compose.waitForText("the sign-in window refused $IDP_HOST", substring = true)
+        compose.waitForTag("ms-host-dialog")
+        compose.waitForText("The sign-in went to $IDP_HOST", substring = true)
+        compose.shot("ms-host-dialog")
+        compose.onNodeWithTag("ms-host-decline").performClick()
+        compose.waitForText("the sign-in window refused $IDP_HOST, your organization's sign-in page")
         compose.shot("ms-sign-in-refused")
         cancel()
+        assertTrue(runBlocking { facade().accounts() }.none { it.upn == FEDERATED })
         assertEquals(0, Harness.decoyHits())
     }
 
@@ -142,6 +147,9 @@ class MicrosoftSignInE2eTest {
         waitForPage(shown = false)
         compose.waitForTag("accounts")
         compose.waitForShown("Morgan Example")
+        // the made-up authz names the mock chat service of the harness
+        compose.waitForTag("chat-row-0")
+        compose.onNodeWithTag("chat-list-failed").assertDoesNotExist()
         compose.shot("ms-signed-in")
 
         val morgan = runBlocking { facade().accounts() }.single { it.upn == Harness.msUser }

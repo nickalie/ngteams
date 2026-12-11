@@ -254,7 +254,11 @@ impl Rows {
             Change::Person { mri } => {
                 state.renamed.insert(mri.clone());
             }
-            Change::Typing { .. } | Change::Connection { .. } | Change::Presence { .. } | Change::SignedOut => {}
+            Change::Typing { .. }
+            | Change::Connection { .. }
+            | Change::Presence { .. }
+            | Change::SignedOut
+            | Change::CatchUpFailed => {}
         }
     }
 
