@@ -398,6 +398,7 @@ impl Inner {
         let lock = self.start_lock(key);
         // held across the sign-in: no `account` starts an engine on the tokens that the sign-in replaces
         let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        self.refused_hosts().remove(key);
         let signed = (|| {
             let clients = microsoft::clients(target)?;
             let store = self.store().map_err(|error| error.to_string())?;
@@ -415,8 +416,10 @@ impl Inner {
                 }
             }
             Err(reason) => {
-                // the phone cannot edit `accounts.toml`: an entry that no sign-in named is of no use
-                self.drop_unnamed(key);
+                // the phone adds a refused host itself (`add_idp_host`): a bare entry is of no use
+                if self.files.abandon(key).is_err() {
+                    log::warn!("the entry of a sign-in that stored nothing did not go");
+                }
                 match window.refused_host() {
                     Some(host) => {
                         self.refused_hosts().insert(key.to_owned(), host.clone());
@@ -430,17 +433,6 @@ impl Inner {
 
     fn refused_hosts(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, String>> {
         self.refused.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes the Microsoft 365 entry `key` out of the accounts file when no sign-in named it.
-    fn drop_unnamed(&self, key: &str) {
-        let paths = &self.files.paths;
-        let held = PersonalAccount::find(paths, key).ok().flatten();
-        if held.is_some_and(|held| held.server.is_none() && !held.is_signed_in())
-            && PersonalAccount::remove(paths, key).is_err()
-        {
-            log::warn!("the entry of a sign-in that stored nothing did not go");
-        }
     }
 
     fn add_idp_host(&self, upn: &str, host: &str) -> Result<(), MobileError> {

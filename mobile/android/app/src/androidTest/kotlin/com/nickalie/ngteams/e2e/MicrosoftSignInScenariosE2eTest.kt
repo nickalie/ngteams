@@ -128,7 +128,7 @@ class MicrosoftSignInScenariosE2eTest {
     }
 
     @Test
-    fun aRefusedHostIsLoggedAddedOnConsentAndLeavesNoEntry() {
+    fun aRefusedHostIsLoggedAndAddedOnConsentAndItsEntryKeepsIt() {
         runBlocking { facade().useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem) }
         signIn(FEDERATED)
         compose.waitForNoTag("ms-page-status")
@@ -139,19 +139,24 @@ class MicrosoftSignInScenariosE2eTest {
         compose.shot("ms-refused-host-dialog")
         assertNoAccount(FEDERATED)
         // the host goes to the account's bound and the sign-in starts again: its close names no host
+        val before = refusals().size
         compose.onNodeWithTag("ms-host-add").performClick()
         waitForPage(shown = true)
         compose.waitForNoTag("ms-page-status")
+        // the page goes to the host again: close it only after that request is decided
+        compose.waitUntil(PAGE_MILLIS) { refusals().size > before }
         close()
         compose.waitForText(CLOSED)
         compose.waitForNoTag("ms-host-dialog")
         compose.shot("ms-refused-host-text")
         cancel()
-        assertNoAccount(FEDERATED)
-        // a dead entry of the refused sign-in would be the last one on the rail, after the facade's accounts
-        val accounts = runBlocking { facade().accounts() }.size
-        compose.waitForNoTag("rail-account-$accounts")
+        // the entry keeps the added host for its next sign-in, and shows on the rail signed out
+        val accounts = runBlocking { facade().accounts() }
+        val kept = accounts.single { it.upn == FEDERATED }
+        assertTrue(!kept.signedIn)
+        compose.waitForTag("rail-account-${accounts.indexOf(kept)}")
         compose.shot("ms-refused-host-cancelled")
+        runBlocking { facade().remove(kept.id) }
         val denied = refusals()
         assertTrue("no deny of $IDP_HOST in the app log", denied.isNotEmpty())
         assertTrue(denied.none { "made-up=1" in it })

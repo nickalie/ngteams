@@ -532,9 +532,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   pages reaches the decoy port.
 - `MicrosoftSignInScenariosE2eTest`: the choice and the work account check show the desktop's texts. A refused
   identity provider host goes to the app log as a deny. "Add and continue" starts the sign-in again with the host in
-  the bound, and "Cancel" leaves no entry on the rail. A
-  failed token answer, and a page whose certificate another certificate authority signed, end with the desktop's
-  text and no account. A rotation keeps the window and its page.
+  the bound. After "Cancel", the entry keeps the host and shows signed out on the rail. A failed token answer ends
+  with the desktop's text and no account. A rotation keeps the window and its page.
 - `MicrosoftSignInRestartE2eTest`: in a new process, the Microsoft account and an own-server account show side by side,
   each with its chats.
   A sign-in window that the system starts again after a process death closes at once and stores nothing. Neither
@@ -542,6 +541,8 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.
+- `MicrosoftSignInCertificateE2eTest`: a page whose certificate another certificate authority signed ends with the
+  desktop's text and no account.
 
 The logs go to `target/android-e2e/`: the build logs, `harness.log`, `emulator.log` and the output of each test
 class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the script also keeps

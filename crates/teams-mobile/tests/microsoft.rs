@@ -232,7 +232,8 @@ fn the_microsoft_account_s_chats_load_from_the_chat_service_that_authz_names() -
 }
 
 /// A navigation to the identity provider is refused, and the close names its host (the host alone). No entry stays.
-/// Only that host can then be added, and the next sign-in has it in its bound: its close names no host.
+/// Only that host can then be added, and the next sign-in has it in its bound: its close names no host, and the
+/// entry keeps the host.
 fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> TestResult {
     assert!(matches!(
         block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())),
@@ -270,10 +271,12 @@ fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> 
     again.close_page();
     let reason = failed(within(again.finish())??)?;
     assert!(reason.contains("closed before the sign-in finished"), "{reason}");
+    let kept = std::fs::read_to_string(dir.join("files/config/accounts.toml"))?;
     assert!(
-        block_on(mobile.accounts())?.is_empty(),
-        "the entry that no sign-in named goes"
+        kept.contains(&format!("idp_hosts = [\"{IDP_HOST}\"]")),
+        "a failed sign-in keeps the added host: {kept}"
     );
+    within(mobile.remove(FEDERATED.to_owned()))??;
     Ok(())
 }
 
