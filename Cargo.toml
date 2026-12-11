@@ -259,6 +259,8 @@ md-5 = "0.11.0"
 percent-encoding = "2.3.2"
 # a meeting recording's DASH presentation (an MPD) read into its tracks: the version the tree already locks
 roxmltree = "0.21.1"
+# the Secret Service calls' time limit (teams-auth): the version oo7's and zbus's async-io flavour already locks
+async-io = "2.6.0"
 # The async-io flavour GPUI's Linux platform takes too: its ashpd and zbus refuse to build with both `async-io` and
 # `tokio` on, and workspace builds unify features, so oo7's default `tokio` would break every workspace build with
 # GPUI in it. async-io runs its own reactor thread, so the futures still run under tokio.

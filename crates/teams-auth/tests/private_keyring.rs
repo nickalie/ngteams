@@ -226,8 +226,76 @@ mod tests {
         storage_contract(&lazy).await;
         assert!(lazy.connected());
         malformed_secret_is_rejected().await;
+        let daemon = a_restarted_service_is_reached_again(dir, daemon, &store, &lazy).await;
+        a_service_that_stops_answering_is_given_up_on(&daemon).await;
         drop(daemon);
         failed_connections_are_retried(dir).await;
+    }
+
+    /// The service stops answering (stopped, as one hung would be): a call ends at the limit with
+    /// [`SecretError::KeyringTimeout`], not never; once the service answers again, so does the store.
+    async fn a_service_that_stops_answering_is_given_up_on(daemon: &Process) {
+        let limit = Duration::from_millis(300);
+        let store = KeyringSecretStore::with_call_limit("synthetic-private-limit", limit)
+            .await
+            .unwrap();
+        let key = SecretKey::new("synthetic-limit", "synthetic-audience");
+        store.put(&key, &Secret::new("synthetic-limited")).await.unwrap();
+        let signal = |name: &str| {
+            let sent = Command::new("/usr/bin/kill")
+                .args([name, &daemon.child.id().to_string()])
+                .env_clear()
+                .status()
+                .unwrap();
+            assert!(sent.success());
+        };
+        signal("-STOP");
+        let started = Instant::now();
+        // the service answers again while the new connection is made: a call made again over it would succeed, and
+        // one that got no answer (an unlock prompt maybe still open) must not be made again
+        let resumed = {
+            let pid = daemon.child.id().to_string();
+            std::thread::spawn(move || {
+                std::thread::sleep(limit + limit / 2);
+                Command::new("/usr/bin/kill").args(["-CONT", &pid]).env_clear().status()
+            })
+        };
+        let error = store.get(&key).await.unwrap_err();
+        assert!(resumed.join().unwrap().unwrap().success());
+        assert!(
+            matches!(error, SecretError::KeyringTimeout(waited) if waited == limit),
+            "{error:?}"
+        );
+        // the call waited the limit once, the new connection at most once more
+        assert!(started.elapsed() < limit * 3, "{:?}", started.elapsed());
+        assert_value(&store, &key, Some("synthetic-limited")).await;
+        store.delete(&key).await.unwrap();
+    }
+
+    /// The service restarted under connected stores (gnome-keyring crashed and systemd started it again): their next
+    /// calls reach the new one, none of them waits on the old one's session.
+    async fn a_restarted_service_is_reached_again(
+        dir: &Path,
+        daemon: Process,
+        store: &KeyringSecretStore,
+        lazy: &LazyKeyring,
+    ) -> Process {
+        let key = SecretKey::new("synthetic-restart", "synthetic-audience");
+        store.put(&key, &Secret::new("synthetic-before-restart")).await.unwrap();
+        lazy.put(&key, &Secret::new("synthetic-lazy-before")).await.unwrap();
+        drop(daemon);
+        let mut restarted = start_keyring(dir);
+        drop(wait_for_keyring(&mut restarted).await);
+        assert_value(store, &key, Some("synthetic-before-restart")).await;
+        store.put(&key, &Secret::new("synthetic-after-restart")).await.unwrap();
+        assert_value(store, &key, Some("synthetic-after-restart")).await;
+        store.delete(&key).await.unwrap();
+        assert_value(store, &key, None).await;
+        // a lazy store connected before the restart: each its own namespace, the same new connection
+        assert_value(lazy, &key, Some("synthetic-lazy-before")).await;
+        lazy.delete(&key).await.unwrap();
+        assert_value(lazy, &key, None).await;
+        restarted
     }
 
     async fn failed_connections_are_retried(dir: &Path) {

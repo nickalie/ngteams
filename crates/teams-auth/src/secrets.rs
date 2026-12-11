@@ -75,6 +75,10 @@ pub enum SecretError {
     #[cfg(target_os = "linux")]
     #[error("Secret Service: {0}")]
     Keyring(Box<oo7::Error>),
+    /// The Secret Service didn't answer a call within the limit ([`KEYRING_CALL_LIMIT`]).
+    #[cfg(target_os = "linux")]
+    #[error("Secret Service: no answer within {0:?}")]
+    KeyringTimeout(std::time::Duration),
     #[cfg(windows)]
     #[error("Windows Credential Manager: {0}")]
     WindowsKeyring(&'static str),
@@ -233,6 +237,8 @@ mod platform;
 #[path = "secrets/sealed.rs"]
 pub mod sealed;
 
+#[cfg(target_os = "linux")]
+pub use platform::KEYRING_CALL_LIMIT;
 pub use platform::KeyringSecretStore;
 
 /// The platform credential store of `application`, connected on its first use and kept from then on; a failed connection

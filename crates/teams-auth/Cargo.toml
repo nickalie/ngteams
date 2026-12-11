@@ -34,6 +34,8 @@ url.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# the Secret Service calls' time limit: the timer of the reactor oo7's D-Bus already runs on, so on any executor
+async-io.workspace = true
 oo7.workspace = true
 
 # the macOS Keychain's generic password items (the version rustls-platform-verifier already links there); the lab
