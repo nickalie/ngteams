@@ -228,6 +228,17 @@ fn faces_take_the_desktop_s_initials() {
 }
 
 #[test]
+fn a_teams_colour_comes_from_its_name() {
+    assert_eq!(
+        chat_text::team_colour("Made-up Team"),
+        chat_text::team_colour("Made-up Team")
+    );
+    // "A" is byte 65, the second of the eight colours
+    assert_eq!(chat_text::team_colour("A"), 0x0014_8a8f);
+    assert_eq!(chat_text::team_colour(""), 0x0020_8c5c);
+}
+
+#[test]
 fn a_one_to_one_chat_names_the_other_one() {
     assert_eq!(one_to_one_partner(ONE_TO_ONE, ME).as_deref(), Some(BEN));
     assert_eq!(one_to_one_partner(ONE_TO_ONE, BEN).as_deref(), Some(ME));
