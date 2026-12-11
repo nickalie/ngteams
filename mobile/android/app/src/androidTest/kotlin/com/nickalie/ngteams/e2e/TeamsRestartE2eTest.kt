@@ -1,8 +1,7 @@
 package com.nickalie.ngteams.e2e
 
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
 import org.junit.Rule
@@ -15,8 +14,8 @@ private const val CHANNEL = "Plans"
 
 /**
  * In a new process after the class before it ended in a thread: the Teams tab shows the teams, the channel read
- * before stays read, the channel shows its posts and the thread its replies, and "Back" goes from the thread to the
- * channel. The server stays on, so a quick catch-up can also show them.
+ * before stays read, the channel shows its posts, the thread shows its replies and no note of older messages, and
+ * "Back" goes from the thread to the channel. The server stays on, so a quick catch-up can also show them.
  */
 @RunWith(AndroidJUnit4::class)
 class TeamsRestartE2eTest {
@@ -38,11 +37,15 @@ class TeamsRestartE2eTest {
         compose.openThread()
         compose.waitFor("the thread shows the new reply") { compose.inChat("A made-up second reply") }
         compose.shot("thread-after-restart")
-        compose.onNodeWithTag("chat-back").performClick()
+        check(!compose.exists(olderNote)) { "the thread, whose whole history shows, has a note of older messages" }
+        compose.tap("chat-back")
         compose.waitFor("\"Back\" shows $CHANNEL") { compose.title(CHANNEL) }
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitForTag("teams-list")
-        compose.onNodeWithTag("tab-chat").performClick()
+        compose.tap("tab-chat")
         compose.waitForTag("chat-rows")
     }
 }
+
+/** A note over the list that says that older messages can still come. */
+private val olderNote = hasTestTag("chat-top-more") or hasTestTag("chat-top-loading") or hasTestTag("chat-top-nothing")

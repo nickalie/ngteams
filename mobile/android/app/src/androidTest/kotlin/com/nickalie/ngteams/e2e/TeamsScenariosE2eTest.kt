@@ -13,10 +13,8 @@ import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
@@ -77,28 +75,28 @@ class TeamsScenariosE2eTest {
 
         val seeAll = hasTestTag("see-all-channels") and hasText("See all channels (1)")
         compose.scrollToRow(seeAll)
-        compose.onAllNodes(seeAll, useUnmergedTree = true)[0].performClick()
+        compose.tap(seeAll)
         compose.waitUntil(TEAMS_MILLIS) { compose.exists(channelNamed(LATER)) }
         compose.shot("teams-all-channels")
         val fewer = hasTestTag("see-all-channels") and hasText("Show fewer channels")
-        compose.onAllNodes(fewer, useUnmergedTree = true)[0].performClick()
+        compose.tap(fewer)
         compose.waitUntil(TEAMS_MILLIS) { !compose.exists(channelNamed(LATER)) }
 
         val hidden = hasTestTag("hidden-teams")
         compose.scrollToRow(hidden)
         check(compose.top(teamNamed(OTHER_TEAM)) < compose.top(hidden)) { "\"Hidden teams\" shows above a team" }
-        compose.onNodeWithTag("hidden-teams").performClick()
+        compose.tap("hidden-teams")
         compose.scrollToRow(teamNamed(QUIET_TEAM))
         compose.waitUntil(TEAMS_MILLIS) { compose.exists(teamNamed(QUIET_TEAM)) }
         check(compose.top(hidden) < compose.top(teamNamed(QUIET_TEAM))) { "$QUIET_TEAM is not under \"Hidden teams\"" }
         compose.shot("teams-hidden")
-        compose.onNodeWithTag("hidden-teams").performClick()
+        compose.tap("hidden-teams")
         compose.waitUntil(TEAMS_MILLIS) { !compose.exists(teamNamed(QUIET_TEAM)) }
 
         compose.scrollToRow(teamNamed(TEAM))
-        compose.onAllNodes(teamRow(TEAM), useUnmergedTree = true)[0].performClick()
+        compose.tap(teamRow(TEAM))
         compose.waitUntil(TEAMS_MILLIS) { !compose.exists(channelNamed(CHANNEL)) }
-        compose.onAllNodes(teamRow(TEAM), useUnmergedTree = true)[0].performClick()
+        compose.tap(teamRow(TEAM))
         compose.waitUntil(TEAMS_MILLIS) { compose.exists(channelNamed(CHANNEL)) }
     }
 
@@ -150,7 +148,7 @@ class TeamsScenariosE2eTest {
         compose.waitFor("the thread shows after a rotation") { compose.title("Thread") && compose.inChat(REPLY) }
         compose.holds(THREAD_DRAFT, "thread-draft-after-rotation")
 
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitFor("\"Back\" shows $CHANNEL") { compose.title(CHANNEL) }
         compose.holds(CHANNEL_DRAFT, "channel-draft-after-thread")
 
@@ -160,40 +158,40 @@ class TeamsScenariosE2eTest {
 
         compose.openThread()
         compose.holds(THREAD_DRAFT, "thread-draft-again")
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitFor("\"Back\" shows $CHANNEL") { compose.title(CHANNEL) }
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitForTag("teams-list")
 
         compose.openTeamChannel(PRIVATE)
         check(compose.boxText().isNullOrEmpty()) { "$PRIVATE shows the draft of $CHANNEL: ${compose.boxText()}" }
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitForTag("teams-list")
         compose.openTeamChannel(CHANNEL)
         compose.holds(CHANNEL_DRAFT, "channel-draft-after-other-channel")
         compose.write("")
         compose.openThread()
         compose.write("")
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitFor("\"Back\" shows $CHANNEL") { compose.title(CHANNEL) }
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitForTag("teams-list")
     }
 
     @Test
     fun d_theChatTabStillWorksBesideTheTeamsTab() {
         compose.showTeams()
-        compose.onNodeWithTag("tab-chat").performClick()
+        compose.tap("tab-chat")
         compose.waitForTag("chat-rows")
         compose.openChatOf("Sam Example")
         Harness.peerDoes("send A made-up message beside the teams")
         compose.waitUntil(TEAMS_MILLIS) { compose.inChat("A made-up message beside the teams") }
         compose.closeChat()
         compose.waitForTag("chat-rows")
-        compose.onNodeWithTag("tab-teams").performClick()
+        compose.tap("tab-teams")
         compose.waitForTag("teams-list")
         compose.waitUntil(TEAMS_MILLIS) { compose.exists(channelNamed(CHANNEL)) }
-        compose.onNodeWithTag("tab-chat").performClick()
+        compose.tap("tab-chat")
         compose.waitForTag("chat-rows")
     }
 
@@ -211,8 +209,8 @@ class TeamsScenariosE2eTest {
         val team = checkNotNull(compose.candidate(hasText("Notify everyone in this team")))
         check(person < channel && channel < team) { "the order is Sam $person, channel $channel, team $team" }
 
-        compose.onNodeWithTag("mention-candidate-$person").performClick()
-        compose.onNodeWithTag("composer-text").performTextInput("a made-up person mention")
+        compose.tap("mention-candidate-$person")
+        compose.typeAtCursor("composer-text", "a made-up person mention")
         compose.sendBox()
         Harness.peerDoes("seen-post-mention a made-up person mention")
 
@@ -221,11 +219,11 @@ class TeamsScenariosE2eTest {
             compose.candidate(hasText("Notify everyone in this team")) != null
         }
         val only = checkNotNull(compose.candidate(hasText("Notify everyone in this team")))
-        compose.onNodeWithTag("mention-candidate-$only").performClick()
-        compose.onNodeWithTag("composer-text").performTextInput("a made-up team mention")
+        compose.tap("mention-candidate-$only")
+        compose.typeAtCursor("composer-text", "a made-up team mention")
         compose.sendBox()
         Harness.peerDoes("seen-team-mention a made-up team mention")
-        compose.onNodeWithTag("chat-back").performClick()
+        compose.tap("chat-back")
         compose.waitForTag("teams-list")
     }
 
@@ -267,7 +265,7 @@ internal fun channelNamed(name: String) = hasTestTag("channel-name") and hasText
 internal fun ComposeTestRule.showTeams() {
     waitForTag("accounts")
     waitForShown("Alex Example")
-    onNodeWithTag("tab-teams").performClick()
+    tap("tab-teams")
     waitForTag("teams-list")
     waitUntil(TEAMS_MILLIS) { exists(teamNamed(TEAM)) }
 }
@@ -276,7 +274,7 @@ internal fun ComposeTestRule.showTeams() {
 internal fun ComposeTestRule.openTeamChannel(name: String) {
     scrollToRow(channelNamed(name))
     waitUntil(TEAMS_MILLIS) { exists(channelNamed(name)) }
-    onAllNodes(channelRow(name), useUnmergedTree = true)[0].performClick()
+    tap(channelRow(name))
     waitForTag("chat")
     waitForTag("composer-text")
     waitFor("the channel $name shows") { title(name) }
@@ -302,7 +300,7 @@ private fun ComposeTestRule.leaveAtTheNewestPost() {
     repeat(SWIPES) { onNodeWithTag("chat-messages").performTouchInput { swipeUp() } }
     waitForIdle()
     SystemClock.sleep(READ_MS)
-    onNodeWithTag("chat-back").performClick()
+    tap("chat-back")
     waitForTag("teams-list")
 }
 
@@ -348,7 +346,7 @@ internal fun ComposeTestRule.bold(matcher: SemanticsMatcher): Boolean {
 }
 
 /** The index of the first mention candidate that shows what [matcher] takes, or null. */
-private fun ComposeTestRule.candidate(matcher: SemanticsMatcher): Int? =
+internal fun ComposeTestRule.candidate(matcher: SemanticsMatcher): Int? =
     (0 until MAX_CANDIDATES).firstOrNull { index ->
         exists(
             (hasTestTag("mention-candidate-$index") and hasAnyDescendant(matcher)) or
@@ -396,8 +394,8 @@ private fun ComposeTestRule.shotsOfTheNewScreens(theme: String) {
     write("")
     openThread()
     shot("thread-$theme")
-    onNodeWithTag("chat-back").performClick()
+    tap("chat-back")
     waitFor("\"Back\" shows $CHANNEL") { title(CHANNEL) }
-    onNodeWithTag("chat-back").performClick()
+    tap("chat-back")
     waitForTag("teams-list")
 }

@@ -93,6 +93,16 @@ fun ComposeTestRule.tap(tag: String) {
 }
 
 /**
+ * Clicks the first node that [matcher] takes in the unmerged tree, as [tap] does with a tag: when it is still, through
+ * its click action.
+ */
+fun ComposeTestRule.tap(matcher: SemanticsMatcher) {
+    waitUntilStill(matcher, useUnmergedTree = true)
+    onAllNodes(matcher, useUnmergedTree = true)[0].performSemanticsAction(SemanticsActions.OnClick)
+    waitForIdle()
+}
+
+/**
  * Puts [text] in the field with [tag]. The field takes the focus, and the system can show the keyboard for it: then
  * this waits until the keyboard shows and the field is still.
  */
