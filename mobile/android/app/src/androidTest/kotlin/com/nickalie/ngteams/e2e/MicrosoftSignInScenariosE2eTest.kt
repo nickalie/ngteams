@@ -103,6 +103,9 @@ class MicrosoftSignInScenariosE2eTest {
         return page
     }
 
+    /** The app log's lines of a refused request to the identity provider's host. */
+    private fun refusals(): List<String> = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"deny\"" in it }
+
     private fun assertNoAccount(upn: String) {
         assertTrue(runBlocking { facade().accounts() }.none { it.upn == upn })
     }
@@ -129,6 +132,8 @@ class MicrosoftSignInScenariosE2eTest {
         runBlocking { facade().useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem) }
         signIn(FEDERATED)
         compose.waitForNoTag("ms-page-status")
+        // the made-up page goes to its identity provider 300 ms after it shows: close it only after the refusal
+        compose.waitUntil(PAGE_MILLIS) { refusals().isNotEmpty() }
         close()
         compose.waitForTag("ms-host-dialog")
         compose.shot("ms-refused-host-dialog")
@@ -147,7 +152,7 @@ class MicrosoftSignInScenariosE2eTest {
         val accounts = runBlocking { facade().accounts() }.size
         compose.waitForNoTag("rail-account-$accounts")
         compose.shot("ms-refused-host-cancelled")
-        val denied = appLogLines().filter { IDP_HOST in it && "\"verdict\":\"deny\"" in it }
+        val denied = refusals()
         assertTrue("no deny of $IDP_HOST in the app log", denied.isNotEmpty())
         assertTrue(denied.none { "made-up=1" in it })
         assertEquals(0, Harness.decoyHits())
