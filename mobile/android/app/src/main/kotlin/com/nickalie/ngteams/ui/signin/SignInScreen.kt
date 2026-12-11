@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
 import com.nickalie.ngteams.ui.common.Sheet
+import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -169,6 +172,13 @@ private fun HostDialog(
     onAdd: () -> Unit,
     onDecline: () -> Unit,
 ) {
+    // a theme with no depth shows no shadow: the edge line shows where the dialog ends, as on the panes
+    val edge =
+        if (LocalTeamsPalette.current.depth) {
+            Modifier
+        } else {
+            Modifier.border(1.dp, MaterialTheme.colorScheme.outline, AlertDialogDefaults.shape)
+        }
     AlertDialog(
         onDismissRequest = onDecline,
         confirmButton = {
@@ -183,7 +193,7 @@ private fun HostDialog(
         },
         title = { Text(stringResource(R.string.ms_host_title)) },
         text = { Text(stringResource(R.string.ms_host_text, asked.host, asked.upn)) },
-        modifier = Modifier.testTag("ms-host-dialog"),
+        modifier = edge.testTag("ms-host-dialog"),
     )
 }
 
