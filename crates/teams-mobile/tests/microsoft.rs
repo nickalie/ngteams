@@ -243,9 +243,9 @@ fn idp_url(entra: &FakeEntra) -> String {
 }
 
 /// A navigation to the identity provider is refused, and the close names its host (the host alone). No entry stays.
-/// Only that host can then be added, and the next sign-in has it in its bound: its page goes through the gate to the
-/// identity provider, which sends the form back to the made-up Entra, and the sign-in finishes. The entry keeps the
-/// host.
+/// Only that host can then be added. A sign-in that fails after that keeps the entry, signed out, with the host. The
+/// next sign-in has the host in its bound: its page goes through the gate to the identity provider, which sends the
+/// form back to the made-up Entra, and the sign-in finishes. The entry keeps the host.
 fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path, entra: &FakeEntra) -> TestResult {
     assert!(matches!(
         block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())),
@@ -277,6 +277,8 @@ fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path, ent
     // one confirmation adds one host one time
     assert!(block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())).is_err());
 
+    a_failed_sign_in_keeps_the_entry_and_its_host(mobile, dir)?;
+
     let again = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
     let page = within(again.page())?.ok_or("no page")?;
     let account = sign_in_through_the_identity_provider(&again, &page, entra)?;
@@ -288,6 +290,27 @@ fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path, ent
         "the signed-in entry keeps the added host: {kept}"
     );
     within(mobile.remove(FEDERATED.to_owned()))??;
+    Ok(())
+}
+
+/// A sign-in that the user closes after "Add and continue" fails, and its entry stays, signed out, with the host.
+fn a_failed_sign_in_keeps_the_entry_and_its_host(mobile: &Mobile, dir: &Path) -> TestResult {
+    let closed = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
+    within(closed.page())?.ok_or("no page")?;
+    closed.close_page();
+    failed(within(closed.finish())??)?;
+    let kept = std::fs::read_to_string(dir.join("files/config/accounts.toml"))?;
+    assert!(
+        kept.contains(&format!("idp_hosts = [\"{IDP_HOST}\"]")),
+        "a failed sign-in keeps the added host: {kept}"
+    );
+    let accounts = block_on(mobile.accounts())?;
+    assert!(
+        accounts
+            .iter()
+            .any(|account| account.upn == FEDERATED && !account.signed_in),
+        "a failed sign-in keeps the entry, signed out: {accounts:?}"
+    );
     Ok(())
 }
 
@@ -347,7 +370,7 @@ fn a_refused_host_not_added_goes_with_the_next_sign_in(mobile: &Mobile, entra: &
 }
 
 #[test]
-fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -> TestResult {
+fn a_closed_page_and_a_failed_page_store_nothing_and_an_added_host_lets_the_sign_in_finish() -> TestResult {
     let entra = FakeEntra::start()?;
     let dir = tempfile::tempdir()?;
     let mobile = facade(&dir, &entra)?;

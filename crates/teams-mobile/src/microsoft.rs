@@ -125,7 +125,7 @@ impl Target {
     fn hosts(&self, account: &PersonalAccount) -> Result<SignInHosts, SignInError> {
         #[cfg(feature = "test-support")]
         if let Some(test) = &self.test {
-            // the hosts that the user added: refused off the made-up port, but no longer named on a close
+            // the hosts that the user added, on the made-up port: the page reaches them, and a close no longer names them
             let mut hosts = vec![test_target::HOST];
             hosts.extend(account.idp_hosts.iter().map(String::as_str));
             return Ok(SignInHosts::for_tests(&hosts, test.port));
