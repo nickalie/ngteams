@@ -1,5 +1,6 @@
 package com.nickalie.ngteams.e2e
 
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
@@ -268,12 +269,14 @@ class ComposerScenariosE2eTest {
     }
 }
 
-private fun shell(command: String) {
-    InstrumentationRegistry
-        .getInstrumentation()
-        .uiAutomation
-        .executeShellCommand(command)
-        .close()
+// reads the output to its end: a close at once can stop the command before it runs
+internal fun shell(command: String) {
+    val output =
+        InstrumentationRegistry
+            .getInstrumentation()
+            .uiAutomation
+            .executeShellCommand(command)
+    ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
 }
 
 private fun ComposeTestRule.chip(
@@ -281,9 +284,9 @@ private fun ComposeTestRule.chip(
     count: String,
 ) = exists(hasTestTag("reaction-$key") and hasAnyDescendant(hasText(count)))
 
-private fun ComposeTestRule.title(name: String) = exists(hasTestTag("chat-title") and hasText(name, substring = true))
+internal fun ComposeTestRule.title(name: String) = exists(hasTestTag("chat-title") and hasText(name, substring = true))
 
-private fun ComposeTestRule.boxText(): String? =
+internal fun ComposeTestRule.boxText(): String? =
     onAllNodes(hasTestTag("composer-text"))
         .fetchSemanticsNodes()
         .firstOrNull()
@@ -291,7 +294,7 @@ private fun ComposeTestRule.boxText(): String? =
         ?.getOrNull(SemanticsProperties.EditableText)
         ?.text
 
-private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.keyboardShows(): Boolean {
+internal fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.keyboardShows(): Boolean {
     var shows = false
     activityRule.scenario.onActivity { activity ->
         val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)

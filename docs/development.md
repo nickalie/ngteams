@@ -476,6 +476,12 @@ The tests run in this order, and each class goes on from the app data of the cla
   exists. A message sent while the gate is closed shows "Waiting to send", and after `unblock` the peer gets it
   once. The keyboard keeps the newest message in view. A rotation and the back gesture keep the draft in the box.
   A bulleted and a numbered list, a quote, a link from Insert link and an emoji from the picker reach the peer.
+- `ComposerToolsE2eTest`: an edit of a list and of a quote loads them back in the box. Enter on an empty item or
+  quote line ends the list or the quote. Insert link stays off for a bad address, shows a link to change, and removes
+  it. The bar, Insert link and the emoji picker show in the dark theme (night mode of the system).
+- `ComposerDraftsE2eTest`: a rotation and the back gesture keep the marks, the format bar, a reply and an edit, and
+  each still goes to its message. The drafts of two chats and of two accounts stay apart. "Sign out and remove"
+  takes the drafts of the account away, and the test then signs Sam in again.
 - `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
   class ends, and its process ends with the message unsent.
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process
