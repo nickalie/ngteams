@@ -442,7 +442,9 @@ so it builds with the dev-dependencies of the crate and never goes into the app.
 (`ngteams-server` in-process on SQLite) behind TLS with a certificate of a made-up certificate authority (`rcgen`).
 The server has an administrator, two made-up users, a made-up user whose password must change, a 1:1 chat with
 two messages, a group chat ("Made-up history") with 230 messages, more than one page of the chat service, and a team
-of the peer ("Made-up Team") with the user on it, its channel "Plans" and in it a post with one reply. It
+of the peer ("Made-up Team") with the user on it, its channel "Plans" and in it a post with one reply, its private
+channel "Made-up Private" with the user in it and its channel "Made-up Later" that the user hid. Two more teams of the
+peer have the user on them: "Made-up Other Team", and "Made-up Quiet Team", which the user hid. It
 starts a second own server with no administrator and makes its setup code. The harness also starts
 the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, and a made-up Entra behind TLS with a
 second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
@@ -462,7 +464,8 @@ made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `pic
 the caption), `type`, `rich` (a message with each kind of rich text), and `edit <text>` and `delete` (on the last message
 that `send` sent). `chats <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat
 again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's
-reaction on the message that the last check found. `post <text>` posts in "Plans". The own server's origin names a
+reaction on the message that the last check found. `post <text>` posts in "Plans", and `reply <text>`
+replies to the harness's post there. The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
 opens it again. `decoy` answers `ok <n>`: the connections that reached the decoy port. `chatsvc down` makes the
 made-up Entra's chat service answer 503, and `chatsvc up` makes it answer again. The `seen` lines check a write
@@ -474,8 +477,9 @@ again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a 
 the message, then waits 10 seconds more and fails if two messages hold the text. `seen-chat <topic>|<html>` waits for
 a chat of that name with that message. `seen-own <html>` waits until a chat of the user's second client has a message
 that holds the text. In "Plans", `seen-post <html>` waits for a post (not a reply), `seen-thread-reply <html>` for a
-reply in the thread of the harness's post, and `seen-channel-mention <html>` for a post (not a reply) that mentions the
-channel as a channel (`mentionType` `channel`). The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
+reply in the thread of the harness's post, `seen-channel-mention <html>` for a post (not a reply) that mentions the
+channel as a channel (`mentionType` `channel`), `seen-team-mention <html>` for one that mentions the team as a team
+(`mentionType` `team`), and `seen-post-mention <html>` for one that mentions the peer. The harness answers `ok` or `error <why>`. All data is synthetic and stays on loopback. The tests
 get these values as instrumentation arguments (the PEM files, the password and the topic of the history chat in
 base64).
 
@@ -518,6 +522,15 @@ The tests run in this order, and each class goes on from the app data of the cla
   "1 reply", and a new post of the peer comes live. A post from the box reaches the peer, and so does a mention of
   the channel from the picker, as a channel mention. The post's "1 reply" summary opens its thread, a reply there reaches the post's
   thread at the peer, and "Back" shows the channel again.
+- `TeamsScenariosE2eTest`: the teams show in their order, the hidden team only under "Hidden teams" and the hidden
+  channel only on "See all channels". The private channel has its lock, and a team folds. A new post of the peer
+  makes the channel and its team bold until the channel shows, and a new reply of the peer raises the reply count. A
+  channel and its thread keep their own drafts over "Back", a rotation and another channel. The Chat tab still works
+  beside the Teams tab. The picker of a channel offers the people, then the channel, then the team, and a mention of
+  the peer and of the team reach the peer. The class takes shots of the new screens in the light, dark and
+  high-contrast themes, and it ends in a thread.
+- `TeamsRestartE2eTest`: in a new process, the Teams tab shows the teams, the channel stays read, the channel shows
+  its posts, the thread its replies, and "Back" goes from the thread to the channel.
 - `ComposerE2eTest`: plain and bold text, an @mention from the picker, a reply, a reaction from the sheet, its chip
   and the reaction picker, an edit and a delete of the user's message. Each write reaches the peer. New message makes
   a group chat of Sam and Casey with a name and its first message, and opens it.

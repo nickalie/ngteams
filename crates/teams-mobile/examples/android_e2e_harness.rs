@@ -9,7 +9,9 @@
 //!   as a network that goes down; with an administrator, two made-up users, a made-up user whose password must
 //!   change, a 1:1 chat that holds two messages the second user sent, and a group chat with [`HISTORY`] messages of
 //!   that user, more than one page of the chat service, for the older history; and a team of the second user,
-//!   [`TEAM`], with the user on it, its channel [`CHANNEL`] and in it a post ([`POST`]) with one reply ([`REPLY`]);
+//!   [`TEAM`], with the user on it, its channel [`CHANNEL`] and in it a post ([`POST`]) with one reply ([`REPLY`]), its
+//!   private channel [`PRIVATE`] with the user in it and its channel [`LATER`] that the user hid; and two more teams
+//!   of the second user with the user on them, [`OTHER_TEAM`] and [`QUIET_TEAM`], which the user hid;
 //! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
 //! - the mock chat service of `teams-mock` (its world of made-up accounts and chats) and its Trouter, for the Microsoft
 //!   paths;
@@ -27,9 +29,10 @@
 //! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
 //! mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's reaction on the
-//! last message that a check found. `post <text>` posts in [`CHANNEL`]. `block` and `unblock` close and open the gate.
-//! `decoy` answers `ok <n>`: how many connections reached the made-up Entra's decoy port. `chatsvc down` makes the
-//! made-up Entra's chat service answer 503, and `chatsvc up` makes it answer again.
+//! last message that a check found. `post <text>` posts in [`CHANNEL`], and `reply <text>` replies to [`POST`] there.
+//! `block` and `unblock` close and open the gate. `decoy` answers `ok <n>`: how many connections reached the made-up
+//! Entra's decoy port. `chatsvc down` makes the made-up Entra's chat service answer 503, and `chatsvc up` makes it
+//! answer again.
 //!
 //! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
 //! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
@@ -39,7 +42,9 @@
 //! message holds it, also after [`ONCE`]); `seen-chat <topic>|<html>` (a chat of that name with that message);
 //! `seen-own <html>` (a chat of the user's second client has a message that holds it). In [`CHANNEL`]:
 //! `seen-post <html>` (a post), `seen-thread-reply <html>` (a reply in the thread of [`POST`]) and
-//! `seen-channel-mention <html>` (a post that mentions the channel as a channel). Nothing else is taken.
+//! `seen-channel-mention <html>` (a post that mentions the channel as a channel), `seen-team-mention <html>` (a post
+//! that mentions the team as a team) and `seen-post-mention <html>` (a post that mentions the peer). Nothing else is
+//! taken.
 //! Made-up data only; nothing leaves loopback.
 //!
 //! Usage: `android_e2e_harness READY_FILE STOP_FILE`
@@ -77,8 +82,8 @@ use peer::Peer;
 use teams_auth::cloud::Cloud;
 use teams_core::engine::Action;
 use teams_mock::ChatServiceMock;
-use teams_proto::Mri;
 use teams_proto::chat::{Code, CodeRun, List, Marks, MessageText, Node, Quote, RichText, Token};
+use teams_proto::{Mri, OwnTeamView};
 use teams_store::Message;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -100,6 +105,14 @@ const TEAM: &str = "Made-up Team";
 const CHANNEL: &str = "Plans";
 const POST: &str = "A made-up post from the harness";
 const REPLY: &str = "A made-up reply from the harness";
+/// The private channel of [`TEAM`], with the user in it.
+const PRIVATE: &str = "Made-up Private";
+/// The channel of [`TEAM`] that the user hid: it shows only on "See all channels".
+const LATER: &str = "Made-up Later";
+/// The second team of the peer with the user on it.
+const OTHER_TEAM: &str = "Made-up Other Team";
+/// The team of the peer that the user hid: it shows under "Hidden teams".
+const QUIET_TEAM: &str = "Made-up Quiet Team";
 
 fn main() -> Result {
     let mut args = std::env::args_os().skip(1);
@@ -120,7 +133,8 @@ fn main() -> Result {
     let setup_code = new.setup_code()?;
     let (peer, chat, history) = seed_chats(&server, &user, &casey)?;
     let entra = Arc::new(FakeEntra::start()?);
-    let (channel, post) = seed_team(&peer, &user)?;
+    let me = Peer::start(&server, USER, "Alex Example")?;
+    let (channel, post) = seed_team(&peer, &me, &user)?;
     let control = TcpListener::bind(("127.0.0.1", 0))?;
     let control_port = control.local_addr()?.port().to_string();
     {
@@ -138,7 +152,6 @@ fn main() -> Result {
             gate,
             entra: Arc::clone(&entra),
         };
-        let me = Peer::start(&server, USER, "Alex Example")?;
         std::thread::spawn(move || serve(&control, &mut acts, &me));
     }
 
@@ -202,12 +215,32 @@ fn seed_chats(server: &OwnServer, user: &str, casey: &str) -> Result<(Peer, Stri
     Ok((peer, chat, history))
 }
 
-/// The peer's [`TEAM`] with the user on it, its [`CHANNEL`] and in it [`POST`] with [`REPLY`]: the channel and the post.
-fn seed_team(peer: &Peer, user: &str) -> Result<(String, String)> {
+/// The peer's [`TEAM`] with the user on it, its [`CHANNEL`] and in it [`POST`] with [`REPLY`], its [`PRIVATE`] and
+/// [`LATER`], which the user (`me`) hides, then [`OTHER_TEAM`] and [`QUIET_TEAM`], which the user hides: the channel
+/// and the post.
+fn seed_team(peer: &Peer, me: &Peer, user: &str) -> Result<(String, String)> {
     let (team, group) = peer.make_team(TEAM, &[user])?;
     let channel = peer.make_channel(&team, &group, CHANNEL)?;
     let post = peer.send(&channel, POST)?;
     peer.reply(&channel, &post, REPLY)?;
+    peer.make_private_channel(&team, &group, PRIVATE, &[me.mri().as_str()])?;
+    let later = peer.make_channel(&team, &group, LATER)?;
+    peer.make_team(OTHER_TEAM, &[user])?;
+    let (quiet, _) = peer.make_team(QUIET_TEAM, &[user])?;
+    let hide = vec![
+        OwnTeamView::ChannelInterest {
+            channel: later.clone(),
+            own: me.mri(),
+            shown: false,
+        },
+        OwnTeamView::ChannelFavorite {
+            channel: later,
+            general: false,
+            shown: false,
+        },
+        OwnTeamView::HideAll { team: quiet },
+    ];
+    futures_executor::block_on(me.requests().own_team_view(hide, None))?;
     Ok((channel, post))
 }
 
@@ -364,11 +397,13 @@ impl Acts {
                 self.seen_in_channel(Some(&post), |message| message.content.contains(rest))
             }
             "seen-channel-mention" => self.seen_in_channel(None, |message| {
-                message.content.contains(rest)
-                    && message
-                        .properties
-                        .as_deref()
-                        .is_some_and(|properties| properties.contains(r#"mentionType\":\"channel"#))
+                message.content.contains(rest) && mentions(message, r#"mentionType\":\"channel"#)
+            }),
+            "seen-team-mention" => self.seen_in_channel(None, |message| {
+                message.content.contains(rest) && mentions(message, r#"mentionType\":\"team"#)
+            }),
+            "seen-post-mention" => self.seen_in_channel(None, |message| {
+                message.content.contains(rest) && mentions(message, &peer)
             }),
             _ => Err(format!("unknown check {action}").into()),
         }
@@ -470,6 +505,14 @@ impl Acts {
     }
 }
 
+/// Whether the mentions of `message` hold `needle`.
+fn mentions(message: &Message, needle: &str) -> bool {
+    message
+        .properties
+        .as_deref()
+        .is_some_and(|properties| properties.contains(needle))
+}
+
 /// One message with each kind of rich text: marks, a link, inline code, a mention of the user, an emoji, a quote, a
 /// list and a block of code.
 fn rich_nodes() -> Vec<Node> {
@@ -562,6 +605,7 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
             "send" => acts.send(rest),
             "picture" => acts.peer.send_picture(&acts.chat, rest),
             "post" => acts.peer.send(&acts.channel, rest).map(drop),
+            "reply" => acts.peer.reply(&acts.channel, &acts.post, rest).map(drop),
             "type" => acts.peer.types(&acts.chat),
             "rich" => acts.rich(),
             "edit" => acts.edit(rest),
