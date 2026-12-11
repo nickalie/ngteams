@@ -37,9 +37,6 @@ private const val AT_ONCE_MILLIS = 3_000L
 /** The message that the box sends while the gate is closed. */
 private const val OFFLINE = "A made-up message while the gate is closed"
 
-/** How long a draft may take to come back in the box. */
-private const val DRAFT_MILLIS = 10_000L
-
 private const val DRAFT_ROTATION = "A made-up draft before the rotation"
 
 private const val DRAFT_BACK = "A made-up draft before the back gesture"
@@ -199,9 +196,7 @@ class ComposerScenariosE2eTest {
         compose.activityRule.scenario.recreate()
         compose.waitForTag("composer-text")
         compose.waitUntil(SCENARIO_MILLIS) { compose.inChat(NEWEST) }
-        val kept = runCatching { compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == DRAFT_ROTATION } }
-        compose.shot("composer-draft-after-rotation")
-        check(kept.isSuccess) { "the box after the rotation holds \"${compose.boxText()}\"" }
+        compose.holds(DRAFT_ROTATION, "composer-draft-after-rotation")
     }
 
     @Test
@@ -213,9 +208,7 @@ class ComposerScenariosE2eTest {
         Espresso.pressBack()
         compose.waitForTag("chat-list")
         compose.openSamChat()
-        val kept = runCatching { compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == DRAFT_BACK } }
-        compose.shot("composer-draft-after-back")
-        check(kept.isSuccess) { "the box after the back gesture holds \"${compose.boxText()}\"" }
+        compose.holds(DRAFT_BACK, "composer-draft-after-back")
         compose.write("")
     }
 
@@ -248,7 +241,7 @@ class ComposerScenariosE2eTest {
         compose.onNodeWithTag("link-address").performTextReplacement("example.com/made-up-plan")
         compose.shot("composer-link-dialog")
         compose.onNodeWithTag("link-insert").performClick()
-        compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == "Read the made-up plan" }
+        compose.waitUntil(KEPT_MILLIS) { compose.boxText() == "Read the made-up plan" }
         compose.shot("composer-link")
         compose.sendBox()
         Harness.peerDoes("seen <a href=\"https://example.com/made-up-plan\"")
@@ -260,7 +253,7 @@ class ComposerScenariosE2eTest {
         compose.waitForTag("emoji-picker")
         compose.shot("composer-emoji-picker")
         compose.onNodeWithTag("pick-$GRIN_KEY").performClick()
-        compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == "A made-up grin $GRIN" }
+        compose.waitUntil(KEPT_MILLIS) { compose.boxText() == "A made-up grin $GRIN" }
         compose.shot("composer-emoji")
         compose.sendBox()
         Harness.peerDoes("seen A made-up grin $GRIN")
@@ -286,8 +279,11 @@ private fun ComposeTestRule.chip(
 
 internal fun ComposeTestRule.title(name: String) = exists(hasTestTag("chat-title") and hasText(name, substring = true))
 
-internal fun ComposeTestRule.boxText(): String? =
-    onAllNodes(hasTestTag("composer-text"))
+internal fun ComposeTestRule.boxText(): String? = fieldText("composer-text")
+
+/** The text of the field with [tag]. */
+internal fun ComposeTestRule.fieldText(tag: String): String? =
+    onAllNodes(hasTestTag(tag))
         .fetchSemanticsNodes()
         .firstOrNull()
         ?.config

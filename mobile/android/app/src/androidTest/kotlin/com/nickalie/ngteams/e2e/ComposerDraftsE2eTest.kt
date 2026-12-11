@@ -1,13 +1,7 @@
 package com.nickalie.ngteams.e2e
 
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -78,6 +72,7 @@ class ComposerDraftsE2eTest {
 
         compose.sendBox()
         Harness.peerDoes("seen-reply <strong>$DRAFT_REPLY</strong>")
+        Harness.peerDoes("seen-reply <p itemprop=\"preview\">$TO_ANSWER</p>")
     }
 
     @Test
@@ -102,7 +97,7 @@ class ComposerDraftsE2eTest {
 
         compose.sendBox()
         Harness.peerDoes("seen-edited $DRAFT_EDIT")
-        compose.waitUntil(WRITE_MILLIS) { compose.inChat(DRAFT_EDIT) }
+        compose.waitUntil(WRITE_MILLIS) { compose.inChat(DRAFT_EDIT) && !compose.inChat(TO_EDIT) }
     }
 
     @Test
@@ -167,15 +162,6 @@ class ComposerDraftsE2eTest {
     }
 }
 
-/** The text of the field with [tag]. */
-internal fun ComposeTestRule.fieldText(tag: String): String? =
-    onAllNodes(hasTestTag(tag))
-        .fetchSemanticsNodes()
-        .firstOrNull()
-        ?.config
-        ?.getOrNull(SemanticsProperties.EditableText)
-        ?.text
-
 /** Hides the keyboard, then closes the open chat with the back gesture. */
 internal fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.closeChat() {
     activityRule.scenario.onActivity { activity ->
@@ -184,16 +170,6 @@ internal fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActi
     waitUntil(WRITE_MILLIS) { !keyboardShows() }
     Espresso.pressBack()
     waitForTag("chat-list")
-}
-
-/** Opens the chat of the shown account whose row shows [name]. */
-internal fun ComposeTestRule.openChatOf(name: String) {
-    val row = hasClickAction() and hasAnyDescendant(hasText(name)) and hasAnyAncestor(hasTestTag("chat-rows"))
-    waitUntil(WRITE_MILLIS) { exists(row) }
-    onAllNodes(row, useUnmergedTree = true)[0].performClick()
-    waitForTag("chat")
-    waitForTag("composer-text")
-    waitUntil(WRITE_MILLIS) { title(name) }
 }
 
 /** Opens the format bar if it is closed. */

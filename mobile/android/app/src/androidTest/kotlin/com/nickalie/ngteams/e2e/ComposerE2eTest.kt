@@ -155,11 +155,17 @@ internal fun ComposeTestRule.showAlexChats() {
 /** Opens Alex's 1:1 chat with Sam. */
 internal fun ComposeTestRule.openSamChat() {
     showAlexChats()
-    val row = hasClickAction() and hasAnyDescendant(hasText("Sam Example")) and hasAnyAncestor(hasTestTag("chat-rows"))
+    openChatOf("Sam Example")
+}
+
+/** Opens the chat of the shown account whose row shows [name]. */
+internal fun ComposeTestRule.openChatOf(name: String) {
+    val row = hasClickAction() and hasAnyDescendant(hasText(name)) and hasAnyAncestor(hasTestTag("chat-rows"))
     waitUntil(WRITE_MILLIS) { exists(row) }
     onAllNodes(row, useUnmergedTree = true)[0].performClick()
     waitForTag("chat")
     waitForTag("composer-text")
+    waitUntil(WRITE_MILLIS) { title(name) }
 }
 
 /** Puts [text] in the box of the screen. */
@@ -182,15 +188,7 @@ internal fun ComposeTestRule.exists(matcher: SemanticsMatcher) =
  */
 internal fun ComposeTestRule.sendBox() {
     onNodeWithTag("composer-send").performClick()
-    waitUntil(WRITE_MILLIS) {
-        val box =
-            onAllNodes(hasTestTag("composer-text"))
-                .fetchSemanticsNodes()
-                .firstOrNull()
-                ?.config
-                ?.getOrNull(SemanticsProperties.EditableText)
-        exists(hasTestTag("composer-problem")) || box?.text.isNullOrEmpty()
-    }
+    waitUntil(WRITE_MILLIS) { exists(hasTestTag("composer-problem")) || boxText().isNullOrEmpty() }
     val problem =
         onAllNodes(hasTestTag("composer-problem"), useUnmergedTree = true)
             .fetchSemanticsNodes()

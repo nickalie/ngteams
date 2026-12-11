@@ -1,10 +1,13 @@
 package com.nickalie.ngteams.e2e
 
 import android.content.res.Configuration
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.AndroidComposeTestRule
@@ -153,6 +156,7 @@ class ComposerToolsE2eTest {
             compose.onNodeWithTag("format-bullets").performClick()
             compose.write("A made-up dark point\nA made-up second dark point")
             compose.shot("dark-composer-bullets")
+            check(compose.drawsDark("format-bar")) { "the format bar does not draw the dark theme" }
             compose.onNodeWithTag("format-link").performClick()
             compose.waitForTag("link-dialog")
             compose.shot("dark-composer-link-dialog")
@@ -206,4 +210,14 @@ private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActiv
         night = mode == Configuration.UI_MODE_NIGHT_YES
     }
     return night
+}
+
+/** Whether most pixels of the node with [tag] are dark: the app draws the dark theme, not only the system mode. */
+private fun ComposeTestRule.drawsDark(tag: String): Boolean {
+    val pixels = onNodeWithTag(tag).captureToImage().toPixelMap()
+    val light =
+        (0 until pixels.height).sumOf { y ->
+            (0 until pixels.width).count { x -> pixels[x, y].luminance() > 0.5f }
+        }
+    return light * 2 < pixels.width * pixels.height
 }
