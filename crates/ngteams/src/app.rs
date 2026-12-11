@@ -1041,6 +1041,16 @@ pub(crate) fn quit_as_asked(cx: &mut App) {
     quit_as_asked_ending(crate::run_end::end, cx);
 }
 
+/// The quit the user picks on macOS (the menu's Quit, ⌘Q): the desktop's quit, as the tray's Quit, its engines given
+/// [`ENGINES_LIMIT`] ([`quit_after`]) rather than the system's [`SHUTDOWN_LIMIT`], so a call's `leave` still goes.
+#[cfg(target_os = "macos")]
+pub(crate) fn quit_by_user(cx: &mut App) {
+    match desktop(cx) {
+        Some(desktop) => desktop.update(cx, Desktop::quit),
+        None => quit(cx),
+    }
+}
+
 /// [`quit_as_asked`] with the run's end at the limit given as `end`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn quit_as_asked_ending(end: fn(&mut App), cx: &mut App) {
@@ -1062,12 +1072,31 @@ fn end_after(limit: std::time::Duration, end: fn(&mut App), cx: &mut App) {
     .detach();
 }
 
-/// Quits the app once `stopped` (the engine's shutdown) has ended.
+/// How long a quit waits for the engines' shutdown at most: as long as a shutdown that nothing holds up takes (a call's
+/// `leave` waiting for its start's answer), and a little more. An engine held up past it (a secret store that never
+/// answers) doesn't keep the process.
+pub const ENGINES_LIMIT: std::time::Duration =
+    teams_core::SHUTDOWN_TAKES_AT_MOST.saturating_add(std::time::Duration::from_secs(5));
+
+/// Quits the app once `stopped` (the engine's shutdown) has ended, or [`ENGINES_LIMIT`] after the quit when it hasn't.
 pub fn quit_after(stopped: Task<()>, cx: &mut App) {
+    quit_after_ending(stopped, crate::run_end::end, cx);
+}
+
+/// [`quit_after`] with the run's end as `end`.
+fn quit_after_ending(stopped: Task<()>, end: fn(&mut App), cx: &mut App) {
+    let limit = ENGINES_LIMIT;
+    let timer = cx.background_executor().timer(limit);
     cx.spawn(async move |cx: &mut AsyncApp| {
-        stopped.await;
-        log::info!("the engines are shut down: the app quits now");
-        cx.update(crate::run_end::end);
+        match futures_util::future::select(stopped, timer).await {
+            futures_util::future::Either::Left(_) => log::info!("the engines are shut down: the app quits now"),
+            // an engine held up (a secret store that never answers) must not keep the process: a Quit pressed again is
+            // ignored, as the first one is under way
+            futures_util::future::Either::Right(_) => {
+                log::warn!("the engines didn't shut down within {limit:?}: the app quits without them");
+            }
+        }
+        cx.update(end);
     })
     .detach();
 }

@@ -38,9 +38,14 @@
 //! - **Queries**: the conversation list, a page of a conversation's messages, one message, its reactions, a chat's
 //!   members, the unread count and the account's read horizon of a conversation, whether its whole history is stored,
 //!   an outbox row, a conversation's rows that aren't sent and the rows earlier runs left, all read from the store on
-//!   the engine's thread, which owns it; older history from the service ([`EngineRequests::load_older`]). A row of an earlier run (or a failed or
-//!   denied one) goes out again only by the explicit [`EngineRequests::resend`]. The requests are taken in the order
-//!   they were made, except queries and cached person/list reads also answer while catch-up waits (`inbox`). Opened
+//!   a thread of their own over a connection of their own (`reads`), never waiting for the engine's loop: a query asked
+//!   right after a write that wasn't awaited may read the store before the loop took the write, one asked once the
+//!   write answered reads it (the translations', whose writes go unawaited, are answered in order instead). The stored
+//!   person, teams and chat listing answer there too. Older history comes from the
+//!   service ([`EngineRequests::load_older`]). A row of an earlier run (or a failed or
+//!   denied one) goes out again only by the explicit [`EngineRequests::resend`]. The other requests are taken in the
+//!   order they were made, and without the reads' thread (its connection didn't open) the queries and cached
+//!   person/list reads go with them, answering while catch-up waits too (`inbox`). Opened
 //!   chats and channels, older history and the teams list get one foreground read lane beside the pending background
 //!   read; store changes remain serial and reads of the same conversation share or wait for its current sync. A
 //!   catch-up that runs for minutes doesn't hold up those reads. Read receipts queue and advance the local horizon
@@ -143,6 +148,13 @@ use crate::team_apps::TeamAppsAsk;
 
 /// How long the engine's thread waits, as it ends, for its blocking work (a call's media closing or being set up).
 const BLOCKING_GRACE: Duration = Duration::from_secs(5);
+/// The longest an engine's own shutdown takes when nothing holds it up: a call's start or join still in flight gets up
+/// to its request's timeout for its answer, its last writes their grace ([`crate::calling::SHUTDOWN_GRACE`]), then
+/// the blocking work its own ([`EngineHandle::shutdown`]). An owner that waits for engines no longer than this (and
+/// a little) cuts no shutdown short, and is never kept by one that is held up.
+pub const SHUTDOWN_TAKES_AT_MOST: Duration = teams_proto::REQUEST_TIMEOUT
+    .saturating_add(crate::calling::SHUTDOWN_GRACE)
+    .saturating_add(BLOCKING_GRACE);
 /// How many people the attendee picker suggests at most.
 const INVITABLE: usize = 8;
 use crate::calling::{
@@ -164,6 +176,7 @@ use crate::thumbnails::Thumbnails;
 
 mod described;
 mod inbox;
+mod reads;
 
 use inbox::Inbox;
 
@@ -1164,6 +1177,8 @@ pub struct EngineRequests {
     /// The engine sends nothing ([`EngineRequests::read_only`]).
     read_only: bool,
     capabilities: crate::Capabilities,
+    /// Where the store reads go ([`reads`]); `None` when their thread didn't start, and the loop answers them.
+    reads: Option<reads::Reads>,
 }
 
 impl EngineRequests {
@@ -1287,7 +1302,7 @@ impl EngineRequests {
     /// CSA starts in the background when the stored list is missing or old, and a change it stores comes as
     /// [`Event::Teams`] ([`crate::teams`]).
     pub fn teams(&self) -> Reply<Option<Vec<Team>>> {
-        self.ask(Request::Teams)
+        self.stored_then_loop(Request::Teams, reads::Read::Teams)
     }
 
     /// What the chat list shows besides the stored conversations ([`ChatListing`]): the favourites (chats and channels)
@@ -1295,7 +1310,7 @@ impl EngineRequests {
     /// muted. A read of the teams starts as [`Self::teams`] starts it; a change of the favourites comes as
     /// [`Event::Teams`], a mute or unmute as [`Event::ConversationChanged`].
     pub fn chat_listing(&self) -> Reply<ChatListing> {
-        self.ask(Request::ChatListing)
+        self.stored_then_loop(Request::ChatListing, reads::Read::ChatListing)
     }
 
     /// The post each stored message of a channel belongs to, as (message id, post id) in no set order: a post's is
@@ -1414,7 +1429,11 @@ impl EngineRequests {
     /// background and its change comes as [`Event::Profile`] ([`crate::profiles`]).
     pub fn person(&self, mri: impl Into<String>) -> Reply<Person> {
         let mri = mri.into();
-        self.ask(|reply| Request::Person(mri, reply))
+        let stored = mri.clone();
+        self.stored_then_loop(
+            |reply| Request::Person(mri, reply),
+            |reply| reads::Read::Person(stored, reply),
+        )
     }
 
     /// Someone's presence as last read ([`Availability::Unknown`] before the first read); from now on they are watched,
@@ -1495,7 +1514,7 @@ impl EngineRequests {
         language: String,
         ids: Vec<String>,
     ) -> Reply<Vec<StoredTranslation>> {
-        self.query(|reply| Query::Translations {
+        self.query_in_order(|reply| Query::Translations {
             conversation,
             language,
             ids,
@@ -1511,7 +1530,7 @@ impl EngineRequests {
     /// The account's own messages of `conversation` as written when they were sent translated, by their keys
     /// ([`Store::sent_originals`]). Answered meanwhile too.
     pub fn sent_originals(&self, conversation: String, keys: Vec<String>) -> Reply<Vec<SentOriginal>> {
-        self.query(|reply| Query::SentOriginals {
+        self.query_in_order(|reply| Query::SentOriginals {
             conversation,
             keys,
             reply,
@@ -1527,7 +1546,7 @@ impl EngineRequests {
     /// Which of the messages `ids` of `conversation` the user translated one at a time
     /// ([`Store::translated_messages`]). Answered meanwhile too.
     pub fn translated_messages(&self, conversation: String, ids: Vec<String>) -> Reply<Vec<String>> {
-        self.query(|reply| Query::TranslatedMessages {
+        self.query_in_order(|reply| Query::TranslatedMessages {
             conversation,
             ids,
             reply,
@@ -1548,7 +1567,7 @@ impl EngineRequests {
     /// The glossary of `conversation` translated into `language` (the app's code), the newest named first
     /// ([`Store::glossary`]). Answered meanwhile too.
     pub fn glossary(&self, conversation: String, language: String) -> Reply<Vec<GlossaryTerm>> {
-        self.query(|reply| Query::Glossary {
+        self.query_in_order(|reply| Query::Glossary {
             conversation,
             language,
             reply,
@@ -2251,7 +2270,46 @@ impl EngineRequests {
     }
 
     fn query<T>(&self, query: impl FnOnce(Responder<T>) -> Query) -> Reply<T> {
+        match &self.reads {
+            Some(reads) => {
+                let (reply, answer) = oneshot::channel();
+                reads.ask(reads::Read::Query(query(reply)));
+                Reply(answer)
+            }
+            None => self.ask(|reply| Request::Query(query(reply))),
+        }
+    }
+
+    /// A query answered in order with the requests made before it (by the loop, or while a catch-up read waits), not
+    /// on the reads' thread: for the store a write that isn't awaited changes (a translation kept, a sent original),
+    /// which a query asked right after must read.
+    fn query_in_order<T>(&self, query: impl FnOnce(Responder<T>) -> Query) -> Reply<T> {
         self.ask(|reply| Request::Query(query(reply)))
+    }
+
+    /// The engine told to stop, and its reads' thread: a request or a read made from now on answers
+    /// [`EngineError::Stopped`] (the thread answers those asked before).
+    fn stop(&self) {
+        let _ = self.requests.send(Request::Shutdown);
+        if let Some(reads) = &self.reads {
+            reads.ask(reads::Read::Stop);
+        }
+    }
+
+    /// The stored answer from the reads' thread ([`reads`]), the loop asked too with its answer going nowhere (it
+    /// starts the lookup an old or missing answer needs); without the thread, the loop's answer.
+    fn stored_then_loop<T>(
+        &self,
+        request: impl FnOnce(Responder<T>) -> Request,
+        read: impl FnOnce(Responder<T>) -> reads::Read,
+    ) -> Reply<T> {
+        let Some(reads) = &self.reads else {
+            return self.ask(request);
+        };
+        let (reply, answer) = oneshot::channel();
+        reads.ask(read(reply));
+        let _ = self.requests.send(request(inbox::answered()));
+        Reply(answer)
     }
 
     fn ask<T>(&self, request: impl FnOnce(Responder<T>) -> Request) -> Reply<T> {
@@ -2287,7 +2345,7 @@ impl Deref for EngineHandle {
 impl Drop for EngineHandle {
     fn drop(&mut self) {
         // a request handle left elsewhere keeps the channel open: the engine is told to stop
-        let _ = self.requests.requests.send(Request::Shutdown);
+        self.requests.stop();
     }
 }
 
@@ -2324,7 +2382,7 @@ impl EngineHandle {
     /// Stops the engine (its push channel sends its disconnect) and waits for its thread to end: call it outside an
     /// async executor, or where blocking the thread is fine.
     pub fn shutdown(mut self) {
-        let _ = self.requests.requests.send(Request::Shutdown);
+        self.requests.stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -2333,7 +2391,7 @@ impl EngineHandle {
     /// As [`EngineHandle::shutdown`], but when the engine's thread hasn't ended within `grace`, calls `overdue` once
     /// (to end what holds the engine up: a secret store waiting on a prompt nobody answers) and then waits for it.
     pub fn shutdown_within(mut self, grace: Duration, overdue: impl FnOnce()) {
-        let _ = self.requests.requests.send(Request::Shutdown);
+        self.requests.stop();
         if let Some(thread) = self.thread.take() {
             if let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(grace) {
                 overdue();
@@ -2368,6 +2426,17 @@ where
     let me: Arc<str> = parts.outbox.me().mri().as_str().into();
     let read_only = parts.outbox.is_read_only();
     let capabilities = parts.options.capabilities;
+    let waits = crate::profiles::Waits::default();
+    let (reads, reads_thread) = match reads::Reads::start(
+        parts.store.path(),
+        Arc::clone(&me),
+        parts.client.transport().cloud().clone(),
+        parts.known_names.iter().cloned().collect(),
+        waits.clone(),
+    ) {
+        Some((reads, thread)) => (Some(reads), Some(thread)),
+        None => (None, None),
+    };
     let (requests, received) = mpsc::unbounded_channel();
     let (events, taken) = mpsc::unbounded_channel();
     let (ending, ended) = std::sync::mpsc::channel();
@@ -2376,7 +2445,11 @@ where
         .spawn(move || {
             // a `LocalSet`, so the calling runs as a task of its own on this thread (`crate::calling`)
             let local = tokio::task::LocalSet::new();
-            local.block_on(&runtime, Core::running(parts, events, received));
+            // a local, so it goes before the engine's lock even when the run panics: its drop stops the reads' thread
+            // (a read asked from then on answers `Stopped`, as every request does) and joins it, its store closed
+            let reads_thread = reads_thread;
+            local.block_on(&runtime, Core::running(parts, events, received, waits));
+            drop(reads_thread);
             // its tasks (the push channel's) and the store are gone before another engine may start
             drop(local);
             // a blocking task that never ends (a call's media setup stuck in libwebrtc) is left to itself: dropping the
@@ -2396,6 +2469,7 @@ where
             me,
             read_only,
             capabilities,
+            reads,
         },
         events: taken,
         thread: Some(thread),
@@ -2492,6 +2566,7 @@ where
         parts: Parts<C, T>,
         events: mpsc::UnboundedSender<Event>,
         requests: mpsc::UnboundedReceiver<Request>,
+        waits: crate::profiles::Waits,
     ) -> Self {
         let outbox = Arc::new(parts.outbox);
         let me = outbox.me().mri().clone();
@@ -2500,6 +2575,7 @@ where
             Arc::clone(&parts.client),
             parts.known_names,
             parts.options.profile_retry,
+            waits.clone(),
         );
         let teams = Teams::new(Arc::clone(&parts.client), parts.options.teams_retry);
         let polls = (parts.options.presence_poll, parts.options.presence_poll_subscribed);
@@ -2530,6 +2606,7 @@ where
             channels.app_reads(),
             Arc::clone(&parts.client),
             outbox.holds().clone(),
+            waits,
         ));
         let catch_up = CatchUp::new(parts.client, Arc::clone(&outbox), me).with_meanwhile(inbox.clone());
         Self {
@@ -2570,8 +2647,9 @@ where
         parts: Parts<C, T>,
         events: mpsc::UnboundedSender<Event>,
         requests: mpsc::UnboundedReceiver<Request>,
+        waits: crate::profiles::Waits,
     ) -> Pin<Box<impl Future<Output = ()>>> {
-        Box::pin(Self::new(parts, events, requests).run())
+        Box::pin(Self::new(parts, events, requests, waits).run())
     }
 
     async fn run(mut self) {

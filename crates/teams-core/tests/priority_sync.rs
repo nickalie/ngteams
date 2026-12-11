@@ -31,7 +31,7 @@ struct Rig {
     handle: EngineHandle,
     mock: ChatServiceMock,
     _front: Front,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl Rig {
@@ -71,7 +71,7 @@ impl Rig {
             handle,
             mock,
             _front: front,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -421,4 +421,37 @@ async fn a_message_translated_alone_is_kept_and_read_back_while_the_catch_up_wai
     assert!(held.release());
     soon(sync).await.unwrap();
     rig.handle.shutdown();
+}
+
+/// The engine's thread held up in the store (another connection holds its write lock, as a long write of a catch-up
+/// holds the thread): the views' reads (the chat list's rows, a person, the listing) are still answered at once, over
+/// the reads' own connection, not after the engine's thread is free again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_views_reads_are_answered_while_the_engine_thread_waits_on_the_store() {
+    let rig = Rig::new().await;
+    soon(rig.handle.sync()).await.unwrap();
+    let opened = synthetic_chat(7);
+    soon(rig.handle.sync_conversation(&opened)).await.unwrap();
+    let id = soon(rig.handle.messages(&opened, None, 10)).await.unwrap().messages[0]
+        .id
+        .clone();
+    let holder = rusqlite::Connection::open(rig.dir.path().join("store.sqlite")).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    // a write the engine's thread now waits on, for up to the store's busy timeout
+    let kept = rig.handle.keep_translated_message(opened.clone(), id, true);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let listed = at_once("the chat list", rig.handle.conversations(10)).await.unwrap();
+    assert!(listed.iter().any(|conversation| conversation.id == opened));
+    at_once("a person", rig.handle.person(LAB_A)).await.unwrap();
+    at_once("the chat listing", rig.handle.chat_listing()).await.unwrap();
+    holder.execute_batch("COMMIT").unwrap();
+    soon(kept).await.unwrap();
+    rig.handle.shutdown();
+}
+
+/// `reply` within a second: far less than the store's busy timeout the engine's thread waits out.
+async fn at_once<T>(what: &str, reply: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(1), reply)
+        .await
+        .unwrap_or_else(|_| panic!("{what} waited for the engine's thread"))
 }

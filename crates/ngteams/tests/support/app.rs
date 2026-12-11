@@ -307,3 +307,51 @@ fn a_quit_asked_after_the_launch_ends_the_run_at_the_limit() {
     cx.update(|cx| quit_as_asked_ending(count_end, cx));
     assert_ends_only_at_the_limit(&cx);
 }
+
+#[test]
+fn a_quit_whose_engine_never_stops_ends_the_run_at_the_engines_limit() {
+    thread_local! {
+        static ENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    fn count(_: &mut App) {
+        ENDS.with(|ends| ends.set(ends.get() + 1));
+    }
+    let cx = TestAppContext::single();
+    cx.update(|cx| {
+        let stuck = cx.background_spawn(std::future::pending::<()>());
+        quit_after_ending(stuck, count, cx);
+    });
+    let tick = Duration::from_millis(1);
+    // a shutdown that nothing holds up (a call's `leave` after its start's answer) has its time
+    cx.executor().advance_clock(teams_core::SHUTDOWN_TAKES_AT_MOST);
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 0);
+    let rest = ENGINES_LIMIT.checked_sub(teams_core::SHUTDOWN_TAKES_AT_MOST).unwrap();
+    cx.executor().advance_clock(rest.checked_sub(tick).unwrap());
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 0);
+    cx.executor().advance_clock(tick);
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 1);
+}
+
+#[test]
+fn a_quit_whose_engines_stop_ends_the_run_at_once() {
+    thread_local! {
+        static ENDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+    fn count(_: &mut App) {
+        ENDS.with(|ends| ends.set(ends.get() + 1));
+    }
+    let cx = TestAppContext::single();
+    cx.update(|cx| quit_after_ending(Task::ready(()), count, cx));
+    cx.run_until_parked();
+    assert_eq!(ENDS.with(std::cell::Cell::get), 1);
+    cx.executor().advance_clock(ENGINES_LIMIT);
+    cx.run_until_parked();
+    assert_eq!(
+        ENDS.with(std::cell::Cell::get),
+        1,
+        "the limit's timer is dropped with the quit"
+    );
+}

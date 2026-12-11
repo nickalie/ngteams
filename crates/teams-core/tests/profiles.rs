@@ -401,6 +401,8 @@ async fn a_lookup_isnt_repeated_while_one_is_under_way_nor_soon_after_one_failed
     for _ in 0..3 {
         let person = rig.handle.person(mri(GUID_A)).await.unwrap();
         assert_eq!((person.name, person.picture), (None, None));
+        // no lookup runs or is told while the wait runs
+        assert!(!person.looking);
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.requests_to(&graph_user(GUID_A)).await.len(), 1);

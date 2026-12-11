@@ -5,7 +5,8 @@
 //! the priority reads below, which take the foreground lane while the catch-up waits: an account whose catch-up runs
 //! for minutes still opens its chats, channels and lists at once.
 //!
-//! - **Answered meanwhile**: every store query and cached person, team and chat listing. Person lookups wait for
+//! - **Answered meanwhile**: every store query and cached person, team and chat listing (when the reads' own thread
+//!   didn't start: it answers them otherwise, loop busy or not, see [`super::reads`]). Person lookups wait for
 //!   the main loop. The teams scheduler lives here so its one read can start, settle and publish during catch-up.
 //!   The apps asks ([`AppReads`]) read the service only, never the store, so they go at once: a view's app lookup
 //!   (a chat list row asks whether a 1:1 chat is a bot's) never waits for the catch-up. A chat's members' read
@@ -57,6 +58,8 @@ pub(super) struct Inbox<C> {
     cloud: teams_proto::Cloud,
     /// The names the binary knows ([`Parts::known_names`](super::Parts::known_names)), for a person answered meanwhile.
     known: HashMap<String, String>,
+    /// The failed person lookups' retry waits, shared with the loop's [`profiles::Profiles`].
+    waits: profiles::Waits,
     requests: Mutex<Requests>,
     teams: std::sync::Mutex<Teams<C>>,
     /// The apps asks, answered at once (see the module docs).
@@ -116,11 +119,13 @@ impl<C: Credentials + 'static> Inbox<C> {
         apps: AppReads<C>,
         client: Arc<Client<HttpTransport<C>>>,
         holds: Holds,
+        waits: profiles::Waits,
     ) -> Self {
         Self {
             cloud: teams.cloud().clone(),
             me,
             known,
+            waits,
             events,
             read_only,
             teams: std::sync::Mutex::new(teams),
@@ -394,18 +399,15 @@ impl<C: Credentials + 'static> Inbox<C> {
                 None => Some(Request::CallMeetingOptions(call, reply)),
             },
             Request::Person(mri, reply) => {
-                let person = store.profile(&mri).and_then(|stored| {
-                    profiles::stored_person(store, &mri, &self.known, profiles::due(stored.as_ref()))
-                });
-                let _ = reply.send(person.map_err(EngineError::from));
+                let _ = reply.send(stored_person(store, &mri, &self.known, &self.waits));
                 Some(Request::Person(mri, answered()))
             }
             Request::Teams(reply) => {
-                let _ = reply.send(teams::stored_teams(store).map_err(EngineError::from));
+                let _ = reply.send(stored_teams(store));
                 Some(Request::Teams(answered()))
             }
             Request::ChatListing(reply) => {
-                let _ = reply.send(teams::stored_listing(store).map_err(EngineError::from));
+                let _ = reply.send(stored_listing(store));
                 Some(Request::ChatListing(answered()))
             }
             Request::TeamApps(ask) => {
@@ -491,79 +493,104 @@ impl<C: Credentials + 'static> Inbox<C> {
 
     /// Answers a query from the store.
     pub(super) fn answer(&self, store: &Store, query: Query) {
-        let me = self.me.as_str();
-        match query {
-            Query::Conversations(limit, reply) => give(reply, store.conversations_by_activity(limit)),
-            Query::Conversation(id, reply) => give(reply, store.conversation(&id)),
-            Query::ConversationPreview(id, reply) => give(reply, store.conversation_preview(&id)),
-            Query::Messages {
-                conversation,
-                before,
-                limit,
-                reply,
-            } => give(reply, store.messages_before(&conversation, before.as_ref(), limit)),
-            Query::Message {
-                conversation,
-                id,
-                reply,
-            } => give(reply, store.message(&conversation, &id)),
-            Query::Reactions {
-                conversation,
-                id,
-                reply,
-            } => give(reply, store.reactions(&conversation, &id)),
-            Query::Members(conversation, reply) => give(reply, store.members(&conversation)),
-            Query::GroupChatWith(members, reply) => give(reply, store.group_chat_with(&members)),
-            Query::CallRuns(chat, reply) => give(reply, super::call_runs(&self.cloud, store, &chat)),
-            Query::CallEnded(chat, start, reply) => give(reply, super::call_ended(store, &chat, &start)),
-            Query::RecentReactions(limit, reply) => give(reply, store.recent_reactions(me, limit)),
-            Query::FrequentReactions(limit, reply) => give(reply, store.frequent_reactions(me, limit)),
-            Query::UnreadCount(conversation, reply) => give(reply, store.unread_count(&conversation, me)),
-            Query::UnreadMark(conversation, reply) => give(reply, store.unread_mark(&conversation)),
-            Query::DisplayName(mri, reply) => give(reply, store.display_name(&mri)),
-            Query::ReadHorizon(conversation, reply) => give(reply, store.read_horizon(&conversation, me)),
-            Query::Activity(reply) => give(reply, crate::activity::ActivityFeed::from_store(store, me)),
-            Query::HistoryComplete(conversation, reply) => give(
-                reply,
-                store
-                    .sync_state(&conversation)
-                    .map(|state| state.map(|state| state.history_complete)),
-            ),
-            Query::OutboxEntry(id, reply) => give(reply, store.outbox_entry(id)),
-            Query::OutboxUnsettled(conversation, reply) => give(reply, store.outbox_unsettled(&conversation)),
-            Query::OutboxUnsettledAndLater(conversation, reply) => {
-                give(reply, store.outbox_unsettled_and_later(&conversation));
-            }
-            Query::LeftByEarlierRuns(reply) => give(reply, store.outbox_left_by_earlier_runs()),
-            Query::ReplyRoots(conversation, reply) => give(reply, store.reply_roots(&conversation)),
-            query @ (Query::Translations { .. }
-            | Query::Glossary { .. }
-            | Query::SentOriginals { .. }
-            | Query::TranslatedMessages { .. }) => answer_translation(store, query),
-            Query::CallTranscripts(conversation, reply) => give(reply, store.call_transcripts(&conversation)),
-            Query::TranscriptLines(id, reply) => give(reply, store.transcript_lines(id)),
-            Query::CalendarEvents {
-                start_ms,
-                end_ms,
-                reply,
-            } => give(reply, crate::calendar::stored_in(&self.cloud, store, start_ms, end_ms)),
-            Query::Search {
-                query,
-                within,
-                before,
-                limit,
-                reply,
-            } => give(
-                reply,
-                match (within, before) {
-                    (Some(within), Some(before)) => store.search_in_before(&query, &within, before, limit),
-                    (Some(within), None) => store.search_in(&query, &within, limit),
-                    (None, Some(before)) => store.search_before(&query, before, limit),
-                    (None, None) => store.search(&query, limit),
-                },
-            ),
-        }
+        answer(&self.cloud, &self.me, store, query);
     }
+}
+
+/// Answers `query` from `store`, as `me` on `cloud`: the inbox's answer, and the reads' thread's ([`super::reads`]).
+pub(super) fn answer(cloud: &teams_proto::Cloud, me: &str, store: &Store, query: Query) {
+    match query {
+        Query::Conversations(limit, reply) => give(reply, store.conversations_by_activity(limit)),
+        Query::Conversation(id, reply) => give(reply, store.conversation(&id)),
+        Query::ConversationPreview(id, reply) => give(reply, store.conversation_preview(&id)),
+        Query::Messages {
+            conversation,
+            before,
+            limit,
+            reply,
+        } => give(reply, store.messages_before(&conversation, before.as_ref(), limit)),
+        Query::Message {
+            conversation,
+            id,
+            reply,
+        } => give(reply, store.message(&conversation, &id)),
+        Query::Reactions {
+            conversation,
+            id,
+            reply,
+        } => give(reply, store.reactions(&conversation, &id)),
+        Query::Members(conversation, reply) => give(reply, store.members(&conversation)),
+        Query::GroupChatWith(members, reply) => give(reply, store.group_chat_with(&members)),
+        Query::CallRuns(chat, reply) => give(reply, super::call_runs(cloud, store, &chat)),
+        Query::CallEnded(chat, start, reply) => give(reply, super::call_ended(store, &chat, &start)),
+        Query::RecentReactions(limit, reply) => give(reply, store.recent_reactions(me, limit)),
+        Query::FrequentReactions(limit, reply) => give(reply, store.frequent_reactions(me, limit)),
+        Query::UnreadCount(conversation, reply) => give(reply, store.unread_count(&conversation, me)),
+        Query::UnreadMark(conversation, reply) => give(reply, store.unread_mark(&conversation)),
+        Query::DisplayName(mri, reply) => give(reply, store.display_name(&mri)),
+        Query::ReadHorizon(conversation, reply) => give(reply, store.read_horizon(&conversation, me)),
+        Query::Activity(reply) => give(reply, crate::activity::ActivityFeed::from_store(store, me)),
+        Query::HistoryComplete(conversation, reply) => give(
+            reply,
+            store
+                .sync_state(&conversation)
+                .map(|state| state.map(|state| state.history_complete)),
+        ),
+        Query::OutboxEntry(id, reply) => give(reply, store.outbox_entry(id)),
+        Query::OutboxUnsettled(conversation, reply) => give(reply, store.outbox_unsettled(&conversation)),
+        Query::OutboxUnsettledAndLater(conversation, reply) => {
+            give(reply, store.outbox_unsettled_and_later(&conversation));
+        }
+        Query::LeftByEarlierRuns(reply) => give(reply, store.outbox_left_by_earlier_runs()),
+        Query::ReplyRoots(conversation, reply) => give(reply, store.reply_roots(&conversation)),
+        query @ (Query::Translations { .. }
+        | Query::Glossary { .. }
+        | Query::SentOriginals { .. }
+        | Query::TranslatedMessages { .. }) => answer_translation(store, query),
+        Query::CallTranscripts(conversation, reply) => give(reply, store.call_transcripts(&conversation)),
+        Query::TranscriptLines(id, reply) => give(reply, store.transcript_lines(id)),
+        Query::CalendarEvents {
+            start_ms,
+            end_ms,
+            reply,
+        } => give(reply, crate::calendar::stored_in(cloud, store, start_ms, end_ms)),
+        Query::Search {
+            query,
+            within,
+            before,
+            limit,
+            reply,
+        } => give(
+            reply,
+            match (within, before) {
+                (Some(within), Some(before)) => store.search_in_before(&query, &within, before, limit),
+                (Some(within), None) => store.search_in(&query, &within, limit),
+                (None, Some(before)) => store.search_before(&query, before, limit),
+                (None, None) => store.search(&query, limit),
+            },
+        ),
+    }
+}
+
+/// `mri` as the store tells them, beside the loop ([`profiles::person_as_stored`]): the inbox's answer while a read
+/// waits, and the reads' thread's.
+pub(super) fn stored_person(
+    store: &Store,
+    mri: &str,
+    known: &HashMap<String, String>,
+    waits: &profiles::Waits,
+) -> Result<crate::Person, EngineError> {
+    profiles::person_as_stored(store, mri, known, waits).map_err(EngineError::from)
+}
+
+/// The stored teams, beside the loop: the inbox's answer while a read waits, and the reads' thread's.
+pub(super) fn stored_teams(store: &Store) -> Result<Option<Vec<teams_store::Team>>, EngineError> {
+    teams::stored_teams(store).map_err(EngineError::from)
+}
+
+/// The stored chat listing, beside the loop: the inbox's answer while a read waits, and the reads' thread's.
+pub(super) fn stored_listing(store: &Store) -> Result<teams::ChatListing, EngineError> {
+    teams::stored_listing(store).map_err(EngineError::from)
 }
 
 fn give<T>(reply: Responder<T>, answer: Result<T, StoreError>) {
@@ -668,7 +695,7 @@ fn priority_allowed(request: &Request, blocked: &[String], teams_busy: bool) -> 
 }
 
 /// The responder of a request whose answer was given already: the loop's answer to it goes nowhere.
-fn answered<T>() -> Responder<T> {
+pub(super) fn answered<T>() -> Responder<T> {
     oneshot::channel().0
 }
 

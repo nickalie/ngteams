@@ -20,7 +20,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use teams_proto::Mri;
@@ -112,13 +112,20 @@ pub(crate) struct Profiles<C> {
     under_way: HashSet<String>,
     queued: VecDeque<String>,
     /// After a failed lookup: not before then, and then again.
-    retry_at: HashMap<String, Instant>,
+    retry_at: Waits,
     /// How long after a failed lookup it is tried again.
     retry: Duration,
 }
 
 impl<C: Credentials + 'static> Profiles<C> {
-    pub(crate) fn new(client: Arc<Client<HttpTransport<C>>>, known: Vec<(String, String)>, retry: Duration) -> Self {
+    /// `waits`: the failed lookups' retry waits, shared with whoever answers a person from the store elsewhere
+    /// ([`person_as_stored`]).
+    pub(crate) fn new(
+        client: Arc<Client<HttpTransport<C>>>,
+        known: Vec<(String, String)>,
+        retry: Duration,
+        waits: Waits,
+    ) -> Self {
         Self {
             client,
             known: known.into_iter().collect(),
@@ -126,7 +133,7 @@ impl<C: Credentials + 'static> Profiles<C> {
             tasks: HashMap::new(),
             under_way: HashSet::new(),
             queued: VecDeque::new(),
-            retry_at: HashMap::new(),
+            retry_at: waits,
             retry,
         }
     }
@@ -188,23 +195,14 @@ impl<C: Credentials + 'static> Profiles<C> {
     /// a failed lookup gave until a view happens to ask for them again. Its change, when it brings one, is told as
     /// any lookup's.
     pub(crate) fn retry_due(&mut self) {
-        let now = Instant::now();
-        let mut due: Vec<String> = Vec::new();
-        self.retry_at.retain(|mri, at| {
-            let waits = now < *at;
-            if !waits {
-                due.push(mri.clone());
-            }
-            waits
-        });
-        for mri in due {
+        for mri in self.retry_at.take_over() {
             self.queue(&mri);
         }
     }
 
     /// Queues a lookup of `mri`, unless one is under way or one failed within the retry wait.
     fn queue(&mut self, mri: &str) {
-        if self.under_way.contains(mri) || self.retry_at.get(mri).is_some_and(|at| Instant::now() < *at) {
+        if self.under_way.contains(mri) || self.retry_at.waits(mri) {
             return;
         }
         self.under_way.insert(mri.to_owned());
@@ -221,6 +219,57 @@ impl<C: Credentials + 'static> Profiles<C> {
             self.tasks.insert(handle.id(), mri);
         }
     }
+}
+
+/// The failed lookups' retry waits, by MRI: [`Profiles`]' own, shared with the answers given beside its loop
+/// ([`person_as_stored`]), so both tell `looking` alike.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Waits(Arc<Mutex<HashMap<String, Instant>>>);
+
+impl Waits {
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, Instant>> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn insert(&self, mri: String, at: Instant) {
+        self.held().insert(mri, at);
+    }
+
+    fn remove(&self, mri: &str) {
+        self.held().remove(mri);
+    }
+
+    /// Whether `mri`'s retry wait runs.
+    fn waits(&self, mri: &str) -> bool {
+        self.held().get(mri).is_some_and(|at| Instant::now() < *at)
+    }
+
+    /// The MRIs whose wait is over, taken out.
+    fn take_over(&self) -> Vec<String> {
+        let now = Instant::now();
+        let mut over = Vec::new();
+        self.held().retain(|mri, at| {
+            let waits = now < *at;
+            if !waits {
+                over.push(mri.clone());
+            }
+            waits
+        });
+        over
+    }
+}
+
+/// `mri` as the views show them from the store alone, as [`Profiles::person`] would answer: `looking` when their
+/// profile is due a read and no failed lookup's wait runs (the loop, asked too, then looks them up). Nothing is looked
+/// up here.
+pub(crate) fn person_as_stored(
+    store: &Store,
+    mri: &str,
+    known: &HashMap<String, String>,
+    waits: &Waits,
+) -> Result<Person, StoreError> {
+    let looking = due(store.profile(mri)?.as_ref()) && !waits.waits(mri);
+    stored_person(store, mri, known, looking)
 }
 
 /// `mri` as the views show them, from the store and the names the binary knows (`known`), `looking` told as given;
