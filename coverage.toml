@@ -710,7 +710,7 @@ context = { "crates/teams-ctl/src/transport.rs" = "b82f8babf1f6097107ebd061f21f4
 [unmapped_sources."crates/teams-auth/src/secrets/android.rs"]
 sha256 = "122a40b0907d6c62825d11c60db7d5ed001f2894567c6d3bab6076fcc9180398"
 reason = "Android-only secret store: a newtype over secrets::sealed, whose host tests measure its code; selected by cfg(target_os = \"android\") in secrets.rs, checked by the Android check workflow"
-context = { "crates/teams-auth/src/secrets.rs" = "dae5e102d122c2fc60597399657a2ff7562a0736e4c6c28c3a64e227b42de0e8" }
+context = { "crates/teams-auth/src/secrets.rs" = "d79f5f8d38379eeb6bf514ec2115d925a7734657df7db561e68506d7f7f09a5d" }
 
 [unmapped_sources."crates/teams-core/src/calling/off.rs"]
 sha256 = "fd221193af7809788b28a23d903fc4a5d3313bb891a00c8edb6928a774ec18d4"
@@ -748,7 +748,7 @@ sha256 = "77eb866385c396fa302ffd1667fc7ca95af2dd5f3881ab0c41590ec0392f5e7e"
 reason = "macOS-only notifications (permission asked at start, posted to the notification center with a picture attachment, GPUI's binding for responses and dismissal) and Dock badge; no Linux LLVM mapping; its tags, actions and picture files are tested natively by the macOS portability workflow, the notification center and the Dock on the Mac console"
 
 [unmapped_sources."crates/ngteams/src/mac_app.rs"]
-sha256 = "85a72e3ddb8865a497b061d6d027586b0b527b72a0afb92bbb7326186fc98218"
+sha256 = "9436f665c3c583884bf0cc690d4dfb68c2fb9972de722630a4764c2c458dcf6a"
 reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the user's tool folders added to PATH at start (their merge unit-tested natively by the macOS portability workflow); no Linux LLVM mapping; compiled and linted by the macOS portability workflow, run on the Mac console"
 
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
