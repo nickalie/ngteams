@@ -5,6 +5,7 @@
 # `<file>: <function>(<argument>)`, with ` ×<n>` when the file has it n times.
 crates/ngteams/src/app.rs: tr(hint)
 crates/teams-app/src/admin.rs: tr(words) ×2
+crates/teams-app/src/sending.rs: tr(what)
 crates/teams-app/src/settings.rs: tr(why) ×3
 crates/teams-app/src/settings/toasts.rs: tr(match self{$(Self::$variant=>$label),+})
 crates/teams-signin/src/engine.rs: tr(title)
@@ -288,7 +289,6 @@ crates/teams-ui/src/recap_view.rs: empty_state(words)
 crates/teams-ui/src/recap_view.rs: tr_shared(note)
 crates/teams-ui/src/recap_view/summary.rs: state(words)
 crates/teams-ui/src/recap_view/summary.rs: tr(recap_summary::AI_NOTICE)
-crates/teams-ui/src/sending.rs: tr(what)
 crates/teams-ui/src/settings_view.rs: icon_button(tip)
 crates/teams-ui/src/settings_view.rs: label(level) of an unknown helper
 crates/teams-ui/src/settings_view.rs: row(Some("Fade chats in as they open and let new messages rise. Off, everything holds still, animated pictures too.",))
