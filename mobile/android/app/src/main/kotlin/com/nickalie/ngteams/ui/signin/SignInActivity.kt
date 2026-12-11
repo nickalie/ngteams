@@ -2,6 +2,7 @@ package com.nickalie.ngteams.ui.signin
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -148,14 +149,24 @@ class SignInActivity : ComponentActivity() {
         }
         val fill = ViewGroup.LayoutParams.MATCH_PARENT
         view.layoutParams = ViewGroup.LayoutParams(fill, fill)
+        // a WebView with no frame of a page blanks the whole window on some GPUs (the emulator's): no title, no close
+        view.visibility = View.INVISIBLE
         view.webViewClient = PageGuardClient(page.signIn, onEnd = { runOnUiThread(::finish) }, onStatus = ::show)
         view.webChromeClient = Refusals
         view.setDownloadListener { _, _, _, _, _ -> }
         return view
     }
 
+    /** Shows [shown] over the page. The page shows only after it drew a frame, and not after it did not load. */
     private fun show(shown: PageStatus) {
-        runOnUiThread { status = shown }
+        runOnUiThread {
+            status = shown
+            when (shown) {
+                PageStatus.Shown -> web?.visibility = View.VISIBLE
+                is PageStatus.Failed -> web?.visibility = View.INVISIBLE
+                PageStatus.Loading -> Unit
+            }
+        }
     }
 
     override fun onDestroy() {

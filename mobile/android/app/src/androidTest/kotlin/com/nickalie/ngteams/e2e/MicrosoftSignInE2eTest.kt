@@ -110,9 +110,11 @@ class MicrosoftSignInE2eTest {
         runBlocking { facade().useTestMicrosoft(DEAD_ORIGIN, Harness.entraCaPem) }
         signIn(STAY)
         compose.waitForText("The sign-in page didn't load:", substring = true)
+        compose.assertDrawn("ms-page-title", "ms-page-close", "ms-page-status")
         compose.shot("ms-page-not-loaded")
         recreatePage()
         compose.waitForText("The sign-in page didn't load:", substring = true)
+        compose.assertDrawn("ms-page-title", "ms-page-close", "ms-page-status")
         close()
         compose.waitForText(CLOSED)
         compose.shot("ms-sign-in-closed")
@@ -126,6 +128,7 @@ class MicrosoftSignInE2eTest {
         signIn(FEDERATED)
         // the made-up page shows, then goes to its identity provider after 300 ms: the guard refuses it
         compose.waitForNoTag("ms-page-status")
+        compose.assertDrawn("ms-page-title", "ms-page-close")
         compose.shot("ms-page-federated")
         close()
         compose.waitForTag("ms-host-dialog")

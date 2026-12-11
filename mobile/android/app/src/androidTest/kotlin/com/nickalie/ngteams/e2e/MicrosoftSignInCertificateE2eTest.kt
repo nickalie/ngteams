@@ -44,6 +44,7 @@ class MicrosoftSignInCertificateE2eTest {
         compose.send()
         compose.waitUntil(PAGE_MILLIS) { pageShown() }
         compose.waitForText("The sign-in page didn't load: its certificate isn't trusted")
+        compose.assertDrawn("ms-page-title", "ms-page-close", "ms-page-status")
         compose.shot("ms-bad-certificate")
         compose.onNodeWithTag("ms-page-close").performClick()
         compose.waitUntil(PAGE_MILLIS) { !pageShown() }
