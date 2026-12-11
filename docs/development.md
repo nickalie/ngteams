@@ -458,7 +458,8 @@ that `send` sent). `chats <n>` makes `n` new group chats with one message each, 
 again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's
 reaction on the message that the last check found. The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
-opens it again. `decoy` answers `ok <n>`: the connections that reached the decoy port. The `seen` lines check a write
+opens it again. `decoy` answers `ok <n>`: the connections that reached the decoy port. `chatsvc down` makes the
+made-up Entra's chat service answer 503, and `chatsvc up` makes it answer again. The `seen` lines check a write
 of the user at the peer's client: the harness syncs the peer and looks
 again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
 `seen-mention`, `seen-reply` and `seen-edited` for one that also mentions the peer, is a reply or is edited,
@@ -538,6 +539,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   each with its chats.
   A sign-in window that the system starts again after a process death closes at once and stores nothing. Neither
   logcat nor the app log holds a code or a token of the made-up Entra.
+- `MicrosoftChatsFailedE2eTest`: the Microsoft account signs in again while the chat service is down. With no rows,
+  its pane shows "We couldn't load your chats" and "Try again". "Try again" loads the chats when the service answers.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

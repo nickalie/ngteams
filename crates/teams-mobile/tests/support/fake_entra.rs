@@ -13,13 +13,14 @@
 //!   [`TOKEN_REFUSED`].
 //! - `POST /api/authsvc/v1.0/authz`: a made-up skypetoken and a region on this origin.
 //! - `/api/chatsvc/…`: after [`FakeEntra::chat_through`], the requests go on to a mock chat service (`teams-mock`, plain
-//!   HTTP on loopback), and [`MS_USER`] is an account of the mock's world. Else 404.
+//!   HTTP on loopback), and [`MS_USER`] is an account of the mock's world. Else 404. While
+//!   [`FakeEntra::chat_service_answers`] is off, each of these requests gets a 503.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
@@ -106,6 +107,7 @@ struct Entra {
     decoy_port: u16,
     books: Mutex<Books>,
     upstream: Mutex<Option<Upstream>>,
+    chats_down: AtomicBool,
     client: reqwest::Client,
 }
 
@@ -178,6 +180,7 @@ impl FakeEntra {
                 decoy_port,
                 books: Mutex::new(Books::default()),
                 upstream: Mutex::new(None),
+                chats_down: AtomicBool::new(false),
                 client,
             });
             tokio::spawn(listener.serve(router(Arc::clone(&entra)), Some(tls), async move {
@@ -201,6 +204,11 @@ impl FakeEntra {
     /// How many connections reached the decoy port.
     pub fn decoy_hits(&self) -> usize {
         self.decoys.load(Ordering::SeqCst)
+    }
+
+    /// Whether the chat service answers: when `false`, each request of it gets a 503, as a chat service that is down.
+    pub fn chat_service_answers(&self, answers: bool) {
+        self.entra.chats_down.store(!answers, Ordering::SeqCst);
     }
 
     /// From now on [`MS_USER`] is the account `oid` of the mock chat service at `origin` (`http://127.0.0.1:<port>`),
@@ -419,6 +427,9 @@ async fn chat_service(State(entra): State<Arc<Entra>>, request: axum::extract::R
     let Some(upstream) = entra.upstream().filter(|_| path.starts_with("/api/chatsvc/")) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if entra.chats_down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
     let Ok(body) = axum::body::to_bytes(body, 16 << 20).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };

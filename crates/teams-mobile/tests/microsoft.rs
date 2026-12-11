@@ -219,8 +219,14 @@ fn the_microsoft_account_s_chats_load_from_the_chat_service_that_authz_names() -
     let dir = tempfile::tempdir()?;
     let mobile = facade(&dir, &entra)?;
 
+    entra.chat_service_answers(false);
     let account = sign_in_ms_user(&mobile, &entra)?;
     let session = within(mobile.account(account.id.clone()))??;
+    assert!(
+        within(session.sync())?.is_err(),
+        "a sync against a chat service that is down"
+    );
+    entra.chat_service_answers(true);
     within(session.sync())??;
     let list = within(session.chats(clock()))??;
     assert!(

@@ -27,7 +27,8 @@
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
 //! mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's reaction on the
 //! last message that a check found. `block` and `unblock` close and open the gate. `decoy` answers `ok <n>`: how many
-//! connections reached the made-up Entra's decoy port.
+//! connections reached the made-up Entra's decoy port. `chatsvc down` makes the made-up Entra's chat service answer
+//! 503, and `chatsvc up` makes it answer again.
 //!
 //! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
 //! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
@@ -389,6 +390,16 @@ impl Acts {
         }
     }
 
+    /// `down` or `up`: the made-up Entra's chat service answers 503, or answers again.
+    fn chat_service(&self, state: &str) -> Result {
+        match state {
+            "down" => self.entra.chat_service_answers(false),
+            "up" => self.entra.chat_service_answers(true),
+            _ => return Err(format!("chatsvc takes down or up, not {state}").into()),
+        }
+        Ok(())
+    }
+
     /// Writes `action` as the peer.
     fn write(&self, action: Action) -> Result {
         futures_executor::block_on(self.peer.requests().write(action))?;
@@ -493,6 +504,7 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
             "delete" => acts.delete(),
             "chats" => acts.chats(rest),
             "rename" => acts.rename(rest),
+            "chatsvc" => acts.chat_service(rest),
             "react" => acts.react(rest),
             "seen-own" => seen_own(me, rest),
             "block" => {
