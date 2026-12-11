@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
@@ -69,8 +70,12 @@ class ChannelsE2eTest {
     @Test
     fun c_aReplyInTheThreadReachesThePost() {
         compose.openChannel()
-        compose.waitUntil(CHANNEL_MILLIS) { compose.inChat(POST) }
-        compose.onAllNodes(hasTestTag("post-reply"), useUnmergedTree = true)[0].performClick()
+        // the newest posts show first: the harness's post is above them
+        val replies = hasText("1 reply")
+        compose.waitUntil(CHANNEL_MILLIS) {
+            runCatching { compose.onNodeWithTag("chat-messages").performScrollToNode(replies) }.isSuccess
+        }
+        compose.onAllNodes(replies, useUnmergedTree = true)[0].performClick()
         compose.waitUntil(CHANNEL_MILLIS) { compose.title("Thread") }
         compose.waitUntil(CHANNEL_MILLIS) { compose.inChat(REPLY) }
         compose.write("A made-up reply from the box")

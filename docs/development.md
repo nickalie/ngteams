@@ -514,6 +514,10 @@ The tests run in this order, and each class goes on from the app data of the cla
   and shows the crossed-out bell in its row and its header. A rename of a group chat shows in the list and the header.
 - `ChatsRestartE2eTest`: in a new process, the chat list shows within 3 s (from the store or from a quick catch-up:
   the server stays on).
+- `ChannelsE2eTest`: the Teams tab shows the harness's team and "Plans". The channel shows the harness's post with
+  "1 reply", and a new post of the peer comes live. A post from the box reaches the peer, and so does a mention of
+  the channel from the picker, as a channel mention. "Reply" opens the post's thread, a reply there reaches the post's
+  thread at the peer, and "Back" shows the channel again.
 - `ComposerE2eTest`: plain and bold text, an @mention from the picker, a reply, a reaction from the sheet, its chip
   and the reaction picker, an edit and a delete of the user's message. Each write reaches the peer. New message makes
   a group chat of Sam and Casey with a name and its first message, and opens it.
@@ -529,10 +533,6 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `ComposerDraftsE2eTest`: a rotation and the back gesture keep the marks, the format bar, a reply and an edit, and
   each still goes to its message. The drafts of two chats and of two accounts stay apart. "Sign out and remove"
   takes the drafts of the account away, and the test then signs Sam in again.
-- `ChannelsE2eTest`: the Teams tab shows the harness's team and "Plans". The channel shows the harness's post with
-  "1 reply", and a new post of the peer comes live. A post from the box reaches the peer, and so does a mention of
-  the channel from the picker, as a channel mention. "Reply" opens the post's thread, a reply there reaches the post's
-  thread at the peer, and "Back" shows the channel again.
 - `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
   class ends, and its process ends with the message unsent.
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process
