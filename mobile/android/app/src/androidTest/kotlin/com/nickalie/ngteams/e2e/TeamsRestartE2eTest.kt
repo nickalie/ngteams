@@ -27,8 +27,8 @@ class TeamsRestartE2eTest {
         compose.showTeams()
         compose.waitFor("$CHANNEL shows") { compose.exists(channelNamed(CHANNEL)) }
         compose.shot("teams-after-restart")
-        check(!compose.bold(channelNamed(CHANNEL))) { "$CHANNEL is unread after a restart" }
-        check(!compose.bold(teamNamed(TEAM))) { "$TEAM is unread after a restart" }
+        check(compose.bold(channelNamed(CHANNEL)) == false) { "$CHANNEL is unread after a restart" }
+        check(compose.bold(teamNamed(TEAM)) == false) { "$TEAM is unread after a restart" }
         compose.openTeamChannel(CHANNEL)
         compose.waitFor("the channel shows its newest post") {
             compose.inChat("a made-up team mention", substring = true)

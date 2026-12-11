@@ -104,11 +104,11 @@ class TeamsScenariosE2eTest {
     fun b_aNewPostMarksTheChannelUnreadUntilItShows() {
         compose.showTeams()
         compose.waitUntil(TEAMS_MILLIS) { compose.exists(channelNamed(CHANNEL)) }
-        compose.waitFor("$CHANNEL is read after the channel tests") { !compose.bold(channelNamed(CHANNEL)) }
+        compose.waitFor("$CHANNEL is read after the channel tests") { compose.bold(channelNamed(CHANNEL)) == false }
 
         Harness.peerDoes("post A made-up post while the list shows")
         compose.waitFor("$CHANNEL and $TEAM become bold") {
-            compose.bold(channelNamed(CHANNEL)) && compose.bold(teamNamed(TEAM))
+            compose.bold(channelNamed(CHANNEL)) == true && compose.bold(teamNamed(TEAM)) == true
         }
         compose.shot("teams-unread")
 
@@ -116,11 +116,11 @@ class TeamsScenariosE2eTest {
         compose.waitUntil(TEAMS_MILLIS) { compose.inChat("A made-up post while the list shows") }
         compose.leaveAtTheNewestPost()
         compose.waitFor("$CHANNEL and $TEAM are not bold after the channel showed") {
-            !compose.bold(channelNamed(CHANNEL)) && !compose.bold(teamNamed(TEAM))
+            compose.bold(channelNamed(CHANNEL)) == false && compose.bold(teamNamed(TEAM)) == false
         }
 
         Harness.peerDoes("reply A made-up second reply")
-        compose.waitFor("a new reply makes $CHANNEL bold") { compose.bold(channelNamed(CHANNEL)) }
+        compose.waitFor("a new reply makes $CHANNEL bold") { compose.bold(channelNamed(CHANNEL)) == true }
         compose.shot("teams-unread-reply")
         compose.openTeamChannel(CHANNEL)
         // the harness's reply, the reply from the box of ChannelsE2eTest and this one
@@ -130,7 +130,7 @@ class TeamsScenariosE2eTest {
         }
         compose.leaveAtTheNewestPost()
         compose.waitFor("$CHANNEL and $TEAM are not bold after the channel showed the reply") {
-            !compose.bold(channelNamed(CHANNEL)) && !compose.bold(teamNamed(TEAM))
+            compose.bold(channelNamed(CHANNEL)) == false && compose.bold(teamNamed(TEAM)) == false
         }
         compose.shot("teams-read-reply")
     }
@@ -330,9 +330,9 @@ private fun ComposeTestRule.top(matcher: SemanticsMatcher): Float =
         ?.positionInRoot
         ?.y ?: Float.POSITIVE_INFINITY
 
-/** Whether the first text that [matcher] takes is drawn bold. */
-internal fun ComposeTestRule.bold(matcher: SemanticsMatcher): Boolean {
-    val node = onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull() ?: return false
+/** Whether the first text that [matcher] takes is drawn bold, or null while no text matches. */
+internal fun ComposeTestRule.bold(matcher: SemanticsMatcher): Boolean? {
+    val node = onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().firstOrNull() ?: return null
     val layouts = mutableListOf<TextLayoutResult>()
     node.config
         .getOrNull(SemanticsActions.GetTextLayoutResult)
