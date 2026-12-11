@@ -2,13 +2,10 @@ package com.nickalie.ngteams.e2e
 
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
 import org.junit.FixMethodOrder
@@ -20,11 +17,10 @@ import org.junit.runners.MethodSorters
 /** The teams load and the server answers on the emulator: a catch-up can take some seconds. */
 private const val CHANNEL_MILLIS = 60_000L
 
-/** The harness's team, channel, post and reply (`examples/android_e2e_harness.rs`). */
+/** The harness's team, channel and post (`examples/android_e2e_harness.rs`). */
 private const val TEAM = "Made-up Team"
 private const val CHANNEL = "Plans"
 private const val POST = "A made-up post from the harness"
-private const val REPLY = "A made-up reply from the harness"
 
 /**
  * Teams and channels against the harness's team: the team and its channels in the Teams tab, the harness's post and a
@@ -70,14 +66,7 @@ class ChannelsE2eTest {
     @Test
     fun c_aReplyInTheThreadReachesThePost() {
         compose.openChannel()
-        // the newest posts show first: the harness's post is above them
-        val replies = hasText("1 reply")
-        compose.waitUntil(CHANNEL_MILLIS) {
-            runCatching { compose.onNodeWithTag("chat-messages").performScrollToNode(replies) }.isSuccess
-        }
-        compose.tap(hasClickAction() and hasAnyDescendant(replies))
-        compose.waitUntil(CHANNEL_MILLIS) { compose.title("Thread") }
-        compose.waitUntil(CHANNEL_MILLIS) { compose.inChat(REPLY) }
+        compose.openThread()
         compose.write("A made-up reply from the box")
         compose.shot("thread")
         compose.sendBox()
