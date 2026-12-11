@@ -104,7 +104,7 @@ internal fun FormatBar(
                     is Tool.Lines -> state.isOn(tool.kind)
                     Tool.Link -> false
                 }
-            FormatTool(tool, on) {
+            FormatTool(tool, on, enabled = !state.held) {
                 when (tool) {
                     is Tool.Marks -> state.toggle(tool.mark)
                     is Tool.Lines -> state.toggle(tool.kind)
@@ -119,12 +119,14 @@ internal fun FormatBar(
 private fun FormatTool(
     tool: Tool,
     on: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     IconToggleButton(
         checked = on,
         onCheckedChange = { onClick() },
+        enabled = enabled,
         modifier = Modifier.size(40.dp).testTag(tool.tag),
     ) {
         Box(
@@ -173,7 +175,7 @@ internal fun LinkDialog(
                     href?.let { state.link(text, it) }
                     onDismiss()
                 },
-                enabled = href != null,
+                enabled = href != null && !state.held,
                 modifier = Modifier.testTag("link-insert"),
             ) {
                 Text(stringResource(R.string.compose_link_insert))
@@ -187,6 +189,7 @@ internal fun LinkDialog(
                             state.unlink()
                             onDismiss()
                         },
+                        enabled = !state.held,
                         modifier = Modifier.testTag("link-remove"),
                     ) {
                         Text(stringResource(R.string.compose_link_remove))

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -173,6 +174,15 @@ class ComposerFlowTest {
     }
 
     @Test
+    fun aBulletOnAnEmptyBoxHidesThePlaceholder() {
+        chat()
+        compose.onNodeWithText("Type a message").assertIsDisplayed()
+        compose.onNodeWithTag("composer-format").performClick()
+        compose.onNodeWithTag("format-bullets").performClick()
+        compose.onNodeWithText("Type a message").assertDoesNotExist()
+    }
+
+    @Test
     fun newMessageStartsAChatWithThePeopleTheNameAndTheDraft() {
         val source = FakeChatSource()
         var opened: String? = null
@@ -220,6 +230,10 @@ class ComposerFlowTest {
         compose.onNodeWithTag("composer-send").performClick()
         compose.waitUntil(timeoutMillis = 5_000) { source.started.isNotEmpty() }
         compose.onNodeWithTag("composer-send").assertIsNotEnabled()
+        compose.onNodeWithTag("composer-format").performClick()
+        for (tool in listOf("format-bold", "format-bullets", "format-quote", "format-link")) {
+            compose.onNodeWithTag(tool).assertIsNotEnabled()
+        }
         assertBoxHolds("A made-up first message")
         gate.complete(Unit)
         waitFor("composer-problem")

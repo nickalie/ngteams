@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.Candidate
 import com.nickalie.ngteams.core.ffi.Draft
+import com.nickalie.ngteams.core.ffi.LineKind
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.mentionQuery
 import com.nickalie.ngteams.ui.chats.Avatar
@@ -357,7 +358,10 @@ private fun EmojiAndSend(
     }
 }
 
-/** The text of the box, its marks, links and mentions drawn in it, and the placeholder while it is empty. */
+/**
+ * The text of the box, its marks, links and mentions drawn in it, and the placeholder while it is empty and its line
+ * draws no list or quote prefix.
+ */
 @Composable
 private fun ComposeField(
     state: ComposerState,
@@ -382,7 +386,7 @@ private fun ComposeField(
             ),
         decorationBox = { field ->
             Box {
-                if (state.value.text.isEmpty()) {
+                if (state.value.text.isEmpty() && state.kinds.kindAt(0) == LineKind.PARAGRAPH) {
                     Text(
                         text = stringResource(R.string.compose_placeholder),
                         style = MaterialTheme.typography.bodyLarge,
