@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.WindowInsets
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -14,7 +15,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,8 +24,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 private const val WAIT_MILLIS = 30_000L
 
 /**
- * How long a node must stay in the same place before a touch. A sheet that opens and the keyboard move the nodes
- * frame by frame, outside the idle state of Compose: a touch then lands where the node was.
+ * How long a node must stay in the same place before a tap. A sheet that opens and the keyboard move the nodes frame by
+ * frame, outside the idle state of Compose: the shot after a tap then shows a node between two places.
  */
 private const val STILL_MILLIS = 300L
 
@@ -79,10 +80,16 @@ fun ComposeTestRule.waitUntilStill(
     }
 }
 
-/** Clicks the node with [tag] when it is still: see [waitUntilStill]. */
+/**
+ * Clicks the node with [tag] when it is still (see [waitUntilStill]) through its click action, as TalkBack does. A
+ * touch can start a drag instead: a modal sheet and a list take a touch for their drag while they animate or scroll,
+ * also when the node no longer moves. The action does not run the frames and the coroutines that follow it, so this
+ * waits for them: a harness call after a tap must see the write of the tap.
+ */
 fun ComposeTestRule.tap(tag: String) {
     waitUntilStill(hasTestTag(tag))
-    onNodeWithTag(tag).performClick()
+    onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+    waitForIdle()
 }
 
 /**

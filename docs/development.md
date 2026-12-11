@@ -496,10 +496,12 @@ class (`<class>.txt`). After a failure or the timeout, if the emulator runs, the
 `logcat.txt` and a screenshot (`failure.png`). A failure before the boot (for example in the build) has neither. The
 shots that the tests take (`shot()`) go to `qa-shots/`.
 
-The composer tests touch a node through `tap()` (or `longPress()`). It first waits until the window of the node has the
-focus and the node stays in one place. A sheet that opens and the on-screen keyboard move nodes outside the idle state
-of Compose, and a touch then misses. A text action (`typeIn()`, `typeAtCursor()`) waits for the keyboard if the system
-shows one. The GitHub runner shows it. On the AVD of the host, the hardware keyboard hides it.
+The composer tests click a node through `tap()`. It first waits until the window of the node has the focus and the node
+stays in one place. Then it sends the click action of the node, as TalkBack does, not a touch, and waits until Compose
+is idle: the test clock runs the write of the click only then. A modal sheet and a list take a touch for their drag
+while they animate or scroll, and the click is then lost. `longPress()` still touches the message bubble, and then waits
+for the sheet. A text action (`typeIn()`, `typeAtCursor()`) waits for the keyboard if the system shows one. The GitHub
+runner shows it. On the AVD of the host, the hardware keyboard hides it.
 
 The `android-app` job of the [Android check](ci.md#android-check) runs the same script on the KVM of the GitHub runner.
 
