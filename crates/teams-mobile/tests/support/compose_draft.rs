@@ -389,6 +389,8 @@ fn a_list_item_or_a_quote_in_another_form_loads_as_one_line_or_not_at_all() {
         "<ul><li>a<br>b</li></ul>",
         "<blockquote><ul><li>a</li></ul></blockquote>",
         "<blockquote>a<br>b</blockquote>",
+        "<ul><li><a href=\"https://x.test\">a<br>b</a></li></ul>",
+        "<blockquote><a href=\"https://x.test\">a<br>b</a></blockquote>",
     ] {
         assert!(draft_of(&parse_html(html), &none).is_none(), "{html}");
     }

@@ -426,6 +426,7 @@ pub fn draft_of(text: &RichText, mentioned: &HashMap<String, String>) -> Option<
         draft: Draft::default(),
         length: 0,
         line: 0,
+        breaks: false,
         mentioned,
     };
     for node in &rest {
@@ -481,6 +482,8 @@ struct Loader<'a> {
     length: u32,
     /// How many lines the draft has.
     line: usize,
+    /// Whether a break in the line now loaded starts another line; a list's item and a quote's line are one line.
+    breaks: bool,
     mentioned: &'a HashMap<String, String>,
 }
 
@@ -493,10 +496,8 @@ impl Loader<'_> {
         }
         self.line += 1;
         self.kind(kind);
+        self.breaks = breaks;
         for child in children {
-            if !breaks && matches!(child, Node::Break) {
-                return None;
-            }
             self.inline(child, None)?;
         }
         Some(())
@@ -541,7 +542,7 @@ impl Loader<'_> {
                 }
                 self.linked(start, end, link);
             }
-            Node::Break => {
+            Node::Break if self.breaks => {
                 self.push("\n");
                 self.line += 1;
             }
