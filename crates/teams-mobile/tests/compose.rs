@@ -197,6 +197,7 @@ fn sends_marks_links_and_a_mention(world: &World, view: &ChatView, chat: &str) -
             end: 30,
             href: "https://example.test/plan".to_owned(),
         }],
+        kinds: Vec::new(),
     };
     within(view.send(sent, None))??;
     let arrived = peer_sees(&world.peer, chat, |message| message.content.contains("bold</strong>"))?;

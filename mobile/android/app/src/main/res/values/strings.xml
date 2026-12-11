@@ -95,6 +95,16 @@
   <string name="compose_underline">Underline</string>
   <string name="compose_strike">Strikethrough</string>
   <string name="compose_code">Code</string>
+  <string name="compose_bullets">Bulleted list</string>
+  <string name="compose_numbers">Numbered list</string>
+  <string name="compose_quote">Quote</string>
+  <string name="compose_link">Insert link</string>
+  <string name="compose_link_text">Text to display</string>
+  <string name="compose_link_address">Address</string>
+  <string name="compose_link_insert">Insert</string>
+  <string name="compose_link_remove">Remove link</string>
+  <string name="compose_link_cancel">Cancel</string>
+  <string name="compose_emoji">Emoji</string>
   <string name="compose_replying">Replying to %1$s</string>
   <string name="compose_cancel_reply">Cancel reply</string>
   <string name="compose_editing">Editing your message</string>

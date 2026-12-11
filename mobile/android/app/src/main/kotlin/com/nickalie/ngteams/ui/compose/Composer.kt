@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,27 +34,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.Candidate
 import com.nickalie.ngteams.core.ffi.Draft
-import com.nickalie.ngteams.core.ffi.Mark
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.mentionQuery
 import com.nickalie.ngteams.ui.chats.Avatar
+import com.nickalie.ngteams.ui.chats.ReactionPicker
 import com.nickalie.ngteams.ui.common.Glyphs
 import com.nickalie.ngteams.ui.theme.LocalTeamsPalette
 import kotlinx.coroutines.delay
@@ -100,11 +90,12 @@ fun MobileException.shown(): String =
 
 /**
  * The compose box under a chat's messages, as the desktop's: a rounded box with "Type a message", Format (the format
- * bar over the box: Bold, Italic, Underline, Strikethrough, Code) and Send, the brand line along its foot while it has
- * the focus. A reply or an edit shows its bar over the box with a close mark. An `@` that starts a word opens the
- * mention picker over the box: a tap puts that person in as a mention. A send empties the box at once; what went wrong
- * with it shows over the box, and the box gets its text back when it is still empty and not replying or editing. A send
- * that [ComposerActions.waitsForSend] keeps the box as it is until the send ends.
+ * bar over the box: Bold, Italic, Underline, Strikethrough, the bulleted and numbered lists, Quote, Insert link and
+ * Code), Emoji (the emoji picker) and Send, the brand line along its foot while it has the focus. A reply or an edit
+ * shows its bar over the box with a close mark. An `@` that starts a word opens the mention picker over the box: a tap
+ * puts that person in as a mention. A send empties the box at once; what went wrong with it shows over the box, and the
+ * box gets its text back when it is still empty and not replying or editing. A send that
+ * [ComposerActions.waitsForSend] keeps the box as it is until the send ends.
  */
 @Composable
 fun Composer(
@@ -131,7 +122,11 @@ fun Composer(
                 }
             } ?: emptyList()
     }
+    // a kept draft that shows again is not typing
+    var typed by remember(state) { mutableStateOf(state.value.text) }
     LaunchedEffect(state.value.text) {
+        if (state.value.text == typed) return@LaunchedEffect
+        typed = state.value.text
         if (state.value.text.isNotBlank() && state.mode !is Mode.Edit) {
             try {
                 actions.typing()
@@ -268,7 +263,10 @@ private fun MentionPicker(
     }
 }
 
-/** The box itself: Format, the text, Send; the format bar over it while Format is on. */
+/**
+ * The box itself: Format, the text, Emoji, Send; the format bar over it while Format is on. An emoji picked goes in
+ * at the cursor, in place of the selection, as if typed.
+ */
 @Composable
 private fun ComposeBox(
     state: ComposerState,
@@ -279,6 +277,8 @@ private fun ComposeBox(
     val focus = remember { MutableInteractionSource() }
     val focused by focus.collectIsFocusedAsState()
     val shape = RoundedCornerShape(8.dp)
+    var linking by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     Column(
         modifier =
             Modifier
@@ -294,7 +294,7 @@ private fun ComposeBox(
                 },
     ) {
         if (state.formatting) {
-            FormatBar(state)
+            FormatBar(state, onLink = { linking = true })
             HorizontalDivider(color = colors.outline)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -311,18 +311,48 @@ private fun ComposeBox(
                 )
             }
             ComposeField(state, focus, Modifier.weight(1f))
-            IconButton(
-                onClick = onSend,
-                enabled = state.canSend,
-                modifier = Modifier.testTag("composer-send"),
-            ) {
-                Icon(
-                    imageVector = Glyphs.Send,
-                    contentDescription = stringResource(R.string.compose_send),
-                    tint = if (state.canSend) colors.primary else palette.mutedForeground,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
+            EmojiAndSend(state, onEmoji = { picking = true }, onSend = onSend)
+        }
+    }
+    if (linking) LinkDialog(state, onDismiss = { linking = false })
+    if (picking) {
+        ReactionPicker(
+            marked = emptySet(),
+            onPick = { choice ->
+                picking = false
+                state.insert(choice.glyph)
+            },
+            onDismiss = { picking = false },
+            title = stringResource(R.string.compose_emoji),
+            tag = "emoji-picker",
+        )
+    }
+}
+
+/** Emoji and Send, at the end of the box. */
+@Composable
+private fun EmojiAndSend(
+    state: ComposerState,
+    onEmoji: () -> Unit,
+    onSend: () -> Unit,
+) {
+    val palette = LocalTeamsPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onEmoji, enabled = !state.held, modifier = Modifier.testTag("composer-emoji")) {
+            Icon(
+                imageVector = Glyphs.Emoji,
+                contentDescription = stringResource(R.string.compose_emoji),
+                tint = palette.mutedForeground,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        IconButton(onClick = onSend, enabled = state.canSend, modifier = Modifier.testTag("composer-send")) {
+            Icon(
+                imageVector = Glyphs.Send,
+                contentDescription = stringResource(R.string.compose_send),
+                tint = if (state.canSend) MaterialTheme.colorScheme.primary else palette.mutedForeground,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -344,7 +374,12 @@ private fun ComposeField(
         cursorBrush = SolidColor(colors.primary),
         maxLines = MAX_LINES,
         interactionSource = focus,
-        visualTransformation = ComposeStyles(colors.primary).of(state),
+        visualTransformation =
+            ComposeStyles(
+                colors.primary,
+                LocalTeamsPalette.current.mutedForeground,
+                state.draft(),
+            ),
         decorationBox = { field ->
             Box {
                 if (state.value.text.isEmpty()) {
@@ -360,90 +395,4 @@ private fun ComposeField(
             }
         },
     )
-}
-
-/**
- * The format bar: each mark on the selection, or on what is typed next; a mark that is on shows in the brand colour.
- */
-@Composable
-private fun FormatBar(state: ComposerState) {
-    val tools =
-        listOf(
-            Triple(Mark.BOLD, Glyphs.Bold, R.string.compose_bold),
-            Triple(Mark.ITALIC, Glyphs.Italic, R.string.compose_italic),
-            Triple(Mark.UNDERLINE, Glyphs.Underline, R.string.compose_underline),
-            Triple(Mark.STRIKE, Glyphs.Strikethrough, R.string.compose_strike),
-            Triple(Mark.CODE, Glyphs.SquareCode, R.string.compose_code),
-        )
-    Row(modifier = Modifier.padding(horizontal = 4.dp).testTag("format-bar")) {
-        for ((mark, glyph, words) in tools) {
-            FormatTool(mark, glyph, stringResource(words), state)
-        }
-    }
-}
-
-@Composable
-private fun FormatTool(
-    mark: Mark,
-    glyph: ImageVector,
-    words: String,
-    state: ComposerState,
-) {
-    val on = state.isOn(mark)
-    val colors = MaterialTheme.colorScheme
-    IconToggleButton(
-        checked = on,
-        onCheckedChange = { state.toggle(mark) },
-        modifier = Modifier.size(40.dp).testTag("format-${mark.name.lowercase()}"),
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (on) colors.primaryContainer else colors.surface)
-                    .padding(6.dp),
-        ) {
-            Icon(
-                imageVector = glyph,
-                contentDescription = words,
-                tint = if (on) colors.primary else LocalTeamsPalette.current.mutedForeground,
-                modifier = Modifier.size(18.dp).width(18.dp).heightIn(max = 18.dp),
-            )
-        }
-    }
-}
-
-/** How the box draws its marks, mentions and links over the plain text. */
-private class ComposeStyles(
-    private val brand: androidx.compose.ui.graphics.Color,
-) {
-    fun of(state: ComposerState): VisualTransformation =
-        VisualTransformation { text ->
-            val styled =
-                AnnotatedString.Builder(text).apply {
-                    for (range in state.marks) {
-                        val end = range.end.toInt().coerceAtMost(text.length)
-                        addStyle(style(range.mark), range.start.toInt(), end)
-                    }
-                    for (link in state.links) {
-                        val end = link.end.toInt().coerceAtMost(text.length)
-                        val linked = SpanStyle(color = brand, textDecoration = TextDecoration.Underline)
-                        addStyle(linked, link.start.toInt(), end)
-                    }
-                    for (mention in state.mentions) {
-                        val end = mention.end.toInt().coerceAtMost(text.length)
-                        addStyle(SpanStyle(color = brand, fontWeight = FontWeight.SemiBold), mention.start.toInt(), end)
-                    }
-                }
-            TransformedText(styled.toAnnotatedString(), OffsetMapping.Identity)
-        }
-
-    private fun style(mark: Mark): SpanStyle =
-        when (mark) {
-            Mark.BOLD -> SpanStyle(fontWeight = FontWeight.Bold)
-            Mark.ITALIC -> SpanStyle(fontStyle = FontStyle.Italic)
-            Mark.UNDERLINE -> SpanStyle(textDecoration = TextDecoration.Underline)
-            Mark.STRIKE -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-            Mark.CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
-        }
 }

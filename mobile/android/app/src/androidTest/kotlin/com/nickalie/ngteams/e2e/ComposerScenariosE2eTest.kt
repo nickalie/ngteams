@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.espresso.Espresso
@@ -21,7 +22,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nickalie.ngteams.MainActivity
 import org.junit.FixMethodOrder
-import org.junit.Ignore
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +43,10 @@ private const val DRAFT_ROTATION = "A made-up draft before the rotation"
 
 private const val DRAFT_BACK = "A made-up draft before the back gesture"
 
+/** The first emoji of the picker, and its key. */
+private const val GRIN = "\uD83D\uDE03"
+private const val GRIN_KEY = "1f603_grinningfacewithbigeyes"
+
 /** The last message of the 1:1 chat with Sam when the keyboard test starts. */
 private const val NEWEST = "A made-up message at the end of the chat"
 
@@ -50,7 +54,8 @@ private const val NEWEST = "A made-up message at the end of the chat"
  * The parts of the box and of a message's actions that [ComposerE2eTest] does not do, each as a user does them: more
  * marks, a link and an emoji; no Edit or Delete on the peer's message; reaction chips that count each person and show a
  * skin tone; New message to one person; a message sent while the network is down that goes once when it comes back;
- * the keyboard, a rotation and the back gesture with a draft in the box.
+ * the keyboard, a rotation and the back gesture with a draft in the box; the lists, the quote, Insert link and the
+ * emoji picker.
  */
 @RunWith(AndroidJUnit4::class)
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
@@ -186,7 +191,6 @@ class ComposerScenariosE2eTest {
         }
     }
 
-    @Ignore("QA 936 round 1, Q1: a rotation empties the box")
     @Test
     fun g_aRotationKeepsTheDraft() {
         compose.openSamChat()
@@ -199,7 +203,6 @@ class ComposerScenariosE2eTest {
         check(kept.isSuccess) { "the box after the rotation holds \"${compose.boxText()}\"" }
     }
 
-    @Ignore("QA 936 round 1, Q2: the box is empty when the user opens the chat again")
     @Test
     fun h_theBackGestureKeepsTheDraft() {
         compose.openSamChat()
@@ -213,6 +216,55 @@ class ComposerScenariosE2eTest {
         compose.shot("composer-draft-after-back")
         check(kept.isSuccess) { "the box after the back gesture holds \"${compose.boxText()}\"" }
         compose.write("")
+    }
+
+    @Test
+    fun i_listsAQuoteALinkAndAnEmojiFromThePickerReachThePeer() {
+        compose.openSamChat()
+        compose.onNodeWithTag("composer-format").performClick()
+        compose.onNodeWithTag("format-bullets").performClick()
+        compose.write("A made-up first point\nA made-up second point")
+        compose.shot("composer-bullets")
+        compose.sendBox()
+        Harness.peerDoes("seen <ul><li>A made-up first point</li><li>A made-up second point</li></ul>")
+
+        compose.onNodeWithTag("format-numbers").performClick()
+        compose.write("A made-up first step\nA made-up second step")
+        compose.shot("composer-numbers")
+        compose.sendBox()
+        Harness.peerDoes("seen <ol><li>A made-up first step</li><li>A made-up second step</li></ol>")
+
+        compose.onNodeWithTag("format-quote").performClick()
+        compose.write("A made-up quoted line")
+        compose.shot("composer-quote")
+        compose.sendBox()
+        Harness.peerDoes("seen <blockquote><p>A made-up quoted line</p></blockquote>")
+
+        compose.write("Read ")
+        compose.onNodeWithTag("format-link").performClick()
+        compose.waitForTag("link-dialog")
+        compose.onNodeWithTag("link-text").performTextReplacement("the made-up plan")
+        compose.onNodeWithTag("link-address").performTextReplacement("example.com/made-up-plan")
+        compose.shot("composer-link-dialog")
+        compose.onNodeWithTag("link-insert").performClick()
+        compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == "Read the made-up plan" }
+        compose.shot("composer-link")
+        compose.sendBox()
+        Harness.peerDoes("seen <a href=\"https://example.com/made-up-plan\"")
+        Harness.peerDoes("seen >the made-up plan</a>")
+        compose.onNodeWithTag("composer-format").performClick()
+
+        compose.write("A made-up grin ")
+        compose.onNodeWithTag("composer-emoji").performClick()
+        compose.waitForTag("emoji-picker")
+        compose.shot("composer-emoji-picker")
+        compose.onNodeWithTag("pick-$GRIN_KEY").performClick()
+        compose.waitUntil(DRAFT_MILLIS) { compose.boxText() == "A made-up grin $GRIN" }
+        compose.shot("composer-emoji")
+        compose.sendBox()
+        Harness.peerDoes("seen A made-up grin $GRIN")
+        compose.waitUntil(SCENARIO_MILLIS) { compose.inChat("A made-up grin $GRIN") }
+        compose.shot("composer-sent-tools")
     }
 }
 

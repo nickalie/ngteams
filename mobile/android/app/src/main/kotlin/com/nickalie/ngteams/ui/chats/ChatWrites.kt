@@ -181,7 +181,7 @@ internal class ChatWrites(
                     .filter { it.mine }
                     .map { it.key }
                     .toSet()
-            ReactionPicker(mine, onPick = ::pick, onDismiss = { picking = null })
+            ReactionPicker(mine, onPick = { pick(it.key) }, onDismiss = { picking = null })
         }
         deleting?.let { DeleteDialog(onConfirm = ::delete, onDismiss = { deleting = null }) }
         warning?.let { note ->

@@ -467,7 +467,7 @@ class FakeChatView(
     var candidates = listOf(candidate("Sam Example"), candidate("Cleo Sea"))
 
     /** What [editDraft] loads. */
-    var loaded: Draft? = Draft("Thanks, I read it.", emptyList(), emptyList(), emptyList())
+    var loaded: Draft? = Draft("Thanks, I read it.", emptyList(), emptyList(), emptyList(), emptyList())
 
     override suspend fun send(
         draft: Draft,

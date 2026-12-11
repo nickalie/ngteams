@@ -8,6 +8,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.nickalie.ngteams.core.ffi.Candidate
 import com.nickalie.ngteams.core.ffi.Draft
+import com.nickalie.ngteams.core.ffi.LineKind
 import com.nickalie.ngteams.core.ffi.LinkRange
 import com.nickalie.ngteams.core.ffi.Mark
 import com.nickalie.ngteams.core.ffi.MarkRange
@@ -29,17 +30,18 @@ sealed interface Mode {
 }
 
 /** A range of the box's text (UTF-16 units, as the facade's draft counts them). */
-private data class Span(
+internal data class Span(
     val start: Int,
     val end: Int,
 )
 
 /**
- * What the compose box holds: its text and selection, and the ranges of its marks, mentions and links, as the
- * facade's [Draft] takes them. An edit of the text moves the ranges with it: a mark or a link keeps what is left of it
- * and takes what is typed inside it; a mention is one piece, so a delete that touches it deletes all of it, and a
- * change inside it makes it plain text. Text typed at a collapsed cursor takes the [typingMarks]: the marks of the
- * character before the cursor, or those that the format bar set there.
+ * What the compose box holds: its text and selection, the ranges of its marks, mentions and links, and the kind of each
+ * line, as the facade's [Draft] takes them. An edit of the text moves the ranges with it: a mark or a link keeps what
+ * is left of it and takes what is typed inside it; a mention is one piece, so a delete that touches it deletes all of
+ * it, and a change inside it makes it plain text. Text typed at a collapsed cursor takes the [typingMarks]: the marks
+ * of the character before the cursor, or those that the format bar set there. A new line in a list's item or a quote
+ * is of its kind; Enter on an empty one ends the list or the quote, as the desktop's editor does.
  */
 @Stable
 class ComposerState {
@@ -50,9 +52,13 @@ class ComposerState {
     var mentions by mutableStateOf(listOf<MentionRange>())
         private set
     var links by mutableStateOf(listOf<LinkRange>())
-        private set
+        internal set
     var typingMarks by mutableStateOf(setOf<Mark>())
         private set
+
+    /** The kind of each line; a line past its end is a paragraph. */
+    var kinds by mutableStateOf(listOf<LineKind>())
+        internal set
 
     /** The format bar shows. */
     var formatting by mutableStateOf(false)
@@ -69,7 +75,7 @@ class ComposerState {
     /** The box holds something to send and waits for no send. */
     val canSend: Boolean get() = !held && value.text.isNotBlank()
 
-    fun draft(): Draft = Draft(value.text, marks, mentions, links)
+    fun draft(): Draft = Draft(value.text, marks, mentions, links, kinds)
 
     /** Takes a change of the text field. */
     fun change(next: TextFieldValue) {
@@ -81,21 +87,33 @@ class ComposerState {
         }
         problem = null
         val shift = Shift.of(old, next.text, next.selection.max)
+        val ended = endedLine(old, next.text, shift, kinds)
         val touched = mentions.firstOrNull { it.span().overlaps(shift.removed) }
-        if (shift.inserted == 0 && touched != null) {
-            // a mention goes as one piece
-            val m = touched.span()
-            val start = minOf(m.start, shift.removed.start)
-            val end = maxOf(m.end, shift.removed.end)
-            mentions = mentions - touched
-            change(TextFieldValue(old.removeRange(start, end), TextRange(start)))
-            return
+        when {
+            ended != null -> {
+                kinds = withKind(kinds, ended..ended, LineKind.PARAGRAPH)
+                value = TextFieldValue(old, TextRange(shift.prefix))
+            }
+
+            shift.inserted == 0 && touched != null -> {
+                // a mention goes as one piece
+                val m = touched.span()
+                val start = minOf(m.start, shift.removed.start)
+                val end = maxOf(m.end, shift.removed.end)
+                mentions = mentions - touched
+                change(TextFieldValue(old.removeRange(start, end), TextRange(start)))
+            }
+
+            else -> {
+                val typed =
+                    typingMarks.map { MarkRange(shift.prefix.toUInt(), (shift.prefix + shift.inserted).toUInt(), it) }
+                marks = normalized(marks.mapNotNull { shift.mark(it) } + typed)
+                mentions = mentions.mapNotNull { shift.mention(it) }
+                links = links.mapNotNull { shift.link(it) }
+                kinds = shiftedKinds(old, next.text, shift, kinds)
+                value = next
+            }
         }
-        val typed = typingMarks.map { MarkRange(shift.prefix.toUInt(), (shift.prefix + shift.inserted).toUInt(), it) }
-        marks = normalized(marks.mapNotNull { shift.mark(it) } + typed)
-        mentions = mentions.mapNotNull { shift.mention(it) }
-        links = links.mapNotNull { shift.link(it) }
-        value = next
     }
 
     /**
@@ -165,6 +183,7 @@ class ComposerState {
         marks = draft.marks
         mentions = draft.mentions
         links = draft.links
+        kinds = draft.kinds
         typingMarks = emptySet()
         problem = null
     }
@@ -201,7 +220,7 @@ class ComposerState {
 
     /** Empties the box and ends a reply or an edit. */
     fun clear() {
-        load(Draft("", emptyList(), emptyList(), emptyList()))
+        load(Draft("", emptyList(), emptyList(), emptyList(), emptyList()))
         mode = Mode.New
     }
 
@@ -213,7 +232,7 @@ class ComposerState {
 }
 
 /** A change of the text: [removed] of the old text gave way to [inserted] characters at [prefix]. */
-private class Shift(
+internal class Shift(
     val prefix: Int,
     val removed: Span,
     val inserted: Int,
@@ -273,7 +292,57 @@ private class Shift(
 
 private fun MentionRange.span() = Span(start.toInt(), end.toInt())
 
-private fun Span.overlaps(other: Span) = start < other.end && other.start < end
+/** The line that Enter on an empty list item or quote line ends: it becomes a paragraph and no line is added. */
+private fun endedLine(
+    old: String,
+    new: String,
+    shift: Shift,
+    kinds: List<LineKind>,
+): Int? {
+    val typed = new.substring(shift.prefix, shift.prefix + shift.inserted)
+    val line = lineOf(old, shift.prefix)
+    val start = old.lastIndexOf('\n', shift.prefix - 1) + 1
+    val end = old.indexOf('\n', shift.prefix).let { if (it < 0) old.length else it }
+    val emptyBlock = kinds.kindAt(line) != LineKind.PARAGRAPH && old.substring(start, end).isBlank()
+    return line.takeIf { typed == "\n" && shift.removed.start == shift.removed.end && emptyBlock }
+}
+
+/** The kinds of the lines of [new], which [shift] made of [old]: a line split keeps its kind in each part. */
+private fun shiftedKinds(
+    old: String,
+    new: String,
+    shift: Shift,
+    kinds: List<LineKind>,
+): List<LineKind> {
+    val line = lineOf(old, shift.removed.start)
+    val removed = old.substring(shift.removed.start, shift.removed.end).count { it == '\n' }
+    val added = new.substring(shift.prefix, shift.prefix + shift.inserted).count { it == '\n' }
+    val lines = old.count { it == '\n' } + 1
+    val next =
+        (0 until line).map(kinds::kindAt) +
+            List(added + 1) { kinds.kindAt(line) } +
+            (line + removed + 1 until lines).map(kinds::kindAt)
+    return next.dropLastWhile { it == LineKind.PARAGRAPH }
+}
+
+/** The line of [text] that [offset] is on. */
+internal fun lineOf(
+    text: String,
+    offset: Int,
+): Int = (0 until offset.coerceAtMost(text.length)).count { text[it] == '\n' }
+
+/** [kinds] with each of [lines] of [kind], the paragraphs at its end left out. */
+internal fun withKind(
+    kinds: List<LineKind>,
+    lines: IntRange,
+    kind: LineKind,
+): List<LineKind> {
+    val next = MutableList(maxOf(kinds.size, lines.last + 1)) { kinds.kindAt(it) }
+    for (line in lines) next[line] = kind
+    return next.dropLastWhile { it == LineKind.PARAGRAPH }
+}
+
+internal fun Span.overlaps(other: Span) = start < other.end && other.start < end
 
 private fun MarkRange.covers(at: Int) = start.toInt() <= at && at < end.toInt()
 

@@ -274,7 +274,7 @@ fn a_sent_message_loads_back_as_the_same_draft() {
 #[test]
 fn a_draft_does_not_load_what_the_box_cannot_hold() {
     let none = HashMap::new();
-    assert!(draft_of(&parse_html("<ul><li>a</li></ul>"), &none).is_none());
+    assert!(draft_of(&parse_html("<ul><li>a<ul><li>b</li></ul></li></ul>"), &none).is_none());
     assert!(draft_of(&parse_html("<p><span style=\"color:#ff0000\">red</span></p>"), &none).is_none());
     let mention = r#"<p><span itemscope itemtype="http://schema.skype.com/Mention" itemid="0">Sam</span></p>"#;
     assert!(draft_of(&parse_html(mention), &none).is_none());
@@ -331,4 +331,74 @@ fn an_at_that_starts_a_word_opens_the_picker() {
     }];
     assert_eq!(mention_query(&crossed, 5), None);
     assert_eq!(mention_query(&crossed, 15).map(|found| found.at), Some(13));
+}
+
+fn kinded(text: &str, kinds: &[LineKind]) -> Draft {
+    Draft {
+        kinds: kinds.to_vec(),
+        ..draft(text)
+    }
+}
+
+#[test]
+fn next_lines_of_a_list_kind_are_one_list_and_quote_lines_one_quote() {
+    use LineKind::{Bullet, Numbered, Paragraph, Quote};
+    assert_eq!(
+        html(&kinded(
+            "Plan\none\ntwo\nfirst\n\nsaid\nso",
+            &[Paragraph, Bullet, Bullet, Numbered, Numbered, Quote, Quote]
+        )),
+        "<p>Plan</p><ul><li>one</li><li>two</li></ul><ol><li>first</li><li>&nbsp;</li></ol>\
+         <blockquote><p>said</p><p>so</p></blockquote>"
+    );
+    // a line past the kinds is a paragraph, and blank lines at either end are left out, also of a list
+    assert_eq!(
+        html(&kinded("\na\nb", &[Bullet, Bullet])),
+        "<ul><li>a</li></ul><p>b</p>"
+    );
+}
+
+#[test]
+fn a_list_and_a_quote_load_back_as_the_same_draft() {
+    use LineKind::{Bullet, Numbered, Paragraph, Quote};
+    let mut sent = kinded(
+        "Plan\none\ntwo\nfirst\nsaid\nso\nend",
+        &[Paragraph, Bullet, Bullet, Numbered, Quote, Quote],
+    );
+    sent.marks = vec![MarkRange {
+        start: 5,
+        end: 8,
+        mark: Mark::Bold,
+    }];
+    let text = message_of(&sent, &[]).ok().flatten().unwrap_or_else(|| unreachable!());
+    let (loaded, _) = draft_of(&parse_html(text.html()), &HashMap::new()).unwrap_or_else(|| unreachable!());
+    assert_eq!(loaded, sent);
+}
+
+#[test]
+fn a_list_item_or_a_quote_in_another_form_loads_as_one_line_or_not_at_all() {
+    use LineKind::{Bullet, Quote};
+    let none = HashMap::new();
+    let (item, _) = draft_of(&parse_html("<ul><li><p>a</p></li></ul>"), &none).unwrap_or_else(|| unreachable!());
+    assert_eq!(item, kinded("a", &[Bullet]));
+    let (quote, _) = draft_of(&parse_html("<blockquote>said</blockquote>"), &none).unwrap_or_else(|| unreachable!());
+    assert_eq!(quote, kinded("said", &[Quote]));
+    for html in [
+        "<ul><li>a<ul><li>b</li></ul></li></ul>",
+        "<ol start=\"3\"><li>a</li></ol>",
+        "<ul><li>a<br>b</li></ul>",
+        "<blockquote><ul><li>a</li></ul></blockquote>",
+        "<blockquote>a<br>b</blockquote>",
+    ] {
+        assert!(draft_of(&parse_html(html), &none).is_none(), "{html}");
+    }
+}
+
+#[test]
+fn a_typed_link_address_gets_the_desktop_s_scheme() {
+    assert_eq!(
+        link_address(" example.test/a ").as_deref(),
+        Some("https://example.test/a")
+    );
+    assert_eq!(link_address("javascript:alert(1)"), None);
 }

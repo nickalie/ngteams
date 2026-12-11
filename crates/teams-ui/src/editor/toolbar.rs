@@ -22,6 +22,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{Disableable as _, Selectable as _, Sizable as _, Size};
+pub use teams_app::compose::link_address;
 use teams_proto::chat::{FontSize, Marks, Rgb};
 
 use super::doc::Kind;
@@ -30,7 +31,6 @@ use crate::chat_view::measured;
 use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
 use crate::keyboard;
 use crate::l10n::tr;
-use crate::rich_text;
 use crate::theme::{self, Palette};
 
 /// Teams' font colours: its name for each and the hex it writes.
@@ -924,26 +924,6 @@ impl FormatBar {
     }
 }
 
-/// The address a link is made to: as typed with a scheme the renderer opens (`http`, `https`, `mailto`), an address
-/// with `@` and no scheme a `mailto:` one, any other `https://`; `None` when nothing was typed or it names another
-/// scheme.
-#[must_use]
-pub fn link_address(typed: &str) -> Option<String> {
-    if typed.is_empty() || typed.chars().any(char::is_whitespace) {
-        return None;
-    }
-    if rich_text::opens(typed) {
-        return Some(typed.to_owned());
-    }
-    if typed.contains("://") || typed.to_ascii_lowercase().starts_with("javascript:") {
-        return None;
-    }
-    if typed.contains('@') && !typed.contains('/') {
-        return Some(format!("mailto:{typed}"));
-    }
-    Some(format!("https://{typed}"))
-}
-
 impl Render for FormatBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::current(cx);
@@ -1016,18 +996,5 @@ mod tests {
     #[test]
     fn a_bar_with_no_room_keeps_no_tool() {
         assert_eq!(kept(Some(px(40.0)), rem(), true), 0);
-    }
-
-    #[test]
-    fn a_link_s_address_gets_a_scheme_the_renderer_opens() {
-        assert_eq!(link_address("example.com/a").as_deref(), Some("https://example.com/a"));
-        assert_eq!(
-            link_address("http://example.com").as_deref(),
-            Some("http://example.com")
-        );
-        assert_eq!(link_address("me@example.com").as_deref(), Some("mailto:me@example.com"));
-        assert_eq!(link_address("javascript:alert(1)"), None);
-        assert_eq!(link_address("ftp://example.com"), None);
-        assert_eq!(link_address(""), None);
     }
 }

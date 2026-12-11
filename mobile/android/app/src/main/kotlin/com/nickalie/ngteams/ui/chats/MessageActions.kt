@@ -258,14 +258,17 @@ private fun ReactionCell(
 
 /**
  * Every reaction Teams offers, in its categories under their titles, as the desktop's picker: a reaction that the
- * account set on the message is ringed, and picking it takes it back.
+ * account set on the message is ringed, and picking it takes it back. The box's Emoji opens it as its emoji picker
+ * ([title], [tag]), as the desktop's Emoji embeds its reaction picker.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun ReactionPicker(
     marked: Set<String>,
-    onPick: (String) -> Unit,
+    onPick: (ReactionChoice) -> Unit,
     onDismiss: () -> Unit,
+    title: String = stringResource(R.string.reactions_title),
+    tag: String = "reaction-picker",
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
@@ -274,10 +277,10 @@ internal fun ReactionPicker(
         onDismissRequest = onDismiss,
         sheetState = sheet,
         containerColor = colors.surface,
-        modifier = Modifier.testTag("reaction-picker"),
+        modifier = Modifier.testTag(tag),
     ) {
         Text(
-            text = stringResource(R.string.reactions_title),
+            text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = colors.onSurface,
@@ -303,7 +306,7 @@ internal fun ReactionPicker(
                 }
                 items(category.reactions, key = { "${category.title}-${it.key}" }) { choice ->
                     Box(modifier = Modifier.padding(2.dp), contentAlignment = Alignment.Center) {
-                        ReactionCell(choice, marked = choice.key in marked, onPick = { onPick(choice.key) })
+                        ReactionCell(choice, marked = choice.key in marked, onPick = { onPick(choice) })
                     }
                 }
             }

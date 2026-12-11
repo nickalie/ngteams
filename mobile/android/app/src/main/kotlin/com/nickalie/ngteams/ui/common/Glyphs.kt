@@ -113,6 +113,39 @@ object Glyphs {
     val Clock = lucide("clock", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M12 6v6l4 2")
     val Minus = lucide("minus", "M5 12h14")
     val X = lucide("x", "M18 6 6 18", "m6 6 12 12")
+    val List = lucide("list", "M3 5h.01", "M3 12h.01", "M3 19h.01", "M8 5h13", "M8 12h13", "M8 19h13")
+    val ListOrdered =
+        lucide(
+            "list-ordered",
+            "M11 5h10",
+            "M11 12h10",
+            "M11 19h10",
+            "M4 4h1v5",
+            "M4 9h2",
+            "M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02",
+        )
+    val Quote =
+        lucide(
+            "quote",
+            "M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2" +
+                "a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+            "M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2" +
+                "a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z",
+        )
+    val Link =
+        lucide(
+            "link",
+            "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+            "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+        )
+    val Emoji =
+        lucide(
+            "face-slightly-smiling",
+            "M15 10V9",
+            "M16.472 15a6 6 0 01-8.943 0",
+            "M9 10V9",
+            "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0",
+        )
     val Image =
         lucide(
             "image",

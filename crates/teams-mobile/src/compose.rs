@@ -1,17 +1,23 @@
 //! The compose box's text as a message's, and back, as the desktop's box sends it (`teams_ui::compose`).
 //!
-//! - **A draft** ([`Draft`]) is what the phone's box holds: its text, and the ranges of its marks, its mentions (each
-//!   by the MRI that the picker put in it, never read from typed text) and its links. A range counts in UTF-16 units,
+//! - **A draft** ([`Draft`]) is what the phone's box holds: its text, the ranges of its marks, its mentions (each
+//!   by the MRI that the picker put in it, never read from typed text) and its links, and the kind of each line
+//!   ([`LineKind`]: a paragraph, a bulleted or a numbered list's item, a quote's line). A range counts in UTF-16 units,
 //!   as a Kotlin string does.
-//! - **Sent** ([`message_of`]): each line a paragraph, the blank lines at either end left out, as the desktop's
-//!   editor writes them (`teams_ui::editor::convert`): a space after a space, or at a line's edge, is a no-break space;
-//!   an empty line between is `<p>&nbsp;</p>`. A web address that is not a link yet is made one, as Teams' box makes
-//!   one. `teams-proto`'s [`MessageText`] renders the HTML, the mentions and a reply's quote from that one value.
+//! - **Sent** ([`message_of`]): each paragraph line a paragraph, the blank lines at either end left out, as the
+//!   desktop's editor writes them (`teams_ui::editor::convert`): a space after a space, or at a line's edge, is a
+//!   no-break space; an empty line between is `<p>&nbsp;</p>`. Next lines of one list kind are one list, each line an
+//!   item; next quote lines are one quote, each line a paragraph in it. A web address that is not a link yet is made
+//!   one, as Teams' box makes one. `teams-proto`'s [`MessageText`] renders the HTML, the mentions and a reply's quote
+//!   from that one value.
+//! - **A link's address** ([`link_address`]): the desktop's rule for what the format bar's Link makes of a typed
+//!   address (`teams_app::compose::link_address`).
 //! - **A reply** ([`quote_of`]): the quoted message's id, sender, sender's name, time and a one-line preview of its
 //!   text, sent as the captured reply's quote, by the rules that the desktop shares (`teams_app::compose`).
 //! - **An edit** ([`draft_of`]): the message's text loaded back as a draft with its marks, mentions and links, its
-//!   reply's quote kept as it was. A text with other formats (lists, headings, colours, code blocks, pictures) is not
-//!   loaded, so an edit never drops what the box cannot show.
+//!   reply's quote kept as it was, a flat list's items and a plain quote's lines as lines of their kind. A text with
+//!   other formats (nested lists, headings, colours, code blocks, pictures) is not loaded, so an edit never drops what
+//!   the box cannot show.
 //! - **The mention picker** ([`mention_query`]): an `@` that starts a word, on the cursor's line, at most
 //!   [`MENTION_QUERY_MAX`] characters back, and with no mention between it and the cursor, opens it.
 
@@ -20,7 +26,7 @@ use std::collections::HashMap;
 pub use teams_app::compose::rich_text_of;
 use teams_app::compose::{MENTION_QUERY_MAX, is_kept_quote, quote_line, quote_time};
 use teams_proto::Mri;
-use teams_proto::chat::{ComposeError, Marks, MessageText, Node, Quote, RichText, find_links};
+use teams_proto::chat::{ComposeError, List, Marks, MessageText, Node, Quote, RichText, find_links};
 use teams_store::Message;
 
 use crate::rich::Mark;
@@ -32,6 +38,21 @@ pub struct Draft {
     pub marks: Vec<MarkRange>,
     pub mentions: Vec<MentionRange>,
     pub links: Vec<LinkRange>,
+    /// The kind of each line, in order; a line past its end is a paragraph.
+    pub kinds: Vec<LineKind>,
+}
+
+/// What a line of a draft is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Enum)]
+pub enum LineKind {
+    #[default]
+    Paragraph,
+    /// An item of a bulleted list.
+    Bullet,
+    /// An item of a numbered list.
+    Numbered,
+    /// A line of a quote.
+    Quote,
 }
 
 /// A mark over `start..end` of a draft's text (UTF-16 units).
@@ -63,6 +84,13 @@ pub struct LinkRange {
 pub struct MentionQuery {
     pub at: u32,
     pub query: String,
+}
+
+/// The address that the format bar's Link makes of `typed` (see the module docs); `None` when it makes none.
+#[uniffi::export]
+#[must_use]
+pub fn link_address(typed: &str) -> Option<String> {
+    teams_app::compose::link_address(typed.trim())
 }
 
 /// The mention typed before `cursor` in `draft` (see the module docs); `None` when no `@` opens the picker.
@@ -158,7 +186,7 @@ pub fn message_of(draft: &Draft, quotes: &[Node]) -> Result<Option<MessageText>,
     .map(Some)
 }
 
-/// The paragraphs of `draft`, and the MRI each of its mentions names by its `item_id` (`0`, `1`, … in order).
+/// The blocks of `draft`, and the MRI each of its mentions names by its `item_id` (`0`, `1`, … in order).
 fn nodes_of(draft: &Draft) -> (Vec<Node>, Vec<(String, Mri)>) {
     let chars = Chars::of(&draft.text);
     let covers = covers(draft, &chars);
@@ -169,15 +197,35 @@ fn nodes_of(draft: &Draft) -> (Vec<Node>, Vec<(String, Mri)>) {
     let (Some(first), Some(last)) = (lines.iter().position(shown), lines.iter().rposition(shown)) else {
         return (Vec::new(), Vec::new());
     };
+    let kind = |index: usize| draft.kinds.get(index).copied().unwrap_or_default();
     let mut mentioned = Vec::new();
     let mut nodes = Vec::new();
-    for &(start, end) in &lines[first..=last] {
-        let text = spaced(&chars.chars[start..end]);
-        let mut children = line_nodes(draft, &text, &covers[start..end], &mut mentioned);
-        if children.is_empty() {
-            children.push(plain("\u{a0}"));
+    let mut index = first;
+    while index <= last {
+        let end = (index..=last)
+            .find(|&next| kind(next) != kind(index))
+            .unwrap_or(last + 1);
+        let lines = lines[index..end].iter().map(|&(start, end)| {
+            let text = spaced(&chars.chars[start..end]);
+            let mut children = line_nodes(draft, &text, &covers[start..end], &mut mentioned);
+            if children.is_empty() {
+                children.push(plain("\u{a0}"));
+            }
+            children
+        });
+        match kind(index) {
+            LineKind::Paragraph => nodes.extend(lines.map(Node::Paragraph)),
+            LineKind::Bullet | LineKind::Numbered => nodes.push(Node::List(List {
+                ordered: kind(index) == LineKind::Numbered,
+                start: 1,
+                items: lines.collect(),
+            })),
+            LineKind::Quote => nodes.push(Node::Quote(Quote {
+                body: lines.map(Node::Paragraph).collect(),
+                ..Quote::default()
+            })),
         }
-        nodes.push(Node::Paragraph(children));
+        index = end;
     }
     (nodes, mentioned)
 }
@@ -377,22 +425,53 @@ pub fn draft_of(text: &RichText, mentioned: &HashMap<String, String>) -> Option<
     let mut loader = Loader {
         draft: Draft::default(),
         length: 0,
+        line: 0,
         mentioned,
     };
-    let mut first = true;
     for node in &rest {
-        let Node::Paragraph(children) = node else {
-            return None;
-        };
-        if !first {
-            loader.push("\n");
-        }
-        first = false;
-        for child in children {
-            loader.inline(child, None)?;
+        match node {
+            Node::Paragraph(children) => loader.line(LineKind::Paragraph, children, true)?,
+            Node::List(List {
+                ordered,
+                start: 1,
+                items,
+            }) => {
+                let kind = if *ordered { LineKind::Numbered } else { LineKind::Bullet };
+                for item in items {
+                    loader.line(kind, item_line(item)?, false)?;
+                }
+            }
+            Node::Quote(quote) => {
+                for line in quote_lines(&quote.body)? {
+                    loader.line(LineKind::Quote, line, false)?;
+                }
+            }
+            _ => return None,
         }
     }
     Some((loader.draft, quotes))
+}
+
+/// What a list's item holds on its one line: its inline nodes, or those of its one paragraph.
+fn item_line(item: &[Node]) -> Option<&[Node]> {
+    match item {
+        [Node::Paragraph(children)] => Some(children),
+        _ if item.iter().all(|node| !node.is_block()) => Some(item),
+        _ => None,
+    }
+}
+
+/// A plain quote's lines: each paragraph of its body, or its inline nodes as one line.
+fn quote_lines(body: &[Node]) -> Option<Vec<&[Node]>> {
+    if body.iter().all(|node| !node.is_block()) {
+        return Some(vec![body]);
+    }
+    body.iter()
+        .map(|node| match node {
+            Node::Paragraph(children) => Some(children.as_slice()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A draft as a text's nodes load into it.
@@ -400,10 +479,40 @@ struct Loader<'a> {
     draft: Draft,
     /// The draft's length in UTF-16 units.
     length: u32,
+    /// How many lines the draft has.
+    line: usize,
     mentioned: &'a HashMap<String, String>,
 }
 
 impl Loader<'_> {
+    /// Loads `children` as the next line, of `kind`; a break in it starts another line only where `breaks` says so,
+    /// as a list's item is one line.
+    fn line(&mut self, kind: LineKind, children: &[Node], breaks: bool) -> Option<()> {
+        if self.line > 0 {
+            self.push("\n");
+        }
+        self.line += 1;
+        self.kind(kind);
+        for child in children {
+            if !breaks && matches!(child, Node::Break) {
+                return None;
+            }
+            self.inline(child, None)?;
+        }
+        Some(())
+    }
+
+    /// Sets the kind of the last line, the lines before it paragraphs unless set.
+    fn kind(&mut self, kind: LineKind) {
+        if kind == LineKind::Paragraph {
+            return;
+        }
+        self.draft.kinds.resize(self.line, LineKind::Paragraph);
+        if let Some(last) = self.draft.kinds.last_mut() {
+            *last = kind;
+        }
+    }
+
     fn push(&mut self, text: &str) -> (u32, u32) {
         let text = text.replace('\u{a0}', " ");
         let start = self.length;
@@ -434,6 +543,7 @@ impl Loader<'_> {
             }
             Node::Break => {
                 self.push("\n");
+                self.line += 1;
             }
             Node::Mention { item_id, text } if link.is_none() => {
                 let (start, end) = self.push(text);

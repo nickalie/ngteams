@@ -28,9 +28,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The writes of an open chat in each theme of the desktop: a formatted draft with the format bar, the @mention picker,
- * a reply and an edit in the box, reactions and a failed post under their messages, a message's sheet, every
- * reaction, the question before a delete, and New message.
+ * The writes of an open chat in each theme of the desktop: a formatted draft with the format bar, a draft with a list
+ * and a quote, the @mention picker, a reply and an edit in the box, reactions and a failed post under their messages,
+ * a message's sheet, every reaction, the question before a delete, and New message.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -68,6 +68,21 @@ class ComposerShotTest(
         compose.onNodeWithTag("format-bar").assertIsDisplayed()
         compose.onNodeWithTag("message-send-again").assertIsDisplayed()
         compose.onNodeWithTag("chat").captureRoboImage("src/test/screenshots/composer-formatted_$key.png")
+    }
+
+    @Test
+    fun lists() {
+        chat()
+        compose.onNodeWithTag("composer-format").performClick()
+        compose.onNodeWithTag("composer-text").performTextInput("A made-up plan")
+        compose.onNodeWithTag("format-bullets").performClick()
+        compose.onNodeWithTag("composer-text").performTextInput("\nthe second step")
+        compose.onNodeWithTag("composer-text").performTextInput("\n")
+        compose.onNodeWithTag("composer-text").performTextInput("\n")
+        compose.onNodeWithTag("format-quote").performClick()
+        compose.onNodeWithTag("composer-text").performTextInput("as it was said")
+        compose.onNodeWithTag("format-quote").assertIsDisplayed()
+        compose.onNodeWithTag("chat").captureRoboImage("src/test/screenshots/composer-lists_$key.png")
     }
 
     @Test

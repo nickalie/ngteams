@@ -314,7 +314,9 @@ download path; older messages as the list nears its top; "Jump to newest"; and t
 at its newest message, the read receipt goes (if its switch of the first run is on). The facade makes the rows, the
 items, the words and the times (`AccountSession::chats`, `AccountSession::open_chat`, `teams_app::chat_text`), and a
 message's rich text comes as flat blocks of styled spans (`teams_mobile::rich`): the app only draws them. A change of the
-account reads the list and the open chat again.
+account reads the list and the open chat again. The box of each chat keeps its draft (its text, formats, and reply or
+edit) while another chat or the list shows and over a new activity, in memory only, as the desktop's box does
+(`KeptDrafts`).
 
 The minimum is Android 10 (API 29), the target SDK is 36 and the compile SDK is 37. Build it with JDK 21, the
 Android SDK (default `~/Android/Sdk`, or `ANDROID_HOME`), its NDK (`ANDROID_NDK_HOME`, default the newest one under
@@ -344,10 +346,10 @@ into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-
 forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
 (`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`),
 an open chat (`chat_<theme>.png`), the header of a muted chat (`chat-header-muted_<theme>.png`), and the writes of a chat:
-a formatted draft, the mention picker, a reply and an edit in the box (`composer-*_<theme>.png`), a message's sheet,
-the reaction picker and the question before a delete (`message-sheet_<theme>.png`, `reaction-picker_<theme>.png`,
-`message-delete_<theme>.png`), and New message (`new-chat_<theme>.png`). `test` and `check` run the unit tests of the
-debug variants
+a formatted draft, a draft with a list and a quote, the mention picker, a reply and an edit in the box
+(`composer-*_<theme>.png`), a message's sheet, the reaction picker and the question before a delete
+(`message-sheet_<theme>.png`, `reaction-picker_<theme>.png`, `message-delete_<theme>.png`), and New message
+(`new-chat_<theme>.png`). `test` and `check` run the unit tests of the debug variants
 only. The release variants have unit tests only because the Compose Preview tasks of AGP need them. A plain test run compares the shots with these goldens. After a
 change to what the app shows, record them again with `scripts/build-android.sh :app:recordRoborazziGithubDebug`,
 look at each shot, and commit them.
@@ -472,8 +474,8 @@ The tests run in this order, and each class goes on from the app data of the cla
   server answers. The sheet of the peer's message has no Edit and no Delete. A chip counts the reactions of each
   person and shows a skin tone. New message to one person opens a new 1:1 chat, and to Sam opens the chat that
   exists. A message sent while the gate is closed shows "Waiting to send", and after `unblock` the peer gets it
-  once. The keyboard keeps the newest message in view. Two tests are ignored until the box keeps its draft after a
-  rotation and after the back gesture.
+  once. The keyboard keeps the newest message in view. A rotation and the back gesture keep the draft in the box.
+  A bulleted and a numbered list, a quote, a link from Insert link and an emoji from the picker reach the peer.
 - `QueuedSendE2eTest`: the gate blocks the server, and a message sent then waits in the outbox under its bubble. The
   class ends, and its process ends with the message unsent.
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process

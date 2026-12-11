@@ -5,6 +5,7 @@
 //!   captured reply named it) and its text on one line, at most [`PREVIEW_MAX`] characters, what it quotes left out;
 //!   a message whose text a policy withheld is quoted by its notice, as anyone but its sender reads it.
 //! - **An edit** ([`is_kept_quote`]): a reply's and a forward's quote stay as they were, sent again before the text.
+//! - **A link's address** ([`link_address`]): what the format bar's Link makes of a typed address.
 
 use std::time::Duration;
 
@@ -89,4 +90,28 @@ pub fn one_line_of(text: RichText) -> String {
     let mut cut: String = line.chars().take(PREVIEW_MAX).collect();
     cut.push('…');
     cut
+}
+
+/// The address a link is made to: as typed with a scheme the renderer opens (`http`, `https`, `mailto`), an address
+/// with `@` and no scheme a `mailto:` one, any other `https://`; `None` when nothing was typed or it names another
+/// scheme.
+#[must_use]
+pub fn link_address(typed: &str) -> Option<String> {
+    if typed.is_empty() || typed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = typed.to_ascii_lowercase();
+    if ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Some(typed.to_owned());
+    }
+    if typed.contains("://") || lower.starts_with("javascript:") {
+        return None;
+    }
+    if typed.contains('@') && !typed.contains('/') {
+        return Some(format!("mailto:{typed}"));
+    }
+    Some(format!("https://{typed}"))
 }
