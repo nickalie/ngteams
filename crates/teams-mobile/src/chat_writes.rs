@@ -14,8 +14,8 @@
 //! - **Mentions** ([`ChatView::mention_candidates`]): the chat's work accounts (the account left out) whose name holds what
 //!   was typed after `@`, at most [`PICKER_MAX`], each with their presence, then Everyone in a group chat of at most
 //!   [`EVERYONE_MAX_MEMBERS`] people, as the web client's picker lists them. In a team's channel (or a post's thread
-//!   in one), the people are the team's for a standard channel and the channel's own for a private or a shared one, as
-//!   on the desktop, and after them the channel and its team, by their names, when the name or the word "channel" or
+//!   in one), the people are the team's for a standard channel; a private or a shared one offers none, because
+//!   the engine keeps no channel's members yet (`docs/backlog/private-channel-members.md`); and after them the channel and its team, by their names, when the name or the word "channel" or
 //!   "team" holds what was typed.
 //! - **In a channel** a post goes to the channel, a thread's reply to its post's reply chain, each with its mentions of
 //!   the channel and of its team ([`crate::compose::message_in`]).
@@ -31,7 +31,7 @@ use std::time::Instant;
 pub use teams_app::compose::{EVERYONE_LABEL, EVERYONE_MAX_MEMBERS, PICKER_MAX, TYPING_EVERY};
 use teams_app::compose::{NAME_POLL, NAME_WAIT};
 use teams_core::Transient;
-use teams_core::engine::Action;
+use teams_core::engine::{Action, EngineRequests};
 use teams_proto::chat::{ComposeError, EVERYONE_MENTION_NAME, MessageText};
 use teams_proto::is_group_chat_id;
 use teams_store::{Message, OutboxState};
@@ -164,28 +164,31 @@ impl ChatView {
     }
 
     /// The people the picker may offer here, each with the name that a read gave: a standard channel's are its
-    /// team's (the engine keeps no channel's members), read from the service once per view, else the conversation's
-    /// members, named by a lookup.
+    /// team's (the engine keeps no channel's members), else the conversation's members, named by a lookup.
     async fn people(&self, channel: Option<&ChannelInfo>) -> Result<Vec<Offered>, MobileError> {
         if let Some(channel) = channel.filter(|channel| channel.kind == ChannelKind::Standard) {
-            if let Some(roster) = self.roster.lock().unwrap_or_else(PoisonError::into_inner).clone() {
-                return Ok(roster);
-            }
-            let roster: Vec<_> = self
-                .requests
-                .team_roster(channel.team.clone())
-                .await?
-                .into_iter()
-                .map(|member| {
-                    let name = Some(member.name).filter(|name| !name.trim().is_empty());
-                    (member.mri, name)
-                })
-                .collect();
-            *self.roster.lock().unwrap_or_else(PoisonError::into_inner) = Some(roster.clone());
-            return Ok(roster);
+            return self.team_people(channel.team.clone()).await;
         }
         let members = self.requests.members(self.conversation.clone()).await?;
         Ok(members.into_iter().map(|member| (member.mri, None)).collect())
+    }
+
+    /// The team's roster, read from the service once per view. The read runs detached and concurrent queries share
+    /// it, because the box cancels a query at each edit. An empty roster is a failed read (a team has an owner), so it
+    /// is not kept.
+    async fn team_people(&self, team: String) -> Result<Vec<Offered>, MobileError> {
+        let requests = self.requests.clone();
+        let roster = Arc::clone(&self.roster);
+        let read = self
+            .teller
+            .runtime
+            .spawn(async move { roster.get_or_try_init(|| read_roster(&requests, team)).await.cloned() });
+        match read.await {
+            Ok(Ok(roster)) => Ok(roster),
+            Ok(Err(None)) => Ok(Vec::new()),
+            Ok(Err(Some(error))) => Err(error),
+            Err(_) => Err(MobileError::Stopped),
+        }
     }
 
     /// The reactions of `messages`, the account's writes on them and its posts not in the store yet
@@ -514,4 +517,22 @@ pub(crate) fn first_message(draft: &Draft) -> Result<MessageText, MobileError> {
     message_of(draft, &[])
         .map_err(|error| refused(&error))?
         .ok_or_else(empty)
+}
+
+/// `team`'s people with the names that the roster gave; `Err(None)` when the read gave nobody.
+async fn read_roster(requests: &EngineRequests, team: String) -> Result<Vec<Offered>, Option<MobileError>> {
+    let roster: Vec<Offered> = requests
+        .team_roster(team)
+        .await
+        .map_err(|error| Some(error.into()))?
+        .into_iter()
+        .map(|member| {
+            let name = Some(member.name).filter(|name| !name.trim().is_empty());
+            (member.mri, name)
+        })
+        .collect();
+    if roster.is_empty() {
+        return Err(None);
+    }
+    Ok(roster)
 }

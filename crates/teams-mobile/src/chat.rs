@@ -353,8 +353,8 @@ pub struct ChatView {
     pub(crate) place: Place,
     /// A channel's team and name, once the stored teams named them.
     found: Mutex<Option<ChannelInfo>>,
-    /// A standard channel's team roster, once the mention picker read it.
-    pub(crate) roster: Mutex<Option<Vec<crate::chat_writes::Offered>>>,
+    /// A standard channel's team roster, once a read gave one.
+    pub(crate) roster: Arc<tokio::sync::OnceCell<Vec<crate::chat_writes::Offered>>>,
     held: Arc<Mutex<Held>>,
 }
 
@@ -380,7 +380,7 @@ impl ChatView {
             teller,
             place,
             found: Mutex::new(None),
-            roster: Mutex::new(None),
+            roster: Arc::default(),
             held: Arc::default(),
         }
     }
@@ -623,9 +623,7 @@ impl ChatView {
         let (mut shown, mut others): (Vec<Message>, Vec<Message>) = messages
             .into_iter()
             .partition(|message| self.place.shows(message, &roots));
-        if self.place != Place::Channel {
-            others.clear();
-        }
+        others.retain(|message| self.place == Place::Channel && !message.message_type.starts_with(THREAD_EVENT));
         // a channel's replies are not shown, but their senders name the summaries under the posts
         let names = self.names(shown.iter().chain(&others)).await;
         self.watch_senders(&shown).await;
