@@ -58,7 +58,7 @@ pub const SENDERS_WATCHED: usize = 8;
 /// The most repliers a post's summary shows, as the desktop's (`teams_ui::chat_view::channel::REPLIERS`).
 pub const REPLIERS: usize = 3;
 /// The prefix of the types of a thread's own events (`ThreadActivity/AddMember`, …).
-pub(crate) const THREAD_EVENT: &str = "ThreadActivity/";
+const THREAD_EVENT: &str = "ThreadActivity/";
 /// The title of a post's thread: the desktop's words.
 pub const THREAD_TITLE: &str = "Thread";
 
@@ -622,8 +622,11 @@ impl ChatView {
         let newest_read = messages.first().map(|message| message.id.clone());
         let (mut shown, mut others): (Vec<Message>, Vec<Message>) = messages
             .into_iter()
+            .filter(|message| self.place.holds(message))
             .partition(|message| self.place.shows(message, &roots));
-        others.retain(|message| self.place == Place::Channel && !message.message_type.starts_with(THREAD_EVENT));
+        if self.place != Place::Channel {
+            others.clear();
+        }
         // a channel's replies are not shown, but their senders name the summaries under the posts
         let names = self.names(shown.iter().chain(&others)).await;
         self.watch_senders(&shown).await;
@@ -751,20 +754,25 @@ impl ChatView {
 }
 
 impl Place {
-    /// Whether the view shows `message`: a chat every one; a channel its posts; a thread its post and its replies. A
-    /// channel's own events are no posts: the web client reads a channel with `filterSystemMessage=true`.
+    /// Whether the view holds `message` at all: a chat every one; a channel and its threads none of the channel's own
+    /// events, because the web client reads a channel with `filterSystemMessage=true`.
+    fn holds(&self, message: &Message) -> bool {
+        *self == Place::Chat || !message.message_type.starts_with(THREAD_EVENT)
+    }
+
+    /// Whether the view shows `message` that it holds: a chat every one; a channel its posts; a thread its post and
+    /// its replies.
     fn shows(&self, message: &Message, roots: &HashMap<String, String>) -> bool {
         let root = roots.get(&message.id).map_or(message.id.as_str(), String::as_str);
         match self {
             Place::Chat => true,
-            _ if message.message_type.starts_with(THREAD_EVENT) => false,
             Place::Channel => root == message.id,
             Place::Thread { post } => root == post,
         }
     }
 
-    /// The replies of the channel's posts among `messages` (the oldest first), by post: how many (a reply that shows,
-    /// not deleted), who replied, the newest first, and when the last came. None outside a channel's posts.
+    /// The replies of the channel's posts among the held `messages` (the oldest first), by post: how many (not deleted
+    /// and no control message), who replied, the newest first, and when the last came. None outside a channel's posts.
     fn replies(
         &self,
         messages: &[Message],
@@ -781,10 +789,7 @@ impl Place {
             let Some(post) = roots.get(&message.id).filter(|post| **post != message.id) else {
                 continue;
             };
-            let shown = message.delete_time.is_none()
-                && !message.message_type.starts_with("Control/")
-                && !message.message_type.starts_with(THREAD_EVENT);
-            if !shown {
+            if message.delete_time.is_some() || message.message_type.starts_with("Control/") {
                 continue;
             }
             let summary = replies

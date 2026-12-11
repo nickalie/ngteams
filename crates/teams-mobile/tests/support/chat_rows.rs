@@ -418,7 +418,7 @@ fn a_channel_shows_its_posts_and_a_thread_its_post_and_replies_but_no_event() {
     let shown = |place: &Place| -> Vec<&str> {
         [&post, &reply, &added]
             .into_iter()
-            .filter(|message| place.shows(message, &roots))
+            .filter(|message| place.holds(message) && place.shows(message, &roots))
             .map(|message| message.id.as_str())
             .collect()
     };
@@ -442,6 +442,10 @@ fn a_post_s_replies_count_no_deleted_control_or_event_reply() {
         .map(|id| (id.to_owned(), "1".to_owned()))
         .collect();
     let names = HashMap::from([(BEN.to_owned(), "Ben Bee".to_owned())]);
+    let replies: Vec<Message> = replies
+        .into_iter()
+        .filter(|reply| Place::Channel.holds(reply))
+        .collect();
     let summed = Place::Channel.replies(&replies, &roots, &names, &clock());
     let summary = summed.get("1").expect("the post's replies");
     assert_eq!((summary.count, summary.label.as_str()), (1, "1 reply"));

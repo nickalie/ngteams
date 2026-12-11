@@ -199,9 +199,10 @@ impl ChatView {
             read_only: self.requests.read_only(),
             ..Extras::default()
         };
-        for message in messages.iter().filter(|message| {
-            message.delete_time.is_none() && !message.message_type.starts_with(crate::chat::THREAD_EVENT)
-        }) {
+        for message in messages
+            .iter()
+            .filter(|message| message.delete_time.is_none() && !message.message_type.starts_with("ThreadActivity/"))
+        {
             let reactions = self
                 .requests
                 .reactions(self.conversation.clone(), message.id.clone())
