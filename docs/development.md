@@ -319,7 +319,7 @@ not load, also for a certificate that the system does not trust, shows the deskt
 `accounts.toml`: when the page went to an identity provider host off the bound, a dialog names the host. "Add and
 continue" adds it to the account's `idp_hosts` (`Mobile::add_idp_host`, only the host that the last sign-in refused)
 and starts the sign-in again. "Don't add" shows the refusal without a file path. A sign-in that stores nothing leaves
-no entry that no sign-in named. When an account runs, the app starts one catch-up: without a push channel, the engine
+no entry that no sign-in named; an entry that the user added a host to stays, signed out, with the host. When an account runs, the app starts one catch-up: without a push channel, the engine
 catches up only when asked. If the chat service does not answer and the list is empty, the pane shows "We couldn't
 load your chats" with "Try again", not "No chats yet".
 

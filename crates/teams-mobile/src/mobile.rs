@@ -415,19 +415,17 @@ impl Inner {
                     account: AccountInfo::of(&account, false),
                 }
             }
-            Err(reason) => {
-                // the phone adds a refused host itself (`add_idp_host`): a bare entry is of no use
-                if self.files.abandon(key).is_err() {
-                    log::warn!("the entry of a sign-in that stored nothing did not go");
-                }
-                match window.refused_host() {
-                    Some(host) => {
-                        self.refused_hosts().insert(key.to_owned(), host.clone());
-                        MicrosoftSignInEnd::HostRefused { host }
+            Err(reason) => match window.refused_host() {
+                Some(host) => {
+                    // the phone adds a refused host itself (`add_idp_host`): a bare entry is of no use
+                    if self.files.abandon(key).is_err() {
+                        log::warn!("the entry of a sign-in that stored nothing did not go");
                     }
-                    None => MicrosoftSignInEnd::Failed { reason },
+                    self.refused_hosts().insert(key.to_owned(), host.clone());
+                    MicrosoftSignInEnd::HostRefused { host }
                 }
-            }
+                None => MicrosoftSignInEnd::Failed { reason },
+            },
         }
     }
 

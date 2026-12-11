@@ -41,8 +41,9 @@ private const val STORED_NOTHING = "the sign-in stored nothing:"
 /**
  * The QA scenarios of the Microsoft 365 sign-in against the made-up Entra of the harness, as a user does them: the
  * choice and the work account check, a refused host in the diagnostic log and its dialog, a failed token answer, and a
- * rotation while the window shows. Each failure ends with the desktop's text and no account. Made-up accounts only.
- * It runs after [MicrosoftSignInE2eTest], with its accounts.
+ * rotation while the window shows. Each failure ends with the desktop's text and no signed-in account; an entry that
+ * the user added a host to stays, signed out. Made-up accounts only. It runs after [MicrosoftSignInE2eTest], with its
+ * accounts.
  */
 @RunWith(AndroidJUnit4::class)
 class MicrosoftSignInScenariosE2eTest {

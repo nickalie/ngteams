@@ -280,6 +280,28 @@ fn refused_host_is_added_only_after_its_refusal(mobile: &Mobile, dir: &Path) -> 
     Ok(())
 }
 
+/// A refused host that the user did not add ("Don't add") cannot be added after a later sign-in that refused no host.
+fn a_refused_host_not_added_goes_with_the_next_sign_in(mobile: &Mobile) -> TestResult {
+    let federated = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
+    within(federated.page())?.ok_or("no page")?;
+    let idp = format!("https://{IDP_HOST}/adfs/ls/?made-up=1");
+    assert_eq!(federated.decide("GET", &idp, true), PageVerdict::Deny);
+    federated.close_page();
+    assert!(matches!(
+        within(federated.finish())??,
+        MicrosoftSignInEnd::HostRefused { .. }
+    ));
+    let next = mobile.microsoft_sign_in(FEDERATED.to_owned())?;
+    within(next.page())?.ok_or("no page")?;
+    next.close_page();
+    failed(within(next.finish())??)?;
+    assert!(matches!(
+        block_on(mobile.add_idp_host(FEDERATED.to_owned(), IDP_HOST.to_owned())),
+        Err(MobileError::Refused { .. })
+    ));
+    Ok(())
+}
+
 #[test]
 fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -> TestResult {
     let entra = FakeEntra::start()?;
@@ -298,6 +320,7 @@ fn a_closed_page_a_refused_identity_provider_and_a_failed_page_store_nothing() -
     );
 
     refused_host_is_added_only_after_its_refusal(&mobile, dir.path())?;
+    a_refused_host_not_added_goes_with_the_next_sign_in(&mobile)?;
 
     let broken = mobile.microsoft_sign_in(MS_USER.to_owned())?;
     within(broken.page())?.ok_or("no page")?;
