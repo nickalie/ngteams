@@ -8,7 +8,8 @@
 # 4. Creates the AVD ngteams-phone in its own AVD home if it is absent. It boots it headless, with no audio, no
 #    snapshot and its data wiped, on its own console port.
 # 5. Starts the harness (two own servers behind TLS with a test certificate authority, one of them with no
-#    administrator, and the mock chat service, all with made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
+#    administrator, the mock chat service, and a made-up Entra behind TLS for the Microsoft 365 sign-in, all with
+#    made-up data on loopback) and maps its ports into the emulator with `adb reverse`.
 #    Its control port is mapped too: through it, a test makes the made-up peer send a message or a picture, or type.
 # 6. Installs the qa APKs and runs each test class in an instrumentation run of its own, in a fixed order
 #    (each class goes on from the app data of the class before it).
@@ -72,7 +73,7 @@ RUNNER="$APP_ID.test/androidx.test.runner.AndroidJUnitRunner"
 CLASSES=(FirstRunE2eTest SignInFormE2eTest RotationFirstE2eTest SignInErrorsE2eTest TwoAccountsE2eTest RelaunchE2eTest
   LaterSignInE2eTest RotationLaterE2eTest FirstAdminE2eTest NewPasswordE2eTest SignOutE2eTest LostKeyE2eTest
   ChatsE2eTest ChatScenariosE2eTest ChatsRestartE2eTest ComposerE2eTest ComposerScenariosE2eTest ComposerToolsE2eTest
-  ComposerDraftsE2eTest QueuedSendE2eTest QueuedSendRestartE2eTest HarnessReachE2eTest)
+  ComposerDraftsE2eTest QueuedSendE2eTest QueuedSendRestartE2eTest MicrosoftSignInE2eTest HarnessReachE2eTest)
 OUT="$TARGET/android-e2e"
 RUN="$OUT/run"
 
@@ -280,6 +281,8 @@ TROUTER_ORIGIN="$(ready trouter_origin)"
 CA_PEM="$(base64 -w0 "$(ready ca_file)")"
 NEW_ORIGIN="$(ready new_origin)"
 NEW_CA_PEM="$(base64 -w0 "$(ready new_ca_file)")"
+ENTRA_ORIGIN="$(ready entra_origin)"
+ENTRA_CA_PEM="$(base64 -w0 "$(ready entra_ca_file)")"
 
 boot_start=$SECONDS
 deadline=$((SECONDS + 420))
@@ -299,7 +302,8 @@ device shell svc power stayon true
 device shell settings put global hide_error_dialogs 1
 device shell wm dismiss-keyguard || true
 
-for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN" "control:$(ready control_port)"; do
+for origin in "$OWN_ORIGIN" "$NEW_ORIGIN" "$MOCK_ORIGIN" "$TROUTER_ORIGIN" "control:$(ready control_port)" \
+  "$ENTRA_ORIGIN" "decoy:$(ready entra_decoy_port)"; do
   port="${origin##*:}"
   device reverse "tcp:$port" "tcp:$port" >/dev/null
 done
@@ -317,6 +321,8 @@ for class in "${CLASSES[@]}"; do
     -e user "$(ready user)" -e peer "$(ready peer)" -e changeUser "$(ready change_user)" \
     -e passwordBase64 "$(ready password | tr -d "\n" | base64 -w0)" \
     -e historyTopicBase64 "$(ready history_topic | tr -d "\n" | base64 -w0)" -e controlPort "$(ready control_port)" \
+    -e entraOrigin "$ENTRA_ORIGIN" -e entraCaPem "$ENTRA_CA_PEM" -e entraDecoyPort "$(ready entra_decoy_port)" \
+    -e msUser "$(ready ms_user)" \
     "$RUNNER" >"$OUT/$class.txt" 2>&1 || true
   device pull "/sdcard/Android/data/$APP_ID/files/qa-shots" "$OUT/" >/dev/null 2>&1 || true
   # am instrument exits 0 also when a test fails: its output says how the run ended

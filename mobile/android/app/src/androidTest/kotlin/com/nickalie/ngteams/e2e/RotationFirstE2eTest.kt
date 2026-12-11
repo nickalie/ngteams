@@ -25,14 +25,14 @@ class RotationFirstE2eTest {
 
     @Test
     fun aRotationKeepsTheTypedValuesOfTheFirstSignIn() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.type("server", Harness.ownOrigin)
         compose.pickCa(Harness.caPem, "rotation-ca.pem")
         compose.type("user", Harness.user)
         compose.type("password", Harness.password)
         compose.shot("rotation-first-before")
         compose.activityRule.scenario.recreate()
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.shot("rotation-first-after")
         compose.onNodeWithTag("sign-in-server").assertTextContains(Harness.ownOrigin)
         compose.onNodeWithTag("sign-in-user").assertTextContains(Harness.user)

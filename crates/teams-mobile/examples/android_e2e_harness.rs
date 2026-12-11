@@ -11,7 +11,10 @@
 //!   that user, more than one page of the chat service, for the older history;
 //! - a second own server with no administrator yet, and its setup code, for the sign-in of the first administrator;
 //! - the mock chat service of `teams-mock` (its world of made-up accounts and chats) and its Trouter, for the Microsoft
-//!   paths.
+//!   paths;
+//! - a made-up Entra (`tests/support/fake_entra.rs`) behind TLS with a certificate of a second made-up certificate
+//!   authority: the authorize page, sign-in form, token endpoint and authz of the Microsoft 365 sign-in, and a decoy
+//!   port off its bound that counts the connections that reach it.
 //!
 //! Then it writes `key=value` lines to `READY_FILE` (the origins, the CA files, the users, the password, the setup
 //! code and the control port) and runs until `STOP_FILE` exists or its parent process ends.
@@ -22,7 +25,8 @@
 //! a message with each kind of rich text, `edit <text>` and `delete` change the last message that `send` sent. `chats
 //! <n>` makes `n` new group chats with one message each, `rename <topic>` names the history chat again, and `mute`
 //! mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's reaction on the
-//! last message that a check found. `block` and `unblock` close and open the gate.
+//! last message that a check found. `block` and `unblock` close and open the gate. `decoy` answers `ok <n>`: how many
+//! connections reached the made-up Entra's decoy port.
 //!
 //! The checks of the user's writes, each answered once the peer's client sees it (it syncs and looks again for up to
 //! `SEEN`, 45 seconds, per wait): in the 1:1 chat, `seen <html>` (a message whose content holds it),
@@ -40,6 +44,13 @@ mod own_server;
 
 #[expect(
     dead_code,
+    reason = "the harness reads neither the made-up Entra's PEM nor its own certificate"
+)]
+#[path = "../tests/support/fake_entra.rs"]
+mod fake_entra;
+
+#[expect(
+    dead_code,
     reason = "the harness reads no MRI, sends no plain rich text and adds no member"
 )]
 #[path = "../tests/support/peer.rs"]
@@ -53,6 +64,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use fake_entra::FakeEntra;
 
 use own_server::{OwnServer, PASSWORD};
 use peer::Peer;
@@ -102,6 +115,7 @@ fn main() -> Result {
     for at in 0..HISTORY {
         peer.send(&history, &format!("History message {at}"))?;
     }
+    let entra = Arc::new(FakeEntra::start()?);
     let control = TcpListener::bind(("127.0.0.1", 0))?;
     let control_port = control.local_addr()?.port().to_string();
     {
@@ -115,6 +129,7 @@ fn main() -> Result {
             made: 0,
             found: None,
             gate,
+            entra: Arc::clone(&entra),
         };
         let me = Peer::start(&server, USER, "Alex Example")?;
         std::thread::spawn(move || serve(&control, &mut acts, &me));
@@ -145,6 +160,10 @@ fn main() -> Result {
             ("control_port", &control_port),
             ("mock_origin", &mock.origin()),
             ("trouter_origin", trouter.origin()),
+            ("entra_origin", &entra.origin),
+            ("entra_ca_file", &entra.ca_file.display().to_string()),
+            ("entra_decoy_port", &entra.decoy_port.to_string()),
+            ("ms_user", fake_entra::MS_USER),
         ],
     )?;
 
@@ -172,6 +191,7 @@ struct Acts {
     /// The last message that a check found.
     found: Option<String>,
     gate: Gate,
+    entra: Arc<FakeEntra>,
 }
 
 /// How long a check waits for the peer to see a write: less than the test's wait for the answer, so it gets the why.
@@ -456,6 +476,10 @@ fn answer(stream: TcpStream, acts: &mut Acts, me: &Peer) -> Result {
         let line = line?;
         eprintln!("android_e2e_harness: control: {line}");
         let (action, rest) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+        if action == "decoy" {
+            writeln!(reply, "ok {}", acts.entra.decoy_hits())?;
+            continue;
+        }
         let done = match action {
             "send" => acts.send(rest),
             "picture" => acts.peer.send_picture(&acts.chat, rest),

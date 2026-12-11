@@ -1,4 +1,4 @@
-//! The process's facade: the account set and the own-server sign-in.
+//! The process's facade: the account set, the Microsoft 365 sign-in and the own-server sign-in.
 //!
 //! The account set is the desktop's: the accounts file (`teams-app`) names the accounts, one engine runs per account,
 //! and all of them run side by side on one call floor. An engine starts on the first [`Mobile::account`] of a
@@ -23,6 +23,7 @@ use teams_theme::SystemMode;
 use crate::config::{Config, PlatformSealer};
 use crate::error::MobileError;
 use crate::first_run::{FirstRun, FirstRunChoices, FirstRunStatus};
+use crate::microsoft::{self, MicrosoftSignIn, MicrosoftSignInEnd, Shared, Target};
 use crate::own::{self, NewAdminForm, Own, OwnServerForm, OwnSignInEnd};
 use crate::session::AccountSession;
 use crate::theme::ThemeRecord;
@@ -74,6 +75,8 @@ struct Inner {
     /// and a slow start holds back no other account.
     starting: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     first_run: FirstRun,
+    /// Where a Microsoft 365 account signs in and its engine goes: Microsoft, or a test's made-up Entra.
+    target: Mutex<Target>,
 }
 
 static STARTED: Mutex<Option<Arc<Mobile>>> = Mutex::new(None);
@@ -103,6 +106,7 @@ impl Mobile {
                 sessions: Mutex::new(BTreeMap::new()),
                 starting: Mutex::new(BTreeMap::new()),
                 first_run,
+                target: Mutex::new(Target::default()),
             }),
         }))
     }
@@ -206,6 +210,41 @@ impl Mobile {
     /// [`MobileError::NotFound`] for no such account, or why its tokens did not go.
     pub async fn sign_out(&self, id: String) -> Result<(), MobileError> {
         self.blocking(move |inner, runtime| inner.sign_out(&id, runtime)).await
+    }
+
+    /// Signs in the Microsoft 365 account `upn`: a new account, or one of the list that signs in again (its entry
+    /// keeps what an earlier sign-in named). The app shows the page of the sign-in that this gives
+    /// ([`MicrosoftSignIn::page`]); the sign-in runs until the page answers or closes. After a sign-in, the session
+    /// that ran on the account's old tokens stops.
+    ///
+    /// # Errors
+    /// [`MobileError::Refused`] when `upn` is not an account's name.
+    pub fn microsoft_sign_in(&self, upn: String) -> Result<Arc<MicrosoftSignIn>, MobileError> {
+        let key = PersonalAccount::pending(&upn)?.id();
+        let target = self.inner.target().clone();
+        let shared = Shared::new(target.clone());
+        let window = Arc::clone(&shared);
+        let inner = Arc::clone(&self.inner);
+        let runtime = self.runtime.handle().clone();
+        let ended = self.runtime.spawn_blocking(move || {
+            let ended = inner.microsoft(&key, &upn, &target, &window, &runtime);
+            // a sign-in that ended before its page: the app shows no page
+            window.over();
+            ended
+        });
+        Ok(Arc::new(MicrosoftSignIn::new(shared, ended)))
+    }
+
+    /// Puts a made-up Entra at `origin` (`https://127.0.0.1:<port>`, its certificate signed by `ca_pem`) in place of
+    /// Microsoft's for the next Microsoft 365 sign-ins and their engines: the e2e tests' synthetic sign-in page.
+    ///
+    /// # Errors
+    /// [`MobileError::Refused`] in every build without `test-support` (the app's), or for an origin or a PEM that is
+    /// not valid.
+    pub fn use_test_microsoft(&self, origin: &str, ca_pem: &str) -> Result<(), MobileError> {
+        let test = self.inner.target().test(origin, ca_pem)?;
+        *self.inner.target.lock().unwrap_or_else(PoisonError::into_inner) = test;
+        Ok(())
     }
 
     /// Whether the own server the form names still needs its first administrator, as the desktop asks once its
@@ -328,6 +367,42 @@ fn install_log(config: &Config, files: &AccountFiles) {
 }
 
 impl Inner {
+    fn target(&self) -> std::sync::MutexGuard<'_, Target> {
+        self.target.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Signs in the Microsoft 365 account `upn` (its id `key`) through the page of `window`.
+    fn microsoft(
+        &self,
+        key: &str,
+        upn: &str,
+        target: &Target,
+        window: &Arc<Shared>,
+        runtime: &tokio::runtime::Handle,
+    ) -> MicrosoftSignInEnd {
+        let lock = self.start_lock(key);
+        // held across the sign-in: no `account` starts an engine on the tokens that the sign-in replaces
+        let _starting = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let signed = (|| {
+            let clients = microsoft::clients(target)?;
+            let store = self.store().map_err(|error| error.to_string())?;
+            signin::runtime()?.block_on(signin::add(&self.files, upn, &clients, &store, |account| {
+                window.window(account)
+            }))
+        })();
+        match signed {
+            Ok(account) => {
+                if let Some(old) = self.take_session(key) {
+                    runtime.block_on(old.stop());
+                }
+                MicrosoftSignInEnd::Signed {
+                    account: AccountInfo::of(&account, false),
+                }
+            }
+            Err(reason) => MicrosoftSignInEnd::Failed { reason },
+        }
+    }
+
     fn settings_file(&self) -> SettingsFile {
         SettingsFile::new(self.files.paths.settings_file())
     }
@@ -410,7 +485,8 @@ impl Inner {
         {
             log::info!("an own server's region was not asked again: the saved one is used");
         }
-        let started = start_engine(&self.files, &account, self.floor.clone(), store)?;
+        let cloud = self.target().cloud_of(&account)?;
+        let started = start_engine(&self.files, &account, &cloud, self.floor.clone(), store)?;
         let inner = Arc::downgrade(self);
         let typing = Arc::downgrade(self);
         let session = Arc::new(
@@ -508,10 +584,11 @@ impl Inner {
     }
 }
 
-/// Starts `account`'s engine over its saved region and `store`, with its push channel and without calls.
+/// Starts `account`'s engine on `cloud` over its saved region and `store`, with its push channel and without calls.
 fn start_engine(
     files: &AccountFiles,
     account: &PersonalAccount,
+    cloud: &teams_auth::cloud::Cloud,
     floor: CallFloor,
     store: SealedFileStore,
 ) -> Result<account::AccountEngine<SealedFileStore>, MobileError> {
@@ -532,7 +609,7 @@ fn start_engine(
         calls: None,
         read_only: false,
     };
-    Ok(account::start_for_cloud(parts, floor, &account.cloud()?)?)
+    Ok(account::start_for_cloud(parts, floor, cloud)?)
 }
 
 /// The name the account's posts carry: the display name of its sign-in, else its UPN's local part (as the desktop).

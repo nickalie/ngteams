@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -41,28 +42,40 @@ object Harness {
     val password get() = String(Base64.decode(argument("passwordBase64"), Base64.DEFAULT))
     val historyTopic get() = String(Base64.decode(argument("historyTopicBase64"), Base64.DEFAULT))
     private val controlPort get() = argument("controlPort").toInt()
+    val entraOrigin get() = argument("entraOrigin")
+    val entraCaPem get() = String(Base64.decode(argument("entraCaPem"), Base64.DEFAULT))
+    val msUser get() = argument("msUser")
 
     /**
      * Makes the peer act in its 1:1 chat with the user, through the control port of the harness: `send <text>`,
      * `picture <caption>` or `type`. It waits for the harness to answer `ok`.
      */
     fun peerDoes(action: String) {
-        val answer =
-            java.util.concurrent.Executors.newSingleThreadExecutor().run {
-                try {
-                    submit<String> {
-                        java.net.Socket("127.0.0.1", controlPort).use { socket ->
-                            socket.soTimeout = CONTROL_MILLIS
-                            socket.getOutputStream().write("$action\n".toByteArray())
-                            socket.getInputStream().bufferedReader().readLine()
-                        }
-                    }.get()
-                } finally {
-                    shutdown()
-                }
-            }
+        val answer = ask(action)
         check(answer == "ok") { "the harness did not do $action: $answer" }
     }
+
+    /** How many connections reached the decoy port of the made-up Entra, off the bound of its sign-in page. */
+    fun decoyHits(): Int {
+        val answer = ask("decoy")
+        return checkNotNull(answer?.removePrefix("ok ")?.toIntOrNull()) { "the harness did not count: $answer" }
+    }
+
+    /** Sends [action] to the control port and gives the answer line. */
+    private fun ask(action: String): String? =
+        java.util.concurrent.Executors.newSingleThreadExecutor().run {
+            try {
+                submit<String> {
+                    java.net.Socket("127.0.0.1", controlPort).use { socket ->
+                        socket.soTimeout = CONTROL_MILLIS
+                        socket.getOutputStream().write("$action\n".toByteArray())
+                        socket.getInputStream().bufferedReader().readLine()
+                    }
+                }.get()
+            } finally {
+                shutdown()
+            }
+        }
 }
 
 /** How long the harness may take to carry out an action of the peer. */
@@ -93,6 +106,18 @@ fun ComposeTestRule.pickCa(
     waitForText(name)
 }
 
+/** The clicks on "Choose file" before a pick gives up. */
+private const val PICK_TRIES = 3
+
+/** How long a click on "Choose file" may take to open the picker. */
+private const val PICKER_MILLIS = 5_000L
+
+/** Whether the file picker of the system opened since `Intents.init`. */
+private fun ComposeTestRule.pickerOpened(): Boolean =
+    runCatching {
+        waitUntil(PICKER_MILLIS) { Intents.getIntents().any { it.action == Intent.ACTION_OPEN_DOCUMENT } }
+    }.isSuccess
+
 /** Picks a file with [bytes] in the CA field, as the file [name], through the answered file picker of the system. */
 fun ComposeTestRule.pickFile(
     bytes: ByteArray,
@@ -106,18 +131,41 @@ fun ComposeTestRule.pickFile(
         val picked = Intent().setData(Uri.fromFile(file))
         intending(hasAction(Intent.ACTION_OPEN_DOCUMENT))
             .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, picked))
-        onNodeWithTag("sign-in-ca-choose").performScrollTo().performClick()
-        waitForIdle()
+        // a click while the keyboard moves the form can miss the button: click again until the picker opens
+        repeat(PICK_TRIES) {
+            onNodeWithTag("sign-in-ca-choose").performScrollTo().performClick()
+            waitForIdle()
+            if (pickerOpened()) return
+        }
     } finally {
         Intents.release()
     }
 }
 
-/** Types [text] into the field with the tag `sign-in-[field]`. */
+/** The fields of the own-server sign-in form. */
+private val OWN_FIELDS = setOf("server", "user", "password")
+
+/** Chooses "Own server" on the sign-in form, if the form shows the choice (a new account on the sign-in form). */
+fun ComposeTestRule.chooseOwn() {
+    if (onAllNodesWithTag("sign-in-kind-own").fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithTag("sign-in-kind-own").performScrollTo().performClick()
+        waitForIdle()
+    }
+}
+
+/** Waits for the sign-in form and shows its own-server form. */
+fun ComposeTestRule.waitForOwnForm() {
+    waitForTag("sign-in-send")
+    chooseOwn()
+    waitForTag("sign-in-server")
+}
+
+/** Types [text] into the field with the tag `sign-in-[field]`; an own-server field chooses "Own server" first. */
 fun ComposeTestRule.type(
     field: String,
     text: String,
 ) {
+    if (field in OWN_FIELDS) chooseOwn()
     onNodeWithTag("sign-in-$field").performScrollTo().performTextReplacement(text)
 }
 
@@ -129,7 +177,7 @@ fun ComposeTestRule.fillSignIn(
     caPem: String? = Harness.caPem,
     caName: String = "harness-ca.pem",
 ) {
-    waitForTag("sign-in-server")
+    waitForOwnForm()
     type("server", origin)
     if (caPem != null) pickCa(caPem, caName)
     type("user", user)

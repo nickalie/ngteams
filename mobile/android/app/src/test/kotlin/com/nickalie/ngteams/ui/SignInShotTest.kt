@@ -10,9 +10,11 @@ import com.nickalie.ngteams.DESKTOP_THEME_KEYS
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.signin.CaChoice
+import com.nickalie.ngteams.ui.signin.Kind
 import com.nickalie.ngteams.ui.signin.Said
 import com.nickalie.ngteams.ui.signin.SignInScreen
 import com.nickalie.ngteams.ui.signin.SignInState
+import com.nickalie.ngteams.ui.signin.choose
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Rule
@@ -23,9 +25,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * The own-server sign-in in each theme of the desktop: the sign-in form with a CA file and an error, the form of the
- * first administrator, the form of a new password, and the first sign-in after a confirmation that holds only for
- * this run.
+ * The sign-in in each theme of the desktop: the Microsoft 365 form with a refusal, the own-server form with a CA file
+ * and an error, the form of the first administrator, the form of a new password, and the first sign-in after a
+ * confirmation that holds only for this run.
  */
 @RunWith(ParameterizedRobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -38,6 +40,7 @@ class SignInShotTest(
 
     private fun filled() =
         SignInState().apply {
+            choose(Kind.Own)
             server = SERVER
             user = "alex@example.test"
             password = "correct horse battery"
@@ -71,6 +74,25 @@ class SignInShotTest(
         val state = filled().apply { say(Said(text = "The user name or password isn't right.")) }
         shoot(state, "sign-in", cancel = true)
         compose.onNodeWithText("company-ca.pem").assertIsDisplayed()
+    }
+
+    @Test
+    fun microsoft() {
+        val state =
+            SignInState().apply {
+                account = "federated@example.test"
+                say(
+                    Said(
+                        text =
+                            "the sign-in window refused idp.example.test, your organization's sign-in page: add it " +
+                                "to idp_hosts in the [[account]] entry of federated@example.test in " +
+                                "/files/config/ngteams/accounts.toml (idp_hosts = [\"idp.example.test\"]), then " +
+                                "sign in again",
+                    ),
+                )
+            }
+        shoot(state, "sign-in-microsoft", cancel = true)
+        compose.onNodeWithText("Microsoft 365").assertIsDisplayed()
     }
 
     @Test

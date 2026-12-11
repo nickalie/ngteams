@@ -25,6 +25,12 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <!-- Microsoft's sign-in page in the only WebView of the app; a rotation or a change of theme keeps the page -->
+    <activity
+        android:name=".ui.signin.SignInActivity"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+        android:exported="false"
+        android:windowSoftInputMode="adjustResize" />
   </application>
 
 </manifest>

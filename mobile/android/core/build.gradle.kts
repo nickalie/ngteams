@@ -10,6 +10,10 @@ plugins {
 val uniffiBindings = "generated/uniffi/kotlin"
 val nativeLibs = "generated/jniLibs"
 
+// The qa build of the e2e tests takes the test-support library (x86_64 only), which can sign in at the harness's
+// made-up Entra. No other build takes it, and the app refuses to run on it outside qa.
+val nativeLibsQa = "generated/jniLibs-qa"
+
 android {
     namespace = "com.nickalie.ngteams.core"
     compileSdk =
@@ -25,6 +29,12 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
 
+    buildTypes {
+        create("qa") {
+            initWith(getByName("debug"))
+        }
+    }
+
     lint {
         warningsAsErrors = true
         abortOnError = true
@@ -37,7 +47,7 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.sources.kotlin?.addStaticSourceDirectory(uniffiBindings)
-        variant.sources.jniLibs?.addStaticSourceDirectory(nativeLibs)
+        variant.sources.jniLibs?.addStaticSourceDirectory(if (variant.buildType == "qa") nativeLibsQa else nativeLibs)
     }
 }
 
@@ -89,4 +99,19 @@ val checkGeneratedCore =
 
 tasks.named("preBuild") {
     dependsOn(checkGeneratedCore)
+}
+
+// the library of the qa build: only the APK of the e2e tests needs it, so only its packaging asks for it
+val checkGeneratedQa =
+    tasks.register("checkGeneratedQa") {
+        val library = layout.projectDirectory.file("$nativeLibsQa/x86_64/libteams_mobile.so").asFile
+        doLast {
+            check(library.isFile) {
+                "missing:\n  $library\nrun scripts/build-android.sh with a qa task (it builds the test-support library)"
+            }
+        }
+    }
+
+tasks.matching { it.name == "mergeQaJniLibFolders" }.configureEach {
+    dependsOn(checkGeneratedQa)
 }

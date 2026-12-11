@@ -13117,6 +13117,8 @@ version = "0.1.0"
 name = "teams-mobile"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.23.1",
  "futures-executor",
  "futures-util",
  "jni 0.21.1",
@@ -13125,12 +13127,16 @@ dependencies = [
  "log",
  "ngteams-server",
  "rcgen",
+ "reqwest 0.13.5",
+ "rustls",
  "rustls-platform-verifier",
  "serde_json",
+ "sha2 0.11.1",
  "teams-app",
  "teams-auth",
  "teams-core",
  "teams-log",
+ "teams-mobile",
  "teams-mock",
  "teams-proto",
  "teams-store",
@@ -13140,6 +13146,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uniffi",
+ "url",
  "webrtc-sys-build",
  "zeroize",
 ]

@@ -5,6 +5,7 @@
 use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -56,10 +57,39 @@ impl HostGate {
     /// # Errors
     /// The port can't be bound.
     pub fn start<L: GateLog + Send + Sync + 'static>(guard: Arc<L>, hosts: Arc<SignInHosts>) -> io::Result<Self> {
+        Self::serve(guard, hosts, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// As [`HostGate::start`], but the gate takes no new connection after its [`GateStop`] stops it or goes: a host
+    /// whose process outlives the sign-in (the phone app) stops the gate when its page closes.
+    ///
+    /// # Errors
+    /// The port can't be bound.
+    pub fn start_stoppable<L: GateLog + Send + Sync + 'static>(
+        guard: Arc<L>,
+        hosts: Arc<SignInHosts>,
+    ) -> io::Result<(Self, GateStop)> {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let gate = Self::serve(guard, hosts, Arc::clone(&stopped))?;
+        let stop = GateStop {
+            port: gate.port,
+            stopped,
+        };
+        Ok((gate, stop))
+    }
+
+    fn serve<L: GateLog + Send + Sync + 'static>(
+        guard: Arc<L>,
+        hosts: Arc<SignInHosts>,
+        stopped: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let port = listener.local_addr()?.port();
         thread::Builder::new().name("signin-gate".into()).spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
+                if stopped.load(Ordering::SeqCst) {
+                    break;
+                }
                 let (guard, hosts) = (Arc::clone(&guard), Arc::clone(&hosts));
                 let _ = thread::Builder::new()
                     .name("signin-gate-conn".into())
@@ -73,6 +103,30 @@ impl HostGate {
     #[must_use]
     pub fn uri(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+}
+
+/// Stops a gate of [`HostGate::start_stoppable`] when it stops or goes: the port closes, and the tunnels that are
+/// open end with their connections.
+#[derive(Debug)]
+pub struct GateStop {
+    port: u16,
+    stopped: Arc<AtomicBool>,
+}
+
+impl GateStop {
+    /// Stops the gate now.
+    pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for GateStop {
+    fn drop(&mut self) {
+        if !self.stopped.swap(true, Ordering::SeqCst) {
+            // the gate waits in accept: one connection wakes it, and it sees the stop
+            let _ = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port));
+        }
     }
 }
 

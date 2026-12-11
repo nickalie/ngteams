@@ -1,13 +1,21 @@
 package com.nickalie.ngteams.ui.signin
 
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
@@ -27,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -46,6 +55,87 @@ internal fun Muted(
         style = MaterialTheme.typography.bodyMedium,
         color = LocalTeamsPalette.current.mutedForeground,
         modifier = modifier,
+    )
+}
+
+/**
+ * Where the account is, as the desktop's choice shows it: two segments in a frame, "Microsoft 365" and "Own server",
+ * the chosen one filled in the brand colour.
+ */
+@Composable
+internal fun KindChoice(
+    state: SignInState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val outer = RoundedCornerShape(8.dp)
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .border(BorderStroke(1.dp, colors.outline), outer)
+                .padding(2.dp)
+                .selectableGroup()
+                .testTag("sign-in-kind"),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        for (kind in Kind.entries) {
+            val chosen = state.kind == kind
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 40.dp)
+                        .background(if (chosen) colors.primary else colors.surface, RoundedCornerShape(6.dp))
+                        .selectable(
+                            selected = chosen,
+                            enabled = !state.working,
+                            role = Role.RadioButton,
+                            onClick = { state.choose(kind) },
+                        ).testTag("sign-in-kind-${kind.name.lowercase()}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text =
+                        stringResource(
+                            when (kind) {
+                                Kind.Microsoft -> R.string.sign_in_kind_microsoft
+                                Kind.Own -> R.string.sign_in_kind_own
+                            },
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (chosen) colors.onPrimary else colors.onSurface,
+                )
+            }
+        }
+    }
+}
+
+/** The work account of a Microsoft 365 sign-in, as Teams' own sign-in asks for it; fixed when it signs in again. */
+@Composable
+internal fun MicrosoftForm(
+    state: SignInState,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = state.account,
+        onValueChange = {
+            state.account = it
+            state.edited()
+        },
+        enabled = !state.working && !state.fixed,
+        placeholder = { Text(stringResource(R.string.ms_account_placeholder)) },
+        singleLine = true,
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Done,
+                autoCorrectEnabled = false,
+            ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = modifier.fillMaxWidth().testTag("sign-in-account"),
     )
 }
 

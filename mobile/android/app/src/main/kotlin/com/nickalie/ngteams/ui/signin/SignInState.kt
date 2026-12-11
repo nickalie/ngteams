@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nickalie.ngteams.R
 import com.nickalie.ngteams.core.ffi.AccountInfo
+import com.nickalie.ngteams.core.ffi.MicrosoftSignInEnd
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.NewAdminForm
 import com.nickalie.ngteams.core.ffi.OwnServerForm
@@ -21,6 +22,8 @@ private const val USER = "user"
 private const val CA_NAME = "ca-name"
 private const val CA_PATH = "ca-path"
 private const val DISPLAY_NAME = "display-name"
+private const val KIND = "kind"
+private const val ACCOUNT = "account"
 
 private fun savedCa(saved: Bundle?): CaChoice? {
     val name = saved?.getString(CA_NAME)
@@ -45,13 +48,21 @@ fun SignInState.saved(): Bundle =
             putString(CA_PATH, chosen.path)
         }
         putString(DISPLAY_NAME, displayName)
+        putString(KIND, kind.name)
+        putString(ACCOUNT, account)
     }
 
 /** The shortest password that a server takes (teams-app `MIN_PASSWORD`). */
 const val MIN_PASSWORD = 8
 
-/** The own-server steps of the facade that the sign-in screen calls. */
+/** The sign-in steps of the facade that the sign-in screen calls: Microsoft 365 and an own server. */
 interface SignIns {
+    /**
+     * Signs in the Microsoft 365 account [upn]: Microsoft's page shows in the app's sign-in window until it answers or
+     * closes.
+     */
+    suspend fun microsoft(upn: String): MicrosoftSignInEnd
+
     /** `true` or `false` (the setup code is required or not) when the server needs its first administrator. */
     suspend fun needsAdmin(server: OwnServerForm): Boolean?
 
@@ -74,6 +85,12 @@ interface SignIns {
         current: String,
         new: String,
     ): OwnSignInEnd
+}
+
+/** Where the account is, as the desktop asks it: Microsoft 365 (the default) or an own server. */
+enum class Kind {
+    Microsoft,
+    Own,
 }
 
 /** The form that shows. */
@@ -122,6 +139,20 @@ class SignInState(
         if (saved?.getString(STAGE) == SETUP) Stage.Setup(saved.getBoolean(SETUP_CODE)) else Stage.SignIn,
     )
         private set
+
+    /** Where the account is: an account that signs in again keeps its own. */
+    var kind: Kind by mutableStateOf(
+        when {
+            again != null -> if (again.server == null) Kind.Microsoft else Kind.Own
+            else -> saved?.getString(KIND)?.let(Kind::valueOf) ?: Kind.Microsoft
+        },
+    )
+        internal set
+
+    /** The work account of a Microsoft 365 sign-in. */
+    var account by mutableStateOf(
+        again?.upn?.takeIf { again.server == null } ?: saved?.getString(ACCOUNT).orEmpty(),
+    )
     var server by mutableStateOf(again?.server ?: saved?.getString(SERVER).orEmpty())
     var user by mutableStateOf(again?.upn ?: saved?.getString(USER).orEmpty())
     var password by mutableStateOf("")
@@ -145,6 +176,19 @@ class SignInState(
     /** The server is fixed: the account signs in again. */
     val fixed: Boolean get() = again != null
 
+    /** The choice of where the account is shows: a new account, on the sign-in form. */
+    val choosing: Boolean get() = again == null && stage == Stage.SignIn
+
+    /** What the line under the form says while a call runs. */
+    @get:StringRes
+    val workingText: Int
+        get() =
+            when (stage) {
+                Stage.SignIn -> if (kind == Kind.Microsoft) R.string.ms_sign_in_working else R.string.sign_in_working
+                is Stage.Setup -> R.string.setup_working
+                Stage.NewPassword -> R.string.new_password_working
+            }
+
     /** The text above the fields. */
     @get:StringRes
     val asks: Int
@@ -152,6 +196,7 @@ class SignInState(
             when (stage) {
                 Stage.SignIn -> {
                     when {
+                        kind == Kind.Microsoft -> R.string.ms_sign_in_asks
                         again == null -> R.string.sign_in_asks
                         again.signedIn -> R.string.sign_in_asks_again
                         else -> R.string.sign_in_asks_first
@@ -180,7 +225,7 @@ class SignInState(
     }
 
     /** The address can ask the server about its first administrator: a new account, on the sign-in form, idle. */
-    private val canAsk: Boolean get() = !fixed && stage == Stage.SignIn && !working
+    private val canAsk: Boolean get() = !fixed && stage == Stage.SignIn && kind == Kind.Own && !working
 
     /**
      * The address field lost the focus: the server is asked one time for each address and CA file if it needs its
@@ -234,7 +279,11 @@ class SignInState(
     private fun check(stage: Stage): Int? =
         when (stage) {
             Stage.SignIn -> {
-                signInProblem(server, user, password)
+                if (kind == Kind.Microsoft) {
+                    R.string.not_an_account.takeUnless { looksLikeAccount(account.trim()) }
+                } else {
+                    signInProblem(server, user, password)
+                }
             }
 
             is Stage.Setup -> {
@@ -263,8 +312,9 @@ class SignInState(
     private suspend fun send(
         signIns: SignIns,
         stage: Stage,
-    ): OwnSignInEnd =
-        when (stage) {
+    ): OwnSignInEnd {
+        if (stage == Stage.SignIn && kind == Kind.Microsoft) return signIns.microsoftAsOwn(account.trim())
+        return when (stage) {
             Stage.SignIn -> {
                 val form = form()
                 val user = user.trim()
@@ -289,6 +339,7 @@ class SignInState(
                 signIns.changePassword(again?.id, refused.server, refused.user, refused.password, newPassword)
             }
         }
+    }
 
     /** The form after [ended]; the account when it signed in. */
     private fun after(ended: OwnSignInEnd?): AccountInfo? {
@@ -378,4 +429,18 @@ fun looksLikeAccount(text: String): Boolean {
     if (at <= 0) return false
     val domain = text.substring(at + 1)
     return "." in domain && '@' !in domain && text.none(Char::isWhitespace)
+}
+
+/** The Microsoft 365 sign-in of [upn], its end in the words of the own-server steps. */
+private suspend fun SignIns.microsoftAsOwn(upn: String): OwnSignInEnd =
+    when (val ended = microsoft(upn)) {
+        is MicrosoftSignInEnd.Signed -> OwnSignInEnd.Signed(ended.account)
+        is MicrosoftSignInEnd.Failed -> OwnSignInEnd.Failed(ended.reason)
+    }
+
+/** Chooses where the account is, while the choice shows and no call runs; the line under the form goes. */
+fun SignInState.choose(chosen: Kind) {
+    if (working || !choosing || chosen == kind) return
+    kind = chosen
+    edited()
 }

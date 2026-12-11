@@ -4,6 +4,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -11,11 +12,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import com.nickalie.ngteams.core.ffi.AccountInfo
+import com.nickalie.ngteams.core.ffi.MicrosoftSignInEnd
 import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.signin.CaChoice
+import com.nickalie.ngteams.ui.signin.Kind
 import com.nickalie.ngteams.ui.signin.SignInScreen
 import com.nickalie.ngteams.ui.signin.SignInState
+import com.nickalie.ngteams.ui.signin.choose
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -44,7 +48,9 @@ class SignInFlowTest {
         signIns: FakeSignIns,
         state: SignInState = SignInState(),
         cancel: Boolean = false,
+        kind: Kind = Kind.Own,
     ) {
+        state.choose(kind)
         val theme = themes().first { it.key == LIGHT_KEY }
         compose.setContent {
             back = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
@@ -285,5 +291,71 @@ class SignInFlowTest {
         fill()
         send()
         status("The sign-in did not go through. Try again.")
+    }
+
+    @Test
+    fun microsoft365IsTheDefaultAndItsAccountIsChecked() {
+        val signIns = FakeSignIns()
+        val state = SignInState()
+        show(signIns, state, kind = Kind.Microsoft)
+        compose
+            .onNodeWithText("Enter your work account. Microsoft's sign-in opens in a window of its own.")
+            .assertExists()
+        compose.onNodeWithTag("sign-in-server").assertDoesNotExist()
+        send()
+        status("Enter your work account, like name@company.com")
+        type("account", "morgan")
+        send()
+        status("Enter your work account, like name@company.com")
+        assertEquals(emptyList<String>(), signIns.calls)
+        // the choice keeps what each form holds
+        compose.onNodeWithTag("sign-in-kind-own").performClick()
+        compose.onNodeWithTag("sign-in-server").assertExists()
+        compose.onNodeWithTag("sign-in-status").assertDoesNotExist()
+        compose.onNodeWithTag("sign-in-kind-microsoft").performClick()
+        compose.onNodeWithTag("sign-in-account").assertTextContains("morgan")
+    }
+
+    @Test
+    fun aMicrosoftSignInWaitsForItsWindowAndGivesTheAccount() {
+        val morgan = AccountInfo("morgan@example.test", "morgan@example.test", "Morgan Example", null, true, false)
+        val held = CompletableDeferred<Unit>()
+        val signIns =
+            FakeSignIns().apply {
+                microsoftEnds += MicrosoftSignInEnd.Signed(morgan)
+                this.held = held
+            }
+        show(signIns, kind = Kind.Microsoft)
+        type("account", " ${morgan.upn} ")
+        send()
+        compose.waitUntil { signIns.calls.any { it.startsWith("held microsoft") } }
+        status("Finish signing in in Microsoft's window that opened.")
+        compose.onNodeWithTag("sign-in-kind-own").assertIsNotEnabled()
+        held.complete(Unit)
+        compose.waitUntil { signed.isNotEmpty() }
+        assertEquals(listOf(morgan), signed)
+        assertEquals("microsoft ${morgan.upn}", signIns.calls.last())
+    }
+
+    @Test
+    fun aMicrosoftSignInThatStoredNothingSaysWhy() {
+        val reason = "the sign-in stored nothing: the sign-in window was closed before the sign-in finished"
+        val signIns = FakeSignIns().apply { microsoftEnds += MicrosoftSignInEnd.Failed(reason) }
+        show(signIns, kind = Kind.Microsoft)
+        type("account", "morgan@example.test")
+        send()
+        status(reason)
+        assertEquals(emptyList<AccountInfo>(), signed)
+        // a stopped facade is said as for an own server
+        send()
+        status("The sign-in did not go through. Try again.")
+    }
+
+    @Test
+    fun aMicrosoftAccountAgainHasItsAccountFixedAndNoChoice() {
+        val morgan = AccountInfo("morgan@example.test", "morgan@example.test", "Morgan Example", null, false, false)
+        show(FakeSignIns(), SignInState(again = morgan), kind = Kind.Own)
+        compose.onNodeWithTag("sign-in-kind").assertDoesNotExist()
+        compose.onNodeWithTag("sign-in-account").assertTextContains(morgan.upn).assertIsNotEnabled()
     }
 }

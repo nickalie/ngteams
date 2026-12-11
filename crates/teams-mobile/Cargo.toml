@@ -23,6 +23,9 @@ bindgen = ["uniffi/cli"]
 # The calls build of the library: the engine's call media (libwebrtc; on Android without GStreamer and the effects,
 # with AAudio) and libwebrtc's Android init at the load
 calls = ["teams-core/calls", "dep:libwebrtc", "dep:jni-webrtc", "dep:webrtc-sys-build"]
+# The library of the `qa` app (the e2e tests): a made-up Entra on loopback can stand in for Microsoft's
+# (`Mobile::use_test_microsoft`). Every other app build refuses to run on it.
+test-support = ["teams-app/test-support", "dep:rustls", "dep:url"]
 
 [dependencies]
 log = { workspace = true, features = ["max_level_debug", "release_max_level_debug"] }
@@ -34,6 +37,8 @@ teams-auth.workspace = true
 teams-core.workspace = true
 # the diagnostic log, installed once per process
 teams-log.workspace = true
+# with `test-support`: the made-up Entra's certificate checked against its certificate authority
+rustls = { workspace = true, optional = true }
 # a message's sanitized rich text, read for the chat view
 teams-proto.workspace = true
 # the stored conversations and messages that the chat list and the chat view read
@@ -46,6 +51,8 @@ thiserror.workspace = true
 # the runtime of the facade's own work (two workers), the queues of the event pull, and the wait of a read receipt
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 uniffi.workspace = true
+# with `test-support`: the made-up Entra's origin read
+url = { workspace = true, optional = true }
 zeroize.workspace = true
 
 # The library's load on Android (`JNI_OnLoad`): the platform's TLS verifier, and with `calls` libwebrtc, both
@@ -62,6 +69,9 @@ rustls-platform-verifier.workspace = true
 webrtc-sys-build = { workspace = true, optional = true }
 
 [dev-dependencies]
+# the made-up Entra of the Microsoft 365 sign-in (`tests/support/fake_entra.rs`)
+axum.workspace = true
+base64.workspace = true
 # the tests wait for the facade's calls on an executor without a tokio context, as the app's executor is
 futures-executor.workspace = true
 futures-util.workspace = true
@@ -69,7 +79,13 @@ futures-util.workspace = true
 ngteams-server.workspace = true
 # the in-process server's certificate authority
 rcgen = { workspace = true, features = ["pem"] }
+# the page of a Microsoft 365 sign-in, as the WebView asks for it through the host gate
+reqwest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
+# the tests sign in at the made-up Entra (`Mobile::use_test_microsoft`)
+teams-mobile = { path = ".", features = ["test-support"] }
 # the engines against the mock chat service and its Trouter (`tests/support/session_mock.rs`)
 teams-mock.workspace = true
 teams-proto = { workspace = true, features = ["test-support"] }

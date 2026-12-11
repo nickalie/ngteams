@@ -48,10 +48,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * The own-server sign-in of the desktop on its sheet: [state] holds the form, [signIns] sends it, [onSignIn] gets the
- * account that signed in. [keepCa] keeps a certificate authority file that the user picked. [onCancel], if set, closes
- * the screen (the button "Cancel" and the back gesture); the first account has no way back. [held] says that the
- * settings file could not be read. The sends run in [scope].
+ * The sign-in of the desktop on its sheet, Microsoft 365 or an own server: [state] holds the form, [signIns] sends
+ * it, [onSignIn] gets the account that signed in. [keepCa] keeps a certificate authority file that the user picked.
+ * [onCancel], if set, closes the screen (the button "Cancel" and the back gesture); the first account has no way back.
+ * [held] says that the settings file could not be read. The sends run in [scope].
  */
 @Composable
 fun SignInScreen(
@@ -98,14 +98,19 @@ fun SignInScreen(
             Heading(state.stage)
             if (held) Muted(stringResource(R.string.start_held), Modifier.testTag("sign-in-held"))
             Muted(stringResource(state.asks), Modifier.testTag("sign-in-asks"))
+            if (state.choosing) KindChoice(state)
             when (val stage = state.stage) {
                 Stage.SignIn -> {
-                    OwnForm(
-                        state,
-                        onServerLeft = { scope.launch { state.serverEntered(signIns) } },
-                        onPickCa = pick,
-                        onDone = submit,
-                    )
+                    if (state.kind == Kind.Microsoft) {
+                        MicrosoftForm(state, onDone = submit)
+                    } else {
+                        OwnForm(
+                            state,
+                            onServerLeft = { scope.launch { state.serverEntered(signIns) } },
+                            onPickCa = pick,
+                            onDone = submit,
+                        )
+                    }
                 }
 
                 is Stage.Setup -> {
@@ -183,16 +188,10 @@ private fun Status(
     state: SignInState,
     modifier: Modifier = Modifier,
 ) {
-    val working =
-        when (state.stage) {
-            Stage.SignIn -> R.string.sign_in_working
-            is Stage.Setup -> R.string.setup_working
-            Stage.NewPassword -> R.string.new_password_working
-        }
     val problem = state.problem
     val text =
         when {
-            state.working -> stringResource(working)
+            state.working -> stringResource(state.workingText)
             problem?.res != null -> stringResource(problem.res)
             else -> problem?.text
         } ?: return

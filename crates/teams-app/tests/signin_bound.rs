@@ -269,3 +269,73 @@ fn the_personal_rules_take_the_identity_provider_s_posts_and_entra_s_return_path
     );
     Ok(())
 }
+
+#[test]
+fn the_page_guard_catches_the_redirect_and_allows_only_classified_requests_on_the_bound() -> TestResult {
+    use teams_app::signin_bound::page::{PageGuard, Verdict};
+    use teams_auth::redirect::RedirectUri;
+    use teams_auth::token::NATIVE_CLIENT_REDIRECT;
+
+    let hosts = Arc::new(SignInHosts::entra_with(&["sso.example.test".to_owned()])?);
+    let guard = PageGuard::new(Arc::clone(&hosts), RedirectUri::parse(NATIVE_CLIENT_REDIRECT)?);
+    assert!(Arc::ptr_eq(guard.hosts(), &hosts));
+    for (method, url, verdict) in [
+        (
+            "GET",
+            "https://login.microsoftonline.com/common/oauth2/nativeclient?code=made-up&state=x",
+            Verdict::Redirect,
+        ),
+        (
+            "GET",
+            "https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize?x=1",
+            Verdict::Allow,
+        ),
+        ("POST", "https://sso.example.test/adfs/ls/", Verdict::Allow),
+        (
+            "POST",
+            "https://login.microsoftonline.com/common/SAS/BeginAuth",
+            Verdict::Allow,
+        ),
+        (
+            "POST",
+            "https://login.microsoftonline.com/common/made-up",
+            Verdict::Deny,
+        ),
+        ("GET", "https://teams.microsoft.com/", Verdict::Deny),
+        ("GET", "http://login.microsoftonline.com/", Verdict::Deny),
+    ] {
+        assert_eq!(guard.decide(method, url), verdict, "{method} {url}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stoppable_gate_logs_through_the_page_guard_and_closes_its_port_when_stopped() -> TestResult {
+    use teams_app::signin_bound::page::PageGuard;
+    use teams_auth::redirect::RedirectUri;
+    use teams_auth::token::NATIVE_CLIENT_REDIRECT;
+
+    let port = echo_server()?;
+    let hosts = Arc::new(SignInHosts::for_tests(&["127.0.0.1"], port));
+    let guard = Arc::new(PageGuard::new(
+        Arc::clone(&hosts),
+        RedirectUri::parse(NATIVE_CLIENT_REDIRECT)?,
+    ));
+    let (gate, stop) = HostGate::start_stoppable(guard, hosts)?;
+    let answer = ask(&gate, &format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\nhello\n"))?;
+    assert!(answer.ends_with("echo: hello\n"), "{answer}");
+    assert!(ask(&gate, "CONNECT teams.microsoft.com:443 HTTP/1.1\r\n\r\n")?.starts_with("HTTP/1.1 403"));
+
+    let address = gate.uri().trim_start_matches("http://").to_owned();
+    stop.stop();
+    let mut closed = false;
+    for _ in 0..50 {
+        if TcpStream::connect(&address).is_err() {
+            closed = true;
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(closed, "the gate still listens");
+    Ok(())
+}

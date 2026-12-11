@@ -1,6 +1,11 @@
 package com.nickalie.ngteams.ui
 
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import com.nickalie.ngteams.core.ffi.AccountInfo
+import com.nickalie.ngteams.core.ffi.MicrosoftSignInEnd
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.NewAdminForm
 import com.nickalie.ngteams.core.ffi.OwnServerForm
@@ -26,14 +31,23 @@ fun account(
     running = false,
 )
 
+/** Chooses "Own server" on the sign-in form, if the form shows the choice. */
+fun ComposeTestRule.ownServer() {
+    if (onAllNodesWithTag("sign-in-kind-own").fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithTag("sign-in-kind-own").performClick()
+        waitForIdle()
+    }
+}
+
 /**
- * The own-server steps of a test: each call is recorded and answered from [ends] in order; a sign-in answers only
- * after [held] completes, if a test set it.
+ * The sign-in steps of a test: each call is recorded and answered from [ends] (own server) or [microsoftEnds] in
+ * order; a sign-in answers only after [held] completes, if a test set it.
  */
 class FakeSignIns(
     vararg ends: OwnSignInEnd,
 ) : SignIns {
     val ends = ArrayDeque(ends.toList())
+    val microsoftEnds = ArrayDeque<MicrosoftSignInEnd>()
     val calls = mutableListOf<String>()
     var needsAdmin: Boolean? = null
     var held: CompletableDeferred<Unit>? = null
@@ -41,6 +55,16 @@ class FakeSignIns(
     private fun next(call: String): OwnSignInEnd {
         calls += call
         return ends.removeFirstOrNull() ?: throw MobileException.Stopped()
+    }
+
+    override suspend fun microsoft(upn: String): MicrosoftSignInEnd {
+        val call = "microsoft $upn"
+        held?.let {
+            calls += "held $call"
+            it.await()
+        }
+        calls += call
+        return microsoftEnds.removeFirstOrNull() ?: throw MobileException.Stopped()
     }
 
     override suspend fun needsAdmin(server: OwnServerForm): Boolean? {

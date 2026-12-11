@@ -1,5 +1,6 @@
 package com.nickalie.ngteams
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -16,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -39,9 +41,11 @@ import com.nickalie.ngteams.ui.chats.NEW_CHAT
 import com.nickalie.ngteams.ui.chats.NewChatScreen
 import com.nickalie.ngteams.ui.compose.ComposerState
 import com.nickalie.ngteams.ui.compose.KeptDrafts
+import com.nickalie.ngteams.ui.signin.ActivityPages
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
 import com.nickalie.ngteams.ui.signin.KeptSignIn
+import com.nickalie.ngteams.ui.signin.PageWindows
 import com.nickalie.ngteams.ui.signin.SignInScreen
 import com.nickalie.ngteams.ui.signin.SignIns
 import com.nickalie.ngteams.ui.start.StartScreen
@@ -59,14 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val mobile =
-            Mobile.start(
-                Config(
-                    filesDir = filesDir.absolutePath,
-                    logDir = File(filesDir, "logs").absolutePath,
-                    platform = keystorePlatform(this),
-                ),
-            )
+        val mobile = startFacade(this)
         // next to the accounts file of the facade (files/config)
         val caFiles = CaFiles(File(filesDir, "config/certificates"), contentResolver)
         val update = appUpdate(this)
@@ -75,18 +72,34 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** The facade of the process: the first call makes it over the files of the app and the Keystore sealer. */
+fun startFacade(context: Context): Mobile {
+    val files = context.filesDir
+    return Mobile.start(
+        Config(
+            filesDir = files.absolutePath,
+            logDir = File(files, "logs").absolutePath,
+            platform = keystorePlatform(context),
+        ),
+    )
+}
+
 /**
  * The app over [mobile]: the saved theme, or the default one of the system mode until the facade answers. The first
  * run shows until it is confirmed, then the sign-in or the accounts. [keepCa] keeps a certificate authority file that
- * the user picked. [update] is the self-update of the `github` build, if it is on.
+ * the user picked. [update] is the self-update of the `github` build, if it is on. [pages] shows the page of a
+ * Microsoft sign-in.
  */
 @Composable
 fun App(
     mobile: Mobile,
     keepCa: suspend (Uri) -> CaChoice,
     update: AppUpdate? = null,
+    pages: PageWindows? = null,
 ) {
-    val accounts = remember(mobile) { FacadeAccounts(mobile) }
+    val context = LocalContext.current.applicationContext
+    val windows = pages ?: remember(context) { ActivityPages(context) }
+    val accounts = remember(mobile, windows) { FacadeAccounts(mobile, windows) }
     FacadeTheme(mobile::activeTheme) {
         Start(mobile::firstRun, mobile::chooseFirstRun, mobile::confirmFirstRun) { held ->
             Accounts(accounts, accounts, keepCa, held = held)

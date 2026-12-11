@@ -10,6 +10,8 @@
 //! - [`AccountSession::chats`] and [`AccountSession::open_chat`]: the chat list and one open chat ([`ChatView`]), read
 //!   only, their words and times made here (`teams_app::chat_text`), a message's rich text made flat for drawing
 //!   ([`Block`]); [`AccountSession::picture`]: a message's picture through the engine's download path.
+//! - [`Mobile::microsoft_sign_in`]: a Microsoft 365 sign-in in the app's `WebView` ([`MicrosoftSignIn`]), bound to the
+//!   desktop's sign-in hosts and guarded by its rules.
 //! - [`MobileError`]: the one error of the facade. No error carries a token, a code or a URL with a code.
 //! - [`themes`]: the theme catalog, from the same constants as the desktop's.
 //! - [`Mobile::first_run`], [`Mobile::choose_first_run`] and [`Mobile::confirm_first_run`]: the first run's screen of
@@ -42,6 +44,7 @@ mod compose;
 mod config;
 mod error;
 mod first_run;
+mod microsoft;
 mod mobile;
 mod new_chat;
 mod own;
@@ -58,6 +61,7 @@ pub use compose::{Draft, LinkRange, MarkRange, MentionQuery, MentionRange, menti
 pub use config::{Config, Platform, PlatformError};
 pub use error::MobileError;
 pub use first_run::{FirstRunChoices, FirstRunStatus};
+pub use microsoft::{MicrosoftSignIn, MicrosoftSignInEnd, PageVerdict, SignInPage};
 pub use mobile::{AccountInfo, Mobile};
 pub use new_chat::PersonChoice;
 pub use own::{NewAdminForm, OwnServerForm, OwnSignInEnd};
@@ -66,3 +70,11 @@ pub use rich::{Block, Cell, Mark, Span, TextSize};
 pub use session::{AccountSession, Change, ConnectionState, Picture};
 pub use theme::{ThemeRecord, themes};
 pub use writes::{Again, SendNote};
+
+/// Whether this library is a `test-support` build, which can sign in at a made-up Entra
+/// ([`Mobile::use_test_microsoft`]). The app refuses to run on one, except its `qa` build of the e2e tests.
+#[uniffi::export]
+#[must_use]
+pub const fn test_support() -> bool {
+    cfg!(feature = "test-support")
+}

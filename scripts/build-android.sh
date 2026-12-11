@@ -2,7 +2,10 @@
 # Build the Android app (mobile/android) over the Rust facade (crates/teams-mobile):
 #
 # 1. cargo-ndk builds libteams_mobile.so for the ABIs of ngteams.abis (gradle.properties) at API 29 (the app's minSdk) into
-#    mobile/android/core/generated/jniLibs/<abi>/. The libraries link with 16 KB pages.
+#    mobile/android/core/generated/jniLibs/<abi>/. The libraries link with 16 KB pages. When a Gradle task names the qa
+#    build (the e2e tests), it also builds the test-support library for x86_64 (the emulator) into
+#    mobile/android/core/generated/jniLibs-qa/x86_64/: only that build can sign in at the harness's made-up Entra, and
+#    every other build of the app refuses to run on it.
 # 2. The crate's own `uniffi-bindgen` (feature `bindgen`, a host build) reads the host build of the library and
 #    writes the Kotlin bindings in library mode into mobile/android/core/generated/uniffi/kotlin/. The JVM tests
 #    load the same host library through JNA.
@@ -65,6 +68,7 @@ export ANDROID_NDK_HOME
 ANDROID_DIR="$ROOT/mobile/android"
 GENERATED="$ANDROID_DIR/core/generated"
 JNI_LIBS="$GENERATED/jniLibs"
+JNI_LIBS_QA="$GENERATED/jniLibs-qa"
 BINDINGS="$GENERATED/uniffi/kotlin"
 TARGET="${CARGO_TARGET_DIR:-$ROOT/target}"
 
@@ -90,6 +94,16 @@ done
 rm -rf "${JNI_LIBS:?}"
 env ${ndk_env[@]+"${ndk_env[@]}"} cargo ndk "${abi_flags[@]}" -P 29 -o "$JNI_LIBS" build -p teams-mobile \
   --profile "$PROFILE"
+
+qa=0
+for task in ${TASKS[@]+"${TASKS[@]}"}; do
+  [[ "$task" == -* || "$task" != *Qa* ]] || qa=1
+done
+if ((qa)); then
+  rm -rf "${JNI_LIBS_QA:?}"
+  env ${ndk_env[@]+"${ndk_env[@]}"} cargo ndk -t x86_64 -P 29 -o "$JNI_LIBS_QA" build -p teams-mobile \
+    --features test-support --profile "$PROFILE"
+fi
 
 # Library mode reads the interface from the metadata symbols of a library. The stripped Android libraries have none,
 # so the bindgen reads the host library, which has the same interface. It reads uniffi.toml from the crate.

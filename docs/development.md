@@ -63,7 +63,7 @@ store keeps which messages show translated, so they stay so in a later run. See 
 | `crates/teams-app` | the app shell without GPUI, for the desktop and the phone app: the accounts file (its paths given by the host), the forget of an account, the sign-in steps over the host's window, the sign-in bound (hosts, request rules, host gate), an own server's admin calls (Manage users, Manage apps, its first administrator, a password that must change) and the steps of its sign-in screen, the settings file's data and private I/O, AI choices, languages and reaction keys |
 | `crates/teams-theme` | the theme catalog without GPUI: the palettes, the seven built-in themes and the appearance choice |
 | `crates/teams-l10n` | the interface's languages without GPUI: English (the code's text, the default) and Russian by their English text, plural forms, month and weekday names, the language choice |
-| `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings; feature `calls` adds the call media and libwebrtc's Android init |
+| `crates/teams-mobile` | the phone app's facade over UniFFI: the account set (one engine per account), the Microsoft 365 sign-in in a host-gated WebView, the own-server sign-in, the event pull, the errors and the themes; its `uniffi-bindgen` binary (feature `bindgen`) writes the Kotlin bindings; feature `calls` adds the call media and libwebrtc's Android init; feature `test-support` (the qa build only) adds a made-up Entra |
 | `mobile/android`, `scripts/build-android.sh`, `scripts/check-android-apk.sh` | the Android app (Gradle, modules `:app` and `:core`, flavors `github` and `play`) over `teams-mobile`, its build and its APK check ([Android app](#android-app)) |
 | `scripts/sign-android.sh`, `scripts/test-sign-android.sh`, `scripts/android-release-key.sh`, `packaging/android/` | the release signing of the Android app, its dry run, the script that makes the key, and the committed certificate SHA-256 ([Android signing](ci.md#android-signing)) |
 | `crates/teams-ctl` | `ngteamsctl` and the control socket's protocol, socket paths, line codec and client (no GPUI); the app's server is `crates/ngteams/src/ctl/` |
@@ -298,6 +298,23 @@ key stays for the tokens of the other accounts. A seal tries the same key again 
 key, and a second failure replaces the key (at once if the key is permanently invalid).
 Backup and device transfer exclude all files of the app.
 
+The sign-in form asks first where the account is, as the desktop does: "Microsoft 365" (the default) or "Own
+server".
+
+The Microsoft 365 sign-in is the desktop's (`teams_app::signin`): the work account, then Microsoft's page in the sign-in
+window of the app, `SignInActivity`, the only WebView of the app (`crates/teams-mobile/src/microsoft.rs`). The page's
+network goes only through the desktop's host gate (`teams_app::signin_bound::egress`) on loopback. The WebView takes
+the gate as its proxy (androidx.webkit `ProxyController`, with no implicit bypass) while the window shows, and the gate
+opens tunnels only to Entra's sign-in hosts and the account's identity provider hosts on 443. The WebView asks the
+facade about each request and each navigation (`MicrosoftSignIn::decide`). The desktop's rules decide
+(`teams_app::signin_bound::page`), and each decision goes to the diagnostic log without query values. A refused request
+gets an empty 403. The redirect to the `nativeclient` URI is caught before it loads, and the facade redeems its code.
+JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission request and
+service workers are off. Each sign-in has a WebView profile of its own, deleted after it (without the profile feature
+of the WebView, the cookies and web storage are cleared before and after). A WebView without the proxy feature fails
+the sign-in. The close button and the back gesture close the page, and the sign-in stores nothing. A page that does
+not load and a refused identity provider host show the desktop's words.
+
 The own-server sign-in is the desktop's: the address, the user name, the password and an optional certificate
 authority file from the file picker of the system. The app keeps a copy of that file in `files/config/certificates`.
 The address of a new server shows the form of the first administrator, and a password that must change shows the form
@@ -343,7 +360,8 @@ scripts/check-android-apk.sh mobile/android/app/build/outputs/apk/github/release
 
 The JVM tests run on Robolectric. The shot tests write Roborazzi shots of each screen for each of the seven themes
 into `app/src/test/screenshots`: the first run (`start_<theme>.png`, `first-run-unsaved_<theme>.png`), the sign-in
-forms (`sign-in*_<theme>.png`), the accounts with their rail, their menu and a signed-out account
+forms (`sign-in*_<theme>.png`, `sign-in-microsoft_<theme>.png` for Microsoft 365), the sign-in window over Microsoft's
+page (`ms-page-loading_<theme>.png`, `ms-page-failed_<theme>.png`), the accounts with their rail, their menu and a signed-out account
 (`accounts*_<theme>.png`, `account-menu_<theme>.png`), the chat list (`chats_<theme>.png`, `chats-empty_<theme>.png`),
 an open chat (`chat_<theme>.png`), the header of a muted chat (`chat-header-muted_<theme>.png`), and the writes of a chat:
 a formatted draft, a draft with a list and a quote, the mention picker, a reply and an edit in the box
@@ -412,7 +430,14 @@ so it builds with the dev-dependencies of the crate and never goes into the app.
 The server has an administrator, two made-up users, a made-up user whose password must change, a 1:1 chat with
 two messages, and a group chat ("Made-up history") with 230 messages, more than one page of the chat service. It
 starts a second own server with no administrator and makes its setup code. The harness also starts
-the mock chat service of `teams-mock` and its Trouter for the Microsoft paths. It writes the origins, the CA files,
+the mock chat service of `teams-mock` and its Trouter for the Microsoft paths, and a made-up Entra behind TLS with a
+second made-up certificate authority (`tests/support/fake_entra.rs`): an authorize page, a sign-in form, a token
+endpoint that checks the PKCE verifier, and an authz. Its page for the account `STAY` waits, its page for
+the account `FEDERATED` goes to `idp.example.test` (off the bound), and its page for any other account sends its form
+at once. Each page also asks for a picture on a decoy port off the bound, which counts the connections that reach it.
+Only the qa build can sign in there: `scripts/build-android.sh` builds the test-support library (`teams-mobile` with
+feature `test-support`, x86_64 only) for a qa task into `core/generated/jniLibs-qa`, and the other builds refuse to run
+on it. It writes the origins, the CA files,
 the users, the password, the setup code and its control port to a ready file, and it stops when the script asks or
 when the script ends. Through the control port (plain TCP on loopback, mapped into the emulator), a test makes the
 made-up peer act, one line for each action. In its 1:1 chat: `send <text>`, `picture <caption>` (a made-up PNG after
@@ -421,7 +446,8 @@ that `send` sent). `chats <n>` makes `n` new group chats with one message each, 
 again, and `mute` mutes the 1:1 chat for the user, from a second client of the user. `react <key>` sets the peer's
 reaction on the message that the last check found. The own server's origin names a
 gate in front of it: `block` cuts each connection and refuses new ones, as a network that goes down, and `unblock`
-opens it again. The `seen` lines check a write of the user at the peer's client: the harness syncs the peer and looks
+opens it again. `decoy` answers `ok <n>`: the connections that reached the decoy port. The `seen` lines check a write
+of the user at the peer's client: the harness syncs the peer and looks
 again for up to 45 seconds per wait. In the 1:1 chat, `seen <html>` waits for a message whose content holds the text,
 `seen-mention`, `seen-reply` and `seen-edited` for one that also mentions the peer, is a reply or is edited,
 `seen-deleted` for the deletion of the message that the last check found, and `seen-reaction <key>` and
@@ -487,6 +513,10 @@ The tests run in this order, and each class goes on from the app data of the cla
 - `QueuedSendRestartE2eTest`: in a new process with the gate open, the chat shows the message that the earlier process
   left, with "Send again". The outbox sends a row that an earlier process left only on this tap, so that a post that
   may have arrived does not go twice. After the tap, the peer gets the message once.
+- `MicrosoftSignInE2eTest`: the Microsoft 365 sign-in against the made-up Entra. A page that does not load says so,
+  and its close stores nothing. A page that goes to its identity provider is refused, and the close names the host. A
+  sign-in catches the redirect, and the account shows with its tokens sealed by the Keystore key. No request of the
+  pages reaches the decoy port.
 - `HarnessReachE2eTest`: from the device, the own server answers `/health/live` over TLS with the test certificate
   authority, the system trust fails its TLS handshake, so only the test certificate authority trusts it, and the mock
   service answers HTTP.

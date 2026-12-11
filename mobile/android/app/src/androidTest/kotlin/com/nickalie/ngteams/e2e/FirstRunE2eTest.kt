@@ -33,7 +33,9 @@ class FirstRunE2eTest {
 
         compose.waitForTag("sign-in")
         compose.onNodeWithText("Sign in to Teams").assertIsDisplayed()
-        compose.onNodeWithText("Enter your server's address and your account on it.").assertIsDisplayed()
+        compose
+            .onNodeWithText("Enter your work account. Microsoft's sign-in opens in a window of its own.")
+            .assertIsDisplayed()
         compose.onNodeWithTag("sign-in-cancel").assertDoesNotExist()
         compose.onNodeWithTag("first-run").assertDoesNotExist()
     }

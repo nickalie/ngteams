@@ -50,7 +50,7 @@ class SignInFormE2eTest {
 
     @Test
     fun showPasswordTogglesAndKeepsTheTypedPassword() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.type("password", SECRET)
         compose.onNodeWithTag("sign-in-password-show").performScrollTo().assertIsOff()
 
@@ -64,7 +64,7 @@ class SignInFormE2eTest {
 
     @Test
     fun aPickedCaFileShowsAndRemoveFileClearsIt() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.onNodeWithText(NO_FILE).assertIsDisplayed()
         compose.onNodeWithTag("sign-in-ca-clear").assertDoesNotExist()
 
@@ -83,7 +83,7 @@ class SignInFormE2eTest {
 
     @Test
     fun aLongCaFileNameIsShortenedInTheMiddle() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.pickCa(Harness.caPem, "a-certificate-authority-of-a-server-with-a-very-long-file-name.pem")
         compose.shot("ca-long-name")
         assertTrue("a name that does not fit is shortened", compose.caNameShortened())
@@ -91,7 +91,7 @@ class SignInFormE2eTest {
 
     @Test
     fun aFileOverTheLimitIsRefusedAndNoFileIsChosen() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.pickFile(ByteArray((1 shl 20) + 1) { 'A'.code.toByte() }, "huge.pem")
 
         compose.waitForText("That file is too large for a certificate authority file.")
@@ -101,7 +101,7 @@ class SignInFormE2eTest {
 
     @Test
     fun aFileThatIsNotPemStopsTheSignInWithAProblem() {
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.type("server", Harness.ownOrigin)
         compose.pickFile("not a certificate\n".toByteArray(), "notes.txt")
         compose.waitForText("notes.txt")

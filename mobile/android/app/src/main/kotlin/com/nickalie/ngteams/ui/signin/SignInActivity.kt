@@ -1,0 +1,209 @@
+package com.nickalie.ngteams.ui.signin
+
+import android.annotation.SuppressLint
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.ServiceWorkerClient
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebStorage
+import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.nickalie.ngteams.FacadeTheme
+import com.nickalie.ngteams.core.ffi.SignInPage
+import com.nickalie.ngteams.startFacade
+import java.util.UUID
+
+/** The prefix of the WebView profiles of the sign-ins: each sign-in has one, deleted after it. */
+private const val PROFILE_PREFIX = "ngteams-sign-in-"
+
+/** What the facade is told when the system's WebView cannot keep the page in the host gate. */
+private const val NO_PROXY = "this phone's WebView can't route the sign-in page through its host gate"
+
+/**
+ * The sign-in window of a Microsoft 365 sign-in (`crates/teams-mobile/src/microsoft.rs`): Microsoft's page in a
+ * WebView, the only WebView of the app.
+ *
+ * - The page's network goes only through the facade's host gate: the WebView's proxy while the window shows, with no
+ *   implicit bypass (loopback goes through the gate too). Without the proxy feature, the sign-in fails.
+ * - [PageGuardClient] asks the facade about each request and navigation and catches the redirect.
+ * - Off: JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission
+ *   request (no camera or microphone), and service workers.
+ * - An ephemeral session: a WebView profile of its own for each sign-in, deleted after it; without profiles, the
+ *   cookies and web storage are cleared before and after.
+ *
+ * The close button and the back gesture close the page: the sign-in stores nothing. A rotation keeps the page
+ * (`configChanges` in the manifest).
+ */
+class SignInActivity : ComponentActivity() {
+    private var id: String? = null
+    private var open: OpenPage? = null
+    private var web: WebView? = null
+    private var profile: String? = null
+    private var proxied = false
+    private var status: PageStatus by mutableStateOf(PageStatus.Loading)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        id = intent.getStringExtra(EXTRA_PAGE)
+        val page = SignInPages.get(id)
+        if (page == null) {
+            finish()
+            return
+        }
+        open = page
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            page.signIn.fail(NO_PROXY)
+            finish()
+            return
+        }
+        enableEdgeToEdge()
+        onBackPressedDispatcher.addCallback(this) { finish() }
+        val view = guardedView(page)
+        web = view
+        val mobile = startFacade(this)
+        setContent {
+            FacadeTheme(mobile::activeTheme) {
+                MicrosoftPageScreen(status, onClose = ::finish) { AndroidView(factory = { view }) }
+            }
+        }
+        routeThroughGate(view, page.page)
+    }
+
+    private fun routeThroughGate(
+        view: WebView,
+        page: SignInPage,
+    ) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        val config =
+            ProxyConfig
+                .Builder()
+                .addProxyRule(page.proxy)
+                .removeImplicitRules()
+                .build()
+        ProxyController.getInstance().setProxyOverride(config, mainExecutor) {
+            proxied = true
+            if (!isFinishing) view.loadUrl(page.authorize)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun guardedView(page: OpenPage): WebView {
+        clearLeftProfiles()
+        val view = WebView(this)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            val name = PROFILE_PREFIX + UUID.randomUUID()
+            val own = ProfileStore.getInstance().getOrCreateProfile(name)
+            WebViewCompat.setProfile(view, name)
+            profile = name
+            own.serviceWorkerController.setServiceWorkerClient(NoServiceWorkers)
+        } else {
+            clearSessions()
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(NoServiceWorkersCompat)
+            }
+        }
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
+            setGeolocationEnabled(false)
+            mediaPlaybackRequiresUserGesture = true
+        }
+        val fill = ViewGroup.LayoutParams.MATCH_PARENT
+        view.layoutParams = ViewGroup.LayoutParams(fill, fill)
+        view.webViewClient = PageGuardClient(page.signIn, onEnd = { runOnUiThread(::finish) }, onStatus = ::show)
+        view.webChromeClient = Refusals
+        view.setDownloadListener { _, _, _, _, _ -> }
+        return view
+    }
+
+    private fun show(shown: PageStatus) {
+        runOnUiThread { status = shown }
+    }
+
+    override fun onDestroy() {
+        web?.let { view ->
+            view.stopLoading()
+            (view.parent as? ViewGroup)?.removeView(view)
+            view.destroy()
+        }
+        web = null
+        // a sign-in that the redirect or a failure already answered keeps that answer
+        open?.signIn?.closePage()
+        SignInPages.remove(id)
+        if (proxied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            ProxyController.getInstance().clearProxyOverride(mainExecutor) {}
+        }
+        val name = profile
+        if (name != null) {
+            // after the WebView went: a profile in use cannot go
+            window.decorView.post {
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    runCatching { ProfileStore.getInstance().deleteProfile(name) }
+                }
+            }
+        } else if (open != null) {
+            clearSessions()
+        }
+        super.onDestroy()
+    }
+
+    /** The profiles that a sign-in of an ended process left. */
+    private fun clearLeftProfiles() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        val store = ProfileStore.getInstance()
+        for (name in store.allProfileNames.filter { it.startsWith(PROFILE_PREFIX) }) {
+            runCatching { store.deleteProfile(name) }
+        }
+    }
+
+    private fun clearSessions() {
+        CookieManager.getInstance().removeAllCookies(null)
+        WebStorage.getInstance().deleteAllData()
+    }
+}
+
+/** Refuses what a page asks of the app: every permission, geolocation and other windows. */
+private object Refusals : WebChromeClient() {
+    override fun onPermissionRequest(request: PermissionRequest) {
+        request.deny()
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(
+        origin: String?,
+        callback: GeolocationPermissions.Callback,
+    ) {
+        callback.invoke(origin, false, false)
+    }
+}
+
+/** Service workers get nothing from the network. */
+private object NoServiceWorkers : ServiceWorkerClient() {
+    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse = refusedResponse()
+}
+
+private object NoServiceWorkersCompat : ServiceWorkerClientCompat() {
+    override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse = refusedResponse()
+}

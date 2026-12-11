@@ -29,7 +29,7 @@ class FirstAdminE2eTest {
     fun theFirstAdministratorOfANewServerIsCreatedAndSignsIn() {
         compose.waitForTag("accounts")
         compose.onNodeWithTag("rail-add-account").performClick()
-        compose.waitForTag("sign-in-server")
+        compose.waitForOwnForm()
         compose.type("server", Harness.newOrigin)
         compose.pickCa(Harness.newCaPem, "new-server-ca.pem")
         compose.type("user", ADMIN)

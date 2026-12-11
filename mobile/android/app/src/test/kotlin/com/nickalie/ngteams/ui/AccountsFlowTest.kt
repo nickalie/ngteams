@@ -46,6 +46,7 @@ class AccountsFlowTest {
         server: String?,
         user: String?,
     ) {
+        compose.ownServer()
         server?.let { compose.onNodeWithTag("sign-in-server").performTextReplacement(it) }
         user?.let { compose.onNodeWithTag("sign-in-user").performTextReplacement(it) }
         compose.onNodeWithTag("sign-in-password").performTextReplacement("correct horse battery")

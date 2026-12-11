@@ -5,6 +5,7 @@ import com.nickalie.ngteams.core.ffi.AccountSessionInterface
 import com.nickalie.ngteams.core.ffi.Change
 import com.nickalie.ngteams.core.ffi.ClockRecord
 import com.nickalie.ngteams.core.ffi.Draft
+import com.nickalie.ngteams.core.ffi.MicrosoftSignInEnd
 import com.nickalie.ngteams.core.ffi.MobileException
 import com.nickalie.ngteams.core.ffi.MobileInterface
 import com.nickalie.ngteams.core.ffi.NewAdminForm
@@ -14,6 +15,8 @@ import com.nickalie.ngteams.ui.accounts.AccountSet
 import com.nickalie.ngteams.ui.accounts.RunEnd
 import com.nickalie.ngteams.ui.chats.ChatSource
 import com.nickalie.ngteams.ui.chats.LiveAccount
+import com.nickalie.ngteams.ui.signin.OpenPage
+import com.nickalie.ngteams.ui.signin.PageWindows
 import com.nickalie.ngteams.ui.signin.SignIns
 
 /** The changes that one pull takes at most. */
@@ -42,9 +45,10 @@ private class SessionChats(
     ) = session.startChat(people, topic, draft, clock)
 }
 
-/** The account set and the own-server sign-in of the facade [mobile]. */
+/** The account set and the sign-ins of the facade [mobile]; [pages] shows the page of a Microsoft sign-in. */
 class FacadeAccounts(
     private val mobile: MobileInterface,
+    private val pages: PageWindows,
 ) : AccountSet,
     SignIns {
     override suspend fun accounts(): List<AccountInfo> = mobile.accounts()
@@ -88,6 +92,12 @@ class FacadeAccounts(
     override suspend fun signOut(id: String) = mobile.signOut(id)
 
     override suspend fun remove(id: String) = mobile.remove(id)
+
+    override suspend fun microsoft(upn: String): MicrosoftSignInEnd {
+        val signIn = mobile.microsoftSignIn(upn)
+        signIn.page()?.let { page -> pages.show(OpenPage(signIn, page)) }
+        return signIn.finish()
+    }
 
     override suspend fun needsAdmin(server: OwnServerForm): Boolean? = mobile.ownNeedsAdmin(server)
 

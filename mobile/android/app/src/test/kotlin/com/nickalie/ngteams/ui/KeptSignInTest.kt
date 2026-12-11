@@ -18,7 +18,9 @@ import com.nickalie.ngteams.core.ffi.OwnSignInEnd
 import com.nickalie.ngteams.core.ffi.themes
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.KeptSignIn
+import com.nickalie.ngteams.ui.signin.Kind
 import com.nickalie.ngteams.ui.signin.Stage
+import com.nickalie.ngteams.ui.signin.choose
 import com.nickalie.ngteams.ui.theme.LIGHT_KEY
 import com.nickalie.ngteams.ui.theme.NgTeamsTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -62,6 +64,7 @@ class KeptSignInTest {
         field: String,
         text: String,
     ) {
+        compose.ownServer()
         compose.onNodeWithTag("sign-in-$field").performScrollTo().performTextReplacement(text)
     }
 
@@ -93,6 +96,7 @@ class KeptSignInTest {
         compose.onNodeWithTag("sign-in-cancel").performScrollTo().performClick()
         compose.onNodeWithText("Alex Example").assertExists()
         compose.onNodeWithTag("rail-add-account").performClick()
+        compose.ownServer()
         compose
             .onNodeWithTag("sign-in-user")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
@@ -165,6 +169,7 @@ class KeptSignInTest {
             val first = KeptSignIn(SavedStateHandle())
             val form = first.form(3, null)
             assertSame(form, first.form(3, null))
+            form.choose(Kind.Own)
             form.server = SERVER
             form.user = sam.upn
             form.password = PASSWORD
