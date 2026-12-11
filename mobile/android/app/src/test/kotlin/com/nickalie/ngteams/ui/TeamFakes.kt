@@ -128,7 +128,7 @@ fun channelPage() =
             ),
         beginning = true,
         newest = "103",
-        newestHeld = "103",
+        newestReadable = "103",
     )
 
 /** A post's thread: the post and two replies. */
@@ -153,7 +153,7 @@ fun threadPage() =
             },
         beginning = true,
         newest = "105",
-        newestHeld = "105",
+        newestReadable = "105",
     )
 
 /** The channel and the team as the mention picker offers them. */

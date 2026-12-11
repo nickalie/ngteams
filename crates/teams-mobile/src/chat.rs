@@ -262,8 +262,8 @@ pub struct ChatPage {
     pub beginning: bool,
     /// The id of the newest row in `items`: when it changes, a new row shows.
     pub newest: Option<String>,
-    /// The id of the newest message the view holds, shown or not: when it changes, a read receipt can be due.
-    pub newest_held: Option<String>,
+    /// The id of the newest message, shown or not, that a read receipt can go for: when it changes, one can be due.
+    pub newest_readable: Option<String>,
 }
 
 /// What [`ChatView::older`] found.
@@ -313,6 +313,14 @@ enum Failed {
     Receipt,
 }
 
+/// A read receipt can go for `message`: a counted, live message from someone else that the service can name.
+fn readable(message: &Message, me: &str, conversation: &str) -> bool {
+    message.sender.as_deref().is_some_and(|sender| sender != me)
+        && counts_unread(conversation, &message.message_type)
+        && message.delete_time.is_none()
+        && message.client_message_id.is_some()
+}
+
 impl Held {
     /// Claims what a read writes now: the end of the mark when it is still to end, and a receipt (when `receipts` go)
     /// for the newest message from someone else after `read_upto`. `None` when nothing is due.
@@ -320,12 +328,7 @@ impl Held {
         let receipt = self
             .window
             .iter()
-            .find(|message| {
-                message.sender.as_deref().is_some_and(|sender| sender != me)
-                    && counts_unread(conversation, &message.message_type)
-                    && message.delete_time.is_none()
-                    && message.client_message_id.is_some()
-            })
+            .find(|message| readable(message, me, conversation))
             .filter(|newest| receipts && self.read_upto.is_none_or(|upto| newest.arrival_time > upto))
             .map(|newest| (newest.id.clone(), newest.arrival_time));
         if !self.mark_to_end && receipt.is_none() {
@@ -632,12 +635,15 @@ impl ChatView {
             Some(channel) => self.channel_header(channel),
             None => self.header().await?,
         };
-        let newest_held = messages.first().map(|message| message.id.clone());
+        let me = self.requests.me().to_owned();
+        let newest_readable = messages
+            .iter()
+            .find(|message| readable(message, &me, &self.conversation))
+            .map(|message| message.id.clone());
         let (mut shown, mut others) = self.place.split(messages, &roots);
         // a channel's replies are not shown, but their senders name the summaries under the posts
         let names = self.names(shown.iter().chain(&others)).await;
         self.watch_senders(&shown).await;
-        let me = self.requests.me().to_owned();
         let extras = self.extras(&shown, now_ms).await?;
         shown.reverse();
         others.reverse();
@@ -667,7 +673,7 @@ impl ChatView {
             items,
             beginning,
             newest,
-            newest_held,
+            newest_readable,
         })
     }
 

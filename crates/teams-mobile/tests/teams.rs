@@ -188,7 +188,7 @@ fn the_list_shows_the_team_and_its_channels_with_the_unread_one() -> TestResult 
     Ok(())
 }
 
-fn shows_the_post_with_one_reply(page: &ChatPage, post: &str) -> TestResult {
+fn shows_the_post_with_one_reply(page: &ChatPage, post: &str, reply: &str) -> TestResult {
     assert_eq!(page.place, ViewPlace::Channel);
     let header = page.channel.as_ref().ok_or("the channel's header")?;
     assert_eq!((header.name.as_str(), header.team_name.as_str()), ("Plans", TEAM_NAME));
@@ -200,9 +200,10 @@ fn shows_the_post_with_one_reply(page: &ChatPage, post: &str) -> TestResult {
         Some(post),
         "a hidden reply is not the newest row"
     );
-    assert!(
-        page.newest_held.is_some() && page.newest_held.as_deref() != Some(post),
-        "the hidden reply is the newest held message"
+    assert_eq!(
+        page.newest_readable.as_deref(),
+        Some(reply),
+        "a receipt can go for the hidden reply"
     );
     let replies = shown[0].replies.as_ref().ok_or("the replies")?;
     assert_eq!((replies.count, replies.label.as_str()), (1, "1 reply"));
@@ -215,14 +216,14 @@ fn shows_the_post_with_one_reply(page: &ChatPage, post: &str) -> TestResult {
 fn a_channel_shows_its_posts_and_a_post_its_thread_where_a_reply_goes() -> TestResult {
     let world = world()?;
     let post = world.peer.send(&world.plans, "The made-up plan")?;
-    world.peer.reply(&world.plans, &post, "A first made-up reply")?;
+    let reply = world.peer.reply(&world.plans, &post, "A first made-up reply")?;
     let view = world.session.open_channel(world.plans.clone());
     let page = page_until(&view, |page| {
         messages(page)
             .iter()
             .any(|message| message.id == post && message.replies.is_some())
     })?;
-    shows_the_post_with_one_reply(&page, &post)?;
+    shows_the_post_with_one_reply(&page, &post, &reply)?;
 
     let thread = world.session.open_thread(world.plans.clone(), post.clone());
     let page = page_until(&thread, |page| messages(page).len() == 2)?;

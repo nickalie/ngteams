@@ -282,8 +282,8 @@ private fun ReadReceipts(
     val atNewest by remember(list) { derivedStateOf { !list.canScrollForward } }
     val front = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
     val shows = page != null
-    val held = page?.newestHeld
-    LaunchedEffect(view, shows, held, atNewest, front) {
+    val readable = page?.newestReadable
+    LaunchedEffect(view, shows, readable, atNewest, front) {
         if (!shows || !atNewest || !front) return@LaunchedEffect
         delay(READ_DEBOUNCE_MS)
         try {

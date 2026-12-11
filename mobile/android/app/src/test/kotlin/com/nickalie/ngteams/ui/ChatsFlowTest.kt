@@ -180,9 +180,9 @@ class ChatsFlowTest {
 
     @Test
     fun aNewMessageThatAddsNoRowStillReads() {
-        // a reply to an old post: the rows stay as they were, the held messages do not
+        // a reply to an old post: the rows stay as they were, the message a receipt goes for does not
         val first = samplePage()
-        val view = FakeChatView("sam", first, first.copy(newestHeld = "7"))
+        val view = FakeChatView("sam", first, first.copy(newestReadable = "7"))
         val live = LiveAccount(FakeChatSource(views = mapOf("sam" to view)))
         compose.mainClock.autoAdvance = true
         compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, "sam", onBack = {}) } }
