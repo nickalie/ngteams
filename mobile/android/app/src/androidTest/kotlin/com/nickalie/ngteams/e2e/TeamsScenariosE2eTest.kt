@@ -235,7 +235,6 @@ class TeamsScenariosE2eTest {
                 compose.shotsOfTheNewScreens(theme)
             }
         } finally {
-            shell("cmd uimode night no")
             compose.useTheme("light")
         }
     }
@@ -358,7 +357,8 @@ private const val MAX_CANDIDATES = 12
 
 /**
  * Shows the app in [theme]: "light" and "dark" follow the night mode of the system, "high-contrast" is the theme of
- * the settings file. A new activity reads the theme again.
+ * the settings file. A new activity reads the theme again: a change of the night mode makes one, and the recreate
+ * makes one for the settings file.
  */
 private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.useTheme(theme: String) {
     val settings = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, "data/settings.toml")
@@ -376,7 +376,7 @@ private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActiv
         }
     settings.parentFile?.mkdirs()
     settings.writeText((fixed + kept).joinToString("\n", postfix = "\n"))
-    shell(if (theme == "dark") "cmd uimode night yes" else "cmd uimode night no")
+    useNightMode(theme == "dark")
     activityRule.scenario.recreate()
     waitForTag("accounts")
 }

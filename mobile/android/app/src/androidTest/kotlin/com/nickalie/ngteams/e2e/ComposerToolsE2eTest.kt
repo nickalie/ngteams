@@ -1,6 +1,5 @@
 package com.nickalie.ngteams.e2e
 
-import android.content.res.Configuration
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.assertIsEnabled
@@ -10,7 +9,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,7 +16,6 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.text.TextRange
 import androidx.test.espresso.Espresso
-import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.nickalie.ngteams.MainActivity
 import org.junit.Assert.assertEquals
@@ -146,9 +143,8 @@ class ComposerToolsE2eTest {
 
     @Test
     fun d_theNewControlsShowInTheDarkTheme() {
-        shell("cmd uimode night yes")
         try {
-            compose.waitUntil(WRITE_MILLIS) { compose.isNight() }
+            compose.useNightMode(true)
             compose.openSamChat()
             compose.showFormatBar()
             compose.tap("format-bullets")
@@ -167,7 +163,7 @@ class ComposerToolsE2eTest {
             compose.waitForNoTag("emoji-picker")
             compose.write("")
         } finally {
-            shell("cmd uimode night no")
+            compose.useNightMode(false)
         }
     }
 }
@@ -198,16 +194,6 @@ private fun ComposeTestRule.scrollTo(text: String) {
     waitUntil(WRITE_MILLIS) {
         runCatching { onNodeWithTag("chat-messages").performScrollToNode(hasText(text, substring = true)) }.isSuccess
     }
-}
-
-/** Whether the activity shows in the night mode of the system: the app then takes the dark theme. */
-private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.isNight(): Boolean {
-    var night = false
-    activityRule.scenario.onActivity { activity ->
-        val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        night = mode == Configuration.UI_MODE_NIGHT_YES
-    }
-    return night
 }
 
 /** Whether most pixels of the node with [tag] are dark: the app draws the dark theme, not only the system mode. */

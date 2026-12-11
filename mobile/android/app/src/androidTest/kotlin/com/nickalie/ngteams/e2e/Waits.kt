@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,7 +19,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.platform.app.InstrumentationRegistry
+import com.nickalie.ngteams.MainActivity
 
 /** The facade answers on its own threads: a cold start or a sign-in on the emulator can take some seconds. */
 private const val WAIT_MILLIS = 30_000L
@@ -182,4 +186,27 @@ fun ComposeTestRule.typeAtCursor(
 ) {
     onNodeWithTag(tag).performTextInput(text)
     waitForKeyboard(tag)
+}
+
+/**
+ * Sets the night mode of the system to [night] and waits until the activity of the test shows in it and is resumed.
+ * A change of the night mode makes Android create the activity again. Until the new activity is created, the scenario
+ * has no activity, and a recreate or an onActivity in that time fails.
+ */
+fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.useNightMode(night: Boolean) {
+    shell(if (night) "cmd uimode night yes" else "cmd uimode night no")
+    waitUntil(WAIT_MILLIS) { shownNight() == night }
+}
+
+private fun AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>.shownNight(): Boolean? {
+    val scenario = activityRule.scenario
+    if (scenario.state != Lifecycle.State.RESUMED) return null
+    var night: Boolean? = null
+    runCatching {
+        scenario.onActivity { activity ->
+            val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            night = mode == Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+    return night
 }
