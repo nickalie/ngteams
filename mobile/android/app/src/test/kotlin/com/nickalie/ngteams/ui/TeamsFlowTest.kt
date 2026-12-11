@@ -128,10 +128,10 @@ class TeamsFlowTest {
     }
 
     @Test
-    fun aThreadAndItsChannelInTheSamePlaceSayNoOlderMessagesLoad() {
+    fun aThreadAndItsChannelInTheSamePlaceEachStartAtTheirOwnPlace() {
         // the app shows a channel, its thread and the channel again in one place, as "Reply" and "Back" do
         val channel = FakeChatView(CHANNEL, channelPage())
-        val thread = FakeChatView(CHANNEL, threadPage())
+        val thread = FakeChatView(CHANNEL, threadPage().copy(beginning = false))
         val live =
             LiveAccount(
                 FakeChatSource(
@@ -139,7 +139,6 @@ class TeamsFlowTest {
                 ),
             )
         var target by mutableStateOf(channelTarget(CHANNEL))
-        compose.mainClock.autoAdvance = true
         compose.setContent { NgTeamsTheme(theme) { ChatScreen(live, target, onBack = {}) } }
         showsTheWholeHistory("I do.")
         compose.onNodeWithText("This is the beginning of the channel").assertExists()
@@ -147,10 +146,12 @@ class TeamsFlowTest {
         compose.runOnIdle { target = threadTarget(CHANNEL, "101") }
         showsTheWholeHistory("Me too.")
         compose.onAllNodes(hasTestTag("chat-top-beginning")).assertCountEquals(0)
+        // the thread loads its older replies only after its list came to its newest reply
+        assertTrue("older" in thread.calls)
 
         compose.runOnIdle { target = channelTarget(CHANNEL) }
         showsTheWholeHistory("I do.")
-        assertTrue("older" !in channel.calls + thread.calls)
+        assertTrue("older" !in channel.calls)
     }
 
     /** Waits until [newest] shows at the list's end, and checks that no note of older messages shows over the list. */
