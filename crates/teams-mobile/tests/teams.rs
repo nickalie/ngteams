@@ -188,6 +188,25 @@ fn the_list_shows_the_team_and_its_channels_with_the_unread_one() -> TestResult 
     Ok(())
 }
 
+fn shows_the_post_with_one_reply(page: &ChatPage, post: &str) -> TestResult {
+    assert_eq!(page.place, ViewPlace::Channel);
+    let header = page.channel.as_ref().ok_or("the channel's header")?;
+    assert_eq!((header.name.as_str(), header.team_name.as_str()), ("Plans", TEAM_NAME));
+    assert_eq!(header.post, None);
+    let shown = messages(page);
+    assert_eq!(shown.len(), 1, "a channel shows its posts only");
+    assert_eq!(
+        page.newest.as_deref(),
+        Some(post),
+        "a hidden reply is not the newest row"
+    );
+    let replies = shown[0].replies.as_ref().ok_or("the replies")?;
+    assert_eq!((replies.count, replies.label.as_str()), (1, "1 reply"));
+    assert_eq!(replies.faces.len(), 1);
+    assert!(shown[0].actions.reply);
+    Ok(())
+}
+
 #[test]
 fn a_channel_shows_its_posts_and_a_post_its_thread_where_a_reply_goes() -> TestResult {
     let world = world()?;
@@ -199,16 +218,7 @@ fn a_channel_shows_its_posts_and_a_post_its_thread_where_a_reply_goes() -> TestR
             .iter()
             .any(|message| message.id == post && message.replies.is_some())
     })?;
-    assert_eq!(page.place, ViewPlace::Channel);
-    let header = page.channel.as_ref().ok_or("the channel's header")?;
-    assert_eq!((header.name.as_str(), header.team_name.as_str()), ("Plans", TEAM_NAME));
-    assert_eq!(header.post, None);
-    let shown = messages(&page);
-    assert_eq!(shown.len(), 1, "a channel shows its posts only");
-    let replies = shown[0].replies.as_ref().ok_or("the replies")?;
-    assert_eq!((replies.count, replies.label.as_str()), (1, "1 reply"));
-    assert_eq!(replies.faces.len(), 1);
-    assert!(shown[0].actions.reply);
+    shows_the_post_with_one_reply(&page, &post)?;
 
     let thread = world.session.open_thread(world.plans.clone(), post.clone());
     let page = page_until(&thread, |page| messages(page).len() == 2)?;
@@ -306,7 +316,7 @@ fn people_offered(view: &ChatView) -> TestResult<Vec<String>> {
 }
 
 #[test]
-fn a_private_channel_s_picker_offers_its_people_and_a_standard_one_its_team_s() -> TestResult {
+fn a_standard_channel_s_picker_offers_its_team_s_people_and_a_private_one_not_the_team_s() -> TestResult {
     let world = world()?;
     let third = world.server.add_user("third@example.test", "Third Example")?;
     let (team, group) = world

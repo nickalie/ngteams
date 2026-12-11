@@ -13,5 +13,5 @@ for each channel), so the picker of a private or shared channel offers no person
 A fix reads the channel's people: the provisioning service's members of a private channel (the own server serves
 them, `crates/ngteams-server/src/teams/prov.rs`), or the thread's roster as for a chat. Make sure that a capture
 shows which read the web client's picker uses. Then the test
-`a_private_channel_s_picker_offers_its_people_and_a_standard_one_its_team_s` in `crates/teams-mobile/tests/teams.rs`
+`a_standard_channel_s_picker_offers_its_team_s_people_and_a_private_one_not_the_team_s` in `crates/teams-mobile/tests/teams.rs`
 can require the channel's people, not only "not the team's".

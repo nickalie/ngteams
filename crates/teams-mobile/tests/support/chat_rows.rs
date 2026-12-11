@@ -415,16 +415,13 @@ fn a_channel_shows_its_posts_and_a_thread_its_post_and_replies_but_no_event() {
     let reply = text("2", ME, NOW - MINUTE);
     let added = message("3", BEN, NOW, "ThreadActivity/AddMember", "<addmember/>");
     let roots = HashMap::from([("2".to_owned(), "1".to_owned())]);
-    let shown = |place: &Place| -> Vec<&str> {
-        [&post, &reply, &added]
-            .into_iter()
-            .filter(|message| place.holds(message) && place.shows(message, &roots))
-            .map(|message| message.id.as_str())
-            .collect()
+    let split = |place: &Place| -> [Vec<String>; 2] {
+        let (shown, others) = place.split(vec![post.clone(), reply.clone(), added.clone()], &roots);
+        [shown, others].map(|messages| messages.into_iter().map(|message| message.id).collect())
     };
-    assert_eq!(shown(&Place::Chat), ["1", "2", "3"]);
-    assert_eq!(shown(&Place::Channel), ["1"]);
-    assert_eq!(shown(&Place::Thread { post: "1".to_owned() }), ["1", "2"]);
+    assert_eq!(split(&Place::Chat), [vec!["1", "2", "3"], vec![]]);
+    assert_eq!(split(&Place::Channel), [vec!["1"], vec!["2"]]);
+    assert_eq!(split(&Place::Thread { post: "1".to_owned() }), [vec!["1", "2"], vec![]]);
 }
 
 #[test]
@@ -442,10 +439,7 @@ fn a_post_s_replies_count_no_deleted_control_or_event_reply() {
         .map(|id| (id.to_owned(), "1".to_owned()))
         .collect();
     let names = HashMap::from([(BEN.to_owned(), "Ben Bee".to_owned())]);
-    let replies: Vec<Message> = replies
-        .into_iter()
-        .filter(|reply| Place::Channel.holds(reply))
-        .collect();
+    let (_, replies) = Place::Channel.split(Vec::from(replies), &roots);
     let summed = Place::Channel.replies(&replies, &roots, &names, &clock());
     let summary = summed.get("1").expect("the post's replies");
     assert_eq!((summary.count, summary.label.as_str()), (1, "1 reply"));

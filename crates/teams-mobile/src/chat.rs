@@ -249,7 +249,7 @@ pub struct ChatPage {
     pub items: Vec<ChatItem>,
     /// The view holds the chat's first message: nothing is older.
     pub beginning: bool,
-    /// The newest message's id: when it changes, a new message came.
+    /// The newest shown row's id: when it changes, a new row shows.
     pub newest: Option<String>,
 }
 
@@ -619,14 +619,8 @@ impl ChatView {
             Some(channel) => self.channel_header(channel),
             None => self.header().await?,
         };
-        let newest_read = messages.first().map(|message| message.id.clone());
-        let (mut shown, mut others): (Vec<Message>, Vec<Message>) = messages
-            .into_iter()
-            .filter(|message| self.place.holds(message))
-            .partition(|message| self.place.shows(message, &roots));
-        if self.place != Place::Channel {
-            others.clear();
-        }
+        let (mut shown, mut others) = self.place.split(messages, &roots);
+        let newest_shown = shown.first().map(|message| message.id.clone());
         // a channel's replies are not shown, but their senders name the summaries under the posts
         let names = self.names(shown.iter().chain(&others)).await;
         self.watch_senders(&shown).await;
@@ -636,7 +630,7 @@ impl ChatView {
             .pending
             .last()
             .map(|(row, ..)| format!("pending-{row}"))
-            .or(newest_read);
+            .or(newest_shown);
         shown.reverse();
         others.reverse();
         let replies = self.place.replies(&others, &roots, &names, &clock);
@@ -754,13 +748,21 @@ impl ChatView {
 }
 
 impl Place {
-    /// Whether the view holds `message` at all: a chat every one; a channel and its threads none of the channel's own
-    /// events, because the web client reads a channel with `filterSystemMessage=true`.
-    fn holds(&self, message: &Message) -> bool {
-        *self == Place::Chat || !message.message_type.starts_with(THREAD_EVENT)
+    /// The read `messages` as the view takes them: the rows it shows, and in a channel the replies of its posts (else
+    /// none). A channel and its threads take none of the channel's own events, because the web client reads a channel
+    /// with `filterSystemMessage=true`.
+    fn split(&self, messages: Vec<Message>, roots: &HashMap<String, String>) -> (Vec<Message>, Vec<Message>) {
+        let (shown, mut others): (Vec<Message>, Vec<Message>) = messages
+            .into_iter()
+            .filter(|message| *self == Place::Chat || !message.message_type.starts_with(THREAD_EVENT))
+            .partition(|message| self.shows(message, roots));
+        if *self != Place::Channel {
+            others.clear();
+        }
+        (shown, others)
     }
 
-    /// Whether the view shows `message` that it holds: a chat every one; a channel its posts; a thread its post and
+    /// Whether the view shows `message` that it takes: a chat every one; a channel its posts; a thread its post and
     /// its replies.
     fn shows(&self, message: &Message, roots: &HashMap<String, String>) -> bool {
         let root = roots.get(&message.id).map_or(message.id.as_str(), String::as_str);
