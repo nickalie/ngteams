@@ -49,16 +49,14 @@ private const val NO_PAGE_SCRIPT = "this phone's WebView can't lock the sign-in 
  *   no implicit bypass (loopback goes through the gate too). Without the proxy feature, the sign-in fails.
  * - Before the page's own scripts, each frame runs the facade's page script (the desktop's), which removes WebRTC,
  *   WebSockets and workers: they go past the proxy or the guard. Without that feature, the sign-in fails.
- * - [PageGuardClient] asks the facade about each request and navigation and catches the redirect. A subresource's
- *   redirect hops get only the host gate (`docs/backlog/android-sign-in-guard-redirects.md`).
+ * - [PageGuardClient] guards the page's requests and navigations and catches the redirect.
  * - Off: JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission
  *   request (no camera or microphone), and service workers.
  * - An ephemeral session: a WebView profile of its own for each sign-in, deleted after it; without profiles, the
  *   cookies and web storage are cleared before and after.
  *
- * The close button and the back gesture close the page: the sign-in stores nothing. Only a finish ends the sign-in. A
- * change of the configuration that the manifest declares keeps the page (`configChanges`); any other recreation of the
- * activity loads the page again in the same sign-in.
+ * The close button and the back gesture close the page: the sign-in stores nothing. Only a finish ends the sign-in: a
+ * rotation or a change of theme keeps the page (`configChanges`), and another recreation loads it again.
  */
 class SignInActivity : ComponentActivity() {
     private var id: String? = null
