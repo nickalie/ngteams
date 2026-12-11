@@ -96,7 +96,8 @@ internal enum class History { More, Loading, Nothing, Beginning }
  * One open chat of [live], read only, as the desktop's chat view shows it: its header (avatar, name, presence), its
  * messages oldest first with day separators, the "New messages" divider and each sender's group, older messages as
  * the list nears its top, the typing line, and "Jump to newest" while the list is scrolled up. A new message scrolls
- * in while the list is at its newest. While the chat shows at its newest message, the read receipt goes.
+ * in while the list is at its newest. While the chat shows at its newest message, the read receipt goes. [composer] is
+ * the chat's box, which the caller keeps with its draft while the chat does not show.
  */
 @Composable
 fun ChatScreen(
@@ -104,6 +105,7 @@ fun ChatScreen(
     chat: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    composer: ComposerState = remember(live, chat) { ComposerState() },
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -130,7 +132,6 @@ fun ChatScreen(
     OlderHistory(view, list, page.takeIf { settled }, onHistory = { history = it }, onHold = { held += 1 })
     FollowNewest(list, page, onSettle = { settled = true })
     ReadReceipts(view, list, page)
-    val composer = remember(view) { ComposerState() }
     val writes = rememberChatWrites(view, composer)
     Column(
         modifier =

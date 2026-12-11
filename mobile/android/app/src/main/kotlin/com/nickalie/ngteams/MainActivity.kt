@@ -37,6 +37,8 @@ import com.nickalie.ngteams.ui.chats.CountUnread
 import com.nickalie.ngteams.ui.chats.LiveAccount
 import com.nickalie.ngteams.ui.chats.NEW_CHAT
 import com.nickalie.ngteams.ui.chats.NewChatScreen
+import com.nickalie.ngteams.ui.compose.ComposerState
+import com.nickalie.ngteams.ui.compose.KeptDrafts
 import com.nickalie.ngteams.ui.signin.CaChoice
 import com.nickalie.ngteams.ui.signin.CaFiles
 import com.nickalie.ngteams.ui.signin.KeptSignIn
@@ -153,13 +155,14 @@ fun Start(
 private fun OpenChat(
     open: String,
     live: LiveAccount,
+    composer: ComposerState,
     onOpen: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (open == NEW_CHAT) {
         NewChatScreen(live = live, onBack = { onOpen(null) }, onStart = onOpen, modifier = modifier)
     } else {
-        ChatScreen(live = live, chat = open, onBack = { onOpen(null) }, modifier = modifier)
+        ChatScreen(live = live, chat = open, onBack = { onOpen(null) }, modifier = modifier, composer = composer)
     }
 }
 
@@ -167,7 +170,7 @@ private fun OpenChat(
  * The accounts of [set]: the sign-in while there is none or one is asked for, else the rail and the shown account.
  * Each account runs while it shows in the list. [held] says on the first sign-in that the settings file could not be
  * read. A new activity (a rotation, for example) shows the same account or the same sign-in form, with its values:
- * [kept] keeps the form.
+ * [kept] keeps the form, and [drafts] the box of each chat.
  */
 @Composable
 fun Accounts(
@@ -177,6 +180,7 @@ fun Accounts(
     modifier: Modifier = Modifier,
     held: Boolean = false,
     kept: KeptSignIn = viewModel { KeptSignIn(createSavedStateHandle()) },
+    drafts: KeptDrafts = viewModel { KeptDrafts() },
 ) {
     val state = rememberSaveable(set, saver = AccountsState.saver(set)) { AccountsState(set) }
     val scope = rememberCoroutineScope()
@@ -188,12 +192,12 @@ fun Accounts(
         }
     }
     val accounts = state.accounts ?: return
-    Runs(state, accounts)
+    Runs(state, accounts, drafts)
     val shown = accounts.firstOrNull { it.id == state.shown }
     val open = state.openChat
     val live = shown?.let { state.live[it.id] }
     if (!state.signingIn && open != null && live != null) {
-        OpenChat(open, live, onOpen = { id -> state.openChat = id }, modifier = modifier)
+        OpenChat(open, live, drafts.box(shown.id, open), onOpen = { id -> state.openChat = id }, modifier = modifier)
     } else if (state.signingIn || shown == null) {
         val again = (state.asking as? Ask.Again)?.account
         val signIn = remember(state.asked, again) { kept.form(state.asked, again) }
@@ -240,13 +244,16 @@ fun Accounts(
 
 /**
  * Runs each account of [accounts] while it is in the list, a new run after each sign-in, and counts the unread chats of
- * each running account that does not show (the shown account's list counts its own).
+ * each running account that does not show (the shown account's list counts its own). An account that leaves the list
+ * takes its kept drafts with it.
  */
 @Composable
 private fun Runs(
     state: AccountsState,
     accounts: List<AccountInfo>,
+    drafts: KeptDrafts,
 ) {
+    LaunchedEffect(accounts) { drafts.keepOnly(accounts.map { it.id }) }
     for (account in accounts) {
         key(account.id, state.run(account.id)) {
             LaunchedEffect(Unit) { state.runAccount(account.id) }
