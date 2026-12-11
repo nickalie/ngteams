@@ -30,13 +30,18 @@
 //!   link's app card: after the text, a span of itemtype `InputExtension` naming the card's client id, and the card in
 //!   `properties.cards` ([`MessageText::with_cards`], [`AppCard`]); a message with none sends `cards` `[]` as before.
 //!
+//! - in a team's channel, a mention of the channel or of its team ([`MessageText::new_in_channel`]) in the same form,
+//!   its MRI the thread's id (the team's is its general channel's) and its `mentionType` `channel` or `team` (the web
+//!   bundle's names, no capture yet: `docs/protocol/chat.md`, "Mentions").
+//!
 //! Every mentioned MRI is exposed by [`MessageText::participants`]; a quote adds nobody
 //! (the quoted message is the chat's own), nor does a mention of everyone in a group chat, named by the chat's id
-//! ([`MessageText::everyone`]: it reaches the chat's members, and a write sends it only to that chat).
+//! ([`MessageText::everyone`]: it reaches the chat's members, and a write sends it only to that chat), nor a mention of
+//! a channel or of its team ([`MessageText::places`]: a write sends it only to that channel or a thread in it).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Mri, is_group_chat_id};
+use crate::{Mri, is_group_chat_id, is_team_thread_id, stored_conversation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
@@ -116,6 +121,41 @@ pub struct MessageText {
     quoted: Vec<Value>,
     participants: BTreeSet<Mri>,
     everyone: BTreeSet<String>,
+    /// The channel it is written in and the mentions of that channel and of its team.
+    places: Option<Box<PlaceMentions>>,
+}
+
+/// What a message in a team's channel mentions of the channel and of its team ([`MessageText::new_in_channel`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceMentions {
+    /// The channel the message goes to (a reply goes to a post's chain in it).
+    pub channel: String,
+    /// The channel's team, by its id (its general channel's).
+    pub team: String,
+    /// The mentions of the channel or of the team, by their `item_id`.
+    pub items: BTreeMap<String, MentionedPlace>,
+}
+
+/// What a mention in a channel names besides a person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MentionedPlace {
+    /// The channel, by its thread's id: `mentionType` `channel`.
+    Channel,
+    /// The channel's team, by its id: `mentionType` `team`.
+    Team,
+}
+
+impl PlaceMentions {
+    /// Whether `mri` is what the mention `item_id` names: the channel's or the team's id, a team's thread.
+    fn names(&self, item_id: &str, mri: &Mri) -> Option<MentionedPlace> {
+        let place = *self.items.get(item_id)?;
+        let id = match place {
+            MentionedPlace::Channel => &self.channel,
+            MentionedPlace::Team => &self.team,
+        };
+        (mri.as_str() == id && is_team_thread_id(id)).then_some(place)
+    }
 }
 
 impl MessageText {
@@ -138,7 +178,7 @@ impl MessageText {
         text: RichText,
         mentioned: impl IntoIterator<Item = (String, Mri)>,
     ) -> Result<Self, ComposeError> {
-        Self::build(cloud, text, mentioned, &BTreeMap::new())
+        Self::build(cloud, text, mentioned, &BTreeMap::new(), None)
     }
 
     /// [`Self::new`], its mentions of bots (`28:<bot id>`) each written with its app's id as `bots` gives it by the
@@ -151,7 +191,22 @@ impl MessageText {
         mentioned: impl IntoIterator<Item = (String, Mri)>,
         bots: &BTreeMap<Mri, String>,
     ) -> Result<Self, ComposeError> {
-        Self::build(&crate::Cloud::Microsoft, text, mentioned, bots)
+        Self::build(&crate::Cloud::Microsoft, text, mentioned, bots, None)
+    }
+
+    /// [`Self::new_in`] for a message in the team's channel that `places` names: each mention that `places.items`
+    /// names by its `item_id` is of that channel or of its team, its MRI the channel's or the team's id.
+    ///
+    /// # Errors
+    /// As [`Self::new`]; a mention of a channel or a team that is not the one `places` names, or whose id is not a
+    /// team's thread, is [`ComposeError::NotAPerson`].
+    pub fn new_in_channel(
+        cloud: &crate::Cloud,
+        text: RichText,
+        mentioned: impl IntoIterator<Item = (String, Mri)>,
+        places: PlaceMentions,
+    ) -> Result<Self, ComposeError> {
+        Self::build(cloud, text, mentioned, &BTreeMap::new(), Some(places))
     }
 
     fn build(
@@ -159,11 +214,19 @@ impl MessageText {
         text: RichText,
         mentioned: impl IntoIterator<Item = (String, Mri)>,
         apps: &BTreeMap<Mri, String>,
+        places: Option<PlaceMentions>,
     ) -> Result<Self, ComposeError> {
         let mut table = BTreeMap::new();
         let mut bots = BTreeMap::new();
+        let mut named = BTreeMap::new();
         for (item_id, mri) in mentioned {
-            if is_bot(&mri) {
+            let marked = places.as_ref().filter(|places| places.items.contains_key(&item_id));
+            if let Some(places) = marked {
+                let place = places
+                    .names(&item_id, &mri)
+                    .ok_or_else(|| ComposeError::NotAPerson(mri.clone()))?;
+                named.insert(item_id.clone(), place);
+            } else if is_bot(&mri) {
                 let Some(app) = apps.get(&mri).filter(|app| is_app_id(app)) else {
                     return Err(ComposeError::NotAPerson(mri));
                 };
@@ -178,7 +241,7 @@ impl MessageText {
         if text.truncated {
             return Err(ComposeError::Truncated);
         }
-        let mut render = Render::new(cloud, &table, &bots);
+        let mut render = Render::new(cloud, &table, &bots, &named);
         render.nodes(&text.nodes, 0)?;
         if let Some(unused) = table.keys().find(|item_id| !render.used.contains(item_id.as_str())) {
             return Err(ComposeError::UnusedMention(unused.clone()));
@@ -210,6 +273,7 @@ impl MessageText {
             quoted,
             participants,
             everyone,
+            places: places.map(Box::new),
         })
     }
 
@@ -231,7 +295,8 @@ impl MessageText {
         }
         let cards = self.cards.map(|cards| cards.0).unwrap_or_default();
         let link_preview = self.link_preview;
-        Self::build(cloud, text, self.mentioned, &self.bots).map(|text| {
+        let places = self.places.map(|places| *places);
+        Self::build(cloud, text, self.mentioned, &self.bots, places).map(|text| {
             let text = text.with_files(self.files).with_cards(cards).with_shared(self.shared);
             match link_preview {
                 Some(preview) if preview.0.is_in(cloud) => text.with_link_preview(preview.0, preview.1),
@@ -387,11 +452,23 @@ impl MessageText {
         &self.everyone
     }
 
+    /// The channel it was written in and its mentions of that channel and of its team, when it was written in one
+    /// ([`Self::new_in_channel`]).
+    #[must_use]
+    pub fn places(&self) -> Option<&PlaceMentions> {
+        self.places.as_deref()
+    }
+
     /// Whether every mention of everyone it holds is of `conversation`, the chat a write of it goes to (true without
-    /// one): a mention of everyone in another chat isn't sent.
+    /// one), and a text written in a channel goes to that channel or a post's chain in it: a mention of everyone in
+    /// another chat, or of another channel or team, isn't sent.
     #[must_use]
     pub fn mentions_everyone_only_in(&self, conversation: &str) -> bool {
         self.everyone.iter().all(|chat| chat == conversation)
+            && self
+                .places
+                .as_ref()
+                .is_none_or(|places| places.channel == stored_conversation(conversation))
     }
 
     /// `properties.mentions` as sent: a JSON string of the mention entries.
@@ -449,6 +526,9 @@ struct Stored {
     /// The app of each bot mentioned, by the bot's MRI.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     bots: BTreeMap<String, String>,
+    /// The channel it was written in and its mentions of that channel and of its team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    places: Option<PlaceMentions>,
 }
 
 impl TryFrom<Stored> for MessageText {
@@ -477,6 +557,7 @@ impl TryFrom<Stored> for MessageText {
                 .into_iter()
                 .map(|(item_id, mri)| (item_id, Mri::new(mri))),
             &bots,
+            stored.places,
         )
         .and_then(|text| {
             let text = text
@@ -511,6 +592,7 @@ impl From<MessageText> for Stored {
                 .into_iter()
                 .map(|(bot, app)| (bot.as_str().to_owned(), app))
                 .collect(),
+            places: text.places.map(|places| *places),
         }
     }
 }
@@ -638,6 +720,8 @@ struct Render<'a> {
     cloud: &'a crate::Cloud,
     table: &'a BTreeMap<String, Mri>,
     bots: &'a BTreeMap<Mri, String>,
+    /// The mentions of the channel or of its team, by `item_id`.
+    places: &'a BTreeMap<String, MentionedPlace>,
     html: String,
     mentions: Vec<Value>,
     used: BTreeSet<&'a str>,
@@ -658,11 +742,17 @@ const MARK_TAGS: [(Marks, &str); 5] = [
 ];
 
 impl<'a> Render<'a> {
-    fn new(cloud: &'a crate::Cloud, table: &'a BTreeMap<String, Mri>, bots: &'a BTreeMap<Mri, String>) -> Self {
+    fn new(
+        cloud: &'a crate::Cloud,
+        table: &'a BTreeMap<String, Mri>,
+        bots: &'a BTreeMap<Mri, String>,
+        places: &'a BTreeMap<String, MentionedPlace>,
+    ) -> Self {
         Self {
             cloud,
             table,
             bots,
+            places,
             html: String::new(),
             mentions: Vec::new(),
             used: BTreeSet::new(),
@@ -894,7 +984,13 @@ impl<'a> Render<'a> {
         }
         let index = self.mentions.len();
         self.html.push_str(&mention_span(index, name));
-        if is_group_chat_id(mri.as_str()) {
+        if let Some(place) = self.places.get(key.as_str()) {
+            let kind = match place {
+                MentionedPlace::Channel => MentionKind::Channel,
+                MentionedPlace::Team => MentionKind::Team,
+            };
+            self.mentions.push(mention_entry(index, mri, &kind, name));
+        } else if is_group_chat_id(mri.as_str()) {
             self.mentions
                 .push(mention_entry(index, mri, &MentionKind::Everyone, name));
             self.everyone.insert(mri.as_str().to_owned());

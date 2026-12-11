@@ -13,8 +13,8 @@ use teams_auth::token::TokenError;
 use teams_mock::{AB_CHAT, ABC_CHAT, AC_CHAT, CHAT_BASE, ChatServiceMock, EventKind, LAB_A, LAB_B, LAB_C, OUTSIDER};
 use teams_proto::Mri;
 use teams_proto::chat::{
-    Code, CodeRun, ComposeError, Image, List, MAX_CONTENT, MAX_DEPTH, Marks, MessageText, Node, Quote, RichText,
-    Sticker, edit_link_preview, parse_html, sticker_message,
+    Code, CodeRun, ComposeError, Image, List, MAX_CONTENT, MAX_DEPTH, Marks, MentionedPlace, MessageText, Node,
+    PlaceMentions, Quote, RichText, Sticker, edit_link_preview, parse_html, sticker_message,
 };
 use teams_proto::{
     AddChatMembers, Author, CHAT_TOPIC_MOST, ClearChatHistory, CreateChat, Credentials, DeleteMessage, EditMessage,
@@ -1610,4 +1610,78 @@ fn an_edit_takes_no_preview_of_another_shape() {
     on_own_server[0]["preview"]["previewurl"] = json!(own);
     let preview = edit_link_preview(Some(&on_own_server), "https://www.example.org").map(|(preview, _)| preview);
     assert_eq!(preview.and_then(|preview| preview.picture).as_deref(), Some(own));
+}
+
+/// A made-up team's general channel (the team's id) and another of its channels.
+const TEAM_THREAD: &str = "19:made-up-general@thread.tacv2";
+const PLANS_THREAD: &str = "19:made-up-plans@thread.tacv2";
+
+/// "Plans and Made-up Team, look" written in Plans: a mention of the channel and one of its team.
+fn mentioning_places(channel: &str, team: &str) -> Result<MessageText, ComposeError> {
+    MessageText::new_in_channel(
+        &teams_proto::Cloud::Microsoft,
+        rich(vec![Node::Paragraph(vec![
+            mention("c", "Plans"),
+            run(" and "),
+            mention("t", "Made-up Team"),
+            run(", look"),
+        ])]),
+        [("c".to_owned(), mri(channel)), ("t".to_owned(), mri(team))],
+        PlaceMentions {
+            channel: PLANS_THREAD.to_owned(),
+            team: TEAM_THREAD.to_owned(),
+            items: [
+                ("c".to_owned(), MentionedPlace::Channel),
+                ("t".to_owned(), MentionedPlace::Team),
+            ]
+            .into(),
+        },
+    )
+}
+
+#[tokio::test]
+async fn a_mention_of_the_channel_and_of_its_team_is_sent_with_their_kinds_and_no_person() -> TestResult {
+    let text = mentioning_places(PLANS_THREAD, TEAM_THREAD)?;
+    assert!(text.participants().is_empty());
+    assert!(text.everyone().is_empty());
+    assert_eq!(text.places().map(|places| places.items.len()), Some(2));
+    let chain = format!("{PLANS_THREAD};messageid=1760000000000");
+    assert!(text.mentions_everyone_only_in(PLANS_THREAD));
+    assert!(text.mentions_everyone_only_in(&chain));
+    assert!(!text.mentions_everyone_only_in(TEAM_THREAD));
+
+    let sent = read_listed(sent(ChatWrite::Send(SendMessage::new(PLANS_THREAD, lab_a(), text))).await?)?;
+    let body = sent.body.ok_or("no body")?;
+    let mentions = &body["properties"]["mentions"];
+    assert_eq!(
+        mentions,
+        &json!([
+            {"@type": "http://schema.skype.com/Mention", "itemid": "0", "mri": PLANS_THREAD, "mentionType": "channel", "displayName": "Plans"},
+            {"@type": "http://schema.skype.com/Mention", "itemid": "1", "mri": TEAM_THREAD, "mentionType": "team", "displayName": "Made-up Team"},
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_place_mention_names_only_the_channel_and_team_of_the_write() {
+    assert!(mentioning_places(TEAM_THREAD, TEAM_THREAD).is_err());
+    assert!(mentioning_places(PLANS_THREAD, PLANS_THREAD).is_err());
+    assert!(mentioning_places(PLANS_THREAD, "8:orgid:00000000-0000-4000-8000-000000000001").is_err());
+}
+
+#[tokio::test]
+async fn a_place_mention_written_elsewhere_is_not_sent() -> TestResult {
+    let text = mentioning_places(PLANS_THREAD, TEAM_THREAD)?;
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    let token = Arc::new(Token::new(Some("a-made-up-token-for-the-transport".to_owned())));
+    let transport = HttpTransport::with_mock_origin(token, CHAT_BASE, &server.uri())?;
+    let write = ChatWrite::Send(SendMessage::new(TEAM_THREAD, lab_a(), text));
+    assert!(write.deliver(&transport).await.is_err());
+    assert!(server.received_requests().await.unwrap_or_default().is_empty());
+    Ok(())
 }

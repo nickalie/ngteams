@@ -1419,6 +1419,15 @@ The bundle names more `mentionType`s than `person` (`bot` with an `appId`, `ever
 `community`, `nearby`, `share-contact`) and a reader that accepts `mentions` as a string or a list; of those only
 `everyone` was seen ([A mention of everyone](#a-mention-of-everyone-abc-everyone)).
 
+**A mention of a channel or of its team** (from the bundle's names only, **unseen**: no capture has a channel or a team
+mention): the span as a person's, and the entry `{"@type": "http://schema.skype.com/Mention", "itemid": "0", "mri":
+"<the channel's thread id>", "mentionType": "channel", "displayName": "<the channel's name>"}`, or with the team's id
+(its General channel's thread id) and `mentionType` `team`. A thread id cannot tell the General channel from its team,
+so the kind comes from the picker (`MessageText::new_in_channel`). The native client sends only a mention of the
+channel that the post or reply goes to, or of that channel's team. The Android app's picker offers both after the
+people; its labels ("Notify everyone in this channel", "Notify everyone in this team") are ours. The own server's
+activity takes both kinds. A capture that differs changes the client and the own server together.
+
 **A bot's mention** (from the bundle and the Bot Framework's documentation, **unseen**: no bot in the lab tenant can
 be mentioned within the lab rule, `docs/protocol/bots.md`): the span as a person's, and the entry `{"@type":
 "http://schema.skype.com/Mention", "itemid": "0", "mri": "28:<bot id>", "mentionType": "bot", "displayName": "<the
