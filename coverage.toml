@@ -148,7 +148,7 @@ context = { "crates/teams-media/src/video/effects/tests.rs" = "65d30e864762ad32a
 
 
 [unmapped_sources."crates/teams-proto/src/chat/mod.rs"]
-sha256 = "7abbaade2ea3834f66f6f90d46520ea216b34f9f4438c603d3341f6f43df6cc4"
+sha256 = "ce7d3b8474dd5bf5869415e734c047d65e60f4c414d5cee068f9f5e184ef28f2"
 reason = "module declarations, re-exports and documentation only; no executable items"
 
 
