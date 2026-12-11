@@ -109,15 +109,7 @@ fn main() -> Result {
     let casey = server.add_user_to_change(CHANGE, "Casey Example")?;
     let new = OwnServer::start()?;
     let setup_code = new.setup_code()?;
-    let peer = Peer::start(&server, PEER, "Sam Example")?;
-    let chat = peer.chat_with(&user)?;
-    for text in MESSAGES {
-        peer.send(&chat, text)?;
-    }
-    let history = peer.group_with(&[user.as_str(), casey.as_str()], Some(HISTORY_TOPIC))?;
-    for at in 0..HISTORY {
-        peer.send(&history, &format!("History message {at}"))?;
-    }
+    let (peer, chat, history) = seed_chats(&server, &user, &casey)?;
     let entra = Arc::new(FakeEntra::start()?);
     let control = TcpListener::bind(("127.0.0.1", 0))?;
     let control_port = control.local_addr()?.port().to_string();
@@ -180,6 +172,20 @@ fn main() -> Result {
     drop(new);
     drop(server);
     Ok(())
+}
+
+/// Starts the peer with its 1:1 chat with the user and the group chat of the older history.
+fn seed_chats(server: &OwnServer, user: &str, casey: &str) -> Result<(Peer, String, String)> {
+    let peer = Peer::start(server, PEER, "Sam Example")?;
+    let chat = peer.chat_with(user)?;
+    for text in MESSAGES {
+        peer.send(&chat, text)?;
+    }
+    let history = peer.group_with(&[user, casey], Some(HISTORY_TOPIC))?;
+    for at in 0..HISTORY {
+        peer.send(&history, &format!("History message {at}"))?;
+    }
+    Ok((peer, chat, history))
 }
 
 /// What the control port makes the peer do, and what it keeps between the actions.
