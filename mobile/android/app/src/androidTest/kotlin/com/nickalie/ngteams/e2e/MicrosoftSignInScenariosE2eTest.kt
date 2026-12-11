@@ -134,10 +134,12 @@ class MicrosoftSignInScenariosE2eTest {
     @Test
     fun aRefusedHostIsLoggedAndAddedOnConsentAndTheSignInFinishes() {
         runBlocking { facade().useTestMicrosoft(Harness.entraOrigin, Harness.entraCaPem) }
+        // the classes before this one leave refusals of the same host in the app log
+        val earlier = refusals().size
         signIn(FEDERATED)
         compose.waitForNoTag("ms-page-status")
         // the made-up page goes to its identity provider 300 ms after it shows: close it only after the refusal
-        compose.waitUntil(PAGE_MILLIS) { refusals().isNotEmpty() }
+        compose.waitUntil(PAGE_MILLIS) { refusals().size > earlier }
         close()
         compose.waitForTag("ms-host-dialog")
         compose.shot("ms-refused-host-dialog")
