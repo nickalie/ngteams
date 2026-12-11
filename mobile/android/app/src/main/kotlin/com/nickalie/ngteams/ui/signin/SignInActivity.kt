@@ -38,20 +38,26 @@ private const val PROFILE_PREFIX = "ngteams-sign-in-"
 /** What the facade is told when the system's WebView cannot keep the page in the host gate. */
 private const val NO_PROXY = "this phone's WebView can't route the sign-in page through its host gate"
 
+/** What the facade is told when the system's WebView cannot run the page script before the page's own scripts. */
+private const val NO_PAGE_SCRIPT = "this phone's WebView can't lock the sign-in page before its scripts run"
+
 /**
  * The sign-in window of a Microsoft 365 sign-in (`crates/teams-mobile/src/microsoft.rs`): Microsoft's page in a
  * WebView, the only WebView of the app.
  *
- * - The page's network goes only through the facade's host gate: the WebView's proxy while the window shows, with no
- *   implicit bypass (loopback goes through the gate too). Without the proxy feature, the sign-in fails.
- * - [PageGuardClient] asks the facade about each request and navigation and catches the redirect.
+ * - The page's network goes only through the facade's host gate: the WebView's proxy while a sign-in page shows, with
+ *   no implicit bypass (loopback goes through the gate too). Without the proxy feature, the sign-in fails.
+ * - Before the page's own scripts, each frame runs the facade's page script (the desktop's), which removes WebRTC,
+ *   WebSockets and workers: they go past the proxy or the guard. Without that feature, the sign-in fails.
+ * - [PageGuardClient] asks the facade about each request and navigation and catches the redirect. A subresource's
+ *   redirect hops get only the host gate (`docs/backlog/android-sign-in-guard-redirects.md`).
  * - Off: JavaScript interfaces, file and content access, other windows, downloads, geolocation, every permission
  *   request (no camera or microphone), and service workers.
  * - An ephemeral session: a WebView profile of its own for each sign-in, deleted after it; without profiles, the
  *   cookies and web storage are cleared before and after.
  *
- * The close button and the back gesture close the page: the sign-in stores nothing. A rotation keeps the page
- * (`configChanges` in the manifest).
+ * The close button and the back gesture close the page: the sign-in stores nothing. A change of the configuration
+ * (rotation, theme, font size, density, locale, keyboard) keeps the page (`configChanges` in the manifest).
  */
 class SignInActivity : ComponentActivity() {
     private var id: String? = null
@@ -70,8 +76,9 @@ class SignInActivity : ComponentActivity() {
             return
         }
         open = page
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            page.signIn.fail(NO_PROXY)
+        val missing = missingFeature()
+        if (missing != null) {
+            page.signIn.fail(missing)
             finish()
             return
         }
@@ -88,11 +95,20 @@ class SignInActivity : ComponentActivity() {
         routeThroughGate(view, page.page)
     }
 
+    private fun missingFeature(): String? =
+        when {
+            !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) -> NO_PROXY
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) -> NO_PAGE_SCRIPT
+            else -> null
+        }
+
     private fun routeThroughGate(
         view: WebView,
         page: SignInPage,
     ) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        WebViewCompat.addDocumentStartJavaScript(view, page.script, setOf("*"))
         val config =
             ProxyConfig
                 .Builder()
@@ -153,7 +169,8 @@ class SignInActivity : ComponentActivity() {
         // a sign-in that the redirect or a failure already answered keeps that answer
         open?.signIn?.closePage()
         SignInPages.remove(id)
-        if (proxied && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+        // the override is the process's: a newer sign-in's page may already use it
+        if (proxied && SignInPages.none() && WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             ProxyController.getInstance().clearProxyOverride(mainExecutor) {}
         }
         val name = profile

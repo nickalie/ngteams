@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.nickalie.ngteams.core.ffi.AccountInfo
@@ -140,7 +141,7 @@ class MicrosoftPageTest {
     @Test
     fun withoutTheProxyOfTheWebViewTheWindowFailsTheSignInAndCloses() {
         val signIn = FakeSignIn()
-        val id = SignInPages.put(OpenPage(signIn, SignInPage(AUTHORIZE, "http://127.0.0.1:1")))
+        val id = SignInPages.put(OpenPage(signIn, SignInPage(AUTHORIZE, "http://127.0.0.1:1", "")))
         val intent =
             Intent(ApplicationProvider.getApplicationContext(), SignInActivity::class.java).putExtra(EXTRA_PAGE, id)
         ActivityScenario.launch<SignInActivity>(intent).use { }
@@ -153,6 +154,8 @@ class MicrosoftPageTest {
     @Test
     fun aWindowWithoutItsPageClosesAtOnce() {
         val intent = Intent(ApplicationProvider.getApplicationContext(), SignInActivity::class.java)
-        ActivityScenario.launch<SignInActivity>(intent).use { }
+        ActivityScenario.launch<SignInActivity>(intent).use { scenario ->
+            assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+        }
     }
 }

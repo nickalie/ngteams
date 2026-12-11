@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use teams_app::signin_bound::decisions;
 use teams_app::signin_bound::egress::{BlackHole, GateLog, HostGate};
 use teams_app::signin_bound::hosts::{ENTRA_HOSTS, SignInHosts};
 
@@ -309,25 +310,80 @@ fn the_page_guard_catches_the_redirect_and_allows_only_classified_requests_on_th
     Ok(())
 }
 
+/// The lines of the page guard's log target ([`decisions::TARGET`]), from every test of this binary.
+static GUARD_LINES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+
+struct GuardCapture;
+
+impl log::Log for GuardCapture {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.target() == decisions::TARGET
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            let entry = serde_json::from_str(&record.args().to_string()).unwrap_or_default();
+            GUARD_LINES.lock().unwrap_or_else(PoisonError::into_inner).push(entry);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static GUARD_CAPTURE: GuardCapture = GuardCapture;
+
+/// The captured lines whose URL holds `marker`.
+fn guard_lines(marker: &str) -> Vec<serde_json::Value> {
+    GUARD_LINES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|line| line["url"].as_str().is_some_and(|url| url.contains(marker)))
+        .cloned()
+        .collect()
+}
+
 #[test]
 fn a_stoppable_gate_logs_through_the_page_guard_and_closes_its_port_when_stopped() -> TestResult {
-    use teams_app::signin_bound::page::PageGuard;
+    use teams_app::signin_bound::page::{PageGuard, Verdict};
     use teams_auth::redirect::RedirectUri;
     use teams_auth::token::NATIVE_CLIENT_REDIRECT;
 
+    log::set_logger(&GUARD_CAPTURE).map_err(|error| error.to_string())?;
+    log::set_max_level(log::LevelFilter::Info);
     let port = echo_server()?;
     let hosts = Arc::new(SignInHosts::for_tests(&["127.0.0.1"], port));
     let guard = Arc::new(PageGuard::new(
         Arc::clone(&hosts),
         RedirectUri::parse(NATIVE_CLIENT_REDIRECT)?,
     ));
-    let (gate, stop) = HostGate::start_stoppable(guard, hosts)?;
+    let redirect = format!("{NATIVE_CLIENT_REDIRECT}?code=made-up-code&state=made-up&made_up_{port}=1");
+    assert_eq!(guard.decide("GET", &redirect), Verdict::Redirect);
+    let (gate, stop) = HostGate::start_stoppable(Arc::clone(&guard), hosts)?;
     let answer = ask(&gate, &format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\nhello\n"))?;
     assert!(answer.ends_with("echo: hello\n"), "{answer}");
-    assert!(ask(&gate, "CONNECT teams.microsoft.com:443 HTTP/1.1\r\n\r\n")?.starts_with("HTTP/1.1 403"));
+    let refused = format!("CONNECT refused-{port}.example.test:443 HTTP/1.1\r\n\r\n");
+    assert!(ask(&gate, &refused)?.starts_with("HTTP/1.1 403"));
+
+    let caught = guard_lines(&format!("made_up_{port}"));
+    assert_eq!(caught.len(), 1, "{caught:?}");
+    assert_eq!(caught[0]["reason"], "sign_in_redirect");
+    assert!(!caught[0].to_string().contains("made-up-code"), "{caught:?}");
+    let tunnels = guard_lines(&format!("127.0.0.1:{port}"));
+    assert_eq!(tunnels.len(), 1, "{tunnels:?}");
+    assert_eq!(
+        (&tunnels[0]["method"], &tunnels[0]["tunnel"]),
+        (&"CONNECT".into(), &true.into())
+    );
+    let denied = guard_lines(&format!("refused-{port}"));
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(
+        (&denied[0]["verdict"], &denied[0]["reason"]),
+        (&"deny".into(), &"unclassified".into())
+    );
 
     let address = gate.uri().trim_start_matches("http://").to_owned();
-    stop.stop();
+    drop(stop);
     let mut closed = false;
     for _ in 0..50 {
         if TcpStream::connect(&address).is_err() {

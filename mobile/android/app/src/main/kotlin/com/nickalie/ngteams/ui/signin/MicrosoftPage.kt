@@ -51,6 +51,8 @@ object SignInPages {
     fun remove(id: String?) {
         id?.let(open::remove)
     }
+
+    fun none(): Boolean = open.isEmpty()
 }
 
 /** Shows the page of a Microsoft sign-in: the app's [SignInActivity]. Tests give their own. */

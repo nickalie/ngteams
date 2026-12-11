@@ -89,6 +89,7 @@ fn load_the_page(
     entra: &FakeEntra,
     web: &tokio::runtime::Runtime,
 ) -> TestResult<reqwest::Client> {
+    assert_eq!(page.script, teams_app::signin_bound::page::PAGE_SCRIPT);
     assert_eq!(sign_in.decide("GET", &page.authorize, true), PageVerdict::Allow);
     let client = page_client(page, entra)?;
     let html = web.block_on(async { client.get(&page.authorize).send().await?.text().await })?;

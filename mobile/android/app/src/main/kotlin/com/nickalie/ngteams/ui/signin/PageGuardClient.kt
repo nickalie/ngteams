@@ -26,8 +26,10 @@ fun refusedResponse(): WebResourceResponse =
 /**
  * The guard of the sign-in page in the WebView: the facade decides each request and each navigation
  * ([MicrosoftSignInInterface.decide], the desktop's rules, each decision logged). A refused request gets an empty 403
- * and a refused navigation does not start. The redirect is caught before it loads: [onEnd] closes the window. [onStatus]
- * gets the line over the page: an error of the main frame, or that the page shows.
+ * and a refused navigation does not start. The WebView follows a subresource's redirect without a second request
+ * here: only the host gate bounds those hops (`docs/backlog/android-sign-in-guard-redirects.md`). The redirect is
+ * caught before it loads: [onEnd] closes the window. [onStatus] gets the line over the page: an error of the main
+ * frame, or that the page shows.
  */
 class PageGuardClient(
     private val signIn: MicrosoftSignInInterface,

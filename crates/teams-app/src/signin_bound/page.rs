@@ -12,6 +12,19 @@ use super::decisions::{Outcome, record};
 use super::egress::GateLog;
 use super::hosts::SignInHosts;
 
+/// The script that runs before each frame's own scripts on every platform's sign-in page: it removes the APIs that
+/// reach the network past the proxy and the guard (WebRTC's UDP, web sockets, workers, beacons).
+pub const PAGE_SCRIPT: &str = r"(() => {
+    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport',
+                        'WebSocket', 'WebSocketStream', 'Worker', 'SharedWorker']) {
+        Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
+    }
+    if (globalThis.ServiceWorkerContainer) {
+        Object.defineProperty(ServiceWorkerContainer.prototype, 'register', { value: undefined, writable: false, configurable: false });
+    }
+    Object.defineProperty(Navigator.prototype, 'sendBeacon', { value: undefined, writable: false, configurable: false });
+})()";
+
 /// What the page does with one request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {

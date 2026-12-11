@@ -4,6 +4,8 @@
 //! - **The bound.** The page's network goes only through the host gate ([`HostGate`]) on loopback, which opens tunnels
 //!   only to the hosts of the account's bound ([`SignInHosts::entra_with`]: Entra's sign-in hosts and the account's
 //!   identity provider hosts). The app sets the gate as the `WebView`'s proxy while the page shows.
+//! - **The page script.** Before the page's own scripts, each frame runs [`PAGE_SCRIPT`], the desktop's, which removes
+//!   the APIs that go past the proxy (WebRTC, web sockets, workers). A `WebView` that cannot run it fails the sign-in.
 //! - **The guard.** The app asks [`MicrosoftSignIn::decide`] for each request and each navigation of the page. The
 //!   desktop's rules decide ([`PageGuard`]), and each decision goes to the diagnostic log, without query values.
 //! - **The redirect.** The redirect to the request's redirect URI is caught before it loads: its URL goes to the
@@ -22,7 +24,7 @@ use teams_app::accounts::PersonalAccount;
 use teams_app::signin::{SignInClients, SignInError};
 use teams_app::signin_bound::egress::{GateStop, HostGate};
 use teams_app::signin_bound::hosts::SignInHosts;
-use teams_app::signin_bound::page::{PageGuard, Verdict};
+use teams_app::signin_bound::page::{PAGE_SCRIPT, PageGuard, Verdict};
 use teams_auth::cloud::Cloud;
 use teams_auth::redirect::RedirectUri;
 use teams_auth::secrets::Secret;
@@ -38,6 +40,8 @@ pub struct SignInPage {
     pub authorize: String,
     /// The host gate's proxy URI (`http://127.0.0.1:<port>`).
     pub proxy: String,
+    /// The script that the page runs before its own in each frame ([`PAGE_SCRIPT`]).
+    pub script: String,
 }
 
 /// What the page does with one request or navigation.
@@ -233,6 +237,7 @@ impl Shared {
             page: SignInPage {
                 authorize: request.authorize.clone(),
                 proxy: gate.uri(),
+                script: PAGE_SCRIPT.to_owned(),
             },
             guard,
             answer: Some(answer),

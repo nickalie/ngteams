@@ -5,16 +5,7 @@ use serde_json::{Value, json};
 #[cfg(any(windows, test))]
 const CSP: &str = "connect-src https:; worker-src 'none'; object-src 'none'; frame-src https:";
 #[cfg(any(windows, target_os = "macos"))]
-pub(crate) const INIT: &str = r"(() => {
-    for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'WebTransport',
-                        'WebSocket', 'WebSocketStream', 'Worker', 'SharedWorker']) {
-        Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
-    }
-    if (globalThis.ServiceWorkerContainer) {
-        Object.defineProperty(ServiceWorkerContainer.prototype, 'register', { value: undefined, writable: false, configurable: false });
-    }
-    Object.defineProperty(Navigator.prototype, 'sendBeacon', { value: undefined, writable: false, configurable: false });
-})()";
+pub(crate) use teams_app::signin_bound::page::PAGE_SCRIPT as INIT;
 
 #[cfg(any(windows, test))]
 pub(crate) fn response_parameters(event: &Value) -> Option<(&'static str, Value)> {

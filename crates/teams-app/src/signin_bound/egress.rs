@@ -106,19 +106,12 @@ impl HostGate {
     }
 }
 
-/// Stops a gate of [`HostGate::start_stoppable`] when it stops or goes: the port closes, and the tunnels that are
+/// Stops a gate of [`HostGate::start_stoppable`] when it goes: the port closes, and the tunnels that are
 /// open end with their connections.
 #[derive(Debug)]
 pub struct GateStop {
     port: u16,
     stopped: Arc<AtomicBool>,
-}
-
-impl GateStop {
-    /// Stops the gate now.
-    pub fn stop(self) {
-        drop(self);
-    }
 }
 
 impl Drop for GateStop {
