@@ -1,4 +1,5 @@
-//! Own-drive chat attachments: upload privately, grant named readers on Send, then post the captured file entry.
+//! Own-drive chat attachments: upload into the chat-files folder, grant named readers on Send, then post the
+//! captured file entry.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -75,7 +76,7 @@ impl DriveSite {
     }
 }
 
-/// A completed private upload. This metadata survives a failed message send without uploading the file again.
+/// A completed upload. This metadata survives a failed message send without uploading the file again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UploadedFile {
     site: String,

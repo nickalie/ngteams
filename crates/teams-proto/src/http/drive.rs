@@ -144,7 +144,7 @@ impl<C: Credentials> HttpTransport<C> {
         self.drive_read(read.site(), read.url()).await
     }
 
-    pub(super) async fn drive_read(&self, site: &DriveSite, url: &str) -> Result<Response, HttpError> {
+    async fn drive_read(&self, site: &DriveSite, url: &str) -> Result<Response, HttpError> {
         self.drive_read_with(site, url, &[]).await
     }
 

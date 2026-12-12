@@ -1148,8 +1148,8 @@ off and reported as an unknown outcome.
 The implicit body is unsafe in this tenant: a later reference attempt returned an anonymous edit link despite naming
 one specific recipient. That run is a fence breach; its evidence is preserved separately. The final chat post was
 forced-denied. The native uploader never uses that implicit request. The anonymous permission was revoked; a fresh owner read showed only the owner, and the old unauthenticated link returned “This link has been removed” without file contents. Native sharing requires explicit `requireSignIn:true` and
-`sendInvitation:false`, the documented direct-grant semantics, and confirms the resulting effective grants before
-posting a message. A separate armed direct-grant request, followed by a fresh read, showed only the owner and the
+`sendInvitation:false`, the documented direct-grant semantics; it does not read the resulting grants (see below). A
+separate armed direct-grant request, followed by a fresh read, showed only the owner and the
 named lab recipient, with no sharing link. Revoking the unintended anonymous permission uses the documented
 revoke-only `DELETE .../driveItem/permissions/<permission GUID>` endpoint; it grants nobody access and creates no
 invitation. The original breach is not replaced by this later clean evidence.

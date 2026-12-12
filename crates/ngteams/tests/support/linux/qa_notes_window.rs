@@ -408,13 +408,9 @@ impl World<'_> {
             .collect()
     }
 
-    /// The OneDrive answers of one file's upload, before the world sees it: a's drive, its owner, a private chat-files
-    /// folder and the file's `PUT`.
+    /// The OneDrive answers of one file's upload, before the world sees it: a's drive, a's `/me` and the file's `PUT`.
     fn serve_upload(&self, name: &str, item: &str) {
         let owner = LAB_A.trim_start_matches("8:orgid:");
-        let grants = json!({"value": [{
-            "id": LAB_A, "roles": ["owner"], "grantedToV2": {"user": {"id": owner}}
-        }]});
         let uploaded = json!({
             "id": item, "name": name, "size": attachment_bytes(name).len(),
             "webUrl": format!("{SITE}Documents/Microsoft%20Teams%20Chat%20Files/{}", name.replace(' ', "%20")),
@@ -422,20 +418,11 @@ impl World<'_> {
             "sharepointIds": {"listItemUniqueId": format!("00000000-0000-4000-8000-{item:0>12}")},
         });
         let me = json!({"id": owner, "userPrincipalName": "bot-a@lab.example.test"});
-        let drive = json!({"owner": {"user": {"id": owner}}});
-        let folder = json!({"id": "made-up-folder"});
         let mock = self.mock;
         self.runtime.block_on(async {
             let site = json!({"webUrl": format!("{SITE}Documents")});
             mock.answer_next("GET", "/v1.0/me/drive", 200, &site).await;
-            // the upload reads them, then the write's own check reads them again
-            for _ in 0..2 {
-                mock.answer_next("GET", "/v1.0/me", 200, &me).await;
-                mock.answer_next("GET", "/_api/v2.0/drive", 200, &drive).await;
-                mock.answer_next("GET", "/Microsoft%20Teams%20Chat%20Files", 200, &folder)
-                    .await;
-                mock.answer_next("GET", "/permissions", 200, &grants).await;
-            }
+            mock.answer_next("GET", "/v1.0/me", 200, &me).await;
             mock.answer_next("PUT", ":/content", 201, &uploaded).await;
         });
     }

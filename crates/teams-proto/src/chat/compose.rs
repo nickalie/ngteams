@@ -317,7 +317,8 @@ impl MessageText {
         Self::new(paragraph, [])
     }
 
-    /// Private uploads staged by the composer; the engine grants this chat's readers access before queuing the post.
+    /// Uploads staged by the composer, not shared yet; the engine grants this chat's readers access before queuing the
+    /// post.
     #[must_use]
     pub fn with_files(mut self, files: Vec<crate::UploadedFile>) -> Self {
         self.files = files;

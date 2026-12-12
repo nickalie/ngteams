@@ -356,32 +356,11 @@ async fn own_upload(mock: &ChatServiceMock, a: &EngineHandle, dir: &std::path::P
 
     let owner = LAB_A.strip_prefix("8:orgid:").unwrap();
     let site = "https://chat.example:8443/sp/personal/lab_a/";
-    let drive = "/sp/personal/lab_a/_api/v2.0/drive";
-    let details = json!({"owner":{"user":{"id":owner}}});
-    let grants = json!({"value":[{"id":"owner","roles":["owner"],"grantedToV2":{"user":{"id":owner}}}]});
     let reads = [
-        ("/graph/v1.0/me/drive".to_owned(), json!({"webUrl":site})),
+        ("/graph/v1.0/me/drive", json!({"webUrl":site})),
         (
-            "/graph/v1.0/me".to_owned(),
+            "/graph/v1.0/me",
             json!({"id":owner,"userPrincipalName":"a@example.test"}),
-        ),
-        (drive.to_owned(), details.clone()),
-        (drive.to_owned(), details),
-        (
-            format!("{drive}/root:/Microsoft%20Teams%20Chat%20Files"),
-            json!({"id":"folder"}),
-        ),
-        (
-            format!("{drive}/root:/Microsoft%20Teams%20Chat%20Files"),
-            json!({"id":"folder"}),
-        ),
-        (
-            format!("{drive}/root:/Microsoft%20Teams%20Chat%20Files:/permissions"),
-            grants.clone(),
-        ),
-        (
-            format!("{drive}/root:/Microsoft%20Teams%20Chat%20Files:/permissions"),
-            grants,
         ),
     ];
     let path = dir.join("demo.txt");

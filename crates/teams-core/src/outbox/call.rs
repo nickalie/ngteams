@@ -82,7 +82,8 @@ impl CallRetries {
 }
 
 impl<T: Transport<Error = HttpError>> Outbox<T> {
-    /// A private upload or direct file grant. Each attempt verifies its intrinsic sharing details; unknown outcomes are not retried.
+    /// An upload into the chat-files folder or a direct file grant. Each attempt verifies its intrinsic sharing
+    /// details; unknown outcomes are not retried.
     pub async fn try_attachment(&self, write: teams_proto::DriveWrite) -> CallTried {
         let tried = routed(self.transport.deliver_attachment(write).await, "attachment");
         log::info!("attachment write: {}", tried.summary());

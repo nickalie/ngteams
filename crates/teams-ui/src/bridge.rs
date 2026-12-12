@@ -49,7 +49,7 @@ use crate::models::Models;
 /// The engine's request side, as the views see it: writes and queries, each answered by a [`Reply`]. No view builds a
 /// request of its own; every write goes out through the engine's outbox.
 pub trait Core: Send + Sync + 'static {
-    /// A local file uploaded privately; access is granted only on Send through `write`.
+    /// A local file uploaded into the chat-files folder; ngteams shares it only on Send through `write`.
     fn upload_file(&self, path: std::path::PathBuf) -> Reply<teams_proto::UploadedFile> {
         let _ = path;
         Reply::ready(Err(teams_core::EngineError::FileUnavailable))

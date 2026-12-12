@@ -1186,7 +1186,7 @@ pub struct EngineRequests {
 }
 
 impl EngineRequests {
-    /// Uploads a local file privately. Sharing waits for the message's Send action.
+    /// Uploads a local file into the chat-files folder. ngteams shares it only on the message's Send action.
     pub fn upload_file(&self, path: PathBuf) -> Reply<teams_proto::UploadedFile> {
         self.ask(|reply| Request::UploadFile(path, reply))
     }

@@ -1,6 +1,6 @@
 //! Each account's own OneDrive, for a file sent in a chat (`docs/protocol/chat.md`, "Files"): Graph's `me/drive`, `me`
 //! and `users/<id>`, the middle tier's short profiles of the people a file is shared with, and the personal site's
-//! drive, its "Microsoft Teams Chat Files" folder, the content `PUT`, a file's permissions and its `invite`. Each takes
+//! drive: the content `PUT` into its "Microsoft Teams Chat Files" folder and a file's `invite`. Each takes
 //! an account's token. An upload's answer has the shape SharePoint gives: an Office file's `webUrl` is its `Doc.aspx`
 //! viewer link and its `webDavUrl` the path; any other file has the path in both. A test can change the next upload's
 //! answer ([`DriveTwist`]); what was uploaded and whom it was shared with is kept ([`crate::ChatServiceMock::drive_files`]).
@@ -161,16 +161,8 @@ fn collect_mris(value: &Value, names: &mut Vec<String>) {
 fn site(state: &mut State, caller: &str, request: &Request) -> Option<ResponseTemplate> {
     let base = format!("/personal/{}/_api/v2.0", personal(caller));
     let rest = request.url.path().strip_prefix(&base)?.to_owned();
-    let owner = || json!({"id": "owner", "roles": ["owner"], "grantedToV2": {"user": {"id": object_id(caller)}}});
     let folder = format!("/drive/root:/{FOLDER}");
     Some(match (request.method.as_str(), rest.as_str()) {
-        ("GET", "/drive") => json(200, &json!({"owner": {"user": {"id": object_id(caller)}}})),
-        ("GET", path) if path == folder => {
-            json(200, &json!({"id": "chat-files", "name": "Microsoft Teams Chat Files"}))
-        }
-        ("GET", path) if path == format!("{folder}:/permissions") => {
-            json(200, &json!({"value": shared_grants(owner())}))
-        }
         ("PUT", path) if path.starts_with(&format!("{folder}/")) && path.ends_with(":/content") => {
             let name = path[folder.len() + 1..path.len() - ":/content".len()].to_owned();
             let rename = request
@@ -179,41 +171,11 @@ fn site(state: &mut State, caller: &str, request: &Request) -> Option<ResponseTe
                 .any(|(key, value)| key == "@name.conflictBehavior" && value == "rename");
             upload(state, caller, &name, request.body.len(), rename)
         }
-        ("GET", path) if path.starts_with("/sites/root/items/") && path.ends_with("/driveItem/permissions") => {
-            let id = item_of(path, "/driveItem/permissions");
-            match state.drive.files.get(&id).filter(|file| file.owner == caller) {
-                Some(file) => {
-                    let mut grants = shared_grants(owner());
-                    grants.extend(file.shared_with.iter().map(|mri| {
-                        json!({"id": format!("grant-{}", object_id(mri)), "roles": ["write"],
-                            "grantedToV2": {"user": {"id": object_id(mri)}}})
-                    }));
-                    json(200, &json!({"value": grants}))
-                }
-                None => status(404),
-            }
-        }
         ("POST", path) if path.starts_with("/sites/root/items/") && path.ends_with("/driveItem/invite") => {
             invite(state, caller, &item_of(path, "/driveItem/invite"), &request.body)
         }
         _ => status(404),
     })
-}
-
-/// The owner's grant, then the synthetic fixture's link, group and invitation grants: the folder is shared beyond
-/// its owner, as a real one can be, and Teams attaches to it all the same.
-fn shared_grants(owner: Value) -> Vec<Value> {
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/graph/chat-files-permissions.json"
-    ))
-    .unwrap_or_default();
-    let others = fixture["value"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|grant| grant["roles"] != json!(["owner"]))
-        .cloned();
-    std::iter::once(owner).chain(others).collect()
 }
 
 fn item_of(path: &str, end: &str) -> String {

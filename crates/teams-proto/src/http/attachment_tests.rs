@@ -41,6 +41,11 @@ fn transport(server: &MockServer) -> HttpTransport<Tokens> {
 fn site() -> DriveSite {
     DriveSite::from_web_url(SITE).unwrap()
 }
+const ITEM: &str = "/personal/lab_a/_api/v2.1/drives/drive1/items/ITEM1";
+/// A typed read on the own site, which takes the same route as every own-drive read.
+fn item() -> crate::RecordingFile {
+    crate::RecordingFile::of(SITE, "drive1", "ITEM1").unwrap()
+}
 fn file() -> UploadedFile {
     UploadedFile::from_upload(&site(), &serde_json::to_vec(&json!({"id":"ABC123","name":"demo.txt","size":3,"webUrl":format!("{SITE}Documents/demo.txt"),"parentReference":{"driveId":"drive1"},"sharepointIds":{"listItemUniqueId":GUID}})).unwrap()).unwrap()
 }
@@ -341,12 +346,12 @@ async fn own_drive_reads_retry_once_with_renewal_or_capped_throttle_and_dynamic_
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&attempts);
         Mock::given(method("GET"))
-            .and(path(DRIVE))
+            .and(path(ITEM))
             .respond_with(move |_: &wiremock::Request| {
                 if counted.fetch_add(1, Ordering::SeqCst) == 0 {
                     ResponseTemplate::new(status).insert_header("Retry-After", "999999")
                 } else {
-                    ResponseTemplate::new(200).set_body_json(json!({"owner":{"user":{"id":"synthetic-owner"}}}))
+                    ResponseTemplate::new(200).set_body_json(json!({"name":"made-up.mp4","size":3}))
                 }
             })
             .mount(&server)
@@ -354,7 +359,7 @@ async fn own_drive_reads_retry_once_with_renewal_or_capped_throttle_and_dynamic_
         let tokens = Arc::new(RetryTokens::default());
         let answer = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            retry_transport(&server, Arc::clone(&tokens)).drive_read(&site(), &site().drive_base()),
+            retry_transport(&server, Arc::clone(&tokens)).recording_file(&item()),
         )
         .await
         .unwrap()
@@ -387,12 +392,12 @@ async fn own_drive_reads_stop_after_one_retry_and_other_errors_get_one_attempt()
     for status in [401, 429, 503, 403, 404, 500] {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path(DRIVE))
+            .and(path(ITEM))
             .respond_with(ResponseTemplate::new(status))
             .mount(&server)
             .await;
         let error = retry_transport(&server, Arc::new(RetryTokens::default()))
-            .drive_read(&site(), &site().drive_base())
+            .recording_file(&item())
             .await
             .unwrap_err();
         assert!(matches!(error,super::HttpError::Status(answer) if answer.status()==status));
@@ -416,7 +421,7 @@ async fn own_drive_connection_failure_propagates_without_credential_refresh() {
     // Close the reserved loopback port before the request; no service endpoint is contacted.
     drop(listener);
     assert!(matches!(
-        transport.drive_read(&site(), &site().drive_base()).await,
+        transport.recording_file(&item()).await,
         Err(super::HttpError::Failed(super::Failure::Network))
     ));
     assert_eq!(tokens.bearers.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -484,12 +489,7 @@ async fn own_drive_upload_and_share_keep_every_preflight_and_write_on_own_servic
             .iter()
             .any(|prefix| request.url.path().starts_with(prefix))
     }));
-    assert!(
-        transport
-            .drive_read(&self::site(), &self::site().drive_base())
-            .await
-            .is_err()
-    );
+    assert!(transport.recording_file(&item()).await.is_err());
     assert!(
         transport
             .deliver_attachment(DriveWrite::upload(&self::site(), "foreign.txt", b"abc".to_vec(), A).unwrap())
