@@ -326,6 +326,10 @@ context = { "crates/teams-media/src/devices/native/streams.rs" = "a5be868b73fc1f
 sha256 = "109eb478053a60252c242550ece0a118c0648e9c1c8d0c067d0a35bbcf345c33"
 reason = "Windows-only host-local adapter for the test-support TURN fixture; exercised by native audio, video and screen-share relay contracts; absent from Linux compilation and production builds"
 
+[unmapped_sources."crates/teams-signin/src/diagnostics.rs"]
+sha256 = "1cd047072f804e75b8a13b03d8d3b15274b5efd7c77e74ff9d325a7a71e36d93"
+reason = "a re-export of teams-app's sign-in decision log and documentation only; no executable items"
+
 [unmapped_sources."crates/teams-signin/src/native/browser.rs"]
 sha256 = "1c23bd5d1b55493fa9270f6240e96ce11b6f096996c6689c927fc81ae0e3193b"
 reason = "Windows-only native sign-in worker, COM request/response restrictions, private IPC, policy checks and profile cleanup; no Linux LLVM mapping. Exercised by the authorized VM synthetic HTTPS channel/redirect/proxy/cleanup harness and offline native unit tests; native whole-task coverage is a final port gate."
