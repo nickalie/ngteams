@@ -1,7 +1,7 @@
 //! The account's writes as a chat shows them (`teams_app::sending`): each outbox row's state, "send again", and the
 //! rows that a newer write on the same thing makes out of date. Made-up rows only.
 
-use teams_app::sending::{Again, Note, RowState, command_of, superseded};
+use teams_app::sending::{Again, Note, RowState, command_of, discardable, hidden_by, superseded};
 use teams_core::{Command, Sent};
 use teams_proto::chat::MessageText;
 use teams_store::{OutboxEntry, OutboxKind, OutboxState};
@@ -106,6 +106,47 @@ fn a_row_says_where_it_stands_and_when_send_again_is_offered() {
     );
     let edited = row(6, &edit("m"), OutboxState::Failed);
     assert_eq!(Again::of(&edited, false), Again::AfterWarning);
+}
+
+#[test]
+fn delete_is_offered_on_a_row_given_up_on_and_never_on_one_going_out_or_sent() {
+    let cases = [
+        (OutboxState::Failed, false, true),
+        (OutboxState::Denied, false, true),
+        (OutboxState::Pending, true, true),
+        (OutboxState::Sending, true, true),
+        (OutboxState::Pending, false, false),
+        (OutboxState::Sending, false, false),
+        (OutboxState::Sent, false, false),
+        (OutboxState::Sent, true, false),
+    ];
+    for (state, earlier, offered) in cases {
+        let post = row(1, &post(), state);
+        assert_eq!(discardable(&post, earlier), offered, "{state:?}, earlier {earlier}");
+        assert_eq!(Note::of(&post, earlier, 0).discard, offered);
+    }
+    let mut seen = row(2, &edit("m"), OutboxState::Failed);
+    seen.unreadable_seen_at = Some(1);
+    assert!(
+        Note::of(&seen, false, 0).discard,
+        "a row that may have arrived is still given up on"
+    );
+}
+
+#[test]
+fn a_row_deleted_takes_the_older_changes_only_it_hid() {
+    let older = row(1, &edit("m"), OutboxState::Failed);
+    let newer = row(2, &edit("m"), OutboxState::Failed);
+    let reaction = row(3, &react("m", "like", true), OutboxState::Failed);
+    let elsewhere = row(4, &edit("n"), OutboxState::Failed);
+    let rows = [&older, &newer, &reaction, &elsewhere];
+    assert_eq!(hidden_by(&rows, 2), [1].into(), "the older edit of the same message");
+    assert!(hidden_by(&rows, 1).is_empty(), "the oldest hides nothing");
+    assert!(hidden_by(&rows, 3).is_empty(), "another kind of change");
+
+    // a row a later delete hides too stays hidden: it isn't only the edit's
+    let deleted = row(5, &delete("m"), OutboxState::Failed);
+    assert!(hidden_by(&[&older, &newer, &deleted], 2).is_empty());
 }
 
 #[test]

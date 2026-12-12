@@ -595,6 +595,8 @@ pub fn map(event: &Event, me: &str, cutoff: i64, call: Option<&ActiveCall>) -> O
             availability: availability_name(availability),
         }),
         Event::Queued(entry) | Event::Outbox(entry) => Some(CtlEvent::Outbox(outbox_row(entry))),
+        // a row deleted unsent: its chat changed (a reader asks for its rows again)
+        Event::Discarded(entry) => entry.conversation_id.clone().map(|chat| CtlEvent::ChatChanged { chat }),
         _ => call_event(event, call).or_else(|| link_event(event)),
     }
 }

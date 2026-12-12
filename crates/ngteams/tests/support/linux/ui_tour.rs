@@ -211,7 +211,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 412 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
+const STEPS: [Step; 5 + 415 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -224,6 +224,19 @@ const STEPS: [Step; 5 + 412 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
             cx,
         );
         shell.update(cx, |shell, cx| shell.open_chat(AB_CHAT.to_owned(), window, cx));
+    }),
+    // a post that failed to go out: "Failed to send" with "Send again" and a red "Delete", in both themes; then deleted
+    ("chat-unsent", |shell, _, cx| {
+        let models = shell.read(cx).models().clone();
+        models.apply(teams_core::Event::Outbox(unsent_post()), cx);
+    }),
+    ("chat-unsent-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    ("chat-unsent-deleted", |shell, _, cx| {
+        fixed_theme(shell, None, cx);
+        let models = shell.read(cx).models().clone();
+        models.apply(teams_core::Event::Discarded(unsent_post()), cx);
     }),
     // the rail's Activity: the feed in the list pane, unread items bold with a dot, the rail's count gone once shown
     ("activity", |shell, window, cx| {
@@ -3785,6 +3798,32 @@ fn tour_language() -> teams_ui::l10n::Choice {
         .ok()
         .and_then(|key| teams_ui::l10n::Choice::from_key(&key))
         .unwrap_or(teams_ui::l10n::Choice::System)
+}
+
+/// A made-up message post to the a–b chat that failed to go out, as the engine would tell it.
+fn unsent_post() -> teams_store::OutboxEntry {
+    let command = teams_core::Command::Send {
+        conversation: AB_CHAT.to_owned(),
+        text: teams_proto::chat::MessageText::plain("A post that didn't go out").unwrap_or_else(|_| unreachable!()),
+    };
+    teams_store::OutboxEntry {
+        id: 900_001,
+        run_id: 1,
+        client_message_id: "tour-unsent".to_owned(),
+        conversation_id: Some(AB_CHAT.to_owned()),
+        kind: command.kind(),
+        payload: serde_json::to_string(&command).unwrap_or_default(),
+        state: teams_store::OutboxState::Failed,
+        attempts: 1,
+        attempts_at_resend: 0,
+        failed_checks: 0,
+        not_before: None,
+        last_error: Some("made up".to_owned()),
+        message_id: None,
+        created_at: 1,
+        updated_at: 1,
+        unreadable_seen_at: None,
+    }
 }
 
 /// The app in Teams Dark (`Some` of its key), or back to following the system's light or dark (`None`).

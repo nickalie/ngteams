@@ -341,6 +341,7 @@ impl Models {
             } => self.typing(&conversation, from.as_deref(), typing, cx),
             // a row just made shows at once as sending, then as each attempt leaves it
             Event::Queued(entry) | Event::Outbox(entry) => self.outbox(entry, cx),
+            Event::Discarded(entry) => self.discarded(&entry, cx),
             Event::Profile { mri } => self.chats.update(cx, |chats, cx| {
                 chats.renamed(&mri);
                 cx.notify();
@@ -544,6 +545,17 @@ impl Models {
                 chats.change(conversation);
             }
             chats.outbox.insert(entry.id, entry);
+            cx.notify();
+        });
+    }
+
+    /// A row deleted unsent: no view shows it any more.
+    fn discarded(&self, entry: &OutboxEntry, cx: &mut App) {
+        self.chats.update(cx, |chats, cx| {
+            if let Some(conversation) = &entry.conversation_id {
+                chats.change(conversation);
+            }
+            chats.outbox.remove(&entry.id);
             cx.notify();
         });
     }

@@ -2014,6 +2014,81 @@ fn each_post_on_its_way_shows_its_state_and_a_failed_or_earlier_one_offers_send_
 }
 
 #[test]
+fn a_post_or_a_change_given_up_on_offers_delete_and_goes_once_deleted() {
+    let theirs = message(NOON, LAB_B, "<p>hi</p>");
+    let rig = rig_with(vec![theirs.clone()]);
+    let (rows, earlier) = rows_of_every_state(&theirs);
+    *rig.core.unsettled.lock().unwrap() = rows;
+    *rig.core.earlier.lock().unwrap() = vec![earlier.clone()];
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+
+    // on a row given up on (refused, failed, left by an earlier session), never on one going out
+    for selector in ["discard-1", "discard-2"] {
+        assert!(cx.debug_bounds(selector).is_none(), "{selector}: going out");
+    }
+    for selector in ["discard-3", "discard-4", "discard-5", "discard-6", "discard-7"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}: given up on");
+    }
+
+    // a warning before sending it again goes with it
+    click(cx, "send-again-5");
+    assert_eq!(cx.update(|_, cx| view.read(cx).resending()), Some(5));
+    click(cx, "discard-5");
+    assert_eq!(cx.update(|_, cx| view.read(cx).resending()), None);
+    click(cx, "discard-6");
+    assert_eq!(*rig.core.discarded.lock().unwrap(), [5, 6]);
+    assert!(rig.core.resent.lock().unwrap().is_empty() && actions(&rig).is_empty());
+
+    // the engine deleted it: it goes from the chat
+    rig.core.unsettled.lock().unwrap().retain(|row| row.id != earlier.id);
+    rig.send(Event::Discarded(earlier));
+    draw(cx);
+    assert!(pending(&view, cx).iter().all(|(row, ..)| *row != 6));
+    assert!(cx.debug_bounds("pending-6").is_none());
+
+    // a post that failed in this session, as the engine told it: gone too once deleted
+    let failed = row(8, &post("failed here"), OutboxState::Failed);
+    rig.send(Event::Outbox(failed.clone()));
+    draw(cx);
+    assert!(cx.debug_bounds("pending-8").is_some() && cx.debug_bounds("discard-8").is_some());
+    rig.send(Event::Discarded(failed));
+    draw(cx);
+    assert!(
+        cx.debug_bounds("pending-8").is_none(),
+        "the row the engine told is dropped"
+    );
+}
+
+#[test]
+fn discarding_a_newer_change_deletes_the_older_one_it_hid() {
+    let theirs = message(NOON, LAB_B, "<p>hi</p>");
+    let rig = rig_with(vec![theirs.clone()]);
+    let edit = |text: &str| Command::Edit {
+        conversation: AB.to_owned(),
+        message_id: theirs.id.clone(),
+        text: MessageText::plain(text).unwrap(),
+        original: teams_core::Sent {
+            client_message_id: "cm0".to_owned(),
+            compose_time_ms: 1,
+            arrival_time_ms: 1,
+            attachment_properties: None,
+        },
+    };
+    *rig.core.unsettled.lock().unwrap() = vec![
+        row(1, &edit("older"), OutboxState::Failed),
+        row(2, &edit("newer"), OutboxState::Failed),
+    ];
+    let (_view, cx, _) = chat_window(&rig, Settings::default());
+    assert!(
+        cx.debug_bounds("discard-1").is_none(),
+        "the older edit is out of date: not shown"
+    );
+
+    click(cx, "discard-2");
+    assert_eq!(*rig.core.discarded.lock().unwrap(), [1, 2]);
+}
+
+#[test]
 fn a_post_shows_at_once_as_it_is_queued_then_sent_until_its_message_is_held() {
     let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
     let (view, cx, _) = chat_window(&rig, Settings::default());

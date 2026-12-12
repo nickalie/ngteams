@@ -90,6 +90,12 @@ pub trait Core: Send + Sync + 'static {
     fn write(&self, action: Action) -> Reply<OutboxEntry>;
     /// The explicit resend of an outbox row, by its id.
     fn resend(&self, id: i64) -> Reply<OutboxEntry>;
+    /// Deletes an outbox row given up on (failed, denied, or left by an earlier session), by its id: never sent. A core
+    /// that can't answers `Stopped`.
+    fn discard(&self, id: i64) -> Reply<OutboxEntry> {
+        let _ = id;
+        stopped()
+    }
     /// A transient write (typing), as no row.
     fn transient(&self, transient: Transient) -> Reply<TransientSent>;
     /// The account's own availability, a transient write from the endpoint the push channel registered (M2 Tasks
@@ -997,6 +1003,10 @@ impl Core for EngineRequests {
         EngineRequests::resend(self, id)
     }
 
+    fn discard(&self, id: i64) -> Reply<OutboxEntry> {
+        EngineRequests::discard(self, id)
+    }
+
     fn transient(&self, transient: Transient) -> Reply<TransientSent> {
         EngineRequests::transient(self, transient)
     }
@@ -1250,6 +1260,10 @@ impl Core for StoppedCore {
     }
 
     fn resend(&self, _: i64) -> Reply<OutboxEntry> {
+        stopped()
+    }
+
+    fn discard(&self, _: i64) -> Reply<OutboxEntry> {
         stopped()
     }
 

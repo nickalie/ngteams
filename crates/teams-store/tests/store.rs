@@ -1834,6 +1834,71 @@ fn rows_left_by_an_earlier_run_are_not_sent_until_resent_explicitly() {
     assert!(store.resend(sent).is_err(), "a sent row can't be resent");
 }
 
+/// A run that ended with a row in flight, a failed one and a sent one, in `dir`: their ids.
+fn an_ended_run(dir: &tempfile::TempDir) -> Result<(i64, i64, i64), StoreError> {
+    let mut earlier = open(dir)?;
+    let left = earlier.enqueue(&send("1"))?.id;
+    earlier.begin_attempt(left)?;
+    let failed = earlier.enqueue(&send("2"))?.id;
+    earlier.begin_attempt(failed)?;
+    let refused = AttemptOutcome::Failed {
+        error: "400".to_owned(),
+    };
+    earlier.finish_attempt(failed, &refused)?;
+    let sent = earlier.enqueue(&send("3"))?.id;
+    earlier.begin_attempt(sent)?;
+    earlier.finish_attempt(sent, &AttemptOutcome::Sent { message_id: None })?;
+    Ok((left, failed, sent))
+}
+
+#[test]
+fn a_discard_deletes_a_row_given_up_on_as_it_stood() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (left, failed, _) = an_ended_run(&dir).expect("an ended run");
+    let mut store = open(&dir).expect("open the store");
+
+    // a row left in flight by a run that ended, and a failed one
+    let gone = store.discard(left).expect("discard the row left");
+    assert_eq!((gone.id, gone.state), (left, OutboxState::Sending));
+    assert_eq!(
+        store.discard(failed).expect("discard the failed row").client_message_id,
+        "2"
+    );
+    for id in [left, failed] {
+        assert_eq!(store.outbox_entry(id).expect("read"), None);
+    }
+    assert!(store.outbox_left_by_earlier_runs().expect("left").is_empty());
+}
+
+#[test]
+fn a_discard_refuses_a_row_sent_or_still_going_out() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_, _, sent) = an_ended_run(&dir).expect("an ended run");
+    let mut store = open(&dir).expect("open the store");
+    let ours = store.enqueue(&send("4")).expect("pending").id;
+
+    for (id, state) in [(sent, OutboxState::Sent), (ours, OutboxState::Pending)] {
+        let error = store.discard(id).expect_err("not given up on");
+        assert!(
+            matches!(error, StoreError::OutboxNotSendable { id: found, state: s } if found == id && s == state),
+            "{error}"
+        );
+        assert!(store.outbox_entry(id).expect("read").is_some());
+    }
+    assert!(matches!(
+        store.discard(999).expect_err("no such row"),
+        StoreError::UnknownOutboxEntry(999)
+    ));
+
+    // a row of another open run, still going out
+    let mut second = open(&dir).expect("open the store again");
+    let error = second.discard(ours).expect_err("its run is open");
+    assert!(
+        matches!(error, StoreError::OutboxRunOpen { id, .. } if id == ours),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_row_of_another_open_store_is_not_adopted_until_that_store_is_closed() {
     let dir = tempfile::tempdir().expect("tempdir");

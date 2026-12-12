@@ -2845,6 +2845,29 @@ impl ChatView {
         cx.notify();
     }
 
+    /// "Delete" on row `row` (a message post given up on), or "Discard" (a change to a message): the engine deletes the
+    /// row unsent, with the older rows given up on that only it made out of date (else they would show again). A
+    /// warning before its send again goes with it.
+    pub fn discard(&mut self, row: i64, cx: &mut Context<Self>) {
+        if self.core.read_only() || !self.note_of_row(row).is_some_and(|note| note.discard) {
+            return;
+        }
+        if self.resending == Some(row) {
+            self.resending = None;
+        }
+        let known = self.known_rows(cx);
+        let rows: Vec<&OutboxEntry> = known.values().collect();
+        let hidden = sending::hidden_by(&rows, row);
+        let older = known.values().filter(|entry| {
+            hidden.contains(&entry.id) && sending::discardable(entry, self.earlier.contains(&entry.id))
+        });
+        for entry in older {
+            drop(self.core.discard(entry.id));
+        }
+        drop(self.core.discard(row));
+        cx.notify();
+    }
+
     /// The note shown for row `row`.
     fn note_of_row(&self, row: i64) -> Option<&Note> {
         self.items.iter().find_map(|item| match item {
@@ -4011,13 +4034,20 @@ impl ChatView {
         for row in shown {
             let target = sending::command_of(row).and_then(|command| command.message_id().map(str::to_owned));
             if let Some(target) = target {
-                notes
-                    .entry(target)
-                    .or_default()
-                    .push(Note::of(row, self.earlier.contains(&row.id), now_ms));
+                notes.entry(target).or_default().push(self.note(row, now_ms));
             }
         }
         notes
+    }
+
+    /// `row` as the view shows it; in the read-only app, offering neither "send again" nor "delete".
+    fn note(&self, row: &OutboxEntry, now_ms: i64) -> Note {
+        let mut note = Note::of(row, self.earlier.contains(&row.id), now_ms);
+        if self.core.read_only() {
+            note.again = Again::No;
+            note.discard = false;
+        }
+        note
     }
 
     /// This session's message posts told sent whose message the view doesn't hold and that weren't found in the store
@@ -4064,7 +4094,7 @@ impl ChatView {
         shown
             .into_iter()
             .map(|row| PendingItem {
-                note: Note::of(row, self.earlier.contains(&row.id), now_ms),
+                note: self.note(row, now_ms),
                 created_at: row.created_at,
                 header: true,
                 body: self.pending_body(row),
@@ -4265,6 +4295,12 @@ impl ChatView {
             && !offers(self, &id, MessageAction::Copy)
         {
             self.options = None;
+        }
+        // a warning before sending again a row no longer offered it (deleted, in this pane or another, or sent)
+        if let Some(row) = self.resending
+            && self.note_of_row(row).is_none_or(|note| note.again == Again::No)
+        {
+            self.resending = None;
         }
     }
 
@@ -5835,7 +5871,8 @@ fn menu_entry_parts(
     crate::keyboard::stop(id, row, palette).into_any_element()
 }
 
-/// An outbox row's state under the message it concerns, with "send again" when it is offered.
+/// An outbox row's state under the message it concerns, with "send again" and "delete" (a change to a message:
+/// "discard") when they are offered.
 fn note_line(note: &Note, palette: Palette, cx: &mut Context<ChatView>) -> AnyElement {
     let row = note.row;
     let again = (note.again != Again::No).then(|| {
@@ -5846,6 +5883,23 @@ fn note_line(note: &Note, palette: Palette, cx: &mut Context<ChatView>) -> AnyEl
                 .ghost()
                 .with_size(Size::XSmall)
                 .on_click(cx.listener(move |this, _, _, cx| this.send_again(row, cx))),
+        )
+    });
+    let label = if note.kind == OutboxKind::Send {
+        tr("Delete")
+    } else {
+        tr("Discard")
+    };
+    let discard = note.discard.then(|| {
+        div().debug_selector(move || format!("discard-{row}")).child(
+            Button::new(ElementId::Name(format!("discard-{row}").into()))
+                .icon(Glyph::TRASH.icon())
+                .label(label)
+                .ghost()
+                .with_size(Size::XSmall)
+                // a quiet destructive button: Teams' red on the ghost button
+                .text_color(rgb(theme::DANGER))
+                .on_click(cx.listener(move |this, _, _, cx| this.discard(row, cx))),
         )
     });
     let colour = match note.state {
@@ -5861,6 +5915,7 @@ fn note_line(note: &Note, palette: Palette, cx: &mut Context<ChatView>) -> AnyEl
         .text_color(rgb(colour))
         .child(note.text())
         .children(again)
+        .children(discard)
         .into_any_element()
 }
 

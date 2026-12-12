@@ -1,7 +1,7 @@
 //! The account's writes as a chat shows them while they go out (M2 Task 13): each outbox row's state, from the row
 //! the engine told or the store holds, and whether "send again" is offered.
 //!
-//! - **States, send again, out of date**: the rules the phone shares ([`teams_app::sending`]), re-exported here.
+//! - **States, send again, delete, out of date**: the rules the phone shares ([`teams_app::sending`]), re-exported here.
 //! - **Where**: a message post shows as a pending message of its own until its message is in the store; an edit, a
 //!   delete, a reaction or a link preview's removal shows on the message it acts on. Read receipts and a new chat's creation aren't shown.
 //! - **Waiting on one** ([`settled_row`]): a view that needs a write's outcome (a new chat made, people added) watches
@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::BackgroundExecutor;
-pub use teams_app::sending::{Again, Note, RowState, command_of, superseded};
+pub use teams_app::sending::{Again, Note, RowState, command_of, discardable, hidden_by, superseded};
 use teams_core::{Command, EngineError, Reply};
 use teams_store::{OutboxEntry, OutboxKind, OutboxState};
 

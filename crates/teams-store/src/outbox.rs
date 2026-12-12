@@ -294,6 +294,27 @@ fn entries(conn: &Connection, filter: &str, values: impl rusqlite::Params) -> Re
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Whether `row` is one its owner may send again or delete (run `run_id` asking, its runs' locks in `runs`): not sent,
+/// and not pending or sending in a run whose store is open, this one or another (it is waiting for its attempt, or has
+/// one in flight that may not have reached the service yet). Checked under the store's write lock, so two runs can't
+/// both act on a row.
+fn given_up(row: &OutboxEntry, run_id: i64, runs: &std::path::Path) -> Result<(), StoreError> {
+    let id = row.id;
+    let in_progress = matches!(row.state, OutboxState::Pending | OutboxState::Sending);
+    if row.state == OutboxState::Sent || (in_progress && row.run_id == run_id) {
+        return Err(StoreError::OutboxNotSendable { id, state: row.state });
+    }
+    // another run's row here: this run's own in-progress rows were refused above
+    if in_progress && runs::is_open(runs, row.run_id)? {
+        return Err(StoreError::OutboxRunOpen {
+            id,
+            run_id: row.run_id,
+            state: row.state,
+        });
+    }
+    Ok(())
+}
+
 /// Removes every row of `conversation_id` (a conversation being forgotten: none of them can go out any more, nor be
 /// resent); returns those that weren't sent, as they stood, oldest first.
 pub(crate) fn forget_rows(conn: &Connection, conversation_id: &str) -> Result<Vec<OutboxEntry>, StoreError> {
@@ -613,18 +634,7 @@ impl Store {
     pub fn resend(&mut self, id: i64) -> Result<OutboxEntry, StoreError> {
         let tx = self.conn.transaction()?;
         let row = entry(&tx, id)?;
-        let in_progress = matches!(row.state, OutboxState::Pending | OutboxState::Sending);
-        if row.state == OutboxState::Sent || (in_progress && row.run_id == self.run_id) {
-            return Err(StoreError::OutboxNotSendable { id, state: row.state });
-        }
-        // another run's row here: this run's own in-progress rows were refused above
-        if in_progress && runs::is_open(&self.runs, row.run_id)? {
-            return Err(StoreError::OutboxRunOpen {
-                id,
-                run_id: row.run_id,
-                state: row.state,
-            });
-        }
+        given_up(&row, self.run_id, &self.runs)?;
         tx.execute(
             "UPDATE outbox SET run_id = ?2, state = ?3, not_before = NULL, attempts_at_resend = attempts,
                  failed_checks = 0, unreadable_seen_at = NULL, updated_at = ?4
@@ -634,6 +644,26 @@ impl Store {
         let updated = entry(&tx, id)?;
         tx.commit()?;
         Ok(updated)
+    }
+
+    /// Deletes a row its owner gave up on: one that was denied or failed, or that a run that has ended left pending or
+    /// in flight. It is never sent; a post that had an attempt may still have arrived, and then shows as any message
+    /// does. Refused as [`Store::resend`] refuses: a sent row, and a pending or sending row of a run whose store is
+    /// open (it is going out). Returns the row as it stood.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::UnknownOutboxEntry`] for no such row, [`StoreError::OutboxNotSendable`] for a row already sent or
+    /// one of this run still pending or sending, [`StoreError::OutboxRunOpen`] for one of another open run still
+    /// pending or sending, [`StoreError::File`] when its run's lock can't be checked, [`StoreError::Sqlite`] when the
+    /// write fails.
+    pub fn discard(&mut self, id: i64) -> Result<OutboxEntry, StoreError> {
+        let tx = self.conn.transaction()?;
+        let row = entry(&tx, id)?;
+        given_up(&row, self.run_id, &self.runs)?;
+        tx.execute("DELETE FROM outbox WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(row)
     }
 
     /// Our own message came back (Trouter or a sync) with `client_message_id`: its row, if any, is `sent` with the

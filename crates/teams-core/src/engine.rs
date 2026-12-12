@@ -488,6 +488,9 @@ pub enum Event {
     /// An outbox row as it settled: after its first send, a later retry, or our own message coming back (by a
     /// catch-up, a delivery or any other sync).
     Outbox(OutboxEntry),
+    /// An outbox row its owner gave up on was deleted ([`EngineRequests::discard`]), as it stood: it is never sent, and
+    /// a view stops showing it.
+    Discarded(OutboxEntry),
     /// A transient that waited out its `Retry-After`, as its send from the tick went; or one that waited and was
     /// dropped because a message post to its conversation went first.
     Transient(Transient, TransientSent),
@@ -898,6 +901,7 @@ enum Request {
     /// The members' read horizons of a chat, read now from the service.
     MemberHorizons(String, Responder<Option<Vec<teams_proto::chat::MemberHorizon>>>),
     Resend(i64, Responder<OutboxEntry>),
+    Discard(i64, Responder<OutboxEntry>),
     Transient(Transient, Responder<TransientSent>),
     OwnAvailability(OwnStatus, Responder<TransientSent>),
     Sync(Responder<CatchUpReport>),
@@ -1260,6 +1264,14 @@ impl EngineRequests {
     /// applying it twice. The reply is the row as its send left it, as [`EngineRequests::write`]'s.
     pub fn resend(&self, id: i64) -> Reply<OutboxEntry> {
         self.ask(|reply| Request::Resend(id, reply))
+    }
+
+    /// Deletes an outbox row its owner gave up on, by its id ([`Store::discard`]): one that was denied or failed, or
+    /// that an earlier run left pending or in flight; it is never sent, and [`Event::Discarded`] tells it. A sent row
+    /// and one still going out (of a run whose store is open, this one included) are refused. The reply is the row as
+    /// it stood.
+    pub fn discard(&self, id: i64) -> Reply<OutboxEntry> {
+        self.ask(|reply| Request::Discard(id, reply))
     }
 
     /// Sends a transient write (typing) through the outbox, as no row ([`Transient`]); the reply is how its send went.
@@ -2845,6 +2857,7 @@ where
                     format!("resend of row {id}")
                 }));
             }
+            Request::Discard(id, reply) => drop(reply.send(self.discard(id))),
             Request::Transient(transient, reply) => {
                 let _ = reply.send(on_heap(|| self.transient(transient)).await);
             }
@@ -3303,6 +3316,16 @@ where
             return on_heap(|| self.post_row(row.id)).await;
         }
         self.send_row(row.id).await
+    }
+
+    /// The discard of a row ([`EngineRequests::discard`]): deleted by the store, then told.
+    fn discard(&mut self, id: i64) -> Result<OutboxEntry, EngineError> {
+        log::info!("action: discard of row {id}");
+        let row = logged(self.store.discard(id).map_err(EngineError::from), || {
+            format!("discard of row {id}")
+        })?;
+        self.emit(Event::Discarded(row.clone()));
+        Ok(row)
     }
 
     /// A transient write ([`EngineRequests::transient`]), to a conversation the store knows; an availability only

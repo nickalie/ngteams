@@ -178,6 +178,10 @@ fn line(event: &Event) -> String {
             "outbox row {} ({:?}, clientmessageid {}): {:?}",
             row.id, row.kind, row.client_message_id, row.state
         ),
+        Event::Discarded(row) => format!(
+            "outbox row {} ({:?}, clientmessageid {}) discarded, was {:?}",
+            row.id, row.kind, row.client_message_id, row.state
+        ),
         Event::Failed { during, error } => format!("failed {during}: {error}"),
         Event::CatchUpFailed { cause, error } => format!("catch-up ({cause:?}) failed: {error}"),
         other => plain(other),

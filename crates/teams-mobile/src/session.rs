@@ -73,7 +73,7 @@ pub(crate) fn change_of(event: &Event) -> Option<Change> {
         Event::Message { conversation, .. } => Some(Change::Messages {
             conversation: conversation.clone(),
         }),
-        Event::Queued(entry) | Event::Outbox(entry) => entry
+        Event::Queued(entry) | Event::Outbox(entry) | Event::Discarded(entry) => entry
             .conversation_id
             .clone()
             .map(|conversation| Change::Messages { conversation }),

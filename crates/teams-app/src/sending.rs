@@ -9,6 +9,9 @@
 //!   the engine's explicit `resend`; for a row that may have arrived the view warns first, and for an edit, a delete
 //!   or a reaction too (a later change to the message may have gone out since, in a session whose rows the view
 //!   doesn't know). A row recorded as denied is not offered resend.
+//! - **Delete** ([`Note::discard`]) is offered on a row given up on: failed, refused before sending, or left by an
+//!   earlier session. The engine's `discard` deletes it unsent, with the older rows only it made out of date
+//!   ([`hidden_by`]); a row still going out, or sent, is not offered it.
 //! - **Out of date** ([`superseded`]): a write on a message that a newer one on the same thing follows (an edit or a
 //!   delete after an edit, anything before a delete, the same reaction set or taken back again, a link preview's
 //!   removal before an edit or another removal) isn't shown, so it is never sent again over the newer one.
@@ -114,6 +117,8 @@ pub struct Note {
     pub kind: OutboxKind,
     pub state: RowState,
     pub again: Again,
+    /// Whether it may be deleted unsent ([`discardable`]).
+    pub discard: bool,
 }
 
 impl Note {
@@ -125,6 +130,7 @@ impl Note {
             kind: row.kind,
             state: RowState::of(row, earlier, now_ms),
             again: Again::of(row, earlier),
+            discard: discardable(row, earlier),
         }
     }
 
@@ -158,6 +164,26 @@ impl Note {
         };
         format!("{}: {}", tr(what), self.state.label())
     }
+}
+
+/// Whether `row` (`earlier`: an earlier session left it) may be deleted unsent: one that failed or was refused before
+/// sending, or one an earlier session left pending or in flight; never one still going out, nor one sent.
+#[must_use]
+pub fn discardable(row: &OutboxEntry, earlier: bool) -> bool {
+    match row.state {
+        OutboxState::Failed | OutboxState::Denied => true,
+        OutboxState::Pending | OutboxState::Sending => earlier,
+        OutboxState::Sent => false,
+    }
+}
+
+/// The rows of `rows` that only row `id` makes out of date ([`superseded`]): deleted with it, so an older change it
+/// hid doesn't show again once it is gone.
+#[must_use]
+pub fn hidden_by(rows: &[&OutboxEntry], id: i64) -> HashSet<i64> {
+    let with = superseded(rows.iter().copied());
+    let without = superseded(rows.iter().copied().filter(|row| row.id != id));
+    with.difference(&without).copied().filter(|row| *row != id).collect()
 }
 
 /// The command a row carries, read back from its payload; `None` when it can't be read.

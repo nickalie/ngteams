@@ -187,6 +187,8 @@ pub struct FakeCore {
     pub own_answers: Mutex<VecDeque<Result<TransientSent, EngineError>>>,
     /// Every row resent, by id, in order.
     pub resent: Mutex<Vec<i64>>,
+    /// Every row discarded, by id, in order.
+    pub discarded: Mutex<Vec<i64>>,
     pub resend_errors: Mutex<VecDeque<EngineError>>,
     /// The outbox rows that aren't sent, of any conversation, the oldest first.
     pub unsettled: Mutex<Vec<OutboxEntry>>,
@@ -1131,6 +1133,11 @@ impl Core for FakeCore {
             return Reply::ready(Err(error));
         }
         self.answer("resend", || outbox_row(id, OutboxKind::Send, OutboxState::Pending))
+    }
+
+    fn discard(&self, id: i64) -> Reply<OutboxEntry> {
+        locked(&self.discarded).push(id);
+        self.answer("discard", || outbox_row(id, OutboxKind::Send, OutboxState::Failed))
     }
 
     fn transient(&self, transient: Transient) -> Reply<TransientSent> {

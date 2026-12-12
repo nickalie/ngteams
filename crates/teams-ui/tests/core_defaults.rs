@@ -41,6 +41,9 @@ impl Core for Bare {
     fn resend(&self, id: i64) -> Reply<OutboxEntry> {
         self.0.resend(id)
     }
+    fn discard(&self, id: i64) -> Reply<OutboxEntry> {
+        self.0.discard(id)
+    }
     fn transient(&self, transient: Transient) -> Reply<TransientSent> {
         self.0.transient(transient)
     }
