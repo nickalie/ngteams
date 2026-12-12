@@ -1,0 +1,41 @@
+{
+  "_synthetic": "Made up, in the shape of SharePoint's v2.0 permission list of a personal drive's 'Microsoft Teams Chat Files' folder or a file in it, as the owner reads it (Graph's driveItem-list-permissions contract): the owner's grant, a sharing link inherited from a parent, a SharePoint site group, an Entra group with an end date, and a pending invitation. Every id, name, address and link is made up. Teams uploads into and shares from such a folder; ngteams once refused it (task 1542).",
+  "@odata.context": "https://madeup-my.sharepoint.com/personal/lab_a/_api/v2.0/$metadata#permissions",
+  "value": [
+    {
+      "id": "aTowIy5mfG1lbWJlcnNoaXB8bWFkZS11cA",
+      "roles": ["owner"],
+      "shareId": "made-up-share-owner",
+      "grantedToV2": {
+        "user": {"id": "<guid:1>", "displayName": "Made-up Owner", "email": "owner@example.com"},
+        "siteUser": {"id": "7", "displayName": "Made-up Owner", "email": "owner@example.com", "loginName": "i:0#.f|membership|owner@example.com"}
+      },
+      "grantedTo": {"user": {"id": "<guid:1>", "displayName": "Made-up Owner", "email": "owner@example.com"}}
+    },
+    {
+      "id": "made-up-link-permission",
+      "roles": ["write"],
+      "shareId": "made-up-share-link",
+      "hasPassword": false,
+      "inheritedFrom": {"driveId": "made-up-drive", "id": "made-up-parent", "path": "/drive/root:"},
+      "link": {"scope": "organization", "type": "edit", "preventsDownload": false, "webUrl": "https://madeup-my.sharepoint.com/:f:/g/personal/lab_a/MadeUpLinkToken"},
+      "grantedToIdentitiesV2": []
+    },
+    {
+      "id": "made-up-site-group",
+      "roles": ["read"],
+      "grantedToV2": {"siteGroup": {"id": "5", "displayName": "Made-up Visitors", "loginName": "Made-up Visitors"}}
+    },
+    {
+      "id": "made-up-entra-group",
+      "roles": ["write"],
+      "expirationDateTime": "2099-01-01T00:00:00Z",
+      "grantedToV2": {"group": {"id": "<guid:2>", "displayName": "Made-up Group"}}
+    },
+    {
+      "id": "made-up-invitation",
+      "roles": ["read"],
+      "invitation": {"email": "guest@example.com", "signInRequired": true}
+    }
+  ]
+}

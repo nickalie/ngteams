@@ -1363,7 +1363,8 @@ The client sends a file the way it sends one to OneDrive, and the server keeps o
    endpoint mints it beside the configured audiences), and only for the drive's owner:
    - `GET drive`: the drive and its owner.
    - `GET drive/root:/Microsoft Teams Chat Files` (404 until the first upload) and its `:/permissions`, or
-     `drive/root/permissions`: the owner's grant alone.
+     `drive/root/permissions`: the owner's grant alone. The client does not read these or a file's permissions
+     before an upload or a share, as Teams does not; the server keeps them for other Graph clients.
    - `PUT drive/root:/Microsoft Teams Chat Files/<name>:/content`: stores the body, streamed to the store, never
      held whole. 201 with the item (`id`, `name`, `size`, `webUrl` and `webDavUrl` (both the file's path),
      `parentReference.driveId`, `sharepointIds.listItemUniqueId`). A name the drive already has gets a number (`notes 1.txt`). 413 over

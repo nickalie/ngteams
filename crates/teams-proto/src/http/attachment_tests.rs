@@ -44,8 +44,12 @@ fn site() -> DriveSite {
 fn file() -> UploadedFile {
     UploadedFile::from_upload(&site(), &serde_json::to_vec(&json!({"id":"ABC123","name":"demo.txt","size":3,"webUrl":format!("{SITE}Documents/demo.txt"),"parentReference":{"driveId":"drive1"},"sharepointIds":{"listItemUniqueId":GUID}})).unwrap()).unwrap()
 }
-fn grants(people: &[&str]) -> Value {
-    json!({"value":people.iter().map(|mri|json!({"id":format!("grant-{mri}"),"roles":[if *mri==A {"owner"} else {"write"}],"grantedToV2":{"user":{"id":mri.strip_prefix("8:orgid:").unwrap()}}})).collect::<Vec<_>>()})
+/// Grants Teams attaches with and the transport never reads: an inherited link, a site group, a group, an invitation.
+fn shared_folder() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/graph/chat-files-permissions.json"
+    ))
+    .unwrap()
 }
 async fn get(server: &MockServer, address: &str, answer: Value) {
     Mock::given(method("GET"))
@@ -72,21 +76,15 @@ async fn chat(server: &MockServer, members: &[&str]) -> String {
     .await;
     id
 }
-async fn owner(server: &MockServer) {
-    get(
-        server,
-        DRIVE,
-        json!({"owner":{"user":{"id":A.strip_prefix("8:orgid:").unwrap()}}}),
-    )
-    .await;
-}
-async fn permissions(server: &MockServer, body: Value) {
-    get(
-        server,
-        &format!("/personal/lab_a/_api/v2.0/sites/root/items/{GUID}/driveItem/permissions"),
-        body,
-    )
-    .await;
+async fn reads(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.method.as_str() == "GET")
+        .map(|request| request.url.path().to_owned())
+        .collect()
 }
 async fn writes(server: &MockServer) -> Vec<wiremock::Request> {
     server
@@ -99,20 +97,13 @@ async fn writes(server: &MockServer) -> Vec<wiremock::Request> {
 }
 
 #[tokio::test]
-async fn a_private_upload_uses_encoded_filename_and_never_overwrites() {
+async fn an_upload_into_a_shared_folder_uses_encoded_filename_and_never_overwrites() {
     let server = MockServer::start().await;
     identity(&server, A).await;
-    owner(&server).await;
-    get(
-        &server,
-        &format!("{DRIVE}/root:/Microsoft Teams Chat Files"),
-        json!({"id":"folder"}),
-    )
-    .await;
     get(
         &server,
         &format!("{DRIVE}/root:/Microsoft Teams Chat Files:/permissions"),
-        grants(&[A]),
+        shared_folder(),
     )
     .await;
     Mock::given(method("PUT"))
@@ -136,15 +127,24 @@ async fn a_private_upload_uses_encoded_filename_and_never_overwrites() {
             .any(|(key, value)| key == "@name.conflictBehavior" && value == "rename")
     );
     assert_eq!(requests[0].body, b"abc");
+    assert_eq!(
+        reads(&server).await,
+        ["/v1.0/me"],
+        "Teams reads no drive owner and no permissions before an upload"
+    );
 }
 
 #[tokio::test]
-async fn a_share_proves_actor_peers_and_existing_access_before_explicit_direct_grant() {
+async fn a_share_of_a_file_with_link_and_group_grants_proves_actor_and_peers_before_explicit_direct_grant() {
     let server = MockServer::start().await;
     identity(&server, A).await;
     let id = chat(&server, &[A, B]).await;
-    owner(&server).await;
-    permissions(&server, grants(&[A])).await;
+    get(
+        &server,
+        &format!("/personal/lab_a/_api/v2.0/sites/root/items/{GUID}/driveItem/permissions"),
+        shared_folder(),
+    )
+    .await;
     get(
         &server,
         "/v1.0/users/00000000-0000-4000-8000-00000000000b",
@@ -172,23 +172,15 @@ async fn a_share_proves_actor_peers_and_existing_access_before_explicit_direct_g
         body,
         json!({"recipients":[{"email":"b@lab.example.test"}],"roles":["write"],"requireSignIn":true,"sendInvitation":false})
     );
+    assert!(!reads(&server).await.iter().any(|path| path.ends_with("/permissions")));
 }
 
 #[tokio::test]
-async fn wrong_actor_mixed_chat_and_broad_existing_grants_never_write() {
-    for fault in ["actor", "chat", "link", "outside", "upn"] {
+async fn a_wrong_actor_a_mixed_chat_or_a_changed_address_never_writes() {
+    for fault in ["actor", "chat", "upn"] {
         let server = MockServer::start().await;
         identity(&server, if fault == "actor" { X } else { A }).await;
         let id = chat(&server, if fault == "chat" { &[A, X] } else { &[A, B] }).await;
-        owner(&server).await;
-        let permission = if fault == "link" {
-            json!({"value":[{"roles":["write"],"link":{"scope":"anonymous"}}]})
-        } else if fault == "outside" {
-            grants(&[A, X])
-        } else {
-            grants(&[A])
-        };
-        permissions(&server, permission).await;
         get(&server,"/v1.0/users/00000000-0000-4000-8000-00000000000b",json!({"id":B.strip_prefix("8:orgid:").unwrap(),"userPrincipalName":if fault=="upn" {"external@outside.test"} else {"b@lab.example.test"}})).await;
         let write = DriveWrite::share(&file(), &id, &[(B.into(), "b@lab.example.test".into())], A).unwrap();
         assert!(
@@ -200,22 +192,9 @@ async fn wrong_actor_mixed_chat_and_broad_existing_grants_never_write() {
 }
 
 #[tokio::test]
-async fn staging_refuses_shared_folders_and_read_only_never_requests_credentials_or_network() {
+async fn staging_refuses_another_actor_and_read_only_never_requests_credentials_or_network() {
     let server = MockServer::start().await;
-    identity(&server, A).await;
-    owner(&server).await;
-    get(
-        &server,
-        &format!("{DRIVE}/root:/Microsoft Teams Chat Files"),
-        json!({"id":"folder"}),
-    )
-    .await;
-    get(
-        &server,
-        &format!("{DRIVE}/root:/Microsoft Teams Chat Files:/permissions"),
-        grants(&[A, B]),
-    )
-    .await;
+    identity(&server, X).await;
     let write = DriveWrite::upload(&site(), "demo.txt", vec![1], A).unwrap();
     assert!(
         transport(&server)
@@ -242,19 +221,6 @@ async fn a_refused_or_uncertain_upload_is_not_replayed_by_the_transport() {
     for status in [401, 429, 500, 503] {
         let server = MockServer::start().await;
         identity(&server, A).await;
-        owner(&server).await;
-        get(
-            &server,
-            &format!("{DRIVE}/root:/Microsoft Teams Chat Files"),
-            json!({"id":"folder"}),
-        )
-        .await;
-        get(
-            &server,
-            &format!("{DRIVE}/root:/Microsoft Teams Chat Files:/permissions"),
-            grants(&[A]),
-        )
-        .await;
         Mock::given(method("PUT"))
             .respond_with(ResponseTemplate::new(status))
             .mount(&server)
@@ -388,7 +354,7 @@ async fn own_drive_reads_retry_once_with_renewal_or_capped_throttle_and_dynamic_
         let tokens = Arc::new(RetryTokens::default());
         let answer = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            retry_transport(&server, Arc::clone(&tokens)).drive_details(&site()),
+            retry_transport(&server, Arc::clone(&tokens)).drive_read(&site(), &site().drive_base()),
         )
         .await
         .unwrap()
@@ -426,7 +392,7 @@ async fn own_drive_reads_stop_after_one_retry_and_other_errors_get_one_attempt()
             .mount(&server)
             .await;
         let error = retry_transport(&server, Arc::new(RetryTokens::default()))
-            .drive_details(&site())
+            .drive_read(&site(), &site().drive_base())
             .await
             .unwrap_err();
         assert!(matches!(error,super::HttpError::Status(answer) if answer.status()==status));
@@ -450,7 +416,7 @@ async fn own_drive_connection_failure_propagates_without_credential_refresh() {
     // Close the reserved loopback port before the request; no service endpoint is contacted.
     drop(listener);
     assert!(matches!(
-        transport.drive_details(&site()).await,
+        transport.drive_read(&site(), &site().drive_base()).await,
         Err(super::HttpError::Failed(super::Failure::Network))
     ));
     assert_eq!(tokens.bearers.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -493,12 +459,6 @@ async fn own_drive_upload_and_share_keep_every_preflight_and_write_on_own_servic
     let id = chat(&server, &[A, B]).await;
     get(
         &server,
-        &format!("/sp/personal/lab_a/_api/v2.0/sites/root/items/{GUID}/driveItem/permissions"),
-        grants(&[A]),
-    )
-    .await;
-    get(
-        &server,
         &format!("/graph/v1.0/users/{}", B.strip_prefix("8:orgid:").unwrap()),
         json!({"id":B.strip_prefix("8:orgid:").unwrap(),"userPrincipalName":"b@lab.example.test"}),
     )
@@ -524,7 +484,12 @@ async fn own_drive_upload_and_share_keep_every_preflight_and_write_on_own_servic
             .iter()
             .any(|prefix| request.url.path().starts_with(prefix))
     }));
-    assert!(transport.drive_details(&self::site()).await.is_err());
+    assert!(
+        transport
+            .drive_read(&self::site(), &self::site().drive_base())
+            .await
+            .is_err()
+    );
     assert!(
         transport
             .deliver_attachment(DriveWrite::upload(&self::site(), "foreign.txt", b"abc".to_vec(), A).unwrap())
@@ -539,24 +504,6 @@ async fn own_drive_preflight(server: &MockServer) {
         server,
         "/graph/v1.0/me",
         json!({"id":A.strip_prefix("8:orgid:").unwrap(),"userPrincipalName":"a@lab.example.test"}),
-    )
-    .await;
-    get(
-        server,
-        "/sp/personal/lab_a/_api/v2.0/drive",
-        json!({"owner":{"user":{"id":A.strip_prefix("8:orgid:").unwrap()}}}),
-    )
-    .await;
-    get(
-        server,
-        "/sp/personal/lab_a/_api/v2.0/drive/root:/Microsoft Teams Chat Files",
-        json!({"id":"folder"}),
-    )
-    .await;
-    get(
-        server,
-        "/sp/personal/lab_a/_api/v2.0/drive/root:/Microsoft Teams Chat Files:/permissions",
-        grants(&[A]),
     )
     .await;
 }

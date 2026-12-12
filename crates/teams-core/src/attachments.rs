@@ -1,5 +1,6 @@
-//! Files stay private while staged. Send grants this chat's current readers access, verifies the grants, then queues
-//! the ordinary message. Uploads/shares use the outbox; an unknown outcome is never retried automatically.
+//! A file goes into the account's chat-files folder as Teams puts it there: no read of the drive's owner or of the
+//! folder's or the file's permissions, which Teams never does. Send grants this chat's current people access, then
+//! queues the ordinary message. Uploads/shares use the outbox; an unknown outcome is never retried automatically.
 
 use serde_json::Value;
 use std::{io::Read as _, path::PathBuf, sync::Arc};
@@ -7,7 +8,6 @@ use teams_proto::chat::ChatReads;
 use teams_proto::{
     Client, CreatePicture, Credentials, DriveSite, DriveWrite, HttpError, HttpTransport, MAX_ATTACHMENT_SIZE,
     MAX_SENT_PICTURE, OwnDrive, PastedPicture, ShortProfileLookup, Transport, UploadPicture, UploadedFile,
-    direct_file_grants,
 };
 use teams_proto::{Mri, chat_members, one_to_one_pair};
 
@@ -109,28 +109,12 @@ where
         if recipients.is_empty() {
             return Ok(());
         }
+        let addressed: Vec<(String, String)> = people
+            .iter()
+            .zip(&recipients)
+            .map(|(person, address)| (person.as_str().to_owned(), address.clone()))
+            .collect();
         for file in files {
-            let site = file
-                .site_in(self.client.transport().cloud())
-                .ok_or_else(|| failed("The file's storage details can't be read."))?;
-            verify_owner(&self.client, &site, self.outbox.me().mri()).await?;
-            let before = self
-                .client
-                .transport()
-                .file_permissions(file)
-                .await
-                .map_err(|_| failed("Couldn't read who can access this file."))?;
-            let before: Value =
-                serde_json::from_slice(before.body()).map_err(|_| failed("Couldn't read the file's permissions."))?;
-            let owner = teams_proto::object_id(self.outbox.me().mri().as_str())
-                .ok_or_else(|| failed("The file's owner can't be read."))?;
-            direct_file_grants(&before, owner)
-                .ok_or_else(|| failed("This file's access isn't limited to named people."))?;
-            let addressed: Vec<(String, String)> = people
-                .iter()
-                .zip(&recipients)
-                .map(|(person, address)| (person.as_str().to_owned(), address.clone()))
-                .collect();
             let write = DriveWrite::share_in(
                 self.client.transport().cloud(),
                 file,
@@ -140,29 +124,6 @@ where
             )
             .ok_or_else(|| failed("The file's sharing details can't be read."))?;
             send(&self.outbox, write, not_shared).await?;
-            let answer = self
-                .client
-                .transport()
-                .file_permissions(file)
-                .await
-                .map_err(|_| failed("Couldn't confirm who can access the file. Try again."))?;
-            let grants: Value = serde_json::from_slice(answer.body())
-                .map_err(|_| failed("The file's sharing answer can't be read."))?;
-            let owner = teams_proto::object_id(self.outbox.me().mri().as_str())
-                .ok_or_else(|| failed("The file's owner can't be read."))?;
-            let grants = direct_file_grants(&grants, owner)
-                .ok_or_else(|| failed("Couldn't confirm that the file is shared only with specific people."))?;
-            if grants
-                .iter()
-                .any(|person| person != self.outbox.me().mri() && !people.contains(person))
-            {
-                return Err(failed(
-                    "Couldn't confirm that the file is limited to this chat's members.",
-                ));
-            }
-            if people.iter().any(|person| !grants.contains(person)) {
-                return Err(failed("Not everyone in this chat can access the file. Try again."));
-            }
         }
         Ok(())
     }
@@ -194,47 +155,11 @@ where
         .and_then(Value::as_str)
         .and_then(|url| DriveSite::from_web_url_in(client.transport().cloud(), url))
         .ok_or_else(|| failed("Your OneDrive isn't available. Check your storage with your administrator."))?;
-    verify_owner(client, &site, outbox.me().mri()).await?;
-    let permissions = client
-        .transport()
-        .chat_folder_permissions(&site)
-        .await
-        .map_err(|_| failed("Couldn't read your chat-files folder permissions."))?;
-    let permissions: Value = serde_json::from_slice(permissions.body())
-        .map_err(|_| failed("Couldn't read your chat-files folder permissions."))?;
-    let owner = teams_proto::object_id(outbox.me().mri().as_str())
-        .ok_or_else(|| failed("Your file-storage owner can't be read."))?;
-    let grants = direct_file_grants(&permissions, owner).ok_or_else(|| {
-        failed("Your chat-files folder isn't private. Check its sharing permissions before attaching a file.")
-    })?;
-    if grants != [outbox.me().mri().clone()] {
-        return Err(failed(
-            "Your chat-files folder is shared. Make it private before attaching a file.",
-        ));
-    }
     let write = DriveWrite::upload(&site, &name, bytes, outbox.me().mri().as_str())
         .ok_or_else(|| failed("This file can't be uploaded. Rename it and try again."))?;
     let body = send(outbox, write, not_uploaded).await?;
     UploadedFile::from_upload(&site, &body)
         .ok_or_else(|| failed("The upload completed, but its file details couldn't be read. Choose the file again."))
-}
-
-async fn verify_owner<C: Credentials>(
-    client: &Client<HttpTransport<C>>,
-    site: &DriveSite,
-    me: &Mri,
-) -> Result<(), EngineError> {
-    let answer = client
-        .transport()
-        .drive_details(site)
-        .await
-        .map_err(|_| failed("Couldn't verify your file-storage owner."))?;
-    let drive: Value =
-        serde_json::from_slice(answer.body()).map_err(|_| failed("Couldn't verify your file-storage owner."))?;
-    if drive.pointer("/owner/user/id").and_then(Value::as_str) != teams_proto::object_id(me.as_str()) {
-        return Err(failed("The file storage doesn't belong to this account."));
-    }
-    Ok(())
 }
 
 pub(crate) fn read_file(path: &std::path::Path) -> Result<(String, Vec<u8>), EngineError> {

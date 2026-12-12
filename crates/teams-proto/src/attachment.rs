@@ -1,6 +1,5 @@
 //! Own-drive chat attachments: upload privately, grant named readers on Send, then post the captured file entry.
 
-use crate::Mri;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
@@ -292,59 +291,7 @@ fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-/// A verified owner's complete direct-user grants. Broad links, groups, pages and unknown forms return no answer.
-#[must_use]
-pub fn direct_file_grants(body: &Value, owner: &str) -> Option<Vec<Mri>> {
-    let object = body.as_object()?;
-    if object
-        .keys()
-        .any(|key| !matches!(key.as_str(), "value" | "@odata.context"))
-    {
-        return None;
-    }
-    let mut members = Vec::new();
-    let mut owns = false;
-    for grant in body.get("value")?.as_array()? {
-        let grant = grant.as_object()?;
-        if grant.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "@deprecated.GrantedTo" | "id" | "roles" | "shareId" | "grantedToV2" | "grantedTo" | "inheritedFrom"
-            )
-        }) {
-            return None;
-        }
-        let roles = grant.get("roles")?.as_array()?;
-        if roles.is_empty()
-            || roles
-                .iter()
-                .any(|role| !matches!(role.as_str(), Some("read" | "write" | "owner")))
-        {
-            return None;
-        }
-        let identity = grant.get("grantedToV2")?.as_object()?;
-        if identity.keys().any(|key| !matches!(key.as_str(), "user" | "siteUser")) {
-            return None;
-        }
-        let id = identity.get("user")?.get("id")?.as_str()?;
-        if !crate::read::is_guid(id) {
-            return None;
-        }
-        if let Some(legacy) = grant.get("grantedTo")
-            && legacy.pointer("/user/id")?.as_str()? != id
-        {
-            return None;
-        }
-        owns |= id == owner && roles.iter().any(|role| role.as_str() == Some("owner"));
-        let mri = Mri::new(format!("8:orgid:{id}"));
-        if !members.contains(&mri) {
-            members.push(mri);
-        }
-    }
-    owns.then_some(members)
-}
-
-/// An immutable own-drive write, checked against fresh ownership, effective grants and expected recipients before delivery.
+/// An immutable own-drive write, checked against the account's actor and a share's chat members before delivery.
 #[derive(Clone, Debug)]
 pub struct DriveWrite {
     url: Url,
@@ -450,26 +397,6 @@ impl DriveWrite {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const OWNER: &str = "00000000-0000-4000-8000-00000000000a";
-    #[test]
-    fn only_complete_owner_visible_direct_grants_are_evidence() {
-        let owner = json!({"id":"owner","roles":["owner"],"grantedToV2":{"user":{"id":OWNER}}});
-        assert_eq!(
-            direct_file_grants(&json!({"value":[owner.clone()]}), OWNER)
-                .unwrap()
-                .len(),
-            1
-        );
-        for grant in [
-            json!({"roles":["write"],"link":{"scope":"anonymous"}}),
-            json!({"roles":["write"],"grantedToV2":{"group":{"id":OWNER}}}),
-            json!({"roles":["write"],"invitation":{"email":"peer@madeup.test"}}),
-        ] {
-            assert!(direct_file_grants(&json!({"value":[owner.clone(),grant]}), OWNER).is_none());
-        }
-        assert!(direct_file_grants(&json!({"value":[owner],"@odata.nextLink":"next"}), OWNER).is_none());
-        assert!(direct_file_grants(&json!({"value":[]}), OWNER).is_none());
-    }
     #[test]
     fn an_office_file_takes_its_path_from_webdavurl_not_the_doc_aspx_weburl() {
         let site = DriveSite::from_web_url("https://madeup-my.sharepoint.com/personal/lab_a/").unwrap();

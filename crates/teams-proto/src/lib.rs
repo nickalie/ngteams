@@ -70,7 +70,7 @@ mod teams_link;
 pub use teams_link::{LinkTarget, TeamsLink};
 mod thumbnail;
 pub mod transcript;
-pub use attachment::{DriveSite, DriveWrite, MAX_ATTACHMENT_SIZE, OwnDrive, UploadedFile, direct_file_grants};
+pub use attachment::{DriveSite, DriveWrite, MAX_ATTACHMENT_SIZE, OwnDrive, UploadedFile};
 pub use bot::{
     BotInvoke, CardInvoke, CommandContext, ComposeCommand, DialogSize, InvokeAnswer, InvokeKind, TaskDialog,
 };

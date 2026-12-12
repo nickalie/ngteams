@@ -1,32 +1,17 @@
 //! The absolute, validated own-drive route; no redirects, proxies, credential forwarding or implicit write retry.
 
 use super::{Auth, Credentials, HttpError, HttpTransport, Refusal, Response};
-use crate::{DriveSite, DriveWrite, UploadedFile};
+use crate::{DriveSite, DriveWrite};
 
 impl<C: Credentials> HttpTransport<C> {
     pub(super) async fn preflight_attachment(&self, write: &DriveWrite) -> Result<(), HttpError> {
         let refused = || HttpError::Refused(Refusal::Attachment);
-        let owner = crate::object_id(&write.owner).ok_or_else(refused)?;
         if self.account.as_ref().is_none_or(|own| own.as_str() != write.owner) {
             return Err(refused());
         }
-        let site = DriveSite::from_web_url_in(&self.cloud, write.url().as_str()).ok_or_else(refused)?;
+        DriveSite::from_web_url_in(&self.cloud, write.url().as_str()).ok_or_else(refused)?;
         self.verify_account_actor().await?;
-        let details = self.drive_details(&site).await?;
-        let details: serde_json::Value = serde_json::from_slice(details.body()).map_err(|_| refused())?;
-        if details.pointer("/owner/user/id").and_then(serde_json::Value::as_str) != Some(owner) {
-            return Err(refused());
-        }
-        let grants = match &write.file {
-            Some(file) => self.file_permissions(file).await?,
-            None => self.chat_folder_permissions(&site).await?,
-        };
-        let grants: serde_json::Value = serde_json::from_slice(grants.body()).map_err(|_| refused())?;
-        let grants = crate::direct_file_grants(&grants, owner).ok_or_else(refused)?;
         if write.file.is_none() {
-            if grants.len() != 1 || grants[0].as_str() != write.owner {
-                return Err(refused());
-            }
             return Ok(());
         }
         let chat = write.conversation.as_deref().ok_or_else(refused)?;
@@ -34,7 +19,6 @@ impl<C: Credentials> HttpTransport<C> {
         let people: Vec<_> = members.iter().filter(|person| !person.is_bot()).collect();
         if !people.iter().any(|person| person.as_str() == write.owner)
             || people.len() != write.recipients.len() + 1
-            || grants.iter().any(|grant| !people.contains(&grant))
             || write
                 .recipients
                 .iter()
@@ -103,30 +87,6 @@ impl<C: Credentials> HttpTransport<C> {
         crate::chat_members(chat, &members, true).ok_or_else(refused)
     }
 
-    /// The site's drive owner, used to establish that its effective-grants answer is complete for this account.
-    ///
-    /// # Errors
-    /// Returns transport, credentials, or unsuccessful service responses.
-    pub async fn drive_details(&self, site: &DriveSite) -> Result<Response, HttpError> {
-        self.drive_read(site, &site.drive_base()).await
-    }
-
-    /// The Teams chat-files folder's effective grants, or the root's grants before that folder is created.
-    ///
-    /// # Errors
-    /// Returns transport errors or an unrecognized/missing folder permission response.
-    pub async fn chat_folder_permissions(&self, site: &DriveSite) -> Result<Response, HttpError> {
-        let folder = format!("{}/root:/Microsoft%20Teams%20Chat%20Files", site.drive_base());
-        let url = match self.drive_read(site, &folder).await {
-            Ok(_) => format!("{folder}:/permissions"),
-            Err(HttpError::Status(answer)) if answer.status() == 404 => {
-                format!("{}/root/permissions", site.drive_base())
-            }
-            Err(error) => return Err(error),
-        };
-        self.drive_read(site, &url).await
-    }
-
     /// A meeting transcript's `WebVTT`, read on the personal site that holds it with that site's token
     /// ([`crate::TranscriptLocation`]).
     ///
@@ -184,7 +144,7 @@ impl<C: Credentials> HttpTransport<C> {
         self.drive_read(read.site(), read.url()).await
     }
 
-    async fn drive_read(&self, site: &DriveSite, url: &str) -> Result<Response, HttpError> {
+    pub(super) async fn drive_read(&self, site: &DriveSite, url: &str) -> Result<Response, HttpError> {
         self.drive_read_with(site, url, &[]).await
     }
 
@@ -305,17 +265,5 @@ impl<C: Credentials> HttpTransport<C> {
             crate::chat::share_token(share_url)
         );
         self.drive_read(&site, &url).await
-    }
-
-    /// Reads the authoritative effective grants after an explicit direct share; never follows a response link.
-    ///
-    /// # Errors
-    /// Returns an invalid site, transport error, or unsuccessful service response.
-    pub async fn file_permissions(&self, file: &UploadedFile) -> Result<Response, HttpError> {
-        let site = file
-            .site_in(&self.cloud)
-            .ok_or(HttpError::Refused(Refusal::NotAllowed))?;
-        self.drive_read(&site, &format!("{}/permissions", file.item_url()))
-            .await
     }
 }

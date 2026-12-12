@@ -168,7 +168,9 @@ fn site(state: &mut State, caller: &str, request: &Request) -> Option<ResponseTe
         ("GET", path) if path == folder => {
             json(200, &json!({"id": "chat-files", "name": "Microsoft Teams Chat Files"}))
         }
-        ("GET", path) if path == format!("{folder}:/permissions") => json(200, &json!({"value": [owner()]})),
+        ("GET", path) if path == format!("{folder}:/permissions") => {
+            json(200, &json!({"value": shared_grants(owner())}))
+        }
         ("PUT", path) if path.starts_with(&format!("{folder}/")) && path.ends_with(":/content") => {
             let name = path[folder.len() + 1..path.len() - ":/content".len()].to_owned();
             let rename = request
@@ -181,7 +183,7 @@ fn site(state: &mut State, caller: &str, request: &Request) -> Option<ResponseTe
             let id = item_of(path, "/driveItem/permissions");
             match state.drive.files.get(&id).filter(|file| file.owner == caller) {
                 Some(file) => {
-                    let mut grants = vec![owner()];
+                    let mut grants = shared_grants(owner());
                     grants.extend(file.shared_with.iter().map(|mri| {
                         json!({"id": format!("grant-{}", object_id(mri)), "roles": ["write"],
                             "grantedToV2": {"user": {"id": object_id(mri)}}})
@@ -196,6 +198,22 @@ fn site(state: &mut State, caller: &str, request: &Request) -> Option<ResponseTe
         }
         _ => status(404),
     })
+}
+
+/// The owner's grant, then the synthetic fixture's link, group and invitation grants: the folder is shared beyond
+/// its owner, as a real one can be, and Teams attaches to it all the same.
+fn shared_grants(owner: Value) -> Vec<Value> {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/graph/chat-files-permissions.json"
+    ))
+    .unwrap_or_default();
+    let others = fixture["value"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|grant| grant["roles"] != json!(["owner"]))
+        .cloned();
+    std::iter::once(owner).chain(others).collect()
 }
 
 fn item_of(path: &str, end: &str) -> String {

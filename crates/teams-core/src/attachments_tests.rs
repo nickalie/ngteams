@@ -1,11 +1,8 @@
-//! End-to-end private upload and Send's direct grant, with handwritten service answers only.
+//! End-to-end upload and Send's direct grant, with handwritten service answers and the synthetic permissions fixture.
 use super::{Uploads, upload};
 use crate::Outbox;
 use serde_json::json;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::Arc;
 use teams_auth::{secrets::Secret, token::TokenError};
 use teams_proto::{Author, Client, Credentials, HttpTransport};
 use teams_proto::{Mri, one_to_one_id};
@@ -35,11 +32,15 @@ async fn get(server: &MockServer, url: &str, body: serde_json::Value) {
         .mount(server)
         .await;
 }
-fn grants(shared: bool, peer: &str) -> serde_json::Value {
-    json!({"value":if shared {vec![grant(A,"owner"),grant(peer,"write")]} else {vec![grant(A,"owner")]}})
+/// A folder and file shared by an inherited link, a site group, a group and an invitation: Teams attaches to it.
+fn shared_folder() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../tests/fixtures/graph/chat-files-permissions.json"
+    ))
+    .unwrap()
 }
-fn grant(mri: &str, role: &str) -> serde_json::Value {
-    json!({"id":mri,"roles":[role],"grantedToV2":{"user":{"id":mri.strip_prefix("8:orgid:").unwrap()}}})
+fn reads_grants_or_owner(request: &Request) -> bool {
+    request.url.path() == DRIVE || request.url.path().ends_with("/permissions")
 }
 type NativeClient = Arc<Client<HttpTransport<Tokens>>>;
 type NativeOutbox = Arc<Outbox<HttpTransport<Tokens>>>;
@@ -69,22 +70,11 @@ async fn mock_upload(server: &MockServer) {
     .await;
     get(
         server,
-        DRIVE,
-        json!({"owner":{"user":{"id":A.strip_prefix("8:orgid:").unwrap()}}}),
-    )
-    .await;
-    get(
-        server,
-        &format!("{DRIVE}/root:/Microsoft%20Teams%20Chat%20Files"),
-        json!({"id":"folder"}),
-    )
-    .await;
-    get(
-        server,
         &format!("{DRIVE}/root:/Microsoft%20Teams%20Chat%20Files:/permissions"),
-        grants(false, B),
+        shared_folder(),
     )
     .await;
+    get(server, &format!("{ITEM}/permissions"), shared_folder()).await;
     let uploaded = json!({"id":"ABC1","name":"renamed.txt","size":3,"webUrl":format!("{SITE}Documents/renamed.txt"),"parentReference":{"driveId":"drive1"},"sharepointIds":{"listItemUniqueId":"00000000-0000-4000-8000-000000000001"}});
     Mock::given(method("PUT"))
         .respond_with(ResponseTemplate::new(201).set_body_json(uploaded))
@@ -126,77 +116,63 @@ async fn mock_recipients(server: &MockServer, peer: &str, group: bool) -> String
     chat
 }
 
-async fn mock_share(server: &MockServer, peer: &str) {
-    let shared = Arc::new(AtomicBool::new(false));
-    let observed = Arc::clone(&shared);
-    let recipient = peer.to_owned();
-    Mock::given(method("GET"))
-        .and(path(format!("{ITEM}/permissions")))
-        .respond_with(move |_: &Request| {
-            ResponseTemplate::new(200).set_body_json(grants(observed.load(Ordering::SeqCst), &recipient))
-        })
-        .mount(server)
-        .await;
+async fn mock_share(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path(format!("{ITEM}/invite")))
         .respond_with(move |request: &Request| {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             assert_eq!(body["requireSignIn"], true);
             assert_eq!(body["sendInvitation"], false);
-            shared.store(true, Ordering::SeqCst);
             ResponseTemplate::new(200).set_body_json(json!({"value":[]}))
         })
         .mount(server)
         .await;
 }
 
-async fn private_attachment_to(peer: &str, group: bool) {
-    let server = MockServer::start().await;
-    let (client, outbox) = native(&server);
-    mock_upload(&server).await;
+async fn count(server: &MockServer, matches: impl Fn(&Request) -> bool) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| matches(request))
+        .count()
+}
+
+async fn staged(server: &MockServer, client: &NativeClient, outbox: &NativeOutbox) -> teams_proto::UploadedFile {
+    mock_upload(server).await;
     let temp = tempfile::tempdir().unwrap();
     let local_file = temp.path().join("demo.txt");
     std::fs::write(&local_file, b"abc").unwrap();
-    let file = upload(&client, &outbox, local_file).await.unwrap();
-    assert_eq!(file.name(), "renamed.txt");
-    assert_eq!(file.size(), 3);
+    let file = upload(client, outbox, local_file).await.unwrap();
+    assert_eq!((file.name(), file.size()), ("renamed.txt", 3));
+    assert_eq!(count(server, |request| request.method.as_str() == "PUT").await, 1);
     assert_eq!(
-        server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .filter(|request| request.method.as_str() == "PUT")
-            .count(),
-        1
-    );
-    assert!(
-        !server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .any(|request| request.method.as_str() == "POST"),
+        count(server, |request| request.method.as_str() == "POST").await,
+        0,
         "staging never shares"
     );
+    file
+}
+
+async fn private_attachment_to(peer: &str, group: bool) {
+    let server = MockServer::start().await;
+    let (client, outbox) = native(&server);
+    let file = staged(&server, &client, &outbox).await;
     let chat = mock_recipients(&server, peer, group).await;
-    mock_share(&server, peer).await;
-    let uploads = Uploads::new(client, outbox);
-    uploads.share(&chat, &[file]).await.unwrap();
+    mock_share(&server).await;
+    Uploads::new(client, outbox).share(&chat, &[file]).await.unwrap();
+    let invite = |request: &Request| request.method.as_str() == "POST" && request.url.path().ends_with("/invite");
+    assert_eq!(count(&server, invite).await, 1);
     assert_eq!(
-        server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .filter(|request| request.method.as_str() == "POST" && request.url.path().ends_with("/invite"))
-            .count(),
-        1
+        count(&server, reads_grants_or_owner).await,
+        0,
+        "Teams reads no drive owner and no permissions before it uploads or shares"
     );
 }
 
 #[tokio::test]
-async fn private_upload_then_send_shares_once_with_named_chat_members_and_confirms_access() {
+async fn a_folder_shared_by_a_link_or_a_group_uploads_then_send_shares_once_with_the_chat_members() {
     private_attachment_to(B, false).await;
 }
 
@@ -232,7 +208,7 @@ async fn an_office_file_whose_web_url_opens_it_in_the_browser_uploads_and_shares
     let file = upload(&client, &outbox, local_file).await.unwrap();
     assert_eq!(file.entry()["objectUrl"], path);
     let chat = mock_recipients(&server, B, false).await;
-    mock_share(&server, B).await;
+    mock_share(&server).await;
     Uploads::new(client, outbox).share(&chat, &[file]).await.unwrap();
 }
 
@@ -251,7 +227,7 @@ async fn incomplete_or_changed_recipient_evidence_never_creates_a_share() {
         std::fs::write(&path, b"abc").unwrap();
         let file = upload(&client, &outbox, path).await.unwrap();
         mock_recipients(&server, B, true).await;
-        mock_share(&server, B).await;
+        mock_share(&server).await;
         override_reply(
             &server,
             "GET",
@@ -284,7 +260,6 @@ async fn rejects_upload(fault: &str) {
     let server = MockServer::start().await;
     let (client, outbox) = native(&server);
     mock_upload(&server).await;
-    let folder = format!("{DRIVE}/root:/Microsoft%20Teams%20Chat%20Files:/permissions");
     let (verb, route, response) = match fault {
         "drive-status" => ("GET", "/v1.0/me/drive", ResponseTemplate::new(403)),
         "drive-json" => (
@@ -296,31 +271,6 @@ async fn rejects_upload(fault: &str) {
             "GET",
             "/v1.0/me/drive",
             ResponseTemplate::new(200).set_body_json(json!({"webUrl":"https://unrelated.example/file"})),
-        ),
-        "owner-status" => ("GET", DRIVE, ResponseTemplate::new(403)),
-        "owner-json" => ("GET", DRIVE, ResponseTemplate::new(200).set_body_string("not json")),
-        "owner" => (
-            "GET",
-            DRIVE,
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"owner":{"user":{"id":B.strip_prefix("8:orgid:").unwrap()}}})),
-        ),
-        "permissions-status" => ("GET", folder.as_str(), ResponseTemplate::new(403)),
-        "permissions-json" => (
-            "GET",
-            folder.as_str(),
-            ResponseTemplate::new(200).set_body_string("not json"),
-        ),
-        "broad" => (
-            "GET",
-            folder.as_str(),
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"value":[{"roles":["write"],"link":{"scope":"anonymous"}}]})),
-        ),
-        "shared" => (
-            "GET",
-            folder.as_str(),
-            ResponseTemplate::new(200).set_body_json(grants(true, B)),
         ),
         "upload-status" => (
             "PUT",
@@ -352,28 +302,14 @@ async fn rejects_upload(fault: &str) {
     );
 }
 #[tokio::test]
-async fn native_upload_requires_readable_drive_metadata_and_current_storage_owner() {
-    for fault in [
-        "drive-status",
-        "drive-json",
-        "drive-site",
-        "owner-status",
-        "owner-json",
-        "owner",
-    ] {
+async fn native_upload_requires_a_readable_own_drive() {
+    for fault in ["drive-status", "drive-json", "drive-site"] {
         rejects_upload(fault).await;
     }
 }
 #[tokio::test]
-async fn native_upload_requires_private_complete_grants_and_valid_service_confirmation() {
-    for fault in [
-        "permissions-status",
-        "permissions-json",
-        "broad",
-        "shared",
-        "upload-status",
-        "upload-json",
-    ] {
+async fn native_upload_requires_a_valid_service_confirmation() {
+    for fault in ["upload-status", "upload-json"] {
         rejects_upload(fault).await;
     }
 }
@@ -428,58 +364,13 @@ async fn a_file_sent_to_the_account_s_own_notes_is_shared_with_nobody() {
     );
 }
 #[tokio::test]
-async fn native_share_confirms_exact_people_after_the_single_successful_grant() {
-    use std::sync::atomic::AtomicUsize;
-    for outsider in [true, false] {
-        let server = MockServer::start().await;
-        let (client, outbox) = native(&server);
-        mock_upload(&server).await;
-        let chat = mock_recipients(&server, B, false).await;
-        let reads = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&reads);
-        Mock::given(method("GET"))
-            .and(path(format!("{ITEM}/permissions")))
-            .respond_with(move |_: &Request| {
-                let after = observed.fetch_add(1, Ordering::SeqCst) >= 2;
-                ResponseTemplate::new(200).set_body_json(if after && outsider {
-                    grants(true, D)
-                } else {
-                    grants(false, B)
-                })
-            })
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path(format!("{ITEM}/invite")))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-        let error = Uploads::new(client, outbox)
-            .share(&chat, &[staged_file()])
-            .await
-            .unwrap_err();
-        assert!(matches!(error, crate::EngineError::Attachment { .. }));
-        assert_eq!(reads.load(Ordering::SeqCst), 3);
-        assert_eq!(
-            server
-                .received_requests()
-                .await
-                .unwrap()
-                .iter()
-                .filter(|r| r.url.path().ends_with("/invite"))
-                .count(),
-            1
-        );
-    }
-}
-#[tokio::test]
 async fn a_refused_invite_keeps_the_share_text_for_every_status() {
     for status in [413, 503, 507] {
         let server = MockServer::start().await;
         let (client, outbox) = native(&server);
         mock_upload(&server).await;
         let chat = mock_recipients(&server, B, false).await;
-        mock_share(&server, B).await;
+        mock_share(&server).await;
         override_reply(
             &server,
             "POST",

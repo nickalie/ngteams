@@ -1154,21 +1154,22 @@ named lab recipient, with no sharing link. Revoking the unintended anonymous per
 revoke-only `DELETE .../driveItem/permissions/<permission GUID>` endpoint; it grants nobody access and creates no
 invitation. The original breach is not replaced by this later clean evidence.
 
-The native transport verifies the authenticated Graph actor with `/me` and independently checks current effective
-grants as the item's owner. It reads the drive's owner and requires that id to match the active account; then it reads
-the folder and its permissions, or root permissions if the folder is absent. A staged upload requires an owner-only
-private folder. Renaming on conflict prevents replacing an existing shared file.
+Teams on the web reads no permissions before it attaches or shares a file (lab capture `team-manage`, 2026-12-01,
+a made-up text file from a to b). The upload is one content `PUT`, with no read of the drive's owner or of the
+folder's grants before it. After the upload, it reads the item's `driveItem/commands` and the link's
+`shares/u!<link>/permission`. Send is one `driveItem/invite`, with no read of the file's grants before or after it.
+A folder that is shared by a link, a group or a site group does not stop Teams.
+
+The native client does the same. It reads no drive owner and no folder or file grants: an earlier check refused an
+attach to a folder with a grant that it did not know, which Teams allows (task 1542). Its transport still verifies
+the authenticated Graph actor with `/me` before each upload and share. Renaming on conflict prevents replacing an
+existing file. The explicit `requireSignIn:true` and `sendInvitation:false` body stays: it makes direct grants only.
 
 For an explicit share, the native client reads the selected thread's complete membership and leaves bots out of the
 recipient set. The intended recipients must be exactly the other people in that chat. Each recipient's Graph object
-id must match, and the intended email must match the current `userPrincipalName` or `mail`, ignoring case. The share
-reads the item's effective grants before sending and confirms them again before queuing its file-reference message.
-Plain message attempts do not repeat those membership or grant reads. The owner receives all effective grants,
-including inherited permissions, according to
-[Microsoft's permission-list contract](https://learn.microsoft.com/en-us/graph/api/driveitem-list-permissions?view=graph-rest-1.0).
-A non-owner, a page, an unknown grant, a group or a broad sharing link fails closed. Every check reads again; grants
-from an earlier upload are never reused for a share. These actor, ownership and direct-recipient checks apply to every
-build; they carry no lab roster. The agent applies the lab-contact check before a live run.
+id must match, and the intended email must match the current `userPrincipalName` or `mail`, ignoring case. These
+actor and recipient checks apply to every build; they carry no lab roster. The agent applies the lab-contact check
+before a live run.
 
 What the web client does to send a file, with every write of it force-denied by the scenario (M2 Task 23): writes to
 the file services (SharePoint and OneDrive hosts, their media hosts, Graph), to AMS objects, and any `POST` or `PUT`
