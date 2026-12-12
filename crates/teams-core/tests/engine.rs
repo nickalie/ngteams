@@ -432,6 +432,15 @@ impl Native {
         }
     }
 
+    /// The next move of the account's read horizon in `conversation`. The store reads have their own thread, so a test
+    /// waits for this event before it reads what a receipt changed.
+    async fn horizon_moved(&mut self, conversation: &str) {
+        self.event(|event| {
+            matches!(event, Event::ReadHorizon { conversation: moved } if moved == conversation).then_some(())
+        })
+        .await;
+    }
+
     /// The next message event about `id`: what changed, what the store did, and the row as stored.
     async fn message_event(&mut self, conversation: &str, id: &str) -> (MessageChange, Applied, Message) {
         self.event(|event| match event {
@@ -1084,6 +1093,7 @@ async fn attachment_sharing_keeps_store_queries_and_seen_receipts_responsive() {
         conversation: ABC_CHAT.to_owned(),
         message_id: id,
     });
+    b.horizon_moved(ABC_CHAT).await;
     let count = tokio::time::timeout(Duration::from_secs(2), b.handle.unread_count(ABC_CHAT)).await;
     // a text sent while the share waits gets its row at once too, and goes once the share is over
     let text = b.handle.write(send(AB_CHAT, "sent while a file is shared"));
@@ -1361,8 +1371,7 @@ async fn a_seen_message_clears_unread_before_the_receipt_server_answers_and_keep
         conversation: ABC_CHAT.to_owned(),
         message_id: first.clone(),
     }));
-    b.event(|event| matches!(event, Event::ReadHorizon { conversation } if conversation == ABC_CHAT).then_some(()))
-        .await;
+    b.horizon_moved(ABC_CHAT).await;
     let unread = tokio::time::timeout(Duration::from_secs(5), b.handle.unread_count(ABC_CHAT)).await;
     assert_eq!(unread.expect("local count held by receipt transport").unwrap(), 0);
     assert!(!receipt.is_finished(), "the server still has not answered");
@@ -1378,8 +1387,7 @@ async fn a_seen_message_clears_unread_before_the_receipt_server_answers_and_keep
     let stale = format!("0;{};synthetic", local.updated - 1);
     lab.trouter
         .deliver_chat(LAB_B, &conversation_delivery(ABC_CHAT, Some(&stale)));
-    b.event(|event| matches!(event, Event::ReadHorizon { conversation } if conversation == ABC_CHAT).then_some(()))
-        .await;
+    b.horizon_moved(ABC_CHAT).await;
     assert_eq!(
         b.handle.unread_count(ABC_CHAT).await.unwrap(),
         1,
@@ -1389,8 +1397,7 @@ async fn a_seen_message_clears_unread_before_the_receipt_server_answers_and_keep
     let marked_unread = format!("0;{};synthetic", local.updated + 10_000);
     lab.trouter
         .deliver_chat(LAB_B, &conversation_delivery(ABC_CHAT, Some(&marked_unread)));
-    b.event(|event| matches!(event, Event::ReadHorizon { conversation } if conversation == ABC_CHAT).then_some(()))
-        .await;
+    b.horizon_moved(ABC_CHAT).await;
     assert!(b.handle.unread_count(ABC_CHAT).await.unwrap() > 1);
     b.shutdown();
 }
@@ -1398,7 +1405,7 @@ async fn a_seen_message_clears_unread_before_the_receipt_server_answers_and_keep
 #[tokio::test]
 async fn a_newer_local_read_can_advance_while_an_older_receipt_waits_on_the_server() {
     let lab = Lab::start().await;
-    let b = native(&lab, LAB_B, QUIET);
+    let mut b = native(&lab, LAB_B, QUIET);
     let first = lab.mock.post_as(LAB_A, ABC_CHAT, "<p>first seen</p>").unwrap();
     let second = lab.mock.post_as(LAB_A, ABC_CHAT, "<p>seen later</p>").unwrap();
     b.handle.sync().await.unwrap();
@@ -1407,6 +1414,7 @@ async fn a_newer_local_read_can_advance_while_an_older_receipt_waits_on_the_serv
         conversation: ABC_CHAT.to_owned(),
         message_id: first,
     }));
+    b.horizon_moved(ABC_CHAT).await;
     let unread = tokio::time::timeout(Duration::from_secs(5), b.handle.unread_count(ABC_CHAT)).await;
     assert_eq!(
         unread.expect("partial count held by older receipt").unwrap(),
@@ -1417,6 +1425,7 @@ async fn a_newer_local_read_can_advance_while_an_older_receipt_waits_on_the_serv
         conversation: ABC_CHAT.to_owned(),
         message_id: second.clone(),
     }));
+    b.horizon_moved(ABC_CHAT).await;
     let unread = tokio::time::timeout(Duration::from_secs(5), b.handle.unread_count(ABC_CHAT)).await;
     assert_eq!(unread.expect("newer local read held by older receipt").unwrap(), 0);
     assert!(!earlier.is_finished() && !later.is_finished());
@@ -1456,7 +1465,7 @@ async fn a_newer_local_read_can_advance_while_an_older_receipt_waits_on_the_serv
 #[tokio::test]
 async fn seen_messages_update_locally_during_a_slow_catch_up_and_stay_read_when_the_receipt_fails() {
     let lab = Lab::start().await;
-    let b = native(&lab, LAB_B, QUIET);
+    let mut b = native(&lab, LAB_B, QUIET);
     lab.mock
         .post_as(LAB_A, ABC_CHAT, "<p>seen before navigating away</p>")
         .unwrap();
@@ -1469,6 +1478,7 @@ async fn seen_messages_update_locally_during_a_slow_catch_up_and_stay_read_when_
         conversation: ABC_CHAT.to_owned(),
         message_id: newest.id.clone(),
     }));
+    b.horizon_moved(ABC_CHAT).await;
     let unread = tokio::time::timeout(Duration::from_secs(5), b.handle.unread_count(ABC_CHAT)).await;
     assert_eq!(unread.expect("local receipt held by catch-up").unwrap(), 0);
     assert!(!receipt.is_finished());
@@ -3408,8 +3418,7 @@ async fn a_conversation_delivery_updates_known_chats_and_syncs_new_ones_without_
     let horizon = "9999999999999;9999999999999;synthetic";
     lab.trouter
         .deliver_chat(LAB_A, &conversation_delivery(AB_CHAT, Some(horizon)));
-    a.event(|event| matches!(event, Event::ReadHorizon { conversation } if conversation == AB_CHAT).then_some(()))
-        .await;
+    a.horizon_moved(AB_CHAT).await;
     assert_eq!(
         a.handle.read_horizon(AB_CHAT).await.unwrap().unwrap().raw.as_deref(),
         Some(horizon)
