@@ -97,6 +97,9 @@ mod qa1188_gaps;
 #[path = "qa_file_drop_qa1305.rs"]
 mod qa1305;
 
+#[path = "qa_file_drop_qa1542.rs"]
+mod qa1542;
+
 const CHILD_ENV: &str = "QA697_CHILD";
 const ONLY_ENV: &str = "QA697_ONLY";
 const EVIDENCE_ENV: &str = "QA697_EVIDENCE";
@@ -235,6 +238,7 @@ fn parent() -> SandboxResult {
         .chain(qa1188::CHECKS)
         .chain(qa1188_gaps::CHECKS)
         .chain(qa1305::CHECKS)
+        .chain(qa1542::CHECKS)
     {
         if wanted(name) {
             user.run_check(name, check, &mut passed, &mut failed);
@@ -1564,7 +1568,7 @@ fn engine_on_the_mock(dir: &Path) -> SandboxResult<EngineHandle> {
         HttpTransport::with_mock_origin(Arc::clone(&tokens), CHAT_BASE, &origin)
             .map(|http| http.for_account(Mri::new(me)))
     };
-    let transport = Arc::new(http()?);
+    let transport = Arc::new(http()?.with_ams(AMS_BASE)?);
     let trouter = Trouter::with_mock_origin(Arc::clone(&transport), Arc::clone(&tokens), &env(TROUTER_ENV)?)?
         .with_options(Options {
             backoff_base: Duration::from_millis(50),

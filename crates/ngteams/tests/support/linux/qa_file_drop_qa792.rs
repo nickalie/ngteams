@@ -48,8 +48,8 @@ const TIMEOUT_TEXT: &str =
 const UNREADABLE_TEXT: &str = "The upload completed, but its file details couldn't be read. Choose the file again.";
 const SEND_REFUSED: &str = "Wait for your files to upload, or retry or remove a failed file.";
 /// A card's Retry, beside its Remove: from the box's left edge, and down from its top edge while the box holds no text.
-const RETRY_FROM_LEFT: u32 = 279;
-const RETRY_FROM_TOP: u32 = 57;
+pub(super) const RETRY_FROM_LEFT: u32 = 279;
+pub(super) const RETRY_FROM_TOP: u32 = 57;
 /// The file card's look in Teams Light: the message's surface and the card's border.
 const SURFACE: [u8; 3] = [255, 255, 255];
 const BORDER: [u8; 3] = [224, 224, 224];
@@ -104,7 +104,7 @@ impl User<'_> {
     }
 
     /// Puts `path` in the shown chat's box: with Attach, else dropped from a file manager.
-    fn stage(&mut self, path: &std::path::Path, attach: bool) -> SandboxResult {
+    pub(super) fn stage(&mut self, path: &std::path::Path, attach: bool) -> SandboxResult {
         if attach {
             return self.attach_by_button("chat", path);
         }
@@ -126,7 +126,7 @@ impl User<'_> {
     }
 
     /// The message with `line` the mock got, and the file entries it posts.
-    fn sent_with(&mut self, line: &str) -> SandboxResult<Vec<Value>> {
+    pub(super) fn sent_with(&mut self, line: &str) -> SandboxResult<Vec<Value>> {
         let (_, body) = wait_until(WAIT, || self.messages_with(line).into_iter().next())
             .ok_or_else(|| format!("the mock got no message with {line}"))?;
         let body: Value = serde_json::from_str(&body)?;
@@ -139,7 +139,7 @@ impl User<'_> {
     }
 
     /// The newest file of `name` on a's drive.
-    fn drive_file(&self, name: &str) -> SandboxResult<teams_mock::DriveFile> {
+    pub(super) fn drive_file(&self, name: &str) -> SandboxResult<teams_mock::DriveFile> {
         self.mock
             .drive_files()
             .into_iter()
@@ -184,7 +184,7 @@ impl User<'_> {
     }
 
     /// Starts the app again as `who`, after the shown app quits.
-    fn restart_as(&mut self, who: &str) -> SandboxResult {
+    pub(super) fn restart_as(&mut self, who: &str) -> SandboxResult {
         self.quit()?;
         let dir = if who == "a" {
             self.dir.clone()
@@ -201,18 +201,18 @@ impl User<'_> {
 }
 
 /// The state (`uploading`, `ready`, `failed`) of the file `name` in `boxed`.
-fn file_state(boxed: &Value, name: &str) -> String {
+pub(super) fn file_state(boxed: &Value, name: &str) -> String {
     file_in(boxed, name)
         .and_then(|file| file["state"].as_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn ready_or_failed(boxed: &Value, name: &str) -> bool {
+pub(super) fn ready_or_failed(boxed: &Value, name: &str) -> bool {
     matches!(file_state(boxed, name).as_str(), "ready" | "failed")
 }
 
 /// The address of the newest card of `name` in the chat shown (sent by the account when `own`), when there is one.
-fn card_of(state: &Value, name: &str, own: bool) -> Option<String> {
+pub(super) fn card_of(state: &Value, name: &str, own: bool) -> Option<String> {
     state["cards"]
         .as_array()?
         .iter()
@@ -224,7 +224,7 @@ fn card_of(state: &Value, name: &str, own: bool) -> Option<String> {
 }
 
 /// A made-up picture: a PNG of 1 x 1 px.
-fn png() -> Vec<u8> {
+pub(super) fn png() -> Vec<u8> {
     let mut picture = image::RgbImage::new(1, 1);
     picture.put_pixel(0, 0, image::Rgb([98, 100, 167]));
     let mut bytes = std::io::Cursor::new(Vec::new());
