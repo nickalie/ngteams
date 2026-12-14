@@ -180,6 +180,7 @@ pub mod reactors;
 mod saved;
 mod seen;
 mod translate;
+mod unsent_menu;
 
 pub use bar_customize::{CUSTOMIZE, SHOW_IN_BAR};
 use channel::{ChannelLooks, THREAD_EVENT};
@@ -2643,11 +2644,7 @@ impl ChatView {
             .message_items()
             .find(|item| item.id == message)
             .and_then(|item| match &item.body {
-                Body::Text(text) => Some(
-                    text.0
-                        .sticker_alone()
-                        .map_or_else(|| plain_text(&text.0), sticker_label),
-                ),
+                Body::Text(text) => Some(copied_text(&text.0)),
                 Body::Cards(cards) => Some(
                     teams_proto::chat::card::plain_words(&cards.0)
                         .iter()
@@ -2679,10 +2676,10 @@ impl ChatView {
         self.options_pointer = None;
         self.side_list = None;
         self.menu_keys.scroll.set_offset(gpui::Point::default());
-        if self.options.is_some() && !self.core.read_only() && self.core.capabilities().workflows {
-            self.read_workflows(cx);
-        }
-        if self.options.is_some() {
+        if self.options.is_some() && !self.offers_unsent_menu(message) {
+            if !self.core.read_only() && self.core.capabilities().workflows {
+                self.read_workflows(cx);
+            }
             self.read_app_actions(cx);
         }
         cx.notify();
@@ -2824,15 +2821,16 @@ impl ChatView {
         cx.notify();
     }
 
-    /// "Send again" on row `row`: the engine's explicit resend, after a warning when its message may have arrived.
+    /// "Send again" on row `row`: the engine's explicit resend, after a warning when its message may have arrived. The
+    /// warning may wait unseen behind a delete's confirmation, so only its own button sends ([`Self::resend_anyway`]).
     pub fn send_again(&mut self, row: i64, cx: &mut Context<Self>) {
         if self.core.read_only() {
             return;
         }
         let again = self.note_of_row(row).map(|note| note.again);
         match again {
-            Some(Again::AfterWarning) if self.resending != Some(row) => self.resending = Some(row),
-            Some(Again::AfterWarning | Again::Yes) => {
+            Some(Again::AfterWarning) => self.resending = Some(row),
+            Some(Again::Yes) => {
                 self.resending = None;
                 drop(self.core.resend(row));
             }
@@ -2841,6 +2839,15 @@ impl ChatView {
                     self.resending = None;
                 }
             }
+        }
+        cx.notify();
+    }
+
+    /// "Send again" on the warning shown: the row it asks about goes out, if it is still offered.
+    fn resend_anyway(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.resending.take() else { return };
+        if !self.core.read_only() && self.note_of_row(row).is_some_and(|note| note.again != Again::No) {
+            drop(self.core.resend(row));
         }
         cx.notify();
     }
@@ -4293,6 +4300,7 @@ impl ChatView {
         }
         if let Some(id) = self.options.clone()
             && !offers(self, &id, MessageAction::Copy)
+            && !self.offers_unsent_menu(&id)
         {
             self.options = None;
         }
@@ -5028,7 +5036,7 @@ impl ChatView {
                 question: if post { MAY_HAVE_ARRIVED } else { MAY_BE_OUT_OF_DATE },
                 yes: "resend-anyway",
                 label: "Send again",
-                on_yes: Box::new(move |this, cx| this.send_again(row, cx)),
+                on_yes: Box::new(ChatView::resend_anyway),
             }
         };
         let confirm = Button::new(yes)
@@ -5145,6 +5153,13 @@ fn sticker_label(sticker: &rich_text::PictureBlock) -> String {
         .filter(|label| !label.is_empty())
         .unwrap_or("Sticker")
         .to_owned()
+}
+
+/// What "Copy text" copies of a text message: its text, or the label of a sticker alone.
+fn copied_text(rendered: &Rendered) -> String {
+    rendered
+        .sticker_alone()
+        .map_or_else(|| plain_text(rendered), sticker_label)
 }
 
 /// A message's text as the reader sees it, its paragraphs a line each (an emoticon as its emoji), a list's items each
@@ -5333,6 +5348,14 @@ impl ChatView {
             Some(_) => Bounds::default(),
             None => self.options_at.get()?,
         };
+        if let Some(pointer) = pointer
+            && let Some(entries) = self.unsent_entries(&message, palette, cx)
+        {
+            let menu = self.menu_panel(entries, MENU_WIDTH, at, window, cx);
+            self.settle_menu_keys(true, window, cx);
+            let placed = self.context_placed(pointer, menu, None, window, cx);
+            return Some(deferred(placed).with_priority(1).into_any_element());
+        }
         let actions = self.message_items().find(|item| item.id == message)?.actions();
         let mut entries = match pointer {
             Some(_) => self.context_entries(&message, &actions, palette, window, cx),
@@ -5967,6 +5990,11 @@ fn pending_row(
         in_channel,
         palette,
     ));
+    let bubble = bubble.debug_selector(move || format!("pending-bubble-{row}"));
+    let bubble = match unsent_menu::opener(pending, cx) {
+        Some(open) => bubble.on_mouse_down(MouseButton::Right, open),
+        None => bubble,
+    };
     let line = div()
         .w_full()
         .flex()

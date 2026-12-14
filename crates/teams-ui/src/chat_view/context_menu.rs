@@ -76,13 +76,13 @@ fn list_fits_beside(at: Point<Pixels>, width: Pixels, room: Room) -> bool {
 }
 
 impl ChatView {
-    /// A right click at `at` on `message`: its menu opens there, with the keys in it. A message that offers no action
-    /// opens nothing.
+    /// A right click at `at` on `message` (or on a post on its way: [`super::unsent_menu`]): its menu opens there, with
+    /// the keys in it. A message that offers no action opens nothing.
     pub fn open_context_menu(&mut self, message: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let offered = self
             .message_items()
             .any(|item| item.id == message && !item.actions().is_empty());
-        if !offered {
+        if !offered && !self.offers_unsent_menu(message) {
             return;
         }
         crate::selection::close_link_menu(cx);

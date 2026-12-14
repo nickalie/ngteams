@@ -73,7 +73,7 @@ use teams_ui::VideoFeed;
 use teams_ui::call_stage::CallStage;
 use teams_ui::chat_leave::LeaveKind;
 use teams_ui::chat_people::{ChatPeople, HistoryChoice, Picked};
-use teams_ui::chat_view::{Item, MessageAction};
+use teams_ui::chat_view::{ChatView, Item, MessageAction};
 use teams_ui::compose::Compose;
 use teams_ui::fun_picker::{FunPicker, Item as FunItem, Tab as FunTab};
 use teams_ui::global_search::{Mode as SearchMode, Tab};
@@ -211,7 +211,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 415 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
+const STEPS: [Step; 5 + 417 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -230,8 +230,15 @@ const STEPS: [Step; 5 + 415 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
         let models = shell.read(cx).models().clone();
         models.apply(teams_core::Event::Outbox(unsent_post()), cx);
     }),
-    ("chat-unsent-dark", |shell, _, cx| {
+    // its right-click menu: Send again, Copy text and a red Delete
+    ("chat-unsent-menu", |shell, window, cx| unsent_menu(shell, window, cx)),
+    ("chat-unsent-menu-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    ("chat-unsent-dark", |shell, _, cx| {
+        if let Some(chat) = shell.read(cx).chat().cloned() {
+            chat.update(cx, ChatView::close_message_menu);
+        }
     }),
     ("chat-unsent-deleted", |shell, _, cx| {
         fixed_theme(shell, None, cx);
@@ -3798,6 +3805,21 @@ fn tour_language() -> teams_ui::l10n::Choice {
         .ok()
         .and_then(|key| teams_ui::l10n::Choice::from_key(&key))
         .unwrap_or(teams_ui::l10n::Choice::System)
+}
+
+/// Opens the right-click menu of the chat's newest post that did not go out.
+fn unsent_menu(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+    let Some(chat) = shell.read(cx).chat().cloned() else {
+        return;
+    };
+    let Some(row) = chat.read(cx).pending_items().last().map(|pending| pending.note.row) else {
+        return;
+    };
+    let size = window.viewport_size();
+    let at = gpui::point(size.width * 0.75, size.height * 0.6);
+    chat.update(cx, |chat, cx| {
+        chat.open_context_menu(&format!("pending-{row}"), at, window, cx);
+    });
 }
 
 /// A made-up message post to the a–b chat that failed to go out, as the engine would tell it.

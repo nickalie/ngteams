@@ -2059,6 +2059,120 @@ fn a_post_or_a_change_given_up_on_offers_delete_and_goes_once_deleted() {
     );
 }
 
+/// The rows of an unsent post's menu that are drawn, after a right click on post `id`'s bubble.
+fn unsent_menu(cx: &mut VisualTestContext, id: i64) -> Vec<&'static str> {
+    let bubble = cx
+        .debug_bounds(Box::leak(format!("pending-bubble-{id}").into_boxed_str()))
+        .unwrap_or_else(|| panic!("post {id} is drawn"));
+    let at = gpui::point(bubble.left() + px(4.0), bubble.center().y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Modifiers::none());
+    draw(cx);
+    ["unsent-send-again", "unsent-copy", "unsent-delete"]
+        .into_iter()
+        .filter(|row| cx.debug_bounds(row).is_some())
+        .collect()
+}
+
+#[test]
+fn a_right_click_on_a_post_not_sent_offers_what_its_buttons_do_and_copy() {
+    let theirs = message(NOON, LAB_B, "<p>hi</p>");
+    let rig = rig_with(vec![theirs.clone()]);
+    let (rows, earlier) = rows_of_every_state(&theirs);
+    *rig.core.unsettled.lock().unwrap() = rows;
+    *rig.core.earlier.lock().unwrap() = vec![earlier];
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let closed = |cx: &mut VisualTestContext| cx.debug_bounds("message-menu").is_none();
+
+    assert_eq!(unsent_menu(cx, 1), ["unsent-copy"], "going out");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(closed(cx), "Escape closes it");
+    assert_eq!(unsent_menu(cx, 3), ["unsent-copy", "unsent-delete"], "refused");
+
+    // a right click on another post moves the menu there
+    let all = ["unsent-send-again", "unsent-copy", "unsent-delete"];
+    assert_eq!(unsent_menu(cx, 4), all, "failed");
+    click(cx, "unsent-copy");
+    assert!(closed(cx), "a row closes it");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+        Some("failed")
+    );
+    unsent_menu(cx, 4);
+    click(cx, "unsent-send-again");
+    assert_eq!(*rig.core.resent.lock().unwrap(), [4]);
+
+    // one that may have arrived is warned about first, as its button does
+    assert_eq!(unsent_menu(cx, 5), all);
+    click(cx, "unsent-send-again");
+    assert_eq!(cx.update(|_, cx| view.read(cx).resending()), Some(5));
+    assert_eq!(*rig.core.resent.lock().unwrap(), [4]);
+
+    unsent_menu(cx, 6);
+    click(cx, "unsent-delete");
+    assert_eq!(*rig.core.discarded.lock().unwrap(), [6]);
+    assert!(actions(&rig).is_empty(), "no message is written to");
+}
+
+#[test]
+fn the_keys_pick_a_row_of_the_menu_of_a_post_not_sent() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    *rig.core.unsettled.lock().unwrap() = vec![row(8, &post("failed"), OutboxState::Failed)];
+    let (_view, cx, _) = chat_window(&rig, Settings::default());
+    unsent_menu(cx, 8);
+    press(cx, "end");
+    press(cx, "enter");
+    assert_eq!(*rig.core.discarded.lock().unwrap(), [8], "End goes to Delete");
+    unsent_menu(cx, 8);
+    press(cx, "home");
+    press(cx, "enter");
+    assert_eq!(*rig.core.resent.lock().unwrap(), [8], "Home goes to Send again");
+}
+
+#[test]
+fn a_sticker_not_sent_copies_its_label_also_while_it_goes_out() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let src = "https://teams.public.onecdn.static.microsoft/evergreen-assets/stickerassets/madeup-250x250/en-us/\
+               MadeUp_Hi.gif?v=5";
+    let sticker = teams_proto::chat::Sticker::of_teams(src, (180, 180), "A made-up sticker").unwrap();
+    let send = Command::Send {
+        conversation: AB.to_owned(),
+        text: MessageText::new(teams_proto::chat::sticker_message(sticker), []).unwrap(),
+    };
+    *rig.core.unsettled.lock().unwrap() = vec![row(1, &send, OutboxState::Pending)];
+    let (_view, cx, _) = chat_window(&rig, Settings::default());
+    assert_eq!(unsent_menu(cx, 1), ["unsent-copy"]);
+    click(cx, "unsent-copy");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+        Some("A made-up sticker")
+    );
+}
+
+#[test]
+fn the_read_only_app_offers_only_copy_on_a_post_not_sent() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    *rig.core.read_only.lock().unwrap() = true;
+    *rig.core.unsettled.lock().unwrap() = vec![row(1, &post("failed"), OutboxState::Failed)];
+    let (_view, cx, _) = chat_window(&rig, Settings::default());
+    assert_eq!(unsent_menu(cx, 1), ["unsent-copy"]);
+}
+
+#[test]
+fn the_menu_of_a_post_not_sent_closes_when_the_post_goes() {
+    let rig = rig_with(vec![message(NOON, LAB_B, "<p>hi</p>")]);
+    let (view, cx, _) = chat_window(&rig, Settings::default());
+    let failed = row(8, &post("failed here"), OutboxState::Failed);
+    rig.send(Event::Outbox(failed.clone()));
+    draw(cx);
+    assert!(!unsent_menu(cx, 8).is_empty());
+    rig.send(Event::Discarded(failed));
+    draw(cx);
+    assert!(cx.debug_bounds("message-menu").is_none());
+    assert_eq!(cx.update(|_, cx| view.read(cx).options().map(str::to_owned)), None);
+}
+
 #[test]
 fn discarding_a_newer_change_deletes_the_older_one_it_hid() {
     let theirs = message(NOON, LAB_B, "<p>hi</p>");
@@ -3123,6 +3237,28 @@ fn cancel_on_the_delete_s_confirmation_keeps_a_pending_resend_s_warning() {
     click(cx, "resend-anyway");
     assert_eq!(*rig.core.resent.lock().unwrap(), [5]);
     assert!(rig.core.actions.lock().unwrap().is_empty(), "nothing is deleted");
+}
+
+#[test]
+fn send_again_pressed_twice_behind_a_delete_s_confirmation_still_waits_for_its_warning() {
+    let theirs = message(NOON, LAB_B, "<p>hi</p>");
+    let mine = message(NOON + MINUTE, LAB_A, "<p>mine</p>");
+    let rig = rig_with(vec![theirs.clone(), mine.clone()]);
+    *rig.core.unsettled.lock().unwrap() = rows_of_every_state(&theirs).0;
+    let (view, cx, _) = chat_window(&rig, no_receipts());
+    act(&view, cx, MessageAction::Delete, &mine.id);
+    click(cx, "send-again-5");
+    click(cx, "send-again-5");
+    unsent_menu(cx, 5);
+    click(cx, "unsent-send-again");
+    assert!(
+        cx.debug_bounds("resend-anyway").is_none(),
+        "the delete's question shows"
+    );
+    assert!(rig.core.resent.lock().unwrap().is_empty(), "the warning was never seen");
+    click(cx, "confirm-cancel");
+    click(cx, "resend-anyway");
+    assert_eq!(*rig.core.resent.lock().unwrap(), [5]);
 }
 
 #[test]
