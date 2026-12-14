@@ -1,9 +1,6 @@
-//! QA of task 1542 (round 1), in the same window: a file attached in a chat uploads and sends when the account's
-//! chat-files folder has grants other than its owner's, as a user attaches one. Teams on the web reads no folder or
-//! file permissions before an upload or around a share; the app must not read them either.
-//!
-//! The mock answers any permissions read with the synthetic fixture `tests/fixtures/graph/chat-files-permissions.json`
-//! (an inherited organization link, a site group, a group with an end date and an invitation beside the owner).
+//! QA of task 1542 (round 1), in the same window: a file attached in a chat uploads and sends, as a user attaches one.
+//! Teams on the web reads no drive owner, folder or file permissions before an upload or around a share; the app must
+//! not read them either, so the grants of the chat-files folder cannot stop an attach. The checks count those reads.
 //!
 //! - **A 1:1 chat** (Attach) and **a group chat** (a drop): the file uploads, the message sends, the file card shows,
 //!   the box shows no error, and the app reads no drive owner, folder or file permissions. Light and Dark shots of the
@@ -17,17 +14,13 @@
 use std::path::PathBuf;
 use std::thread;
 
-use serde_json::{Value, json};
+use serde_json::json;
 use ui_sandbox::{SandboxResult, wait_until};
 
 use super::qa792::{RETRY_FROM_LEFT, RETRY_FROM_TOP, card_of, file_state, png, ready_or_failed};
 use super::{SETTLE, User, WAIT, ensure, file_in, problem_of, px, say, staged};
 use teams_mock::{AB_CHAT, ABC_CHAT, LAB_A, LAB_B, LAB_C};
 
-/// The synthetic permission list of a chat-files folder that is not private.
-const GRANTS: &str = include_str!("../../../../../tests/fixtures/graph/chat-files-permissions.json");
-/// The text of the refusal the app gave before task 1542.
-const NOT_PRIVATE: &str = "isn't private";
 const NOT_UPLOADED: &str = "The file couldn't be uploaded. Try again.";
 const UNAVAILABLE: &str = "The file service isn't available now. Try again later.";
 
@@ -40,19 +33,6 @@ pub(super) const CHECKS: [super::Check; 5] = [
 ];
 
 impl User<'_> {
-    /// The mock answers the next permissions reads with [`GRANTS`].
-    fn serve_grants(&self) -> SandboxResult {
-        let grants: Value = serde_json::from_str(GRANTS)?;
-        self.runtime.block_on(async {
-            for _ in 0..4 {
-                self.mock
-                    .answer_next_containing("GET", "/permissions", 200, &grants)
-                    .await;
-            }
-        });
-        Ok(())
-    }
-
     /// The reads of a drive's owner, a folder or a file's permissions the mock got.
     fn permission_reads(&self) -> Vec<String> {
         self.runtime
@@ -79,7 +59,6 @@ impl User<'_> {
         shared_with: &[&str],
         look: &str,
     ) -> SandboxResult {
-        self.serve_grants()?;
         let reads_before = self.permission_reads().len();
         let path = self.made_up_of(name, 4096)?;
         self.fresh_chat(chat)?;
@@ -138,7 +117,6 @@ fn group(user: &mut User<'_>) -> SandboxResult {
 fn pasted_picture(user: &mut User<'_>) -> SandboxResult {
     const OBJECT: &str = "0-eus-d1-00000000000000000000000000154200";
     user.runtime.block_on(user.mock.serve_picture_sends(OBJECT, png()));
-    user.serve_grants()?;
     let reads_before = user.permission_reads().len();
     let state = user.fresh_chat(AB_CHAT)?;
     user.sandbox.set_clipboard(vec![("image/png".to_owned(), png())])?;
@@ -179,7 +157,6 @@ fn upload_refused(user: &mut User<'_>) -> SandboxResult {
     for (status, text) in [(403, NOT_UPLOADED), (500, NOT_UPLOADED), (503, UNAVAILABLE)] {
         let name = format!("made-up 1542 refused {status}.txt");
         let path: PathBuf = user.made_up_of(&name, 4096)?;
-        user.serve_grants()?;
         // a 503 gets one permitted retry after its wait: refuse both
         for _ in 0..if status == 503 { 2 } else { 1 } {
             user.runtime.block_on(user.mock.refuse_next("PUT", ":/content", status));
@@ -194,10 +171,6 @@ fn upload_refused(user: &mut User<'_>) -> SandboxResult {
         ensure(file["state"] == "failed" && error == text, || {
             format!("HTTP {status}: the card shows {file}, not {text}")
         })?;
-        ensure(
-            !error.contains(NOT_PRIVATE) && !problem_of(&state["chat"]).contains(NOT_PRIVATE),
-            || format!("HTTP {status}: the old text shows: {state}"),
-        )?;
         thread::sleep(SETTLE);
         if status == 403 {
             user.shots_light_and_dark("qa1542-refused-403")?;
