@@ -3,8 +3,8 @@
 //! - **The camera thread** runs while the camera is on ([`super::MediaSession::set_camera`]): each frame turned into
 //!   I420 at the size the call sends ([`crate::video::convert::to_i420`]), its background blurred or replaced as the
 //!   choice says at that frame ([`crate::video::effects`]), shown to the self view, and handed to
-//!   libwebrtc's video source, which encodes it (an IDR whenever the far end asks) at the rate its bandwidth estimate
-//!   allows. It times each stage of a frame ([`crate::video::timings`]). A camera that fails (`DeviceClosed(Camera)`)
+//!   libwebrtc's video source, which encodes it at the rate its bandwidth estimate allows, within what the far end
+//!   takes and with a keyframe whenever it asks ([`super::camera`]). It times each stage of a frame ([`crate::video::timings`]). A camera that fails (`DeviceClosed(Camera)`)
 //!   ends the thread and turns the camera off; the rest of the session goes on.
 //! - **The screen thread** runs while the account shares its screen ([`super::MediaSession::share_screen`]): each
 //!   frame turned into I420 at most [`SCREEN_MAX`] and handed to the sharing line's source. A screen cast sends a frame
@@ -31,6 +31,7 @@ use libwebrtc::video_source::native::NativeVideoSource;
 use libwebrtc::video_stream::native::NativeVideoStream;
 use libwebrtc::video_track::RtcVideoTrack;
 
+use super::camera::{CameraAsks, CameraSender};
 use super::keyframes::{KEYFRAME_POLL, KeyframeWatch, SenderCounts, StartKeyframes, Step};
 use crate::devices::{DeviceError, VideoFrame, VideoSink, VideoSource};
 use crate::rtc::{LineMap, Next, Peer, next_within};
@@ -114,6 +115,7 @@ pub(super) struct VideoShared {
     received: AtomicU64,
     shown: AtomicU64,
     screen_sent: AtomicU64,
+    pub(super) camera_asks: CameraAsks,
     /// The call's media controller asked for the shared screen: a keyframe is due at the screen thread's next read of
     /// its counts.
     pub(super) screen_asked: AtomicBool,
@@ -250,8 +252,10 @@ impl CameraLoop {
         let epoch = Instant::now();
         let mut effects = Effects::new();
         let mut meter = Meter::start(epoch);
+        let mut sender = CameraSender::new(epoch);
         while !self.stop.load(Ordering::Relaxed) && !self.shared.stopping() {
             let _ = meter.tick(Instant::now());
+            sender.turn(&self.shared.video.camera_asks, &self.peer, Instant::now());
             let frame = match self.camera.next_frame(FRAME_WAIT) {
                 Ok(Some(frame)) => frame,
                 Ok(None) => continue,
@@ -268,6 +272,7 @@ impl CameraLoop {
                 meter.frame(Fate::Dropped);
                 continue;
             };
+            sender.sized(&self.peer, i420.width, i420.height);
             effects.apply_chosen(&mut i420, &self.background);
             timings::time(Stage::SelfView, || {
                 if let Some(preview) = self.preview.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {

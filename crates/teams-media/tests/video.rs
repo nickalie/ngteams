@@ -23,7 +23,7 @@ use teams_media::devices::file::{FrameCounter, FrameCounts};
 use teams_media::devices::{DeviceError, Devices, VideoFrame, VideoSink, VideoSource};
 use teams_media::session::{MediaSession, SdpAnswer, SdpOffer, SessionDevice, SessionEvent, VideoParts};
 use teams_media::test_turn::{Impairment, TurnServer};
-use teams_media::video::codec::EncoderSettings;
+use teams_media::video::codec::{EncoderSettings, SendLimits};
 use teams_media::video::convert::MaxSize;
 
 fn settings() -> EncoderSettings {
@@ -240,6 +240,69 @@ fn a_camera_turned_off_stops_what_is_sent() {
     let sent = a.session.stats().video.sent;
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(a.session.stats().video.sent, sent, "nothing more is sent");
+    let _ = (a.session.close(), b.session.close());
+}
+
+/// Waits until A sends pictures of `size`.
+fn wait_sent_size(session: &MediaSession, size: (u32, u32)) {
+    let limit = Instant::now() + Duration::from_secs(10);
+    loop {
+        let sent = session.health().video.sent;
+        if sent.as_ref().and_then(|sent| sent.resolution) == Some(size) {
+            return;
+        }
+        assert!(Instant::now() < limit, "not {size:?}: {sent:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn a_keyframe_asked_of_the_camera_is_made() {
+    let turn = TurnServer::start().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = connected(&turn, dir.path());
+    assert!(a.session.camera_sender_counts().is_none(), "the camera is off");
+    camera_on(&a.session, &b.session);
+    wait_frames(&b.remote, 45, Duration::from_secs(15));
+    let before = a.session.camera_sender_counts().expect("the camera's sender counts");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(
+        a.session.camera_sender_counts(),
+        Some(before),
+        "no keyframe comes unasked"
+    );
+
+    a.session.ask_camera_keyframe();
+    let limit = Instant::now() + Duration::from_secs(3);
+    let mut after = before;
+    while Instant::now() < limit && after.keyframes == before.keyframes {
+        std::thread::sleep(Duration::from_millis(50));
+        after = a.session.camera_sender_counts().unwrap_or(after);
+    }
+    assert!(after.keyframes > before.keyframes, "{before:?} then {after:?}");
+    let _ = (a.session.close(), b.session.close());
+}
+
+#[test]
+fn the_camera_is_sent_within_what_the_far_end_takes() {
+    let turn = TurnServer::start().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = connected(&turn, dir.path());
+    // taken before the camera goes on: kept for it
+    a.session.limit_camera(SendLimits {
+        max_bitrate: Some(300_000),
+        max_fps: Some(7.5),
+        max_macroblocks: Some(240),
+    });
+    camera_on(&a.session, &b.session);
+    wait_sent_size(&a.session, (320, 180));
+    let before = b.remote.counts().frames;
+    std::thread::sleep(Duration::from_secs(4));
+    let shown = b.remote.counts().frames - before;
+    assert!((15..=40).contains(&shown), "7.5 frames a second: {shown} in 4 s");
+
+    a.session.limit_camera(SendLimits::default());
+    wait_sent_size(&a.session, (640, 360));
     let _ = (a.session.close(), b.session.close());
 }
 

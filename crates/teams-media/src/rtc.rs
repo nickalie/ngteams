@@ -60,7 +60,7 @@ use crate::Error;
 use crate::devices::SAMPLE_RATE;
 use crate::mcp::CHANNEL_LABEL;
 use crate::relay::RelayConfig;
-use crate::video::codec::EncoderSettings;
+use crate::video::codec::{EncoderSettings, SendLimits};
 
 #[cfg(feature = "test-support")]
 pub mod far_end;
@@ -380,6 +380,10 @@ struct Video {
     track: RtcVideoTrack,
     sender: Option<RtpSender>,
     settings: EncoderSettings,
+    /// What the far end takes of it, within `settings`.
+    limits: SendLimits,
+    /// The size of the pictures handed over, once one came.
+    size: Option<(u32, u32)>,
     /// The camera is on: the main video line's encoding is active.
     sending: bool,
     /// An offer of ours was rolled back since the last negotiation: the send stream libwebrtc makes again for the line
@@ -802,6 +806,8 @@ impl Peer {
             track,
             sender: None,
             settings,
+            limits: SendLimits::default(),
+            size: None,
             sending: false,
             rolled_back: false,
         });
@@ -819,6 +825,30 @@ impl Peer {
             video.sending = on;
             apply_sending(video);
         }
+    }
+
+    /// Bounds what the camera sends to what the far end takes, in place of what it took before.
+    pub(crate) fn limit_camera(&self, limits: SendLimits) {
+        if let Some(video) = self.video().as_mut() {
+            video.limits = limits;
+            apply_sending(video);
+        }
+    }
+
+    /// The camera's pictures are `width` by `height` from now on.
+    pub(crate) fn set_camera_size(&self, width: u32, height: u32) {
+        if let Some(video) = self.video().as_mut() {
+            video.size = Some((width, height));
+            apply_sending(video);
+        }
+    }
+
+    /// The sender the camera goes out on, while it is on.
+    pub(crate) fn camera_sender(&self) -> Option<RtpSender> {
+        self.video()
+            .as_ref()
+            .filter(|video| video.sending)
+            .and_then(|video| video.sender.clone())
     }
 
     fn video(&self) -> MutexGuard<'_, Option<Video>> {
@@ -1189,7 +1219,7 @@ fn group_screen_encoding(screen: &GroupScreen) {
     }
 }
 
-/// The camera's encoding active as the camera is, within its bounds.
+/// The camera's encoding active as the camera is, within its bounds and the far end's.
 fn apply_sending(video: &mut Video) {
     let Some(sender) = video.sender.as_ref() else {
         return;
@@ -1198,10 +1228,12 @@ fn apply_sending(video: &mut Video) {
     if parameters.encodings.is_empty() {
         return;
     }
+    let (bitrate, fps) = video.limits.rates_within(&video.settings);
     for encoding in &mut parameters.encodings {
         encoding.active = video.sending;
-        encoding.max_bitrate = Some(u64::from(video.settings.max_bitrate));
-        encoding.max_framerate = Some(f64::from(video.settings.fps));
+        encoding.max_bitrate = Some(u64::from(bitrate));
+        encoding.max_framerate = Some(fps);
+        encoding.scale_resolution_down_by = video.size.map(|(width, height)| video.limits.scale_for(width, height));
     }
     // short of bandwidth or of encoder, both the frame rate and the size give a little, as Chrome's camera tracks do:
     // keeping the size alone dropped about a quarter of a movie's frames in software (a choppy picture)

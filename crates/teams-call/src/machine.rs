@@ -13,7 +13,7 @@ use teams_proto::{
 
 use crate::agent::{CallAgent, Kind, guid};
 use crate::call::{Acknowledgement, Call, Ending, KeepAlive, Music, Negotiation, Phase, Side, Step};
-use crate::read::{self, Invitation, RemoteEnd};
+use crate::read::{self, Invitation, RemoteEnd, VideoLimits};
 use crate::roster::Roster;
 use crate::{CallWrite, Participant, WriteId, build};
 
@@ -180,10 +180,16 @@ pub enum CallEvent {
     RenegotiationGaveWay { call: CallId },
     /// The call ended. Every call shown ends with this or [`CallEvent::RingEnded`], once.
     Ended { call: CallId, end: End },
-    /// The call's media controller asked for the account's video again, as when a viewer starts to watch it (a
-    /// `controlVideoStreaming` notice, answered at once): Teams for the web makes a keyframe of it at each. `camera`
-    /// when it names the account's camera (its main video's source in the roster), else its shared screen.
-    VideoAsked { call: CallId, camera: bool },
+    /// The call's media controller asked for the account's video, as when a viewer starts to watch it (a
+    /// `controlVideoStreaming` notice, answered at once). `camera` when it names the account's camera (its main video's
+    /// source in the roster), else its shared screen. `keyframe` when it wants one now; `limits` is what it takes of
+    /// the video until it says otherwise.
+    VideoAsked {
+        call: CallId,
+        camera: bool,
+        keyframe: bool,
+        limits: VideoLimits,
+    },
     /// The call's keep-alive fell due (every 90 % of the interval the call's services asked for): it went to the call
     /// leg's own link when the call has one (`sent`), else nothing went.
     KeepAliveDue { call: CallId, sent: bool },
@@ -1734,18 +1740,23 @@ impl Calls {
             log::info!("call {}: a video control it doesn't read", call.id.get());
             return;
         };
-        let camera = call.roster.own_video_source(&self.identity.mri);
         for control in controls {
             log::debug!(
-                "call {}: the media controller asks for source {} (control {}, max-br {:?})",
+                "call {}: the media controller asks for source {} (control {}, keyframe {}, {:?})",
                 call.id.get(),
                 control.source,
                 control.control,
-                control.max_bitrate_kbps
+                control.keyframe,
+                control.limits
             );
             if control.control == read::VIDEO_CONTROL_START {
-                let camera = camera == Some(control.source);
-                self.out.event(CallEvent::VideoAsked { call: call.id, camera });
+                let camera = call.roster.is_own_camera(&self.identity.mri, control.source);
+                self.out.event(CallEvent::VideoAsked {
+                    call: call.id,
+                    camera,
+                    keyframe: control.keyframe,
+                    limits: control.limits,
+                });
             }
         }
     }

@@ -61,6 +61,7 @@ use crate::processing::{AudioProcessing, NoiseControl, ProcessingConfig, from_i1
 use crate::relay::RelayConfig;
 use crate::rtc::{Next, Peer, PeerEvent, next_within};
 pub use crate::rtc::{SHARING_LINE, SdpAnswer, SdpOffer};
+use crate::video::codec::SendLimits;
 #[cfg(feature = "test-support")]
 pub(crate) use crate::video::convert::to_buffer as to_rtc_buffer;
 use control::Control;
@@ -71,6 +72,7 @@ pub use keyframes::SenderCounts;
 use video::{CameraLoop, ScreenLoop, VideoShared};
 pub use video::{RemoteSinks, SCREEN_IDLE_REPEAT, SCREEN_SETTLE, VideoParts, VideoStats};
 
+mod camera;
 mod control;
 mod keyframes;
 mod video;
@@ -705,6 +707,25 @@ impl MediaSession {
     /// Nothing while no screen goes out.
     pub fn ask_screen_keyframe(&self) {
         self.shared.video.screen_asked.store(true, Ordering::Relaxed);
+    }
+
+    /// Bounds what the camera sends to `limits`, within the settings the video started with and in place of the limits
+    /// before: what the call's media controller takes of it now. Kept while the camera is off.
+    pub fn limit_camera(&self, limits: SendLimits) {
+        self.shared.video.camera_asks.limit(limits);
+    }
+
+    /// Has the camera thread make a keyframe: the call's media controller asked for one. Kept while the camera is off.
+    pub fn ask_camera_keyframe(&self) {
+        self.shared.video.camera_asks.keyframe();
+    }
+
+    /// What libwebrtc counted of the camera's sender, as [`MediaSession::screen_sender_counts`]. None while the camera
+    /// is off.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn camera_sender_counts(&self) -> Option<SenderCounts> {
+        self.peer.camera_sender().as_ref().and_then(SenderCounts::read)
     }
 
     /// What libwebrtc counted of the shared screen's sender: the far end's requests for a keyframe, and the keyframes

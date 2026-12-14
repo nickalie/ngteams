@@ -34,6 +34,7 @@ use super::{
 use crate::CallWrite;
 use crate::WriteId;
 use crate::agent::Kind;
+use crate::read::VideoLimits;
 
 const A: &str = "8:orgid:00000000-0000-4000-8000-00000000000a";
 const B: &str = "8:orgid:00000000-0000-4000-8000-00000000000b";
@@ -3198,8 +3199,13 @@ fn a_video_control_is_answered_and_each_source_it_starts_is_told_asked_for() {
         .path_of(Kind::Conversation, "rosterUpdate")
         .unwrap()
         .to_owned();
-    let own = json!({"participants": {A: {"version": 1, "state": "active", "endpoints": {"e1": {"call": {
-        "mediaStreams": [{"type": "video", "label": "main-video", "sourceId": 300, "direction": "sendrecv"}]}}}}}});
+    let camera = |source: i64| {
+        json!({"call": {"mediaStreams": [
+            {"type": "video", "label": "main-video", "sourceId": source, "direction": "sendrecv"}]}})
+    };
+    // the account is in the call on two devices
+    let own = json!({"participants": {A: {"version": 1, "state": "active",
+        "endpoints": {"e0": camera(200), "e1": camera(300)}}}});
     calls.on_delivery(&delivery(&roster, &own), Observed::Nothing, now);
     let _ = effects(&mut calls);
 
@@ -3207,7 +3213,7 @@ fn a_video_control_is_answered_and_each_source_it_starts_is_told_asked_for() {
     let notice = json!({"controlVideoStreaming": {"sequenceNumber": 7, "globalTimeStamp": "11/19/2026 09:07:46",
         "controlInfo": [
             {"control": 0, "sourceId": 851, "fmtParams": "max-fps=1500;max-br=955;packetization-mode=1;max-fs=8160"},
-            {"control": 0, "sourceId": 300, "fmtParams": "max-br=500"},
+            {"control": 0, "sourceId": 300, "fmtParams": "KeyFrame=0;max-br=500"},
             {"control": 1, "sourceId": 851, "fmtParams": ""}]}, "debugContent": null});
     let delivered = delivery(&path, &notice);
     calls.on_delivery(&delivered, Observed::Nothing, now);
@@ -3219,8 +3225,25 @@ fn a_video_control_is_answered_and_each_source_it_starts_is_told_asked_for() {
     assert_eq!(
         events(&answered),
         [
-            CallEvent::VideoAsked { call, camera: false },
-            CallEvent::VideoAsked { call, camera: true }
+            CallEvent::VideoAsked {
+                call,
+                camera: false,
+                keyframe: true,
+                limits: VideoLimits {
+                    bitrate_kbps: Some(955),
+                    centi_fps: Some(1500),
+                    macroblocks: Some(8160),
+                },
+            },
+            CallEvent::VideoAsked {
+                call,
+                camera: true,
+                keyframe: false,
+                limits: VideoLimits {
+                    bitrate_kbps: Some(500),
+                    ..VideoLimits::default()
+                },
+            }
         ]
     );
 

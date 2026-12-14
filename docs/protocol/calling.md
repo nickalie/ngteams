@@ -990,15 +990,26 @@ a alone). What each of Teams' remaining call controls sends:
   first neither answered nor acted on it (win11 QA, 2026-11-19): a viewer who joined a running share got a notice at
   the sharer within a second of the join, no keyframe came, and the viewer saw nothing for 30 s to 8 min (3 of 3
   joins). The native client now answers each notice and forces a keyframe of the shared screen
-  (`RtpSenderInterface::GenerateKeyFrame`, bound through `vendor/webrtc-sys`) unless the notice names its camera;
-  `max-br` is logged only. The mixer also sends RTCP FIRs in a share's first seconds, the same sequence number again
-  while it waits; libwebrtc makes one keyframe for each number and ignores the repeats. So the screen sender's FIR,
+  (`RtpSenderInterface::GenerateKeyFrame`, bound through `vendor/webrtc-sys`), whatever its `fmtParams` say; one that
+  names its camera is as in "Limits and keyframes of a camera". The mixer also sends RTCP FIRs in a share's first
+  seconds, the same sequence number again while it waits; libwebrtc makes one keyframe for each number and ignores the
+  repeats. So the screen sender's FIR,
   PLI and keyframe counts are read every 250 ms, each request sends the last picture again, a request with no
   keyframe after 500 ms gets one forced, and a keyframe is forced each second for the first 8 s of a share. A screen
   that holds still goes again at 5 frames a second for 2 s after a change or a keyframe, then once a second:
   libwebrtc's receivers ask for a keyframe after 3 s without a frame. While its encoder runs, libwebrtc pads a
   screen's stream (about 50 kbit/s on loopback, about 100 kbit/s through the mixer), which the mixer forwards; Call
   health counts RTP headers and padding with the media.
+- **Limits and keyframes of a camera.** The mixer sends the same `controlVideoStreaming` notice for a group call's
+  camera (2026-12-14, a meeting of seven): as it goes on, about a second later when the mixer settles what it takes,
+  and whenever that changes (someone's share starts). `sourceId` is the account's `main-video` source in the roster;
+  `fmtParams` is `KeyFrame=<0 or 1>;max-br=<kbit/s>;max-fps=<hundredths of a frame a second,
+  1500.000000>;max-fs=<macroblocks>;max-mbps=<macroblocks a
+  second>;sequence-number=<n>;ssrc=<ours>;profile-level-id=42C02A;packetization-mode=1`. Seen: `max-br` 666 with
+  `max-fs` 920 (640 by 360) first, then 106 to 117 with `max-fs` 240 (320 by 180) at 15 or 7.5 frames a second. The
+  native client makes a keyframe at `KeyFrame=1` and sends the camera within `max-br`, `max-fps` and `max-fs`,
+  scaled down by half steps, until the next notice. Every second it also reads its camera sender's FIR, PLI and
+  keyframe counts (logged at `debug`) and forces the keyframe a repeated FIR didn't get, as for a share.
 - **The native client's share, 1:1.** Share asks the desktop's screen-cast portal (`org.freedesktop.portal.ScreenCast`:
   `CreateSession`, `SelectSources` for a monitor or a window with the cursor drawn in, `Start`, `OpenPipeWireRemote`)
   for what to share; the node it names is read over the portal's PipeWire remote for as long as the share, its frames

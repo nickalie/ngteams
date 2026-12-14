@@ -1240,6 +1240,13 @@ impl ChatServiceMock {
         self.lock().peers.mixer_stats(id, account)
     }
 
+    /// The source id of `account`'s camera in call `id`, as its roster entry says (group video on).
+    #[cfg(feature = "media")]
+    #[must_use]
+    pub fn camera_source(&self, id: &str, account: &str) -> Option<i64> {
+        self.lock().mixer_sources(id, account).map(|(_, video)| video)
+    }
+
     /// Sends a synthetic service packet over the existing mixer's real data channel.
     #[cfg(feature = "media")]
     #[must_use]

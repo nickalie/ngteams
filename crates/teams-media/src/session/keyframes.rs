@@ -1,4 +1,5 @@
-//! The keyframes of a shared screen, as the far end asks for them.
+//! The keyframes of the video sent, as the far end asks for them: a shared screen's, and the camera's through
+//! [`super::camera`].
 //!
 //! The Teams mixer asks a sharer for the screen with a `controlVideoStreaming` notice on the call's signaling, as a
 //! share starts and as each viewer joins: Teams for the web makes a keyframe at each, and the mixer forwards the share
@@ -25,7 +26,7 @@ pub(super) const KEYFRAME_POLL: Duration = Duration::from_millis(250);
 pub const START_KEYFRAMES_FOR: Duration = Duration::from_secs(8);
 pub(super) const START_KEYFRAME_EVERY: Duration = Duration::from_secs(1);
 /// How long a request for a keyframe can stay without one before a keyframe is forced. libwebrtc encodes the next
-/// frame as the keyframe it owes, and the screen thread sends one at the request: well within this.
+/// frame as the keyframe it owes, the screen's sent at the request or the camera's next: well within this.
 pub(super) const ANSWER_WAIT: Duration = Duration::from_millis(500);
 
 /// What libwebrtc counted of a video sender since it started.
@@ -70,7 +71,7 @@ impl SenderCounts {
     }
 }
 
-/// What the screen thread does after a read of its sender's counts.
+/// What a sending thread does after a read of its sender's counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
     /// Nothing.

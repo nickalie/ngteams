@@ -416,6 +416,8 @@ pub(crate) struct RosterEntry {
     /// `sendonly`): of the first endpoint in the call that lists its media.
     pub(crate) audio_source: Option<i64>,
     pub(crate) video_source: Option<i64>,
+    /// The main video's source on each of their devices in the call.
+    pub(crate) video_sources: Vec<i64>,
     pub(crate) video_on: bool,
     /// The source id of its screen while it shares it (its `applicationsharing-video` stream going out: `sendonly` or
     /// `sendrecv`, seen 2026-11-06 in a group call's roster): what a source request names to show it.
@@ -489,6 +491,17 @@ pub(crate) fn music_on_hold(body: &[u8]) -> Option<(u64, bool)> {
     Some((version, in_call))
 }
 
+fn main_video_sources(endpoints: Option<&serde_json::Map<String, Value>>) -> Vec<i64> {
+    endpoints
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter_map(|endpoint| endpoint.pointer("/call/mediaStreams")?.as_array())
+        .flatten()
+        .filter(|stream| stream.get("label").and_then(Value::as_str) == Some("main-video"))
+        .filter_map(|stream| stream.get("sourceId")?.as_i64())
+        .collect()
+}
+
 fn roster_entry(mri: &str, entry: &Value) -> Option<RosterEntry> {
     // The built-in caption service (the recording bot, from any region) and the music on hold are hidden in Teams:
     // never a person in the gallery (the music would make a held 1:1 call look like a group call's; a recording
@@ -540,6 +553,7 @@ fn roster_entry(mri: &str, entry: &Value) -> Option<RosterEntry> {
         name: name.map(str::to_owned),
         audio_source: stream("main-audio").and_then(|audio| audio.get("sourceId")?.as_i64()),
         video_source: video.and_then(|video| video.get("sourceId")?.as_i64()),
+        video_sources: main_video_sources(endpoints),
         video_on: video.is_some_and(sends),
         sharing_source: stream("applicationsharing-video")
             .filter(|sharing| sends(sharing))
@@ -629,7 +643,7 @@ pub(crate) fn reaction(body: &[u8]) -> Option<(Mri, Option<String>, String)> {
 }
 
 /// The `control` of a [`VideoControl`] that starts (or goes on with) the source it names, the only one captured:
-/// Teams for the web makes a keyframe of the source at each.
+/// Teams for the web makes a keyframe of its screen at each.
 pub(crate) const VIDEO_CONTROL_START: i64 = 0;
 
 /// One source of a media controller's notice for the account's video.
@@ -637,14 +651,48 @@ pub(crate) const VIDEO_CONTROL_START: i64 = 0;
 pub(crate) struct VideoControl {
     pub(crate) control: i64,
     pub(crate) source: i64,
-    /// The bitrate the source may take (`max-br` of its `fmtParams`, kbit/s).
-    pub(crate) max_bitrate_kbps: Option<u64>,
+    /// Whether a keyframe of the source is asked for: `KeyFrame=1` in its `fmtParams`, or none said.
+    pub(crate) keyframe: bool,
+    pub(crate) limits: VideoLimits,
+}
+
+/// What the call's media controller takes of one of the account's video sources now (the source's `fmtParams`); what
+/// it doesn't say, or says as 0, is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoLimits {
+    /// `max-br`: kbit/s.
+    pub bitrate_kbps: Option<u32>,
+    /// `max-fps`: hundredths of a frame a second.
+    pub centi_fps: Option<u32>,
+    /// `max-fs`: macroblocks in a picture.
+    pub macroblocks: Option<u32>,
+}
+
+impl VideoLimits {
+    fn of(params: &str) -> Self {
+        let limit = |name| fmt_param(params, name).filter(|&value| value > 0);
+        Self {
+            bitrate_kbps: limit("max-br"),
+            centi_fps: limit("max-fps"),
+            macroblocks: limit("max-fs"),
+        }
+    }
+}
+
+/// The whole part of `name`'s number in `params` (`max-br=111;max-fps=1500.000000;…`).
+fn fmt_param(params: &str, name: &str) -> Option<u32> {
+    params
+        .split(';')
+        .filter_map(|param| param.trim().split_once('='))
+        .find(|(key, _)| *key == name)
+        .and_then(|(_, value)| value.split('.').next()?.parse().ok())
 }
 
 /// The sources of a notice delivered at the account's `controlVideoStreaming` callback (`{"controlVideoStreaming":
 /// {"sequenceNumber", "globalTimeStamp", "controlInfo": [{"control": 0, "sourceId", "fmtParams": "max-fps=1500;
 /// max-br=955;…"}]}, "debugContent": null}`, seen 2026-11-06 and 2026-11-19 at a sharer, about one a second while a
-/// share starts and one as a viewer joins); `None` unless it reads.
+/// share starts and one as a viewer joins; a camera's, seen 2026-12-14, starts with `KeyFrame=0` or `KeyFrame=1` and
+/// writes `max-fps=1500.000000`); `None` unless it reads.
 pub(crate) fn video_controls(body: &[u8]) -> Option<Vec<VideoControl>> {
     let body: Value = serde_json::from_slice(body).ok()?;
     let controls = body.pointer("/controlVideoStreaming/controlInfo")?.as_array()?;
@@ -652,14 +700,12 @@ pub(crate) fn video_controls(body: &[u8]) -> Option<Vec<VideoControl>> {
         controls
             .iter()
             .filter_map(|control| {
+                let params = control.get("fmtParams").and_then(Value::as_str).unwrap_or_default();
                 Some(VideoControl {
                     control: control.get("control")?.as_i64()?,
                     source: control.get("sourceId")?.as_i64()?,
-                    max_bitrate_kbps: control
-                        .get("fmtParams")
-                        .and_then(Value::as_str)
-                        .and_then(|params| params.split(';').find_map(|param| param.trim().strip_prefix("max-br=")))
-                        .and_then(|rate| rate.parse().ok()),
+                    keyframe: fmt_param(params, "KeyFrame") != Some(0),
+                    limits: VideoLimits::of(params),
                 })
             })
             .collect(),
@@ -1083,9 +1129,12 @@ mod tests {
     }
 
     #[test]
-    fn a_video_control_reads_each_source_with_its_control_and_bitrate() {
+    fn a_video_control_reads_each_source_with_its_control_keyframe_and_limits() {
         let body = json!({"controlVideoStreaming": {"sequenceNumber": 1, "controlInfo": [
             {"control": 0, "sourceId": 851, "fmtParams": "max-fps=1500;max-br=955;max-fs=8160"},
+            {"control": 0, "sourceId": 300, "fmtParams":
+                "KeyFrame=1;max-br=111;max-fps=750.000000;max-fs=240;max-mbps=1800;sequence-number=5"},
+            {"control": 0, "sourceId": 300, "fmtParams": "KeyFrame=0;max-br=0;max-fps=x"},
             {"control": 0, "sourceId": 852},
             {"sourceId": 853}]}});
         assert_eq!(
@@ -1094,12 +1143,34 @@ mod tests {
                 super::VideoControl {
                     control: 0,
                     source: 851,
-                    max_bitrate_kbps: Some(955)
+                    keyframe: true,
+                    limits: super::VideoLimits {
+                        bitrate_kbps: Some(955),
+                        centi_fps: Some(1500),
+                        macroblocks: Some(8160),
+                    },
+                },
+                super::VideoControl {
+                    control: 0,
+                    source: 300,
+                    keyframe: true,
+                    limits: super::VideoLimits {
+                        bitrate_kbps: Some(111),
+                        centi_fps: Some(750),
+                        macroblocks: Some(240),
+                    },
+                },
+                super::VideoControl {
+                    control: 0,
+                    source: 300,
+                    keyframe: false,
+                    limits: super::VideoLimits::default(),
                 },
                 super::VideoControl {
                     control: 0,
                     source: 852,
-                    max_bitrate_kbps: None
+                    keyframe: true,
+                    limits: super::VideoLimits::default(),
                 },
             ])
         );

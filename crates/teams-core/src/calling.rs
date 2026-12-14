@@ -114,7 +114,7 @@ pub use media::{CLOSED_GRACE, CONNECT_WITHIN, CallMedia, CallVideo, GROUP_SLOTS,
 use std::sync::Arc;
 use std::time::Duration;
 
-use teams_call::{CallError, CallId, End, Placement};
+use teams_call::{CallError, CallId, End, Placement, VideoLimits};
 use teams_proto::{ChannelMeetup, MeetingInfo, Mri};
 use tokio::sync::{mpsc, oneshot};
 
@@ -1080,7 +1080,15 @@ where
                 self.muted_by_organizer(call, &state);
                 self.emit(Event::CallMeeting { call, state });
             }
-            CallEvent::VideoAsked { call, camera } => self.video_asked(call, camera),
+            CallEvent::VideoAsked {
+                call,
+                camera: true,
+                keyframe,
+                limits,
+            } => self.camera_asked(call, keyframe, limits),
+            CallEvent::VideoAsked {
+                call, camera: false, ..
+            } => self.screen_asked(call),
             CallEvent::KeepAliveDue { call, sent } => {
                 log::info!("call {}: its keep-alive fell due (sent: {sent})", call.get());
             }
@@ -1240,6 +1248,7 @@ where
         let sdp = prepared.sdp.clone();
         let muted = self.live.as_ref().is_some_and(|live| live.session.is_muted());
         let camera_on = self.live.as_ref().is_some_and(|live| live.camera == Some(true));
+        let camera_limits = self.live.as_ref().map(|live| live.camera_limits).unwrap_or_default();
         let mut shares = self.live.as_mut().map(OldShares::of).unwrap_or_default();
         // who is in the call stays as the roster told it: the roster tells only changes from here
         let participants = self
@@ -1249,6 +1258,7 @@ where
             .unwrap_or_default();
         let mut live = LiveMedia::new(call, prepared);
         live.session.set_muted(muted);
+        live.limit_camera(camera_limits);
         shares.carry(&mut live);
         live.gallery.set_participants(participants);
         live.applied(now);
@@ -1665,6 +1675,17 @@ where
                     call.get()
                 );
                 false
+            }
+        }
+    }
+
+    /// The call's media controller said what it takes of the account's camera now, and whether it wants a keyframe of
+    /// it (a viewer waits for one).
+    fn camera_asked(&mut self, call: CallId, keyframe: bool, limits: VideoLimits) {
+        if let Some(live) = self.live.as_mut().filter(|live| live.call == call) {
+            live.limit_camera(limits);
+            if keyframe {
+                live.session.ask_camera_keyframe();
             }
         }
     }

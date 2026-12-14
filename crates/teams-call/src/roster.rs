@@ -98,12 +98,11 @@ impl Roster {
             .unwrap_or_default()
     }
 
-    /// The source id of the account's own main video, as the entries kept say now; `me` is the account.
-    pub(crate) fn own_video_source(&self, me: &Mri) -> Option<i64> {
+    /// Whether `source` is the main video of one of the account's devices in the call; `me` is the account.
+    pub(crate) fn is_own_camera(&self, me: &Mri, source: i64) -> bool {
         self.entries
             .iter()
-            .find(|entry| is_me(&entry.mri, me) && entry.active)
-            .and_then(|entry| entry.video_source)
+            .any(|entry| is_me(&entry.mri, me) && entry.active && entry.video_sources.contains(&source))
     }
 
     /// Who was last told waiting in the lobby, the account aside.

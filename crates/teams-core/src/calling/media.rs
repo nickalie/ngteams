@@ -27,13 +27,13 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use teams_call::CallId;
+use teams_call::{CallId, VideoLimits};
 use teams_media::devices::VideoSource;
 use teams_media::devices::{Devices, VideoSink};
 use teams_media::relay::{self, RelayConfig, RelayServer, teams_relay};
 use teams_media::sdp::{NgcSdp, NgcSession, SHARING_LABEL, VideoLines};
 use teams_media::session::{MediaSession, RemoteSinks, SessionConfig, SessionDevice, SessionEvent, VideoParts};
-use teams_media::video::codec::EncoderSettings;
+use teams_media::video::codec::{EncoderSettings, SendLimits};
 use teams_media::video::convert::MaxSize;
 use teams_media::video::effects::BackgroundChoice;
 use teams_proto::{
@@ -353,6 +353,12 @@ impl LiveMedia {
         }
     }
 
+    /// Bounds the camera to what the call's media controller takes of it.
+    pub(super) fn limit_camera(&mut self, limits: VideoLimits) {
+        self.camera_limits = limits;
+        self.session.limit_camera(send_limits(limits));
+    }
+
     /// It is a group call's that takes video (its receiving lines assigned, its camera turned by describing its
     /// lines).
     pub(super) fn is_group(&self) -> bool {
@@ -413,6 +419,15 @@ pub(super) fn descriptions(dialect: &NgcSession, sending: bool, sharing: Option<
     MediaDescriptions {
         descriptions: lines.chain(screen).collect(),
         request_id: Some(1),
+    }
+}
+
+/// What the call's media controller takes of the camera, as the session bounds it.
+fn send_limits(limits: VideoLimits) -> SendLimits {
+    SendLimits {
+        max_bitrate: limits.bitrate_kbps.map(|kbps| kbps.saturating_mul(1000)),
+        max_fps: limits.centi_fps.map(|centi| f64::from(centi) / 100.0),
+        max_macroblocks: limits.macroblocks,
     }
 }
 
@@ -586,6 +601,8 @@ pub(super) struct LiveMedia {
     /// Its camera, as the account last turned it, when it takes video (its video started); `None`: no
     /// video.
     pub(super) camera: Option<bool>,
+    /// What the call's media controller last said it takes of the camera.
+    pub(super) camera_limits: VideoLimits,
     /// What our camera's line owes once the open renegotiation settled; while one is owed the far end's
     /// renegotiation is answered with that line only receiving.
     pub(super) reoffer: Reoffer,
@@ -667,6 +684,7 @@ impl LiveMedia {
     pub(super) fn new(call: CallId, prepared: Prepared) -> Self {
         Self {
             camera: prepared.video.then_some(false),
+            camera_limits: VideoLimits::default(),
             reoffer: Reoffer::Nothing,
             shares: Shares::default(),
             share_waits: None,
@@ -1119,6 +1137,24 @@ pub(super) fn slots(live: &LiveMedia) -> Vec<Option<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mixer_s_limits_are_read_in_bits_and_frames_a_second() {
+        let limits = VideoLimits {
+            bitrate_kbps: Some(111),
+            centi_fps: Some(750),
+            macroblocks: Some(240),
+        };
+        assert_eq!(
+            send_limits(limits),
+            SendLimits {
+                max_bitrate: Some(111_000),
+                max_fps: Some(7.5),
+                max_macroblocks: Some(240),
+            }
+        );
+        assert_eq!(send_limits(VideoLimits::default()), SendLimits::default());
+    }
 
     fn urls(urls: &[&str]) -> Vec<String> {
         urls.iter().map(|url| (*url).to_owned()).collect()

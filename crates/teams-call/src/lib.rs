@@ -90,7 +90,7 @@ pub use machine::{
     Outcome, Placement, Screen,
 };
 pub use machine::{ContentKind, ContentShare, MeetingState, Recording, Transcription};
-pub use read::RemoteEnd;
+pub use read::{RemoteEnd, VideoLimits};
 pub use roster::Participant;
 pub use write::{CallWrite, WriteId, WriteSink};
 

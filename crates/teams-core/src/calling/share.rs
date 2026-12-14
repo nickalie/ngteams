@@ -475,12 +475,9 @@ where
         let _ = reply.send(Ok(call));
     }
 
-    /// The call's media controller asked for the account's video again (a viewer starts to watch it): a keyframe of
-    /// the shared screen, as Teams for the web makes. The camera's keyframes are libwebrtc's, at the mixer's FIR.
-    pub(super) fn video_asked(&self, call: CallId, camera: bool) {
-        if camera {
-            return;
-        }
+    /// The call's media controller asked for the account's screen again (a viewer starts to watch it): a keyframe of
+    /// it, as Teams for the web makes.
+    pub(super) fn screen_asked(&self, call: CallId) {
         if let Some(live) = self.live.as_ref().filter(|live| live.call == call) {
             live.session.ask_screen_keyframe();
         }

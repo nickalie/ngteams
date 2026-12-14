@@ -402,7 +402,7 @@ async fn an_admitted_group_call_reports_lobby_transitions_and_cleans_up_failed_r
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_real_new_mixer_session_replaces_media_and_keeps_gallery_and_camera() {
+async fn a_real_new_mixer_session_replaces_media_and_keeps_gallery_camera_and_its_limits() {
     let lab = Lab::start_group_video().await;
     let mut a = lab.account(LAB_A, A_TONE).await;
     let mut b = lab.account(LAB_B, B_TONE).await;
@@ -418,6 +418,7 @@ async fn a_real_new_mixer_session_replaces_media_and_keeps_gallery_and_camera() 
     let call_id = lab.last_call();
     let before = b.view(call, |view| !view.participants.is_empty()).await;
     camera_on(&b, call).await;
+    limit_camera_of_b(&lab).await;
     b.handle
         .requests()
         .call(CallAction::Mute { call, muted: true })
@@ -457,6 +458,13 @@ async fn a_real_new_mixer_session_replaces_media_and_keeps_gallery_and_camera() 
     .unwrap();
     replacement.accept_answer(&answer).unwrap();
     wait_until(|| replacement.stats().handshakes > 0 && replacement.stats().received >= FRAMES).await;
+    // what the mixer took of the camera before bounds it still
+    let mut widest = 0;
+    for _ in 0..25 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        widest = widest.max(sends_width(&b, call).await.unwrap_or(0));
+    }
+    assert!((1..=320).contains(&widest), "{widest} px wide");
     let after = b
         .view(call, |view| {
             view.participants.iter().map(|p| &p.mri).collect::<Vec<_>>()
@@ -496,4 +504,68 @@ async fn a_meetings_request_to_join_rings_with_its_organizer_and_tenant_and_a_gr
     let _group = lab.mock.ring_group(LAB_A, ABC_CHAT, &[LAB_B]);
     let ringing = b.incoming().await;
     assert_eq!((ringing.group_chat.as_deref(), ringing.meeting), (Some(ABC_CHAT), None));
+}
+
+/// The mixer says what it takes of the account's camera with a `controlVideoStreaming` notice that names its source
+/// (`docs/protocol/calling.md`, "Limits and keyframes of a camera"): the camera is sent within it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mixer_s_video_control_bounds_the_account_s_camera() {
+    let lab = Lab::start_group_video().await;
+    let mut a = lab.account(LAB_A, A_TONE).await;
+    let mut b = lab.account(LAB_B, B_TONE).await;
+    let call_a = a
+        .handle
+        .requests()
+        .call(CallAction::Call { chat: ABC_CHAT.into() })
+        .await
+        .unwrap();
+    let ringing = b.incoming().await;
+    let call_b = answer(&mut b, ringing.call).await;
+    a.status(call_a, &CallStatus::Connected).await;
+    camera_on(&b, call_b).await;
+    sees(&mut a, call_a, &[LAB_B]).await;
+    // libwebrtc may send less than the 640 px of its own accord
+    sent_width(&b, call_b, |width| width > 320).await;
+
+    limit_camera_of_b(&lab).await;
+    sent_width(&b, call_b, |width| width <= 320).await;
+
+    for (account, call) in [(&mut a, call_a), (&mut b, call_b)] {
+        hang_up(account, call).await;
+    }
+}
+
+/// The mixer's notice that it takes b's camera at 240 macroblocks (320 by 180) and wants a keyframe, taken by b.
+async fn limit_camera_of_b(lab: &Lab) {
+    let callback = actual_callback(
+        lab,
+        "/callAcceptance/clientContentForMediaController/controlVideoStreaming",
+    )
+    .await;
+    let source = lab.mock.camera_source(&lab.last_call(), LAB_B).expect("b's camera");
+    let notice = serde_json::json!({"controlVideoStreaming": {"sequenceNumber": 2,
+        "globalTimeStamp": "12/14/2026 18:13:09", "controlInfo": [{"control": 0, "sourceId": source,
+        "fmtParams": "KeyFrame=1;max-br=300;max-fps=1500.000000;max-fs=240;max-mbps=3600;sequence-number=1"}]},
+        "debugContent": null});
+    let id = lab.trouter.deliver_call(LAB_B, &callback, &notice);
+    lab.wait_receipt(LAB_B, id).await;
+}
+
+/// The width `account` sends its camera at in `call`, once it sends.
+async fn sends_width(account: &Account, call: CallId) -> Option<u32> {
+    let health = account.handle.requests().call_health(call).await.unwrap()?;
+    health.video.sent?.resolution.map(|(width, _)| width)
+}
+
+/// Waits until the width `account` sends its camera at in `call` is as `wanted`.
+async fn sent_width(account: &Account, call: CallId, wanted: impl Fn(u32) -> bool) {
+    let mut width = None;
+    for _ in 0..50 {
+        width = sends_width(account, call).await;
+        if width.is_some_and(&wanted) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    panic!("the camera is sent {width:?} px wide");
 }
