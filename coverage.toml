@@ -211,7 +211,7 @@ reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-
 context = { "crates/proto-lab/src/action_targets.rs" = "624e25a8a896080702107574e179c0497fe4fbb4b892bf8fdbd0c1eb951b6168" }
 
 [unmapped_sources."crates/teams-proto/src/http/attachment_tests.rs"]
-sha256 = "6eec1e40fd57a54098b5d3455f5793614f36a05ca07072600b90e07cfda2737a"
+sha256 = "83d2b6568fff19a72380da107a4e37dc55cfbe0a15b30321084f8eb779ef705f"
 reason = "unit-test module included only under cfg(test); omitted by cargo-llvm-cov default tests.rs/_tests.rs filename filter; executable parent remains measured"
 context = { "crates/teams-proto/src/http.rs" = "d0a95dc58c8f31eab045e58e9faa28ede3d404b2f9e5a67cb0acdd69da7a18ab" }
 
