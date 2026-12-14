@@ -5,7 +5,7 @@
 
 use gpui::{AnyElement, ClipboardItem, Context, MouseDownEvent, SharedString, Styled as _, px};
 
-use super::{ChatView, Entry, MessageAction, OnRightClick, PendingItem, copied_text, menu_entry_parts};
+use super::{ChatView, Entry, OnRightClick, PendingItem, copied_text, menu_entry_parts};
 use crate::icons::Glyph;
 use crate::l10n::tr;
 use crate::sending::Again;
@@ -27,12 +27,20 @@ impl Choice {
         }
     }
 
-    fn face(self) -> (Glyph, &'static str) {
+    fn glyph(self) -> Glyph {
         match self {
-            Self::SendAgain => (Glyph::REFRESH, "Send again"),
-            Self::Copy => (Glyph::COPY, MessageAction::Copy.label()),
-            Self::Delete => (Glyph::TRASH, MessageAction::Delete.label()),
+            Self::SendAgain => Glyph::REFRESH,
+            Self::Copy => Glyph::COPY,
+            Self::Delete => Glyph::TRASH,
         }
+    }
+
+    fn label(self) -> &'static str {
+        tr(match self {
+            Self::SendAgain => "Send again",
+            Self::Copy => "Copy text",
+            Self::Delete => "Delete",
+        })
     }
 }
 
@@ -86,12 +94,11 @@ impl ChatView {
         let pending = self.unsent_post(id)?;
         let row = pending.note.row;
         let entries = choices(pending).into_iter().map(|choice| {
-            let (glyph, label) = choice.face();
             let entry = Entry {
                 id: choice.selector().into(),
                 face: (
-                    gpui::IntoElement::into_any_element(glyph.icon().size(px(14.0))),
-                    SharedString::from(tr(label)),
+                    gpui::IntoElement::into_any_element(choice.glyph().icon().size(px(14.0))),
+                    SharedString::from(choice.label()),
                 ),
                 key: None,
                 colour: if choice == Choice::Delete {
