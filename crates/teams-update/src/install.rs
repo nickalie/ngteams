@@ -25,7 +25,8 @@ pub struct Restart {
 }
 
 /// A downloaded and verified update, waiting in its stage; the installation is untouched until [`Prepared::install`].
-/// Dropped, its stage goes too, unless it holds a previous installation that needs recovery.
+/// Dropped, its stage goes too, unless it holds a previous installation that needs recovery or was kept for the next
+/// run ([`Prepared::park`]).
 #[derive(Debug)]
 pub struct Prepared {
     pub(crate) installation: Installation,
@@ -33,11 +34,15 @@ pub struct Prepared {
     pub(crate) work: Option<tempfile::TempDir>,
     /// The unpacked tree, the AppImage or the package.
     pub(crate) candidate: PathBuf,
-    /// The digest verified against the release's SHA256SUMS, never re-derived from the staged file.
+    /// The digest verified against the release's SHA256SUMS, never re-derived from the staged file; for a download
+    /// an earlier run left, read from its record and trusted only once confirmed.
     pub(crate) sha256: String,
     /// The installation's identity when the download started.
     pub(crate) identity: Vec<u8>,
     pub(crate) version: Version,
+    /// Whether `sha256` is the release's: at once for a download of this run, after [`crate::Source::confirm`] for
+    /// one an earlier run left.
+    pub(crate) confirmed: bool,
 }
 
 impl Prepared {
@@ -47,13 +52,25 @@ impl Prepared {
         self.version
     }
 
+    /// Leaves this download, not installed, on disk for the next run, which takes it up again
+    /// ([`crate::Installation::resume`]) rather than downloading it again. For the app's quit.
+    pub fn park(mut self) {
+        if self
+            .work
+            .as_ref()
+            .is_some_and(|work| work.path().join(crate::stage::READY).is_file())
+        {
+            self.keep_stage();
+        }
+    }
+
     /// Puts the update in the installation's place and gives back what a restart runs. A system package is
     /// installed by the package manager behind the desktop's password prompt, which this call waits for. The Windows
     /// installer can't replace the running program's files, so it is checked again and handed back to run once the
     /// app has quit: it waits for this process to exit, upgrades the installed folder and starts the new version.
     ///
     /// The stage stays (it holds an archive's previous version after its swap, or the installer that runs) until a
-    /// later start's [`Installation::cleanup_stale`], so the files of the running process stay where they are until
+    /// later start's [`Installation::resume`], so the files of the running process stay where they are until
     /// it has quit.
     ///
     /// # Errors
@@ -69,6 +86,11 @@ impl Prepared {
         &mut self,
         mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
     ) -> Result<Restart, Error> {
+        if !self.confirmed {
+            return Err(error(
+                "This update's checksum hasn't been checked against its release yet. The next check tries again.",
+            ));
+        }
         let installation = &self.installation;
         installation.validate()?;
         if installation.identity()? != self.identity {
@@ -113,6 +135,8 @@ impl Prepared {
                 };
             }
         }
+        // installed: a later start removes this stage rather than taking it up again
+        let _ = fs::remove_file(stage.join(crate::stage::READY));
         self.keep_stage();
         Ok(restart)
     }
@@ -180,7 +204,7 @@ impl Prepared {
 }
 
 /// `path`'s SHA-256, lowercase hex, read in pieces.
-fn file_sha256(path: &Path) -> std::io::Result<String> {
+pub(crate) fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 64 * 1024];

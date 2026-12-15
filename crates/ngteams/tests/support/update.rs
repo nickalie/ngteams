@@ -133,6 +133,114 @@ fn a_newer_release_downloads_by_itself_and_the_press_restarts_into_it(cx: &mut T
     assert!(cx.update(check).is_none());
 }
 
+/// Downloads 0.1.0.7 in a first run of `installation` and quits before the press, as the app does.
+fn quit_with_a_download(cx: &mut TestAppContext, installation: &Installation, feed: &Feed) {
+    let _first = started(cx, installation.clone(), feed);
+    checked(cx);
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+    drop(cx.update(gpui::App::remove_global::<Flow>));
+    cx.update(|cx| button::set_status(UpdateStatus::None, cx));
+}
+
+#[gpui::test]
+fn a_download_a_quit_left_offers_its_restart_at_the_next_start_with_no_check(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let root = installation.root().to_path_buf();
+    quit_with_a_download(cx, &installation, &feed);
+    let asked = checks(&feed);
+    feed.serve("/latest", Reply::status("429 Too Many Requests"));
+    let app = started(cx, installation, &feed);
+    cx.run_until_parked();
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+    assert!(cx.update(check).is_none(), "no check while a download waits");
+    assert_eq!(checks(&feed), asked, "GitHub isn't asked again");
+    assert_eq!(pressed(cx), None);
+    assert_eq!(fs::read_to_string(root.join(IDENTITY)).unwrap(), "0.1.0.7\n");
+    assert_eq!(app.quits.get(), 1, "the app quits for its restart");
+}
+
+#[gpui::test]
+fn an_earlier_download_the_release_doesnt_list_is_not_offered(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    quit_with_a_download(cx, &installation, &feed);
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    feed.serve(
+        "/download/v0.1.0.7/SHA256SUMS",
+        Reply::ok(format!("{}  {asset}\n", "0".repeat(64))),
+    );
+    let _app = started(cx, installation, &feed);
+    cx.run_until_parked();
+    assert_eq!(status(cx), UpdateStatus::None);
+    // nothing waits, so the next check runs and downloads again
+    assert!(cx.update(check).is_some());
+}
+
+#[gpui::test]
+fn an_earlier_download_that_cant_be_confirmed_now_waits_for_the_next_start(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    quit_with_a_download(cx, &installation, &feed);
+    let sums = "/download/v0.1.0.7/SHA256SUMS";
+    feed.serve(sums, Reply::status("503 Service Unavailable"));
+    let _second = started(cx, installation.clone(), &feed);
+    cx.run_until_parked();
+    assert_eq!(status(cx), UpdateStatus::None);
+    drop(cx.update(gpui::App::remove_global::<Flow>));
+    let asset = Format::Archive.asset(version("0.1.0.7"));
+    publish(&feed, "v0.1.0.7", &asset, &archive_bytes("0.1.0.7", |_| {}).unwrap());
+    let _third = started(cx, installation, &feed);
+    cx.run_until_parked();
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+}
+
+#[gpui::test]
+fn an_earlier_download_this_runs_own_download_overtook_is_kept_for_the_next_start(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let _app = started(cx, installation.clone(), &feed);
+    cx.run_until_parked();
+    // the earlier run's download arrives while this run's own is under way
+    let source = Source::local(&feed.base);
+    let release = source.check(&installation, version("0.1.0.5")).unwrap().unwrap();
+    let earlier = source.prepare(&installation, &release, |_, _| {}).unwrap();
+    cx.update(|cx| cx.global_mut::<Flow>().busy = true);
+    let found = teams_update::Resumed {
+        removed: 0,
+        prepared: Some(earlier),
+        dropped: Vec::new(),
+    };
+    cx.update(|cx| super::resumed(found, cx));
+    let parent = installation.root().parent().unwrap().to_path_buf();
+    let kept: Vec<_> = fs::read_dir(&parent)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".ngteams-update-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "kept for the next start");
+    assert!(kept[0].path().join("ready").is_file());
+}
+
+#[gpui::test]
+fn a_press_after_an_earlier_download_failed_to_install_checks_again(cx: &mut TestAppContext) {
+    let home = tempfile::tempdir().unwrap();
+    let (installation, feed, _) = archive_case(home.path(), "0.1.0.7");
+    let root = installation.root().to_path_buf();
+    quit_with_a_download(cx, &installation, &feed);
+    let _app = started(cx, installation, &feed);
+    cx.run_until_parked();
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+    // something else updates the installation before the press
+    fs::write(root.join(IDENTITY), "0.1.0.6\n").unwrap();
+    pressed(cx);
+    assert!(matches!(status(cx), UpdateStatus::Failed { .. }), "{:?}", status(cx));
+    let asked = checks(&feed);
+    pressed(cx);
+    assert_eq!(checks(&feed), asked + 1, "the press checks");
+    assert_eq!(status(cx), UpdateStatus::Ready("0.1.0.7".into()));
+}
+
 /// A NixOS install of 0.1.0.5 in `home`, and a feed offering 0.1.0.7.
 fn nix_case(home: &Path) -> (Installation, Feed) {
     let root = home.join("store/ngteams-unwrapped/opt/ngteams");

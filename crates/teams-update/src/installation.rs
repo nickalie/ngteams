@@ -233,13 +233,6 @@ impl Installation {
             _ => true,
         }
     }
-
-    /// Removes the stages an earlier run left (see [`crate::stage::cleanup`]). Run it once at startup, before any
-    /// download of this process.
-    #[must_use]
-    pub fn cleanup_stale(&self) -> usize {
-        crate::stage::cleanup(&self.stage_parent())
-    }
 }
 
 /// `path` with its symbolic links resolved; a part that doesn't exist yet resolves through its nearest existing parent.

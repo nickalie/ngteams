@@ -18,6 +18,9 @@
 //!   checksum is what's trusted. The asset is checked against its size and its line in `SHA256SUMS` before anything
 //!   of it is unpacked, then unpacked and checked again (its marker, its release version, its programs) in a stage
 //!   beside the installation. Every failure until then leaves the installation as it was, and drops the stage.
+//! - **A restart before the install** ([`Prepared::park`], [`Installation::resume`]): the app's quit leaves a verified
+//!   download in its stage, and the next start takes it up once it is checked again, its digest confirmed against
+//!   the release's `SHA256SUMS` ([`Source::confirm`]) before it installs; GitHub's API isn't asked.
 //! - **Provenance**: the release workflow attests every asset and `SHA256SUMS` (GitHub build provenance). The app
 //!   doesn't verify those attestations itself (that takes a Sigstore verifier and its trust root); it trusts
 //!   `SHA256SUMS` from the same release over HTTPS, as the README's manual install does. `gh attestation verify
@@ -54,11 +57,13 @@ pub mod limit;
 mod prepare;
 #[cfg(unix)]
 mod privileged;
+mod resume;
 mod stage;
 
 pub use check::{Release, Source};
 pub use install::{Prepared, Restart};
 pub use installation::{Installation, Places};
+pub use resume::Resumed;
 
 /// The release marker, relative to an installed tree's root (the folder holding `usr/`): how this copy was installed,
 /// one of [`Format::marker`]'s words.

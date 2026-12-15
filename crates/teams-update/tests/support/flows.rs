@@ -67,7 +67,7 @@ fn a_newer_release_is_offered_downloaded_verified_and_swapped_in() {
     );
     assert!(prepared.install().is_err(), "an update goes in once");
     anonymous(&feed);
-    assert_eq!(installation.cleanup_stale(), 1);
+    assert_eq!(installation.resume(version("0.1.0.7")).removed, 1);
     assert!(!stages[0].path().exists());
 }
 
@@ -414,7 +414,7 @@ fn as_this_user(home: &std::path::Path) -> String {
 }
 
 /// A package installation at `<home>/opt/ngteams`, its prompt the script `prompter` (a test's pkexec).
-fn package_installation(home: &std::path::Path, format: Format, prompter: &str) -> Installation {
+pub(super) fn package_installation(home: &std::path::Path, format: Format, prompter: &str) -> Installation {
     let root = home.join("opt/ngteams");
     tree(&root, "0.1.0.5", format).unwrap();
     let script = home.join("prompter");
@@ -425,7 +425,7 @@ fn package_installation(home: &std::path::Path, format: Format, prompter: &str) 
 }
 
 /// `installation`'s package of 0.1.0.6, prepared from the feed.
-fn package_prepared(installation: &Installation) -> (crate::Prepared, Feed) {
+pub(super) fn package_prepared(installation: &Installation) -> (crate::Prepared, Feed) {
     let feed = Feed::start().unwrap();
     let asset = installation.format().asset(version("0.1.0.6"));
     publish(&feed, "v0.1.0.6", &asset, b"package bytes");
@@ -579,11 +579,11 @@ fn a_failed_swap_and_rollback_keep_the_previous_install_after_prepared_is_droppe
         "0.1.0.5\n"
     );
     assert!(stage.join(crate::stage::RECOVERY).is_file());
-    assert_eq!(
-        installation.cleanup_stale(),
-        0,
-        "startup must preserve recovery files too"
-    );
+    // the failed install left its record too: startup neither takes the stage up nor removes it
+    assert!(stage.join(crate::stage::READY).is_file());
+    let resumed = installation.resume(version("0.1.0.5"));
+    assert!(resumed.prepared.is_none());
+    assert_eq!(resumed.removed, 0, "startup must preserve recovery files too");
     assert!(stage.join("previous/usr/bin/ngteams").is_file());
 }
 

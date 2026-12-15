@@ -131,11 +131,14 @@ fn stale_stages_go_and_live_ones_stay() {
     let live = stage("live", Some("1".into()), false);
     let kept = stage("kept", Some(dead.to_string()), true);
     let unowned = stage("unowned", None, false);
+    // a verified download a quit left is resume's to take up or remove
+    let waiting = stage("waiting", Some(dead.to_string()), false);
+    fs::write(waiting.join(crate::stage::READY), "{}").unwrap();
     let other = parent.path().join("unrelated");
     fs::create_dir(&other).unwrap();
     assert_eq!(crate::stage::cleanup(parent.path()), 2);
     assert!(!mine.exists() && !gone.exists());
-    assert!(live.exists() && kept.exists() && unowned.exists() && other.exists());
+    assert!(live.exists() && kept.exists() && unowned.exists() && waiting.exists() && other.exists());
     assert_eq!(crate::stage::cleanup(&parent.path().join("missing")), 0);
     assert!(crate::stage::alive(0));
     assert!(crate::stage::alive(u32::MAX));

@@ -16,6 +16,9 @@
 //!   this installation at once, in the background, the button showing how far. Offline or rate-limited, nothing is
 //!   shown and the next check tries again; another failure (a bad checksum, no permission, a full disk) shows Update
 //!   failed, and the next check or a press tries again.
+//! - **A quit before the press** ([`Flow`]'s drop): the verified download stays on disk, and the next start takes it up
+//!   again once it is checked again and its digest confirmed against the release's `SHA256SUMS` ([`taken_up`]),
+//!   showing Restart to update without asking GitHub's API.
 //! - **A Nix install** ([`teams_update::NixInstall`]): the check runs as for any release, but nothing is downloaded.
 //!   The button says Update available, its tooltip gives the command that updates this kind of Nix install, and its
 //!   press copies that command ([`teams_ui::update::UpdateStatus::Manual`]).
@@ -37,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, Global, SharedString, Task};
 use teams_ui::update::{self as button, Holds, UpdateStatus};
-use teams_update::{Error, Installation, Places, Prepared, Release, Restart, Source, Version};
+use teams_update::{Error, Installation, Places, Prepared, Release, Restart, Resumed, Source, Version};
 
 use crate::accounts_file::PersonalPaths;
 
@@ -121,6 +124,14 @@ struct Flow {
 
 impl Global for Flow {}
 
+impl Drop for Flow {
+    fn drop(&mut self) {
+        if let Some(prepared) = self.prepared.take() {
+            prepared.park();
+        }
+    }
+}
+
 /// What [`start`] is handed.
 pub struct Started {
     pub updater: Updater,
@@ -142,12 +153,15 @@ pub fn start(started: Started, cx: &mut App) {
         quit,
         first_check,
     } = started;
-    let installation = updater.installation.clone();
-    cx.background_spawn(async move {
-        let removed = installation.cleanup_stale();
-        if removed > 0 {
-            log::info!("updates: {removed} earlier update stage(s) removed");
-        }
+    let (installation, current, source) = (
+        updater.installation.clone(),
+        updater.current,
+        updater.source.clone(),
+    );
+    let resuming = cx.background_spawn(async move { taken_up(&installation, current, &source) });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let found = resuming.await;
+        cx.update(|cx| resumed(found, cx));
     })
     .detach();
     button::on_press(Rc::new(press), cx);
@@ -165,6 +179,51 @@ pub fn start(started: Started, cx: &mut App) {
         deferrals: 0,
         checks,
     });
+}
+
+/// What an earlier run's update left ([`Installation::resume`]), its download offered only once its digest is confirmed
+/// as the release's, removed when the release lists another; one that can't be confirmed now stays on disk for the
+/// next start.
+fn taken_up(installation: &Installation, current: Version, source: &Source) -> Resumed {
+    let mut found = installation.resume(current);
+    if let Some(mut prepared) = found.prepared.take() {
+        match source.confirm(&mut prepared) {
+            Ok(true) => found.prepared = Some(prepared),
+            Ok(false) => found.dropped.push(format!(
+                "{} isn't the release's download",
+                prepared.version()
+            )),
+            Err(error) => {
+                log::info!("updates: the earlier run's download waits for the next start: {error}");
+                prepared.park();
+            }
+        }
+    }
+    found
+}
+
+/// What an earlier run's update left: its stages removed, and its verified download, when one waits, offered for its
+/// restart, unless a download of this run went first.
+fn resumed(found: Resumed, cx: &mut App) {
+    if found.removed > 0 {
+        log::info!("updates: {} earlier update stage(s) removed", found.removed);
+    }
+    for why in &found.dropped {
+        log::info!("updates: an earlier run's download wasn't kept: {why}");
+    }
+    let Some(prepared) = found.prepared else {
+        return;
+    };
+    let flow = cx.global_mut::<Flow>();
+    if flow.busy || flow.prepared.is_some() || flow.installed.is_some() {
+        // this run's own download went first; if it fails, the next start still has this one
+        prepared.park();
+        return;
+    }
+    let shown = version(prepared.version());
+    log::info!("updates: {shown}, downloaded by an earlier run, is verified and confirmed");
+    flow.prepared = Some(prepared);
+    button::set_status(UpdateStatus::Ready(shown), cx);
 }
 
 /// The checks that run by themselves: the first after `first`, then one each [`EVERY`].
@@ -286,7 +345,8 @@ fn manual(version: Version, install: teams_update::NixInstall) -> UpdateStatus {
     }
 }
 
-/// The button's press: the install of the download, or a new try of a download that failed.
+/// The button's press: the install of the download, or a new try of a download that failed; with no release known
+/// (an earlier run's download that failed to install), a check.
 fn press(cx: &mut App) {
     let Some(flow) = cx.try_global::<Flow>() else {
         return;
@@ -298,10 +358,12 @@ fn press(cx: &mut App) {
         restart_when_ready(cx);
     } else if flow.prepared.is_some() {
         install(cx);
-    } else if let Some(release) = flow.release.clone()
-        && !limited(cx)
-    {
-        download(release, cx);
+    } else if let Some(release) = flow.release.clone() {
+        if !limited(cx) {
+            download(release, cx);
+        }
+    } else if let Some(checking) = check(cx) {
+        checking.detach();
     }
 }
 

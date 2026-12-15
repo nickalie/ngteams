@@ -56,6 +56,16 @@ impl Source {
             .map_err(|error| short_of_space(error, release.size, &parent))?;
         let candidate = ready(installation.format, &asset, work.path(), release.version)
             .map_err(|error| short_of_space(error, release.size * 3, &parent))?;
+        let record = crate::stage::Ready {
+            version: release.version.to_string(),
+            candidate: candidate
+                .strip_prefix(work.path())
+                .map_err(|_| error("The update was readied outside its stage. Nothing was changed."))?
+                .to_path_buf(),
+            sha256: expected.clone(),
+            identity: hex(&Sha256::digest(&identity)),
+        };
+        crate::stage::mark_ready(work.path(), &record)?;
         Ok(Prepared {
             installation: installation.clone(),
             work: Some(work),
@@ -63,11 +73,12 @@ impl Source {
             sha256: expected,
             identity,
             version: release.version,
+            confirmed: true,
         })
     }
 
     /// A small file of the release (its checksums).
-    fn fetch(&self, url: &str) -> Result<Vec<u8>, Error> {
+    pub(crate) fn fetch(&self, url: &str) -> Result<Vec<u8>, Error> {
         let mut response = self.agent.get(url).call()?;
         expect_ok(&mut response)?;
         bounded(
@@ -207,7 +218,7 @@ fn unpack_zip(asset: &Path, into: &Path) -> Result<(), Error> {
 /// An unpacked app bundle is the release it should be: the macOS app's marker, `version` as its identity, its
 /// programs, and a code signature that verifies over the whole bundle.
 #[cfg(target_os = "macos")]
-fn validate_app(candidate: &Path, version: Version) -> Result<(), Error> {
+pub(crate) fn validate_app(candidate: &Path, version: Version) -> Result<(), Error> {
     validate_release(candidate, version, Format::MacApp, &APP_PROGRAMS, "app")?;
     let verified = std::process::Command::new("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict"])

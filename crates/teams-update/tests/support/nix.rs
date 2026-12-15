@@ -161,6 +161,7 @@ fn a_nix_install_never_downloads_an_update() {
         candidate: home.path().join("candidate"),
         sha256: String::new(),
         version: version("0.1.0.143"),
+        confirmed: true,
     };
     assert_eq!(prepared.install().unwrap_err().to_string(), crate::NIX_UPDATES);
 }

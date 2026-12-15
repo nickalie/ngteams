@@ -11,6 +11,8 @@ mod macos;
 mod nix;
 #[cfg(unix)]
 mod parts;
+#[cfg(unix)]
+mod resume;
 mod setup;
 
 use std::path::{Path, PathBuf};
