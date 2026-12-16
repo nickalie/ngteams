@@ -12,7 +12,16 @@
 //! - muted: a stays muted over a restart and an unmute is heard.
 //! - a long outage: the call mutes a, a's speaker comes back by itself, and an unmute is heard.
 //!
-//! Screenshots go to `target/ui-shots/pipewire-restart-*.png`. Without weston 15, niri, `dbus-daemon`, PipeWire or
+//! The `late-start` scenario stops a's PipeWire before a starts, as a desktop whose sound system starts after the app:
+//!
+//! - a's window and chat list come while the server is away; the chat offers no call, the calls are unavailable with
+//!   no device listed, and Settings → Calls and devices warns that calls come by themselves.
+//! - the server starts with no restart of the app: the warning goes, the list comes with the remembered USB microphone
+//!   chosen, and the chat offers a call again.
+//! - b calls a: a's ringtone plays; a answers, b hears a's USB microphone and a hears b.
+//!
+//! `NGTEAMS_RESTART_SCENARIO=restart` or `late-start` runs one. Screenshots go to
+//! `target/ui-shots/pipewire-restart-*.png` and `target/ui-shots/pipewire-late-start-*.png`. Without weston 15, niri, `dbus-daemon`, PipeWire or
 //! WirePlumber it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -38,7 +47,7 @@ use teams_auth::token::TokenError;
 use teams_core::account::web_client_info;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts, Push};
 use teams_core::{CallMedia, CallParts, Identity, Outbox, Relay};
-use teams_media::devices::catalog::{DeviceDirectory, DeviceKind};
+use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceStatus};
 use teams_media::devices::pipewire::Reach;
 use teams_media::devices::{SAMPLE_RATE, wav};
 use teams_media::processing::ProcessingConfig;
@@ -53,7 +62,7 @@ use teams_trouter::{CallStack, Options, Trouter, TrouterCredentials};
 use teams_ui::Desktop;
 use teams_ui::SettingsFile;
 use teams_ui::settings::Settings;
-use teams_ui::settings_view::Page;
+use teams_ui::settings_view::{MEDIA_UNAVAILABLE_UNTIL_SOUND, Page, media_unavailable_text};
 use teams_ui::view::Root;
 use tokio::sync::broadcast;
 use ui_sandbox::input::{Modifier, VirtualInput};
@@ -71,6 +80,7 @@ const SKYPE_ENV: &str = "NGTEAMS_RESTART_SKYPE";
 const DIR_ENV: &str = "NGTEAMS_RESTART_DIR";
 /// The microphone the child's settings remember from an earlier run; unset: none.
 const MICROPHONE_ENV: &str = "NGTEAMS_RESTART_MICROPHONE";
+const SCENARIO_ENV: &str = "NGTEAMS_RESTART_SCENARIO";
 /// The sandbox file the parent writes one ask to ([`AppUnderTest::ask`]); the child answers `did <ask>`.
 const ASK: &str = "ask";
 const STARTUP: Duration = Duration::from_secs(120);
@@ -135,16 +145,31 @@ fn sandbox_options(tone: Tone) -> SandboxOptions {
     }
 }
 
+type Scenario = fn(&World, &mut Apps, &mut Sandbox, &Sandbox) -> SandboxResult;
+
 fn parent() -> SandboxResult {
-    let Some(mut a_box) = sandbox_or_skip("ngteams pipewire restart", &sandbox_options(A_TONE))? else {
-        return Ok(());
-    };
-    let Some(b_box) = sandbox_or_skip("ngteams pipewire restart", &sandbox_options(B_TONE))? else {
-        return Ok(());
-    };
+    let chosen = std::env::var(SCENARIO_ENV).unwrap_or_default();
+    let scenarios: [(&str, Scenario); 2] = [("restart", restart), ("late-start", late_start)];
+    for (name, scenario) in scenarios {
+        if !chosen.is_empty() && chosen != name {
+            continue;
+        }
+        let Some(mut a_box) = sandbox_or_skip("ngteams pipewire restart", &sandbox_options(A_TONE))? else {
+            return Ok(());
+        };
+        let Some(b_box) = sandbox_or_skip("ngteams pipewire restart", &sandbox_options(B_TONE))? else {
+            return Ok(());
+        };
+        run(&mut a_box, &b_box, scenario)?;
+        say(&format!("pipewire restart: {name}: ok"));
+    }
+    Ok(())
+}
+
+fn run(a_box: &mut Sandbox, b_box: &Sandbox, scenario: Scenario) -> SandboxResult {
     let world = World::start()?;
     let mut apps = Apps::default();
-    if let Err(error) = scenario(&world, &mut apps, &mut a_box, &b_box) {
+    if let Err(error) = scenario(&world, &mut apps, a_box, b_box) {
         let a = apps
             .a
             .as_mut()
@@ -161,12 +186,11 @@ fn parent() -> SandboxResult {
         .into());
     }
     if let Some(a) = apps.a.take() {
-        a.quit(&a_box)?;
+        a.quit(a_box)?;
     }
     if let Some(b) = apps.b.take() {
-        b.quit(&b_box)?;
+        b.quit(b_box)?;
     }
-    say("pipewire restart: ok");
     Ok(())
 }
 
@@ -247,10 +271,13 @@ struct AppUnderTest {
 /// What the app's models say ([`answer`]).
 #[derive(Debug, PartialEq, Eq)]
 struct Probe {
+    button: String,
     media: String,
     devices: usize,
+    usb: bool,
     microphone: String,
     setting: String,
+    warning: String,
 }
 
 impl AppUnderTest {
@@ -324,10 +351,13 @@ impl AppUnderTest {
                 .to_owned()
         };
         Ok(Probe {
+            button: field("button"),
             media: field("media"),
             devices: field("devices").parse().unwrap_or_default(),
+            usb: field("usb") == "true",
             microphone: field("microphone"),
             setting: field("setting"),
+            warning: field("warning"),
         })
     }
 
@@ -664,12 +694,13 @@ fn start_server(sandbox: &mut Sandbox) -> SandboxResult<AddedNode> {
 
 // --- the scenario ---
 
-fn scenario(world: &World, apps: &mut Apps, a_box: &mut Sandbox, b_box: &Sandbox) -> SandboxResult {
+fn restart(world: &World, apps: &mut Apps, a_box: &mut Sandbox, b_box: &Sandbox) -> SandboxResult {
     let usb = plug_in_usb(a_box)?;
     apps.a = Some(AppUnderTest::start(a_box, world, Alias::A, Some(USB_MIC))?);
     apps.b = Some(AppUnderTest::start(b_box, world, Alias::B, None)?);
     let usb = restarted_with_no_call(apps.a()?, a_box, usb)?;
-    rings_and_joins(apps, a_box, b_box)?;
+    rings_and_joins(apps, a_box, b_box, "after the restart")?;
+    shot_of(a_box, "pipewire-restart-call.png", true)?;
     let usb = restarted_in_the_call(world, apps.a()?, a_box, b_box, usb)?;
     let usb = restarted_muted(apps.a()?, a_box, b_box, usb)?;
     let _usb = long_outage(apps.a()?, a_box, b_box, usb)?;
@@ -702,8 +733,8 @@ fn restarted_with_no_call(a: &mut AppUnderTest, a_box: &mut Sandbox, usb: AddedN
     Ok(usb)
 }
 
-/// b calls a after a's restart: a's ringtone plays; a answers, b hears a's USB microphone and a hears b.
-fn rings_and_joins(apps: &mut Apps, a_box: &Sandbox, b_box: &Sandbox) -> SandboxResult {
+/// b calls a after a's server came (`when`): a's ringtone plays; a answers, b hears a's USB microphone and a hears b.
+fn rings_and_joins(apps: &mut Apps, a_box: &Sandbox, b_box: &Sandbox, when: &str) -> SandboxResult {
     let a_speaker = recording(a_box)?;
     let silent = wait_until(WAIT, || level(&a_speaker).ok().filter(|level| *level < SILENT_RMS));
     say(&format!("a's speaker before the ring: {silent:?}"));
@@ -717,7 +748,7 @@ fn rings_and_joins(apps: &mut Apps, a_box: &Sandbox, b_box: &Sandbox) -> Sandbox
     apps.a()?.trace.wait_for("call-banner", "shown")?;
     let ringing = wait_until(WAIT, || level(&a_speaker).ok().filter(|level| *level > RINGING_RMS));
     let ringing = ringing.ok_or_else(|| format!("a's ringtone isn't heard (at {:?})", level(&a_speaker).ok()))?;
-    say(&format!("a's ringtone after the restart: level {ringing:.4}"));
+    say(&format!("a's ringtone {when}: level {ringing:.4}"));
     let notification = call_notification(a_box)?;
     a_box.bus().invoke_action(notification, "answer")?;
     apps.a()?.in_call(&["incoming", "connected"])?;
@@ -726,10 +757,9 @@ fn rings_and_joins(apps: &mut Apps, a_box: &Sandbox, b_box: &Sandbox) -> Sandbox
         &recording(b_box)?,
         USB_TONE.hz,
         A_TONE.hz,
-        "b hears a's chosen USB microphone after the restart",
+        &format!("b hears a's chosen USB microphone {when}"),
     )?;
-    hears(&a_speaker, B_TONE.hz, "a hears b after the restart")?;
-    shot_of(a_box, "pipewire-restart-call.png", true)?;
+    hears(&a_speaker, B_TONE.hz, &format!("a hears b {when}"))?;
     Ok(())
 }
 
@@ -819,6 +849,68 @@ fn long_outage(a: &mut AppUnderTest, a_box: &mut Sandbox, b_box: &Sandbox, usb: 
         "b hears a's USB microphone after a long outage and an unmute",
     )?;
     Ok(usb)
+}
+
+// --- the late start ---
+
+/// a starts while its PipeWire is away; the server starts later, and the calls come with no restart of the app.
+fn late_start(world: &World, apps: &mut Apps, a_box: &mut Sandbox, b_box: &Sandbox) -> SandboxResult {
+    a_box.pipewire_mut().ok_or("no PipeWire")?.stop();
+    say("a's PipeWire stopped before a starts");
+    apps.a = Some(AppUnderTest::start(a_box, world, Alias::A, Some(USB_MIC))?);
+    say("a's window and chat list came while its PipeWire is away");
+    apps.b = Some(AppUnderTest::start(b_box, world, Alias::B, None)?);
+    apps.b()?.trace.wait_for("calling", "registered")?;
+    waits_for_the_server(apps.a()?, a_box)?;
+    let _usb = start_server(a_box)?;
+    calls_come(apps.a()?, a_box)?;
+    rings_and_joins(apps, a_box, b_box, "after the late start")?;
+    shot_of(a_box, "pipewire-late-start-call.png", true)?;
+    let mut a_keys = a_box.input()?;
+    ctrl_shift(&mut a_keys, 'h')?;
+    apps.a()?.in_call(&["ended", "hung-up"])?;
+    apps.b()?.in_call(&["ended", "remote"])?;
+    Ok(())
+}
+
+/// While the server is away: the chat offers no call, the calls are unavailable with no device, and the Calls page
+/// warns that calls come by themselves. The Calls page stays open for [`calls_come`].
+fn waits_for_the_server(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult {
+    a.main_window_active()?;
+    a.probe_until(a_box, "calls unavailable while the server is away", |probe| {
+        probe.media == "Unavailable"
+    })?;
+    thread::sleep(QUIET_FOR);
+    let waiting = a.probe(a_box)?;
+    say(&format!("a while its server is away: {waiting:?}"));
+    if waiting.media != "Unavailable" || waiting.devices != 0 || waiting.button != "none" || waiting.warning != "sound"
+    {
+        return Err(format!("a while its server is away: {waiting:?}").into());
+    }
+    shot_of(a_box, "pipewire-late-start-chat-waiting.png", true)?;
+    a.ask(a_box, "calls")?;
+    a.trace.next_where("a's settings opened", |line| {
+        line["view"] == "settings" && line["change"] == "opened"
+    })?;
+    shot_of(a_box, "pipewire-late-start-settings-waiting.png", true)
+}
+
+/// The server came: the warning goes and the list comes with the remembered USB microphone chosen, on the Calls page
+/// that stayed open; then the chat offers a call again.
+fn calls_come(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult {
+    let ready = a.probe_until(a_box, "the devices after the late start", |probe| {
+        probe.media == "Ready" && probe.usb && probe.microphone == USB_MIC
+    })?;
+    if ready.setting != USB_MIC || ready.warning != "none" {
+        return Err(format!("a's settings after the late start: {ready:?}").into());
+    }
+    shot_of(a_box, "pipewire-late-start-settings-ready.png", true)?;
+    a.ask(a_box, "chat")?;
+    a.main_window_active()?;
+    a.probe_until(a_box, "the call button after the late start", |probe| {
+        probe.button == "call"
+    })?;
+    shot_of(a_box, "pipewire-late-start-chat-ready.png", true)
 }
 
 // --- the children ---
@@ -1007,8 +1099,9 @@ fn after_frames(window: &gpui::Window, frames: usize, done: impl FnOnce(&mut gpu
 }
 
 /// Each ask the parent writes to `trigger` (`<n> <ask>`), answered with `did <n> <ask>` and what it read: `calls`
-/// (Settings → Calls and devices, as the rail's Settings opens it), `chat` (the a–b chat), `probe` (the media's
-/// status, the devices listed, the microphone chosen and the one the settings keep), `quit`.
+/// (Settings → Calls and devices, as the rail's Settings opens it), `chat` (the a–b chat), `probe` (the chat's call
+/// button, the media's status, the devices listed, if the USB microphone is listed, the microphone chosen, the one the
+/// settings keep, and the Calls page's warning: `sound`, `restart` or `none`), `quit`.
 fn answer_asks(desktop: gpui::Entity<Desktop>, directory: Arc<dyn DeviceDirectory>, trigger: PathBuf, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
@@ -1031,16 +1124,6 @@ fn answer_asks(desktop: gpui::Entity<Desktop>, directory: Arc<dyn DeviceDirector
 
 fn answer(desktop: &gpui::Entity<Desktop>, directory: &dyn DeviceDirectory, what: &str, cx: &mut App) -> String {
     let settings = desktop.read(cx).settings().clone();
-    if what == "probe" {
-        let model = settings.read(cx);
-        return format!(
-            "media={:?} devices={} microphone={} setting={}",
-            model.media_status(),
-            model.devices().map_or(0, |list| list.all().len()),
-            directory.chosen(DeviceKind::Microphone).unwrap_or_default(),
-            model.settings().microphone.clone().unwrap_or_default(),
-        );
-    }
     let Some(window) = desktop.read(cx).window() else {
         return "no-window".to_owned();
     };
@@ -1059,8 +1142,27 @@ fn answer(desktop: &gpui::Entity<Desktop>, directory: &dyn DeviceDirectory, what
         match what {
             "calls" => shell.update(cx, |shell, cx| shell.open_settings_page(Page::Calls, window, cx)),
             "chat" => shell.update(cx, |shell, cx| shell.open_chat(AB_CHAT.to_owned(), window, cx)),
+            "probe" => answer = probe_line(shell.read(cx).call_button(cx), settings.read(cx), directory),
             _ => "unknown".clone_into(&mut answer),
         }
     });
     answer
+}
+
+/// The probe's answer ([`answer_asks`]); the Calls page shows its warning when the media is unavailable.
+fn probe_line(button: &str, model: &teams_ui::SettingsModel, directory: &dyn DeviceDirectory) -> String {
+    let media = model.media_status();
+    let warning = match media {
+        DeviceStatus::Unavailable if media_unavailable_text() == MEDIA_UNAVAILABLE_UNTIL_SOUND => "sound",
+        DeviceStatus::Unavailable => "restart",
+        DeviceStatus::Preparing | DeviceStatus::Ready => "none",
+    };
+    let listed = model.devices().map_or(&[][..], |list| list.all());
+    format!(
+        "button={button} media={media:?} devices={} usb={} microphone={} setting={} warning={warning}",
+        listed.len(),
+        listed.iter().any(|device| device.name == USB_MIC),
+        directory.chosen(DeviceKind::Microphone).unwrap_or_default(),
+        model.settings().microphone.clone().unwrap_or_default(),
+    )
 }
