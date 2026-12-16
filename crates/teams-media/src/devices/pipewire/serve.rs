@@ -343,6 +343,10 @@ impl State {
     }
 }
 
+/// Why a connection ended before its first listing: [`Turn::Lost`] comes from the server's error or from the tick's
+/// [`ANSWER_WAIT`].
+const UNLISTED: &str = "the server went away or didn't answer before it listed its devices";
+
 /// A new connection to the server, with the client config it takes; or why there is none.
 pub(super) type Reconnect = Box<dyn Fn() -> Result<(OwnedFd, Option<PathBuf>), String> + Send>;
 
@@ -351,7 +355,7 @@ pub(super) type Reconnect = Box<dyn Fn() -> Result<(OwnedFd, Option<PathBuf>), S
 pub(super) enum Started {
     /// The server listed its devices.
     Listed,
-    /// The server isn't there, or went away before it listed its devices: the loop dials it again.
+    /// The server isn't there, or went away or didn't answer before it listed its devices: the loop dials it again.
     Away,
     /// The loop couldn't start, or a connection that isn't made again ended: why.
     Failed(String),
@@ -461,7 +465,7 @@ impl Session<'_> {
                 Some(Turn::Ready) => self.ready(),
                 Some(Turn::Lost) if self.reconnect.is_some() => self.lost(),
                 Some(Turn::Lost) if !self.listed => {
-                    return Err("the server went away before it listed its devices".to_owned());
+                    return Err(UNLISTED.to_owned());
                 }
                 Some(Turn::Lost | Turn::Quit) | None => return Ok(()),
             }
@@ -493,7 +497,7 @@ impl Session<'_> {
     fn lost(&mut self) {
         if !self.listed {
             self.not_yet();
-            self.failed("the server went away before it listed its devices".to_owned());
+            self.failed(UNLISTED.to_owned());
         }
         let mut state = self.state.borrow_mut();
         if state.away.is_none() && self.listed {

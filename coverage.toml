@@ -642,7 +642,7 @@ reason = "Linux-only PipeWire registry and default-device watcher, reached throu
 context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "815d547b054ef2439d34bd56a63659cacbb98373857da15eee7011f2d3e66db7" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/serve.rs"]
-sha256 = "65499e05ced7a6ce9f62b7c5581bfc68a65fe4690584cb2c7d95be5a45c66750"
+sha256 = "ab734b6bc96774d7ce2e450c0130d891ed576ddcf947ce253b97ab999532ea32"
 reason = "Linux-only PipeWire loop-thread command handler, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
 context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "815d547b054ef2439d34bd56a63659cacbb98373857da15eee7011f2d3e66db7" }
 
