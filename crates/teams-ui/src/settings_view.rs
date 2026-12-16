@@ -2073,10 +2073,6 @@ fn problems(model: &SettingsModel) -> Option<AnyElement> {
 
 /// The call devices couldn't be set up this run: what that means and what to do, in a warning box.
 fn media_unavailable() -> AnyElement {
-    #[cfg(target_os = "linux")]
-    let why = tr(MEDIA_UNAVAILABLE_UNTIL_SOUND);
-    #[cfg(not(target_os = "linux"))]
-    let why = tr(MEDIA_UNAVAILABLE);
     warning_box(
         "media-status",
         [
@@ -2084,7 +2080,7 @@ fn media_unavailable() -> AnyElement {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(tr("Calls aren't available"))
                 .into_any_element(),
-            div().child(why).into_any_element(),
+            div().child(tr(media_unavailable_text())).into_any_element(),
         ],
     )
 }
@@ -2094,10 +2090,21 @@ pub const MEDIA_UNAVAILABLE: &str = "The app couldn't set up your microphone, sp
                                      answer calls. Restart the app to try again. Chats work as usual.";
 
 /// What the Calls page says on Linux, where the app sets the devices up by itself once the sound system (PipeWire)
-/// starts.
+/// starts; a restart is still the way after other failures.
 pub const MEDIA_UNAVAILABLE_UNTIL_SOUND: &str = "The app couldn't set up your microphone, speaker and camera, so you \
                                                  can't make or answer calls. Calls become available by themselves \
-                                                 once your sound system is running. Chats work as usual.";
+                                                 once your sound system is running. If they don't, restart the app. \
+                                                 Chats work as usual.";
+
+/// What the Calls page says on this platform when the call devices couldn't be set up.
+#[must_use]
+pub const fn media_unavailable_text() -> &'static str {
+    if cfg!(target_os = "linux") {
+        MEDIA_UNAVAILABLE_UNTIL_SOUND
+    } else {
+        MEDIA_UNAVAILABLE
+    }
+}
 
 /// Whether `window` is narrow: the settings' page column shows its icons alone, a page's rows wrap.
 #[must_use]

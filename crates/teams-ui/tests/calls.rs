@@ -6794,13 +6794,15 @@ fn the_calls_page_says_why_calls_are_unavailable_and_offers_no_test_call() {
     draw(cx);
     assert!(drawn(cx, "media-status"), "the warning box");
     assert!(!drawn(cx, "make-test-call"));
+    let why = teams_ui::settings_view::media_unavailable_text();
     assert!(
-        teams_ui::settings_view::MEDIA_UNAVAILABLE.contains("Restart the app"),
-        "what to do"
+        why.contains("restart the app") || why.contains("Restart the app"),
+        "what to do: {why}"
     );
-    assert!(
-        teams_ui::settings_view::MEDIA_UNAVAILABLE_UNTIL_SOUND.contains("by themselves"),
-        "on Linux, nothing to do"
+    assert_eq!(
+        why.contains("by themselves"),
+        cfg!(target_os = "linux"),
+        "only on Linux do they come by themselves: {why}"
     );
     directory.set_status(DeviceStatus::Ready);
     draw(cx);
