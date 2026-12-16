@@ -42,7 +42,8 @@
 //!
 //! **A group chat's running call.** Whether a group chat's call runs is read from its stored call events, which the
 //! engine joins by (`Core::call_runs`, `teams_proto::running_call`), not from the order the events came in: at start
-//! for every stored group chat, and again after each start or end that isn't older history. [`Calls`] is told
+//! for every stored group chat and again once hidden calls show (their devices came), and after each start or end
+//! that isn't older history. [`Calls`] is told
 //! ([`Calls::posted_running`]) and the chat's header offers Join while it runs, as Teams' does. Only a read after an
 //! end clears it: a start whose read says otherwise leaves what an invitation named.
 //!
@@ -324,6 +325,8 @@ pub struct MeetingAlert {
     ended: HashSet<(String, String)>,
     /// The reads of the group chats' running calls.
     running: HashMap<String, RunningRead>,
+    /// Whether the calls showed when last seen: once they show again, the running calls are read again.
+    calls_shown: bool,
     /// The last id given to a banner only the window's card shows.
     next_local: u32,
     /// The last banner's place in their order.
@@ -360,7 +363,7 @@ impl MeetingAlert {
             FeedEvent::MeetingPushed(start) => this.pushed(start, cx),
             _ => {}
         });
-        let calls = cx.observe(&models.calls, |this: &mut Self, _, cx| this.close_joined(cx));
+        let calls = cx.observe(&models.calls, |this: &mut Self, _, cx| this.calls_changed(cx));
         NotificationRules::ask(&models.notifications, &core, &models.status, cx);
         let this = Self {
             core,
@@ -375,6 +378,7 @@ impl MeetingAlert {
             ends: HashMap::new(),
             ended: HashSet::new(),
             running: HashMap::new(),
+            calls_shown: models.calls.read(cx).shows(),
             next_local: LOCAL_IDS,
             next_seq: 0,
             _feed: feed,
@@ -575,7 +579,7 @@ impl MeetingAlert {
         }
     }
 
-    /// Reads whether each stored group chat's call runs, as the alert starts.
+    /// Reads whether each stored group chat's call runs, as the alert starts or the calls show again.
     fn read_all_running(&self, cx: &mut Context<Self>) {
         let core = Arc::clone(&self.core);
         cx.spawn(async move |this, cx: &mut AsyncApp| {
@@ -863,6 +867,17 @@ impl MeetingAlert {
                 .record(&TraceLine::new("meeting-notification", "closed").conversation(conversation));
             self.close(id, cx);
         }
+    }
+
+    /// The calls changed: a banner of the call joined closes, and calls shown again (their devices came) learn which
+    /// group chats' calls run, as none was told while they were hidden.
+    fn calls_changed(&mut self, cx: &mut Context<Self>) {
+        let shown = self.calls.read(cx).shows();
+        if shown && !self.calls_shown {
+            self.read_all_running(cx);
+        }
+        self.calls_shown = shown;
+        self.close_joined(cx);
     }
 
     /// Closes the banner of the call the account is in now, if one shows.

@@ -758,7 +758,7 @@ reason = "macOS-only menu bar, Dock reopen, AppKit terminate routing and the use
 [unmapped_sources."crates/teams-ui/src/meeting_alert/tests.rs"]
 sha256 = "baffb6f4158dd5fb7ee14de9a669c0a4e05548406bbd6d8e3497ad7e30132def"
 reason = "unit-test module included only by meeting_alert.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-ui/src/meeting_alert.rs" = "2b228491f39c158b5a64a4ba5168410f2706c7b2d835badbba5d77e1f5a0cde3" }
+context = { "crates/teams-ui/src/meeting_alert.rs" = "f294624b3d82e23b0efbc98bb2a487c028f012334451b9c505ba5e30e6338fd3" }
 
 [unmapped_sources."crates/teams-ui/src/notify/rules/tests.rs"]
 sha256 = "cea3feac6dc770dd6a6cb41536c775a839890be015a15d8d1482b24b1707918d"

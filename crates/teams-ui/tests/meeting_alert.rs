@@ -5,7 +5,7 @@
 //! show none, "Mute all" still shows one; it and its window card go after the dismiss time; its Join and its body ask the desktop to go in or to open the chat; the call's end (or an end naming no
 //! call) closes it, however late it comes, even while the banner is being shown and when the store held it before a
 //! restart, while another call's end leaves it; the chat's header offers Join as its stored call events say, after a
-//! restart and whatever order a catch-up brings them in. Every id and name is made up.
+//! restart, once the call devices come and whatever order a catch-up brings them in. Every id and name is made up.
 
 // test code throughout (its helpers unwrap like the tests do)
 #![cfg(test)]
@@ -29,6 +29,7 @@ use teams_core::{
     CalendarEvent, ChannelEventRef, Event, EventKind, EventResponse, EventTime, MeetingInfo, MessageChange, ShowAs,
     Source,
 };
+use teams_media::devices::catalog::{DeviceStatus, FixedDirectory};
 use teams_proto::NotificationSettings;
 use teams_store::{Applied, ConversationKind, Member, Message};
 use teams_ui::ViewTrace;
@@ -53,6 +54,15 @@ struct Alerting {
     written: Written,
     /// The server not handed in yet (`start_without_server`).
     late: Option<Arc<dyn NotificationServer>>,
+}
+
+/// What comes only after the alert started.
+enum After {
+    Nothing,
+    /// The notification server, handed in by [`Alerting::hand_server`].
+    Server,
+    /// The call devices, ready once this directory says so.
+    Devices(Arc<FixedDirectory>),
 }
 
 /// Teams' defaults with "Meet now start notifications" on, as most tests here need it.
@@ -201,16 +211,26 @@ impl Alerting {
 
     /// The alert with no server until [`Self::hand_server`], as the app's desktop hands it in once its bus is up.
     fn start_without_server(settings: Settings) -> Self {
-        Self::start_on(settings, None, Vec::new(), true)
+        Self::start_on(settings, None, Vec::new(), After::Server)
     }
 
     /// The alert over a store that holds `stored` already, its banners held back by `gate`.
     fn start_over(settings: Settings, gate: Option<Arc<Gate>>, stored: Vec<Message>) -> Self {
-        Self::start_on(settings, gate, stored, false)
+        Self::start_on(settings, gate, stored, After::Nothing)
     }
 
-    fn start_on(settings: Settings, gate: Option<Arc<Gate>>, stored: Vec<Message>, late: bool) -> Self {
+    fn start_on(settings: Settings, gate: Option<Arc<Gate>>, stored: Vec<Message>, after: After) -> Self {
         let rig = Rig::start_with(|cx| Models::with_calls(None, cx));
+        let late = match after {
+            After::Nothing => false,
+            After::Server => true,
+            After::Devices(directory) => {
+                let calls = rig.models.calls.clone();
+                rig.cx
+                    .update(|cx| teams_ui::calls::follow_devices(&calls, directory, cx));
+                false
+            }
+        };
         *rig.core.notification_settings.lock().unwrap() = meet_now_on();
         // connected before the alert starts: it asks for the settings at once
         rig.send(Event::Connected {
@@ -613,6 +633,22 @@ fn the_chat_s_header_offers_join_for_a_meet_now_that_ran_before_a_restart_or_cam
     b.arrive(late, Source::CatchUp);
     assert!(b.joinable(TRIO), "a late start still runs");
     assert_eq!(b.server.shown(), [], "too late for a banner");
+}
+
+#[test]
+fn the_chat_s_header_offers_join_for_a_meet_now_that_ran_before_the_call_devices_came() {
+    let directory = Arc::new(FixedDirectory::default());
+    directory.set_status(DeviceStatus::Unavailable);
+    let a = Alerting::start_on(
+        Settings::default(),
+        None,
+        vec![call_event(TRIO, "1", LAB_B, huddle(LAB_B))],
+        After::Devices(Arc::clone(&directory)),
+    );
+    assert!(!a.joinable(TRIO), "no calls without their devices");
+    directory.set_status(DeviceStatus::Ready);
+    a.rig.cx.run_until_parked();
+    assert!(a.joinable(TRIO), "read again once the calls show");
 }
 
 /// An end of the chat's call `call`; `None`: one naming no call, as the oldest shape's does.
