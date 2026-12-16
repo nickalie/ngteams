@@ -1,7 +1,7 @@
 //! The sandbox's private PipeWire: its tone at the microphone, its recorded speaker, its camera and its loopback,
 //! each through `teams-media`'s PipeWire backend in a client process of the sandbox (`ui-sandbox-media-probe`); a
-//! camera left unread handing over its newest frames; every device saying it is closed once the server goes away,
-//! and opening one then failing at once with `Closed`;
+//! camera left unread handing over its newest frames; every device saying it is closed once the server stays away,
+//! and opening one then failing at once with why (the server is away);
 //! and a run with canaries planted on every PipeWire, Pulse and bus address of the session it inherits, which must
 //! stay silent.
 //!
