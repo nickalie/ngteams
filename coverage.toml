@@ -719,7 +719,7 @@ context = { "crates/teams-auth/src/secrets.rs" = "d79f5f8d38379eeb6bf514ec2115d9
 [unmapped_sources."crates/teams-core/src/calling/off.rs"]
 sha256 = "fd221193af7809788b28a23d903fc4a5d3313bb891a00c8edb6928a774ec18d4"
 reason = "stand-ins of the build without the calls feature (uninhabited types, no reachable body); selected by cfg(not(feature = \"calls\")) in calling.rs, checked by the Android check workflow"
-context = { "crates/teams-core/src/calling.rs" = "2107a51c67e09eb715719da4ac07b5c854eaf85f9ae295ce598d0e8da951d8df" }
+context = { "crates/teams-core/src/calling.rs" = "c47f0a3975beb1e31bb2b141cbd2e2cbf5cfe74046b61542dd057f064bfdde21" }
 
 [unmapped_sources."crates/teams-media/src/processing/no_model.rs"]
 sha256 = "9421580aad9b3249b44360490d7e4c700b518d380cbcc17f95c765b9f4b8c609"
