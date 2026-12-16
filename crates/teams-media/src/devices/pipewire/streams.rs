@@ -15,11 +15,11 @@
 //! device. `node.dont-reconnect` would pin it too, but a stream with it is destroyed when its node goes.
 //!
 //! A stream hands its media to its device through a [`Feed`], gated by its [`Gate`]: a **live** stream feeds the
-//! device and closes its queue when it ends; a stream made to replace it (the device was moved to another node) is
+//! device; a stream made to replace it (the device was moved to another node) is
 //! **pending** until the session manager has linked it, and feeds nothing (a pending speaker plays silence) while the
-//! live one still carries the media; once the loop swaps them, the old one is **retired**: it feeds nothing and
-//! closes nothing on its way out. So a device moved to another node never says it closed, and the media doesn't stop
-//! while the new link is made.
+//! live one still carries the media; once the loop swaps them, the old one is **retired**: it feeds nothing on its way
+//! out. So the media doesn't stop while the new link is made. A stream only says that it ended ([`Gate::has_ended`]):
+//! the loop closes the device's queue ([`super::serve`]), which outlives a stream moved or made again.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -98,7 +98,7 @@ impl Gate {
         self.role.set(Role::Live);
     }
 
-    /// The stream is being replaced: it feeds and closes nothing from now on.
+    /// The stream is being replaced: it feeds nothing from now on.
     pub(super) fn retire(&self) {
         self.role.set(Role::Retired);
     }
@@ -118,7 +118,7 @@ impl Gate {
     }
 }
 
-/// A stream's end of its device's queue: fed only while the stream is live, closed when a live stream ends or goes.
+/// A stream's end of its device's queue, fed only while the stream is live.
 pub(super) struct Feed<T> {
     queue: Queue<T>,
     gate: Rc<Gate>,
@@ -134,25 +134,12 @@ impl<T> Feed<T> {
         self.gate.is_live().then_some(&self.queue)
     }
 
-    /// Takes the stream's new state: it streamed, or it ended (closing a live stream's queue).
+    /// Takes the stream's new state: it streamed, or it ended.
     fn state(&self, new: &StreamState) {
         match new {
             StreamState::Streaming => self.gate.streaming.set(true),
-            StreamState::Error(_) | StreamState::Unconnected => {
-                self.gate.ended.set(true);
-                if self.gate.is_live() {
-                    self.queue.close();
-                }
-            }
+            StreamState::Error(_) | StreamState::Unconnected => self.gate.ended.set(true),
             StreamState::Connecting | StreamState::Paused => {}
-        }
-    }
-}
-
-impl<T> Drop for Feed<T> {
-    fn drop(&mut self) {
-        if self.gate.is_live() {
-            self.queue.close();
         }
     }
 }
@@ -800,7 +787,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::devices::DeviceError;
 
     fn dmabuf_test_frame(fd: i32, chunk: &mut spa::sys::spa_chunk) -> Option<VideoFrame> {
         let data = spa::sys::spa_data {
@@ -889,24 +875,18 @@ mod tests {
     }
 
     #[test]
-    fn a_live_feed_closes_its_queue_when_its_stream_ends_or_goes_and_a_retired_one_never_does() {
+    fn a_feed_tells_its_stream_s_end_and_leaves_the_queue_open() {
         let queue: Queue<u8> = Queue::new(4);
         let gate = Gate::live();
         let feed = Feed::new(queue.clone(), Rc::clone(&gate));
         assert!(feed.live().is_some());
         feed.state(&StreamState::Streaming);
         assert!(gate.has_streamed() && !gate.has_ended());
-        drop(feed);
-        assert!(matches!(queue.recv(Duration::ZERO), Err(DeviceError::Closed)));
-
-        let queue: Queue<u8> = Queue::new(4);
-        let gate = Gate::live();
-        let feed = Feed::new(queue.clone(), Rc::clone(&gate));
+        feed.state(&StreamState::Unconnected);
+        assert!(gate.has_ended());
         gate.retire();
         assert!(feed.live().is_none(), "a retired stream feeds nothing");
-        feed.state(&StreamState::Unconnected);
         drop(feed);
-        assert!(gate.has_ended());
         assert_eq!(queue.recv(Duration::ZERO).unwrap(), None, "still open");
     }
 
@@ -917,11 +897,7 @@ mod tests {
         let feed = Feed::new(queue.clone(), Rc::clone(&gate));
         assert!(feed.live().is_none());
         feed.state(&StreamState::Error("gone".into()));
-        assert_eq!(
-            queue.recv(Duration::ZERO).unwrap(),
-            None,
-            "a pending stream closes nothing"
-        );
+        assert!(gate.has_ended());
         gate.go_live();
         assert!(feed.live().is_some());
     }

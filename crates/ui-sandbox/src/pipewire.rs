@@ -14,6 +14,8 @@
 //!   [`PrivatePipeWire::recording`].
 //! - **Devices plugged in and out** ([`nodes`]): the same thread adds another microphone or speaker while the sandbox
 //!   runs ([`PrivatePipeWire::add_microphone`], [`PrivatePipeWire::add_speaker`]) and removes it again.
+//! - **A restart** ([`PrivatePipeWire::stop`], [`PrivatePipeWire::restart`]): all of it stopped and started again in
+//!   the same place, as the desktop's services are, under the clients that stay.
 //!
 //! Both processes get an environment built from scratch: a home, config dirs and a runtime dir of the sandbox's, no
 //! session bus, and the plugin and module dirs cut down to links to the few the sandbox needs (no ALSA, Bluetooth,
@@ -313,14 +315,13 @@ pub struct PrivatePipeWire {
     /// The session manager, then the server.
     children: Vec<Child>,
     layout: Layout,
+    tools: PipeWireTools,
+    options: PipeWireOptions,
 }
 
 impl Drop for PrivatePipeWire {
     fn drop(&mut self) {
-        self.media.take();
-        for child in self.children.iter_mut().rev() {
-            stop(child);
-        }
+        self.stop();
     }
 }
 
@@ -354,26 +355,56 @@ impl PrivatePipeWire {
             media: None,
             children: Vec::new(),
             layout,
+            tools: tools.clone(),
+            options: options.clone(),
         };
-        pipewire.spawn(&tools.pipewire, &[], "pipewire.log")?;
-        let socket = pipewire.socket();
-        if wait_until(SOCKET_WAIT, || socket.exists().then_some(())).is_none() {
-            return Err(format!("the private PipeWire made no socket: {}", pipewire.logs()).into());
+        pipewire.run()?;
+        Ok(pipewire)
+    }
+
+    /// Stops the camera and recording thread, the session manager and the server, as the desktop's services stopped;
+    /// the nodes added go with them. [`PrivatePipeWire::restart`] starts them again in the same dir.
+    pub fn stop(&mut self) {
+        self.media.take();
+        for mut child in self.children.drain(..).rev() {
+            stop(&mut child);
         }
-        pipewire.spawn(&tools.wireplumber, &["-p", PROFILE], "wireplumber.log")?;
+    }
+
+    /// Stops what still runs and starts the server, the session manager and the camera and recording thread again, at
+    /// the same socket with the same config; the speaker's recording starts anew.
+    ///
+    /// # Errors
+    /// As [`PrivatePipeWire::start`]'s.
+    pub fn restart(&mut self) -> SandboxResult {
+        self.stop();
+        self.run()
+    }
+
+    fn run(&mut self) -> SandboxResult {
+        let (server, manager) = (self.tools.pipewire.clone(), self.tools.wireplumber.clone());
+        let socket = self.socket();
+        // a killed server leaves its socket behind, which would pass for the new one's
+        match fs::remove_file(&socket) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+        self.spawn(&server, &[], "pipewire.log")?;
+        if wait_until(SOCKET_WAIT, || socket.exists().then_some(())).is_none() {
+            return Err(format!("the private PipeWire made no socket: {}", self.logs()).into());
+        }
+        self.spawn(&manager, &["-p", PROFILE], "wireplumber.log")?;
         let helper = media::MediaHelper::start(
             &socket,
-            &pipewire.layout.config.join(client_conf_name()?),
-            &pipewire.recording(),
-            options.camera,
-            options.camera_form,
-            options.screen,
-        );
-        match helper {
-            Ok(helper) => pipewire.media = Some(helper),
-            Err(error) => return Err(format!("{error}: {}", pipewire.logs()).into()),
-        }
-        Ok(pipewire)
+            &self.layout.config.join(client_conf_name()?),
+            &self.recording(),
+            self.options.camera,
+            self.options.camera_form,
+            self.options.screen,
+        )
+        .map_err(|error| format!("{error}: {}", self.logs()))?;
+        self.media = Some(helper);
+        Ok(())
     }
 
     fn spawn(&mut self, program: &Path, args: &[&str], log: &str) -> SandboxResult {

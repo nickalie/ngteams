@@ -6,7 +6,8 @@
 //! in above it becomes the default, and falling back when a chosen device is unplugged; following the system, both moved with a device plugged in above the
 //! system's and back once it is unplugged; the personal build's camera route, through the sandbox's fake camera
 //! portal on the sandbox's bus: granted, denied, and refused outright for a bus outside the sandbox; and a shared
-//! screen's, through its fake screen-cast portal there, cast as niri casts (DMA-BUFs only) or in plain memory.
+//! screen's, through its fake screen-cast portal there, cast as niri casts (DMA-BUFs only) or in plain memory; and
+//! the server stopped and started again under a running client, whose devices, list, choice and calls come back.
 //!
 //! Without `pipewire` and `wireplumber` (and for the portal, the compositors and `dbus-daemon`) the tests say so and
 //! pass, unless `GPUI_SMOKE_REQUIRE=1`. Nothing here plays aloud or opens a real device: the server is a private one
@@ -123,6 +124,23 @@ fn wait_line(running: &mut Running, line: &str) -> SandboxResult {
     Ok(())
 }
 
+/// The running probe's `key=value` lines up to the line `last`.
+fn values_until(running: &mut Running, last: &str) -> HashMap<String, String> {
+    let mut values = HashMap::new();
+    loop {
+        let line = match running.line(PROBE_DEADLINE) {
+            Ok(line) => line,
+            Err(error) => panic!("{}", running.fail(&format!("no {last} line: {error:?}"))),
+        };
+        if let Some((key, value)) = line.split_once('=') {
+            values.insert(key.to_owned(), value.to_owned());
+        }
+        if line == last {
+            return values;
+        }
+    }
+}
+
 fn value<T: std::str::FromStr>(values: &HashMap<String, String>, key: &str) -> T {
     values
         .get(key)
@@ -197,6 +215,84 @@ fn the_devices_are_listed_with_the_system_s_defaults_and_a_device_plugged_in_com
     headset.remove().unwrap();
     let said = probe_values(running, &args).unwrap();
     assert_eq!(said.get("removed").map(String::as_str), Some("1"), "{said:?}");
+}
+
+fn plug_in_usb_microphone(pipewire: &PrivatePipeWire) -> AddedNode {
+    pipewire
+        .add_microphone(
+            spec("sandbox-usb-mic", "USB microphone", DEVICE_PRIORITY - 1_000),
+            Tone {
+                hz: 660.0,
+                amplitude: 0.25,
+            },
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_server_restarted_gives_the_running_client_its_devices_its_list_and_the_choice_back() {
+    let Some(mut private) = private_or_skip("a_server_restarted") else {
+        return;
+    };
+    let usb = plug_in_usb_microphone(&private.pipewire);
+    let args = ["restart", "sandbox-usb-mic", "660"];
+    let mut running = start_probe(&private.pipewire.client_env(), &args).unwrap();
+    wait_line(&mut running, "ready=1").unwrap();
+
+    private.pipewire.stop();
+    // it went with the server: nobody is left to answer its removal
+    std::mem::forget(usb);
+    let away = values_until(&mut running, "away=1");
+    for device in ["microphone", "speaker"] {
+        let why = &away[&format!("away_{device}")];
+        assert!(why.contains("the server is away"), "{device}: {why}");
+        let took: u64 = value(&away, &format!("away_ms_{device}"));
+        assert!(took < 1_000, "the {device}'s open took {took} ms to fail");
+    }
+    private.pipewire.restart().unwrap();
+    let usb = plug_in_usb_microphone(&private.pipewire);
+    wait_line(&mut running, "chosen=sandbox-usb-mic").unwrap();
+    wait_line(&mut running, "resumed=1").unwrap();
+    wait_line(&mut running, "reopened=1").unwrap();
+    thread::sleep(SETTLE);
+    let level = tail_level(&private.pipewire.recording(), 1_000.0);
+    assert!(level > THERE, "the running speaker plays again: {level}");
+
+    private.pipewire.stop();
+    // it went with the server: nobody is left to answer its removal
+    std::mem::forget(usb);
+    wait_line(&mut running, "closed=1").unwrap();
+    let outside = TempDir::new().unwrap();
+    let elsewhere = outside.path().join("pipewire-0");
+    let canary = UnixListener::bind(&elsewhere).unwrap();
+    canary.set_nonblocking(true).unwrap();
+    let socket = private.pipewire.socket();
+    std::os::unix::fs::symlink(&elsewhere, &socket).unwrap();
+    wait_line(&mut running, "outside=1").unwrap();
+    assert_eq!(
+        canary.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "a server outside the sandbox was connected to"
+    );
+    private.pipewire.restart().unwrap();
+    let _usb = plug_in_usb_microphone(&private.pipewire);
+    let said = probe_values(running, &args).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+    assert_eq!(said.get("recovered").map(String::as_str), Some("1"), "{said:?}");
+}
+
+#[test]
+fn a_call_keeps_its_microphone_its_speaker_and_its_mute_over_a_server_restart() {
+    let Some(mut private) = private_or_skip("a_call_keeps_its_microphone") else {
+        return;
+    };
+    let args = ["call-restart"];
+    let mut running = start_probe(&private.pipewire.client_env(), &args).unwrap();
+    wait_line(&mut running, "ready=1").unwrap();
+    private.pipewire.stop();
+    wait_line(&mut running, "away=1").unwrap();
+    private.pipewire.restart().unwrap();
+    let said = probe_values(running, &args).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+    assert_eq!(said.get("resumed").map(String::as_str), Some("1"), "{said:?}");
 }
 
 #[test]

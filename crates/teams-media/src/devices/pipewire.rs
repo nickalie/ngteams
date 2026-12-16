@@ -32,10 +32,15 @@
 //! ([`PipeWireDevices`] starts it and stops it when the last device and handle are gone); libpipewire adds its own
 //! data thread. Frames cross to and from the caller over bounded queues that drop their oldest entries when full: the
 //! microphone keeps the newest [`QUEUED_FRAMES`] and the camera the newest [`QUEUED_VIDEO`] when nobody reads, the
-//! speaker keeps [`SPEAKER_QUEUE`] of audio. A device whose stream ends (it errs or is unlinked, or the server goes
-//! away) reports [`DeviceError::Closed`]: a source once its queue is drained, the speaker at once. Once the server
-//! went away and the loop thread ended, opening a device reports [`DeviceError::Closed`] too. The crate has no
-//! logger: libpipewire's own warnings go to stderr.
+//! speaker keeps [`SPEAKER_QUEUE`] of audio. A device whose stream ends (it errs or is unlinked) reports
+//! [`DeviceError::Closed`]: a source once its queue is drained, the speaker at once. The crate has no logger:
+//! libpipewire's own warnings go to stderr.
+//!
+//! **A server that goes away** (the desktop's PipeWire restarted): the loop thread stays and connects again once the
+//! server is back, to the [`endpoint`] the same reach selects then, checked as the first one was (`serve`). Until
+//! then the list is empty and an open fails within a second. The devices open meanwhile go on once the server is
+//! back, on the device chosen; they report [`DeviceError::Closed`] only when it stays away for long. The portals'
+//! remotes aren't connected again: their devices close, and the next one opened asks the portal for a new remote.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -59,7 +64,7 @@ mod streams;
 
 use crate::queue::Queue;
 use listing::Listing;
-use serve::Command;
+use serve::{Command, Reconnect};
 
 /// Which PipeWire server the caller selects when opening devices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +285,12 @@ fn desktop_endpoint(env: &SessionEnv) -> Result<Endpoint, DeviceError> {
     })
 }
 
+/// A connection to the server `reach` allows in the session `env` describes, and the client config it takes.
+fn dial(reach: Reach, env: &SessionEnv) -> Result<(OwnedFd, Option<PathBuf>), DeviceError> {
+    let endpoint = endpoint(reach, env)?;
+    Ok((UnixStream::connect(&endpoint.socket)?.into(), endpoint.client_conf))
+}
+
 /// Where the selected reach's camera comes from (see the module docs).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CameraRoute {
@@ -389,7 +400,7 @@ fn unescape_address(value: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-/// The PipeWire backend's devices: one connection, on a thread of its own, to the selected server; the
+/// The PipeWire backend's devices: one connection at a time, on a thread of its own, to the selected server; the
 /// camera on it or through the camera portal ([`CameraRoute`]); the devices there are and the user's choice of each
 /// kind ([`DeviceDirectory`]).
 #[derive(Clone)]
@@ -440,14 +451,15 @@ impl PipeWireDevices {
     }
 
     fn connect_routed(reach: Reach, env: &SessionEnv, camera: CameraRoute) -> Result<Self, DeviceError> {
-        let endpoint = endpoint(reach, env)?;
-        let stream = UnixStream::connect(&endpoint.socket)?;
-        let connection = Connection::start(stream.into(), endpoint.client_conf.clone(), Choices::default(), true)?;
+        let (fd, client_conf) = dial(reach, env)?;
+        let session = env.clone();
+        let reconnect: Reconnect = Box::new(move || dial(reach, &session).map_err(|error| error.to_string()));
+        let connection = Connection::start(fd, client_conf.clone(), Choices::default(), Some(reconnect))?;
         Ok(Self {
             connection: Arc::new(connection),
             camera,
             screen: screen_route(reach, env).map_err(|error| error.to_string()),
-            client_conf: endpoint.client_conf,
+            client_conf,
             choices: Arc::default(),
             remotes: Arc::default(),
         })
@@ -460,9 +472,9 @@ impl PipeWireDevices {
     }
 
     /// Asks the loop thread of `connection` for a stream and waits for it. The guard exists from the moment the
-    /// command is sent, so a stream the loop makes after this gave up (a timeout) is closed again right after. A loop
-    /// thread that has ended (the server went away), or ends while this waits, makes it [`DeviceError::Closed`]:
-    /// nobody would ever take the command.
+    /// command is sent, so a stream the loop makes after this gave up (a timeout) is closed again right after. With the
+    /// server away the loop answers why. A loop thread that has ended (a portal's remote, whose server went away), or
+    /// ends while this waits, makes it [`DeviceError::Closed`]: nobody would ever take the command.
     fn open(
         connection: &Arc<Connection>,
         make: impl FnOnce(u64, mpsc::Sender<Result<(), String>>) -> Command,
@@ -500,7 +512,7 @@ impl PipeWireDevices {
                 let remote = portal::open_camera_remote(bus)?;
                 let choices = lock(&self.choices).clone();
                 let started_with = choices.get(DeviceKind::Camera).map(str::to_owned);
-                let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), choices, false)?);
+                let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), choices, None)?);
                 let mut remotes = lock(&self.remotes);
                 remotes.retain(|remote| remote.strong_count() > 0);
                 remotes.push(Arc::downgrade(&connection));
@@ -560,7 +572,7 @@ impl Devices for PipeWireDevices {
             remote,
             self.client_conf.clone(),
             Choices::default(),
-            false,
+            None,
         )?);
         let frames = Queue::new(QUEUED_VIDEO);
         let shared = frames.clone();
@@ -630,8 +642,8 @@ struct Connection {
     commands: Mutex<pipewire::channel::Sender<Command>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     next_id: AtomicU64,
-    /// Set once the loop thread has stopped taking commands (it quit, or the server went away): PipeWire's channel
-    /// keeps taking them, so a send can't tell by itself.
+    /// Set once the loop thread has stopped taking commands (it quit, or a portal's remote went away): PipeWire's
+    /// channel keeps taking them, so a send can't tell by itself.
     ended: Arc<AtomicBool>,
     /// The devices the server holds, as the loop thread last listed them.
     listing: Arc<Listing>,
@@ -647,9 +659,14 @@ impl Drop for EndMark {
 }
 
 impl Connection {
-    /// Starts the loop thread on `fd` with the user's `choices`, and waits until the devices are listed; `realtime`
-    /// for the connection that carries the microphone and speaker (see [`serve::Start::realtime`]).
-    fn start(fd: OwnedFd, client_conf: Option<PathBuf>, choices: Choices, realtime: bool) -> Result<Self, DeviceError> {
+    /// Starts the loop thread on `fd` with the user's `choices`, and waits until the devices are listed; `reconnect`
+    /// for the connection that carries the microphone and speaker (see [`serve::Start::reconnect`]).
+    fn start(
+        fd: OwnedFd,
+        client_conf: Option<PathBuf>,
+        choices: Choices,
+        reconnect: Option<Reconnect>,
+    ) -> Result<Self, DeviceError> {
         let (commands, receiver) = pipewire::channel::channel();
         let (started_tx, started_rx) = mpsc::channel();
         let ended = Arc::new(AtomicBool::new(false));
@@ -662,11 +679,11 @@ impl Connection {
                 let _mark = mark;
                 let start = serve::Start {
                     fd,
-                    client_conf: client_conf.as_deref(),
+                    client_conf,
                     commands: receiver,
                     listing: start_listing,
                     choices,
-                    realtime,
+                    reconnect,
                 };
                 serve::run(start, &started_tx);
             })?;
@@ -776,7 +793,7 @@ struct Speaker {
 
 impl AudioSink for Speaker {
     /// Queues the frame's samples (the oldest dropped beyond [`SPEAKER_QUEUE`]); [`DeviceError::Closed`] once the
-    /// playback stream ended or the server went away.
+    /// playback stream ended or the server stayed away.
     fn play(&mut self, frame: &AudioFrame) -> Result<(), DeviceError> {
         self.queue.extend(frame.samples().iter().copied()).map(drop)
     }

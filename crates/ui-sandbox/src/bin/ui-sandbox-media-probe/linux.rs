@@ -24,6 +24,12 @@
 //! - `switch-speaker <name> <hz> <amplitude> <seconds each>`: the speaker moved to `name` and back while it plays.
 //! - `portal-camera <frames> <seconds>`: the camera through the camera portal on the sandbox's bus.
 //! - `portal-screen <frames> <seconds>`: a shared screen through the screen-cast portal on the sandbox's bus.
+//!
+//! The server stopped and started again by the test meanwhile ([`restart`]):
+//!
+//! - `restart <chosen> <chosen hz>`: the running devices, the list, the choice and new opens over a short and a long
+//!   outage.
+//! - `call-restart`: two calls' sessions over an outage, one muted.
 
 use std::process::ExitCode;
 use std::thread;
@@ -39,6 +45,8 @@ use teams_media::tone::{Tone, ToneGenerator, amplitude_at};
 
 #[path = "choice.rs"]
 mod choice;
+#[path = "restart.rs"]
+mod restart;
 
 type ProbeResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -96,7 +104,7 @@ fn run(args: &[String]) -> ProbeResult {
     }
 }
 
-const USAGE: &str = "usage: mic <seconds> <hz>... | speaker <seconds> <hz> <amplitude> | camera <frames> <seconds> | echo <hz> <amplitude> | camera-late <milliseconds> | ended <seconds> | devices | watch-node <name> <seconds> | follow-mic <system hz> <added hz> <seconds> | switch-mic <name> <system hz> <chosen hz> | pinned-mic <chosen> <chosen hz> <added> <added hz> <seconds> | switch-speaker <name> <hz> <amplitude> <seconds each> | portal-camera <frames> <seconds>";
+const USAGE: &str = "usage: mic <seconds> <hz>... | speaker <seconds> <hz> <amplitude> | camera <frames> <seconds> | echo <hz> <amplitude> | camera-late <milliseconds> | ended <seconds> | devices | watch-node <name> <seconds> | follow-mic <system hz> <added hz> <seconds> | switch-mic <name> <system hz> <chosen hz> | pinned-mic <chosen> <chosen hz> <added> <added hz> <seconds> | switch-speaker <name> <hz> <amplitude> <seconds each> | portal-camera <frames> <seconds> | restart <chosen> <chosen hz> | call-restart";
 
 /// The commands about the devices there are and the user's choice.
 fn choose(devices: &PipeWireDevices, args: &[String]) -> ProbeResult {
@@ -143,6 +151,8 @@ fn choose(devices: &PipeWireDevices, args: &[String]) -> ProbeResult {
             },
             Duration::from_secs_f32(number(args, 4, "seconds")?),
         ),
+        Some("restart") => restart::restart(devices, name()?, number(args, 2, "a frequency")?),
+        Some("call-restart") => restart::call_restart(devices),
         _ => Err(USAGE.into()),
     }
 }
@@ -347,8 +357,8 @@ fn ended(devices: &PipeWireDevices, within: Duration) -> ProbeResult {
     Ok(())
 }
 
-/// How long a device that keeps opening gets to fail (a stream asked for while the loop thread still winds down
-/// opens, and says `closed` later).
+/// How long a device that keeps opening gets to fail (a stream asked for before the loop thread noticed the server's
+/// end opens).
 const REOPEN_WITHIN: Duration = Duration::from_secs(3);
 
 /// Opens a device after its server went away, again while it opens, until an open fails or [`REOPEN_WITHIN`] is

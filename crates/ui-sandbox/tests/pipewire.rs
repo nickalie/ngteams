@@ -431,10 +431,10 @@ fn check_timelines(pipewire: &PrivatePipeWire) -> SandboxResult {
     Ok(())
 }
 
-/// The microphone, the speaker and the camera each say they are closed once the server they stream on goes away, and
-/// opening one after that says so at once (not after the open timeout, as another error).
+/// The microphone, the speaker and the camera each say they are closed once the server they stream on stays away, and
+/// opening one after that says why at once (not after the open timeout).
 #[test]
-fn every_device_says_closed_once_the_server_goes_away() {
+fn every_device_says_closed_once_the_server_stays_away() {
     let Some(private) = private_or_skip("every_device_says_closed", &PipeWireOptions::default()) else {
         return;
     };
@@ -453,9 +453,9 @@ fn every_device_says_closed_once_the_server_goes_away() {
             Some("closed"),
             "{device}: {said:?}"
         );
-        assert_eq!(
-            said.get(&format!("reopened_{device}")).map(String::as_str),
-            Some("closed"),
+        let reopened = said.get(&format!("reopened_{device}")).map_or("", String::as_str);
+        assert!(
+            reopened.contains("the server is away"),
             "{device} opened after the server went away: {said:?}"
         );
         let took: u64 = said

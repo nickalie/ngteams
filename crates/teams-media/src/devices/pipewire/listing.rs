@@ -40,7 +40,7 @@ impl Listing {
     }
 
     /// Keeps `list` and tells the watchers, when it differs from the last.
-    fn publish(&self, list: &DeviceList) {
+    pub(super) fn publish(&self, list: &DeviceList) {
         {
             let mut kept = lock(&self.list);
             if *kept == *list {
