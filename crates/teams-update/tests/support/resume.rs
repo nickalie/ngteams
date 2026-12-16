@@ -16,7 +16,12 @@ fn stages(parent: &Path) -> Vec<PathBuf> {
             entries
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|path| path.file_name().unwrap().to_string_lossy().starts_with(crate::stage::PREFIX))
+                .filter(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(crate::stage::PREFIX)
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -26,7 +31,12 @@ fn stages(parent: &Path) -> Vec<PathBuf> {
 fn archive_prepared(installation: &Installation, release: &str) -> (Prepared, Feed) {
     let feed = Feed::start().unwrap();
     let asset = Format::Archive.asset(version(release));
-    publish(&feed, &format!("v{release}"), &asset, &archive_bytes(release, |_| {}).unwrap());
+    publish(
+        &feed,
+        &format!("v{release}"),
+        &asset,
+        &archive_bytes(release, |_| {}).unwrap(),
+    );
     let source = Source::local(&feed.base);
     let found = source.check(installation, version("0.1.0.5")).unwrap().unwrap();
     (source.prepare(installation, &found, |_, _| {}).unwrap(), feed)
@@ -61,9 +71,15 @@ fn a_download_left_by_a_quit_is_taken_up_confirmed_and_installed() {
     assert!(Source::local(&feed.base).confirm(&mut prepared).unwrap());
     let confirming = &feed.requests()[asked..];
     assert_eq!(confirming.len(), 1);
-    assert!(confirming[0].starts_with("GET /download/v0.1.0.7/SHA256SUMS "), "{confirming:?}");
+    assert!(
+        confirming[0].starts_with("GET /download/v0.1.0.7/SHA256SUMS "),
+        "{confirming:?}"
+    );
     prepared.install().unwrap();
-    assert_eq!(fs::read_to_string(installation.root().join(IDENTITY)).unwrap(), "0.1.0.7\n");
+    assert_eq!(
+        fs::read_to_string(installation.root().join(IDENTITY)).unwrap(),
+        "0.1.0.7\n"
+    );
     drop(prepared);
     // the installed update's stage is never taken up again: the next start removes it
     let after = installation.resume(version("0.1.0.7"));
@@ -80,7 +96,11 @@ fn a_digest_the_release_doesnt_list_or_cant_be_read_is_not_confirmed() {
     let mut prepared = installation.resume(version("0.1.0.5")).prepared.unwrap();
     feed.serve(
         "/download/v0.1.0.7/SHA256SUMS",
-        Reply::ok(format!("{}  {}\n", "0".repeat(64), Format::Archive.asset(version("0.1.0.7")))),
+        Reply::ok(format!(
+            "{}  {}\n",
+            "0".repeat(64),
+            Format::Archive.asset(version("0.1.0.7"))
+        )),
     );
     let source = Source::local(&feed.base);
     assert!(!source.confirm(&mut prepared).unwrap());
@@ -88,7 +108,10 @@ fn a_digest_the_release_doesnt_list_or_cant_be_read_is_not_confirmed() {
     // no line for the asset at all
     feed.serve("/download/v0.1.0.7/SHA256SUMS", Reply::ok(String::new()));
     assert!(!source.confirm(&mut prepared).unwrap());
-    feed.serve("/download/v0.1.0.7/SHA256SUMS", Reply::status("503 Service Unavailable"));
+    feed.serve(
+        "/download/v0.1.0.7/SHA256SUMS",
+        Reply::status("503 Service Unavailable"),
+    );
     assert!(source.confirm(&mut prepared).unwrap_err().to_string().contains("503"));
     feed.serve("/download/v0.1.0.7/SHA256SUMS", Reply::status("429 Too Many Requests"));
     assert!(matches!(source.confirm(&mut prepared), Err(Error::RateLimited { .. })));
@@ -120,7 +143,11 @@ fn of_two_waiting_downloads_the_newest_is_taken_up() {
     let resumed = installation.resume(version("0.1.0.5"));
     assert_eq!(resumed.prepared.unwrap().version(), version("0.1.0.7"));
     assert_eq!(resumed.removed, 1);
-    assert!(resumed.dropped[0].contains("a newer one was taken up"), "{:?}", resumed.dropped);
+    assert!(
+        resumed.dropped[0].contains("a newer one was taken up"),
+        "{:?}",
+        resumed.dropped
+    );
 }
 
 #[test]
@@ -134,7 +161,11 @@ fn a_waiting_package_changed_since_it_was_verified_is_removed() {
     let resumed = installation.resume(version("0.1.0.5"));
     assert!(resumed.prepared.is_none());
     assert_eq!(resumed.removed, 1);
-    assert!(resumed.dropped[0].contains("changed after it was verified"), "{:?}", resumed.dropped);
+    assert!(
+        resumed.dropped[0].contains("changed after it was verified"),
+        "{:?}",
+        resumed.dropped
+    );
     assert!(stages(&home.path().join("data/updates")).is_empty());
 }
 
@@ -186,7 +217,11 @@ fn a_waiting_download_no_newer_or_for_a_changed_installation_is_removed() {
     let resumed = installation.resume(version("0.1.0.5"));
     assert!(resumed.prepared.is_none());
     assert_eq!(resumed.removed, 1);
-    assert!(resumed.dropped[0].contains("installation changed"), "{:?}", resumed.dropped);
+    assert!(
+        resumed.dropped[0].contains("installation changed"),
+        "{:?}",
+        resumed.dropped
+    );
     assert!(stages(&parent).is_empty());
 }
 

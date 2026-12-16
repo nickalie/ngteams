@@ -153,11 +153,7 @@ pub fn start(started: Started, cx: &mut App) {
         quit,
         first_check,
     } = started;
-    let (installation, current, source) = (
-        updater.installation.clone(),
-        updater.current,
-        updater.source.clone(),
-    );
+    let (installation, current, source) = (updater.installation.clone(), updater.current, updater.source.clone());
     let resuming = cx.background_spawn(async move { taken_up(&installation, current, &source) });
     cx.spawn(async move |cx: &mut AsyncApp| {
         let found = resuming.await;
@@ -189,10 +185,9 @@ fn taken_up(installation: &Installation, current: Version, source: &Source) -> R
     if let Some(mut prepared) = found.prepared.take() {
         match source.confirm(&mut prepared) {
             Ok(true) => found.prepared = Some(prepared),
-            Ok(false) => found.dropped.push(format!(
-                "{} isn't the release's download",
-                prepared.version()
-            )),
+            Ok(false) => found
+                .dropped
+                .push(format!("{} isn't the release's download", prepared.version())),
             Err(error) => {
                 log::info!("updates: the earlier run's download waits for the next start: {error}");
                 prepared.park();

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest as _, Sha256};
 
+use crate::check::checksum;
 use crate::install::file_sha256;
 use crate::prepare::hex;
 use crate::stage::Ready;
-use crate::check::checksum;
 use crate::{Error, Format, Installation, Prepared, Source, Version, error};
 
 /// What [`Installation::resume`] found.
@@ -84,7 +84,9 @@ impl Installation {
         }
         let identity = self.identity()?;
         if hex(&Sha256::digest(&identity)) != ready.identity {
-            return Err(error("The installation changed since the waiting update was downloaded."));
+            return Err(error(
+                "The installation changed since the waiting update was downloaded.",
+            ));
         }
         verify(self.format, &work.join(&ready.candidate), &ready.sha256, version)?;
         let stage = crate::stage::create(parent)?;
