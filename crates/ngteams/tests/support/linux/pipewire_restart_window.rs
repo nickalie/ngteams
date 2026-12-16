@@ -20,7 +20,9 @@
 //!   chosen, and the chat offers a call again.
 //! - b calls a: a's ringtone plays; a answers, b hears a's USB microphone and a hears b.
 //!
-//! `NGTEAMS_RESTART_SCENARIO=restart` or `late-start` runs one. Screenshots go to
+//! The Calls page's warning is in the screenshots only; `crates/teams-ui/tests/calls.rs` checks that it is drawn.
+//!
+//! `NGTEAMS_RESTART_SCENARIO=restart` or `late-start` runs one; any other value is an error. Screenshots go to
 //! `target/ui-shots/pipewire-restart-*.png` and `target/ui-shots/pipewire-late-start-*.png`. Without weston 15, niri, `dbus-daemon`, PipeWire or
 //! WirePlumber it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
 
@@ -47,7 +49,7 @@ use teams_auth::token::TokenError;
 use teams_core::account::web_client_info;
 use teams_core::engine::{self, EngineHandle, EngineOptions, Parts, Push};
 use teams_core::{CallMedia, CallParts, Identity, Outbox, Relay};
-use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceStatus};
+use teams_media::devices::catalog::{DeviceDirectory, DeviceKind};
 use teams_media::devices::pipewire::Reach;
 use teams_media::devices::{SAMPLE_RATE, wav};
 use teams_media::processing::ProcessingConfig;
@@ -62,7 +64,7 @@ use teams_trouter::{CallStack, Options, Trouter, TrouterCredentials};
 use teams_ui::Desktop;
 use teams_ui::SettingsFile;
 use teams_ui::settings::Settings;
-use teams_ui::settings_view::{MEDIA_UNAVAILABLE_UNTIL_SOUND, Page, media_unavailable_text};
+use teams_ui::settings_view::Page;
 use teams_ui::view::Root;
 use tokio::sync::broadcast;
 use ui_sandbox::input::{Modifier, VirtualInput};
@@ -150,6 +152,9 @@ type Scenario = fn(&World, &mut Apps, &mut Sandbox, &Sandbox) -> SandboxResult;
 fn parent() -> SandboxResult {
     let chosen = std::env::var(SCENARIO_ENV).unwrap_or_default();
     let scenarios: [(&str, Scenario); 2] = [("restart", restart), ("late-start", late_start)];
+    if !chosen.is_empty() && !scenarios.iter().any(|(name, _)| *name == chosen) {
+        return Err(format!("unknown {SCENARIO_ENV}={chosen}: restart or late-start").into());
+    }
     for (name, scenario) in scenarios {
         if !chosen.is_empty() && chosen != name {
             continue;
@@ -277,7 +282,6 @@ struct Probe {
     usb: bool,
     microphone: String,
     setting: String,
-    warning: String,
 }
 
 impl AppUnderTest {
@@ -357,7 +361,6 @@ impl AppUnderTest {
             usb: field("usb") == "true",
             microphone: field("microphone"),
             setting: field("setting"),
-            warning: field("warning"),
         })
     }
 
@@ -873,8 +876,8 @@ fn late_start(world: &World, apps: &mut Apps, a_box: &mut Sandbox, b_box: &Sandb
     Ok(())
 }
 
-/// While the server is away: the chat offers no call, the calls are unavailable with no device, and the Calls page
-/// warns that calls come by themselves. The Calls page stays open for [`calls_come`].
+/// While the server is away: the chat offers no call and the calls are unavailable with no device. The Calls page
+/// opens for its screenshot and stays open for [`calls_come`].
 fn waits_for_the_server(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult {
     a.main_window_active()?;
     a.probe_until(a_box, "calls unavailable while the server is away", |probe| {
@@ -883,8 +886,7 @@ fn waits_for_the_server(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult 
     thread::sleep(QUIET_FOR);
     let waiting = a.probe(a_box)?;
     say(&format!("a while its server is away: {waiting:?}"));
-    if waiting.media != "Unavailable" || waiting.devices != 0 || waiting.button != "none" || waiting.warning != "sound"
-    {
+    if waiting.media != "Unavailable" || waiting.devices != 0 || waiting.button != "none" {
         return Err(format!("a while its server is away: {waiting:?}").into());
     }
     shot_of(a_box, "pipewire-late-start-chat-waiting.png", true)?;
@@ -895,13 +897,13 @@ fn waits_for_the_server(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult 
     shot_of(a_box, "pipewire-late-start-settings-waiting.png", true)
 }
 
-/// The server came: the warning goes and the list comes with the remembered USB microphone chosen, on the Calls page
-/// that stayed open; then the chat offers a call again.
+/// The server came: the list comes with the remembered USB microphone chosen, on the Calls page that stayed open; then
+/// the chat offers a call again.
 fn calls_come(a: &mut AppUnderTest, a_box: &Sandbox) -> SandboxResult {
     let ready = a.probe_until(a_box, "the devices after the late start", |probe| {
         probe.media == "Ready" && probe.usb && probe.microphone == USB_MIC
     })?;
-    if ready.setting != USB_MIC || ready.warning != "none" {
+    if ready.setting != USB_MIC {
         return Err(format!("a's settings after the late start: {ready:?}").into());
     }
     shot_of(a_box, "pipewire-late-start-settings-ready.png", true)?;
@@ -1101,7 +1103,7 @@ fn after_frames(window: &gpui::Window, frames: usize, done: impl FnOnce(&mut gpu
 /// Each ask the parent writes to `trigger` (`<n> <ask>`), answered with `did <n> <ask>` and what it read: `calls`
 /// (Settings → Calls and devices, as the rail's Settings opens it), `chat` (the a–b chat), `probe` (the chat's call
 /// button, the media's status, the devices listed, if the USB microphone is listed, the microphone chosen, the one the
-/// settings keep, and the Calls page's warning: `sound`, `restart` or `none`), `quit`.
+/// settings keep), `quit`.
 fn answer_asks(desktop: gpui::Entity<Desktop>, directory: Arc<dyn DeviceDirectory>, trigger: PathBuf, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
         loop {
@@ -1149,17 +1151,12 @@ fn answer(desktop: &gpui::Entity<Desktop>, directory: &dyn DeviceDirectory, what
     answer
 }
 
-/// The probe's answer ([`answer_asks`]); the Calls page shows its warning when the media is unavailable.
+/// The probe's answer ([`answer_asks`]).
 fn probe_line(button: &str, model: &teams_ui::SettingsModel, directory: &dyn DeviceDirectory) -> String {
     let media = model.media_status();
-    let warning = match media {
-        DeviceStatus::Unavailable if media_unavailable_text() == MEDIA_UNAVAILABLE_UNTIL_SOUND => "sound",
-        DeviceStatus::Unavailable => "restart",
-        DeviceStatus::Preparing | DeviceStatus::Ready => "none",
-    };
     let listed = model.devices().map_or(&[][..], |list| list.all());
     format!(
-        "button={button} media={media:?} devices={} usb={} microphone={} setting={} warning={warning}",
+        "button={button} media={media:?} devices={} usb={} microphone={} setting={}",
         listed.len(),
         listed.iter().any(|device| device.name == USB_MIC),
         directory.chosen(DeviceKind::Microphone).unwrap_or_default(),
