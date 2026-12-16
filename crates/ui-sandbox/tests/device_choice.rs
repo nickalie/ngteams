@@ -8,7 +8,8 @@
 //! portal on the sandbox's bus: granted, denied, and refused outright for a bus outside the sandbox; and a shared
 //! screen's, through its fake screen-cast portal there, cast as niri casts (DMA-BUFs only) or in plain memory; and
 //! the server stopped and started again under a running client, whose devices, list, choice and calls come back;
-//! and an app's devices started before the server, which come once it starts.
+//! and an app's devices started before the server, or while a socket takes the connection and goes away with nothing
+//! listed, which come once the server starts.
 //!
 //! Without `pipewire` and `wireplumber` (and for the portal, the compositors and `dbus-daemon`) the tests say so and
 //! pass, unless `GPUI_SMOKE_REQUIRE=1`. Nothing here plays aloud or opens a real device: the server is a private one
@@ -281,14 +282,13 @@ fn a_server_restarted_gives_the_running_client_its_devices_its_list_and_the_choi
     assert_eq!(said.get("recovered").map(String::as_str), Some("1"), "{said:?}");
 }
 
-#[test]
-fn an_app_started_before_the_server_gets_its_devices_its_list_and_its_choice_once_the_server_comes() {
-    let Some(mut private) = private_or_skip("an_app_started_before_the_server") else {
-        return;
-    };
-    private.pipewire.stop();
-    let args = ["late-start", "sandbox-usb-mic", "660"];
-    let mut running = start_probe(&private.pipewire.client_env(), &args).unwrap();
+/// The `late-start` probe's arguments: the microphone chosen and its tone.
+const LATE_START: [&str; 3] = ["late-start", "sandbox-usb-mic", "660"];
+
+/// The `late-start` probe, started while the server isn't there: its devices are unavailable and their opens fail at
+/// once, as for a server that can still come.
+fn start_waiting(private: &Private) -> Running {
+    let mut running = start_probe(&private.pipewire.client_env(), &LATE_START).unwrap();
     let waiting = values_until(&mut running, "waiting=1");
     assert_eq!(waiting["status"], "Unavailable", "{waiting:?}");
     for device in ["microphone", "speaker"] {
@@ -297,8 +297,11 @@ fn an_app_started_before_the_server_gets_its_devices_its_list_and_its_choice_onc
         let took: u64 = value(&waiting, &format!("away_ms_{device}"));
         assert!(took < 500, "the {device}'s open took {took} ms to fail");
     }
-    // the client dials several times meanwhile, on its growing pause
-    thread::sleep(Duration::from_secs(4));
+    running
+}
+
+/// The server starts under the waiting probe: its devices, the list, the choice and the speaker come.
+fn comes_once_the_server_starts(mut private: Private, mut running: Running) {
     private.pipewire.restart().unwrap();
     let _usb = plug_in_usb_microphone(&private.pipewire);
     let came = values_until(&mut running, "came=1");
@@ -313,7 +316,41 @@ fn an_app_started_before_the_server_gets_its_devices_its_list_and_its_choice_onc
         }
     }
     assert!(level > THERE, "the speaker plays: {level}");
-    probe_values(running, &args).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+    probe_values(running, &LATE_START).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
+}
+
+#[test]
+fn an_app_started_before_the_server_gets_its_devices_its_list_and_its_choice_once_the_server_comes() {
+    let Some(mut private) = private_or_skip("an_app_started_before_the_server") else {
+        return;
+    };
+    private.pipewire.stop();
+    let running = start_waiting(&private);
+    // the client dials several times meanwhile, on its growing pause
+    thread::sleep(Duration::from_secs(4));
+    comes_once_the_server_starts(private, running);
+}
+
+#[test]
+fn an_app_whose_server_takes_the_connection_and_goes_away_unlisted_gets_its_devices_once_the_real_one_comes() {
+    let Some(mut private) = private_or_skip("an_app_whose_server_goes_away_unlisted") else {
+        return;
+    };
+    private.pipewire.stop();
+    let socket = private.pipewire.socket();
+    let _ = std::fs::remove_file(&socket);
+    // a socket that takes the connection with no server behind it yet, as systemd's socket activation can
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (accepted, held) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = accepted.send(listener.accept().map(|(stream, _)| (stream, listener)));
+    });
+    let running = start_waiting(&private);
+    let silent = held.recv_timeout(PROBE_DEADLINE).unwrap().unwrap();
+    // it goes away before it lists anything; the client dials again meanwhile
+    drop(silent);
+    thread::sleep(Duration::from_secs(4));
+    comes_once_the_server_starts(private, running);
 }
 
 #[test]
