@@ -428,6 +428,19 @@ impl TraceReader {
         &self.seen
     }
 
+    /// Where the trace is now; the lines still queued come after it.
+    fn mark(&self) -> usize {
+        self.seen.len()
+    }
+
+    /// The first in-call line after `mark` that shows `kind`.
+    fn in_call_since(&mut self, mark: usize, kind: &str) -> Option<serde_json::Value> {
+        self.catch_up()[mark..]
+            .iter()
+            .find(|line| line["view"] == "in-call" && strings(line, "kinds").iter().any(|shown| shown == kind))
+            .cloned()
+    }
+
     fn wait_for(&mut self, view: &str, change: &str) -> SandboxResult<serde_json::Value> {
         let what = format!("{view} {change}");
         if let Some(line) = self
@@ -555,20 +568,32 @@ fn hears(path: &Path, hz: f32, what: &str) -> SandboxResult {
     Ok(())
 }
 
-/// Waits until the recording at `path` holds no `hz` at its end.
+/// Waits until the recording at `path` holds no `hz` over the second that [`hears_alone`] reads.
 fn goes_quiet(path: &Path, hz: f32, what: &str) -> SandboxResult {
     let quiet = wait_until(WAIT, || {
-        loudest(path, hz, Duration::from_millis(600))
+        loudest(path, hz, Duration::from_secs(1))
             .ok()
             .filter(|left| *left < QUIET)
     });
     let left = quiet.ok_or_else(|| {
         format!(
             "{what}: {hz} Hz is still heard (at {:?})",
-            loudest(path, hz, Duration::from_millis(600)).ok()
+            loudest(path, hz, Duration::from_secs(1)).ok()
         )
     })?;
     say(&format!("{what}: {hz} Hz at {left:.3}"));
+    Ok(())
+}
+
+/// Fails if b heard a's USB microphone in the last [`QUIET_FOR`] or a's call showed a unmuted after `mark`.
+fn stayed_muted(a: &mut AppUnderTest, mark: usize, b_speaker: &Path, what: &str) -> SandboxResult {
+    thread::sleep(QUIET_FOR);
+    let heard = loudest(b_speaker, USB_TONE.hz, QUIET_FOR)?;
+    let unmuted = a.trace.in_call_since(mark, "unmuted");
+    if heard >= QUIET || unmuted.is_some() {
+        return Err(format!("{what}: a's mute didn't hold: b heard {heard:.3}, {unmuted:?}").into());
+    }
+    say(&format!("{what}: a stayed muted, b heard {heard:.3}"));
     Ok(())
 }
 
@@ -719,6 +744,7 @@ fn restarted_in_the_call(
     let calls = world.mock.calls().len();
     let sent = requests_of(world, LAB_A).len();
     let b_speaker = recording(b_box)?;
+    let mark = a.trace.mark();
     stop_server(a_box, usb)?;
     goes_quiet(&b_speaker, USB_TONE.hz, "b while a's server is away")?;
     let usb = start_server(a_box)?;
@@ -729,13 +755,10 @@ fn restarted_in_the_call(
     if world.mock.calls().len() != calls || new.iter().any(|op| op == "start" || op == "accept") {
         return Err(format!("a joined again over the restart: {new:?}").into());
     }
-    let ended = a
-        .trace
-        .catch_up()
-        .iter()
-        .any(|line| line["view"] == "in-call" && strings(line, "kinds").iter().any(|kind| kind == "ended"));
-    if ended {
-        return Err("a's call ended over the restart".into());
+    for kind in ["ended", "muted"] {
+        if let Some(line) = a.trace.in_call_since(mark, kind) {
+            return Err(format!("a's call {kind} over the restart: {line}").into());
+        }
     }
     Ok(usb)
 }
@@ -752,22 +775,13 @@ fn restarted_muted(
     ctrl_shift(&mut a_keys, 'm')?;
     a.in_call(&["muted"])?;
     goes_quiet(&b_speaker, USB_TONE.hz, "b while a is muted")?;
-    let mark = a.trace.catch_up().len();
+    let mark = a.trace.mark();
     stop_server(a_box, usb)?;
     thread::sleep(Duration::from_secs(2));
     let usb = start_server(a_box)?;
     hears(&recording(a_box)?, B_TONE.hz, "a's speaker plays b again while muted")?;
-    thread::sleep(QUIET_FOR);
-    let heard = loudest(&b_speaker, USB_TONE.hz, QUIET_FOR)?;
-    let unmuted = a.trace.catch_up()[mark..]
-        .iter()
-        .find(|line| line["view"] == "in-call" && strings(line, "kinds").iter().any(|kind| kind == "unmuted"))
-        .cloned();
-    if heard >= QUIET || unmuted.is_some() {
-        return Err(format!("a's mute didn't hold over the restart: b heard {heard:.3}, {unmuted:?}").into());
-    }
-    say(&format!("a stayed muted over the restart: b heard {heard:.3}"));
     shot_of(a_box, "pipewire-restart-muted.png", true)?;
+    stayed_muted(a, mark, &b_speaker, "over a restart")?;
     ctrl_shift(&mut a_keys, 'm')?;
     a.in_call(&["unmuted"])?;
     hears_alone(&b_speaker, USB_TONE.hz, A_TONE.hz, "b hears a after the unmute")?;
@@ -781,6 +795,7 @@ fn long_outage(a: &mut AppUnderTest, a_box: &mut Sandbox, b_box: &Sandbox, usb: 
     let stopped = Instant::now();
     stop_server(a_box, usb)?;
     a.in_call(&["muted"])?;
+    let mark = a.trace.mark();
     say(&format!(
         "a's call muted a {} ms after the stop",
         stopped.elapsed().as_millis()
@@ -792,11 +807,8 @@ fn long_outage(a: &mut AppUnderTest, a_box: &mut Sandbox, b_box: &Sandbox, usb: 
         B_TONE.hz,
         "a's speaker plays b again after a long outage",
     )?;
-    let heard = loudest(&b_speaker, USB_TONE.hz, Duration::from_secs(1))?;
-    if heard >= QUIET {
-        return Err(format!("b hears a while a's call shows it muted: {heard:.3}").into());
-    }
     shot_of(a_box, "pipewire-restart-long-outage.png", true)?;
+    stayed_muted(a, mark, &b_speaker, "after a long outage")?;
     let mut a_keys = a_box.input()?;
     ctrl_shift(&mut a_keys, 'm')?;
     a.in_call(&["unmuted"])?;
