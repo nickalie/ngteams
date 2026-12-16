@@ -441,6 +441,10 @@ name = "deferred_devices_window"
 harness = false
 
 [[test]]
+name = "pipewire_restart_window"
+harness = false
+
+[[test]]
 name = "ui_tour"
 harness = false
 

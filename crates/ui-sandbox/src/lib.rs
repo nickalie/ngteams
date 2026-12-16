@@ -412,6 +412,13 @@ impl Sandbox {
         self.pipewire.as_ref()
     }
 
+    /// The private PipeWire to stop or restart ([`PrivatePipeWire::restart`]), when [`SandboxOptions::pipewire`]
+    /// asked for one.
+    #[must_use]
+    pub fn pipewire_mut(&mut self) -> Option<&mut PrivatePipeWire> {
+        self.pipewire.as_mut()
+    }
+
     /// The sandbox's temp dir.
     #[must_use]
     pub fn dir(&self) -> &Path {
