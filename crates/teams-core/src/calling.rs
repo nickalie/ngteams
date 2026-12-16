@@ -114,7 +114,7 @@ pub use media::{CLOSED_GRACE, CONNECT_WITHIN, CallMedia, CallVideo, GROUP_SLOTS,
 use std::sync::Arc;
 use std::time::Duration;
 
-use teams_call::{CallError, CallId, End, Placement, VideoLimits};
+use teams_call::{CallError, CallId, End, Placement};
 use teams_proto::{ChannelMeetup, MeetingInfo, Mri};
 use tokio::sync::{mpsc, oneshot};
 
@@ -131,7 +131,7 @@ use {
     std::time::Instant,
     teams_call::{
         CallEvent, CallState, CallWrite, Calls, DeliveryKey, DeliveryReply, Effect, Identity, Outcome, Participant,
-        WriteId, WriteSink,
+        VideoLimits, WriteId, WriteSink,
     },
     teams_proto::{
         ChannelParameters, Client, Credentials, EndpointRegistrar, HttpError, HttpTransport, MediaContent, Request,
