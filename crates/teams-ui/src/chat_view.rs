@@ -6907,7 +6907,12 @@ pub(super) fn selected_over(
 
 /// `item`'s cards (its card message's, or its links' app cards), drawn with the view's card hook.
 fn cards_element(item: &MessageItem, cards: ShownCards, chat: &mut InChat<'_>, palette: Palette) -> AnyElement {
+    let key = message_key(item);
+    let mut scope = Scope::new(chat.selection, key.clone());
+    // a card message selected whole is drawn under the selection's colour ([`selected_over`])
+    scope.tinted = !(matches!(item.body, Body::Cards(_)) && chat.selection.covers(&key));
     let drawn = CardsElement::new(item.id.clone(), cards, palette, HourCycle::Twelve)
+        .selectable(scope)
         // a button that sends to the bot opens the card's message in Teams on the web, where it runs
         .in_teams(Some(teams_proto::workflow::MessageRun::link_to(
             chat.conversation,
@@ -6960,10 +6965,14 @@ fn bubble(
     let id: SharedString = format!("message-text-{}", item.id).into();
     let (files, links) = attachment_cards(item, &chat, palette);
     let content = bubble_content(item, &mut chat, &id, palette, forward);
-    let subject = item
-        .subject
-        .as_ref()
-        .map(|subject| email::subject_line(&item.id, subject, palette));
+    let subject = item.subject.as_ref().map(|subject| {
+        email::subject_line(
+            &item.id,
+            subject,
+            &Scope::new(chat.selection, message_key(item)),
+            palette,
+        )
+    });
     // as wide as Teams draws a link's app card, however short the text over it
     let app_cards = item.app_cards.clone().map(|cards| {
         div()

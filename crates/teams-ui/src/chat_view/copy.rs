@@ -131,10 +131,14 @@ impl ChatView {
             }
         };
         let message = match &item.body {
-            Body::Text(text) => text_message(item, header(), &text.0),
+            Body::Text(text) => WholeMessage {
+                card_texts: self.drawn_card_texts(item, times.cycle, cx),
+                ..text_message(item, header(), &text.0)
+            },
             Body::Cards(_) | Body::Unsupported(_) => WholeMessage {
                 header: header(),
                 rendered: card_text(),
+                card_texts: self.drawn_card_texts(item, times.cycle, cx),
                 ..WholeMessage::default()
             },
             Body::Deleted => WholeMessage {
@@ -179,7 +183,7 @@ fn text_message<'r>(item: &'r MessageItem, header: String, rendered: &'r Rendere
             .map(|preview| (preview.title.clone(), preview.description.clone()))
             .collect(),
         files: files(&item.files),
-        line: None,
+        ..WholeMessage::default()
     }
 }
 

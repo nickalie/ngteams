@@ -6,7 +6,8 @@
 //!   under them. Several cards of one message stand one under another.
 //! - **Text** is the card's markdown ([`card::markdown_html`]) read as any message's HTML is (`parse_html`, then
 //!   [`rich_text::layout`]), its date and time functions written in the local time zone on the app's clock, in the
-//!   look its size, weight, colour and `isSubtle` give it; one that doesn't wrap is one line, cut.
+//!   look its size, weight, colour and `isSubtle` give it; one that doesn't wrap is one line, cut. In a message it is
+//!   selected as the message's own text is ([`texts`] gives a copy what is drawn).
 //! - **Pictures** are asked of the engine by the async gateway's thumbnail of their link
 //!   (`teams_proto::LinkPreviewPicture::card_picture_src`), as a link preview's are: the reader's client never reaches
 //!   the picture's site. While one is read its place is held; one there is none of is left out.
@@ -60,6 +61,7 @@ use crate::icons::{Glyph, Spinning as _};
 use crate::inline::{PictureSource, PictureState, picture};
 use crate::l10n::{dates, tr};
 use crate::rich_text::{self, Mentions, Rendered, tint};
+use crate::selection::{CARDS_PATH, Scope, TextSelection};
 use crate::theme::{self, Palette};
 
 /// The key context of a card's input: what types there is its text, never a key of the view around the card, except
@@ -213,6 +215,8 @@ pub struct CardsElement {
     bot: Option<BotHook>,
     /// Drawn as an app's dialog's body: across it, with no surface of its own.
     bare: bool,
+    /// Where its texts are selected, when they are.
+    scope: Option<Scope>,
 }
 
 impl CardsElement {
@@ -230,7 +234,15 @@ impl CardsElement {
             submits: true,
             bot: None,
             bare: false,
+            scope: None,
         }
+    }
+
+    /// Its texts selectable in `scope`, its message's.
+    #[must_use]
+    pub fn selectable(mut self, scope: Scope) -> Self {
+        self.scope = Some(scope);
+        self
     }
 
     /// Drawn as an app's dialog's body ([`crate::app_dialog`]): across the dialog, with no border, shadow or padding
@@ -327,6 +339,7 @@ impl RenderOnce for CardsElement {
             in_teams: self.in_teams.as_deref(),
             submits: self.submits,
             bare: self.bare,
+            scope: self.scope.as_ref(),
             base: &base,
             bot: bot.as_ref(),
             at: 0,
@@ -353,6 +366,119 @@ impl RenderOnce for CardsElement {
     }
 }
 
+/// A text a card shows, and its path in its message ([`crate::selection::CARDS_PATH`]).
+#[derive(Clone, Debug)]
+pub struct CardText {
+    pub path: Vec<usize>,
+    pub text: Arc<Rendered>,
+}
+
+/// The texts `cards` show at `state`, in their order, as a copy of a selection in them reads them; `inputs` as the
+/// cards are drawn (with their bot state).
+#[must_use]
+pub fn texts(cards: &[Arc<Card>], state: &CardState, inputs: bool, cycle: HourCycle) -> Vec<CardText> {
+    let mut reading = Reading {
+        state,
+        inputs,
+        cycle,
+        texts: Vec::new(),
+    };
+    for (at, card) in cards.iter().enumerate() {
+        reading.card(&format!("c{at}"), card);
+    }
+    reading.texts
+}
+
+/// [`texts`] on its way through the cards, by the paths they are drawn at.
+struct Reading<'a> {
+    state: &'a CardState,
+    inputs: bool,
+    cycle: HourCycle,
+    texts: Vec<CardText>,
+}
+
+impl Reading<'_> {
+    fn add(&mut self, path: &str, text: Arc<Rendered>) {
+        self.texts.push(CardText {
+            path: text_path(path),
+            text,
+        });
+    }
+
+    fn card(&mut self, path: &str, card: &Card) {
+        self.elements(&format!("{path}b"), &card.body);
+        self.opened(&format!("{path}a"), &card.actions);
+    }
+
+    fn opened(&mut self, path: &str, actions: &[Action]) {
+        if let Some((path, card)) = open_card(path, actions, self.state) {
+            self.card(&path, card);
+        }
+    }
+
+    fn elements(&mut self, path: &str, items: &[Element]) {
+        for (at, element) in shown_elements(items, self.state, self.inputs) {
+            self.element(&format!("{path}{at}."), element);
+        }
+    }
+
+    fn element(&mut self, path: &str, element: &Element) {
+        match &element.kind {
+            Kind::Text(text) => self.add(path, laid_out(&text.text, self.cycle)),
+            Kind::RichText(rich) => self.add(path, rich_laid_out(rich, self.cycle)),
+            Kind::Facts(facts) => {
+                for (at, (title, value)) in facts.iter().enumerate() {
+                    self.add(&fact_path(path, at, true), laid_out(title, self.cycle));
+                    self.add(&fact_path(path, at, false), laid_out(value, self.cycle));
+                }
+            }
+            Kind::Container(container) => self.elements(path, &container.items),
+            Kind::Columns(set) => {
+                for (at, column) in set.columns.iter().enumerate() {
+                    if self.state.shown(column.id.as_deref(), column.visible) {
+                        self.elements(&format!("{path}{at}."), &column.items);
+                    }
+                }
+            }
+            Kind::Table(table) => {
+                for (row, cells) in table.rows.iter().enumerate() {
+                    for (column, items) in cells.iter().enumerate() {
+                        self.elements(&format!("{path}{row}.{column}."), items);
+                    }
+                }
+            }
+            Kind::Actions(actions) => self.opened(path, actions),
+            Kind::Image(_) | Kind::ImageSet { .. } | Kind::Media(_) | Kind::Input(_) => {}
+        }
+    }
+}
+
+/// The path of a fact's title or value, of the fact set at `path`.
+fn fact_path(path: &str, at: usize, title: bool) -> String {
+    format!("{path}{at}{}", if title { "t" } else { "v" })
+}
+
+/// The path in its message of the card text drawn at `path` (`c0b3.1.`): its numbers, a card's body before the card
+/// its buttons opened and a fact's title before its value.
+fn text_path(path: &str) -> Vec<usize> {
+    let mut places = vec![CARDS_PATH];
+    let mut number = None;
+    for c in path.chars() {
+        if let Some(digit) = c.to_digit(10) {
+            number = Some(number.unwrap_or(0) * 10 + digit as usize);
+            continue;
+        }
+        places.extend(number.take());
+        match c {
+            'b' | 't' => places.push(0),
+            'a' | 'v' => places.push(1),
+            _ => {}
+        }
+    }
+    places.extend(number);
+    places
+}
+
 /// What every element of one message's cards is drawn with: of the card being drawn, its place (`at`) and the inputs
 /// a button there sends the answers of.
 #[derive(Clone)]
@@ -366,6 +492,7 @@ struct Draw<'a> {
     in_teams: Option<&'a str>,
     submits: bool,
     bare: bool,
+    scope: Option<&'a Scope>,
     base: &'a HashMap<String, bool>,
     bot: Option<&'a BotDraw<'a>>,
     at: usize,
@@ -399,6 +526,13 @@ impl Draw<'_> {
 
     fn selector(&self, path: &str) -> String {
         format!("card-{}-{path}", self.id)
+    }
+
+    /// The text `rendered` at `path`, selectable where the message's is.
+    fn text(&self, path: &str, rendered: &Arc<Rendered>) -> AnyElement {
+        let scope = self.scope.map(|scope| scope.within(text_path(path)));
+        let id = SharedString::from(self.selector(path));
+        rich_text::render_selectable(&id, rendered, self.palette, None, scope.as_ref())
     }
 }
 
@@ -729,19 +863,27 @@ fn unshown_line(palette: Palette) -> AnyElement {
 /// The visible ones of `items`, each after its spacing (and its line, for a separator); the first has no space above.
 fn elements(draw: &Draw<'_>, path: &str, items: &[Element], cx: &mut App) -> Vec<AnyElement> {
     let mut drawn = Vec::new();
-    // without the bot state, inputs aren't drawn (their card says it has content it can't show), and they take no
-    // place in the paths
-    let drawable = |element: &&Element| draw.bot.is_some() || !matches!(element.kind, Kind::Input(_));
-    for (at, element) in items.iter().filter(drawable).enumerate() {
-        if !draw.state.shown(element.id.as_deref(), element.visible) {
-            continue;
-        }
+    for (at, element) in shown_elements(items, draw.state, draw.bot.is_some()) {
         if !drawn.is_empty() {
             drawn.push(gap(element.spacing, element.separator, draw.palette));
         }
         drawn.push(element_view(draw, &format!("{path}{at}."), element, cx));
     }
     drawn
+}
+
+/// The elements of `items` that are drawn, each with its place. Without the bot state (`inputs` false), inputs aren't
+/// drawn (their card says it has content it can't show), and they take no place in the paths.
+fn shown_elements<'a>(
+    items: &'a [Element],
+    state: &'a CardState,
+    inputs: bool,
+) -> impl Iterator<Item = (usize, &'a Element)> {
+    items
+        .iter()
+        .filter(move |element| inputs || !matches!(element.kind, Kind::Input(_)))
+        .enumerate()
+        .filter(|(_, element)| state.shown(element.id.as_deref(), element.visible))
 }
 
 /// The space above an element: its spacing, a line across its middle for a separator.
@@ -874,12 +1016,11 @@ fn text_view(draw: &Draw<'_>, path: &str, text: &TextBlock) -> AnyElement {
         text.look
     };
     let rendered = laid_out(&text.text, draw.cycle);
-    let id = SharedString::from(draw.selector(path));
     let selector = draw.selector(path);
     styled(look, text.align, draw.palette)
         .debug_selector(move || selector)
         .map(|div| clamped(div, text.wrap, text.max_lines))
-        .child(rich_text::render(&id, &rendered, draw.palette))
+        .child(draw.text(path, &rendered))
         .into_any_element()
 }
 
@@ -897,6 +1038,17 @@ pub fn clamped(div: gpui::Div, wrap: bool, max_lines: Option<u32>) -> gpui::Div 
 /// A rich text block: its runs as one paragraph, each in its marks (bold for a bolder run, a link for one that opens),
 /// in the look of its first run.
 fn rich_text_view(draw: &Draw<'_>, path: &str, rich: &RichTextBlock) -> AnyElement {
+    let rendered = rich_laid_out(rich, draw.cycle);
+    let look = rich.runs.first().map(|run| run.look).unwrap_or_default();
+    let selector = draw.selector(path);
+    styled(look, rich.align, draw.palette)
+        .debug_selector(move || selector)
+        .child(draw.text(path, &rendered))
+        .into_any_element()
+}
+
+/// A rich text block's runs laid out as one paragraph.
+fn rich_laid_out(rich: &RichTextBlock, cycle: HourCycle) -> Arc<Rendered> {
     let mut html = String::from("<p>");
     for run in &rich.runs {
         let mut open = Vec::new();
@@ -923,7 +1075,7 @@ fn rich_text_view(draw: &Draw<'_>, path: &str, rich: &RichTextBlock) -> AnyEleme
                 open.push(tag);
             }
         }
-        html.push_str(&escape(&expanded(&run.text, draw.cycle)));
+        html.push_str(&escape(&expanded(&run.text, cycle)));
         for tag in open.iter().rev() {
             html.push_str("</");
             html.push_str(tag);
@@ -931,14 +1083,7 @@ fn rich_text_view(draw: &Draw<'_>, path: &str, rich: &RichTextBlock) -> AnyEleme
         }
     }
     html.push_str("</p>");
-    let rendered = Arc::new(rich_text::layout(&parse_html(&html), &Mentions::default()));
-    let look = rich.runs.first().map(|run| run.look).unwrap_or_default();
-    let id = SharedString::from(draw.selector(path));
-    let selector = draw.selector(path);
-    styled(look, rich.align, draw.palette)
-        .debug_selector(move || selector)
-        .child(rich_text::render(&id, &rendered, draw.palette))
-        .into_any_element()
+    Arc::new(rich_text::layout(&parse_html(&html), &Mentions::default()))
 }
 
 fn escape(text: &str) -> String {
@@ -1225,13 +1370,13 @@ fn column_view(draw: &Draw<'_>, path: &str, column: &Column, cx: &mut App) -> An
 fn facts_view(draw: &Draw<'_>, path: &str, facts: &[(String, String)]) -> AnyElement {
     let palette = draw.palette;
     let cell = |text: &str, at: usize, title: bool| {
-        let id = SharedString::from(draw.selector(&format!("{path}{at}{}", if title { "t" } else { "v" })));
-        let selector = id.to_string();
+        let path = fact_path(path, at, title);
+        let selector = draw.selector(&path);
         div()
             .debug_selector(move || selector)
             .min_w_0()
             .when(title, |div| div.font_weight(FontWeight::SEMIBOLD))
-            .child(rich_text::render(&id, &laid_out(text, draw.cycle), palette))
+            .child(draw.text(&path, &laid_out(text, draw.cycle)))
     };
     let selector = draw.selector(path);
     styled(TextLook::default(), HAlign::Left, palette)
@@ -1299,20 +1444,26 @@ fn show_card_keys(path: &str, actions: &[Action]) -> Vec<String> {
 
 /// The card a `ShowCard` among `actions` opened, under them.
 fn opened_card(draw: &Draw<'_>, path: &str, actions: &[Action], cx: &mut App) -> Option<AnyElement> {
+    let (path, shown) = open_card(path, actions, draw.state)?;
+    Some(
+        div()
+            .mt(px(spacing_px(Spacing::Default)))
+            .pt(px(spacing_px(Spacing::Default)))
+            .border_t_1()
+            .border_color(rgb(draw.palette.border))
+            .child(card_body(&draw.within(shown), &path, shown, cx))
+            .into_any_element(),
+    )
+}
+
+/// The card a `ShowCard` among `actions` at `path` opened, and its own path.
+fn open_card<'a>(path: &str, actions: &'a [Action], state: &CardState) -> Option<(String, &'a Card)> {
     actions.iter().enumerate().find_map(|(at, action)| {
         let ActionKind::ShowCard(shown) = &action.kind else {
             return None;
         };
         let key = format!("{path}{at}");
-        draw.state.is_open(&key).then(|| {
-            div()
-                .mt(px(spacing_px(Spacing::Default)))
-                .pt(px(spacing_px(Spacing::Default)))
-                .border_t_1()
-                .border_color(rgb(draw.palette.border))
-                .child(card_body(&draw.within(shown), &format!("{key}c"), shown, cx))
-                .into_any_element()
-        })
+        state.is_open(&key).then(|| (format!("{key}c"), &**shown))
     })
 }
 
@@ -1448,6 +1599,7 @@ fn selectable(draw: &Draw<'_>, key: &str, action: Option<&Action>, inner: gpui::
     };
     let click = click_of(draw, key, action, &[]);
     let selector = draw.selector(key);
+    let selection = draw.scope.map(|scope| scope.selection.clone());
     inner
         .debug_selector(move || selector)
         .id(SharedString::from(draw.selector(key)))
@@ -1455,7 +1607,10 @@ fn selectable(draw: &Draw<'_>, key: &str, action: Option<&Action>, inner: gpui::
         .hover(|style| style.opacity(0.9))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            click(window, cx);
+            // a click that ends a drag which selected text selects
+            if selection.as_ref().is_none_or(TextSelection::is_empty) {
+                click(window, cx);
+            }
         })
         .into_any_element()
 }

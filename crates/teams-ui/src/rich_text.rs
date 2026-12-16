@@ -1793,7 +1793,10 @@ fn text_block(draw: &Draw<'_>, path: &[usize], block: &TextBlock, place: Option<
         found_highlights(block, draw),
         block.links.clone(),
         place,
-        selection::colour(draw.palette),
+        draw.scope.map_or_else(
+            || selection::colour(draw.palette),
+            |scope| scope.background(draw.palette),
+        ),
     );
     let layout = text.layout().clone();
     let text = text.into_any_element();

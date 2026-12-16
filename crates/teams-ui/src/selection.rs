@@ -67,6 +67,12 @@ const MENU_WIDTH: f32 = 160.0;
 /// The most messages a selection takes whole on mouse-up (Teams' limit).
 pub const MAX_WHOLE_MESSAGES: usize = 30;
 
+/// A post's subject's path in its message: before every block of its text.
+pub const SUBJECT_PATH: [usize; 0] = [];
+
+/// Where a message's cards' texts start in its paths: after every block of its text, before [`Spot::end_of`].
+pub const CARDS_PATH: usize = usize::MAX - 1;
+
 /// Selected text's background: the brand colour, tinted.
 #[must_use]
 pub fn colour(palette: Palette) -> Hsla {
@@ -136,6 +142,8 @@ struct State {
     menu: Option<Point<Pixels>>,
     /// The view's messages, in order ([`TextSelection::set_messages`]).
     messages: Vec<MessageKey>,
+    /// The pointer's last place in a drag, and how far across from it the text that took it is.
+    nearest: Option<(Point<Pixels>, Pixels)>,
 }
 
 impl State {
@@ -303,42 +311,58 @@ impl TextSelection {
             let whole: Vec<_> = messages.into_iter().map(|(_, message)| message).collect();
             return message_copy::whole(&whole);
         }
-        let rendered = messages.into_iter().find_map(|(_, message)| message.rendered)?;
-        let units = self.selected_units(&(start.clone(), end.clone()), &start.message, rendered);
-        if units.is_empty() {
-            return None;
+        let (_, message) = messages.into_iter().next()?;
+        let mut lines = Vec::new();
+        let mut html = String::new();
+        if let Some(subject) = &message.subject
+            && let Some(range) = self.range_in(&start.message, &SUBJECT_PATH, subject.len())
+        {
+            let range = subject.floor_char_boundary(range.start)..subject.floor_char_boundary(range.end);
+            let part = subject.get(range).unwrap_or_default();
+            lines.push(part.to_owned());
+            message_copy::paragraph(&mut html, &format!("<b>{}</b>", message_copy::escape(part)));
         }
-        let lines: Vec<String> = units.iter().map(|(unit, range)| unit.copied(range.clone())).collect();
-        let html = message_copy::shapes_html(&rich_text::shapes(rendered), &|unit| {
-            units
-                .iter()
-                .filter(|(selected, _)| selected.path == unit.path)
-                .map(|(selected, range)| selected.copied_html(range.clone()))
-                .collect()
-        });
-        Some(message_copy::Copied {
+        let cards = message
+            .card_texts
+            .iter()
+            .map(|card| (card.path.as_slice(), card.text.as_ref()));
+        for (within, rendered) in message.rendered.map(|text| (&[][..], text)).into_iter().chain(cards) {
+            let units = self.selected_units(&(start.clone(), end.clone()), within, rendered);
+            lines.extend(units.iter().map(|(unit, range)| unit.copied(range.clone())));
+            html.push_str(&message_copy::shapes_html(&rich_text::shapes(rendered), &|unit| {
+                units
+                    .iter()
+                    .filter(|(selected, _)| selected.path == unit.path)
+                    .map(|(selected, range)| selected.copied_html(range.clone()))
+                    .collect()
+            }));
+        }
+        (!lines.is_empty()).then(|| message_copy::Copied {
             plain: lines.join("\n"),
             html: message_copy::wrapped(&html),
         })
     }
 
-    /// The selected units of one message, between `ends`, each with its selected range.
+    /// The selected units of a text of one message, between `ends`, each with its selected range; `within` is the
+    /// text's own path in the message ([`Scope::within`]).
     fn selected_units<'r>(
         &self,
         ends: &(Spot, Spot),
-        key: &MessageKey,
+        within: &[usize],
         rendered: &'r Rendered,
     ) -> Vec<(rich_text::Unit<'r>, Range<usize>)> {
         let (start, end) = ends;
+        let key = &start.message;
         rich_text::units(rendered)
             .into_iter()
             .filter_map(|unit| {
-                let here = (key, unit.path.as_slice());
+                let path = [within, &unit.path].concat();
+                let here = (key, path.as_slice());
                 // an empty unit inside the selection (a blank line) keeps its line
                 let blank = unit.is_empty()
                     && here > (&start.message, start.path.as_slice())
                     && here < (&end.message, end.path.as_slice());
-                let range = self.range_in(key, &unit.path, unit.len()).or(blank.then_some(0..0))?;
+                let range = self.range_in(key, &path, unit.len()).or(blank.then_some(0..0))?;
                 Some((unit, range))
             })
             .collect()
@@ -401,11 +425,22 @@ impl TextSelection {
     /// the selection changed.
     fn release(&self) -> bool {
         let mut state = self.0.borrow_mut();
+        state.nearest = None;
         state.drag.take().is_some() && state.take_whole_messages()
     }
 
-    fn dragging(&self) -> bool {
-        self.0.borrow().drag.is_some()
+    /// Whether the drag's pointer, at `position`, is for the text `away` from it across: the nearest of those level
+    /// with it (a table's cells, a card's facts), whichever is asked first.
+    fn takes_drag(&self, position: Point<Pixels>, away: Pixels) -> bool {
+        let mut state = self.0.borrow_mut();
+        if state.drag.is_none() {
+            return false;
+        }
+        let nearer = state.nearest.is_none_or(|(at, least)| at != position || away <= least);
+        if nearer {
+            state.nearest = Some((position, away));
+        }
+        nearer
     }
 
     /// Opens the right-click menu at `position` in the window (shown while something is selected).
@@ -519,6 +554,13 @@ pub fn with_selection(
     out
 }
 
+/// How far `position` is left or right of `bounds`; nothing level with their inside.
+fn across(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Pixels {
+    (bounds.left() - position.x)
+        .max(position.x - bounds.right())
+        .max(px(0.0))
+}
+
 /// The character boundary in `layout` nearest `position` (the start of the text above it, the end below it), on the
 /// rows where its alignment draws them.
 pub(crate) fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usize {
@@ -563,6 +605,10 @@ pub struct Scope {
     pub quoted: Option<rich_text::OpenQuoted>,
     /// The words Find in chat found in the message, marked in its text.
     pub found: Vec<String>,
+    /// Where the text drawn stands in the message, when it isn't the message's own (a card's: [`CARDS_PATH`]).
+    pub within: Vec<usize>,
+    /// Its selected text is drawn on the selection's colour; not under a cover of that colour.
+    pub tinted: bool,
 }
 
 impl Scope {
@@ -574,6 +620,8 @@ impl Scope {
             open: None,
             quoted: None,
             found: Vec::new(),
+            within: Vec::new(),
+            tinted: true,
         }
     }
 
@@ -604,7 +652,26 @@ impl Scope {
         Place {
             selection: self.selection.clone(),
             message: self.message.clone(),
-            path: path.to_vec(),
+            path: [&self.within, path].concat(),
+        }
+    }
+
+    /// It, for a text at `path` of the message.
+    #[must_use]
+    pub fn within(&self, path: Vec<usize>) -> Self {
+        Self {
+            within: path,
+            ..self.clone()
+        }
+    }
+
+    /// What the selected text of it is drawn on.
+    #[must_use]
+    pub fn background(&self, palette: Palette) -> Hsla {
+        if self.tinted {
+            colour(palette)
+        } else {
+            gpui::transparent_black()
         }
     }
 }
@@ -755,7 +822,9 @@ impl SelectableText {
             if phase != DispatchPhase::Bubble
                 || event.pressed_button != Some(MouseButton::Left)
                 || !level
-                || !place.selection.dragging()
+                || !place
+                    .selection
+                    .takes_drag(event.position, across(bounds, event.position))
             {
                 return;
             }

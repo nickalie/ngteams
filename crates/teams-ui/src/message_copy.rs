@@ -1,7 +1,8 @@
 //! What a copy of selected message text puts on the clipboard, as Teams puts it: plain text and HTML.
 //!
 //! - **A selection inside one message** copies only the selected text ([`crate::selection::TextSelection::copied`]),
-//!   each unit's part a line, and the same parts as HTML paragraphs (a list's items as a `ul` or `ol`).
+//!   each unit's part a line, and the same parts as HTML paragraphs (a list's items as a `ul` or `ol`); a post's
+//!   subject and a card's texts are among its units.
 //! - **A selection over several messages** copies each message from the first to the last whole, as Teams does:
 //!   a header line `[<time>] <name>` (Teams' `[{{timestamp}}] {{name}}`, the time in Teams' locale formats,
 //!   `crate::copy_time`), a channel post's subject, the text (a reply's quote as its sender's name over what it
@@ -23,6 +24,7 @@ use std::ops::Range;
 use gpui::ClipboardItem;
 use teams_proto::chat::Marks;
 
+use crate::card_view::CardText;
 use crate::rich_text::{self, ListBlock, Rendered, Shape, TextBlock, Unit};
 
 /// The clipboard's MIME type of the HTML form, the key it has in the clipboard item's metadata (as GPUI's Linux
@@ -57,6 +59,8 @@ pub struct WholeMessage<'r> {
     pub header: String,
     pub subject: Option<String>,
     pub rendered: Option<&'r Rendered>,
+    /// Its cards' texts as drawn, which only a selection inside it copies.
+    pub card_texts: Vec<CardText>,
     /// Each reaction's key and how many gave it.
     pub reactions: Vec<(String, usize)>,
     /// Each link preview's title and description.

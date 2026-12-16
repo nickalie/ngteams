@@ -21,6 +21,7 @@ use crate::icons::Glyph;
 use crate::inline::PictureSource;
 use crate::l10n::{tr, trf};
 use crate::people::Face;
+use crate::selection::{SUBJECT_PATH, Scope, SelectableText};
 use crate::theme::Palette;
 
 /// What the sender's name says on an email post.
@@ -155,8 +156,16 @@ pub(super) fn head(id: &str, head: Head, palette: Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// A post's subject, bold over its text.
-pub(super) fn subject_line(id: &str, subject: &SharedString, palette: Palette) -> AnyElement {
+/// A post's subject, bold over its text, selectable in `scope` (its message's).
+pub(super) fn subject_line(id: &str, subject: &SharedString, scope: &Scope, palette: Palette) -> AnyElement {
+    let text = SelectableText::new(
+        SharedString::from(format!("post-subject-text-{id}")),
+        subject.clone(),
+        Vec::new(),
+        Vec::new(),
+        Some(scope.at(&SUBJECT_PATH)),
+        scope.background(palette),
+    );
     let id = id.to_owned();
     div()
         .debug_selector(move || format!("post-subject-{id}"))
@@ -164,7 +173,7 @@ pub(super) fn subject_line(id: &str, subject: &SharedString, palette: Palette) -
         .text_lg()
         .font_weight(gpui::FontWeight::BOLD)
         .text_color(rgb(palette.foreground))
-        .child(subject.clone())
+        .child(text)
         .into_any_element()
 }
 

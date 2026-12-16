@@ -9,6 +9,8 @@
 #![cfg(test)]
 
 mod common;
+#[path = "teams/text_selection.rs"]
+mod text_selection;
 
 use std::sync::Arc;
 

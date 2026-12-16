@@ -27,7 +27,8 @@ use teams_proto::chat::card::{ActionKind, Card};
 
 use super::{Body, ChatView, MessageItem, Place, writes_to};
 use crate::bot_card::{CardBot, SUGGESTED, Target};
-use crate::card_view::{BotHook, CardState, bot_line};
+use crate::card_view::{self, BotHook, CardState, CardText, bot_line};
+use crate::clock::HourCycle;
 use crate::icons::{Glyph, Spinning as _};
 use crate::theme::Palette;
 
@@ -134,6 +135,20 @@ impl ChatView {
             }
         }
         Some(bot)
+    }
+
+    /// The texts `item`'s cards show, as they are drawn: what a selection in them copies.
+    pub(super) fn drawn_card_texts(&self, item: &MessageItem, cycle: HourCycle, cx: &App) -> Vec<CardText> {
+        let bot = match &item.body {
+            Body::Cards(_) => self.held_cards.bots.borrow().get(&item.id).map(|held| held.bot.clone()),
+            _ => None,
+        };
+        let cards = match &item.app_cards {
+            Some(cards) => cards.0.cards.iter().cloned().map(Arc::new).collect(),
+            None => shown_cards(item, bot.as_ref(), cx),
+        };
+        let state = self.held_cards.states.get(&item.id).cloned().unwrap_or_default();
+        card_view::texts(&cards, &state, bot.is_some(), cycle)
     }
 
     /// What `item`'s cards are drawn with besides their state: its bot state.
