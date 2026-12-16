@@ -183,7 +183,8 @@ pub struct Endpoint {
 /// The server `reach` allows in the session `env` describes.
 ///
 /// # Errors
-/// [`DeviceError::Refused`], with the reason: see the module's notes.
+/// [`DeviceError::Refused`], with the reason, when a rule forbids the server (see the module's notes): another try
+/// meets the same rule. [`DeviceError::Io`] when its socket isn't there: the server can still come.
 pub fn endpoint(reach: Reach, env: &SessionEnv) -> Result<Endpoint, DeviceError> {
     match reach {
         Reach::Sandbox => sandbox_endpoint(env),

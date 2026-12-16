@@ -6,6 +6,7 @@
 //! unavailable as after a failure, and an open or a `ready` fails at once. The backend's watchers tell when that
 //! changes.
 
+use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::watch;
@@ -139,7 +140,7 @@ impl DeferredDevices {
             if let Some(result) = &state.connected {
                 let backend = result.clone().map_err(DeviceError::Refused)?;
                 if backend.status() != DeviceStatus::Ready {
-                    return Err(DeviceError::Refused(NOT_THERE_YET.to_owned()));
+                    return Err(io::Error::new(io::ErrorKind::NotConnected, NOT_THERE_YET).into());
                 }
                 return Ok(backend);
             }
@@ -394,7 +395,9 @@ mod tests {
         assert_eq!(devices.status(), DeviceStatus::Unavailable);
         assert!(!devices.preparing());
         let started = std::time::Instant::now();
-        assert!(matches!(devices.microphone(), Err(DeviceError::Refused(why)) if why == NOT_THERE_YET));
+        assert!(
+            matches!(devices.microphone(), Err(DeviceError::Io(why)) if why.kind() == io::ErrorKind::NotConnected && why.to_string() == NOT_THERE_YET)
+        );
         assert!(devices.speaker().is_err() && devices.camera().is_err() && devices.screen().is_err());
         assert!(futures_executor::block_on(devices.ready()).is_err());
         assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());

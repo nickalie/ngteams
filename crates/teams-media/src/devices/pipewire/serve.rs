@@ -426,6 +426,8 @@ struct Session<'a> {
     listed: bool,
     /// The server wasn't there at the start: its first listing is said.
     waited: bool,
+    /// Why the last dial failed, said once while it stays the same.
+    failed: Option<String>,
 }
 
 impl Session<'_> {
@@ -469,6 +471,7 @@ impl Session<'_> {
     fn ready(&mut self) {
         let Some(link) = &self.link else { return };
         self.state.borrow_mut().resume(&link.core);
+        self.failed = None;
         if self.listed {
             log::info!("the PipeWire server is back");
             return;
@@ -490,6 +493,7 @@ impl Session<'_> {
     fn lost(&mut self) {
         if !self.listed {
             self.not_yet();
+            self.failed("the server went away before it listed its devices".to_owned());
         }
         let mut state = self.state.borrow_mut();
         if state.away.is_none() && self.listed {
@@ -514,7 +518,18 @@ impl Session<'_> {
             Err(why) => {
                 state.refuse(&why);
                 state.put_off(now);
+                drop(state);
+                self.failed(why);
             }
+        }
+    }
+
+    /// The server can't be reached (`why`): said once while the reason stays the same, as the loop dials every few
+    /// seconds.
+    fn failed(&mut self, why: String) {
+        if self.failed.as_ref() != Some(&why) {
+            log::warn!("no connection to the PipeWire server yet: {why}");
+            self.failed = Some(why);
         }
     }
 }
@@ -565,6 +580,7 @@ fn serve(start: Start, started: &mpsc::Sender<Started>) -> Result<(), String> {
         started,
         listed: false,
         waited: false,
+        failed: None,
     };
     match start.fd {
         Some(fd) => session.connect(fd, start.client_conf.as_deref())?,
