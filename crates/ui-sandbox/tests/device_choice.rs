@@ -7,7 +7,8 @@
 //! system's and back once it is unplugged; the personal build's camera route, through the sandbox's fake camera
 //! portal on the sandbox's bus: granted, denied, and refused outright for a bus outside the sandbox; and a shared
 //! screen's, through its fake screen-cast portal there, cast as niri casts (DMA-BUFs only) or in plain memory; and
-//! the server stopped and started again under a running client, whose devices, list, choice and calls come back.
+//! the server stopped and started again under a running client, whose devices, list, choice and calls come back;
+//! and an app's devices started before the server, which come once it starts.
 //!
 //! Without `pipewire` and `wireplumber` (and for the portal, the compositors and `dbus-daemon`) the tests say so and
 //! pass, unless `GPUI_SMOKE_REQUIRE=1`. Nothing here plays aloud or opens a real device: the server is a private one
@@ -278,6 +279,41 @@ fn a_server_restarted_gives_the_running_client_its_devices_its_list_and_the_choi
     let _usb = plug_in_usb_microphone(&private.pipewire);
     let said = probe_values(running, &args).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
     assert_eq!(said.get("recovered").map(String::as_str), Some("1"), "{said:?}");
+}
+
+#[test]
+fn an_app_started_before_the_server_gets_its_devices_its_list_and_its_choice_once_the_server_comes() {
+    let Some(mut private) = private_or_skip("an_app_started_before_the_server") else {
+        return;
+    };
+    private.pipewire.stop();
+    let args = ["late-start", "sandbox-usb-mic", "660"];
+    let mut running = start_probe(&private.pipewire.client_env(), &args).unwrap();
+    let waiting = values_until(&mut running, "waiting=1");
+    assert_eq!(waiting["status"], "Unavailable", "{waiting:?}");
+    for device in ["microphone", "speaker"] {
+        let why = &waiting[&format!("away_{device}")];
+        assert!(why.contains("aren't there yet"), "{device}: {why}");
+        let took: u64 = value(&waiting, &format!("away_ms_{device}"));
+        assert!(took < 500, "the {device}'s open took {took} ms to fail");
+    }
+    // the client dials several times meanwhile, on its growing pause
+    thread::sleep(Duration::from_secs(4));
+    private.pipewire.restart().unwrap();
+    let _usb = plug_in_usb_microphone(&private.pipewire);
+    let came = values_until(&mut running, "came=1");
+    assert_eq!(came["status_after"], "Ready", "{came:?}");
+    assert_eq!(came["chosen"], "sandbox-usb-mic", "{came:?}");
+    let mut level = 0.0;
+    for _ in 0..6 {
+        thread::sleep(Duration::from_secs(1));
+        level = tail_level(&private.pipewire.recording(), 1_000.0);
+        if level > THERE {
+            break;
+        }
+    }
+    assert!(level > THERE, "the speaker plays: {level}");
+    probe_values(running, &args).unwrap_or_else(|error| panic!("{error}{}", private.pipewire.logs()));
 }
 
 #[test]

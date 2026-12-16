@@ -41,9 +41,15 @@
 //! then the list is empty and an open fails within a second. The devices open meanwhile go on once the server is
 //! back, on the device chosen; they report [`DeviceError::Closed`] only when it stays away for long. The portals'
 //! remotes aren't connected again: their devices close, and the next one opened asks the portal for a new remote.
+//!
+//! **A server that isn't there at the start** (PipeWire starts after the app): the devices start all the same and
+//! their loop thread connects once the server comes, as above. Until it has listed its devices once, their status is
+//! [`DeviceStatus::Unavailable`]; its first list tells the watchers. A refusal ([`DeviceError::Refused`]) isn't tried
+//! again: another try would meet the same rule.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
+use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::os::unix::net::UnixStream;
@@ -54,7 +60,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::catalog::{Choices, DeviceDirectory, DeviceKind, DeviceList, DeviceWatcher};
+use super::catalog::{Choices, DeviceDirectory, DeviceKind, DeviceList, DeviceStatus, DeviceWatcher};
 use super::{AudioFrame, AudioSink, AudioSource, DeviceError, Devices, VideoFrame, VideoSource, portal};
 
 mod dmabuf;
@@ -64,7 +70,7 @@ mod streams;
 
 use crate::queue::Queue;
 use listing::Listing;
-use serve::{Command, Reconnect};
+use serve::{Command, Reconnect, Started};
 
 /// Which PipeWire server the caller selects when opening devices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -189,7 +195,8 @@ fn refused(reason: impl Into<String>) -> DeviceError {
     DeviceError::Refused(reason.into())
 }
 
-fn sandbox_endpoint(env: &SessionEnv) -> Result<Endpoint, DeviceError> {
+/// The UI sandbox's dir, checked against the rules of sandbox reach.
+fn sandbox_dir(env: &SessionEnv) -> Result<PathBuf, DeviceError> {
     let dir = env.var(SANDBOX_ENV).ok_or_else(|| {
         refused(format!(
             "sandbox reach opens only the UI sandbox's PipeWire, and {SANDBOX_ENV} is unset (the sandbox sets it)"
@@ -214,11 +221,35 @@ fn sandbox_endpoint(env: &SessionEnv) -> Result<Endpoint, DeviceError> {
             )));
         }
     }
-    let socket = dir.join(SANDBOX_SOCKET).canonicalize().map_err(|error| {
+    Ok(dir)
+}
+
+/// The client config the sandbox in `dir` wrote for its clients.
+fn sandbox_client_conf(dir: &Path) -> Result<PathBuf, DeviceError> {
+    let client_conf = dir.join(SANDBOX_CLIENT_CONF).canonicalize().map_err(|error| {
         refused(format!(
-            "the sandbox has no PipeWire at {}: {error}",
-            dir.join(SANDBOX_SOCKET).display()
+            "the sandbox wrote no PipeWire client config ({SANDBOX_CLIENT_CONF}): {error}"
         ))
+    })?;
+    if !client_conf.starts_with(dir) {
+        return Err(refused(
+            "the sandbox's PipeWire client config leads out of the sandbox dir",
+        ));
+    }
+    Ok(client_conf)
+}
+
+fn sandbox_endpoint(env: &SessionEnv) -> Result<Endpoint, DeviceError> {
+    let dir = sandbox_dir(env)?;
+    // no socket yet is a server that isn't there, not a refusal
+    let socket = dir.join(SANDBOX_SOCKET).canonicalize().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "the sandbox has no PipeWire at {}: {error}",
+                dir.join(SANDBOX_SOCKET).display()
+            ),
+        )
     })?;
     if !socket.starts_with(&dir) {
         return Err(refused(format!(
@@ -230,20 +261,18 @@ fn sandbox_endpoint(env: &SessionEnv) -> Result<Endpoint, DeviceError> {
         return Err(refused(format!("{} is the desktop's", socket.display())));
     }
     check_socket(&socket)?;
-    let client_conf = dir.join(SANDBOX_CLIENT_CONF).canonicalize().map_err(|error| {
-        refused(format!(
-            "the sandbox wrote no PipeWire client config ({SANDBOX_CLIENT_CONF}): {error}"
-        ))
-    })?;
-    if !client_conf.starts_with(&dir) {
-        return Err(refused(
-            "the sandbox's PipeWire client config leads out of the sandbox dir",
-        ));
-    }
     Ok(Endpoint {
         socket,
-        client_conf: Some(client_conf),
+        client_conf: Some(sandbox_client_conf(&dir)?),
     })
+}
+
+/// The client config a connection of `reach` takes, checked as [`endpoint`] checks it, with or without the server.
+fn client_conf(reach: Reach, env: &SessionEnv) -> Result<Option<PathBuf>, DeviceError> {
+    match reach {
+        Reach::Sandbox => sandbox_client_conf(&sandbox_dir(env)?).map(Some),
+        Reach::Desktop => Ok(None),
+    }
 }
 
 /// The desktop's PipeWire and Pulse sockets at their fixed places, as they resolve.
@@ -430,10 +459,11 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl PipeWireDevices {
     /// Connects to the server `reach` selects in this process's session, its camera on the corresponding
-    /// [`camera_route`], and returns once the devices there are listed.
+    /// [`camera_route`], and returns once the devices there are listed; or, with the server not there or not
+    /// answering in time, returns without them and connects once it comes (see the module docs).
     ///
     /// # Errors
-    /// The server is refused ([`DeviceError::Refused`]), can't be reached, or doesn't answer in time.
+    /// The server is refused ([`DeviceError::Refused`]), or the loop thread can't start.
     pub fn connect(reach: Reach) -> Result<Self, DeviceError> {
         let env = SessionEnv::current();
         Self::connect_routed(reach, &env, camera_route(reach, &env))
@@ -451,10 +481,19 @@ impl PipeWireDevices {
     }
 
     fn connect_routed(reach: Reach, env: &SessionEnv, camera: CameraRoute) -> Result<Self, DeviceError> {
-        let (fd, client_conf) = dial(reach, env)?;
+        let client_conf = client_conf(reach, env)?;
+        let (fd, why) = match dial(reach, env) {
+            Ok((fd, _)) => (Some(fd), None),
+            Err(error @ DeviceError::Refused(_)) => return Err(error),
+            Err(error) => (None, Some(error.to_string())),
+        };
         let session = env.clone();
         let reconnect: Reconnect = Box::new(move || dial(reach, &session).map_err(|error| error.to_string()));
         let connection = Connection::start(fd, client_conf.clone(), Choices::default(), Some(reconnect))?;
+        if !connection.listing.listed() {
+            let why = why.unwrap_or_else(|| format!("it didn't list its devices within {CONNECT_TIMEOUT:?}"));
+            log::warn!("no calls until the PipeWire server is there: {why}");
+        }
         Ok(Self {
             connection: Arc::new(connection),
             camera,
@@ -512,7 +551,12 @@ impl PipeWireDevices {
                 let remote = portal::open_camera_remote(bus)?;
                 let choices = lock(&self.choices).clone();
                 let started_with = choices.get(DeviceKind::Camera).map(str::to_owned);
-                let connection = Arc::new(Connection::start(remote, self.client_conf.clone(), choices, None)?);
+                let connection = Arc::new(Connection::start(
+                    Some(remote),
+                    self.client_conf.clone(),
+                    choices,
+                    None,
+                )?);
                 let mut remotes = lock(&self.remotes);
                 remotes.retain(|remote| remote.strong_count() > 0);
                 remotes.push(Arc::downgrade(&connection));
@@ -569,7 +613,7 @@ impl Devices for PipeWireDevices {
             .take()
             .ok_or_else(|| DeviceError::Portal("the screen-cast portal handed over no remote".to_owned()))?;
         let connection = Arc::new(Connection::start(
-            remote,
+            Some(remote),
             self.client_conf.clone(),
             Choices::default(),
             None,
@@ -607,6 +651,15 @@ impl Devices for PipeWireDevices {
 }
 
 impl DeviceDirectory for PipeWireDevices {
+    /// Unavailable until the server has listed its devices once; ready from then on, also while it is away.
+    fn status(&self) -> DeviceStatus {
+        if self.connection.listing.listed() {
+            DeviceStatus::Ready
+        } else {
+            DeviceStatus::Unavailable
+        }
+    }
+
     fn devices(&self) -> DeviceList {
         self.connection.listing.list()
     }
@@ -660,15 +713,17 @@ impl Drop for EndMark {
 
 impl Connection {
     /// Starts the loop thread on `fd` with the user's `choices`, and waits until the devices are listed; `reconnect`
-    /// for the connection that carries the microphone and speaker (see [`serve::Start::reconnect`]).
+    /// for the connection that carries the microphone and speaker (see [`serve::Start::reconnect`]), which starts
+    /// without `fd` too and returns without the devices when the server isn't there or doesn't answer in time.
     fn start(
-        fd: OwnedFd,
+        fd: Option<OwnedFd>,
         client_conf: Option<PathBuf>,
         choices: Choices,
         reconnect: Option<Reconnect>,
     ) -> Result<Self, DeviceError> {
         let (commands, receiver) = pipewire::channel::channel();
         let (started_tx, started_rx) = mpsc::channel();
+        let reconnecting = reconnect.is_some();
         let ended = Arc::new(AtomicBool::new(false));
         let mark = EndMark(Arc::clone(&ended));
         let listing = Arc::new(Listing::default());
@@ -695,8 +750,9 @@ impl Connection {
             listing,
         };
         match started_rx.recv_timeout(CONNECT_TIMEOUT) {
-            Ok(Ok(())) => Ok(connection),
-            Ok(Err(error)) => Err(DeviceError::PipeWire(error)),
+            Ok(Started::Listed | Started::Away) => Ok(connection),
+            Ok(Started::Failed(error)) => Err(DeviceError::PipeWire(error)),
+            Err(RecvTimeoutError::Timeout) if reconnecting => Ok(connection),
             Err(RecvTimeoutError::Timeout) => Err(DeviceError::PipeWire(format!(
                 "the server didn't answer within {CONNECT_TIMEOUT:?}"
             ))),

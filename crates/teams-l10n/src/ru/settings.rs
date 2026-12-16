@@ -193,6 +193,10 @@ pub const WORDS: &[(&str, &str)] = &[
         "The app couldn't set up your microphone, speaker and camera, so you can't make or answer calls. Restart the app to try again. Chats work as usual.",
         "Приложению не удалось настроить микрофон, динамик и камеру, поэтому вы не можете звонить и отвечать на звонки. Перезапустите приложение, чтобы повторить попытку. Чаты работают как обычно.",
     ),
+    (
+        "The app couldn't set up your microphone, speaker and camera, so you can't make or answer calls. Calls become available by themselves once your sound system is running. Chats work as usual.",
+        "Приложению не удалось настроить микрофон, динамик и камеру, поэтому вы не можете звонить и отвечать на звонки. Звонки станут доступны сами, как только запустится звуковая система. Чаты работают как обычно.",
+    ),
     // settings_view: accounts and message box
     ("Your accounts", "Ваши учетные записи"),
     ("Shows a picture you chose", "Показывается выбранное вами изображение"),

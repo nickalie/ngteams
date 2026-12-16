@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pipewire::metadata::{Metadata, MetadataListener};
@@ -19,10 +20,12 @@ use crate::devices::catalog::{DeviceInfo, DeviceKind, DeviceList, DeviceWatcher}
 /// The metadata the session manager keeps the defaults in.
 const DEFAULT_METADATA: &str = "default";
 
-/// The list as last made, and who is told each new one; shared by the loop thread and the devices' owner.
+/// The list as last made, whether the server listed its devices once, and who is told each new one; shared by the
+/// loop thread and the devices' owner.
 #[derive(Default)]
 pub(super) struct Listing {
     list: Mutex<DeviceList>,
+    listed: AtomicBool,
     watchers: Mutex<Vec<DeviceWatcher>>,
 }
 
@@ -37,6 +40,22 @@ impl Listing {
 
     pub(super) fn watch(&self, watcher: DeviceWatcher) {
         lock(&self.watchers).push(watcher);
+    }
+
+    /// Whether the server listed its devices once.
+    pub(super) fn listed(&self) -> bool {
+        self.listed.load(Ordering::Acquire)
+    }
+
+    /// The server listed its devices for the first time: the watchers are told, as the status changed.
+    pub(super) fn mark_listed(&self) {
+        if self.listed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let list = self.list();
+        for watcher in lock(&self.watchers).iter() {
+            watcher(&list);
+        }
     }
 
     /// Keeps `list` and tells the watchers, when it differs from the last.
@@ -210,6 +229,21 @@ fn take_default(seen: &mut Seen, key: Option<&str>, value: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_listing_tells_the_watchers_once_even_with_the_same_list() {
+        let listing = Listing::default();
+        let told = Arc::new(Mutex::new(0));
+        let counting = Arc::clone(&told);
+        listing.watch(Box::new(move |_| *lock(&counting) += 1));
+        listing.publish(&DeviceList::default());
+        assert!(!listing.listed());
+        assert_eq!(*lock(&told), 0, "the same list");
+        listing.mark_listed();
+        listing.mark_listed();
+        assert!(listing.listed());
+        assert_eq!(*lock(&told), 1);
+    }
 
     #[test]
     fn device_classes_and_default_keys_are_read_as_the_session_manager_writes_them() {

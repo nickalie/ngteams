@@ -6640,6 +6640,41 @@ fn failed_background_media_setup_hides_calls_and_drops_an_incoming_ring(cx: &mut
 }
 
 #[gpui::test]
+fn calls_hidden_for_unavailable_devices_show_again_once_they_come(cx: &mut TestAppContext) {
+    use teams_media::devices::catalog::DeviceStatus;
+    let directory = Arc::new(FixedDirectory::default());
+    directory.set_status(DeviceStatus::Unavailable);
+    let calls = cx.new(|_| Calls::shown(Some(Mri::new(ECHO))).with_video(VideoFeed::new()));
+    cx.update(|cx| teams_ui::calls::follow_devices(&calls, directory.clone(), cx));
+    assert!(!calls.read_with(cx, |calls, _| calls.shows()));
+    let ring = Event::IncomingCall(IncomingCall {
+        call: CallId::for_tests(1),
+        caller: Mri::new(LAB_B),
+        caller_name: None,
+        group_chat: None,
+        meeting: None,
+    });
+    calls.update(cx, |calls, cx| {
+        assert!(calls.apply(&Event::CallingRegistration(RegistrationReport::Registered), cx));
+        assert!(calls.apply(&ring, cx));
+    });
+    assert!(calls.read_with(cx, |calls, _| calls.ringing().is_none() && calls.registered()));
+    directory.set_status(DeviceStatus::Unavailable);
+    cx.run_until_parked();
+    assert!(!calls.read_with(cx, |calls, _| calls.shows()), "still unavailable");
+    directory.set_status(DeviceStatus::Ready);
+    cx.run_until_parked();
+    calls.read_with(cx, |calls, _| {
+        assert!(calls.shows() && calls.idle() && calls.registered());
+        assert!(calls.video().is_some() && !calls.devices_preparing());
+    });
+    calls.update(cx, |calls, cx| calls.apply(&ring, cx));
+    assert!(calls.read_with(cx, |calls, _| calls.ringing().is_some()), "rings now");
+    calls.update(cx, Calls::stopped);
+    assert!(!calls.read_with(cx, |calls, _| calls.registered()));
+}
+
+#[gpui::test]
 fn a_call_waiting_for_discovery_shows_preparing_then_calling(cx: &mut TestAppContext) {
     let calls = cx.new(|_| Calls::shown(Some(Mri::new(ECHO))));
     for (status, text) in [(CallStatus::Preparing, "Preparing…"), (CallStatus::Placing, "Calling…")] {
@@ -6763,6 +6798,14 @@ fn the_calls_page_says_why_calls_are_unavailable_and_offers_no_test_call() {
         teams_ui::settings_view::MEDIA_UNAVAILABLE.contains("Restart the app"),
         "what to do"
     );
+    assert!(
+        teams_ui::settings_view::MEDIA_UNAVAILABLE_UNTIL_SOUND.contains("by themselves"),
+        "on Linux, nothing to do"
+    );
+    directory.set_status(DeviceStatus::Ready);
+    draw(cx);
+    assert!(!drawn(cx, "media-status"), "the warning goes once the devices come");
+    assert!(drawn(cx, "make-test-call"));
 }
 
 #[test]

@@ -9,6 +9,10 @@
 //! media; after it they close. A server on its way down may end the streams before the connection, so a stream that
 //! ended closes its device only after [`ENDED_WAIT`]. A connection taken from a portal ends with its server.
 //!
+//! **A server that isn't there yet**: the same connection starts without a server ([`Start::fd`] `None`), or loses
+//! it before the devices are listed, and dials on the same pause until the server comes. Until then nothing is listed
+//! ([`Listing::listed`]), and the start reports [`Started::Away`].
+//!
 //! **A device moved** ([`Command::Choose`]): every open stream of that kind gets a pending replacement asking for the
 //! new choice; the loop swaps them ([`SWAP_EVERY`]) once the replacement streams (the session manager linked it), or
 //! after [`SWAP_WAIT`] at the latest, retiring the old one; a replacement that ends before then is dropped and the old
@@ -342,9 +346,21 @@ impl State {
 /// A new connection to the server, with the client config it takes; or why there is none.
 pub(super) type Reconnect = Box<dyn Fn() -> Result<(OwnedFd, Option<PathBuf>), String> + Send>;
 
+/// How the loop thread's start went.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Started {
+    /// The server listed its devices.
+    Listed,
+    /// The server isn't there, or went away before it listed its devices: the loop dials it again.
+    Away,
+    /// The loop couldn't start, or a connection that isn't made again ended: why.
+    Failed(String),
+}
+
 /// What the loop thread starts with.
 pub(super) struct Start {
-    pub fd: OwnedFd,
+    /// The connection to the server; `None`: the server isn't there yet (only with [`Start::reconnect`]).
+    pub fd: Option<OwnedFd>,
     pub client_conf: Option<PathBuf>,
     pub commands: pipewire::channel::Receiver<Command>,
     pub listing: Arc<Listing>,
@@ -358,9 +374,9 @@ pub(super) struct Start {
 
 /// Runs the loop until [`Command::Quit`], or the server's fatal error on a connection that isn't made again; reports
 /// on `started` once the devices are listed, or why they weren't.
-pub(super) fn run(start: Start, started: &mpsc::Sender<Result<(), String>>) {
+pub(super) fn run(start: Start, started: &mpsc::Sender<Started>) {
     if let Err(error) = serve(start, started) {
-        let _ = started.send(Err(error));
+        let _ = started.send(Started::Failed(error));
     }
 }
 
@@ -405,9 +421,11 @@ struct Session<'a> {
     listing: &'a Arc<Listing>,
     reconnect: Option<Reconnect>,
     link: Option<Link>,
-    started: &'a mpsc::Sender<Result<(), String>>,
+    started: &'a mpsc::Sender<Started>,
     /// The devices were listed once: the start is over.
     listed: bool,
+    /// The server wasn't there at the start: its first listing is said.
+    waited: bool,
 }
 
 impl Session<'_> {
@@ -439,10 +457,10 @@ impl Session<'_> {
             match self.turns.next.take() {
                 Some(Turn::Dial) => self.dial(),
                 Some(Turn::Ready) => self.ready(),
+                Some(Turn::Lost) if self.reconnect.is_some() => self.lost(),
                 Some(Turn::Lost) if !self.listed => {
                     return Err("the server went away before it listed its devices".to_owned());
                 }
-                Some(Turn::Lost) if self.reconnect.is_some() => self.lost(),
                 Some(Turn::Lost | Turn::Quit) | None => return Ok(()),
             }
         }
@@ -453,15 +471,28 @@ impl Session<'_> {
         self.state.borrow_mut().resume(&link.core);
         if self.listed {
             log::info!("the PipeWire server is back");
-        } else {
-            self.listed = true;
-            let _ = self.started.send(Ok(()));
+            return;
         }
+        self.listed = true;
+        self.listing.mark_listed();
+        if self.waited {
+            log::info!("the PipeWire server is there now: calls can start");
+        }
+        let _ = self.started.send(Started::Listed);
+    }
+
+    /// The server isn't there yet: the start says so, and the loop dials it again.
+    fn not_yet(&mut self) {
+        self.waited = true;
+        let _ = self.started.send(Started::Away);
     }
 
     fn lost(&mut self) {
+        if !self.listed {
+            self.not_yet();
+        }
         let mut state = self.state.borrow_mut();
-        if state.away.is_none() {
+        if state.away.is_none() && self.listed {
             log::warn!("the PipeWire server went away");
         }
         state.lose(Instant::now());
@@ -488,7 +519,7 @@ impl Session<'_> {
     }
 }
 
-fn serve(start: Start, started: &mpsc::Sender<Result<(), String>>) -> Result<(), String> {
+fn serve(start: Start, started: &mpsc::Sender<Started>) -> Result<(), String> {
     if start.reconnect.is_some() {
         go_realtime();
     }
@@ -533,8 +564,16 @@ fn serve(start: Start, started: &mpsc::Sender<Result<(), String>>) -> Result<(),
         link: None,
         started,
         listed: false,
+        waited: false,
     };
-    session.connect(start.fd, start.client_conf.as_deref())?;
+    match start.fd {
+        Some(fd) => session.connect(fd, start.client_conf.as_deref())?,
+        None if session.reconnect.is_some() => {
+            state.borrow_mut().put_off(Instant::now());
+            session.not_yet();
+        }
+        None => return Err("no connection to start on".to_owned()),
+    }
     let ran = session.run();
     state.borrow_mut().entries.clear();
     ran

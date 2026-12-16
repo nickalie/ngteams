@@ -1,13 +1,15 @@
 //! The probe's commands about a server that goes away and comes back while the client runs: the open streams, the
-//! device list, the user's choice, new opens meanwhile and after, and a call's session over it.
+//! device list, the user's choice, new opens meanwhile and after, and a call's session over it; and about a server
+//! that comes only after the client started.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceList};
-use teams_media::devices::pipewire::PipeWireDevices;
+use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceList, DeviceStatus};
+use teams_media::devices::deferred::DeferredDevices;
+use teams_media::devices::pipewire::{PipeWireDevices, Reach};
 use teams_media::devices::{AudioFrame, AudioSink, AudioSource, DeviceError, Devices, FRAME_DURATION, FRAME_SAMPLES};
 use teams_media::relay::{Credentials, RelayConfig, RelayServer};
 use teams_media::session::{MediaSession, SessionConfig, SessionEvent};
@@ -152,6 +154,45 @@ pub fn restart(devices: &PipeWireDevices, chosen: &str, hz: f32) -> ProbeResult 
     })?;
     hear(microphone.ok_or("no microphone")?.as_mut(), hz)?;
     println!("recovered=1");
+    Ok(())
+}
+
+/// How long the speaker plays once the devices came, for the test to hear it.
+const PLAY_ON: Duration = Duration::from_secs(8);
+
+/// The app's devices ([`DeferredDevices`]) started before the server, the microphone on `chosen` (`hz`) by the user's
+/// choice: unavailable at first, their opens failing at once (`waiting=1`); once the test starts the server, the
+/// watchers are told, and the list, the choice, the microphone and the speaker work (`came=1`).
+pub fn late_start(chosen: &str, hz: f32) -> ProbeResult {
+    let devices = DeferredDevices::connect(|| PipeWireDevices::connect(Reach::Sandbox));
+    devices.choose(DeviceKind::Microphone, Some(chosen));
+    let (tell, lists) = mpsc::channel();
+    devices.watch(Box::new(move |list: &DeviceList| {
+        let _ = tell.send(list.clone());
+    }));
+    until("the end of discovery", || devices.status() != DeviceStatus::Preparing)?;
+    println!("status={:?}", devices.status());
+    refused("microphone", || devices.microphone())?;
+    refused("speaker", || devices.speaker())?;
+    println!("waiting=1");
+
+    told(&lists, "the devices' coming", |list| {
+        list.find(DeviceKind::Microphone, chosen).is_some()
+            && [DeviceKind::Microphone, DeviceKind::Speaker]
+                .iter()
+                .all(|kind| list.default_of(*kind).is_some())
+    })?;
+    until("the devices' status", || devices.status() == DeviceStatus::Ready)?;
+    println!("status_after={:?}", devices.status());
+    println!("chosen={}", devices.chosen(DeviceKind::Microphone).unwrap_or_default());
+    let closed = Arc::new(AtomicBool::new(false));
+    play_on(devices.speaker()?, Arc::clone(&closed));
+    hear(devices.microphone()?.as_mut(), hz)?;
+    println!("came=1");
+    thread::sleep(PLAY_ON);
+    if closed.load(Ordering::Relaxed) {
+        return Err("the speaker closed".into());
+    }
     Ok(())
 }
 

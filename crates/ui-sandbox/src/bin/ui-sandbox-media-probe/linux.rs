@@ -30,6 +30,7 @@
 //! - `restart <chosen> <chosen hz>`: the running devices, the list, the choice and new opens over a short and a long
 //!   outage.
 //! - `call-restart`: two calls' sessions over an outage, one muted.
+//! - `late-start <chosen> <chosen hz>`: the app's devices started before the server, and once it comes.
 
 use std::process::ExitCode;
 use std::thread;
@@ -78,6 +79,10 @@ fn run(args: &[String]) -> ProbeResult {
     if args.first().map(String::as_str) == Some("portal-screen") {
         return choice::portal_screen(number(args, 1, "frames")?, number(args, 2, "seconds")?);
     }
+    if args.first().map(String::as_str) == Some("late-start") {
+        let chosen = args.get(1).ok_or("expected a node's name at argument 1")?;
+        return restart::late_start(chosen, number(args, 2, "a frequency")?);
+    }
     let devices = PipeWireDevices::connect(Reach::Sandbox)?;
     match args.first().map(String::as_str) {
         Some("mic") => mic(&devices, number(args, 1, "seconds")?, &args[2..]),
@@ -104,7 +109,7 @@ fn run(args: &[String]) -> ProbeResult {
     }
 }
 
-const USAGE: &str = "usage: mic <seconds> <hz>... | speaker <seconds> <hz> <amplitude> | camera <frames> <seconds> | echo <hz> <amplitude> | camera-late <milliseconds> | ended <seconds> | devices | watch-node <name> <seconds> | follow-mic <system hz> <added hz> <seconds> | switch-mic <name> <system hz> <chosen hz> | pinned-mic <chosen> <chosen hz> <added> <added hz> <seconds> | switch-speaker <name> <hz> <amplitude> <seconds each> | portal-camera <frames> <seconds> | restart <chosen> <chosen hz> | call-restart";
+const USAGE: &str = "usage: mic <seconds> <hz>... | speaker <seconds> <hz> <amplitude> | camera <frames> <seconds> | echo <hz> <amplitude> | camera-late <milliseconds> | ended <seconds> | devices | watch-node <name> <seconds> | follow-mic <system hz> <added hz> <seconds> | switch-mic <name> <system hz> <chosen hz> | pinned-mic <chosen> <chosen hz> <added> <added hz> <seconds> | switch-speaker <name> <hz> <amplitude> <seconds each> | portal-camera <frames> <seconds> | restart <chosen> <chosen hz> | call-restart | late-start <chosen> <chosen hz>";
 
 /// The commands about the devices there are and the user's choice.
 fn choose(devices: &PipeWireDevices, args: &[String]) -> ProbeResult {

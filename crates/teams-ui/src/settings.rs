@@ -217,7 +217,7 @@ impl SettingsModel {
         self.devices.as_ref().map(|devices| &devices.list)
     }
 
-    /// Whether call devices are still being discovered, ready, or unavailable for this run.
+    /// Whether call devices are still being discovered, ready, or unavailable.
     #[must_use]
     pub fn media_status(&self) -> DeviceStatus {
         self.devices

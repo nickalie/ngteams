@@ -2073,6 +2073,10 @@ fn problems(model: &SettingsModel) -> Option<AnyElement> {
 
 /// The call devices couldn't be set up this run: what that means and what to do, in a warning box.
 fn media_unavailable() -> AnyElement {
+    #[cfg(target_os = "linux")]
+    let why = tr(MEDIA_UNAVAILABLE_UNTIL_SOUND);
+    #[cfg(not(target_os = "linux"))]
+    let why = tr(MEDIA_UNAVAILABLE);
     warning_box(
         "media-status",
         [
@@ -2080,14 +2084,20 @@ fn media_unavailable() -> AnyElement {
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(tr("Calls aren't available"))
                 .into_any_element(),
-            div().child(tr(MEDIA_UNAVAILABLE)).into_any_element(),
+            div().child(why).into_any_element(),
         ],
     )
 }
 
-/// What the Calls page says when the call devices couldn't be set up.
+/// What the Calls page says when the call devices couldn't be set up, where only a restart tries again.
 pub const MEDIA_UNAVAILABLE: &str = "The app couldn't set up your microphone, speaker and camera, so you can't make or \
                                      answer calls. Restart the app to try again. Chats work as usual.";
+
+/// What the Calls page says on Linux, where the app sets the devices up by itself once the sound system (PipeWire)
+/// starts.
+pub const MEDIA_UNAVAILABLE_UNTIL_SOUND: &str = "The app couldn't set up your microphone, speaker and camera, so you \
+                                                 can't make or answer calls. Calls become available by themselves \
+                                                 once your sound system is running. Chats work as usual.";
 
 /// Whether `window` is narrow: the settings' page column shows its icons alone, a page's rows wrap.
 #[must_use]

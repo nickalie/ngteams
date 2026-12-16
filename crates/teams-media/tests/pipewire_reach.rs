@@ -174,9 +174,13 @@ fn a_session_overriding_the_client_config_is_refused_in_the_sandbox() {
 }
 
 #[test]
-fn a_sandbox_without_its_server_or_its_client_config_is_refused() {
+fn a_sandbox_without_its_server_is_away_and_one_without_its_client_config_is_refused() {
+    // a server that isn't there yet may still come: not a refusal
     let empty = tempfile::tempdir().unwrap();
-    assert!(refusal(endpoint(Reach::Sandbox, &sandbox_env(empty.path()))).contains("no PipeWire"));
+    assert!(matches!(
+        endpoint(Reach::Sandbox, &sandbox_env(empty.path())),
+        Err(DeviceError::Io(error)) if error.to_string().contains("no PipeWire")
+    ));
 
     let not_a_socket = tempfile::tempdir().unwrap();
     let socket = not_a_socket.path().join(SANDBOX_SOCKET);

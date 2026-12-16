@@ -6,7 +6,9 @@
 //! - **Shown or not**: a build shows calls only when its models were made with them ([`crate::Models::with_calls`]:
 //!   the lab app, and the personal build once its calling opened); models made without (`Models::new`: a run whose
 //!   engine has no calling, such as the personal build's when its devices couldn't be opened) show no call, ring for
-//!   none and ask for none, whatever the engine tells.
+//!   none and ask for none, whatever the engine tells. Calls whose devices aren't available ([`follow_devices`])
+//!   show none either, as such a build, and show them again once the devices come (PipeWire started after the app);
+//!   meanwhile only the calling endpoint's registration is kept.
 //! - **What is kept**: whether the calling endpoint is registered; the invitation that rings (the engine offered it:
 //!   [`IncomingCall`], its caller's name as the invitation gives it); the call up or being set up ([`ActiveCall`]: its
 //!   kind, its chat, its status, when its media connected, muted, its camera on, taken by voicemail); the group chats
@@ -1254,10 +1256,10 @@ impl Calls {
     /// The engine stopped (shut down, or the account signed out): no call event comes any more, so the invitation that
     /// rang stops ringing, the call up is shown ended (the engine hangs it up as it stops) and nothing is asked.
     pub fn stopped(&mut self, cx: &mut Context<Self>) {
+        self.registered = false;
         if !self.shown {
             return;
         }
-        self.registered = false;
         self.ringing = None;
         self.answering = None;
         self.asked = None;
@@ -1531,6 +1533,11 @@ impl Calls {
     /// Applies one of the engine's call events; nothing while calls aren't shown. Whether it was one.
     pub fn apply(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
         if !self.shown {
+            if let Event::CallingRegistration(report) = event
+                && self.devices == teams_media::devices::catalog::DeviceStatus::Unavailable
+            {
+                self.registered = matches!(report, RegistrationReport::Registered);
+            }
             return is_call_event(event);
         }
         match event {
@@ -2400,7 +2407,8 @@ fn local_refusal_text(why: &str) -> String {
     }
 }
 
-/// Stops presenting calls if background device discovery fails, as a startup without calling would.
+/// Stops presenting calls while the call devices are unavailable (background discovery failed, or found no devices
+/// yet), as a startup without calling would, and presents them again once the devices are ready.
 pub fn follow_devices(
     calls: &Entity<Calls>,
     directory: Arc<dyn teams_media::devices::catalog::DeviceDirectory>,
@@ -2411,44 +2419,49 @@ pub fn follow_devices(
     directory.watch(Box::new(move |_| {
         let _ = told.try_send(());
     }));
-    match directory.status() {
-        DeviceStatus::Unavailable => {
-            calls.update(cx, |calls, cx| {
-                *calls = Calls::default();
-                cx.notify();
-            });
-            return;
-        }
-        DeviceStatus::Ready => return,
-        DeviceStatus::Preparing => calls.update(cx, |calls, cx| {
-            calls.devices = DeviceStatus::Preparing;
-            cx.notify();
-        }),
+    let status = directory.status();
+    calls.update(cx, |calls, cx| calls.follow(status, cx));
+    if status == DeviceStatus::Ready {
+        return;
     }
     let weak = calls.downgrade();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while changes.recv().await.is_ok() {
-            match directory.status() {
-                DeviceStatus::Unavailable => {
-                    let _ = weak.update(cx, |calls, cx| {
-                        *calls = Calls::default();
-                        cx.notify();
-                    });
-                    break;
-                }
-                DeviceStatus::Ready => {
-                    let _ = weak.update(cx, |calls, cx| {
-                        calls.devices = DeviceStatus::Ready;
-                        cx.notify();
-                    });
-                    break;
-                }
-                DeviceStatus::Preparing if weak.upgrade().is_none() => break,
-                DeviceStatus::Preparing => {}
+            let status = directory.status();
+            if weak.update(cx, |calls, cx| calls.follow(status, cx)).is_err() || status == DeviceStatus::Ready {
+                break;
             }
         }
     })
     .detach();
+}
+
+impl Calls {
+    /// Takes the call devices' `status` ([`follow_devices`]): unavailable, the calls are hidden (only their
+    /// registration, echo service and video feed are kept); ready again, they show.
+    fn follow(&mut self, status: teams_media::devices::catalog::DeviceStatus, cx: &mut Context<Self>) {
+        use teams_media::devices::catalog::DeviceStatus;
+        if status == self.devices {
+            return;
+        }
+        match status {
+            DeviceStatus::Unavailable => {
+                *self = Self {
+                    echo: self.echo.take(),
+                    video: self.video.take(),
+                    registered: self.registered,
+                    devices: DeviceStatus::Unavailable,
+                    ..Self::default()
+                };
+            }
+            DeviceStatus::Ready if self.devices == DeviceStatus::Unavailable => {
+                self.shown = true;
+                self.devices = DeviceStatus::Ready;
+            }
+            DeviceStatus::Ready | DeviceStatus::Preparing => self.devices = status,
+        }
+        cx.notify();
+    }
 }
 
 /// The user asks `ask` of the calls: the engine's call action for it, traced (`call asked`, and `call refused` with

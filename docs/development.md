@@ -237,7 +237,8 @@ PipeWire reach is selected at run time: desktop for the user's normal app, sandb
 Read-only mode opens no media devices. Native call-device discovery runs on its own thread, so it cannot delay
 account engines or the first window. Settings → Calls and devices shows "Preparing media…" until discovery finishes;
 a call started meanwhile waits before its media setup and signaling. If discovery fails, calls stay unavailable for
-that app run and chats keep working.
+that app run and chats keep working. On Linux, a PipeWire server that isn't there yet is not a failure: calls stay
+unavailable until it starts, then become available without a restart.
 
 On Android, the calls build of the phone library (`teams-mobile` with feature `calls`) links `teams-media` without
 GStreamer and the effects (its features `gstreamer` and `effects`, which every desktop crate turns on). Its microphone

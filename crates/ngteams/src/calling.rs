@@ -8,7 +8,8 @@
 //! - **The devices** are the native backend selected by [`Reach`]: PipeWire and the camera portal on Linux,
 //!   WASAPI/Media Foundation and the system screen picker on Windows. Sandbox reach selects Linux's private server
 //!   or validates the explicitly authorized Windows VM console. Read-only startup opens no devices.
-//!   Discovery runs in the background; calls wait for it and stay unavailable if it fails.
+//!   Discovery runs in the background; calls wait for it and stay unavailable if it fails. On Linux they are also
+//!   unavailable while PipeWire isn't there yet, and become available once it starts.
 //! - **The test call** goes to the echo service by its MRI from the web bundle ([`echo`],
 //!   `teams_proto::TEAMS_ECHO_BOT_MRI`), never one taken from the network or the UI.
 //! - **Video**: a call takes video on the OpenH264 built into the app; the settings' switch turns it off and on.

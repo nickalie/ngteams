@@ -632,24 +632,24 @@ reason = "Unix-only lab command/scenario subtree, excluded by the cfg-selected m
 context = { "crates/proto-lab/src/lib.rs" = "8d3871c865c472e3b5bcd76d93027c67ff8e8b7d7bece89c91673280a166e3d8", "crates/proto-lab/src/main.rs" = "66c96952c1c552b94f1cc1938cc7f595f9b1e1967f7d5c8e5ef5f48f58a90f2d", "crates/proto-lab/src/commands.rs" = "eac1126557b554aae9c187daa89a44640a3a08fae132c60468def9156fd01f70", "crates/proto-lab/src/scenario/windows.rs" = "9a5966754730f2bd844f6ba5f094948287af7ab896b6030c33b2a104f16af126" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire.rs"]
-sha256 = "fad7f90fff336408fdf6bc29ca0d9bf99ab9ab763a229b6917291b0bd170f923"
+sha256 = "59be2a9a37eee8a1e322a01861930d2db32a485deee9dd00bef4f2e4b193264e"
 reason = "Linux-only PipeWire device and loop-thread backend, selected by the cfg(target_os = \"linux\") module in devices.rs; absent from native Windows compilation and still required by the Linux inventory."
 context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/listing.rs"]
-sha256 = "381fab9590304c687f41066749d96cd0e55e9c67ef7ae49071128b542bb41b5e"
+sha256 = "c18a3424e2ad16d964adcdd301eb675caf3eaaa36b9cb836b76c1ecd94d7da28"
 reason = "Linux-only PipeWire registry and default-device watcher, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "fad7f90fff336408fdf6bc29ca0d9bf99ab9ab763a229b6917291b0bd170f923" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "59be2a9a37eee8a1e322a01861930d2db32a485deee9dd00bef4f2e4b193264e" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/serve.rs"]
-sha256 = "d9f34d46b149394d0c28605856a6aac65dbf4fd907bff3e9b855ed04db92b354"
+sha256 = "e34c90b01331c9dd4180f36f2761af3f105a6a1c127254edd8dd317a36b9bb24"
 reason = "Linux-only PipeWire loop-thread command handler, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "fad7f90fff336408fdf6bc29ca0d9bf99ab9ab763a229b6917291b0bd170f923" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "59be2a9a37eee8a1e322a01861930d2db32a485deee9dd00bef4f2e4b193264e" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/pipewire/streams.rs"]
 sha256 = "cca3527198e945582feedd84306f4b74bd5d3b5701c322ec883610a2841bbd90"
 reason = "Linux-only PipeWire audio/video stream callbacks, reached through the Linux-selected pipewire module; both module roots are hash-pinned and Linux still requires this source."
-context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "fad7f90fff336408fdf6bc29ca0d9bf99ab9ab763a229b6917291b0bd170f923" }
+context = { "crates/teams-media/src/devices.rs" = "cf61d69bb735ed59fa12710d874fe6ae516aa5bfea6217ade7836209a7f524e4", "crates/teams-media/src/devices/pipewire.rs" = "59be2a9a37eee8a1e322a01861930d2db32a485deee9dd00bef4f2e4b193264e" }
 
 [unmapped_sources_windows."crates/teams-media/src/devices/portal.rs"]
 sha256 = "0bfffc1309a9cea78bdcdfd4d00e8847097a758fa6fc3b87dff8ea8b2b0e9b44"
@@ -851,7 +851,7 @@ sha256 = "5bcfa3e5c3fd4f2aef28601169cf9c28202f11019faf3635a0cce3799e095e85"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/settings.rs"]
-sha256 = "e02d2dd6eb639109639930e41797819568b6d43e0d59a73f6b14af09af0bc226"
+sha256 = "508c59178a1db63b5e07394a0795b8754b2533cdad9f07d5a5999d5da2770c34"
 reason = "documentation and a constant table of English to Russian interface strings only; no executable bodies"
 
 [unmapped_sources."crates/teams-l10n/src/ru/shell.rs"]

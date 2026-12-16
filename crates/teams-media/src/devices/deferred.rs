@@ -1,5 +1,10 @@
 //! Device discovery must not hold up account sync or the first window. Opens wait off the UI thread; directory
 //! reads and choices stay immediate, and discovery's completion wakes both async callers and directory watchers.
+//!
+//! A failed connection is permanent for this app run. A backend that connected may still be without its devices
+//! (its [`DeviceDirectory::status`] isn't ready: PipeWire that starts after the app); until it has them, this is
+//! unavailable as after a failure, and an open or a `ready` fails at once. The backend's watchers tell when that
+//! changes.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -13,6 +18,9 @@ pub trait Backend: Devices + DeviceDirectory {}
 impl<T: Devices + DeviceDirectory> Backend for T {}
 
 type Connected = Result<Arc<dyn Backend>, String>;
+
+/// Why an open fails while the backend is without its devices.
+const NOT_THERE_YET: &str = "the call devices aren't there yet";
 
 struct State {
     connected: Option<Connected>,
@@ -87,7 +95,7 @@ impl Shared {
     }
 }
 
-/// Shared call devices that connect on their own thread. A failed connection is permanent for this app run.
+/// Shared call devices that connect on their own thread (see the module docs).
 #[derive(Clone)]
 pub struct DeferredDevices {
     shared: Arc<Shared>,
@@ -129,7 +137,11 @@ impl DeferredDevices {
         let mut state = self.shared.lock();
         loop {
             if let Some(result) = &state.connected {
-                return result.clone().map_err(DeviceError::Refused);
+                let backend = result.clone().map_err(DeviceError::Refused)?;
+                if backend.status() != DeviceStatus::Ready {
+                    return Err(DeviceError::Refused(NOT_THERE_YET.to_owned()));
+                }
+                return Ok(backend);
             }
             state = self.shared.opened.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
@@ -167,7 +179,10 @@ impl DeviceDirectory for DeferredDevices {
     fn status(&self) -> DeviceStatus {
         match &self.shared.lock().connected {
             None => DeviceStatus::Preparing,
-            Some(Ok(_)) => DeviceStatus::Ready,
+            Some(Ok(backend)) => match backend.status() {
+                DeviceStatus::Ready => DeviceStatus::Ready,
+                DeviceStatus::Preparing | DeviceStatus::Unavailable => DeviceStatus::Unavailable,
+            },
             Some(Err(_)) => DeviceStatus::Unavailable,
         }
     }
@@ -250,6 +265,9 @@ mod tests {
         }
     }
     impl DeviceDirectory for Silent {
+        fn status(&self) -> DeviceStatus {
+            self.directory.status()
+        }
         fn devices(&self) -> DeviceList {
             let list = self.directory.devices();
             if let Some(pause) = self.snapshot_pause.lock().unwrap().take() {
@@ -351,6 +369,43 @@ mod tests {
         worker.join().unwrap();
         assert!(matches!(changes.try_recv(), Err(mpsc::TryRecvError::Empty)));
         assert_eq!(devices.devices(), plugged);
+    }
+
+    #[test]
+    fn a_backend_without_its_devices_is_unavailable_and_fails_at_once_until_they_come() {
+        let directory = FixedDirectory::default();
+        directory.set_status(DeviceStatus::Preparing);
+        let backend = Silent::new(directory.clone());
+        let (release, held) = mpsc::channel();
+        let devices = DeferredDevices::connect(move || {
+            held.recv().unwrap();
+            Ok(backend)
+        });
+        let (told, changes) = mpsc::channel();
+        devices.watch(Box::new(move |_| {
+            let _ = told.send(());
+        }));
+        devices.choose(DeviceKind::Microphone, Some("usb"));
+        release.send(()).unwrap();
+        changes.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(devices.status(), DeviceStatus::Unavailable);
+        directory.set_status(DeviceStatus::Unavailable);
+        changes.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(devices.status(), DeviceStatus::Unavailable);
+        assert!(!devices.preparing());
+        let started = std::time::Instant::now();
+        assert!(matches!(devices.microphone(), Err(DeviceError::Refused(why)) if why == NOT_THERE_YET));
+        assert!(devices.speaker().is_err() && devices.camera().is_err() && devices.screen().is_err());
+        assert!(futures_executor::block_on(devices.ready()).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+        assert_eq!(directory.chosen(DeviceKind::Microphone).as_deref(), Some("usb"));
+
+        directory.set_status(DeviceStatus::Ready);
+        changes.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(devices.status(), DeviceStatus::Ready);
+        futures_executor::block_on(devices.ready()).unwrap();
+        devices.microphone().unwrap();
+        devices.speaker().unwrap();
     }
 
     #[test]
