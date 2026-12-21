@@ -34,6 +34,8 @@ pub struct Encoded {
     pub text: String,
     doc: Doc,
     slots: Vec<Slot>,
+    /// The line breaks after which the draft's next line doesn't start with whitespace.
+    tight_breaks: Vec<usize>,
     words: bool,
 }
 
@@ -44,6 +46,7 @@ pub fn encode(doc: &Doc) -> Encoded {
         text: String::new(),
         doc: doc.clone(),
         slots: Vec::new(),
+        tight_breaks: Vec::new(),
         words: false,
     };
     for (index, block) in doc.blocks.iter().enumerate() {
@@ -127,7 +130,12 @@ impl Encoded {
         let mut at = 0;
         while at < block.runs.len() {
             if !whole[at] {
-                self.run(index, &block.runs[at]);
+                let indented_after = block.runs[at + 1..]
+                    .iter()
+                    .flat_map(|run| run.text.chars())
+                    .next()
+                    .is_some_and(char::is_whitespace);
+                self.run(index, &block.runs[at], indented_after);
                 at += 1;
                 continue;
             }
@@ -144,18 +152,28 @@ impl Encoded {
         let _ = write!(self.text, "</x{n}>");
     }
 
-    fn run(&mut self, block: usize, run: &Run) {
+    /// `indented_after`: whether the block's text after this run starts with whitespace.
+    fn run(&mut self, block: usize, run: &Run, indented_after: bool) {
         for (at, line) in run.text.split('\n').enumerate() {
             if at > 0 {
-                self.atom(block, vec![Run::new("\n", run.attrs.clone())]);
+                let n = self.atom(block, vec![Run::new("\n", run.attrs.clone())]);
+                let indented = if line.is_empty() {
+                    indented_after
+                } else {
+                    line.starts_with(char::is_whitespace)
+                };
+                if !indented {
+                    self.tight_breaks.push(n);
+                }
             }
             self.line(block, line, &run.attrs);
         }
     }
 
-    fn atom(&mut self, block: usize, runs: Vec<Run>) {
+    fn atom(&mut self, block: usize, runs: Vec<Run>) -> usize {
         let n = self.add(Slot::Atom(block, runs));
         let _ = write!(self.text, "<x{n}/>");
+        n
     }
 
     /// Words of one line of a run.
@@ -177,6 +195,8 @@ impl Encoded {
     pub fn decode(&self, answer: &str) -> Option<Doc> {
         let mut reading = Reading {
             slots: &self.slots,
+            tight_breaks: &self.tight_breaks,
+            after_tight_break: false,
             seen: vec![false; self.slots.len()],
             block: None,
             styled: None,
@@ -225,6 +245,9 @@ struct Styled<'a> {
 /// An answer being read.
 struct Reading<'a> {
     slots: &'a [Slot],
+    tight_breaks: &'a [usize],
+    /// Whether the next text starts a line that the draft didn't start with whitespace.
+    after_tight_break: bool,
     seen: Vec<bool>,
     block: Option<Open>,
     styled: Option<Styled<'a>>,
@@ -236,8 +259,14 @@ impl Reading<'_> {
         match token {
             Token::Text(text) => self.text(text),
             Token::Open(n) => self.open(*n),
-            Token::Close(n) => self.close(*n),
-            Token::Atom(n) => self.atom(*n),
+            Token::Close(n) => {
+                self.after_tight_break = false;
+                self.close(*n)
+            }
+            Token::Atom(n) => {
+                self.after_tight_break = self.tight_breaks.contains(n);
+                self.atom(*n)
+            }
         }
     }
 
@@ -251,7 +280,15 @@ impl Reading<'_> {
         let Some(open) = &mut self.block else {
             return text.trim().is_empty().then_some(());
         };
-        let text = unescape(text);
+        let mut text = unescape(text);
+        if self.after_tight_break {
+            // The tool often puts a space after a line break's marker; the member didn't type it.
+            text.drain(..text.len() - text.trim_start().len());
+            if text.is_empty() {
+                return Some(());
+            }
+            self.after_tight_break = false;
+        }
         open.words |= text.chars().any(char::is_alphanumeric);
         let attrs = self.styled.as_mut().map_or_else(Attrs::default, |styled| {
             styled.visible |= !text.trim().is_empty();

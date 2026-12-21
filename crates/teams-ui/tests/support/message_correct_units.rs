@@ -299,6 +299,28 @@ fn an_answer_is_a_proposal_only_when_it_changes_a_word() {
 }
 
 #[test]
+fn a_space_the_tool_puts_after_a_line_break_is_dropped_but_a_typed_one_stays() {
+    let dictated = Doc::new(vec![Block::paragraph("review the PR\nand uh merge it")]);
+    let encoded = encode(&dictated);
+    assert_eq!(encoded.text, "<x0>review the PR<x1/>and uh merge it</x0>");
+    let fixed = encoded.decode("<x0>review the PR<x1/> \tand merge it</x0>").unwrap();
+    assert_eq!(fixed.plain_text(), "review the PR\nand merge it");
+    let shown = preview(&dictated, &fixed);
+    assert_eq!(shown.result, "review the PR\nand merge it");
+    assert_eq!(shown.marks, [(18..21, Change::Removed)]);
+    let styled_line = Doc::new(vec![paragraph(vec![plain("one\n"), styled("two", Marks::BOLD)])]);
+    let encoded = encode(&styled_line);
+    assert_eq!(encoded.text, "<x0>one<x1/><x2>two</x2></x0>");
+    let fixed = encoded.decode("<x0>one<x1/> <x2> Two</x2></x0>").unwrap();
+    assert_eq!(
+        fixed,
+        Doc::new(vec![paragraph(vec![plain("one\n"), styled("Two", Marks::BOLD)])])
+    );
+    let indented = Doc::new(vec![Block::paragraph("list:\n  teh item")]);
+    assert_eq!(corrected(&indented, "teh", "the").plain_text(), "list:\n  the item");
+}
+
+#[test]
 fn the_preview_marks_only_the_words_changed() {
     let doc = Doc::new(vec![Block::paragraph("Ich habe dem Bericht geschickt")]);
     let fixed = corrected(&doc, "dem", "den");
