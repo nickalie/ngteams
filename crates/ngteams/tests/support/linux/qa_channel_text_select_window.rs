@@ -828,16 +828,19 @@ impl Walk<'_> {
     /// A drag in the text, then a right-click on it and a click on Copy.
     fn right_click_copy(&mut self) -> SandboxResult {
         let copy = self.drag_copy(("Walrus", "sentence"), "posts", "channel-before-menu")?;
-        self.mark()?;
         let at = self.word("body")?.middle();
         self.run.click_with(at, BUTTON_RIGHT)?;
-        let menu = self.run.json("menu posts")?;
+        let menu = self
+            .run
+            .until("menu posts", "the selection's menu", |menu| menu["open"] == true);
+        // niri puts a screenshot on its clipboard, so the marker comes after the shot
         AppRun::shot(self.sandbox, "channel-menu-light")?;
         check(
             "channel: a right-click on the selected text opens its menu",
-            menu["open"] == true,
-            || format!("the menu is {menu}"),
+            menu.is_ok(),
+            || format!("{menu:?}"),
         );
+        self.mark()?;
         // the menu's one row, Copy, is under its top left corner, where the pointer is
         self.run.click_with((at.0 + 40, at.1 + 18), BUTTON_LEFT)?;
         let copied = self.clipboard();
@@ -950,7 +953,7 @@ impl Walk<'_> {
         let copy = self.drag_copy(("launch", "budget"), "posts", "channel-several")?;
         for (what, wanted) in [
             ("the subject", SUBJECT),
-            ("the post's text", "Walrus body sentence one\nNarwhal second paragraph"),
+            ("the post's text", BODY),
             ("the card post's stored content", CARD_WORDS),
             ("the last post", BUDGET),
         ] {
