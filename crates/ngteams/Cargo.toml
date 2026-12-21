@@ -562,6 +562,12 @@ name = "qa_rtl_text_window"
 harness = false
 
 [[test]]
+# QA of task 1553: text in a channel's posts, its cards, a chat's card and a thread's reply is selected with the
+# pointer and copied, in the app's window over the mock
+name = "qa_channel_text_select_window"
+harness = false
+
+[[test]]
 # QA of task 1192: a copy of several messages keeps each sender and time, in a chat, a channel and a thread,
 # in the app's window over the mock
 name = "qa_copy_messages_window"
