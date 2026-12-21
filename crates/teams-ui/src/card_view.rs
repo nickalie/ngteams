@@ -384,7 +384,7 @@ pub fn texts(cards: &[Arc<Card>], state: &CardState, inputs: bool, cycle: HourCy
         texts: Vec::new(),
     };
     for (at, card) in cards.iter().enumerate() {
-        reading.card(&format!("c{at}"), card);
+        reading.card(&card_path(at), card);
     }
     reading.texts
 }
@@ -406,8 +406,8 @@ impl Reading<'_> {
     }
 
     fn card(&mut self, path: &str, card: &Card) {
-        self.elements(&format!("{path}b"), &card.body);
-        self.opened(&format!("{path}a"), &card.actions);
+        self.elements(&body_path(path), &card.body);
+        self.opened(&actions_path(path), &card.actions);
     }
 
     fn opened(&mut self, path: &str, actions: &[Action]) {
@@ -418,7 +418,7 @@ impl Reading<'_> {
 
     fn elements(&mut self, path: &str, items: &[Element]) {
         for (at, element) in shown_elements(items, self.state, self.inputs) {
-            self.element(&format!("{path}{at}."), element);
+            self.element(&item_path(path, at), element);
         }
     }
 
@@ -436,14 +436,14 @@ impl Reading<'_> {
             Kind::Columns(set) => {
                 for (at, column) in set.columns.iter().enumerate() {
                     if self.state.shown(column.id.as_deref(), column.visible) {
-                        self.elements(&format!("{path}{at}."), &column.items);
+                        self.elements(&item_path(path, at), &column.items);
                     }
                 }
             }
             Kind::Table(table) => {
                 for (row, cells) in table.rows.iter().enumerate() {
                     for (column, items) in cells.iter().enumerate() {
-                        self.elements(&format!("{path}{row}.{column}."), items);
+                        self.elements(&cell_path(path, row, column), items);
                     }
                 }
             }
@@ -451,6 +451,29 @@ impl Reading<'_> {
             Kind::Image(_) | Kind::ImageSet { .. } | Kind::Media(_) | Kind::Input(_) => {}
         }
     }
+}
+
+/// The path of card `at` among a message's; the paths under it, which a copy finds its drawn texts by, are made by
+/// these functions alone, for [`texts`] and the drawing to agree.
+fn card_path(at: usize) -> String {
+    format!("c{at}")
+}
+
+fn body_path(card: &str) -> String {
+    format!("{card}b")
+}
+
+fn actions_path(card: &str) -> String {
+    format!("{card}a")
+}
+
+/// The path of element (or column) `at` among the elements (or columns) at `path`.
+fn item_path(path: &str, at: usize) -> String {
+    format!("{path}{at}.")
+}
+
+fn cell_path(table: &str, row: usize, column: usize) -> String {
+    format!("{table}{row}.{column}.")
 }
 
 /// The path of a fact's title or value, of the fact set at `path`.
@@ -583,7 +606,7 @@ fn base_visibility(elements: &[Element], base: &mut HashMap<String, bool>) {
 /// answered.
 fn card_surface(draw: &Draw<'_>, at: usize, shown: &Card, cx: &mut App) -> AnyElement {
     let palette = draw.palette;
-    let path = format!("c{at}");
+    let path = card_path(at);
     let draw = &Draw {
         at,
         inputs: Rc::new(Vec::new()),
@@ -831,10 +854,10 @@ fn media_view(draw: &Draw<'_>, path: &str, media: &Media, cx: &mut App) -> AnyEl
 /// A card's body, its buttons and the card a `ShowCard` of its opened, without its surface (a shown card is drawn
 /// inside its parent's).
 fn card_body(draw: &Draw<'_>, path: &str, shown: &Card, cx: &mut App) -> AnyElement {
-    let elements = elements(draw, &format!("{path}b"), &shown.body, cx);
-    let actions_path = format!("{path}a");
-    let actions = (!shown.actions.is_empty()).then(|| action_set(draw, &actions_path, &shown.actions));
-    let opened = opened_card(draw, &actions_path, &shown.actions, cx);
+    let elements = elements(draw, &body_path(path), &shown.body, cx);
+    let actions_at = actions_path(path);
+    let actions = (!shown.actions.is_empty()).then(|| action_set(draw, &actions_at, &shown.actions));
+    let opened = opened_card(draw, &actions_at, &shown.actions, cx);
     let unshown = shown.unshown.then(|| {
         let selector = draw.selector(&format!("{path}unshown"));
         div().debug_selector(move || selector).child(unshown_line(draw.palette))
@@ -867,7 +890,7 @@ fn elements(draw: &Draw<'_>, path: &str, items: &[Element], cx: &mut App) -> Vec
         if !drawn.is_empty() {
             drawn.push(gap(element.spacing, element.separator, draw.palette));
         }
-        drawn.push(element_view(draw, &format!("{path}{at}."), element, cx));
+        drawn.push(element_view(draw, &item_path(path, at), element, cx));
     }
     drawn
 }
@@ -1330,7 +1353,7 @@ fn columns_view(draw: &Draw<'_>, path: &str, set: &ColumnSet, cx: &mut App) -> A
             row = row.child(column_gap(column, draw.palette));
         }
         first = false;
-        row = row.child(column_view(draw, &format!("{path}{at}."), column, cx));
+        row = row.child(column_view(draw, &item_path(path, at), column, cx));
     }
     selectable(draw, &format!("{path}s"), set.select_action.as_deref(), row)
 }
@@ -1418,7 +1441,7 @@ fn table_view(draw: &Draw<'_>, path: &str, table: &Table, cx: &mut App) -> AnyEl
                     Width::Pixels(width) => div.flex_none().w(px(width)),
                     Width::Auto | Width::Weight(_) => div.flex_1(),
                 })
-                .children(elements(draw, &format!("{path}{r}.{c}."), items, cx))
+                .children(elements(draw, &cell_path(path, r, c), items, cx))
         }))
     });
     div()

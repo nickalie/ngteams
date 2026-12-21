@@ -51,9 +51,9 @@ impl ChatView {
         };
         let within = |key: &MessageKey| *key >= start.message && *key <= end.message;
         let own_name = self.own_name();
-        let cards = self.card_texts(&within);
+        let stored = self.stored_texts(&within);
         let messages = self.items.iter().filter_map(|item| match item {
-            Item::Message(message) if within(&message_key(message)) => self.whole_message(message, &cards, &times, cx),
+            Item::Message(message) if within(&message_key(message)) => self.whole_message(message, &stored, &times, cx),
             Item::Pending(pending) if within(&pending_key(pending)) => Some(whole_pending(pending, &own_name, &times)),
             _ => None,
         });
@@ -83,9 +83,9 @@ impl ChatView {
             .unwrap_or_else(|| OWN_NAME.to_owned())
     }
 
-    /// The text of each message `within` the selection drawn as a card or not shown, by id: its content, sanitized
+    /// The stored content of each message `within` the selection drawn as a card or not shown, by id, sanitized
     /// as a message's text is.
-    fn card_texts(&self, within: &dyn Fn(&MessageKey) -> bool) -> Vec<(String, Rendered)> {
+    fn stored_texts(&self, within: &dyn Fn(&MessageKey) -> bool) -> Vec<(String, Rendered)> {
         let wanted = |item: &&MessageItem| {
             matches!(item.body, Body::Cards(_) | Body::Unsupported(_)) && within(&message_key(item))
         };
@@ -103,7 +103,7 @@ impl ChatView {
     fn whole_message<'r>(
         &self,
         item: &'r MessageItem,
-        cards: &'r [(String, Rendered)],
+        stored: &'r [(String, Rendered)],
         times: &Times,
         cx: &App,
     ) -> Option<(MessageKey, WholeMessage<'r>)> {
@@ -116,7 +116,7 @@ impl ChatView {
                 .unwrap_or_default();
             times.header(item.arrival_time, &name)
         };
-        let card_text = || cards.iter().find(|(id, _)| *id == item.id).map(|(_, text)| text);
+        let stored_text = || stored.iter().find(|(id, _)| *id == item.id).map(|(_, text)| text);
         let control = |line: &EventLine, timed: bool| {
             let words = line.text();
             let words = if timed {
@@ -137,7 +137,7 @@ impl ChatView {
             },
             Body::Cards(_) | Body::Unsupported(_) => WholeMessage {
                 header: header(),
-                stored: card_text(),
+                stored: stored_text(),
                 card_texts: self.drawn_card_texts(item, times.cycle, cx),
                 ..WholeMessage::default()
             },
