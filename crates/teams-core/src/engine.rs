@@ -4412,9 +4412,9 @@ where
             return;
         }
         self.notice(&conversation);
-        match self.add_if_unknown(&conversation, None).await {
+        match on_heap(|| self.add_if_unknown(&conversation, None)).await {
             Ok(Known::Added) => {
-                if let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
+                if let Err(error) = on_heap(|| self.catch_up.sync_messages(&mut self.store, &conversation)).await {
                     self.missed("syncing a new conversation", error);
                 }
             }
