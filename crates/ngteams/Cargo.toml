@@ -485,6 +485,10 @@ name = "first_load_window"
 harness = false
 
 [[test]]
+name = "first_sync_stack_window"
+harness = false
+
+[[test]]
 name = "blocked_window"
 harness = false
 
