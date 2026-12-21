@@ -58,7 +58,10 @@ pub struct WholeMessage<'r> {
     /// `[<time>] <name>` ([`header`]).
     pub header: String,
     pub subject: Option<String>,
+    /// Its text as drawn.
     pub rendered: Option<&'r Rendered>,
+    /// The content of a message drawn as a card or not shown, which only a copy of it whole gives.
+    pub stored: Option<&'r Rendered>,
     /// Its cards' texts as drawn, which only a selection inside it copies.
     pub card_texts: Vec<CardText>,
     /// Each reaction's key and how many gave it.
@@ -78,11 +81,16 @@ pub fn header(time: &str, name: &str) -> String {
 }
 
 impl WholeMessage<'_> {
+    /// The text a copy of it whole gives.
+    fn text(&self) -> Option<&Rendered> {
+        self.rendered.or(self.stored)
+    }
+
     /// Its plain lines, each a line of the copy.
     fn plain_lines(&self) -> Vec<String> {
         let mut lines = vec![self.header.clone()];
         lines.extend(self.subject.clone());
-        for unit in self.rendered.map(rich_text::units).unwrap_or_default() {
+        for unit in self.text().map(rich_text::units).unwrap_or_default() {
             lines.extend(unit.quoted_by.map(str::to_owned));
             // Teams' copy reads the page's text, where a no-break space is a space
             lines.push(unit.copied(0..unit.len()).replace('\u{a0}', " "));
@@ -112,9 +120,9 @@ impl WholeMessage<'_> {
         let mut html = String::from("<span>");
         paragraph(&mut html, &escape(&self.header));
         if let Some(subject) = &self.subject {
-            paragraph(&mut html, &format!("<b>{}</b>", escape(subject)));
+            subject_html(&mut html, subject);
         }
-        if let Some(rendered) = self.rendered {
+        if let Some(rendered) = self.text() {
             html.push_str(&shapes_html(&rich_text::shapes(rendered), &|unit| {
                 let quoted_by = unit.quoted_by.map(|name| format!("<strong>{}</strong>", escape(name)));
                 quoted_by.into_iter().chain([unit.copied_html(0..unit.len())]).collect()
@@ -167,6 +175,11 @@ pub fn wrapped(inner: &str) -> String {
 /// `inner` as a paragraph of `html`.
 pub fn paragraph(html: &mut String, inner: &str) {
     let _ = write!(html, "<p>{inner}</p>");
+}
+
+/// A post's subject (or a part of it) as a bold paragraph.
+pub fn subject_html(html: &mut String, subject: &str) {
+    paragraph(html, &format!("<b>{}</b>", escape(subject)));
 }
 
 /// The paragraphs of a unit a copy gives: each paragraph's inner HTML, none for a unit it leaves out.

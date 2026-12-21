@@ -20,7 +20,7 @@
 //!   invokes (`docs/protocol/bots.md`). Without the message's bot state ([`BotHook`]), or in
 //!   read-only mode, such a button opens the message in Teams on the web, where it runs, and its tooltip says so; with
 //!   it, the button asks the bot ([`crate::bot_card`]) and the bot's answer shows on the card. A `selectAction` does
-//!   what its action does on a click anywhere on its element.
+//!   what its action does on a click anywhere on its element, except a click that ends a drag which selected its text.
 //! - **Inputs** are drawn with the bot state ([`inputs`]); without it a card read with an input says it has content
 //!   it can't show.
 //! - **A link's app card** (`properties.cards` of a text message, `card::message_cards`) is drawn under the message's
@@ -1587,8 +1587,9 @@ fn click_of(draw: &Draw<'_>, key: &str, action: &Action, set: &[String]) -> OnCl
     }
 }
 
-/// `inner`, doing what `action` does on a click anywhere on it (a pointing hand over it); as it is without one, and
-/// without a Submit while the card sends nothing to its bot.
+/// `inner`, doing what `action` does on a click anywhere on it (a pointing hand over it), except a click that leaves
+/// text selected (the end of a drag over its text); as it is without one, and without a Submit while the card sends
+/// nothing to its bot.
 fn selectable(draw: &Draw<'_>, key: &str, action: Option<&Action>, inner: gpui::Div) -> AnyElement {
     let Some(action) = action.filter(|action| match action.kind {
         ActionKind::ShowCard(_) => false,

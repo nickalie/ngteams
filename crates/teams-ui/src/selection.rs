@@ -13,7 +13,8 @@
 //!   its messages' order, [`TextSelection::set_messages`]). A selection inside one message stays as dragged.
 //! - **Drawn by our own text element** ([`SelectableText`]): the unit's styled text (`rich_text`'s highlights) with
 //!   the selected range on Teams' selection colour ([`colour`]), an I-beam over text and a pointing hand over a link.
-//!   A press on it starts or extends the selection, a drag extends it into every unit the pointer passes level with,
+//!   A press on it starts or extends the selection, a drag extends it into the unit level with the pointer that is
+//!   nearest to it across (one of a table's cells, a card's columns or facts),
 //!   and a click that selected nothing on a link opens the link (through `open_url`, only an `http`, `https` or
 //!   `mailto` one). The view clears the selection on a press anywhere else in it.
 //! - **Copied from the model, not the screen** ([`TextSelection::copied`]): the view hands every message it holds,
@@ -320,7 +321,7 @@ impl TextSelection {
             let range = subject.floor_char_boundary(range.start)..subject.floor_char_boundary(range.end);
             let part = subject.get(range).unwrap_or_default();
             lines.push(part.to_owned());
-            message_copy::paragraph(&mut html, &format!("<b>{}</b>", message_copy::escape(part)));
+            message_copy::subject_html(&mut html, part);
         }
         let cards = message
             .card_texts
@@ -429,8 +430,9 @@ impl TextSelection {
         state.drag.take().is_some() && state.take_whole_messages()
     }
 
-    /// Whether the drag's pointer, at `position`, is for the text `away` from it across: the nearest of those level
-    /// with it (a table's cells, a card's facts), whichever is asked first.
+    /// Whether the drag's pointer, at `position`, can go to the text `away` from it across: true when that text is
+    /// as near as each text asked before at `position` (a table's cells, a card's facts). The last text to get true
+    /// sets the selection's end, so the nearest text gets the drag.
     fn takes_drag(&self, position: Point<Pixels>, away: Pixels) -> bool {
         let mut state = self.0.borrow_mut();
         if state.drag.is_none() {
@@ -566,6 +568,18 @@ fn across(bounds: Bounds<Pixels>, position: Point<Pixels>) -> Pixels {
 pub(crate) fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usize {
     let (Ok(index) | Err(index)) = layout.closest_index_for_position(position);
     index
+}
+
+/// [`closest_index`] as an offset in `content`, of which `layout` can draw only a start and "…" (a clamped text):
+/// a place past that start is the end of `content`, as a triple-click selects it all.
+fn drawn_index(layout: &TextLayout, content: &str, position: Point<Pixels>) -> usize {
+    let index = closest_index(layout, position);
+    let shown = layout.len().saturating_sub('…'.len_utf8());
+    if layout.len() < content.len() && index > shown {
+        content.len()
+    } else {
+        index
+    }
 }
 
 /// Where a selectable unit is: its selection, its message and its path among the message's blocks.
@@ -785,7 +799,7 @@ impl SelectableText {
                 MouseButton::Left => {
                     pressed.set(layout.index_for_position(event.position).ok());
                     if let Some(place) = &place {
-                        let offset = closest_index(&layout, event.position);
+                        let offset = drawn_index(&layout, &content, event.position);
                         place
                             .selection
                             .press(place.spot(offset), &content, event.click_count, event.modifiers.shift);
@@ -810,7 +824,7 @@ impl SelectableText {
     }
 
     /// A drag with the left button: the selection's moving end follows the pointer while it is level with this unit
-    /// (wherever it is across).
+    /// and no other unit level with it is nearer across ([`TextSelection::takes_drag`]).
     fn on_drag(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let Some(place) = self.place.clone() else {
             return;
@@ -828,7 +842,7 @@ impl SelectableText {
             {
                 return;
             }
-            let offset = closest_index(&layout, event.position);
+            let offset = drawn_index(&layout, &content, event.position);
             if place.selection.drag_to(place.spot(offset), &content) {
                 window.refresh();
             }

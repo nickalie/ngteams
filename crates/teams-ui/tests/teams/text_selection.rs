@@ -129,7 +129,11 @@ fn a_drag_over_each_kind_of_a_post_s_text_copies_it() {
                 row.origin + point(px(60.0), px(22.0)),
                 point(row.right() - px(17.0), row.bottom() - px(14.0)),
             );
-            assert!(copied(cx).ends_with(text.lines().last().unwrap()), "{content}");
+            let copy = copied(cx);
+            let (first, last) = copy.split_once('\n').unwrap_or_default();
+            let (whole_first, whole_last) = text.split_once('\n').unwrap();
+            assert!(!first.is_empty() && whole_first.ends_with(first), "{content}: {copy}");
+            assert_eq!(last, whole_last, "{content}");
             continue;
         }
         drag_over_bubble(cx, POST);
@@ -300,4 +304,37 @@ fn an_email_post_s_subject_and_text_are_selected_and_copied() {
     let at = bounds(cx, &format!("post-subject-{}", super::EMAIL)).unwrap();
     press(cx, at.origin + point(px(3.0), px(6.0)), 3);
     assert_eq!(copied(cx), "Made-up alert: memory use - test cluster");
+}
+
+#[test]
+fn a_selection_back_into_one_card_post_copies_its_drawn_text_alone() {
+    let card = json!({"type": "AdaptiveCard", "body": [
+        {"type": "TextBlock", "text": "Made-up alert", "wrap": true},
+        {"type": "TextBlock", "text": "Last line", "wrap": true}
+    ]});
+    let second = "1760000400000";
+    let (_rig, _shell, cx) = channel(
+        vec![card_post(POST, &card), message(second, LAB_C, "<p>second post</p>")],
+        vec![],
+    );
+    let title = bounds(cx, &format!("card-{POST}-c0b0.")).unwrap();
+    let into = bounds(cx, &format!("bubble-{second}")).unwrap().center();
+    drag(cx, title.origin + point(px(1.0), px(6.0)), into);
+    let last = bounds(cx, &format!("card-{POST}-c0b1.")).unwrap();
+    cx.simulate_click(
+        point(last.right() - px(1.0), last.bottom() - px(6.0)),
+        Modifiers::shift(),
+    );
+    draw(cx);
+    assert_eq!(copied(cx), "Made-up alert\nLast line");
+}
+
+#[test]
+fn a_drag_past_the_end_of_a_cut_card_text_selects_all_of_it() {
+    let long = "made-up words ".repeat(40);
+    let long = long.trim_end();
+    let card = json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": long}]});
+    let (_rig, _shell, cx) = channel(vec![card_post(POST, &card)], vec![]);
+    drag_over(cx, &format!("card-{POST}-c0b0."));
+    assert_eq!(copied(cx), long);
 }

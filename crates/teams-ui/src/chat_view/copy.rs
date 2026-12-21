@@ -137,7 +137,7 @@ impl ChatView {
             },
             Body::Cards(_) | Body::Unsupported(_) => WholeMessage {
                 header: header(),
-                rendered: card_text(),
+                stored: card_text(),
                 card_texts: self.drawn_card_texts(item, times.cycle, cx),
                 ..WholeMessage::default()
             },
