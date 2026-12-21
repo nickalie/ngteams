@@ -79,15 +79,26 @@ pub fn native_for_cloud(
     dir: &Path,
     cloud: &teams_proto::Cloud,
 ) -> EngineHandle {
+    native_at(mock, trouter, me, names, dir, (cloud, &mock.origin()))
+}
+
+/// [`native_for_cloud`] whose requests reach the mock through `origin` (its front, where a test holds a read).
+pub fn native_at(
+    mock: &ChatServiceMock,
+    trouter: &TrouterMock,
+    me: &str,
+    names: [&str; 2],
+    dir: &Path,
+    (cloud, origin): (&teams_proto::Cloud, &str),
+) -> EngineHandle {
     let tokens = Arc::new(Tokens {
         token: mock.token(me).unwrap(),
         renewals: broadcast::channel(4).0,
     });
-    let origin = mock.origin();
     let base = cloud.service_url(CHAT_BASE, "/api/chatsvc/amer").unwrap();
     let http = || {
         let transport =
-            HttpTransport::for_cloud_with_mock_origin(Arc::clone(&tokens), base.as_str(), cloud.clone(), &origin)
+            HttpTransport::for_cloud_with_mock_origin(Arc::clone(&tokens), base.as_str(), cloud.clone(), origin)
                 .unwrap()
                 .for_account(Mri::new(me));
         if cloud.is_microsoft() {

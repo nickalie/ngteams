@@ -163,6 +163,7 @@ use crate::calling::{
 };
 use crate::emoticons::{Animations, Strip};
 use crate::file_content::{FileContents, FileStream};
+use crate::on_heap;
 use crate::outbox::{
     Command, Outbox, OutboxError, Sent, Transient, TransientSent, create_chat, enqueue, now_ms, replace_older_marks,
 };
@@ -2518,12 +2519,6 @@ fn not_generic(action: &Action) -> EngineError {
     }
 }
 
-/// The future `make` makes, on the heap. In a debug build a poll frame holds every future made in it by value and
-/// shares no slot between them; made here instead, they cost the caller's frame a pointer each.
-fn on_heap<F: Future>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
-    Box::pin(make())
-}
-
 /// The engine's state on its thread.
 struct Core<C, T> {
     store: Store,
@@ -2674,13 +2669,13 @@ where
             tokio::select! {
                 request = self.inbox.next() => match request {
                     Some(Request::Shutdown) | None => break,
-                    Some(request) => self.on_request(request).await,
+                    Some(request) => on_heap(|| self.on_request(request)).await,
                 },
                 event = next_push(push.as_mut()) => match event {
-                    Some(event) => self.on_push(event).await,
+                    Some(event) => on_heap(|| self.on_push(event)).await,
                     None => push = None,
                 },
-                _ = tick.tick() => self.on_tick().await,
+                _ = tick.tick() => on_heap(|| self.on_tick()).await,
                 done = background(
                     &mut self.profiles,
                     &self.inbox,
@@ -2703,10 +2698,10 @@ where
             }
             // whatever a read settled on its way (a sync after a write, a new conversation's sync, …)
             self.arrived(&[]);
-            self.catch_up.retry_blocked_copies(&mut self.store).await;
+            on_heap(|| self.catch_up.retry_blocked_copies(&mut self.store)).await;
             self.arrived(&[]);
         }
-        self.stop(push).await;
+        on_heap(|| self.stop(push)).await;
     }
 
     fn start_polling(&mut self, has_push: bool) {
@@ -3163,7 +3158,7 @@ where
             Err(error) => return self.failed("reading the favourites", error),
         }
         log::info!("the account's notes became a favourite: synced");
-        if let Err(error) = self.catch_up.sync_messages(&mut self.store, NOTES).await {
+        if let Err(error) = on_heap(|| self.catch_up.sync_messages(&mut self.store, NOTES)).await {
             self.missed("syncing the account's notes", error);
         }
     }
@@ -3184,7 +3179,7 @@ where
             return;
         }
         log::info!("action: older history of {conversation}");
-        let older = self.catch_up.load_older(&mut self.store, conversation).await;
+        let older = on_heap(|| self.catch_up.load_older(&mut self.store, conversation)).await;
         self.brought(Source::History);
         self.arrived(&[]);
         let _ = reply.send(older.map_err(EngineError::from));
@@ -3196,7 +3191,7 @@ where
             return;
         }
         log::info!("action: a sync of {conversation}");
-        let synced = self.catch_up.sync_messages(&mut self.store, conversation).await;
+        let synced = on_heap(|| self.catch_up.sync_messages(&mut self.store, conversation)).await;
         let synced = synced.map_err(EngineError::from);
         let _ = reply.send(logged(synced, || format!("sync of {conversation}")));
     }
@@ -3914,7 +3909,7 @@ where
                 .map(|id| teams_proto::stored_conversation(id).to_owned()),
         };
         if let Some(conversation) = conversation.as_deref()
-            && let Err(error) = self.catch_up.sync_messages(&mut self.store, conversation).await
+            && let Err(error) = on_heap(|| self.catch_up.sync_messages(&mut self.store, conversation)).await
         {
             self.missed("the sync after a write", error);
         }
@@ -3933,7 +3928,7 @@ where
         // people added: the chat's roster as it now stands, for its people and its name
         if row.kind == OutboxKind::AddMembers
             && let Some(conversation) = conversation.as_deref()
-            && let Err(error) = self.catch_up.sync_members(&mut self.store, conversation).await
+            && let Err(error) = on_heap(|| self.catch_up.sync_members(&mut self.store, conversation)).await
         {
             self.missed("the members' read after people were added", error);
         }
@@ -4045,12 +4040,12 @@ where
     // --- the tick ---
 
     async fn on_tick(&mut self) {
-        let (done, error) = match self.outbox.send_due(&mut self.store, &self.catch_up).await {
+        let (done, error) = match on_heap(|| self.outbox.send_due(&mut self.store, &self.catch_up)).await {
             Ok(done) => (done, None),
             Err(failed) => (failed.done, Some(failed.error)),
         };
         for row in &done.rows {
-            self.settled(row).await;
+            on_heap(|| self.settled(row)).await;
         }
         // a row's check may have settled it, or another row, on the way: told after the rows as they were sent, so
         // one a later row's check settled is told last as it now stands
@@ -4058,15 +4053,15 @@ where
         if let Some(error) = error {
             self.failed("sending the outbox's due rows", error);
         }
-        for (transient, sent) in self.outbox.send_due_transients().await {
+        for (transient, sent) in on_heap(|| self.outbox.send_due_transients()).await {
             self.emit(Event::Transient(transient, sent));
         }
         if self.up && self.retry_at.is_some_and(|at| Instant::now() >= at) {
-            self.auto_catch_up(Cause::Retry).await;
+            on_heap(|| self.auto_catch_up(Cause::Retry)).await;
         }
-        self.poll_due().await;
+        on_heap(|| self.poll_due()).await;
         // the account's own notes, when a read of the teams just made them a favourite
-        self.sync_favourite_notes().await;
+        on_heap(|| self.sync_favourite_notes()).await;
         // a team the stored list doesn't name yet, as a read or delivery brought its thread
         self.note_noticed();
         // team and channel changes pushed, once they pause
@@ -4089,14 +4084,12 @@ where
         }
         self.poll_at = Some(Instant::now() + every);
         self.gaps.missed();
-        self.auto_catch_up(Cause::Poll).await;
+        on_heap(|| self.auto_catch_up(Cause::Poll)).await;
     }
 
     /// A catch-up if one is due; `None` when none is.
     async fn catch_up_due(&mut self) -> Option<Result<CatchUpReport, CatchUpError>> {
-        let result = self
-            .catch_up
-            .catch_up_if_due(&mut self.store, &mut self.gaps)
+        let result = on_heap(|| self.catch_up.catch_up_if_due(&mut self.store, &mut self.gaps))
             .await
             .transpose();
         // our own messages it brought back settled their rows, whether or not it ran to the end
@@ -4116,7 +4109,7 @@ where
     }
 
     async fn auto_catch_up(&mut self, cause: Cause) {
-        match self.catch_up_due().await {
+        match on_heap(|| self.catch_up_due()).await {
             Some(Ok(report)) => self.emit(Event::CaughtUp { cause, report }),
             Some(Err(error)) => self.emit(Event::CatchUpFailed { cause, error }),
             None => {}
@@ -4132,7 +4125,7 @@ where
                 self.up = true;
                 self.gaps.connected();
                 self.emit(Event::Connected { endpoint });
-                self.auto_catch_up(Cause::Connected).await;
+                on_heap(|| self.auto_catch_up(Cause::Connected)).await;
             }
             PushEvent::Registered(endpoint) => {
                 self.presences.registered(endpoint.clone());
@@ -4145,13 +4138,13 @@ where
                 if loss.messaging() {
                     self.losses.push(loss);
                     self.gaps.missed();
-                    self.auto_catch_up(Cause::MessageLoss).await;
+                    on_heap(|| self.auto_catch_up(Cause::MessageLoss)).await;
                 } else {
                     // nothing of the chats was missed
                     loss.caught_up();
                 }
             }
-            PushEvent::Delivery(delivery) => self.on_delivery(delivery).await,
+            PushEvent::Delivery(delivery) => on_heap(|| self.on_delivery(delivery)).await,
             PushEvent::Presence(delivery) => {
                 for (mri, availability) in self.presences.delivered(&delivery) {
                     self.emit(Event::Presence { mri, availability });
@@ -4189,14 +4182,13 @@ where
         };
         match delivery.event {
             ChatEvent::Message { conversation, message } => {
-                self.on_message(conversation, MessageChange::New, &message, source)
-                    .await;
+                on_heap(|| self.on_message(conversation, MessageChange::New, &message, source)).await;
             }
             ChatEvent::MessageUpdate {
                 conversation,
                 change,
                 message,
-            } => self.on_message(conversation, change.into(), &message, source).await,
+            } => on_heap(|| self.on_message(conversation, change.into(), &message, source)).await,
             ChatEvent::Typing { conversation, from } => self.emit(Event::Typing {
                 conversation,
                 from,
@@ -4218,7 +4210,7 @@ where
                     self.brought(source);
                     return;
                 }
-                self.on_conversation(conversation.id.clone()).await;
+                on_heap(|| self.on_conversation(conversation.id.clone())).await;
                 if let Err(error) = self.catch_up.store_horizon(&mut self.store, &conversation) {
                     self.missed("storing a conversation's horizons", error);
                 }
@@ -4236,7 +4228,7 @@ where
                 roster_version,
                 topic,
             } => {
-                self.on_thread(&thread, version, roster_version, topic).await;
+                on_heap(|| self.on_thread(&thread, version, roster_version, topic)).await;
                 self.brought(source);
             }
             // logged by its kind where it was read
@@ -4287,7 +4279,7 @@ where
             Ok(_) => {}
             Err(error) => return self.missed("reading a changed chat's roster version", error),
         }
-        if let Err(error) = self.catch_up.sync_members(&mut self.store, thread).await {
+        if let Err(error) = on_heap(|| self.catch_up.sync_members(&mut self.store, thread)).await {
             self.missed("reading a changed chat's people", error);
         }
     }
@@ -4316,7 +4308,7 @@ where
         {
             self.inbox.teams().note_activity();
         }
-        let added = match self.add_if_unknown(&conversation, Some(message)).await {
+        let added = match on_heap(|| self.add_if_unknown(&conversation, Some(message))).await {
             Ok(Known::Forgotten) => return,
             Ok(known) => known == Known::Added,
             Err(error) => return self.missed("adding a delivery's conversation", error),
@@ -4345,13 +4337,13 @@ where
             Ok(None) => self.arrived(&[]),
             Err(error) => self.missed("storing a delivered message", error),
         }
-        if let Err(error) = self.catch_up.recover_blocked_copy(&mut self.store, message).await {
+        if let Err(error) = on_heap(|| self.catch_up.recover_blocked_copy(&mut self.store, message)).await {
             self.missed("recovering a blocked message's copy", error);
         }
         self.brought(source);
         if !added {
-            self.on_member_event(&conversation, message).await;
-        } else if let Err(error) = self.catch_up.sync_messages(&mut self.store, &conversation).await {
+            on_heap(|| self.on_member_event(&conversation, message)).await;
+        } else if let Err(error) = on_heap(|| self.catch_up.sync_messages(&mut self.store, &conversation)).await {
             self.missed("syncing a delivery's new conversation", error);
         }
     }
@@ -4371,7 +4363,7 @@ where
         if crate::sync::removes(message, self.me()) {
             return self.removed_me(conversation);
         }
-        if let Err(error) = self.catch_up.reread_members(&mut self.store, conversation).await {
+        if let Err(error) = on_heap(|| self.catch_up.reread_members(&mut self.store, conversation)).await {
             self.missed("reading a chat's people after a member event", error);
         }
     }
@@ -4394,7 +4386,7 @@ where
             self.catch_up_later();
             return Ok(Known::Forgotten);
         }
-        self.catch_up.add_conversation(&mut self.store, conversation).await?;
+        on_heap(|| self.catch_up.add_conversation(&mut self.store, conversation)).await?;
         Ok(Known::Added)
     }
 

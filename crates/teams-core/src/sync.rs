@@ -111,6 +111,7 @@ use teams_store::{
 };
 
 use crate::blocked;
+use crate::on_heap;
 use crate::outbox::{Arrival, Clock, ConversationSync, Outbox, OutboxError, Received, SyncError, now_ms};
 
 /// The most pages one read follows: the conversation list's `forwardLink`s, a sync answer's `backwardLink`s, or the
@@ -619,9 +620,11 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             .foreground = true;
         let foreground = ForegroundRead(&self.scheduling);
         let result = if read.older {
-            self.load_older(store, &read.conversation).await
+            on_heap(|| self.load_older(store, &read.conversation)).await
         } else {
-            self.sync_messages(store, &read.conversation).await.map(Some)
+            on_heap(|| self.sync_messages(store, &read.conversation))
+                .await
+                .map(Some)
         };
         drop(foreground);
         if read.older {
@@ -686,7 +689,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         if !gaps.is_due() {
             return Ok(None);
         }
-        let report = self.catch_up(store).await?;
+        let report = on_heap(|| self.catch_up(store)).await?;
         if report.caught_up() {
             gaps.caught_up();
         }
@@ -705,7 +708,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     pub async fn catch_up(&self, store: &mut Store) -> Result<CatchUpReport, CatchUpError> {
         self.queue_blocked_copies(store, None);
         let _run = self.background_run();
-        self.catch_up_list(store).await
+        on_heap(|| self.catch_up_list(store)).await
     }
 
     fn background_run(&self) -> CatchUpRun<'_> {
@@ -714,15 +717,15 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     }
 
     async fn catch_up_list(&self, store: &mut Store) -> Result<CatchUpReport, CatchUpError> {
-        self.read_app_horizon(store).await?;
+        on_heap(|| self.read_app_horizon(store)).await?;
         let kept = store.conversation_list_sync_link()?;
         let first = kept.is_none();
-        let (sync_link, conversations, mut report) = self.read_list(store, kept).await?;
+        let (sync_link, conversations, mut report) = on_heap(|| self.read_list(store, kept)).await?;
         // past every conversation it brought: each one is synced, or kept to be synced again
-        if self.sync_listed(store, &conversations, &mut report).await? {
+        if on_heap(|| self.sync_listed(store, &conversations, &mut report)).await? {
             store.set_conversation_list_sync_link(sync_link.as_deref(), (self.clock)())?;
         }
-        self.catch_up_notes(store, &conversations, &mut report).await?;
+        on_heap(|| self.catch_up_notes(store, &conversations, &mut report)).await?;
         log_report(&report, first);
         Ok(report)
     }
@@ -730,7 +733,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// The account's mark-all-read horizon. A read that fails keeps the one stored and stops no catch-up.
     async fn read_app_horizon(&self, store: &mut Store) -> Result<(), CatchUpError> {
         let reads = ChatReads::new(&self.client);
-        match self.waiting(store, reads.app_consumption_horizon()).await {
+        match on_heap(|| self.waiting(store, reads.app_consumption_horizon())).await {
             Ok(Some(horizon)) => self.receive_app_horizon(store, horizon)?,
             Ok(None) => {}
             Err(error) => log::debug!("sync: the account's own properties weren't read: {error}"),
@@ -767,8 +770,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     ) -> Result<(Option<String>, Vec<chat::Conversation>, CatchUpReport), CatchUpError> {
         let reads = ChatReads::new(&self.client);
         let mut list = match kept.as_deref() {
-            Some(link) => self.waiting(store, reads.conversations_from(link)).await?,
-            None => self.waiting(store, reads.conversations()).await?,
+            Some(link) => on_heap(|| self.waiting(store, reads.conversations_from(link))).await?,
+            None => on_heap(|| self.waiting(store, reads.conversations())).await?,
         };
         let sync_link = list.sync_state().map(str::to_owned).or(kept);
         let (mut conversations, hidden) = listed_chats(store, &mut list, self.me.as_str())?;
@@ -783,7 +786,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             if pages == MAX_PAGES {
                 return Err(CatchUpError::TooManyPages);
             }
-            list = self.waiting(store, reads.conversations_from(&next)).await?;
+            list = on_heap(|| self.waiting(store, reads.conversations_from(&next))).await?;
             pages += 1;
             let (mut page, hidden) = listed_chats(store, &mut list, self.me.as_str())?;
             self.forget_hidden(store, &hidden)?;
@@ -836,7 +839,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let mut kept = true;
         for conversation in conversations {
             let retried = unsynced.contains(&conversation.id);
-            let result = self.catch_up_conversation(store, conversation, retried).await;
+            let result = on_heap(|| self.catch_up_conversation(store, conversation, retried)).await;
             kept &= self.settle(store, &conversation.id, result, report);
             self.publish_progress(store);
         }
@@ -844,7 +847,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             if conversations.iter().any(|listed| listed.id == id) {
                 continue;
             }
-            let result = self.resync(store, &id).await;
+            let result = on_heap(|| self.resync(store, &id)).await;
             kept &= self.settle(store, &id, result, report);
             self.publish_progress(store);
         }
@@ -857,13 +860,13 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     async fn resync(&self, store: &mut Store, id: &str) -> Result<Synced, CatchUpError> {
         let synced = match self.completed(id) {
             Some(synced) => synced,
-            None => self.sync_messages(store, id).await?,
+            None => on_heap(|| self.sync_messages(store, id)).await?,
         };
         let chat = store
             .conversation(id)?
             .is_some_and(|stored| keeps_stored_members(&stored.kind));
         if chat {
-            self.reread_members(store, id).await?;
+            on_heap(|| self.reread_members(store, id)).await?;
         }
         Ok(synced)
     }
@@ -893,7 +896,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         {
             self.queue_blocked_copies(store, Some(conversation));
         }
-        let result = match self.sync_stored(store, conversation).await {
+        let result = match on_heap(|| self.sync_stored(store, conversation)).await {
             Err(error) if conversation == NOTES && not_found(&error) => {
                 log::debug!("sync: the account's notes aren't there yet (404)");
                 self.no_notes(store).map(|()| Synced::default())
@@ -943,23 +946,22 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// [`CatchUp::sync_messages`], whatever the service answers.
     async fn sync_stored(&self, store: &mut Store, conversation: &str) -> Result<Synced, CatchUpError> {
         if store.conversation(conversation)?.is_none() {
-            self.add_conversation(store, conversation).await?;
+            on_heap(|| self.add_conversation(store, conversation)).await?;
         }
         let reads = ChatReads::new(&self.client);
         let kept = store.sync_state(conversation)?;
         let Some((kept, link)) = kept.and_then(|state| state.sync_link.clone().map(|link| (state, link))) else {
-            return self.first_read(store, &reads, conversation).await;
+            return on_heap(|| self.first_read(store, &reads, conversation)).await;
         };
         // how far back this answer is read: to the end of the segment the kept sync link came with
         let until = sync_bound(&kept);
         let mut synced = Synced::default();
-        let kept = self.read_gap(store, kept, &mut synced).await?;
-        let page = self.waiting(store, reads.messages_from(conversation, &link)).await?;
-        synced.add(self.apply_page(store, conversation, &page).await?);
+        let kept = on_heap(|| self.read_gap(store, kept, &mut synced)).await?;
+        let page = on_heap(|| self.waiting(store, reads.messages_from(conversation, &link))).await?;
+        synced.add(on_heap(|| self.apply_page(store, conversation, &page)).await?);
         let rest = page.backward_link().filter(|_| !reached(&page, until));
-        let (left, walked) = self
-            .follow_back(store, conversation, rest, MAX_PAGES - 1, Bound::Until(until))
-            .await?;
+        let (left, walked) =
+            on_heap(|| self.follow_back(store, conversation, rest, MAX_PAGES - 1, Bound::Until(until))).await?;
         synced.add(walked);
         if left.is_some() && kept.gap_link.is_some() {
             // one gap link at a time: the earlier one's progress is kept, this answer is read again next time
@@ -995,9 +997,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         }
         let conversation = kept.conversation_id.clone();
         let bound = gap_bound(&kept);
-        let (gap_link, walked) = self
-            .follow_back(store, &conversation, kept.gap_link.as_deref(), MAX_PAGES, bound)
-            .await?;
+        let (gap_link, walked) =
+            on_heap(|| self.follow_back(store, &conversation, kept.gap_link.as_deref(), MAX_PAGES, bound)).await?;
         synced.add(walked);
         let state = SyncState {
             history_complete: kept.backward_link.is_none() && gap_link.is_none(),
@@ -1024,7 +1025,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             return Ok(None);
         };
         let chain = Chain::next(&kept);
-        self.older_page(store, kept, chain).await
+        on_heap(|| self.older_page(store, kept, chain)).await
     }
 
     /// Reads the next page of one of a conversation's kept chains; `None` when that chain has no link.
@@ -1043,8 +1044,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         };
         let conversation = kept.conversation_id.as_str();
         let reads = ChatReads::new(&self.client);
-        let page = self.waiting(store, reads.messages_from(conversation, link)).await?;
-        let synced = self.apply_page(store, conversation, &page).await?;
+        let page = on_heap(|| self.waiting(store, reads.messages_from(conversation, link))).await?;
+        let synced = on_heap(|| self.apply_page(store, conversation, &page)).await?;
         let older = page.backward_link().map(str::to_owned);
         // a state of an older schema keeps the bound its next sync answer falls back on, not the time of this write
         let sync_until = Some(sync_bound(&kept));
@@ -1081,7 +1082,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// itself read: a gap or a history read an earlier sync, check or start left unread is read here.
     async fn sync_since(&self, store: &mut Store, conversation: &str, since: i64) -> Result<(), CatchUpError> {
         let stop = since.saturating_sub(CLOCK_SKEW_MS);
-        self.sync_messages(store, conversation).await?;
+        on_heap(|| self.sync_messages(store, conversation)).await?;
         let mut pages = 0;
         loop {
             // a sync that succeeded kept a state: none can't be told complete
@@ -1092,7 +1093,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             if pages == MAX_PAGES {
                 return Err(CatchUpError::CheckFellShort);
             }
-            self.older_page(store, state, chain).await?;
+            on_heap(|| self.older_page(store, state, chain)).await?;
             pages += 1;
         }
     }
@@ -1180,7 +1181,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             return Ok(());
         }
         // Keep the session HTTP state out of the enclosing sync futures.
-        Box::pin(self.read_blocked_copy(store, id)).await
+        on_heap(|| self.read_blocked_copy(store, id)).await
     }
 
     fn queue_blocked_copies(&self, store: &Store, conversation: Option<&str>) {
@@ -1242,7 +1243,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
                     tried.remove(&id);
                 }
             }
-            if let Err(error) = Box::pin(self.read_blocked_copy(store, &id)).await {
+            if let Err(error) = on_heap(|| self.read_blocked_copy(store, &id)).await {
                 log::debug!("sync: blocked copy {id} wasn't recovered: {error}");
             }
         }
@@ -1261,7 +1262,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             return Ok(());
         }
         let reads = ChatReads::new(&self.client);
-        match self.waiting(store, reads.blocked_copy(id)).await {
+        match on_heap(|| self.waiting(store, reads.blocked_copy(id))).await {
             Ok(Some(copy)) => {
                 self.receive_blocked_copy(store, &copy)?;
             }
@@ -1288,10 +1289,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let (kept_gap, kept_gap_until) = store
             .sync_state(conversation)?
             .map_or((None, None), |state| (state.gap_link, state.gap_until));
-        let page = self
-            .waiting(store, reads.messages(conversation, self.page_size))
-            .await?;
-        let synced = self.apply_page(store, conversation, &page).await?;
+        let page = on_heap(|| self.waiting(store, reads.messages(conversation, self.page_size))).await?;
+        let synced = on_heap(|| self.apply_page(store, conversation, &page)).await?;
         let backward_link = page.backward_link().map(str::to_owned);
         let state = SyncState {
             conversation_id: conversation.to_owned(),
@@ -1331,8 +1330,8 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             if read == budget {
                 return Ok((Some(next), synced));
             }
-            let page = self.waiting(store, reads.messages_from(conversation, &next)).await?;
-            let applied = self.apply_page(store, conversation, &page).await?;
+            let page = on_heap(|| self.waiting(store, reads.messages_from(conversation, &next))).await?;
+            let applied = on_heap(|| self.apply_page(store, conversation, &page)).await?;
             synced.add(applied);
             read += 1;
             link = page
@@ -1366,7 +1365,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
                 Some(received) => {
                     synced.count(received.applied);
                     self.message_stored(conversation, &message.id, received.applied);
-                    self.recover_blocked_copy(store, message).await?;
+                    on_heap(|| self.recover_blocked_copy(store, message)).await?;
                     if has_unreadable_reactions(message) {
                         synced.skipped += 1;
                     }
@@ -1437,7 +1436,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let messages = if let Some(synced) = self.completed(&listed.id) {
             Ok(synced)
         } else if changed || state.is_none() {
-            self.sync_messages(store, &listed.id).await
+            on_heap(|| self.sync_messages(store, &listed.id)).await
         } else {
             Ok(Synced::default())
         };
@@ -1450,7 +1449,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         let members = if left {
             Ok(())
         } else {
-            self.refresh_members(store, listed, retried).await
+            on_heap(|| self.refresh_members(store, listed, retried)).await
         };
         let synced = messages?;
         members?;
@@ -1523,7 +1522,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             report.messages.add(synced);
             return Ok(());
         }
-        match self.sync_messages(store, NOTES).await {
+        match on_heap(|| self.sync_messages(store, NOTES)).await {
             Ok(synced) => report.messages.add(synced),
             Err(error) => report.failed.push(ConversationFailed {
                 conversation: NOTES.to_owned(),
@@ -1634,7 +1633,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
             return Ok(());
         }
         let reads = ChatReads::new(&self.client);
-        let thread = self.waiting(store, reads.thread(id)).await?;
+        let thread = on_heap(|| self.waiting(store, reads.thread(id))).await?;
         let row = Conversation {
             id: id.to_owned(),
             kind: store_kind(&thread.kind()),
@@ -1747,7 +1746,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// [`CatchUpError::Read`] when the read fails, [`CatchUpError::Store`] when the store does.
     pub(crate) async fn reread_members(&self, store: &mut Store, id: &str) -> Result<(), CatchUpError> {
         let reads = ChatReads::new(&self.client);
-        let thread = match self.waiting(store, reads.thread(id)).await {
+        let thread = match on_heap(|| self.waiting(store, reads.thread(id))).await {
             Ok(thread) => thread,
             Err(error) => {
                 if let Err(kept) = store.set_unsynced(id) {
@@ -1779,7 +1778,7 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
     /// [`CatchUpError::Read`] when the read fails, [`CatchUpError::Store`] when the store does.
     pub(crate) async fn sync_members(&self, store: &mut Store, id: &str) -> Result<(), CatchUpError> {
         let reads = ChatReads::new(&self.client);
-        let thread = self.waiting(store, reads.thread(id)).await?;
+        let thread = on_heap(|| self.waiting(store, reads.thread(id))).await?;
         self.store_members(store, &thread)
     }
 
@@ -1814,11 +1813,11 @@ impl<C: Credentials, T: Transport<Error = HttpError>> CatchUp<C, T> {
         };
         if newer {
             let reads = ChatReads::new(&self.client);
-            let thread = self.waiting(store, reads.thread(&listed.id)).await?;
+            let thread = on_heap(|| self.waiting(store, reads.thread(&listed.id))).await?;
             return self.store_members(store, &thread);
         }
         if member_event.is_some() || (group && retried) {
-            return self.reread_members(store, &listed.id).await;
+            return on_heap(|| self.reread_members(store, &listed.id)).await;
         }
         Ok(())
     }
@@ -1833,7 +1832,7 @@ impl<C: Credentials, T: Transport<Error = HttpError> + Send> ConversationSync fo
     }
 
     async fn sync_conversation(&self, store: &mut Store, conversation: &str) -> Result<(), SyncError> {
-        self.sync_messages(store, conversation)
+        on_heap(|| self.sync_messages(store, conversation))
             .await
             .map(|_| ())
             .map_err(SyncError::from)
@@ -1845,7 +1844,7 @@ impl<C: Credentials, T: Transport<Error = HttpError> + Send> ConversationSync fo
         conversation: &str,
         since: i64,
     ) -> Result<(), SyncError> {
-        self.sync_since(store, conversation, since)
+        on_heap(|| self.sync_since(store, conversation, since))
             .await
             .map_err(SyncError::from)
     }
