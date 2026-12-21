@@ -111,7 +111,7 @@ use teams_store::{
 };
 
 use crate::blocked;
-use crate::on_heap;
+use crate::heap::on_heap;
 use crate::outbox::{Arrival, Clock, ConversationSync, Outbox, OutboxError, Received, SyncError, now_ms};
 
 /// The most pages one read follows: the conversation list's `forwardLink`s, a sync answer's `backwardLink`s, or the

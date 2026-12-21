@@ -53,6 +53,7 @@ pub mod channels;
 pub mod emoticons;
 pub mod engine;
 pub mod file_content;
+mod heap;
 pub mod notification_settings;
 pub mod outbox;
 mod outgoing_webhooks;
@@ -123,10 +124,3 @@ pub use teams_proto::{
 };
 /// How a registration of the push channel's endpoint went, as [`Event::Registration`] tells it.
 pub use teams_trouter::RegistrationReport;
-
-/// The future `make` makes, on the heap. In a debug build a poll frame holds every future made in it by value and
-/// shares no slot between them; made here instead, they cost the caller's frame a pointer each. The engine's thread
-/// polls the catch-up, a chat's sync inside it and the push and tick handlers above them in one stack.
-pub(crate) fn on_heap<F: std::future::Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
-    Box::pin(make())
-}

@@ -163,7 +163,7 @@ use crate::calling::{
 };
 use crate::emoticons::{Animations, Strip};
 use crate::file_content::{FileContents, FileStream};
-use crate::on_heap;
+use crate::heap::on_heap;
 use crate::outbox::{
     Command, Outbox, OutboxError, Sent, Transient, TransientSent, create_chat, enqueue, now_ms, replace_older_marks,
 };
@@ -2649,7 +2649,7 @@ where
         }
     }
 
-    /// The engine's run, on the heap, as [`on_heap`] says.
+    /// The engine's run, on the heap, as [`crate::heap`] says.
     fn running(
         parts: Parts<C, T>,
         events: mpsc::UnboundedSender<Event>,
