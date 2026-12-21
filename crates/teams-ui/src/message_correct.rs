@@ -147,7 +147,7 @@ fn correct(request: &Request, stop: &AtomicBool, out: &async_channel::Sender<Out
 fn ask(tool: &mut Tool, request: &Request, stop: &AtomicBool) -> Outcome {
     // the first answer also waits for the tool to start
     let wait = request.limits.answer + request.limits.start;
-    let message = prompt::request(&request.context, &request.draft.text, &request.draft.links());
+    let message = prompt::request(&request.context, &request.draft.text);
     if let Ok(outcome) = read(&tool.ask(&message, wait, stop)?, &request.draft) {
         return Ok(outcome);
     }

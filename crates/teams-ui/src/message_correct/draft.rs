@@ -112,18 +112,6 @@ impl Encoded {
         self.words
     }
 
-    /// The markers of the links whose words the tool reads.
-    #[must_use]
-    pub fn links(&self) -> Vec<usize> {
-        let linked = |slot: &Slot| matches!(slot, Slot::Styled(_, attrs) if attrs.link.is_some());
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| linked(slot))
-            .map(|(n, _)| n)
-            .collect()
-    }
-
     fn add(&mut self, slot: Slot) -> usize {
         self.slots.push(slot);
         self.slots.len() - 1
