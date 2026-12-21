@@ -628,6 +628,7 @@ fn the_instructions_clean_up_a_spoken_draft_without_dropping_content() {
         "<x3></x3>",
         "Every marker keeps some of the words it wraps, also in a false start",
         "wraps only filler words",
+        "as long as the line itself keeps some words",
         "also where you drop the words around it",
     ] {
         assert!(instructions.contains(needed), "{needed}");
@@ -651,7 +652,8 @@ fn a_filler_removed_from_inside_a_format_leaves_its_marker_empty() {
 
 #[test]
 fn the_retry_names_what_an_answer_must_keep() {
-    for needed in ["every marker", "some words inside each <xN>…</xN>"] {
+    for needed in ["every marker", "the words the instructions say it keeps"] {
         assert!(prompt::FIX_REQUEST.contains(needed), "{needed}");
     }
+    assert!(!prompt::FIX_REQUEST.contains("some words inside each"));
 }
