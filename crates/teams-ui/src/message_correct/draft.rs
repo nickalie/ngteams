@@ -127,15 +127,13 @@ impl Encoded {
         }
         let _ = write!(self.text, "<x{n}>");
         let whole = kept_whole_runs(&block.runs);
+        let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+        let mut start = 0;
         let mut at = 0;
         while at < block.runs.len() {
             if !whole[at] {
-                let indented_after = block.runs[at + 1..]
-                    .iter()
-                    .flat_map(|run| run.text.chars())
-                    .next()
-                    .is_some_and(char::is_whitespace);
-                self.run(index, &block.runs[at], indented_after);
+                self.run(index, &block.runs[at], text.get(start..).unwrap_or_default());
+                start += block.runs[at].text.len();
                 at += 1;
                 continue;
             }
@@ -147,26 +145,31 @@ impl Encoded {
                 .take_while(|(run, whole)| **whole && link.is_some() && run.attrs.link.as_deref() == link)
                 .count();
             self.atom(index, block.runs[at..=at + len].to_vec());
+            start += block.runs[at..=at + len]
+                .iter()
+                .map(|run| run.text.len())
+                .sum::<usize>();
             at += len + 1;
         }
         let _ = write!(self.text, "</x{n}>");
     }
 
-    /// `indented_after`: whether the block's text after this run starts with whitespace.
-    fn run(&mut self, block: usize, run: &Run, indented_after: bool) {
+    /// `rest`: the block's text from the start of this run on.
+    fn run(&mut self, block: usize, run: &Run, rest: &str) {
+        let mut after_break = 0;
         for (at, line) in run.text.split('\n').enumerate() {
             if at > 0 {
                 let n = self.atom(block, vec![Run::new("\n", run.attrs.clone())]);
-                let indented = if line.is_empty() {
-                    indented_after
-                } else {
-                    line.starts_with(char::is_whitespace)
-                };
+                let indented = rest
+                    .get(after_break..)
+                    .and_then(|next| next.chars().next())
+                    .is_some_and(|c| c != '\n' && c.is_whitespace());
                 if !indented {
                     self.tight_breaks.push(n);
                 }
             }
             self.line(block, line, &run.attrs);
+            after_break += line.len() + 1;
         }
     }
 
@@ -260,7 +263,10 @@ impl Reading<'_> {
             Token::Text(text) => self.text(text),
             Token::Open(n) => self.open(*n),
             Token::Close(n) => {
-                self.after_tight_break = false;
+                // An emptied styled marker doesn't end the line it starts.
+                if self.styled.is_none() {
+                    self.after_tight_break = false;
+                }
                 self.close(*n)
             }
             Token::Atom(n) => {

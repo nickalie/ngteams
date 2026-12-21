@@ -318,6 +318,37 @@ fn a_space_the_tool_puts_after_a_line_break_is_dropped_but_a_typed_one_stays() {
     );
     let indented = Doc::new(vec![Block::paragraph("list:\n  teh item")]);
     assert_eq!(corrected(&indented, "teh", "the").plain_text(), "list:\n  the item");
+    let filler = Doc::new(vec![paragraph(vec![
+        plain("review the PR\n"),
+        styled("um", Marks::BOLD),
+        plain(" and merge it"),
+    ])]);
+    let encoded = encode(&filler);
+    assert_eq!(encoded.text, "<x0>review the PR<x1/><x2>um</x2> and merge it</x0>");
+    let fixed = encoded
+        .decode("<x0>review the PR<x1/><x2></x2> and merge it</x0>")
+        .unwrap();
+    assert_eq!(fixed.plain_text(), "review the PR\nand merge it");
+    let blank_line = Doc::new(vec![paragraph(vec![plain("a\n\n"), styled(" b", Marks::BOLD)])]);
+    let encoded = encode(&blank_line);
+    assert_eq!(encoded.text, "<x0>a<x1/><x2/><x3> b</x3></x0>");
+    let fixed = encoded.decode("<x0>a<x1/> <x2/><x3> b</x3></x0>").unwrap();
+    assert_eq!(fixed.plain_text(), "a\n\n b");
+    let break_first = Doc::new(vec![paragraph(vec![plain("a\n"), styled("\nb", Marks::BOLD)])]);
+    let fixed = encode(&break_first).decode("<x0>a<x1/> <x2/><x3>b</x3></x0>").unwrap();
+    assert_eq!(fixed.plain_text(), "a\n\nb");
+}
+
+#[test]
+fn a_styled_run_keeps_the_indent_typed_after_a_line_break() {
+    let doc = Doc::new(vec![paragraph(vec![plain("list:\n"), styled("  teh", Marks::BOLD)])]);
+    let encoded = encode(&doc);
+    assert_eq!(encoded.text, "<x0>list:<x1/><x2>  teh</x2></x0>");
+    let fixed = encoded.decode("<x0>list:<x1/><x2>  the</x2></x0>").unwrap();
+    assert_eq!(
+        fixed,
+        Doc::new(vec![paragraph(vec![plain("list:\n"), styled("  the", Marks::BOLD)])])
+    );
 }
 
 #[test]
