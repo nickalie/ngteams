@@ -251,6 +251,11 @@ name = "qa_final_dot_window"
 harness = false
 
 [[test]]
+# QA of task 1559: Correct cleans up a dictated draft, in the UI sandbox
+name = "qa_speech_style_window"
+harness = false
+
+[[test]]
 # QA of task 1189: a web address in a message shows as a link, in the UI sandbox
 name = "qa_url_links_window"
 harness = false
