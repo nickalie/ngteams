@@ -626,6 +626,9 @@ fn the_instructions_clean_up_a_spoken_draft_without_dropping_content() {
         "drop anything it says",
         "already clean",
         "<x3></x3>",
+        "always keeps some of that line's words",
+        "a link's text is never removed",
+        "also where you drop the words around it",
     ] {
         assert!(instructions.contains(needed), "{needed}");
     }
@@ -644,4 +647,11 @@ fn a_filler_removed_from_inside_a_format_leaves_its_marker_empty() {
         proposed(&doc, "<x0>So we <x1></x1>ship it on Monday</x0>").as_deref(),
         Some("So we ship it on Monday")
     );
+}
+
+#[test]
+fn the_retry_names_what_an_answer_must_keep() {
+    for needed in ["every marker", "some words in each line", "the text of each link"] {
+        assert!(prompt::FIX_REQUEST.contains(needed), "{needed}");
+    }
 }
