@@ -65,7 +65,7 @@ built for your desktop instead of a web page in a wrapper.
 **Optional extras on your computer**
 - Read and write a chat in another language, with translated messages kept for next time
 - Translate one message from its More options menu, and see its original again
-- Have a draft corrected before you send it, in any language: spelling, grammar and the word that fits best, previewed word by word
+- Have a draft corrected before you send it, in any language: spelling, grammar, the word that fits best, and the filler words, repetitions and false starts of a dictated draft, previewed word by word
 - Translate the message you are writing into any language, in place, keeping its mentions, links and formatting (Ctrl+Z brings it back)
 - Live captions follow the language people speak in the call, with an Undo
 - Translate live captions as people speak

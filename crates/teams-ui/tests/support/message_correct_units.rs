@@ -612,3 +612,36 @@ fn the_instructions_say_a_missing_final_dot_stays_missing() {
     assert!(instructions.contains("final dot"), "{instructions}");
     assert!(instructions.contains("full stop of any script"), "{instructions}");
 }
+
+#[test]
+fn the_instructions_clean_up_a_spoken_draft_without_dropping_content() {
+    let instructions = prompt::instructions();
+    for needed in [
+        "speech-to-text",
+        "filler words",
+        "said twice",
+        "false starts",
+        "only the final version",
+        "run-on sentences",
+        "drop anything it says",
+        "already clean",
+        "<x3></x3>",
+    ] {
+        assert!(instructions.contains(needed), "{needed}");
+    }
+    assert!(!instructions.contains("shorten"), "{instructions}");
+    assert!(!instructions.contains("fewest changes"), "{instructions}");
+}
+
+#[test]
+fn a_filler_removed_from_inside_a_format_leaves_its_marker_empty() {
+    let doc = Doc::new(vec![paragraph(vec![
+        plain("so we "),
+        styled("um", Marks::BOLD),
+        plain(" ship it on Monday"),
+    ])]);
+    assert_eq!(
+        proposed(&doc, "<x0>So we <x1></x1>ship it on Monday</x0>").as_deref(),
+        Some("So we ship it on Monday")
+    );
+}

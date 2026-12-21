@@ -70,9 +70,9 @@
 //!   of the text area and its send: nothing can be typed, sent, replied to or edited there, and no typing goes out.
 //!   The account's own notes ([`teams_core::NOTES`]) take a full box, as any chat does.
 //!
-//! - **Correct** ([`correction`], its row in "+", its button or Ctrl+Shift+G): the draft's spelling, grammar and style checked by the AI
-//!   tool the settings name, the proposal shown over the box word by word; nothing changes or goes out until the user
-//!   takes it.
+//! - **Correct** ([`correction`], its row in "+", its button or Ctrl+Shift+G): the draft's spelling, grammar and style,
+//!   and a dictated draft's fillers and repetitions, checked by the AI tool the settings name, the proposal shown over
+//!   the box word by word; nothing changes or goes out until the user takes it.
 //! - **Translate** ([`draft_translation`], its row in "+", its button or Ctrl+Shift+Y): the draft translated by the AI
 //!   tool the settings name into the language every box shares (the row under it, or the chevron by its button), in
 //!   place, as one edit Ctrl+Z takes back. That language is apart from the one messages are read in.

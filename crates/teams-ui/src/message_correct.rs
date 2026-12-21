@@ -1,6 +1,7 @@
 //! A draft proofread before it is sent, on this computer, by the AI command-line tool the user picked
 //! ([`crate::local_ai`]: Claude Code or the Codex CLI, the model [`Work::Correction`]): its spelling, grammar and style
-//! in whatever language it is written, the recent messages of its chat as context so that their names and terms stay.
+//! in whatever language it is written, and the filler words, repetitions and false starts of a dictated draft, with
+//! the recent messages of its chat as context so that their names and terms stay.
 //!
 //! - **Only when asked, and never sent**: the compose box starts one on the user's request and shows what comes back
 //!   beside the draft as written ([`crate::compose`]'s correction); the draft stays as it was until the user takes it.
