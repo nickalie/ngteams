@@ -338,3 +338,13 @@ fn a_drag_past_the_end_of_a_cut_card_text_selects_all_of_it() {
     drag_over(cx, &format!("card-{POST}-c0b0."));
     assert_eq!(copied(cx), long);
 }
+
+#[test]
+fn a_double_click_on_the_ellipsis_of_a_cut_card_text_selects_all_of_it() {
+    let long = "made-up words ".repeat(40) + "hidden";
+    let card = json!({"type": "AdaptiveCard", "body": [{"type": "TextBlock", "text": long}]});
+    let (_rig, _shell, cx) = channel(vec![card_post(POST, &card)], vec![]);
+    let drawn = bounds(cx, &format!("card-{POST}-c0b0.")).unwrap();
+    press(cx, point(drawn.right() - px(1.0), drawn.top() + px(6.0)), 2);
+    assert_eq!(copied(cx), long);
+}
