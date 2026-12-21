@@ -232,6 +232,12 @@ impl TextSelection {
         })
     }
 
+    /// Whether it reaches over more than one message: its copy then gives each message whole ([`Self::copied`]).
+    #[must_use]
+    pub fn takes_whole(&self) -> bool {
+        self.range().is_some_and(|(start, end)| start.message != end.message)
+    }
+
     /// Selects from `anchor` to `head`.
     pub fn select(&self, anchor: Spot, head: Spot) {
         let mut state = self.0.borrow_mut();
@@ -308,7 +314,7 @@ impl TextSelection {
             .filter(|(key, _)| *key >= start.message && *key <= end.message)
             .collect();
         messages.sort_by(|a, b| a.0.cmp(&b.0));
-        if start.message != end.message {
+        if self.takes_whole() {
             let whole: Vec<_> = messages.into_iter().map(|(_, message)| message).collect();
             return message_copy::whole(&whole);
         }
@@ -574,9 +580,14 @@ pub(crate) fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usi
 /// A clamped text draws only a start of `content` and "…", which stands for all the hidden rest: a place on it is the
 /// end of `content`, and a double-click there selects the unit, as no word under it is drawn.
 fn drawn_place(layout: &TextLayout, content: &str, position: Point<Pixels>, click_count: usize) -> (usize, usize) {
-    let index = closest_index(layout, position);
-    let shown = layout.len().saturating_sub('…'.len_utf8());
-    match (layout.len() < content.len() && index > shown, click_count) {
+    content_place(&layout.text(), content, closest_index(layout, position), click_count)
+}
+
+/// [`drawn_place`] for `index` in the `drawn` text of `content`: a cut is a drawn text other than `content` that ends
+/// in "…", as the byte counts don't tell it (a cut of one or two letters draws as many bytes or more).
+fn content_place(drawn: &str, content: &str, index: usize, click_count: usize) -> (usize, usize) {
+    let shown = drawn.strip_suffix('…').filter(|_| drawn != content).map(str::len);
+    match (shown.is_some_and(|shown| index > shown), click_count) {
         (true, 2) => (content.len(), 3),
         (true, _) => (content.len(), click_count),
         (false, _) => (index, click_count),
@@ -1150,6 +1161,26 @@ mod tests {
     }
 
     #[test]
+    fn a_place_on_the_ellipsis_of_a_cut_text_is_its_end_however_little_the_cut_hid() {
+        let content = "made-up words";
+        for drawn in ["made-up wor…", "made-up wo…", "made-up w…"] {
+            let on_ellipsis = drawn.len();
+            assert_eq!(
+                content_place(drawn, content, on_ellipsis, 1),
+                (content.len(), 1),
+                "{drawn}"
+            );
+            assert_eq!(
+                content_place(drawn, content, on_ellipsis, 2),
+                (content.len(), 3),
+                "{drawn}"
+            );
+            assert_eq!(content_place(drawn, content, 3, 2), (3, 2), "{drawn}");
+        }
+        assert_eq!(content_place("made-up…", "made-up…", 8, 2), (8, 2));
+    }
+
+    #[test]
     fn a_word_is_letters_and_digits_spaces_or_one_other_character() {
         let text = "Hello, wide world_1!";
         assert_eq!(word_at(text, 2), 0..5);
@@ -1208,6 +1239,9 @@ mod tests {
         assert!(selection.drag_to(spot(1, &[0], 2), "first"));
         assert!(selection.release());
         assert_eq!(selection.range(), Some((Spot::start_of(key(1)), Spot::end_of(key(4)))));
+        assert!(selection.takes_whole());
+        selection.select(Spot::start_of(key(3)), Spot::end_of(key(3)));
+        assert!(selection.covers(&key(3)) && !selection.takes_whole());
     }
 
     #[test]

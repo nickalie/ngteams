@@ -6909,8 +6909,12 @@ pub(super) fn selected_over(
 fn cards_element(item: &MessageItem, cards: ShownCards, chat: &mut InChat<'_>, palette: Palette) -> AnyElement {
     let key = message_key(item);
     let mut scope = Scope::new(chat.selection, key.clone());
-    // a card message selected whole is drawn under the selection's colour ([`selected_over`])
-    scope.tinted = !(matches!(item.body, Body::Cards(_)) && chat.selection.covers(&key));
+    // a card message selected whole is drawn under the selection's colour ([`selected_over`]); a copy over several
+    // messages gives a text message's own text, not its app cards'
+    scope.tinted = match item.body {
+        Body::Cards(_) => !chat.selection.covers(&key),
+        _ => !chat.selection.takes_whole(),
+    };
     let drawn = CardsElement::new(item.id.clone(), cards, palette, HourCycle::Twelve)
         .selectable(scope)
         // a button that sends to the bot opens the card's message in Teams on the web, where it runs
