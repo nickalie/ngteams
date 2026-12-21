@@ -570,24 +570,16 @@ pub(crate) fn closest_index(layout: &TextLayout, position: Point<Pixels>) -> usi
     index
 }
 
-/// [`closest_index`] as an offset in `content`, of which `layout` can draw only a start and "…" (a clamped text),
-/// and whether it is on the "…": that stands for all the hidden rest, so the place is the end of `content`.
-fn drawn_index(layout: &TextLayout, content: &str, position: Point<Pixels>) -> (usize, bool) {
+/// A press of `click_count` (0 for a drag) at `position` as an offset in `content` and the click count it takes.
+/// A clamped text draws only a start of `content` and "…", which stands for all the hidden rest: a place on it is the
+/// end of `content`, and a double-click there selects the unit, as no word under it is drawn.
+fn drawn_place(layout: &TextLayout, content: &str, position: Point<Pixels>, click_count: usize) -> (usize, usize) {
     let index = closest_index(layout, position);
     let shown = layout.len().saturating_sub('…'.len_utf8());
-    if layout.len() < content.len() && index > shown {
-        (content.len(), true)
-    } else {
-        (index, false)
-    }
-}
-
-/// A press of `click_count` at `position` as an offset in `content` ([`drawn_index`]) and the click count it takes:
-/// no word under the "…" of a clamped text is drawn, so a double-click there selects the unit.
-fn drawn_press(layout: &TextLayout, content: &str, position: Point<Pixels>, click_count: usize) -> (usize, usize) {
-    match drawn_index(layout, content, position) {
-        (offset, true) if click_count == 2 => (offset, 3),
-        (offset, _) => (offset, click_count),
+    match (layout.len() < content.len() && index > shown, click_count) {
+        (true, 2) => (content.len(), 3),
+        (true, _) => (content.len(), click_count),
+        (false, _) => (index, click_count),
     }
 }
 
@@ -808,7 +800,7 @@ impl SelectableText {
                 MouseButton::Left => {
                     pressed.set(layout.index_for_position(event.position).ok());
                     if let Some(place) = &place {
-                        let (offset, clicks) = drawn_press(&layout, &content, event.position, event.click_count);
+                        let (offset, clicks) = drawn_place(&layout, &content, event.position, event.click_count);
                         place
                             .selection
                             .press(place.spot(offset), &content, clicks, event.modifiers.shift);
@@ -851,7 +843,7 @@ impl SelectableText {
             {
                 return;
             }
-            let (offset, _) = drawn_index(&layout, &content, event.position);
+            let (offset, _) = drawn_place(&layout, &content, event.position, 0);
             if place.selection.drag_to(place.spot(offset), &content) {
                 window.refresh();
             }
