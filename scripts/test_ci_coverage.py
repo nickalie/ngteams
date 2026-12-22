@@ -512,9 +512,28 @@ class TargetTests(unittest.TestCase):
                              [unit["totals"] for unit in compact["data"]])
             merged = counts(json.dumps(compact))
             if sys.platform == "linux":
-                command("bash", str(ROOT / ".github/ci/bundle.sh"), "strip", str(manifest))
-                for path in (root / "target/build").rglob("*.profraw"):
+                def sections():
+                    return [set(command("readelf", "-SW", test["executable"]).split())
+                            for shard in shards for test in shard]
+
+                for names in sections():
+                    self.assertIn(".symtab", names)
+                settings = command("bash", "-c", 'source "$1"; env', "test", str(ROOT / ".github/ci/environment.sh"))
+                strip = dict(line.split("=", 1) for line in settings.splitlines()
+                             if line.startswith("CARGO_PROFILE_") and "_STRIP=" in line)
+                self.assertEqual(set(strip), {"CARGO_PROFILE_DEV_STRIP", "CARGO_PROFILE_TEST_STRIP"})
+                environment.update(strip)
+                for path in [*(root / "target/build").rglob("*.profraw"),
+                             *{Path(test["executable"]) for shard in shards for test in shard}]:
                     path.unlink()
+                messages = command("bash", "-c", 'eval "$(cargo llvm-cov show-env --sh)"; '
+                                   'cargo test --locked --tests --no-run --message-format=json')
+                shards = TARGETS.partition([json.loads(line) for line in messages.splitlines()],
+                                           {str(root / "Cargo.toml"): "example"}, {}, count=2)
+                manifest.write_text(json.dumps(shards))
+                for names in sections():
+                    self.assertNotIn(".symtab", names)
+                    self.assertLessEqual({"__llvm_covmap", "__llvm_covfun"}, names)
                 for index in range(2):
                     child = dict(environment, LLVM_PROFILE_FILE_NAME=f"stripped-{index}-%p-%m%c.profraw")
                     command("bash", "-c", 'eval "$(cargo llvm-cov show-env --sh)"; '
