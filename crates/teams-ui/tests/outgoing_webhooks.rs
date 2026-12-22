@@ -572,6 +572,87 @@ fn save_waits_for_the_picked_picture_and_then_sends_it() {
     );
 }
 
+// QA 1351: a member of the team sees the webhook, but a click on its row opens nothing, whatever the server lets them
+// manage.
+#[test]
+fn a_click_on_a_members_row_opens_no_edit() {
+    for can_manage in [false, true] {
+        let rig = Rig::start();
+        rig.core
+            .outgoing_webhooks
+            .lock()
+            .unwrap()
+            .insert(TEAM.to_owned(), vec![hook("Build bot", can_manage, false)]);
+        let (_shell, cx) = window(&rig, false);
+        click(cx, "manage-webhook-0");
+        assert!(bounds(cx, "webhook-dialog").is_none(), "can_manage: {can_manage}");
+        assert!(bounds(cx, "manage-webhook-more-0").is_none());
+    }
+}
+
+// QA 1351: Cancel in the remove question keeps the webhook and sends nothing.
+#[test]
+fn cancel_in_the_remove_question_keeps_the_webhook() {
+    let rig = Rig::start();
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
+    let (_shell, cx) = window(&rig, true);
+    click(cx, "manage-webhook-more-0");
+    click(cx, "manage-webhook-remove");
+    assert!(bounds(cx, "manage-webhook-remove-question").is_some());
+    click(cx, "manage-webhook-remove-cancel");
+    assert!(bounds(cx, "manage-webhook-remove-question").is_none());
+    assert!(bounds(cx, "manage-webhook-0").is_some());
+    assert!(writes(&rig).is_empty());
+}
+
+// QA 1351: the token shows after the create only. The row of the new webhook, whose listing has no token, opens Edit,
+// and Save goes without one.
+#[test]
+fn the_token_shows_one_time_and_an_edit_goes_without_it() {
+    let rig = Rig::start();
+    let (shell, cx) = window(&rig, true);
+    open_create(cx);
+    type_in(cx, "webhook-name", "Build bot");
+    type_in(cx, "webhook-url", "https://hooks.example.test/build");
+    type_in(cx, "webhook-description", "Builds");
+    *rig.core.team_written.lock().unwrap() = Some(TeamWritten {
+        created_webhook: created_webhook(),
+        ..TeamWritten::default()
+    });
+    click(cx, "webhook-send");
+    assert!(bounds(cx, "webhook-token").is_some());
+    assert!(
+        bounds(cx, "webhook-name").is_none(),
+        "a dialog of its own, not the form"
+    );
+    let listed = hook("Build bot", true, false);
+    assert!(listed.token.is_none(), "the list gives no token");
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![listed]);
+    click(cx, "webhook-close");
+    *rig.core.team_written.lock().unwrap() = Some(TeamWritten::default());
+    rig.core.team_writes.lock().unwrap().clear();
+
+    click(cx, "manage-webhook-0");
+    assert!(bounds(cx, "webhook-dialog").is_some(), "a click on the row edits");
+    assert!(bounds(cx, "webhook-token").is_none());
+    type_in(cx, "webhook-description", "!");
+    click(cx, "webhook-send");
+    assert!(
+        matches!(writes(&rig).as_slice(), [TeamWrite::ChangeOutgoingWebhook { .. }]),
+        "{:?}",
+        writes(&rig)
+    );
+    assert!(dialog(&shell, cx).is_none(), "Save closes it and shows no token");
+}
+
 // QA 412: an archived team's owner gets no Create, and no Edit or Remove on a webhook the server lets them manage.
 #[test]
 fn an_archived_team_offers_no_create_and_no_edit_or_remove() {
@@ -719,10 +800,16 @@ fn a_webhooks_reply_carries_its_name_picture_and_the_app_mark() {
 
 fn offered(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Entity<teams_ui::compose::Compose>, Vec<String>) {
     let compose = posts_box(shell, cx);
+    let offered = offered_in(&compose, cx);
+    (compose, offered)
+}
+
+/// What the picker of `compose` offers for `@Bu`.
+fn offered_in(compose: &Entity<teams_ui::compose::Compose>, cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|window, cx| compose.update(cx, |compose, cx| compose.focus(window, cx)));
     cx.simulate_input("Ship it? @Bu");
     cx.run_until_parked();
-    let offered: Vec<String> = cx.update(|_, cx| {
+    cx.update(|_, cx| {
         compose
             .read(cx)
             .picker()
@@ -734,8 +821,38 @@ fn offered(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> (Entity<teams_u
                     .collect()
             })
             .unwrap_or_default()
+    })
+}
+
+// QA 1351: a reply in a thread mentions the webhook as a post does.
+#[test]
+fn a_threads_picker_offers_the_webhook_and_the_reply_mentions_it() {
+    let (rig, shell, cx) = in_channel(teams_core::Capabilities::ALL, TEAM);
+    let channel = cx
+        .update(|_, cx| shell.read(cx).channel().cloned())
+        .expect("the channel");
+    cx.update(|window, cx| {
+        channel.update(cx, |channel, cx| channel.open_thread("101".to_owned(), window, cx));
     });
-    (compose, offered)
+    cx.run_until_parked();
+    let compose = cx
+        .update(|_, cx| {
+            let thread = channel.read(cx).thread().map(|(_, view)| view.clone())?;
+            Some(thread.read(cx).compose().clone())
+        })
+        .expect("the thread");
+    assert_eq!(offered_in(&compose, cx), ["Build bot"]);
+    assert!(bounds(cx, "mention-bot").is_some(), "its row in the picker");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let actions = std::mem::take(&mut *rig.core.actions.lock().unwrap());
+    let Some(teams_core::Action::Send { conversation, text }) = actions.first() else {
+        panic!("a reply: {actions:?}");
+    };
+    assert_eq!(conversation, &format!("{TEAM};messageid=101"));
+    assert!(text.participants().contains(&teams_proto::Mri::new(HOOK)));
 }
 
 #[test]
