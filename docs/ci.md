@@ -146,7 +146,7 @@ locked sources itself, because several tests run Cargo offline. Instrumented thi
 when their compressed archive fits 1 GiB; larger archives are discarded without saving an empty cache entry.
 The archive is sorted by name, so that zstd finds the metadata that each `.rlib` repeats from its `.rmeta`.
 Only `main` saves this dependency cache, because the cache of a branch would push out the caches of `main`. The much
-smaller SDK cache is saved from each ref when it is missing, also after a dependency cache hit. To save the
+smaller SDK cache is saved from each ref by a run that downloads the SDK, also after a dependency cache hit. To save the
 dependency cache from a branch, for example to test a change of the cache, start the run with
 `gh workflow run coverage.yml --ref BRANCH -f save-dependency-cache=true`. Delete that cache after the test.
 The exact cache key of the dependencies includes Cargo.lock, rust-toolchain.toml, the actual Docker image ID, all CI image/scripts, Cargo configuration and vendored sources, with no fallback to incompatible
