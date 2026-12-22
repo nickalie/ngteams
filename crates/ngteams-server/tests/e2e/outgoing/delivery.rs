@@ -183,8 +183,8 @@ async fn a_mention_in_a_channel_reaches_the_webhook_signed_and_its_answer_is_the
         let crew = Crew::open(backend).await;
         let (receiver, hook) = hooked(&crew).await;
         let renamed = "Renamed hook (synthetic)";
-        let token = secret_of(&crew.hooks("ada@own.test").await[0]);
-        let change = manifest(&hook, renamed, &receiver.url, &token, "");
+        // the receiver still trusts the created token below, so the change keeps it
+        let change = manifest(&hook, renamed, &receiver.url, "", "");
         assert_eq!(crew.change("ada@own.test", &hook, change).await.0, 200);
         receiver.answer(Reply::json(&json!({"type": "message", "text": "**Pong** for you"})));
         let post = mention(&crew.ada, &crew.channel, &hook, renamed, "status please").await;

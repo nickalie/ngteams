@@ -499,9 +499,14 @@ fn number(value: &Value) -> i64 {
         .unwrap_or_default()
 }
 
-/// A message's mentions: `properties.mentions`, a list or its JSON text.
+/// A message's mentions: `properties.mentions`.
 pub(crate) fn mentions(body: &Value) -> Vec<Value> {
-    match &body["properties"]["mentions"] {
+    entries_of(body, "mentions")
+}
+
+/// The entries of the list property `key` of a message, a list or its JSON text.
+pub(crate) fn entries_of(body: &Value, key: &str) -> Vec<Value> {
+    match &body["properties"][key] {
         Value::Array(list) => list.clone(),
         Value::String(text) => serde_json::from_str(text).unwrap_or_default(),
         _ => Vec::new(),

@@ -102,13 +102,24 @@ async fn owned(db: &Db, user: &str, team: &str) -> Answer<Team> {
     Ok(team)
 }
 
-/// The webhook's definition, as the team's apps read lists it: its address and its token only for an owner (`manage`).
-pub(super) fn definition(hook: &Hook, manage: bool) -> Value {
+/// Who a webhook's definition is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// The create's answer: the address and, this one time, the token.
+    Created,
+    /// An owner's list: the address, an empty `secret`.
+    Owner,
+    /// A member's list: neither.
+    Member,
+}
+
+/// The webhook's definition as `shown`.
+pub(super) fn definition(hook: &Hook, shown: Shown) -> Value {
     let picture = hook.picture_url.as_deref().unwrap_or_default();
-    let bot = if manage {
-        json!({"endpointUrl": hook.callback_url, "secret": hook.security_key})
-    } else {
-        json!({})
+    let bot = match shown {
+        Shown::Created => json!({"endpointUrl": hook.callback_url, "secret": hook.security_key}),
+        Shown::Owner => json!({"endpointUrl": hook.callback_url, "secret": ""}),
+        Shown::Member => json!({}),
     };
     json!({
         "manifestVersion": "0.4", "id": hook.id, "accentColor": "#ffffff", "version": "1",
@@ -190,6 +201,9 @@ async fn picture_checked(app: &App, user: &str, team: &str, url: &str) -> Answer
     }
 }
 
+/// The `type` of the create's answer, as Teams names it.
+const DEFINITION_TYPE: &str = "Microsoft.Teams.MiddleTier.Apps.Contracts.Models.AppDefinition";
+
 /// A new HMAC key, as the token shows it: 32 random bytes in base64.
 fn new_key() -> Answer<String> {
     let mut bytes = [0_u8; 32];
@@ -198,7 +212,7 @@ fn new_key() -> Answer<String> {
 }
 
 /// `POST beta/teams/<team>/apps/definitions`: a new webhook from the manifest; the server makes its id and its
-/// token. The answer is the definition, at the top level, with the token: the one time it shows.
+/// token. The answer has the definition under `value`, with the token: the one time it shows.
 async fn create(
     State(app): State<Arc<App>>,
     actor: Me,
@@ -226,7 +240,8 @@ async fn create(
         picture_url: manifest.picture_url,
     };
     registry::insert(&app.db, &hook).await?;
-    Ok((StatusCode::CREATED, Json(definition(&hook, true))))
+    let answer = json!({"value": definition(&hook, Shown::Created), "type": DEFINITION_TYPE});
+    Ok((StatusCode::CREATED, Json(answer)))
 }
 
 /// The team's webhook `id`.
@@ -237,20 +252,20 @@ async fn of_team(db: &Db, team: &str, id: &str) -> Answer<Hook> {
         .ok_or(Refusal::MISSING)
 }
 
-/// `PUT beta/teams/<team>/apps/definitions/<id>`: the whole manifest again, with the webhook's current token as its
-/// `secret` (a wrong one is refused with 403). The token stays.
+/// `PUT beta/teams/<team>/apps/definitions/<id>`: the whole manifest again, its `secret` empty as the list gives it, or
+/// the webhook's current token (a wrong one is refused with 403). The token stays; the answer has no body.
 async fn change(
     State(app): State<Arc<App>>,
     actor: Me,
     Path((team, id)): Path<(String, String)>,
     input: Result<Json<Value>, JsonRejection>,
-) -> Answer<Json<Value>> {
+) -> Answer<StatusCode> {
     let team = owned(&app.db, &actor.id, &team).await?;
     let hook = of_team(&app.db, &team.id, &id).await?;
     let manifest = manifest(&app, input)?;
     let same =
         aws_lc_rs::constant_time::verify_slices_are_equal(manifest.secret.as_bytes(), hook.security_key.as_bytes());
-    if same.is_err() {
+    if !manifest.secret.is_empty() && same.is_err() {
         return Err(Refusal::FORBIDDEN);
     }
     if let Some(url) = manifest
@@ -274,7 +289,7 @@ async fn change(
         return Err(Refusal::CHANGED);
     }
     drop_old_picture(&app, &hook).await;
-    Ok(Json(definition(&changed, true)))
+    Ok(StatusCode::OK)
 }
 
 async fn drop_old_picture(app: &App, hook: &Hook) {
@@ -339,8 +354,12 @@ pub(crate) async fn list_into(app: &App, user: &str, teams: &[String], answer: &
             "createdTime": crate::chatsvc::iso(hook.created_at),
         });
         push(answer, "teamsEntitlements", &hook.team_id, entitlement, true);
-        let shown = definition(&hook, owners.contains(&hook.team_id));
-        push(answer, "definitions", &hook.id, shown, false);
+        let shown = if owners.contains(&hook.team_id) {
+            Shown::Owner
+        } else {
+            Shown::Member
+        };
+        push(answer, "definitions", &hook.id, definition(&hook, shown), false);
     }
     Ok(())
 }
@@ -373,7 +392,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_member_s_definition_has_no_address_or_token() {
+    fn only_the_create_s_definition_has_the_token_and_a_member_s_has_no_address() {
         let hook = Hook {
             id: "hook".to_owned(),
             team_id: "team".to_owned(),
@@ -388,11 +407,13 @@ mod tests {
             updated_at: 0,
             picture_url: None,
         };
-        let owner = definition(&hook, true);
-        assert_eq!(owner["customBots"][0]["secret"], "synthetic-key");
+        let created = definition(&hook, Shown::Created);
+        assert_eq!(created["customBots"][0]["secret"], "synthetic-key");
+        let owner = definition(&hook, Shown::Owner);
+        assert_eq!(owner["customBots"][0]["secret"], "");
         assert_eq!(owner["customBots"][0]["endpointUrl"], "https://example.test/private");
         assert_eq!(owner["largeImageUrl"], "");
-        let member = definition(&hook, false);
+        let member = definition(&hook, Shown::Member);
         assert_eq!(member["customBots"], json!([{}]));
         assert!(!member.to_string().contains("synthetic-key"));
     }

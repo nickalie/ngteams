@@ -1,9 +1,8 @@
 //! The client's own requests for outgoing webhooks against the server, as browser Teams sends them: Manage team's
 //! create (the interceptor bot, the picture, the definition), list (the team's apps read), change and remove through
-//! the engine (`TeamWrite`, `outgoing_webhooks`), and a channel post the composer makes with the webhook's bot mention
-//! (`MessageText::new_with_bots`), whose replies the engine syncs. Teams, people, webhooks and messages are synthetic.
+//! the engine (`TeamWrite`, `outgoing_webhooks`), and a channel post the composer makes with the webhook's mention
+//! (`MessageText`, by the webhook's bare id), whose replies the engine syncs. Teams, people, webhooks and messages are synthetic.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use reqwest::Method;
@@ -113,10 +112,8 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
         assert_eq!(hook.description, "Build bot answers");
         assert!(hook.can_manage);
         assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-        assert_eq!(hook.token.as_ref(), Some(&created.token));
+        assert_eq!(hook.token, None, "only the create shows the token");
         assert_eq!(picture(&crew, "ada@own.test", hook).await, Some(first));
-        let mentionable = hook.app().definition.mentionable_bot(true);
-        assert_eq!(mentionable, Some(Mri::new(&hook.mri)));
 
         refusals(&crew).await;
 
@@ -215,11 +212,8 @@ async fn an_archived_team_takes_no_new_webhook_but_still_lists_its_own() {
     }
 }
 
-/// `seat`'s message to `conversation` that mentions `hook`, as the composer makes it from the picker's choice: the
-/// webhook's bot with the webhook's id as its app.
+/// `seat`'s message to `conversation` that mentions `hook`, as the composer makes it from the picker's choice.
 async fn mention(seat: &Seat, conversation: &str, hook: &OutgoingWebhook, words: &str) -> String {
-    let app = hook.app();
-    let bot = app.definition.mentionable_bot(true).expect("a webhook is a team's bot");
     let text = RichText {
         nodes: vec![Node::Paragraph(vec![
             Node::Mention {
@@ -233,8 +227,7 @@ async fn mention(seat: &Seat, conversation: &str, hook: &OutgoingWebhook, words:
         ])],
         truncated: false,
     };
-    let apps = BTreeMap::from([(bot.clone(), app.app.id.clone())]);
-    let text = MessageText::new_with_bots(text, [("0".to_owned(), bot)], &apps).unwrap();
+    let text = MessageText::new(text, [("0".to_owned(), Mri::new(&hook.id))]).unwrap();
     let row = seat
         .engine
         .write(Action::Send {

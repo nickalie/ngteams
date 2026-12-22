@@ -7,14 +7,30 @@ use serde_json::{Value, json};
 /// The locale activities name: the server has no account locale yet.
 const LOCALE: &str = "en-US";
 
-/// The webhook ids a message's body mentions (`28:<id>`), once each.
+/// The `mentionType` of a webhook's mention.
+const WEBHOOK_MENTION: &str = "webhook";
+
+/// The webhook ids a message's body mentions, once each: those of `properties.onbehalfof` while the message mentions the
+/// interceptor bot, as Teams' clients write it, and those of `28:<id>` mentions, as older native clients do.
 pub(crate) fn mentioned(body: &Value) -> Vec<String> {
-    let mut ids: Vec<String> = crate::chatsvc::mentions(body)
+    let mentions = crate::chatsvc::mentions(body);
+    let bots = mentions
         .iter()
         .filter_map(|entry| entry["mri"].as_str()?.strip_prefix("28:"))
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .collect();
+        .map(str::to_owned);
+    let intercepted = mentions
+        .iter()
+        .any(|entry| entry["mri"] == super::INTERCEPTOR && entry["mentionType"] == WEBHOOK_MENTION);
+    let behalf = if intercepted {
+        crate::chatsvc::entries_of(body, "onbehalfof")
+    } else {
+        Vec::new()
+    };
+    let webhooks = behalf
+        .iter()
+        .filter(|entry| entry["mentionType"] == WEBHOOK_MENTION)
+        .filter_map(|entry| entry["mri"].as_str().map(str::to_owned));
+    let mut ids: Vec<String> = bots.chain(webhooks).filter(|id| !id.is_empty()).collect();
     ids.sort_unstable();
     ids.dedup();
     ids
@@ -174,6 +190,20 @@ mod tests {
         assert_eq!(mentioned(&listed), ["a", "b"]);
         assert!(mentioned(&json!({"properties": {"mentions": "not json"}})).is_empty());
         assert!(mentioned(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_webhook_is_mentioned_on_behalf_of_the_interceptor_only_where_the_message_mentions_that_bot() {
+        let behalf = json!([{"itemid": "0", "mri": "hook", "mentionType": "webhook"},
+            {"itemid": "1", "mri": "8:orgid:u", "mentionType": "person"}]);
+        let interceptor = json!([{"itemid": 2, "mri": super::super::INTERCEPTOR, "mentionType": "webhook"}]);
+        for behalf in [json!(behalf.to_string()), behalf.clone()] {
+            let body = json!({"properties": {"mentions": interceptor.to_string(), "onbehalfof": behalf}});
+            assert!(mentioned(&body).contains(&"hook".to_owned()), "{body}");
+            assert!(!mentioned(&body).contains(&"8:orgid:u".to_owned()), "{body}");
+            let reply = json!({"properties": {"onbehalfof": behalf}});
+            assert!(mentioned(&reply).is_empty(), "{reply}");
+        }
     }
 
     #[test]

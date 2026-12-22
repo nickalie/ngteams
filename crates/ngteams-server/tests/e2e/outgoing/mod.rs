@@ -53,7 +53,7 @@ pub fn new_manifest(name: &str, url: &str) -> Value {
     manifest("", name, url, "", "")
 }
 
-/// The token of a webhook definition, which only its team's owners get.
+/// The token of a webhook definition, which only the create's answer gives.
 pub fn secret_of(definition: &Value) -> String {
     definition["customBots"][0]["secret"].as_str().unwrap().to_owned()
 }
@@ -155,7 +155,7 @@ impl Crew {
             )
             .await;
         assert_eq!(status, 201, "{answer}");
-        answer
+        answer["value"].clone()
     }
 
     /// `upn`'s change of the webhook to `manifest`.

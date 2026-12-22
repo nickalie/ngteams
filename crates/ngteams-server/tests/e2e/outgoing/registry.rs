@@ -1,5 +1,5 @@
 //! Making a team's outgoing webhooks as browser Teams does: the interceptor bot, the picture, the app definition, its
-//! change and its removal; who may, what is checked, and that only owners get the token.
+//! change and its removal; who may, what is checked, and that only the create's answer gives the token.
 
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ async fn an_owner_puts_the_interceptor_bot_on_the_team_and_only_that_bot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_owner_makes_a_webhook_and_only_owners_see_its_address_and_token() {
+async fn an_owner_makes_a_webhook_sees_its_token_once_and_only_owners_see_its_address() {
     for backend in backends() {
         let crew = Crew::open(backend).await;
         let picture = crew.picture(ADA, png(24, 24)).await;
@@ -70,17 +70,22 @@ async fn an_owner_makes_a_webhook_and_only_owners_see_its_address_and_token() {
         );
         let (status, made) = crew.mt(ADA, Method::POST, &defs_path(&crew.team), Some(body)).await;
         assert_eq!(status, 201, "{made}");
+        assert_eq!(
+            made["type"],
+            "Microsoft.Teams.MiddleTier.Apps.Contracts.Models.AppDefinition"
+        );
+        let made = &made["value"];
         let id = made["id"].as_str().unwrap();
         assert!(uuid::Uuid::parse_str(id).is_ok(), "{made}");
         assert_eq!(made["name"], "Echo hook (synthetic)");
         assert_eq!(made["longDescription"], "Echo hook (synthetic) answers");
         assert_eq!(made["largeImageUrl"], picture.as_str());
-        let token = secret_of(&made);
+        let token = secret_of(made);
         assert_eq!(key_of(&token).len(), 32);
 
         let mine = crew.hooks(ADA).await;
         assert_eq!(mine.len(), 1);
-        assert_eq!(mine[0]["customBots"][0]["secret"], token.as_str());
+        assert_eq!(mine[0]["customBots"][0]["secret"], "");
         assert_eq!(
             mine[0]["customBots"][0]["endpointUrl"],
             "https://hooks.example.test/teams?x=1"
@@ -183,7 +188,7 @@ async fn a_picture_must_be_a_png_of_at_most_30_kb_made_for_the_team() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_owner_changes_a_webhook_with_its_token_and_removes_it() {
+async fn an_owner_changes_a_webhook_and_removes_it() {
     for backend in backends() {
         let crew = Crew::open_with(backend, |config| config.bots.allow_http_endpoints = false).await;
         let made = crew
@@ -208,14 +213,19 @@ async fn an_owner_changes_a_webhook_with_its_token_and_removes_it() {
             "",
         );
         assert_eq!(crew.change(ADA, &id, wrong).await.0, 403);
-        let tokenless = manifest(&id, "Status v2 (synthetic)", "https://hooks.example.test/v2", "", "");
-        assert_eq!(crew.change(ADA, &id, tokenless).await.0, 403);
         let plain = manifest(&id, "Status v2 (synthetic)", "http://hooks.example.test/v2", &token, "");
         assert_eq!(crew.change(ADA, &id, plain).await.0, 400);
         let ghost = "4f1c6a3e-0000-4000-8000-000000000000";
         assert_eq!(crew.change(ADA, ghost, change.clone()).await.0, 404);
-        let (status, changed) = crew.change(ADA, &id, change).await;
-        assert_eq!(status, 200, "{changed}");
+        assert_eq!(crew.change(ADA, &id, change).await, (200, Value::Null));
+        let as_listed = manifest(
+            &id,
+            "Status v2 (synthetic)",
+            "https://hooks.example.test/v2",
+            "",
+            &picture,
+        );
+        assert_eq!(crew.change(ADA, &id, as_listed).await, (200, Value::Null));
         let listed = crew.hooks(ADA).await;
         assert_eq!(listed[0]["name"], "Status v2 (synthetic)");
         assert_eq!(listed[0]["longDescription"], "Status v2 (synthetic) answers");
@@ -224,7 +234,6 @@ async fn an_owner_changes_a_webhook_with_its_token_and_removes_it() {
             listed[0]["customBots"][0]["endpointUrl"],
             "https://hooks.example.test/v2"
         );
-        assert_eq!(secret_of(&listed[0]), token, "the token stays");
 
         let second = crew.create("Second (synthetic)", "https://hooks.example.test/b").await;
         let renamed = manifest(

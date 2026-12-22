@@ -14,7 +14,15 @@ use crate::db::DbError;
 type Params = HashMap<String, String>;
 
 /// The properties a post or an edit sets from what it sent.
-pub(super) const MESSAGE_PROPERTIES: [&str; 6] = ["mentions", "cards", "links", "files", "formatVariant", "qtdMsgs"];
+pub(super) const MESSAGE_PROPERTIES: [&str; 7] = [
+    "mentions",
+    "onbehalfof",
+    "cards",
+    "links",
+    "files",
+    "formatVariant",
+    "qtdMsgs",
+];
 
 /// What the service adds beside them: whether every quote names a message of the chat ([`draft`]).
 pub(super) const VALID_QUOTES: &str = "hasValidMsgReferences";
@@ -117,6 +125,11 @@ pub(super) async fn draft(
     if let Some(mentions) = properties.get("mentions") {
         let mentions = rich::mentions(mentions).map_err(|_| Error::BadRequest)?;
         properties.insert("mentions".into(), mentions);
+    }
+    if let Some(behalf) = properties.remove("onbehalfof").filter(|behalf| !behalf.is_null())
+        && let Some(webhooks) = rich::mentioned_webhooks(&behalf).map_err(|_| Error::BadRequest)?
+    {
+        properties.insert("onbehalfof".into(), webhooks);
     }
     let quotes = properties
         .get("qtdMsgs")

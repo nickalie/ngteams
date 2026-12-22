@@ -74,6 +74,7 @@ impl Fixture {
     async fn create(&self, receiver: &Receiver) -> (String, String) {
         let (status, made) = self.call(0, "POST", "", Some(form(&receiver.url))).await;
         assert_eq!(status, 201, "the owner can create the webhook");
+        let made = &made["value"];
         let token = made["customBots"][0]["secret"].as_str().unwrap().to_owned();
         receiver.trust(base64::engine::general_purpose::STANDARD.decode(&token).unwrap());
         (made["id"].as_str().unwrap().to_owned(), token)

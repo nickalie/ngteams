@@ -6,12 +6,13 @@ use super::{Fixture, OPEN, call, form, manifest};
 use crate::support::{PASSWORD, backends};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn owners_make_change_and_remove_webhooks_and_only_owners_see_the_token() {
+async fn owners_make_change_and_remove_webhooks_and_only_the_create_shows_the_token() {
     for backend in backends() {
         let fixture = Fixture::new(backend, "owh-registry", OPEN).await;
         let receiver = Receiver::start().await;
         let (status, made) = fixture.call(0, "POST", "", Some(form(&receiver.url))).await;
         assert_eq!(status, 201, "the owner can make a webhook: {made}");
+        let made = &made["value"];
         let hook = made["id"].as_str().unwrap().to_owned();
         let token = made["customBots"][0]["secret"].as_str().unwrap().to_owned();
         assert_eq!(
@@ -19,7 +20,10 @@ async fn owners_make_change_and_remove_webhooks_and_only_owners_see_the_token() 
             32
         );
         let owner = fixture.hooks(0).await;
-        assert_eq!(owner[0]["customBots"][0]["secret"], token.as_str());
+        assert_eq!(
+            owner[0]["customBots"],
+            json!([{"endpointUrl": receiver.url, "secret": ""}])
+        );
         let member = fixture.hooks(1).await;
         assert_eq!(member[0]["customBots"], json!([{}]));
         assert!(!member[0].to_string().contains(&token));
@@ -62,6 +66,7 @@ async fn authz_and_the_address_guard_follow_the_server_settings() {
         let name_url = receiver.url.replace("127.0.0.1", "localhost");
         let (status, made) = fixture.call(0, "POST", "", Some(form(&name_url))).await;
         assert_eq!(status, 201);
+        let made = &made["value"];
         let hook = made["id"].as_str().unwrap();
         let token = made["customBots"][0]["secret"].as_str().unwrap().to_owned();
         let post = super::mention(
@@ -114,7 +119,6 @@ async fn a_restart_keeps_the_webhook_its_token_and_its_delivery() {
         let after = fixture.hooks(0).await;
         assert_eq!(after, before, "the same definition after the restart");
         assert_eq!(after[0]["id"], hook.as_str());
-        assert_eq!(after[0]["customBots"][0]["secret"], token.as_str());
         assert_eq!(fixture.hooks(1).await.len(), 1, "the member still sees it");
         let interceptor = format!(
             "{{CHAT}}/threads/{}/members/{}",

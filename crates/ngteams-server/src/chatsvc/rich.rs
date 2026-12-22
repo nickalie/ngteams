@@ -4,6 +4,7 @@
 //! - a mention's compose wrapper (`<readonly itemtype="…/Mention">`) goes, its span stays; the content is then
 //!   written out again by html5ever, as Teams writes such a message out (`itemscope=""`);
 //! - `properties.mentions` stays a JSON string, each entry's `itemid` a number;
+//! - `properties.onbehalfof`, the webhooks a message mentions, stays a JSON string as sent, without any other entry;
 //! - `properties.qtdMsgs` becomes a list of objects: the quoted message's id a number, `validationResult` `Valid` for a
 //!   message of the chat the writer may read, and `hasValidMsgReferences` beside it.
 //!
@@ -85,6 +86,19 @@ pub(super) fn mentions(value: &Value) -> Result<Value, Malformed> {
         }
     }
     serde_json::to_string(&list).map(Value::String).map_err(|_| Malformed)
+}
+
+/// `properties.onbehalfof` as read back: a JSON string of the mentioned webhooks' entries; `None` without one. A person's
+/// message is on behalf of nobody else, so any other entry goes.
+pub(super) fn mentioned_webhooks(value: &Value) -> Result<Option<Value>, Malformed> {
+    let mut list = entries(value)?;
+    list.retain(|entry| entry.get("mentionType").and_then(Value::as_str) == Some("webhook"));
+    if list.is_empty() {
+        return Ok(None);
+    }
+    serde_json::to_string(&list)
+        .map(|text| Some(Value::String(text)))
+        .map_err(|_| Malformed)
 }
 
 /// A sent `properties.qtdMsgs`: its entries, parsed once.
@@ -169,6 +183,18 @@ mod tests {
             mentions(&json!("[{\"z\":\"3\",\"itemid\":\"1\",\"a\":null}]")).unwrap(),
             json!("[{\"z\":\"3\",\"itemid\":1,\"a\":null}]")
         );
+        let webhook = "{\"itemid\":\"0\",\"mri\":\"hook\",\"mentionType\":\"webhook\"}";
+        let sent = format!("[{webhook},{{\"itemid\":\"1\",\"mentionType\":\"person\"}}]");
+        assert_eq!(
+            mentioned_webhooks(&json!(sent)).unwrap(),
+            Some(json!(format!("[{webhook}]")))
+        );
+        assert_eq!(
+            mentioned_webhooks(&json!([{"mentionType": "person"}])).unwrap(),
+            None,
+            "nobody writes on behalf of a person"
+        );
+        assert!(mentioned_webhooks(&json!("{}")).is_err());
         assert!(Quotes::parse(&json!("[7]")).is_err());
         assert_eq!(
             Quotes::parse(&json!("[{\"messageId\":\"5\"},{\"messageId\":6},{}]"))

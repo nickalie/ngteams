@@ -1096,12 +1096,13 @@ team, with `customBots`. These routes serve it:
 - AMS takes the webhook's picture: `POST v1/objects/` with the team as the reader, `sharingMode` `Unknown` and no
   file name, then the PNG bytes. The team's people read its `imgo` view.
 - `POST beta/teams/<team>/apps/definitions` makes a webhook from the manifest. The server makes its id and its token
-  and answers 201 with the definition. The token is `customBots[0].secret`: 32 random bytes in base64. It shows in
-  the answer and later only to the team's owners.
-- `PUT beta/teams/<team>/apps/definitions/<id>` takes the whole manifest again, with the current token as `secret`.
-  It changes the name, the description, the picture and the callback URL. The token stays.
+  and answers 201 with the definition under `value`. The token is `customBots[0].secret`: 32 random bytes in base64.
+  It shows in this answer only.
+- `PUT beta/teams/<team>/apps/definitions/<id>` takes the whole manifest again, with an empty `secret` as the list
+  gives it, or the current token. It changes the name, the description, the picture and the callback URL. The token
+  stays, and the answer has no body.
 - `POST beta/teams/apps/aggregatedEntitlements` lists each webhook as an installed entitlement of its team, with its
-  definition. An owner gets `customBots[0].endpointUrl` and `.secret`; a member gets `customBots: [{}]`. With
+  definition. An owner gets `customBots[0].endpointUrl` and an empty `.secret`; a member gets `customBots: [{}]`. With
   `apps.enabled = false`, the server serves this route with the webhooks alone.
 - `DELETE beta/teams/<team>/apps/entitlements/<id>` removes the webhook and drops its unsent mentions. With
   `apps.enabled = false`, the server serves this route for webhooks alone.
@@ -1118,11 +1119,17 @@ token in the database as it keeps its other signing keys, because it signs with 
 deleted, for the replies it posted. While `outgoing_webhooks.enabled`, authz names `outgoingWebhookService` (the
 middle tier's base), so the client shows webhooks for the account.
 
-The capture settled the routes, the manifest and the interceptor bot. These parts are own design: a name is one per
+The capture settled the routes, the manifest, the answers and the interceptor bot. These parts are own design: a name is one per
 team in any letter case, and a second one gets 409 (`OutgoingWebhookNameAlreadyExists`; the client shows "Error
 submitting webhook!"); a change with a wrong `secret` gets 403; a change that another change overtook gets 409
-(`OutgoingWebhookChanged`); the envelopes of the answers (the definition at the top level, as the client reads it)
-and the interceptor bot's member entry.
+(`OutgoingWebhookChanged`); what a member gets in `customBots`; a webhook without a picture has empty image URLs, not
+Teams' placeholder; and the interceptor bot's member entry.
+
+**A mention** is Teams' ([`docs/protocol/bots.md`](protocol/bots.md#the-mention-and-the-reply-captured)): the
+webhook's bare id in `properties.onbehalfof` and the interceptor bot in `properties.mentions`. The server keeps from
+`onbehalfof` only the webhooks, because a person writes on behalf of nobody. It also takes a mention of `28:<id>`, as older
+native clients write it. The webhook's reply comes from `28:<id>` with its name and its picture (own design: on
+Microsoft's cloud it comes from the interceptor bot).
 
 **A mention** in a standard channel of the webhook's team (a post, or a reply in a post's thread) by a person makes
 a row of the outbox (`outgoing_webhook_deliveries`) in the message's own transaction. A chat, a private channel, a
