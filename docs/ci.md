@@ -32,6 +32,7 @@ default weight. Both `ngteams` and `teams-ui` spread across all the jobs. Each i
 thread, except the targets in `THREADS` in `targets.py`: the server's `e2e` target runs on four, since its tests keep
 their deployments apart on the shard's one Postgres and Redis.
 
+The build job has a 120-minute limit, which leaves a margin for a cold build on a slow runner.
 Each shard job has a 65-minute limit. Keep the slowest shard at approximately 45 minutes: setup uses 5 to 9 minutes,
 and the tests use the remainder. When a shard goes above this time, refresh the weights from one or more green
 Coverage runs of `main`:
@@ -143,7 +144,11 @@ Cargo registry/Git sources
 and the pinned Linux x64 libwebrtc SDK have separate caches. A shard whose source cache is missing fetches the
 locked sources itself, because several tests run Cargo offline. Instrumented third-party dependencies are saved only
 when their compressed archive fits 1 GiB; larger archives are discarded without saving an empty cache entry.
-Their exact cache key includes Cargo.lock, rust-toolchain.toml, the actual Docker image ID, all CI image/scripts, Cargo configuration and vendored sources, with no fallback to incompatible
+The archive is sorted by name, so that zstd finds the metadata that each `.rlib` repeats from its `.rmeta`.
+Only `main` saves this cache, because the cache of a branch would push out the caches of `main`. To save it from a
+branch, for example to test a change of the cache, start the run with
+`gh workflow run coverage.yml --ref BRANCH -f save-dependency-cache=true`. Delete that cache after the test.
+The exact cache key of the dependencies includes Cargo.lock, rust-toolchain.toml, the actual Docker image ID, all CI image/scripts, Cargo configuration and vendored sources, with no fallback to incompatible
 keys. The vendor content hash permits stable checkout mtimes for vendored dependencies; the compiler cache preserves
 nanosecond timestamp precision. Measured scheduling weights are excluded from the compiler key. Workspace artifacts
 are always cleaned before compilation, and profiles and reports are never cached. The SDK

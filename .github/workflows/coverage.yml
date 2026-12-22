@@ -27,6 +27,11 @@ on:
       - vendor/gpui-pre/README.md
   merge_group:
   workflow_dispatch:
+    inputs:
+      save-dependency-cache:
+        description: Save the instrumented dependency cache from a branch too (main always saves it)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +63,7 @@ jobs:
   build:
     name: Build instrumented tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -211,9 +216,12 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+      # the cache of a branch serves only that branch and would push out the caches of main
       - name: Prepare bounded dependency cache
         id: prepared-cache
-        if: steps.dependencies.outputs.cache-hit != 'true'
+        if: >-
+          steps.dependencies.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || inputs.save-dependency-cache)
         run: |
           docker run --rm --entrypoint /bin/bash --volume "$GITHUB_WORKSPACE:/workspace" \
             ngteams-coverage .github/ci/bundle.sh cache
@@ -221,7 +229,7 @@ jobs:
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: steps.dependencies.outputs.cache-hit != 'true' && steps.prepared-cache.outputs.ready == 'true'
+        if: steps.prepared-cache.outputs.ready == 'true'
         with:
           path: .ci-cache/build
           key: ${{ steps.dependencies.outputs.cache-primary-key }}

@@ -62,7 +62,8 @@ PY
         find target/coverage-continuous-build -name '*.profdata' -delete
         find target/coverage-continuous-build -type d -name livekit_webrtc -prune -exec rm -rf -- {} +
         mkdir -p .ci-cache/build
-        tar --format=posix -I 'zstd --long=30 -T4 -3' -cf .ci-cache/build/dependencies.tar.zst target/coverage-continuous-build
+        # by name, each .rlib is beside the .rmeta that it repeats, inside the window of zstd
+        tar --format=posix --sort=name -I 'zstd --long=30 -T4 -9' -cf .ci-cache/build/dependencies.tar.zst target/coverage-continuous-build
         bytes=$(stat -c %s .ci-cache/build/dependencies.tar.zst)
         echo "Compressed dependency cache: $bytes bytes (limit 1 GiB)"
         if ((bytes > 1073741824)); then

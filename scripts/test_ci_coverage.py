@@ -49,6 +49,16 @@ class EnvironmentTests(unittest.TestCase):
             self.assertEqual(source.read_text(), "synthetic vendored source\n")
             self.assertEqual(workspace.stat().st_mtime_ns, before)
 
+    def test_only_main_or_an_explicit_request_saves_the_dependency_cache(self):
+        workflow = (ROOT / ".github/workflows/coverage.yml").read_text()
+        prepare = workflow.split("      - name: Prepare bounded dependency cache", 1)[1].split("        run:", 1)[0]
+        self.assertIn("steps.dependencies.outputs.cache-hit != 'true'", prepare)
+        self.assertIn("(github.ref == 'refs/heads/main' || inputs.save-dependency-cache)", prepare)
+        save = workflow.split("      - uses: actions/cache/save@", 1)[1].split("        with:", 1)[0]
+        self.assertIn("if: steps.prepared-cache.outputs.ready == 'true'", save)
+        request = workflow.split("      save-dependency-cache:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("default: false", request)
+
     def test_config_covers_every_large_call_scene_in_the_rust_source(self):
         source = (ROOT / "crates/ngteams/tests/support/linux/large_call_window.rs").read_text()
         weights = json.loads((ROOT / ".github/ci/test-times.json").read_text())["seconds"]
@@ -286,6 +296,11 @@ class TargetTests(unittest.TestCase):
             instant = stamp.stat().st_mtime_ns
             profile = root / "target/coverage-continuous-build/current.profraw"
             profile.write_text("synthetic profile\n")
+            dependencies = root / "target/coverage-continuous-build/debug/deps"
+            dependencies.mkdir()
+            names = [f"lib{crate}-123.{kind}" for crate in "abc" for kind in ("rlib", "rmeta")]
+            for name in names[::2] + names[1::2]:
+                (dependencies / name).write_text("synthetic dependency\n")
             environment = root / ".github/ci/environment.sh"
             environment.parent.mkdir(parents=True)
             shutil.copyfile(ROOT / ".github/ci/environment.sh", environment)
@@ -298,6 +313,9 @@ class TargetTests(unittest.TestCase):
                            env=dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"),
                            capture_output=True, text=True, check=True)
             self.assertFalse(profile.exists())
+            listing = subprocess.run(["tar", "-I", "zstd --long=30", "-tf", ".ci-cache/build/dependencies.tar.zst"],
+                                     cwd=root, capture_output=True, text=True, check=True).stdout
+            self.assertEqual([Path(line).name for line in listing.splitlines() if "/deps/lib" in line], names)
             stamp.unlink()
             subprocess.run(["bash", str(ROOT / ".github/ci/unpack.sh"), ".ci-cache/build"], cwd=root,
                            capture_output=True, text=True, check=True)
