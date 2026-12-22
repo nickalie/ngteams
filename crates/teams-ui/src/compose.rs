@@ -896,7 +896,7 @@ async fn named(core: &dyn Core, mri: String, strict: bool) -> Result<Named, Engi
 
 /// The bots people can mention in `conversation` (a group chat, or a channel or a post's thread in one), each with
 /// its app, by name: the bots of the apps added to the chat, or to the channel's team, while `served` the apps; in a
-/// standard channel also the team's outgoing webhooks, while `served` their mentions.
+/// standard channel also the team's outgoing webhooks, while `served` them.
 async fn read_bots(core: Arc<dyn Core>, conversation: String, served: Capabilities) -> Vec<Candidate> {
     let place = if is_group_chat_id(&conversation) {
         Some((conversation, false, ChannelKind::Standard))
@@ -910,7 +910,7 @@ async fn read_bots(core: Arc<dyn Core>, conversation: String, served: Capabiliti
     };
     let mut found = Vec::new();
     // Teams sends nothing to a webhook from a private or shared channel.
-    if team && kind == ChannelKind::Standard && served.webhook_mentions {
+    if team && kind == ChannelKind::Standard && served.outgoing_webhooks {
         for hook in core.outgoing_webhooks(place.clone()).await.unwrap_or_default() {
             let app = crate::bot_face::with_picture(core.as_ref(), hook.app()).await;
             found.push(Candidate::bot(&hook.id, app));
@@ -2029,7 +2029,7 @@ impl Compose {
             cx.background_executor().clone(),
         );
         let served = self.core.capabilities();
-        let bots = (served.apps || served.webhook_mentions)
+        let bots = (served.apps || served.outgoing_webhooks)
             .then(|| read_bots(Arc::clone(&self.core), self.conversation.clone(), served));
         self.reading = Some(cx.spawn(async move |this, cx: &mut AsyncApp| {
             let mut found = read.await;

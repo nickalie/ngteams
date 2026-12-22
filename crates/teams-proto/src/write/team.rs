@@ -157,7 +157,7 @@ pub enum TeamWrite {
         form: crate::WebhookForm,
     },
     /// A team's outgoing webhook changed to the form (`crate::outgoing_webhook`): not sent as it is, but as a new
-    /// picture's upload and the whole definition with the webhook's current token.
+    /// picture's upload and the whole definition, its token as the list gave it (empty from Teams).
     ChangeOutgoingWebhook {
         team: String,
         webhook: Box<crate::OutgoingWebhook>,

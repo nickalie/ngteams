@@ -1,8 +1,9 @@
 //! A team's webhooks on the middle tier, as browser Teams makes them (`docs/protocol/bots.md`, "Outgoing webhooks"):
 //! each is a custom app definition of one team with `customBots`, made (`POST beta/teams/<team>/apps/definitions`),
-//! changed (`PUT …/apps/definitions/<id>`, the whole manifest with the current token) and removed (`DELETE
+//! changed (`PUT …/apps/definitions/<id>`, the whole manifest) and removed (`DELETE
 //! beta/teams/<team>/apps/entitlements/<id>`) by the team's owners, and listed with the team's apps
-//! (`beta/teams/apps/aggregatedEntitlements`). Only an owner gets the address and the token in the list.
+//! (`beta/teams/apps/aggregatedEntitlements`). Only an owner gets the address in the list, and
+//! [`KEPT_TOKEN`] in place of the token.
 
 use std::sync::Arc;
 
@@ -26,6 +27,10 @@ use crate::teams::repo::{self, Team};
 const NAME_LIMIT: usize = 100;
 const DESCRIPTION_LIMIT: usize = 1024;
 const URL_LIMIT: usize = 2048;
+
+/// The `secret` of an owner's list. Teams gives an empty one there, but released native clients offer Edit and Remove
+/// only with a `secret` in the list, and send it back in the change.
+const KEPT_TOKEN: &str = "unchanged";
 
 type Me = Actor<Spaces>;
 
@@ -107,7 +112,7 @@ async fn owned(db: &Db, user: &str, team: &str) -> Answer<Team> {
 pub(super) enum Shown {
     /// The create's answer: the address and, this one time, the token.
     Created,
-    /// An owner's list: the address, an empty `secret`.
+    /// An owner's list: the address, [`KEPT_TOKEN`] for the token.
     Owner,
     /// A member's list: neither.
     Member,
@@ -118,7 +123,7 @@ pub(super) fn definition(hook: &Hook, shown: Shown) -> Value {
     let picture = hook.picture_url.as_deref().unwrap_or_default();
     let bot = match shown {
         Shown::Created => json!({"endpointUrl": hook.callback_url, "secret": hook.security_key}),
-        Shown::Owner => json!({"endpointUrl": hook.callback_url, "secret": ""}),
+        Shown::Owner => json!({"endpointUrl": hook.callback_url, "secret": KEPT_TOKEN}),
         Shown::Member => json!({}),
     };
     json!({
@@ -252,8 +257,8 @@ async fn of_team(db: &Db, team: &str, id: &str) -> Answer<Hook> {
         .ok_or(Refusal::MISSING)
 }
 
-/// `PUT beta/teams/<team>/apps/definitions/<id>`: the whole manifest again, its `secret` empty as the list gives it, or
-/// the webhook's current token (a wrong one is refused with 403). The token stays; the answer has no body.
+/// `PUT beta/teams/<team>/apps/definitions/<id>`: the whole manifest again, its `secret` empty, [`KEPT_TOKEN`] or the
+/// webhook's current token (any other is refused with 403). The token stays; the answer has no body.
 async fn change(
     State(app): State<Arc<App>>,
     actor: Me,
@@ -263,9 +268,11 @@ async fn change(
     let team = owned(&app.db, &actor.id, &team).await?;
     let hook = of_team(&app.db, &team.id, &id).await?;
     let manifest = manifest(&app, input)?;
-    let same =
-        aws_lc_rs::constant_time::verify_slices_are_equal(manifest.secret.as_bytes(), hook.security_key.as_bytes());
-    if !manifest.secret.is_empty() && same.is_err() {
+    let current = || {
+        aws_lc_rs::constant_time::verify_slices_are_equal(manifest.secret.as_bytes(), hook.security_key.as_bytes())
+            .is_ok()
+    };
+    if !matches!(manifest.secret.as_str(), "" | KEPT_TOKEN) && !current() {
         return Err(Refusal::FORBIDDEN);
     }
     if let Some(url) = manifest
@@ -410,7 +417,8 @@ mod tests {
         let created = definition(&hook, Shown::Created);
         assert_eq!(created["customBots"][0]["secret"], "synthetic-key");
         let owner = definition(&hook, Shown::Owner);
-        assert_eq!(owner["customBots"][0]["secret"], "");
+        assert_eq!(owner["customBots"][0]["secret"], KEPT_TOKEN);
+        assert!(!owner.to_string().contains("synthetic-key"));
         assert_eq!(owner["customBots"][0]["endpointUrl"], "https://example.test/private");
         assert_eq!(owner["largeImageUrl"], "");
         let member = definition(&hook, Shown::Member);

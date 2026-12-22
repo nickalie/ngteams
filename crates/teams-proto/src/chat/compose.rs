@@ -728,15 +728,7 @@ fn is_bot(mri: &Mri) -> bool {
 
 /// What a mention names an outgoing webhook by: its bare id, a GUID.
 fn is_webhook(mri: &Mri) -> bool {
-    let id = mri.as_str();
-    id.len() == 36
-        && id.bytes().enumerate().all(|(at, byte)| {
-            if matches!(at, 8 | 13 | 18 | 23) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
+    crate::ids::is_guid(mri.as_str())
 }
 
 fn is_guid_like(id: &str) -> bool {

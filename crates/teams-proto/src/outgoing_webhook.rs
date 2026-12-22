@@ -72,10 +72,11 @@ pub struct OutgoingWebhook {
     pub can_manage: bool,
     /// Its address (`customBots[0].endpointUrl`), when the read gave it.
     pub callback_url: Option<String>,
-    /// Its picture, an AMS image URL (`largeImageUrl`), when it has one.
+    /// Its picture as listed (`largeImageUrl`): an AMS image URL, or Teams' placeholder on the static host for a webhook
+    /// without one.
     pub picture_url: Option<String>,
     /// Its security token (`customBots[0].secret`), when the read gave it: an edit sends it back. Microsoft's cloud
-    /// gives an empty one, read as none.
+    /// gives an empty one, read as none; an own server gives an owner words that keep the token.
     pub token: Option<SecurityToken>,
 }
 
@@ -169,8 +170,8 @@ impl OutgoingWebhook {
 }
 
 impl AppDefinition {
-    /// Whether it is an outgoing webhook's: it has a non-empty `customBots`. Its picture is an AMS image
-    /// ([`AppDefinition::large_image_url`]).
+    /// Whether it is an outgoing webhook's: it has a non-empty `customBots`. Its picture
+    /// ([`AppDefinition::large_image_url`]) is an AMS image or Teams' placeholder.
     #[must_use]
     pub fn is_outgoing_webhook(&self) -> bool {
         self.field("customBots")

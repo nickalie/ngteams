@@ -40,10 +40,8 @@ pub struct Capabilities {
     pub apps: bool,
     /// Copilot: the AI workflows.
     pub copilot: bool,
-    /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook" and their list.
+    /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook", their list, and the mention picker's.
     pub outgoing_webhooks: bool,
-    /// An outgoing webhook in the mention picker.
-    pub webhook_mentions: bool,
     /// Teams' own sticker packs in the picker: Microsoft's, which no own server serves.
     pub teams_stickers: bool,
 }
@@ -58,7 +56,6 @@ impl Capabilities {
         apps: true,
         copilot: true,
         outgoing_webhooks: true,
-        webhook_mentions: true,
         teams_stickers: true,
     };
 
@@ -76,7 +73,6 @@ impl Capabilities {
             apps: names(APPS_GTM),
             copilot: names(COPILOT_GTM),
             outgoing_webhooks: names(OUTGOING_WEBHOOKS_GTM),
-            webhook_mentions: names(OUTGOING_WEBHOOKS_GTM),
             teams_stickers: false,
         }
     }
@@ -108,7 +104,6 @@ mod tests {
                 apps: false,
                 copilot: false,
                 outgoing_webhooks: false,
-                webhook_mentions: false,
                 teams_stickers: false,
             }
         );
@@ -120,7 +115,7 @@ mod tests {
         assert!(Capabilities::of(&own, |gtm| gtm == RECORDING_GTM).recording);
         assert!(Capabilities::of(&own, |gtm| gtm == COPILOT_GTM).copilot);
         let hooks = Capabilities::of(&own, |gtm| gtm == OUTGOING_WEBHOOKS_GTM);
-        assert!(hooks.outgoing_webhooks && hooks.webhook_mentions && !hooks.apps);
+        assert!(hooks.outgoing_webhooks && !hooks.apps);
         assert!(
             !Capabilities::of(&own, |_| true).teams_stickers,
             "no own server serves Teams' stickers"

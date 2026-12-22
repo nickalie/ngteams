@@ -746,12 +746,12 @@ fn a_private_channels_picker_offers_no_webhook() {
 }
 
 #[test]
-fn the_channels_picker_offers_no_webhook_where_the_cloud_takes_no_mention_of_one() {
-    let unknown = teams_core::Capabilities {
-        webhook_mentions: false,
+fn the_channels_picker_offers_no_webhook_where_the_server_serves_none() {
+    let unserved = teams_core::Capabilities {
+        outgoing_webhooks: false,
         ..teams_core::Capabilities::ALL
     };
-    let (_rig, shell, cx) = in_channel(unknown, TEAM);
+    let (_rig, shell, cx) = in_channel(unserved, TEAM);
     let (_, offered) = offered(&shell, cx);
     assert!(offered.is_empty(), "{offered:?}");
 }

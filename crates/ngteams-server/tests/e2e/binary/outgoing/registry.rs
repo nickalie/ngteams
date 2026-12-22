@@ -22,8 +22,9 @@ async fn owners_make_change_and_remove_webhooks_and_only_the_create_shows_the_to
         let owner = fixture.hooks(0).await;
         assert_eq!(
             owner[0]["customBots"],
-            json!([{"endpointUrl": receiver.url, "secret": ""}])
+            json!([{"endpointUrl": receiver.url, "secret": "unchanged"}])
         );
+        assert!(!owner[0].to_string().contains(&token));
         let member = fixture.hooks(1).await;
         assert_eq!(member[0]["customBots"], json!([{}]));
         assert!(!member[0].to_string().contains(&token));

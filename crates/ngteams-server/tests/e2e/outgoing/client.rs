@@ -112,7 +112,11 @@ async fn an_owner_manages_a_webhook_through_the_client_engine_and_a_member_sees_
         assert_eq!(hook.description, "Build bot answers");
         assert!(hook.can_manage);
         assert_eq!(hook.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-        assert_eq!(hook.token, None, "only the create shows the token");
+        assert_ne!(
+            hook.token.as_ref(),
+            Some(&created.token),
+            "only the create shows the token"
+        );
         assert_eq!(picture(&crew, "ada@own.test", hook).await, Some(first));
 
         refusals(&crew).await;

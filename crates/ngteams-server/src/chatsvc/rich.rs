@@ -88,11 +88,17 @@ pub(super) fn mentions(value: &Value) -> Result<Value, Malformed> {
     serde_json::to_string(&list).map(Value::String).map_err(|_| Malformed)
 }
 
-/// `properties.onbehalfof` as read back: a JSON string of the mentioned webhooks' entries; `None` without one. A person's
-/// message is on behalf of nobody else, so any other entry goes.
+/// `properties.onbehalfof` as read back: a JSON string of the mentioned webhooks' entries, each named by a bare id;
+/// `None` without one. A person's message is on behalf of nobody else, so any other entry goes, whatever kind it says.
 pub(super) fn mentioned_webhooks(value: &Value) -> Result<Option<Value>, Malformed> {
     let mut list = entries(value)?;
-    list.retain(|entry| entry.get("mentionType").and_then(Value::as_str) == Some("webhook"));
+    list.retain(|entry| {
+        entry.get("mentionType").and_then(Value::as_str) == Some("webhook")
+            && entry
+                .get("mri")
+                .and_then(Value::as_str)
+                .is_some_and(crate::trouter::is_guid)
+    });
     if list.is_empty() {
         return Ok(None);
     }
@@ -183,7 +189,8 @@ mod tests {
             mentions(&json!("[{\"z\":\"3\",\"itemid\":\"1\",\"a\":null}]")).unwrap(),
             json!("[{\"z\":\"3\",\"itemid\":1,\"a\":null}]")
         );
-        let webhook = "{\"itemid\":\"0\",\"mri\":\"hook\",\"mentionType\":\"webhook\"}";
+        let id = "4f1c6a3e-0000-4000-8000-000000000001";
+        let webhook = format!("{{\"itemid\":\"0\",\"mri\":\"{id}\",\"mentionType\":\"webhook\"}}");
         let sent = format!("[{webhook},{{\"itemid\":\"1\",\"mentionType\":\"person\"}}]");
         assert_eq!(
             mentioned_webhooks(&json!(sent)).unwrap(),
@@ -194,6 +201,18 @@ mod tests {
             None,
             "nobody writes on behalf of a person"
         );
+        for named in [
+            json!(format!("8:orgid:{id}")),
+            json!(format!("28:{id}")),
+            json!("hook"),
+            json!(null),
+        ] {
+            assert_eq!(
+                mentioned_webhooks(&json!([{"mri": named, "mentionType": "webhook"}])).unwrap(),
+                None,
+                "{named} is no webhook"
+            );
+        }
         assert!(mentioned_webhooks(&json!("{}")).is_err());
         assert!(Quotes::parse(&json!("[7]")).is_err());
         assert_eq!(

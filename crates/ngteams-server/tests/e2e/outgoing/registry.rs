@@ -85,7 +85,8 @@ async fn an_owner_makes_a_webhook_sees_its_token_once_and_only_owners_see_its_ad
 
         let mine = crew.hooks(ADA).await;
         assert_eq!(mine.len(), 1);
-        assert_eq!(mine[0]["customBots"][0]["secret"], "");
+        assert_eq!(mine[0]["customBots"][0]["secret"], "unchanged");
+        assert!(!mine[0].to_string().contains(&token));
         assert_eq!(
             mine[0]["customBots"][0]["endpointUrl"],
             "https://hooks.example.test/teams?x=1"
@@ -218,14 +219,19 @@ async fn an_owner_changes_a_webhook_and_removes_it() {
         let ghost = "4f1c6a3e-0000-4000-8000-000000000000";
         assert_eq!(crew.change(ADA, ghost, change.clone()).await.0, 404);
         assert_eq!(crew.change(ADA, &id, change).await, (200, Value::Null));
-        let as_listed = manifest(
-            &id,
-            "Status v2 (synthetic)",
-            "https://hooks.example.test/v2",
-            "",
-            &picture,
-        );
-        assert_eq!(crew.change(ADA, &id, as_listed).await, (200, Value::Null));
+        // released native clients refuse an edit without a listed secret, and send back the one they got
+        let listed_secret = secret_of(&crew.hooks(ADA).await[0]);
+        assert!(!listed_secret.is_empty());
+        for secret in ["", listed_secret.as_str()] {
+            let kept = manifest(
+                &id,
+                "Status v2 (synthetic)",
+                "https://hooks.example.test/v2",
+                secret,
+                &picture,
+            );
+            assert_eq!(crew.change(ADA, &id, kept).await, (200, Value::Null));
+        }
         let listed = crew.hooks(ADA).await;
         assert_eq!(listed[0]["name"], "Status v2 (synthetic)");
         assert_eq!(listed[0]["longDescription"], "Status v2 (synthetic) answers");
