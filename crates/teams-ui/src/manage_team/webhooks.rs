@@ -1,8 +1,8 @@
 //! The Apps tab's outgoing webhooks (`docs/protocol/bots.md`, "Outgoing webhooks"), while the account's cloud serves
 //! them ([`teams_core::Capabilities::outgoing_webhooks`]): "Upload an app"'s menu with "Create an outgoing webhook" for
-//! an owner, and a row per webhook of the team ([`Core::outgoing_webhooks`]) with its picture, its name and "Outgoing
-//! webhook". For an owner, a webhook the server lets the account manage has a "..." with Edit and Remove; Remove asks
-//! first.
+//! an owner, and a row per webhook of the team ([`Core::outgoing_webhooks`]) among the apps by name, with its picture,
+//! its name and "Outgoing webhook". For an owner, a click on the row of a webhook the server lets the account manage
+//! opens its Edit, and its "..." has Remove, which asks first.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -17,6 +17,7 @@ use teams_store::Team;
 use super::{ManageTeam, ManageTeamEvent};
 use crate::bot_face::{self, BotApp};
 use crate::icons::{Glyph, icon_button, selected_by};
+use crate::keyboard;
 use crate::l10n::{tr, trf};
 use crate::shell::menu_row;
 use crate::teams_page::{popup_menu, with_popup};
@@ -189,12 +190,11 @@ impl ManageTeam {
 
     fn webhook_menu_of(
         &self,
-        team: &Team,
         hook: &OutgoingWebhook,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> crate::teams_page::PopupMenu {
-        let (edited, removed, team) = (hook.clone(), hook.clone(), team.clone());
+        let removed = hook.clone();
         popup_menu(
             palette,
             cx.listener(|this, _, _, cx| {
@@ -203,18 +203,6 @@ impl ManageTeam {
             }),
         )
         .keyed(self.popup.root(), Self::popup_close(cx))
-        .row(
-            "manage-webhook-edit",
-            menu_row("manage-webhook-edit", palette)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.popup.closed(window, cx);
-                    this.webhook_menu = None;
-                    cx.emit(ManageTeamEvent::Webhook(team.clone(), Some(Box::new(edited.clone()))));
-                }))
-                .child(Glyph::PENCIL.icon().size(px(14.0)))
-                .child(tr("Edit")),
-            palette,
-        )
         .row(
             "manage-webhook-remove",
             menu_row("manage-webhook-remove", palette)
@@ -228,33 +216,25 @@ impl ManageTeam {
         )
     }
 
-    fn webhook_row(
-        &self,
+    /// A webhook's picture, name and "Outgoing webhook"; while the account may write it (`can_write`), a click opens its
+    /// Edit.
+    fn webhook_face(
         at: usize,
         (team, shown): (&Team, &ShownWebhook),
+        can_write: bool,
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let hook = &shown.hook;
-        // Create is an owner's, so Edit and Remove are too, also where the server lets members manage.
-        let can_write = team.owner && hook.can_manage && !team.archived && !self.core.read_only();
-        let menu_open = self.webhook_menu.as_deref() == Some(hook.id.as_str());
-        let menu = menu_open.then(|| self.webhook_menu_of(team, hook, palette, cx));
-        let id = hook.id.clone();
-        let line = if hook.description.is_empty() {
-            tr(OUTGOING_WEBHOOK_MAKER).to_owned()
-        } else {
-            format!("{} · {}", tr(OUTGOING_WEBHOOK_MAKER), hook.description)
-        };
-        div()
-            .debug_selector(move || format!("manage-webhook-{at}"))
-            .px_4()
-            .py_2p5()
+        let key = SharedString::from(format!("manage-webhook-edit-{at}"));
+        let selector = key.to_string();
+        let face = div()
+            .id(key.clone())
+            .debug_selector(move || selector)
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap_3()
-            .border_b_1()
-            .border_color(rgb(palette.border))
             .child(bot_face::tile(Some(&shown.face), 36.0, palette))
             .child(
                 div()
@@ -266,16 +246,50 @@ impl ManageTeam {
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .truncate()
-                            .child(hook.name.clone()),
+                            .child(shown.hook.name.clone()),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(palette.muted_foreground))
                             .truncate()
-                            .child(line),
+                            .child(tr(OUTGOING_WEBHOOK_MAKER)),
                     ),
-            )
+            );
+        if !can_write {
+            return face.into_any_element();
+        }
+        let (team, hook) = (team.clone(), shown.hook.clone());
+        let opens = face.cursor_pointer().on_click(cx.listener(move |this, _, window, cx| {
+            this.close_popups(window, cx);
+            cx.emit(ManageTeamEvent::Webhook(team.clone(), Some(Box::new(hook.clone()))));
+        }));
+        keyboard::stop(key, opens, palette).into_any_element()
+    }
+
+    fn webhook_row(
+        &self,
+        at: usize,
+        (team, shown): (&Team, &ShownWebhook),
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hook = &shown.hook;
+        // Create is an owner's, so Edit and Remove are too, also where the server lets members manage.
+        let can_write = team.owner && hook.can_manage && !team.archived && !self.core.read_only();
+        let menu_open = self.webhook_menu.as_deref() == Some(hook.id.as_str());
+        let menu = menu_open.then(|| self.webhook_menu_of(hook, palette, cx));
+        let id = hook.id.clone();
+        div()
+            .debug_selector(move || format!("manage-webhook-{at}"))
+            .px_4()
+            .py_2p5()
+            .flex()
+            .items_center()
+            .gap_3()
+            .border_b_1()
+            .border_color(rgb(palette.border))
+            .child(Self::webhook_face(at, (team, shown), can_write, palette, cx))
             .when(can_write, |row| {
                 row.child(with_popup(
                     selected_by(
@@ -300,12 +314,20 @@ impl ManageTeam {
             .into_any_element()
     }
 
-    /// A row per webhook whose name holds what Find by name holds.
-    pub(super) fn webhook_rows(&self, team: &Team, palette: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// A row per webhook whose name holds what Find by name holds, with that name.
+    pub(super) fn webhook_rows(
+        &self,
+        team: &Team,
+        palette: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<(String, AnyElement)> {
         self.webhooks_found()
             .iter()
             .enumerate()
-            .map(|(at, shown)| self.webhook_row(at, (team, shown), palette, cx))
+            .map(|(at, shown)| {
+                let row = self.webhook_row(at, (team, shown), palette, cx);
+                (shown.hook.name.clone(), row)
+            })
             .collect()
     }
 
@@ -330,10 +352,11 @@ impl ManageTeam {
                         .font_weight(gpui::FontWeight::BOLD)
                         .child(trf("Remove {0}", &[&hook.name])),
                 )
-                .child(div().text_sm().child(trf(
-                    "Are you sure you want to remove {0}? People can't mention it in this team's channels anymore.",
-                    &[&hook.name],
-                )))
+                .child(
+                    div()
+                        .text_sm()
+                        .child(trf("Are you sure you want to remove {0}?", &[&hook.name])),
+                )
                 .child(
                     div()
                         .flex()

@@ -261,7 +261,7 @@ crates/teams-ui/src/manage_team/apps.rs: tr(setting.words)
 crates/teams-ui/src/manage_team/apps.rs: tr(words) ×2
 crates/teams-ui/src/manage_team/apps.rs: write("We couldn't remove the app. Please try again.") of an unknown helper
 crates/teams-ui/src/manage_team/apps.rs: write("We couldn't update your team's settings. Please try again.") of an unknown helper
-crates/teams-ui/src/manage_team/webhooks.rs: tr(OUTGOING_WEBHOOK_MAKER) ×2
+crates/teams-ui/src/manage_team/webhooks.rs: tr(OUTGOING_WEBHOOK_MAKER)
 crates/teams-ui/src/manage_team/webhooks.rs: write("We couldn't remove the outgoing webhook. Please try again.") of an unknown helper
 crates/teams-ui/src/new_chat.rs: icon_button(tip)
 crates/teams-ui/src/new_chat.rs: tr(problem)

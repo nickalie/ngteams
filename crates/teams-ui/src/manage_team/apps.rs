@@ -314,12 +314,13 @@ impl ManageTeam {
         let find = self.app_find_box(window, cx);
         let can_write = team.owner && !team.archived && !self.core.read_only();
         let shown = self.apps_shown();
-        let mut rows: Vec<AnyElement> = shown
+        let mut rows: Vec<(String, AnyElement)> = shown
             .iter()
             .enumerate()
-            .map(|(at, app)| self.app_row(at, app, can_write, palette, cx))
+            .map(|(at, app)| (app.name.clone(), self.app_row(at, app, can_write, palette, cx)))
             .collect();
         rows.extend(self.webhook_rows(team, palette, cx));
+        rows.sort_by_cached_key(|(name, _)| name.to_lowercase());
         let added = team.clone();
         let store = self.core.capabilities().apps;
         let toolbar = div()
@@ -358,7 +359,12 @@ impl ManageTeam {
                 centered(tr("No apps have been added to this team yet."), palette)
             }
             Some(_) if rows.is_empty() => centered(tr("No apps match your search."), palette),
-            Some(_) => div().flex().flex_col().px_2().children(rows).into_any_element(),
+            Some(_) => div()
+                .flex()
+                .flex_col()
+                .px_2()
+                .children(rows.into_iter().map(|(_, row)| row))
+                .into_any_element(),
         };
         div()
             .id("manage-apps")

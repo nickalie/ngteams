@@ -3440,7 +3440,7 @@ const STEPS: [Step; 5 + 417 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     ("webhook-token", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
-    // Close: the tab lists the team's webhooks (`seed_webhooks`'s with its picture, and the new one) after its apps
+    // Close: the tab lists the team's webhooks (`seed_webhooks`'s with its picture, and the new one) among its apps by name
     ("webhook-list", |shell, _, cx| {
         with_team_dialog::<teams_ui::webhook_dialog::WebhookDialog>(
             shell,
@@ -3469,8 +3469,23 @@ const STEPS: [Step; 5 + 417 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     ("webhook-edit", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
+    // a webhook's Remove, which asks first
+    ("webhook-remove", |shell, _, cx| {
+        shell.update(cx, Shell::close_team_dialog);
+        if let Some(page) = shell.read(cx).manage_team().cloned() {
+            page.update(cx, |page, cx| {
+                if let Some(hook) = page.webhooks().into_iter().next() {
+                    page.ask_remove_webhook(hook, cx);
+                }
+            });
+        }
+    }),
+    ("webhook-remove-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
     // the team's channel: the webhook's face among those who replied to the post (`seed_webhooks`)
     ("webhook-channel", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
         shell.update(cx, Shell::close_team_dialog);
         let list = shell.read(cx).list().clone();
         list.update(cx, |list, cx| list.open(TEAM_CHANNEL.to_owned(), cx));
@@ -3486,7 +3501,7 @@ const STEPS: [Step; 5 + 417 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     ("webhook-reply-dark", |shell, _, cx| {
         fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
     }),
-    // `@Bu` typed in the thread's box: the picker offers the team's webhook as a bot
+    // `@Bu` typed in the thread's box: the picker offers the team's webhook with its description
     ("webhook-mention", |shell, window, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
         let thread = shell

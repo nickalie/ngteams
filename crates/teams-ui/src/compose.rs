@@ -453,7 +453,7 @@ impl Candidate {
         }
     }
 
-    /// A bot, by its MRI and its app's name.
+    /// A bot by its MRI, or an outgoing webhook by its bare id, and its app's name.
     #[must_use]
     pub fn bot(mri: &str, app: crate::bot_face::BotApp) -> Self {
         Self {
@@ -908,17 +908,23 @@ async fn read_bots(core: Arc<dyn Core>, conversation: String, served: Capabiliti
     let Some((place, team, kind)) = place else {
         return Vec::new();
     };
-    let mut apps = Vec::new();
+    let mut found = Vec::new();
     // Teams sends nothing to a webhook from a private or shared channel.
     if team && kind == ChannelKind::Standard && served.webhook_mentions {
-        let hooks = core.outgoing_webhooks(place.clone()).await.unwrap_or_default();
-        apps.extend(hooks.iter().map(teams_proto::OutgoingWebhook::app));
+        for hook in core.outgoing_webhooks(place.clone()).await.unwrap_or_default() {
+            let app = crate::bot_face::with_picture(core.as_ref(), hook.app()).await;
+            found.push(Candidate::bot(&hook.id, app));
+        }
     }
-    if served.apps {
-        apps.extend(core.mentionable_bots(place, team).await.unwrap_or_default());
-    }
-    let mut found = Vec::new();
+    let apps = if served.apps {
+        core.mentionable_bots(place, team).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     for app in apps {
+        if app.definition.is_outgoing_webhook() {
+            continue;
+        }
         let Some(bot) = app.definition.mentionable_bot(team) else {
             continue;
         };
@@ -2792,8 +2798,14 @@ fn send_to_line(palette: Palette) -> gpui::Div {
         .child(tr(SEND_TO_THREAD))
 }
 
-/// A bot in the picker: its app's icon on a tile where a person's dot would be, its name, and under it [`BOT_LABEL`].
+/// A bot in the picker: its app's icon on a tile where a person's dot would be, its name, and under it [`BOT_LABEL`],
+/// or an outgoing webhook's description.
 fn bot_row(name: &SharedString, app: &crate::bot_face::BotApp, palette: Palette) -> impl IntoElement {
+    let line: SharedString = if app.app.definition.is_outgoing_webhook() {
+        app.app.app.description.clone().into()
+    } else {
+        tr(BOT_LABEL).into()
+    };
     div()
         .debug_selector(|| "mention-bot".to_owned())
         .flex()
@@ -2805,7 +2817,8 @@ fn bot_row(name: &SharedString, app: &crate::bot_face::BotApp, palette: Palette)
                 div()
                     .text_xs()
                     .text_color(rgb(palette.muted_foreground))
-                    .child(tr(BOT_LABEL)),
+                    .truncate()
+                    .child(line),
             ),
         )
 }

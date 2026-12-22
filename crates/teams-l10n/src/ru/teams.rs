@@ -260,10 +260,6 @@ pub const WORDS: &[(&str, &str)] = &[
         "We couldn't remove the outgoing webhook. Please try again.",
         "Не удалось удалить исходящий веб-перехватчик. Повторите попытку.",
     ),
-    (
-        "Are you sure you want to remove {0}? People can't mention it in this team's channels anymore.",
-        "Действительно удалить {0}? Пользователи больше не смогут упоминать его в каналах этой команды.",
-    ),
     ("Edit channel", "Изменить канал"),
     ("Manage channel", "Управление каналом"),
     ("Channel notification settings", "Параметры уведомлений канала"),

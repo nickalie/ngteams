@@ -1,7 +1,7 @@
 //! A team's outgoing webhooks in Manage team's Apps tab, over a fake core (`docs/protocol/bots.md`, "Outgoing
 //! webhooks"): "Upload an app"'s menu with "Create an outgoing webhook" for an owner while the cloud serves webhooks;
-//! the create dialog, its checks and the token shown once with "Copy to clipboard"; a webhook's row with its picture,
-//! its Edit that sends the whole form, and its Remove that asks first. Every id, name and token is made up.
+//! the create dialog, its checks and the token shown once with "Copy to clipboard"; a webhook's row among the
+//! apps with its picture, its Edit on a click that sends the whole form, and its menu's Remove that asks first. Every id, name and token is made up.
 
 #![cfg(test)]
 
@@ -61,7 +61,7 @@ fn team(owner: bool) -> Team {
 
 fn hook(name: &str, can_manage: bool, picture: bool) -> OutgoingWebhook {
     let bot = if can_manage {
-        serde_json::json!({"endpointUrl": "https://hooks.example.test/build", "secret": TOKEN})
+        serde_json::json!({"endpointUrl": "https://hooks.example.test/build", "secret": ""})
     } else {
         serde_json::json!({})
     };
@@ -374,9 +374,9 @@ fn tab_shift_tab_and_escape_close_a_webhooks_menu() {
     for key in ["tab", "shift-tab", "escape"] {
         let opener = focused(cx).expect("the keys are in the page");
         click(cx, "manage-webhook-more-0");
-        assert!(bounds(cx, "manage-webhook-edit").is_some(), "the row's menu opens");
+        assert!(bounds(cx, "manage-webhook-remove").is_some(), "the row's menu opens");
         cx.simulate_keystrokes(key);
-        assert!(bounds(cx, "manage-webhook-edit").is_none(), "{key} closes it");
+        assert!(bounds(cx, "manage-webhook-remove").is_none(), "{key} closes it");
         let left = focused(cx);
         cx.update(|window, cx| opener.focus(window, cx));
         if key != "escape" {
@@ -405,8 +405,7 @@ fn a_webhooks_row_shows_its_picture_edit_sends_the_whole_form_and_remove_asks_fi
     assert!(bounds(cx, "manage-webhook-0").is_some());
     assert_eq!(pictures_asked(&rig), [HOOK], "the row's picture");
 
-    click(cx, "manage-webhook-more-0");
-    click(cx, "manage-webhook-edit");
+    click(cx, "manage-webhook-edit-0");
     assert!(bounds(cx, "webhook-dialog").is_some());
     assert_eq!(pictures_asked(&rig), [HOOK, HOOK], "the dialog's picture");
     assert!(bounds(cx, "webhook-picture").is_some(), "its picture's preview");
@@ -448,6 +447,51 @@ fn a_webhooks_row_shows_its_picture_edit_sends_the_whole_form_and_remove_asks_fi
     assert!(bounds(cx, "manage-webhook-0").is_none());
 }
 
+/// The placeholder Teams names for a webhook without a picture.
+const PLACEHOLDER: &str = "https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_largeimage.png";
+
+#[test]
+fn a_webhook_is_listed_among_the_apps_by_name_with_teams_placeholder_and_a_menu_of_remove_alone() {
+    let rig = Rig::start();
+    let app = |name: &str| teams_proto::InstalledApp {
+        id: format!("made-up-{name}"),
+        name: name.to_owned(),
+        developer: "Made-up maker".to_owned(),
+        description: String::new(),
+        accent: None,
+    };
+    *rig.core.team_apps.lock().unwrap() = vec![app("Alpha"), app("Omega")];
+    let plain = OutgoingWebhook {
+        picture_url: Some(PLACEHOLDER.to_owned()),
+        ..hook("build bot", true, false)
+    };
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![plain]);
+    let placeholder = teams_proto::PastedPicture {
+        format: teams_proto::PastedFormat::Png,
+        bytes: PNG.to_vec(),
+    };
+    rig.core
+        .app_pictures
+        .lock()
+        .unwrap()
+        .insert(PLACEHOLDER.to_owned(), Arc::new(placeholder));
+    let (_shell, cx) = window(&rig, true);
+    let mut top = |selector: &str| bounds(cx, selector).expect("a row").top();
+    assert!(top("manage-app-0") < top("manage-webhook-0"));
+    assert!(top("manage-webhook-0") < top("manage-app-1"));
+    click(cx, "manage-webhook-more-0");
+    assert!(bounds(cx, "manage-webhook-remove").is_some());
+    assert!(bounds(cx, "manage-webhook-edit").is_none(), "a click on the row edits");
+    cx.simulate_keystrokes("escape");
+    click(cx, "manage-webhook-edit-0");
+    assert!(bounds(cx, "webhook-picture").is_some(), "the placeholder's preview");
+    assert!(pictures_asked(&rig).is_empty(), "no media object is asked for");
+}
+
 #[test]
 fn a_webhook_others_manage_has_no_menu_and_the_read_only_mode_offers_nothing() {
     let rig = Rig::start();
@@ -459,6 +503,8 @@ fn a_webhook_others_manage_has_no_menu_and_the_read_only_mode_offers_nothing() {
     let (_shell, cx) = window(&rig, true);
     assert!(bounds(cx, "manage-webhook-0").is_some());
     assert!(bounds(cx, "manage-webhook-more-0").is_none());
+    click(cx, "manage-webhook-edit-0");
+    assert!(bounds(cx, "webhook-dialog").is_none(), "nor an Edit");
 
     let rig = Rig::start();
     rig.core
@@ -499,8 +545,7 @@ fn save_waits_for_the_picked_picture_and_then_sends_it() {
         .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
     *rig.core.team_written.lock().unwrap() = Some(TeamWritten::default());
     let (shell, cx) = window(&rig, true);
-    click(cx, "manage-webhook-more-0");
-    click(cx, "manage-webhook-edit");
+    click(cx, "manage-webhook-edit-0");
     click(cx, "webhook-upload");
     assert!(cx.did_prompt_for_paths());
     type_in(cx, "webhook-name", "s");
@@ -701,7 +746,7 @@ fn a_private_channels_picker_offers_no_webhook() {
 }
 
 #[test]
-fn the_channels_picker_offers_no_webhook_where_its_bot_mri_is_unknown() {
+fn the_channels_picker_offers_no_webhook_where_the_cloud_takes_no_mention_of_one() {
     let unknown = teams_core::Capabilities {
         webhook_mentions: false,
         ..teams_core::Capabilities::ALL
@@ -719,7 +764,7 @@ fn the_channels_picker_offers_the_teams_webhook_without_the_app_catalogue() {
 }
 
 #[test]
-fn the_channels_picker_offers_the_teams_webhook_and_sends_a_bots_mention() {
+fn the_channels_picker_offers_the_teams_webhook_and_mentions_it_by_its_id() {
     let (rig, shell, cx) = in_channel(teams_core::Capabilities::ALL, TEAM);
     let (_, offered) = offered(&shell, cx);
     assert_eq!(offered, ["Build bot"]);
@@ -731,11 +776,6 @@ fn the_channels_picker_offers_the_teams_webhook_and_sends_a_bots_mention() {
     let Some(teams_core::Action::Send { text, .. }) = actions.first() else {
         panic!("a post: {actions:?}");
     };
-    let bot = teams_proto::Mri::new(format!("28:{HOOK}"));
-    assert_eq!(
-        text.bots().get(&bot).map(String::as_str),
-        Some(HOOK),
-        "its id as the app's"
-    );
-    assert!(text.participants().contains(&bot));
+    assert!(text.bots().is_empty(), "a webhook is no app's bot");
+    assert!(text.participants().contains(&teams_proto::Mri::new(HOOK)));
 }

@@ -3,8 +3,8 @@
 //! - **Create an outgoing webhook**: the intro with "Click to learn more", then Name, Callback URL and Description (all
 //!   required) and "Profile picture (optional) - 30kb max, png only" with Choose File. A valid field shows a green
 //!   check; a URL that is not HTTPS says "Not a valid URL"; an empty field that was touched says "Required". Create
-//!   goes only when all three are filled. Teams then shows the security token once, with "Copy to clipboard"; Close
-//!   tells the page to read the list again.
+//!   goes only when all three are filled. A dialog of its own then shows the security token once, with "Copy to
+//!   clipboard"; Close tells the page to read the list again.
 //! - **Edit an outgoing webhook**: the same form on a webhook; Save sends the whole form again.
 //!
 //! Any failure says "Error submitting webhook!" and keeps the fields. A picture that is not a PNG of at most 30 KB is
@@ -65,7 +65,7 @@ pub const PICTURE_TOO_BIG: &str = "Choose a picture of 30 KB or less";
 /// What a picture that cannot be read gets.
 pub const PICTURE_UNREADABLE: &str = "That file can't be read";
 
-/// The token step's first line.
+/// The token step's title.
 pub const TOKEN_TITLE: &str = "Congratulations! Your new webhook is nearly ready.";
 
 /// What the token step says about the token.
@@ -167,7 +167,7 @@ impl WebhookDialog {
             }),
         ];
         name.update(cx, |name, cx| name.focus(window, cx));
-        let reading = Self::read_current(core.as_ref(), editing.as_ref(), cx);
+        let reading = Self::read_current(&core, editing.as_ref(), cx);
         Self {
             core,
             team,
@@ -202,11 +202,17 @@ impl WebhookDialog {
         })
     }
 
-    fn read_current(core: &dyn Core, editing: Option<&OutgoingWebhook>, cx: &mut Context<Self>) -> Option<Task<()>> {
+    fn read_current(
+        core: &Arc<dyn Core>,
+        editing: Option<&OutgoingWebhook>,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
         let url = editing?.picture_url.clone()?;
-        let reply = core.message_picture(url);
+        let core = Arc::clone(core);
         Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let current = reply.await.ok().flatten().map(|picture| picture.bytes.clone());
+            let current = crate::bot_face::webhook_picture(core.as_ref(), &url)
+                .await
+                .map(|picture| picture.bytes.clone());
             let _ = this.update(cx, |this, cx| {
                 this.current = current;
                 cx.notify();
@@ -682,12 +688,12 @@ impl WebhookDialog {
             .flex()
             .flex_col()
             .gap_3()
-            .child(title(tr("Create an outgoing webhook")))
             .child(
                 div()
                     .debug_selector(|| "webhook-token-title".to_owned())
-                    .child(tr(TOKEN_TITLE)),
+                    .child(title(tr(TOKEN_TITLE))),
             )
+            .child(div().text_sm().child(tr(TOKEN_WORDS)))
             .child(field_label("Security token", false, palette))
             .child(
                 div()
@@ -702,16 +708,10 @@ impl WebhookDialog {
                     .child(token.to_owned()),
             )
             .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(palette.muted_foreground))
-                    .child(tr(TOKEN_WORDS)),
-            )
-            .child(
                 div().flex().child(selected_by(
                     "webhook-token-copy",
                     Button::new("webhook-token-copy")
-                        .ghost()
+                        .outline()
                         .small()
                         .icon((if copied { Glyph::CHECK } else { Glyph::COPY }).icon())
                         .label(tr(if copied { "Copied!" } else { "Copy to clipboard" }))
@@ -722,7 +722,7 @@ impl WebhookDialog {
                 buttons().child(selected_by(
                     "webhook-close",
                     Button::new("webhook-close")
-                        .primary()
+                        .outline()
                         .label(tr("Close"))
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )),

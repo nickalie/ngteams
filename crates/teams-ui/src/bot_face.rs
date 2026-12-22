@@ -80,15 +80,23 @@ pub async fn known_bot_app(core: &dyn Core, id: &str) -> Option<BotApp> {
     Some(with_picture(core, app).await)
 }
 
-/// `app` with its icon, read by the engine (once a run); an outgoing webhook's picture is an AMS image.
+/// An outgoing webhook's picture at `url`, read by the engine: an AMS image, or Teams' placeholder, a public app tile,
+/// for a webhook without one.
+pub async fn webhook_picture(core: &dyn Core, url: &str) -> Option<teams_core::PictureBytes> {
+    let read = if teams_proto::AppPicture::of(url).is_some() {
+        core.app_picture(url.to_owned())
+    } else {
+        core.message_picture(url.to_owned())
+    };
+    read.await.ok().flatten()
+}
+
+/// `app` with its icon, read by the engine (once a run); an outgoing webhook's is [`webhook_picture`].
 pub async fn with_picture(core: &dyn Core, app: StoreApp) -> BotApp {
     if app.definition.is_outgoing_webhook() {
         let picture = match app.definition.large_image_url() {
-            Some(url) => core
-                .message_picture(url.to_owned())
+            Some(url) => webhook_picture(core, url)
                 .await
-                .ok()
-                .flatten()
                 .and_then(|picture| people::sniffed_image(&picture.bytes)),
             None => None,
         };
