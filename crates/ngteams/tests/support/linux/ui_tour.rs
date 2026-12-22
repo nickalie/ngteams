@@ -211,7 +211,7 @@ fn channel_meeting(mailbox: &str) -> Option<teams_core::FullEvent> {
 }
 
 /// The tour.
-const STEPS: [Step; 5 + 419 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
+const STEPS: [Step; 5 + 422 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9] = [
     ("no-chat", |_, _, _| {}),
     ("chat", |shell, window, cx| {
         // the mock answers no one's presence: b's as UPS would tell it, for the avatar's badge
@@ -3504,17 +3504,26 @@ const STEPS: [Step; 5 + 419 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
     // `@Bu` typed in the thread's box: the picker offers the team's webhook with its description
     ("webhook-mention", |shell, window, cx| {
         fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
-        let thread = shell
-            .read(cx)
-            .channel()
-            .and_then(|channel| channel.read(cx).thread().map(|(_, view)| view.clone()));
-        if let Some(thread) = thread {
-            let compose = thread.read(cx).compose().clone();
-            compose.update(cx, |compose, cx| {
-                compose.focus(window, cx);
-                compose.editor().update(cx, |editor, cx| editor.insert("@Bu", cx));
-            });
-        }
+        with_thread_box(shell, cx, |compose, cx| {
+            compose.focus(window, cx);
+            compose.editor().update(cx, |editor, cx| editor.insert("@Bu", cx));
+        });
+    }),
+    ("webhook-mention-dark", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::DARK_KEY), cx);
+    }),
+    // the webhook picked and the reply sent: the thread shows its mention
+    ("webhook-mention-sent-dark", |shell, window, cx| {
+        with_thread_box(shell, cx, |compose, cx| {
+            compose.choose(0, window, cx);
+            compose
+                .editor()
+                .update(cx, |editor, cx| editor.insert("status please", cx));
+            compose.send(window, cx);
+        });
+    }),
+    ("webhook-mention-sent", |shell, _, cx| {
+        fixed_theme(shell, Some(teams_ui::theme::LIGHT_KEY), cx);
     }),
     // a group call rings while its chat is open, shot as the ring's first frame is drawn and the app is busy (the
     // start of a ring holds the main thread): the banner over the panes is whole at once, never an empty band (QA
@@ -5700,6 +5709,18 @@ fn with_compose(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mut Co
     }
 }
 
+/// Makes `change` to the box of the open channel's open thread.
+fn with_thread_box(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mut Compose, &mut Context<Compose>)) {
+    let thread = shell
+        .read(cx)
+        .channel()
+        .and_then(|channel| channel.read(cx).thread().map(|(_, view)| view.clone()));
+    if let Some(thread) = thread {
+        let compose = thread.read(cx).compose().clone();
+        compose.update(cx, change);
+    }
+}
+
 /// Opens the compose box's picker if it is closed, then makes `change` to it.
 fn with_fun_picker(
     shell: &Entity<Shell>,
@@ -7188,6 +7209,8 @@ fn webhook_face_png() -> Vec<u8> {
 /// the own server posts a webhook's answer.
 fn seed_webhooks(mock: &ChatServiceMock) -> SandboxResult {
     let id = mock.add_outgoing_webhook(TEAM, "Build bot", true);
+    // one that the account does not manage: its row has no menu
+    let _ = mock.add_outgoing_webhook(TEAM, "Lunch menu", false);
     // a square made-up picture: a white tick on green
     let face = image::RgbaImage::from_fn(96, 96, |x, y| {
         let (x, y) = (i64::from(x), i64::from(y));

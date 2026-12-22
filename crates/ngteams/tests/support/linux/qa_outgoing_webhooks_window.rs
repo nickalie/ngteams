@@ -13,8 +13,9 @@
 //! shows the webhook, but not as an app; an `http://` address says "Not a valid URL", and a name the team has, which
 //! the server refuses, says "Error submitting webhook!". Edit changes the description. In the channel, the
 //! user types `@Ech` in the box, picks the webhook from the picker and posts; the service gets the signed post and
-//! answers in text, and a second post gets a card. The thread shows both replies under the webhook's name with the
-//! App mark. Remove asks, then takes the webhook off the list.
+//! answers in text, and a second post gets a card. Both posts are signed with the first token, so Edit kept it. The
+//! thread shows both replies under the webhook's name with the App mark. A reply in the first thread mentions the
+//! webhook too. The posts and the reply show the mention. Remove asks, then takes the webhook off the list.
 //!
 //! Buttons are pressed through the handlers they call (a real window has no element bounds by selector); the text is
 //! typed and the box is clicked with the sandbox's keyboard and pointer. Every name, id and text is made up. The
@@ -100,6 +101,7 @@ const DESCRIPTION: &str = "Answers a made-up status";
 const MORE: &str = " and builds";
 const FIRST_POST: &str = "status please";
 const SECOND_POST: &str = "and the build?";
+const THREAD_REPLY: &str = "once more please";
 const PONG: &str = "Pong from the made-up echo";
 const CARD_TEXT: &str = "Build 7 passed (synthetic)";
 const CARD_ACTION: &str = "Open the build";
@@ -220,6 +222,7 @@ fn world(sandbox: &Sandbox, binary: &Path, service: &Service, dir: &Path) -> San
         walk.edit()?;
         walk.mention()?;
         walk.replies()?;
+        walk.thread_mention()?;
         walk.remove()
     })();
     if let Err(error) = outcome {
@@ -479,7 +482,10 @@ impl Walk<'_> {
     /// Edit: the description gets more words; only that changes.
     fn edit(&mut self) -> SandboxResult {
         self.run.act(&format!("edit {HOOK}"))?;
-        self.until_dialog("the edit dialog", |dialog| dialog["open"] == true)?;
+        let dialog = self.until_dialog("the edit dialog", |dialog| dialog["open"] == true)?;
+        expect(dialog["token_shown"] == false, || {
+            "Edit shows the token again".to_owned()
+        });
         thread::sleep(SETTLE);
         // the name has the focus: Tab twice to the description, then its end
         self.key(keys::TAB)?;
@@ -511,18 +517,17 @@ impl Walk<'_> {
 // --- the channel: the mention, the replies ---
 
 impl Walk<'_> {
-    /// Posts in the channel: `@Ech`, the picker's webhook, the words, Enter. The service gets the signed post.
-    fn post_mention(&mut self, words: &str, shot: bool) -> SandboxResult<Received> {
+    /// Writes in the box of `place` (`posts` or `thread-box`): `@Ech`, the picker's webhook, the words, Enter. The
+    /// service gets the signed message, and `place` shows it with the mention. The picker's shots are named `shot`.
+    fn post_mention(&mut self, place: &str, words: &str, shot: Option<&str>) -> SandboxResult<Received> {
         let from = self.service.received().len();
-        let state = self
-            .run
-            .until_in("posts", "the channel's box", |state| state["box"].is_array())?;
+        let state = self.run.until_in(place, "the box", |state| state["box"].is_array())?;
         let at = &state["box"];
         let x = px(&at[0]) + px(&at[2]) / 2;
         let y = px(&at[1]) + px(&at[3]).min(40) / 2;
         self.run.click(x, y)?;
         self.type_text("@Ech")?;
-        let state = self.run.until_in("posts", "the picker with the webhook", |state| {
+        let state = self.run.until_in(place, "the picker with the webhook", |state| {
             state["offered"]
                 .as_array()
                 .is_some_and(|offered| offered.iter().any(|name| name == HOOK))
@@ -530,8 +535,8 @@ impl Walk<'_> {
         expect(state["offered"] == json!([HOOK]), || {
             format!("the picker offers {}, expected only the webhook", state["offered"])
         });
-        if shot {
-            self.shots("picker")?;
+        if let Some(shot) = shot {
+            self.shots(shot)?;
         }
         // the picker puts the space after the mention
         self.key(keys::ENTER)?;
@@ -563,6 +568,16 @@ impl Walk<'_> {
         expect(got.activity["conversation"]["conversationType"] == "channel", || {
             format!("the post's conversation is {}", got.activity["conversation"])
         });
+        let shown = self.run.until_in(place, "the sent message with its mention", |state| {
+            items(state).any(|item| {
+                item["own"] == true
+                    && item["mentions"] == json!([HOOK])
+                    && item["text"].as_str().is_some_and(|text| text.contains(words))
+            })
+        });
+        if let Err(error) = shown {
+            note(format!("the sent message does not show the mention: {error}"));
+        }
         Ok(got)
     }
 
@@ -570,7 +585,7 @@ impl Walk<'_> {
         self.run.act("channel")?;
         self.service
             .answer(json!({"type": "message", "text": format!("**{PONG}**")}));
-        let first = self.post_mention(FIRST_POST, true)?;
+        let first = self.post_mention("posts", FIRST_POST, Some("picker"))?;
         self.posts
             .push(first.activity["id"].as_str().unwrap_or_default().to_owned());
         self.service.answer(json!({"type": "message", "attachments": [{
@@ -579,10 +594,26 @@ impl Walk<'_> {
                 "body": [{"type": "TextBlock", "text": CARD_TEXT, "wrap": true}],
                 "actions": [{"type": "Action.OpenUrl", "title": CARD_ACTION, "url": "https://ci.example.test/7"}]},
         }]}));
-        let second = self.post_mention(SECOND_POST, false)?;
+        let second = self.post_mention("posts", SECOND_POST, None)?;
         self.posts
             .push(second.activity["id"].as_str().unwrap_or_default().to_owned());
         step(&format!("both posts reached the service, signed: {:?}", self.posts));
+        self.shots("posted")
+    }
+
+    /// A reply in the first post's thread mentions the webhook: the service gets it as a message of that thread.
+    fn thread_mention(&mut self) -> SandboxResult {
+        let post = self.posts.first().cloned().ok_or("no post")?;
+        self.run.act(&format!("thread {post}"))?;
+        self.service
+            .answer(json!({"type": "message", "text": format!("**{PONG}**")}));
+        let reply = self.post_mention("thread-box", THREAD_REPLY, Some("thread-picker"))?;
+        let conversation = reply.activity["conversation"]["id"].as_str().unwrap_or_default();
+        expect(conversation.ends_with(&format!(";messageid={post}")), || {
+            format!("the reply's conversation is {conversation}, not the thread of {post}")
+        });
+        self.shots("thread-mention")?;
+        step("a reply in the thread mentions the webhook");
         Ok(())
     }
 
@@ -1241,6 +1272,9 @@ fn on_shell(shell: &Entity<Shell>, verb: &str, places: &Places, window: &mut Win
         "page" => page_state(shell, cx),
         "posts" => posts_state(shell, cx),
         "thread" if argument.is_empty() => thread_state(shell, cx),
+        "thread-box" => {
+            thread_view(shell, cx).map_or_else(|| json!({"box": null}), |view| box_state(view.read(cx), cx))
+        }
         "clipboard" => json!(cx.read_from_clipboard().and_then(|item| item.text())),
         "clipboard-is-token" => json!(clipboard_is_token(shell, cx)),
         _ => done(act(shell, verb, argument, places, window, cx)),
@@ -1386,12 +1420,17 @@ fn page_state(shell: &Entity<Shell>, cx: &App) -> Value {
     json!({"open": true, "hooks": hooks, "apps": apps, "upload_menu": page.upload_menu_open()})
 }
 
-/// The channel's posts: the box's bounds and what its picker offers.
+/// The channel's posts, as [`box_state`] tells them.
 fn posts_state(shell: &Entity<Shell>, cx: &App) -> Value {
     let Some(channel) = shell.read(cx).channel() else {
         return json!({"box": null});
     };
-    let compose = channel.read(cx).posts().read(cx).compose().read(cx);
+    box_state(channel.read(cx).posts().read(cx), cx)
+}
+
+/// A view's messages, its box's bounds and what its picker offers.
+fn box_state(view: &ChatView, cx: &App) -> Value {
+    let compose = view.compose().read(cx);
     let offered: Vec<String> = compose
         .picker()
         .map(|picker| {
@@ -1407,16 +1446,18 @@ fn posts_state(shell: &Entity<Shell>, cx: &App) -> Value {
             [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].map(f32::from)
         }),
         "offered": offered,
+        "items": view.message_items().map(item_of).collect::<Vec<Value>>(),
     })
 }
 
 /// The open thread's messages.
 fn thread_state(shell: &Entity<Shell>, cx: &App) -> Value {
-    let thread = shell
-        .read(cx)
-        .channel()
-        .and_then(|channel| channel.read(cx).thread().map(|(_, view)| view.clone()));
-    thread.map_or_else(|| json!({"items": []}), |view| state_of(view.read(cx)))
+    thread_view(shell, cx).map_or_else(|| json!({"items": []}), |view| state_of(view.read(cx)))
+}
+
+fn thread_view(shell: &Entity<Shell>, cx: &App) -> Option<Entity<ChatView>> {
+    let channel = shell.read(cx).channel()?.read(cx);
+    channel.thread().map(|(_, view)| view.clone())
 }
 
 fn state_of(view: &ChatView) -> Value {
@@ -1435,8 +1476,18 @@ fn item_of(item: &MessageItem) -> Value {
         .flat_map(Block::plain_lines)
         .collect::<Vec<_>>()
         .join("\n");
+    let mentions: Vec<&str> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Text(text) => Some(text),
+            _ => None,
+        })
+        .flat_map(teams_ui::rich_text::TextBlock::styled)
+        .filter(|(_, style)| style.mention.is_some())
+        .map(|(name, _)| name)
+        .collect();
     json!({
-        "id": item.id, "own": item.own, "kind": kind, "text": text, "card": card,
+        "id": item.id, "own": item.own, "kind": kind, "text": text, "card": card, "mentions": mentions,
         "sender": item.sender, "sender_name": item.sender_name.as_ref(),
         "app_mark": item.name_mark == NameMark::App,
     })
