@@ -216,7 +216,10 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
-      # the cache of a branch serves only that branch and would push out the caches of main
+      # before the dependency cache, which deletes the downloaded SDK; the restore step above saves the copy
+      - name: Keep a downloaded libwebrtc SDK for its cache
+        run: .github/ci/bundle.sh sdk
+      # the dependency cache of a branch serves only that branch and would push out the caches of main
       - name: Prepare bounded dependency cache
         id: prepared-cache
         if: >-

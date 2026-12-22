@@ -59,6 +59,28 @@ class EnvironmentTests(unittest.TestCase):
         request = workflow.split("      save-dependency-cache:\n", 1)[1].split("\npermissions:", 1)[0]
         self.assertIn("default: false", request)
 
+    def test_every_run_keeps_a_downloaded_sdk_for_its_own_cache(self):
+        workflow = (ROOT / ".github/workflows/coverage.yml").read_text()
+        before, after = workflow.split("      - name: Keep a downloaded libwebrtc SDK for its cache\n", 1)
+        self.assertNotIn("bundle.sh cache", before)
+        self.assertEqual(after.splitlines()[0].strip(), "run: .github/ci/bundle.sh sdk")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = ["bash", str(ROOT / ".github/ci/bundle.sh"), "sdk"]
+            (root / "target/coverage-continuous-build").mkdir(parents=True)
+            subprocess.run(script, cwd=root, check=True)
+            self.assertFalse((root / ".ci-cache").exists())
+            sdk = root / "target/coverage-continuous-build/debug/livekit_webrtc/linux-x64-release"
+            for name in ("lib/libwebrtc.a", "include/api.h"):
+                (sdk / name).parent.mkdir(parents=True)
+                (sdk / name).write_text("downloaded\n")
+            subprocess.run(script, cwd=root, check=True)
+            for name in ("lib/libwebrtc.a", "include/api.h"):
+                self.assertEqual((root / ".ci-cache/webrtc" / name).read_text(), "downloaded\n")
+            (sdk / "include/api.h").write_text("another download\n")
+            subprocess.run(script, cwd=root, check=True)
+            self.assertEqual((root / ".ci-cache/webrtc/include/api.h").read_text(), "downloaded\n")
+
     def test_config_covers_every_large_call_scene_in_the_rust_source(self):
         source = (ROOT / "crates/ngteams/tests/support/linux/large_call_window.rs").read_text()
         weights = json.loads((ROOT / ".github/ci/test-times.json").read_text())["seconds"]

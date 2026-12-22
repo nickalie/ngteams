@@ -34,13 +34,15 @@ PY
         done
         du -h target/coverage-*.tar.zst
         ;;
-    cache)
-        source .github/ci/environment.sh
+    sdk)
         sdk=$(find target/coverage-continuous-build -path '*/linux-x64-release/lib/libwebrtc.a' -print -quit)
         if [[ -n "$sdk" && ! -d .ci-cache/webrtc/include ]]; then
             mkdir -p .ci-cache/webrtc
             cp -a "${sdk%/lib/libwebrtc.a}/." .ci-cache/webrtc/
         fi
+        ;;
+    cache)
+        source .github/ci/environment.sh
         cargo llvm-cov clean --workspace
         find target/coverage-continuous-build -name '*.profraw' -delete
         find target/coverage-continuous-build -name '*.profdata' -delete
