@@ -1,7 +1,6 @@
 //! What an account's cloud serves of the services the views offer beside chats, teams, calls and people.
 //!
-//! Microsoft's cloud serves them all, but the views do not offer webhook mentions there (no capture gives a webhook's
-//! bot MRI). An own server serves each only when its authz names the service's GTM
+//! Microsoft's cloud serves them all. An own server serves each only when its authz names the service's GTM
 //! (`docs/server.md`, "Optional services"): the views hide what it does not serve rather than offer something that
 //! fails.
 
@@ -43,15 +42,14 @@ pub struct Capabilities {
     pub copilot: bool,
     /// A team's outgoing webhooks: Manage team's "Create an outgoing webhook" and their list.
     pub outgoing_webhooks: bool,
-    /// An outgoing webhook in the mention picker: a view feature, on only where its bot MRI is known (an own server's
-    /// `28:<id>`).
+    /// An outgoing webhook in the mention picker.
     pub webhook_mentions: bool,
     /// Teams' own sticker packs in the picker: Microsoft's, which no own server serves.
     pub teams_stickers: bool,
 }
 
 impl Capabilities {
-    /// Every service, as an own server may announce them all. Not Microsoft's value: see [`Self::of`].
+    /// Every service, as Microsoft's cloud serves them.
     pub const ALL: Self = Self {
         workflows: true,
         recap: true,
@@ -64,15 +62,11 @@ impl Capabilities {
         teams_stickers: true,
     };
 
-    /// The services `cloud` serves: on Microsoft's all but the webhooks' mentions (no capture gives a webhook's bot
-    /// MRI there), on an own server those whose GTM `names` holds.
+    /// The services `cloud` serves: on Microsoft's all, on an own server those whose GTM `names` holds.
     #[must_use]
     pub fn of(cloud: &Cloud, names: impl Fn(&str) -> bool) -> Self {
         if cloud.is_microsoft() {
-            return Self {
-                webhook_mentions: false,
-                ..Self::ALL
-            };
+            return Self::ALL;
         }
         Self {
             workflows: names(WORKFLOWS_GTM),
@@ -99,15 +93,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn microsoft_serves_every_service_but_webhook_mentions_and_an_own_server_what_it_names() {
+    fn microsoft_serves_every_service_and_an_own_server_what_it_names() {
         let microsoft = Capabilities::of(&Cloud::Microsoft, |_| false);
-        assert_eq!(
-            microsoft,
-            Capabilities {
-                webhook_mentions: false,
-                ..Capabilities::ALL
-            }
-        );
+        assert_eq!(microsoft, Capabilities::ALL);
         let own = Cloud::own("https://own.example.test").unwrap();
         let none = Capabilities::of(&own, |_| false);
         assert_eq!(

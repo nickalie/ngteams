@@ -1,7 +1,8 @@
 //! What "More create team options" and the Apps page read (`docs/protocol/teams.md`), made
 //! up: the store's apps and their definitions, Teams' templates and one template's channels
 //! and apps, and no Microsoft 365 group to make a team of; and the tile Made-up Updates' definition names, on the CDN's
-//! path (Activity draws it for the app's items; Made-up Helper names the same one, the other apps none). Requests not implemented by these fixtures remain
+//! path (Activity draws it for the app's items; Made-up Helper names the same one, the other apps none), which
+//! stands for Teams' placeholder of an outgoing webhook too. Requests not implemented by these fixtures remain
 //! unmatched.
 
 use serde_json::{Value, json};
@@ -24,7 +25,8 @@ pub(crate) fn serve(method: &str, segments: &[&str]) -> Option<ResponseTemplate>
                 "apps",
                 "made-up-updates_largeImage.png",
             ],
-        ) => Some(tile()),
+        )
+        | ("GET", ["evergreen-assets", "apps", "placeholder_largeimage.png"]) => Some(tile()),
         _ => None,
     }
 }

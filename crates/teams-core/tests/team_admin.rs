@@ -1819,13 +1819,17 @@ async fn a_wrong_picture_or_a_failed_membership_read_makes_nothing_and_a_tokenle
 }
 
 #[tokio::test]
-async fn an_edit_puts_the_whole_definition_with_the_token_and_a_remove_takes_the_app_off() {
+async fn an_edit_puts_the_whole_definition_with_no_token_and_a_remove_takes_the_app_off() {
     let rig = setup().await;
     let requests = rig.handle.requests();
     let id = rig.mock.add_outgoing_webhook(TEAM, "Build bot", true);
     rig.mock.set_outgoing_webhook_picture(&id, WEBHOOK_PNG.to_vec());
     let hook = requests.outgoing_webhooks(TEAM).await.unwrap().remove(0);
     assert!(hook.picture_url.is_some());
+    assert!(
+        hook.can_manage && hook.token.is_none(),
+        "the list never gives the token"
+    );
 
     let kept = TeamWrite::ChangeOutgoingWebhook {
         team: TEAM.to_owned(),
@@ -1835,7 +1839,7 @@ async fn an_edit_puts_the_whole_definition_with_the_token_and_a_remove_takes_the
     hook_write(&rig, kept).await.unwrap();
     let put = sent_body(&rig, "PUT", &format!("/apps/definitions/{id}")).await;
     assert_eq!(put["id"], id.as_str());
-    assert_eq!(put["customBots"][0]["secret"], teams_mock::MADE_UP_TOKEN);
+    assert_eq!(put["customBots"][0]["secret"], "");
     assert_eq!(put["customBots"][0]["endpointUrl"], "https://hooks.example.test/build");
     assert_eq!(
         put["largeImageUrl"].as_str(),
@@ -1910,7 +1914,10 @@ async fn a_member_sees_a_webhook_without_its_address_or_token_and_can_t_change_i
         matches!(refused, Err(EngineError::TeamNotChanged { code: None })),
         "{refused:?}"
     );
-    assert!(webhook_steps(&rig).await.is_empty(), "no edit without the token");
+    assert!(
+        webhook_steps(&rig).await.is_empty(),
+        "no edit of a webhook others manage"
+    );
 
     rig.mock.refuse_next("POST", "aggregatedEntitlements", 500).await;
     assert!(

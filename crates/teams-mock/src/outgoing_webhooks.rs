@@ -4,12 +4,13 @@
 //!
 //! - `GET v1/threads/<team>/members/<interceptor bot>` on the chat service: `404` until the add below.
 //! - `PUT beta/teams/<team>/bulkUpdateRoledMembers?allowBotsInChannel=true` with the interceptor bot: its add.
-//! - `POST beta/teams/<team>/apps/definitions`: a new id and [`MADE_UP_TOKEN`], the definition at the top level.
-//! - `PUT beta/teams/<team>/apps/definitions/<id>`: the definition as sent.
+//! - `POST beta/teams/<team>/apps/definitions`: a new id and [`MADE_UP_TOKEN`], the definition under `value`.
+//! - `PUT beta/teams/<team>/apps/definitions/<id>`: the definition as sent, an empty answer.
 //! - `DELETE beta/teams/<team>/apps/entitlements/<id>` of a webhook: its removal.
 //! - An AMS object made with the sharing mode `Unknown`, its bytes and its `imgo` view: a webhook's picture.
 //!
-//! Only a webhook the account manages lists its address and its token; another lists `customBots` without them.
+//! The list never gives a token: a webhook the account manages lists its address and an empty `secret`, another lists
+//! `customBots` without them. A webhook without a picture lists Teams' placeholder.
 
 use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
@@ -20,6 +21,9 @@ use crate::world::State;
 
 /// The interceptor bot that the client puts on a team before its first webhook.
 const INTERCEPTOR: &str = "28:22e50a9b-80cc-4eab-a092-ce64796d28d7";
+
+/// Where Teams' placeholders for a webhook without a picture lie.
+const PLACEHOLDERS: &str = "https://statics.teams.microsoft.com/evergreen-assets/apps";
 
 /// The host of the AMS image URL a webhook's picture has.
 const PICTURE_BASE: &str = "https://us-api.asm.skype.com/v1/objects";
@@ -179,7 +183,13 @@ fn create(hooks: &mut Hooks, team: &str, body: &[u8]) -> ResponseTemplate {
         definition: definition.clone(),
         can_manage: true,
     });
-    json(201, &definition)
+    json(
+        201,
+        &json!({
+            "value": definition,
+            "type": "Microsoft.Teams.MiddleTier.Apps.Contracts.Models.AppDefinition",
+        }),
+    )
 }
 
 fn change(hooks: &mut Hooks, team: &str, id: &str, body: &[u8]) -> ResponseTemplate {
@@ -199,8 +209,8 @@ fn change(hooks: &mut Hooks, team: &str, id: &str, body: &[u8]) -> ResponseTempl
     let Some(definition) = definition_of(body, id, &secret) else {
         return refusal(400, "BadRequest");
     };
-    hook.definition = definition.clone();
-    json(200, &definition)
+    hook.definition = definition;
+    ResponseTemplate::new(200)
 }
 
 fn remove(hooks: &mut Hooks, team: &str, id: &str) -> Option<ResponseTemplate> {
@@ -225,15 +235,26 @@ pub(crate) fn entitlements(hooks: &Hooks, team: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Every webhook's definition by its id, as the account sees it: one it does not manage without its address and token.
+/// Every webhook's definition by its id, as the account sees it: no token, and one it does not manage without its
+/// address.
 pub(crate) fn definitions(hooks: &Hooks) -> Vec<(String, Value)> {
     hooks
         .listed
         .iter()
         .map(|hook| {
             let mut definition = hook.definition.clone();
-            if !hook.can_manage {
+            if hook.can_manage {
+                definition["customBots"][0]["secret"] = json!("");
+            } else {
                 definition["customBots"] = json!([{}]);
+            }
+            for (key, file) in [
+                ("smallImageUrl", "placeholder_smallimage.png"),
+                ("largeImageUrl", "placeholder_largeimage.png"),
+            ] {
+                if definition[key] == json!("") {
+                    definition[key] = json!(format!("{PLACEHOLDERS}/{file}"));
+                }
             }
             (hook.id().to_owned(), definition)
         })

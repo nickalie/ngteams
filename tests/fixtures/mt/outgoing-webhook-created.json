@@ -1,17 +1,35 @@
 {
-  "_synthetic": "made up, shaped like the app definition that the create of an outgoing webhook (POST beta/teams/<team>/apps/definitions) gives; the envelope is not captured, so this one is at the top level; every id, URL and token is made up",
-  "manifestVersion": "0.4",
-  "id": "made-up-hook-3",
-  "accentColor": "#ffffff",
-  "version": "1",
-  "developerName": "Microsoft",
-  "developerUrl": "https://microsoft.com",
-  "privacyUrl": "https://microsoft.com",
-  "termsOfUseUrl": "https://microsoft.com",
-  "name": "Release notes",
-  "shortDescription": "Answers with the notes of a release.",
-  "longDescription": "Answers with the notes of a release.",
-  "smallImageUrl": "",
-  "largeImageUrl": "",
-  "customBots": [{"endpointUrl": "https://hooks.example.test/notes", "secret": "made-up-token-3"}]
+  "_synthetic": "made up, shaped like the captured answer to the create of an outgoing webhook (POST beta/teams/<team>/apps/definitions): the app definition under value, with the id and, this one time, the token; every id, URL and token is made up",
+  "value": {
+    "manifestVersion": "0.4",
+    "id": "made-up-hook-3",
+    "accentColor": "#ffffff",
+    "version": "1",
+    "developerName": "Microsoft",
+    "developerUrl": "https://microsoft.com",
+    "privacyUrl": "https://microsoft.com",
+    "termsOfUseUrl": "https://microsoft.com",
+    "name": "Release notes",
+    "shortDescription": "Answers with the notes of a release.",
+    "longDescription": "Answers with the notes of a release.",
+    "smallImageUrl": "",
+    "largeImageUrl": "",
+    "customBots": [
+      {
+        "endpointUrl": "https://hooks.example.test/notes",
+        "secret": "made-up-token-3"
+      }
+    ],
+    "supportedHubs": [],
+    "metaCapabilities": {},
+    "isCopilotEnabled": false,
+    "supportsChannelLevelActivation": false,
+    "appSourceDetails": {
+      "appSource": "Unknown",
+      "appType": "OutgoingWebhook"
+    },
+    "acquisitionTitleState": "Unknown",
+    "isMobileOnly": false
+  },
+  "type": "Microsoft.Teams.MiddleTier.Apps.Contracts.Models.AppDefinition"
 }

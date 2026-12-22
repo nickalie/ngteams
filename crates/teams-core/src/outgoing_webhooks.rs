@@ -3,12 +3,13 @@
 //!
 //! - **Create**: the interceptor bot's membership read; its add as an owner only when the read answers `404`; with a
 //!   picture, its AMS object and bytes; then the new definition. The answer's id and token are the result.
-//! - **Edit**: a new picture's object and bytes first; then the whole definition with the webhook's current token.
+//! - **Edit**: a new picture's object and bytes first; then the whole definition, its token as the list gave it (none
+//!   from Microsoft's cloud).
 //!
 //! Each write is a one-attempt team write through the outbox ([`crate::team_admin`]), the picture's as a picture
 //! write; the read goes through the client's read path. A create that the service took but whose answer gives no id
-//! or token still succeeds, with no webhook to show. A picture that is not a PNG of at most 30 KB is refused before any request, and so is an edit
-//! of a webhook whose token the list did not give. A failed step stops the steps after it.
+//! or token still succeeds, with no webhook to show. A picture that is not a PNG of at most 30 KB is refused before any
+//! request, and so is an edit of a webhook that the account does not manage. A failed step stops the steps after it.
 
 use teams_proto::{
     Client, CreatePicture, CreateWebhookPicture, Credentials, HttpError, HttpTransport, InterceptorMember,
@@ -111,23 +112,19 @@ where
     T: Transport<Error = HttpError>,
 {
     picture_checked(form)?;
-    if hook.token.is_none() {
-        log::info!("an outgoing webhook without its token can't be changed");
+    if !hook.can_manage {
+        log::info!("an outgoing webhook the account does not manage can't be changed");
         return Err(not_changed());
     }
     let picture_url = match &form.picture {
         WebhookPicture::Set(bytes) => upload(client, outbox, team, bytes).await?,
         WebhookPicture::Keep => hook.picture_url.clone().unwrap_or_default(),
     };
-    let manifest = WebhookManifest::changed(hook, form, &picture_url).ok_or_else(not_changed)?;
-    send(
-        outbox,
-        &TeamWrite::WebhookDefinition {
-            team: team.to_owned(),
-            manifest,
-        },
-    )
-    .await?;
+    let definition = TeamWrite::WebhookDefinition {
+        team: team.to_owned(),
+        manifest: WebhookManifest::changed(hook, form, &picture_url),
+    };
+    send(outbox, &definition).await?;
     Ok(TeamWritten::default())
 }
 

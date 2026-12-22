@@ -1438,9 +1438,14 @@ app's name>", "appId": "<the app's id>"}`. The native client sends it in that fo
 whose definition gives the bot the `groupChat` or `team` scope and doesn't make it notification-only, by the app's name
 and icon. A capture that differs changes the client and the own server together.
 
+**A webhook's mention** (captured, `team-manage` 2026-12-22; fixture `tests/fixtures/chatsvc/mention-webhook.json`): the
+span as a person's, the webhook by its bare id in `properties.onbehalfof`, and Teams' interceptor bot in
+`properties.mentions` ([bots.md](bots.md#the-mention-and-the-reply-captured)). The native client writes this form for a
+mention of a bare id and reads it back as a mention of the webhook (`Message::mentions`).
+
 Mention wire entries name an MRI. A person mention reaches that person; an `everyone` entry naming the destination
 group chat reaches its members; a `bot` entry reaches its `28:` bot, one of the chat's participants. The native
-composer builds the captured person and `everyone` forms, and the unseen bot form; the
+composer builds the captured person, `everyone` and webhook forms, and the unseen bot form; the
 agent's lab check must include these recipients. There is no membership classifier on the outgoing request.
 
 ## A mention of everyone (abc-everyone)

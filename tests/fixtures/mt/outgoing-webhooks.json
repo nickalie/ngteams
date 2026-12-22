@@ -1,9 +1,18 @@
 {
-  "_synthetic": "made up, shaped like the team apps read (POST beta/teams/apps/aggregatedEntitlements) of a team with outgoing webhooks: each a team app definition with customBots; every id, name, URL and token is made up",
+  "_synthetic": "made up, shaped like the captured team apps read (POST beta/teams/apps/aggregatedEntitlements) of a team with outgoing webhooks, as its owner reads it: each a team app definition with customBots, the address with an empty secret, and Teams' placeholder for a webhook without a picture; made-up-hook-2 is a webhook that the account does not manage, as an own server gives it; every id, name and URL is made up",
   "value": {
     "teamsEntitlements": {
       "19:synthetic-team@thread.tacv2": [
-        {"id": "made-up-hook-1", "state": "Installed"},
+        {
+          "id": "made-up-hook-1",
+          "state": "Installed",
+          "installedVersion": "1",
+          "installerIdentity": {
+            "installerType": "User",
+            "userId": "made-up-person",
+            "azureAdAppId": null
+          }
+        },
         {"id": "made-up-hook-2", "state": "Installed"},
         {"id": "made-up-app-1", "state": "Installed"},
         {"id": "made-up-hook-4", "state": "NotInstalled"},
@@ -28,7 +37,12 @@
         "longDescription": "Tells the team the state of a build.",
         "smallImageUrl": "https://us-api.asm.skype.com/v1/objects/0-wus-d1-made-up-picture-1/views/imgo",
         "largeImageUrl": "https://us-api.asm.skype.com/v1/objects/0-wus-d1-made-up-picture-1/views/imgo",
-        "customBots": [{"endpointUrl": "https://hooks.example.test/build", "secret": "made-up-token-1"}]
+        "customBots": [
+          {
+            "endpointUrl": "https://hooks.example.test/build",
+            "secret": ""
+          }
+        ]
       },
       "made-up-hook-2": {
         "manifestVersion": "0.4",
@@ -37,30 +51,54 @@
         "name": "Lunch",
         "shortDescription": "",
         "longDescription": "",
-        "smallImageUrl": "",
-        "largeImageUrl": "",
-        "customBots": [{}]
+        "smallImageUrl": "https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_smallimage.png",
+        "largeImageUrl": "https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_largeimage.png",
+        "customBots": [
+          {}
+        ]
       },
       "made-up-app-1": {
         "id": "made-up-app-1",
         "name": "Made-up app",
         "developerName": "Made-up maker",
-        "bots": [{"id": "made-up-app-1", "scopes": ["team"]}]
+        "bots": [
+          {
+            "id": "made-up-app-1",
+            "scopes": [
+              "team"
+            ]
+          }
+        ]
       },
       "made-up-hook-4": {
         "id": "made-up-hook-4",
         "name": "Not installed",
-        "customBots": [{"endpointUrl": "https://hooks.example.test/off", "secret": "made-up-token-4"}]
+        "customBots": [
+          {
+            "endpointUrl": "https://hooks.example.test/off",
+            "secret": ""
+          }
+        ]
       },
       "made-up-hook-5": {
         "id": "made-up-hook-5",
         "name": "",
-        "customBots": [{"endpointUrl": "https://hooks.example.test/nameless", "secret": "made-up-token-5"}]
+        "customBots": [
+          {
+            "endpointUrl": "https://hooks.example.test/nameless",
+            "secret": ""
+          }
+        ]
       },
       "made-up-hook-6": {
         "id": "made-up-hook-6",
         "name": "Another team's",
-        "customBots": [{"endpointUrl": "https://hooks.example.test/other", "secret": "made-up-token-6"}]
+        "customBots": [
+          {
+            "endpointUrl": "https://hooks.example.test/other",
+            "secret": ""
+          }
+        ]
       }
     }
   }

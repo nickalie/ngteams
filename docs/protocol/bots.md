@@ -262,13 +262,13 @@ Its manifest has `customBots` and no `bots`. All routes are on the account's mid
 
 | Step | Method | Path | Body | Answer |
 |---|---|---|---|---|
-| list | `POST` | `beta/teams/apps/aggregatedEntitlements?appbarview=userpinned` (the team's apps read) | the team ids | the team's entitlements (`id`, `state`) and the definitions by app id; a webhook is a definition with `customBots` |
+| list | `POST` | `beta/teams/apps/aggregatedEntitlements?appbarview=userpinned` (the team's apps read) | the team ids | the team's entitlements (a webhook's: `id`, `state` `Installed`, `installedVersion` `1`, `installerIdentity`) and the definitions by app id; a webhook is a definition with `customBots` |
 | create 1 | `GET` | chat service `v1/threads/<team>/members/28:<interceptor bot>` | none | 404 when Teams' interceptor bot is not on the team |
 | create 2 | `PUT` | `beta/teams/<team>/bulkUpdateRoledMembers?allowBotsInChannel=true` | `{"users": [{"mri": "28:<interceptor bot>", "role": 1}], "groupId": "<group>"}` | only when step 1 says the bot is not on the team |
 | create 3 | `POST`, `PUT` | async gateway `v1/objects/`, then `v1/objects/<object>/content/imgpsh` | `{"type": "pish/image", "permissions": {"<team>": ["read"]}, "sharingMode": "Unknown"}`, then the PNG | only with a picture; the webhook's picture is the object's `imgo` view |
-| create 4 | `POST` | `beta/teams/<team>/apps/definitions` | the manifest below, with `"id": ""` and `"secret": ""` | the new definition: the service makes its `id` and `customBots[0].secret`, the token |
-| change | `PUT` | `beta/teams/<team>/apps/definitions/<id>` | the whole manifest, with the webhook's id and its current token as `secret` | not used: the client reads the list again |
-| remove | `DELETE` | `beta/teams/<team>/apps/entitlements/<id>` | none | as for any team app |
+| create 4 | `POST` | `beta/teams/<team>/apps/definitions` | the manifest below, with `"id": ""` and `"secret": ""` | 201, `{"value": <the definition>, "type": "…AppDefinition"}`: the service makes the `id` and `customBots[0].secret`, the token |
+| change | `PUT` | `beta/teams/<team>/apps/definitions/<id>` | the whole manifest, with the webhook's id and an empty `secret`, as the list gives it; without a new picture, both image URLs are the list's `largeImageUrl` | 200 with no body; the token stays |
+| remove | `DELETE` | `beta/teams/<team>/apps/entitlements/<id>` | none | 200 with no body, as for any team app; the interceptor bot stays on the team |
 
 The interceptor bot is one Microsoft bot for all of production. The web client takes its id from its settings
 (`outgoingWebhookConstants.interceptorBotMri`) and adds it to the team as an owner before the first webhook.
@@ -283,20 +283,40 @@ The manifest of a create and a change:
  "customBots": [{"endpointUrl": "<callback URL>", "secret": ""}]}
 ```
 
-A webhook in the list gives its name (`name`), its description (`longDescription`), its picture (`largeImageUrl`), its
-address (`customBots[0].endpointUrl`) and its token (`customBots[0].secret`). The web client shows the address and the
-token only to those who may manage the team's apps. Whether the service sends `customBots` to a member is not captured.
-
-**Not captured:** the envelope of the create's answer (the create was held; the client reads the definition at the
-top level or under `value`), a webhook in the list, its change and its removal in the UI, the mention of a webhook in a
-message and the sender of its replies. The lab team has no webhook, and the run made none.
+A webhook in the list gives its name (`name`), its description (`longDescription`), its picture (`largeImageUrl`) and,
+to an owner, its address (`customBots[0].endpointUrl`). The list never gives the token: `customBots[0].secret` is empty,
+also for the owner who made the webhook. A webhook without a picture has Teams' placeholder there,
+`https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_largeimage.png`. The same file is on
+`statics.teams.cdn.office.net`, where ngteams reads it.
 
 A failed create or change shows one text, "Error submitting webhook!". Teams has no text of its own for a name that
 the team already has.
 
-The mention of a webhook (not captured): ngteams writes an ordinary mention in the message's `properties.mentions`,
-with `mri` `28:<id>`, and reads its replies from `28:<id>`, with the webhook's name as `imdisplayname`, in the thread of
-the post. The web client lists a webhook in the @mention suggestions of a standard channel only.
+**Not captured:** what a member who is not an owner gets in `customBots`, and a webhook with a picture in the create's
+answer and in the list.
+
+### The mention and the reply (captured)
+
+The web client lists a webhook in the @mention suggestions of a standard channel, with its description under its name.
+The message names the webhook by its bare id (no `28:`), and it does so in two properties, each a JSON string of a list:
+
+- `properties.onbehalfof` has the webhook: `itemid` (the number of the mention's span in the content), `mri` (the bare
+  id), `mentionType` `webhook` and `displayName`. Without a webhook it is null.
+- `properties.mentions` has the interceptor bot in the webhook's place: `mri` `28:<interceptor bot>`, `mentionType`
+  `webhook`, the webhook's name as `displayName`, and the `itemid` after the span's (`1` for the only mention).
+
+The content has the usual mention span with the webhook's name. A post and a reply in a thread are the same. The
+service gives both properties back; the `itemid` in `mentions` is then a number, the one in `onbehalfof` stays a string.
+
+The reply comes from the interceptor bot (`28:<interceptor bot>`), not from an id of the webhook, in the thread of the
+post. Its `imdisplayname` is "Custom bot". Its `properties.onbehalfof` is a list (not a string) with the webhook's
+`itemid` 0, bare id and name, and `properties.botMetadata.replyToId` is the post. It has no `mentions`. Teams shows the
+sender as "Outgoing Webhook", the name of the catalogue app that has the interceptor bot, with that app's icon and no
+"App" mark. The captured service did not answer, so the text was "Sorry, there was a problem encountered with your
+request", about two seconds after the post.
+
+**Not captured:** the numbers of several mentions in one message, and a reply of a service that answers. ngteams numbers
+the spans in their order and then the interceptor bot's entries, one for each webhook.
 
 ### The client
 
@@ -305,11 +325,13 @@ an own server while its authz names `outgoingWebhookService`). Manage team > App
 "Upload an app" with a menu, and its row "Create an outgoing webhook" opens Teams' dialog (captured): the intro text,
 Name, Callback URL (HTTPS only, else "Not a valid URL") and Description, all three required, and an optional picture
 (PNG only, at most 30 KB). Create stays off until the three fields are good. After a create, the token shows once,
-with "Copy to clipboard". The tab lists the team's webhooks after its apps. For an owner, a webhook has Edit ("Edit an
-outgoing webhook", Save) and Remove, which asks first (own design: not captured). A list read makes each webhook a
-known bot for the run, so the mention picker of the team's standard channels offers it (not of its private or shared
-channels), only on an own server: on Microsoft's cloud, the webhook's bot MRI is not captured
-(`teams_core::Capabilities::webhook_mentions`). A create whose answer gives no id or token still closes the dialog, and
-the list read that follows shows the webhook. A mention of it is a bot's mention (`mentionType` `bot`) with the webhook's id as `appId` (own design). Its
-replies show its name, its picture and an "App" mark. A card in a reply shows as any bot's card.
+in a dialog of its own ("Congratulations! Your new webhook is nearly ready.") with "Copy to clipboard". The tab lists the
+team's webhooks among its apps, by name, each with "Outgoing webhook" under its name. For an owner, a click on the row
+opens "Edit an outgoing webhook" (Save), and the row's menu has Remove alone, which asks "Are you sure you want to remove
+<name>?" (captured). The mention picker of the team's standard channels offers the webhooks (not of its private or shared
+channels), each with its picture and its description. Teams' picker draws a common avatar in place of the picture. A
+create whose answer gives no id or token still closes the dialog, and the list read that follows shows the webhook.
+
+On an own server, a reply comes from `28:<webhook id>` (own design). It shows the webhook's name, its picture and an
+"App" mark. A card in a reply shows as any bot's card.
 

@@ -602,9 +602,30 @@ impl Message {
 
     /// `properties.mentions`, read as a JSON string (as captured, sent and read back: `docs/protocol/chat.md`) or as a
     /// list (the bundle's reader takes both; not seen). An entry of another form makes it all [`Field::Unknown`].
+    ///
+    /// An outgoing webhook is mentioned on behalf of the interceptor bot: in place of that bot's entries the list has
+    /// the webhooks' own (`properties.onbehalfof`), each with the webhook's bare id and its span's `itemid`. A webhook's
+    /// reply also has `onbehalfof`, but no such mention, so it mentions nobody.
     #[must_use]
     pub fn mentions(&self) -> Field<Vec<Mention>> {
-        json_list(self.properties.get("mentions"))
+        let mut mentions = match json_list::<Mention>(self.properties.get("mentions")) {
+            Field::Known(mentions) => mentions,
+            other => return other,
+        };
+        let intercepted = |mention: &Mention| {
+            mention.kind == MentionKind::Webhook && mention.mri.as_deref() == Some(crate::INTERCEPTOR_BOT)
+        };
+        if mentions.iter().any(intercepted)
+            && let Field::Known(webhooks) = json_list::<Mention>(self.properties.get("onbehalfof"))
+        {
+            mentions.retain(|mention| !intercepted(mention));
+            mentions.extend(
+                webhooks
+                    .into_iter()
+                    .filter(|webhook| webhook.kind == MentionKind::Webhook),
+            );
+        }
+        Field::Known(mentions)
     }
 
     /// `properties.qtdMsgs`, the messages this one quotes: a JSON string as sent, a list as read back.
@@ -845,6 +866,8 @@ pub enum MentionKind {
     Tag,
     Channel,
     Team,
+    /// An outgoing webhook, by its bare id ([`Message::mentions`]).
+    Webhook,
     /// Any other (the bundle also names `community`, `nearby`, `share-contact`), as it came; empty when there was none.
     Unknown(String),
 }
@@ -859,6 +882,7 @@ impl MentionKind {
             Self::Tag => "tag",
             Self::Channel => "channel",
             Self::Team => "team",
+            Self::Webhook => "webhook",
             Self::Unknown(text) => text,
         }
     }
@@ -879,6 +903,7 @@ impl From<String> for MentionKind {
             "tag" => Self::Tag,
             "channel" => Self::Channel,
             "team" => Self::Team,
+            "webhook" => Self::Webhook,
             _ => Self::Unknown(text),
         }
     }

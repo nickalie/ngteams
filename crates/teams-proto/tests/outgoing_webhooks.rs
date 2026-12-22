@@ -21,6 +21,14 @@ fn listed() -> Vec<OutgoingWebhook> {
     OutgoingWebhook::team_apps_answer(TEAM, LIST.as_bytes())
 }
 
+/// The first listed webhook with its token, as an older own server lists it for an owner.
+fn with_token() -> OutgoingWebhook {
+    OutgoingWebhook {
+        token: Some(SecurityToken::new(TOKEN)),
+        ..listed()[0].clone()
+    }
+}
+
 fn form() -> WebhookForm {
     WebhookForm {
         name: "Build bot".to_owned(),
@@ -46,7 +54,7 @@ fn the_list_is_the_team_s_installed_apps_with_custom_bots_by_name() {
     assert_eq!(build.description, "Tells the team the state of a build.");
     assert!(build.can_manage);
     assert_eq!(build.callback_url.as_deref(), Some("https://hooks.example.test/build"));
-    assert_eq!(build.token.as_ref().map(SecurityToken::as_str), Some(TOKEN));
+    assert_eq!(build.token, None, "Teams gives an owner an empty secret");
     assert_eq!(
         build.picture_url.as_deref(),
         Some("https://us-api.asm.skype.com/v1/objects/0-wus-d1-made-up-picture-1/views/imgo")
@@ -54,12 +62,18 @@ fn the_list_is_the_team_s_installed_apps_with_custom_bots_by_name() {
 }
 
 #[test]
-fn a_definition_without_the_address_or_the_token_is_a_webhook_no_one_here_manages() {
+fn a_definition_without_the_address_is_a_webhook_no_one_here_manages() {
     let lunch = &listed()[1];
     assert!(!lunch.can_manage);
     assert_eq!(lunch.callback_url, None);
     assert_eq!(lunch.token, None);
-    assert_eq!(lunch.picture_url, None, "an empty image URL is no picture");
+    assert_eq!(
+        lunch.picture_url.as_deref(),
+        Some("https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_largeimage.png")
+    );
+    let plain = json!({"id": HOOK, "name": "Plain", "largeImageUrl": "", "customBots": [{}]});
+    let plain = OutgoingWebhook::of_definition(TEAM, &plain).expect("a webhook");
+    assert_eq!(plain.picture_url, None, "an empty image URL is no picture");
     assert!(OutgoingWebhook::team_apps_answer(TEAM, b"not json").is_empty());
     assert!(OutgoingWebhook::team_apps_answer(TEAM, b"{}").is_empty());
     let bare: Value = serde_json::from_str(LIST).unwrap_or_default();
@@ -73,7 +87,7 @@ fn a_definition_without_the_address_or_the_token_is_a_webhook_no_one_here_manage
 
 #[test]
 fn a_webhooks_debug_leaves_its_address_and_token_out() {
-    let shown = format!("{:?}", listed()[0]);
+    let shown = format!("{:?}", with_token());
     assert!(
         !shown.contains("hooks.example.test") && !shown.contains(TOKEN),
         "{shown}"
@@ -81,7 +95,7 @@ fn a_webhooks_debug_leaves_its_address_and_token_out() {
 }
 
 #[test]
-fn the_create_answer_gives_the_id_and_the_token_at_the_top_or_under_value() {
+fn the_create_answer_gives_the_id_and_the_token_under_value_or_at_the_top() {
     let manifest = WebhookManifest::new_webhook(&form(), "");
     let created = manifest.created(TEAM, CREATED.as_bytes()).expect("a created webhook");
     assert_eq!(created.webhook.id, "made-up-hook-3");
@@ -100,10 +114,8 @@ fn the_create_answer_gives_the_id_and_the_token_at_the_top_or_under_value() {
         "the token never reaches a log: {shown}"
     );
 
-    let definition: Value = serde_json::from_str(CREATED).unwrap_or_default();
-    let wrapped = json!({ "value": definition });
-    let under_value = manifest.created(TEAM, wrapped.to_string().as_bytes());
-    assert_eq!(under_value, Some(created));
+    let at_top = manifest.created(TEAM, definition_created().to_string().as_bytes());
+    assert_eq!(at_top, Some(created), "as an older own server answers");
 
     let sparse = json!({"id": "made-up-hook-7", "customBots": [{"secret": "made-up-token-7"}]});
     let filled = manifest
@@ -116,10 +128,16 @@ fn the_create_answer_gives_the_id_and_the_token_at_the_top_or_under_value() {
     );
 }
 
+/// The definition in the create's answer.
+fn definition_created() -> Value {
+    let answer: Value = serde_json::from_str(CREATED).unwrap_or_default();
+    answer["value"].clone()
+}
+
 #[test]
 fn a_create_answer_without_an_id_or_a_token_is_none() {
     let manifest = WebhookManifest::new_webhook(&form(), "");
-    let definition: Value = serde_json::from_str(CREATED).unwrap_or_default();
+    let definition = definition_created();
     let mut no_token = definition.clone();
     no_token["customBots"][0]["secret"] = json!("");
     let mut no_id = definition.clone();
@@ -191,9 +209,8 @@ fn a_new_definition_is_posted_with_an_empty_id_and_secret() {
 }
 
 #[test]
-fn an_edit_puts_the_whole_definition_with_the_current_token() {
-    let hook = &listed()[0];
-    let manifest = WebhookManifest::changed(hook, &form(), "").expect("the list gave the token");
+fn an_edit_puts_the_whole_definition_with_the_secret_as_listed() {
+    let manifest = WebhookManifest::changed(&listed()[0], &form(), "");
     let change = TeamWrite::WebhookDefinition {
         team: TEAM.to_owned(),
         manifest,
@@ -205,13 +222,12 @@ fn an_edit_puts_the_whole_definition_with_the_current_token() {
     );
     assert_eq!(
         change.body(),
-        Some(manifest_body(HOOK, "", TOKEN)),
+        Some(manifest_body(HOOK, "", "")),
         "no picture: empty image URLs"
     );
     assert_eq!(
-        WebhookManifest::changed(&listed()[1], &form(), ""),
-        None,
-        "no edit without the token"
+        WebhookManifest::changed(&with_token(), &form(), "").body(),
+        manifest_body(HOOK, "", TOKEN)
     );
 }
 
@@ -289,7 +305,7 @@ fn a_forms_and_a_manifests_debug_leave_the_address_the_token_and_the_picture_out
         !shown.contains("hooks.example.test") && !shown.contains("137"),
         "{shown}"
     );
-    let manifest = WebhookManifest::changed(&listed()[0], &form, "").expect("a token");
+    let manifest = WebhookManifest::changed(&with_token(), &form, "");
     let shown = format!("{manifest:?}");
     assert!(
         !shown.contains("hooks.example.test") && !shown.contains(TOKEN),
@@ -298,7 +314,7 @@ fn a_forms_and_a_manifests_debug_leave_the_address_the_token_and_the_picture_out
 }
 
 #[test]
-fn a_webhook_is_an_app_whose_bot_people_mention_in_the_teams_channels() {
+fn a_webhook_is_an_app_whose_bot_answers_in_the_teams_channels() {
     let hooks = listed();
     let app = hooks[0].app();
     assert_eq!(app.app.id, HOOK);
@@ -313,7 +329,11 @@ fn a_webhook_is_an_app_whose_bot_people_mention_in_the_teams_channels() {
     assert_eq!(app.definition.mentionable_bot(false), None, "not in group chats");
     assert_eq!(app.definition.personal_bot(), None);
     assert_eq!(app.definition.large_image_url(), hooks[0].picture_url.as_deref());
-    assert_eq!(hooks[1].app().definition.large_image_url(), None);
+    let plain = OutgoingWebhook {
+        picture_url: None,
+        ..hooks[0].clone()
+    };
+    assert_eq!(plain.app().definition.large_image_url(), None);
     let shown = format!("{:?}", app.definition);
     assert!(!shown.contains(TOKEN), "{shown}");
     let other = OutgoingWebhook {

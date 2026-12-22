@@ -6,12 +6,12 @@
 //! - **A create** ([`crate::TeamWrite::CreateOutgoingWebhook`]) is four steps: the interceptor bot's membership read
 //!   ([`InterceptorMember`]), its add when it is not on the team ([`crate::TeamWrite::AddWebhookInterceptor`]), the
 //!   picture's AMS object and bytes ([`crate::CreateWebhookPicture`], [`crate::UploadPicture`]), and the definition
-//!   ([`crate::TeamWrite::WebhookDefinition`] with an empty id). The answer gives the id and the security token once.
-//! - **An edit** ([`crate::TeamWrite::ChangeOutgoingWebhook`]) puts the whole definition again, with the current token.
+//!   ([`crate::TeamWrite::WebhookDefinition`] with an empty id). The answer gives the definition under `value`, with
+//!   the id and, this one time, the security token.
+//! - **An edit** ([`crate::TeamWrite::ChangeOutgoingWebhook`]) puts the whole definition again. The list gives an owner
+//!   the address and an empty token, and the edit sends the token back as the list gave it. The answer has no body.
 //! - **A remove** is the team app's removal ([`crate::TeamWrite::RemoveApp`]).
-//!
-//! The create answer's envelope is not captured: [`WebhookManifest::created`] reads the definition at the top level or
-//! under `value`.
+//! - **A mention** names the webhook by its bare id, on behalf of the interceptor bot ([`crate::MessageText`]).
 
 use serde_json::{Map, Value, json};
 
@@ -62,19 +62,20 @@ pub(crate) fn custom_bot(definition: &Value) -> Option<&Value> {
 #[derive(Clone, PartialEq, Eq)]
 pub struct OutgoingWebhook {
     pub id: String,
-    /// `28:<id>`: who its replies come from and who a mention of it names. Not captured.
+    /// `28:<id>`: who its replies come from on an own server. On Microsoft's cloud they come from [`INTERCEPTOR_BOT`].
     pub mri: String,
     /// The team's thread.
     pub team: String,
     pub name: String,
     pub description: String,
-    /// Whether the account may change it: the read gave its address and its token.
+    /// Whether the account may change it: the read gave its address.
     pub can_manage: bool,
     /// Its address (`customBots[0].endpointUrl`), when the read gave it.
     pub callback_url: Option<String>,
     /// Its picture, an AMS image URL (`largeImageUrl`), when it has one.
     pub picture_url: Option<String>,
-    /// Its security token (`customBots[0].secret`), when the read gave it: an edit sends it back.
+    /// Its security token (`customBots[0].secret`), when the read gave it: an edit sends it back. Microsoft's cloud
+    /// gives an empty one, read as none.
     pub token: Option<SecurityToken>,
 }
 
@@ -102,7 +103,7 @@ impl OutgoingWebhook {
             description: text(definition, "longDescription")
                 .or_else(|| text(definition, "shortDescription"))
                 .unwrap_or_default(),
-            can_manage: callback_url.is_some() && token.is_some(),
+            can_manage: callback_url.is_some(),
             picture_url: text(definition, "largeImageUrl").or_else(|| text(definition, "smallImageUrl")),
             callback_url,
             token,
@@ -136,7 +137,7 @@ impl OutgoingWebhook {
         hooks
     }
 
-    /// It as an app whose bot (`28:<id>`) the team's people mention in its channels; its definition keeps
+    /// It as an app whose bot (`28:<id>`) answers in the team's channels; its definition keeps
     /// `customBots` without the address or the token ([`AppDefinition::is_outgoing_webhook`]) and its picture.
     #[must_use]
     pub fn app(&self) -> StoreApp {
@@ -287,16 +288,19 @@ impl WebhookManifest {
         }
     }
 
-    /// The manifest of `hook` changed to `form`, its picture at `picture_url` (empty for none); `None` when the read
-    /// gave no token, which the edit sends back.
+    /// The manifest of `hook` changed to `form`, its picture at `picture_url` (empty for none). Its secret is the
+    /// token as the read gave it, empty for none.
     #[must_use]
-    pub fn changed(hook: &OutgoingWebhook, form: &WebhookForm, picture_url: &str) -> Option<Self> {
-        let token = hook.token.as_ref()?;
-        Some(Self {
+    pub fn changed(hook: &OutgoingWebhook, form: &WebhookForm, picture_url: &str) -> Self {
+        Self {
             id: hook.id.clone(),
-            secret: token.as_str().to_owned(),
+            secret: hook
+                .token
+                .as_ref()
+                .map(|token| token.as_str().to_owned())
+                .unwrap_or_default(),
             ..Self::new_webhook(form, picture_url)
-        })
+        }
     }
 
     /// The body, as the web client sends it.
@@ -320,8 +324,8 @@ impl WebhookManifest {
         })
     }
 
-    /// The webhook of `team` that the create's answer `body` makes, with its token: the answer's definition at the top
-    /// level or under `value`, a field it leaves out taken from this manifest. `None` without an id or a token.
+    /// The webhook of `team` that the create's answer `body` makes, with its token: the answer's definition under
+    /// `value`, or at the top level as an older own server gives it, a field it leaves out taken from this manifest. `None` without an id or a token.
     #[must_use]
     pub fn created(&self, team: &str, body: &[u8]) -> Option<CreatedWebhook> {
         let answer = serde_json::from_slice::<Value>(body).ok()?;

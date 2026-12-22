@@ -16,7 +16,9 @@
 //!   the one after a mention; a mention of everyone in a group chat in the same form, its MRI the chat's id and its
 //!   `mentionType` `everyone` (`mention-everyone.json`, captured in `abc-everyone` on 2026-10-29); a bot's mention in
 //!   the same form, its MRI `28:<bot id>`, its `mentionType` `bot` and its app's id as `appId` (the web bundle's
-//!   shape, no capture yet: `docs/protocol/chat.md`, "Mentions");
+//!   shape, no capture yet: `docs/protocol/chat.md`, "Mentions"); an outgoing webhook's mention in the same span, its
+//!   MRI the webhook's bare id, its entry in `properties.onbehalfof` and, in `properties.mentions`, one of the
+//!   interceptor bot after the text's own (`mention-webhook.json`);
 //! - a picture sent to the media service (`crate::ams::sent_picture`: itemtype `AMSImage`, its `imgo` view on an AMS
 //!   host, `itemid` its object) as the web client writes a pasted picture, its object in the post's `amsreferences`
 //!   ([`MessageText::pictures`]); any other image is refused.
@@ -71,8 +73,8 @@ pub enum ComposeError {
     #[error("the mention {0:?} is there twice")]
     RepeatedMention(String),
     /// A mention of anyone but a work account (`8:orgid:<object id>`), everyone in a group chat (the chat's id) or a
-    /// bot whose app is given (`28:<bot id>`, [`MessageText::new_with_bots`]).
-    #[error("a mention of {0}, which isn't a work account, a group chat or a bot with its app")]
+    /// bot whose app is given (`28:<bot id>`, [`MessageText::new_with_bots`]) or an outgoing webhook (its bare id).
+    #[error("a mention of {0}, which isn't a work account, a group chat, a webhook or a bot with its app")]
     NotAPerson(Mri),
     /// An image that isn't a picture sent to the media service for this message ([`crate::ams::sent_picture`]).
     #[error("an image can't be sent in a message's text")]
@@ -118,6 +120,8 @@ pub struct MessageText {
     pictures: Vec<String>,
     html: String,
     mentions: Vec<Value>,
+    /// The entries of the webhooks it mentions (`properties.onbehalfof`).
+    webhooks: Vec<Value>,
     quoted: Vec<Value>,
     participants: BTreeSet<Mri>,
     everyone: BTreeSet<String>,
@@ -231,7 +235,7 @@ impl MessageText {
                     return Err(ComposeError::NotAPerson(mri));
                 };
                 bots.insert(mri.clone(), app.clone());
-            } else if !is_work_account(&mri) && !is_group_chat_id(mri.as_str()) {
+            } else if !is_work_account(&mri) && !is_group_chat_id(mri.as_str()) && !is_webhook(&mri) {
                 return Err(ComposeError::NotAPerson(mri));
             }
             if table.insert(item_id.clone(), mri).is_some() {
@@ -249,9 +253,11 @@ impl MessageText {
         if render.html.len() > MAX_CONTENT {
             return Err(ComposeError::TooLong);
         }
+        render.intercept_webhooks();
         let Render {
             html,
             mentions,
+            webhooks,
             quoted,
             participants,
             everyone,
@@ -270,6 +276,7 @@ impl MessageText {
             pictures,
             html,
             mentions,
+            webhooks,
             quoted,
             participants,
             everyone,
@@ -476,6 +483,11 @@ impl MessageText {
     /// `properties.mentions` as sent: a JSON string of the mention entries.
     pub(crate) fn mentions_property(&self) -> String {
         Value::Array(self.mentions.clone()).to_string()
+    }
+
+    /// `properties.onbehalfof` as sent: a JSON string of the entries of the webhooks it mentions; `None` with none.
+    pub(crate) fn onbehalfof_property(&self) -> Option<String> {
+        (!self.webhooks.is_empty()).then(|| Value::Array(self.webhooks.clone()).to_string())
     }
 
     /// `properties.links` as sent: a JSON string of a list with the entry of the text's first web link, outside a
@@ -694,6 +706,16 @@ fn bot_entry(index: usize, bot: &Mri, app: &str, name: &str) -> Value {
     entry
 }
 
+/// A mentioned webhook's entry in `properties.onbehalfof`, as captured: its bare id, no `@type`.
+fn webhook_entry(index: usize, webhook: &Mri, name: &str) -> Value {
+    json!({
+        "itemid": index.to_string(),
+        "mri": webhook.as_str(),
+        "mentionType": MentionKind::Webhook.as_str(),
+        "displayName": name,
+    })
+}
+
 /// A work account's MRI: `8:orgid:` and an object id (hex digits and dashes).
 fn is_work_account(mri: &Mri) -> bool {
     mri.as_str().strip_prefix("8:orgid:").is_some_and(is_guid_like)
@@ -702,6 +724,19 @@ fn is_work_account(mri: &Mri) -> bool {
 /// A bot's MRI: `28:` and its id (hex digits and dashes).
 fn is_bot(mri: &Mri) -> bool {
     mri.as_str().strip_prefix("28:").is_some_and(is_guid_like)
+}
+
+/// What a mention names an outgoing webhook by: its bare id, a GUID.
+fn is_webhook(mri: &Mri) -> bool {
+    let id = mri.as_str();
+    id.len() == 36
+        && id.bytes().enumerate().all(|(at, byte)| {
+            if matches!(at, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
 }
 
 fn is_guid_like(id: &str) -> bool {
@@ -726,6 +761,7 @@ struct Render<'a> {
     places: &'a BTreeMap<String, MentionedPlace>,
     html: String,
     mentions: Vec<Value>,
+    webhooks: Vec<Value>,
     used: BTreeSet<&'a str>,
     quoted: Vec<Value>,
     participants: BTreeSet<Mri>,
@@ -757,6 +793,7 @@ impl<'a> Render<'a> {
             places,
             html: String::new(),
             mentions: Vec::new(),
+            webhooks: Vec::new(),
             used: BTreeSet::new(),
             quoted: Vec::new(),
             participants: BTreeSet::new(),
@@ -977,6 +1014,18 @@ impl<'a> Render<'a> {
         }
     }
 
+    /// Adds the interceptor bot's entry of each mentioned webhook, numbered after the text's mentions. Captured with one
+    /// webhook alone; how Teams numbers several is unknown.
+    fn intercept_webhooks(&mut self) {
+        let bot = Mri::new(crate::INTERCEPTOR_BOT);
+        let first = self.mentions.len() + self.webhooks.len();
+        for (at, webhook) in self.webhooks.iter().enumerate() {
+            let name = webhook["displayName"].as_str().unwrap_or_default();
+            self.mentions
+                .push(mention_entry(first + at, &bot, &MentionKind::Webhook, name));
+        }
+    }
+
     fn mention(&mut self, item_id: &str, name: &str) -> Result<(), ComposeError> {
         let Some((key, mri)) = self.table.get_key_value(item_id) else {
             return Err(ComposeError::UnknownMention(item_id.to_owned()));
@@ -984,7 +1033,7 @@ impl<'a> Render<'a> {
         if !self.used.insert(key.as_str()) {
             return Err(ComposeError::RepeatedMention(item_id.to_owned()));
         }
-        let index = self.mentions.len();
+        let index = self.mentions.len() + self.webhooks.len();
         self.html.push_str(&mention_span(index, name));
         if let Some(place) = self.places.get(key.as_str()) {
             let kind = match place {
@@ -998,6 +1047,9 @@ impl<'a> Render<'a> {
             self.everyone.insert(mri.as_str().to_owned());
         } else if let Some(app) = self.bots.get(mri) {
             self.mentions.push(bot_entry(index, mri, app, name));
+            self.participants.insert(mri.clone());
+        } else if is_webhook(mri) {
+            self.webhooks.push(webhook_entry(index, mri, name));
             self.participants.insert(mri.clone());
         } else {
             self.mentions

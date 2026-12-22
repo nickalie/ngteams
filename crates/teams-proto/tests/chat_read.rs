@@ -1027,6 +1027,30 @@ fn a_mention_kind_or_message_type_this_build_does_not_name_is_kept() -> TestResu
 }
 
 #[test]
+fn a_webhook_s_mention_is_read_by_the_webhook_s_id_and_its_reply_mentions_nobody() -> TestResult {
+    let fixture = include_str!("../../../tests/fixtures/chatsvc/mention-webhook.json")
+        .replace("28:<guid:interceptor>", teams_proto::INTERCEPTOR_BOT)
+        .replace("<guid:webhook>", "00000000-0000-4000-8000-0000000b0001");
+    let fixture: Value = serde_json::from_str(&fixture)?;
+    let post = message(&fixture["read"])?;
+    let mentions = post.mentions().known().ok_or("a list of mentions")?;
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].kind, MentionKind::Webhook);
+    assert_eq!(mentions[0].item_id, "0");
+    assert_eq!(mentions[0].mri.as_deref(), Some("00000000-0000-4000-8000-0000000b0001"));
+
+    let mut unread = fixture["read"].clone();
+    unread["properties"]["onbehalfof"] = json!("not a list");
+    let unread = message(&unread)?.mentions().known().ok_or("a list of mentions")?;
+    assert_eq!(unread[0].mri.as_deref(), Some(teams_proto::INTERCEPTOR_BOT));
+
+    let reply = message(&fixture["reply"])?;
+    assert_eq!(reply.sender(), Some(teams_proto::INTERCEPTOR_BOT));
+    assert_eq!(reply.mentions(), Field::Absent);
+    Ok(())
+}
+
+#[test]
 fn a_segment_time_in_a_form_no_capture_showed_is_unknown() -> TestResult {
     let page = page_of(&json!({"messages": [], "_metadata": {"lastCompleteSegmentEndTime": null}}))?;
     assert_eq!(page.last_complete_segment_end(), Field::Unknown(Value::Null));

@@ -72,6 +72,13 @@ fn the_definition_s_cdn_forms_make_a_read_of_the_same_path_and_version() {
         assert_eq!(read.service(), Service::StaticAppPictures, "{statics}");
         assert_ne!(read.endpoint().segments()[0], "teamsappdata");
     }
+    // a webhook's placeholder, which the apps read names on another host
+    let file = "evergreen-assets/apps/placeholder_largeimage.png";
+    let placeholder = AppPicture::of(&format!("https://statics.teams.microsoft.com/{file}")).unwrap();
+    assert_eq!(
+        Some(placeholder),
+        AppPicture::of(&format!("https://{STATIC_APP_PICTURES_HOST}/{file}"))
+    );
     // the cache's key names the host, path and version
     assert_ne!(
         AppPicture::of(&evergreen()).unwrap().key(),
@@ -83,6 +90,7 @@ fn the_definition_s_cdn_forms_make_a_read_of_the_same_path_and_version() {
 fn any_other_url_makes_no_read() {
     for other in [
         // another host, scheme, port, user or fragment
+        format!("https://statics.teams.microsoft.com/app-assets/{APP}_largeImage.png"),
         format!("https://cdn.example.test/teamsappdata/evergreen-assets/apps/{APP}_largeImage.png"),
         format!("https://res.cdn.office.net.example.test/teamsappdata/apps/{APP}_largeImage.png"),
         format!("http://res.cdn.office.net/teamsappdata/apps/{APP}_largeImage.png"),

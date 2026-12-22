@@ -1,0 +1,75 @@
+{
+  "_synthetic": "Written synthetic-from-capture, made-up values: a's channel post that mentions an outgoing webhook picked from the web client's mention picker (team-manage run of 2026-12-22, read locally), the same post as read back, and the interceptor bot's reply on behalf of the webhook. <guid:interceptor> stands for the id of Teams' interceptor bot; <guid:a>, <guid:webhook> and every other id, name and text is made up. See docs/protocol/bots.md, 'Outgoing webhooks'.",
+  "request": {
+    "method": "POST",
+    "path": "/api/chatsvc/<region>/v1/users/ME/conversations/19%3Amade-up-plans%40thread.tacv2/messages",
+    "body": {
+      "id": "-1",
+      "type": "Message",
+      "conversationid": "19:made-up-plans@thread.tacv2",
+      "conversationLink": "blah/19:made-up-plans@thread.tacv2",
+      "from": "8:orgid:<guid:a>",
+      "fromUserId": "8:orgid:<guid:a>",
+      "composetime": "2026-01-01T00:04:00.000Z",
+      "originalarrivaltime": "2026-01-01T00:04:00.000Z",
+      "content": "<p><readonly class=\"skipProofing\" itemtype=\"http://schema.skype.com/Mention\" spellcheck=\"false\"><span itemtype=\"http://schema.skype.com/Mention\" itemscope itemid=\"0\">Build bot</span></readonly>a made-up command</p>",
+      "messagetype": "RichText/Html",
+      "contenttype": "Text",
+      "imdisplayname": "Lab A",
+      "clientmessageid": "8888888888888888888",
+      "callId": "",
+      "state": 0,
+      "version": "0",
+      "amsreferences": [],
+      "properties": {
+        "importance": "",
+        "subject": "",
+        "title": "",
+        "cards": "[]",
+        "links": "[]",
+        "mentions": "[{\"@type\":\"http://schema.skype.com/Mention\",\"itemid\":\"1\",\"mri\":\"28:<guid:interceptor>\",\"mentionType\":\"webhook\",\"displayName\":\"Build bot\"}]",
+        "onbehalfof": "[{\"itemid\":\"0\",\"mri\":\"<guid:webhook>\",\"mentionType\":\"webhook\",\"displayName\":\"Build bot\"}]",
+        "files": "[]",
+        "policyViolation": null,
+        "formatVariant": "TEAMS"
+      },
+      "crossPostChannels": []
+    }
+  },
+  "read": {
+    "id": "1767225840000",
+    "type": "Message",
+    "conversationid": "19:made-up-plans@thread.tacv2",
+    "from": "https://teams.example.test/v1/users/ME/contacts/8:orgid:<guid:a>",
+    "messagetype": "RichText/Html",
+    "imdisplayname": "Lab A",
+    "content": "<p><span itemtype=\"http://schema.skype.com/Mention\" itemscope=\"\" itemid=\"0\">Build bot</span>a made-up command</p>",
+    "properties": {
+      "mentions": "[{\"@type\":\"http://schema.skype.com/Mention\",\"itemid\":1,\"mri\":\"28:<guid:interceptor>\",\"mentionType\":\"webhook\",\"displayName\":\"Build bot\"}]",
+      "onbehalfof": "[{\"itemid\":\"0\",\"mri\":\"<guid:webhook>\",\"mentionType\":\"webhook\",\"displayName\":\"Build bot\"}]"
+    }
+  },
+  "reply": {
+    "id": "1767225842000",
+    "type": "Message",
+    "conversationid": "19:made-up-plans@thread.tacv2",
+    "from": "https://teams.example.test/v1/users/ME/contacts/28:<guid:interceptor>",
+    "messagetype": "RichText/Html",
+    "imdisplayname": "Custom bot",
+    "content": "<p>a made-up answer</p>",
+    "properties": {
+      "onbehalfof": [
+        {
+          "itemid": 0,
+          "mentionType": "webhook",
+          "mri": "<guid:webhook>",
+          "displayName": "Build bot"
+        }
+      ],
+      "botMetadata": {
+        "replyToId": "1767225840000"
+      },
+      "s2spartnername": "SMBA"
+    }
+  }
+}

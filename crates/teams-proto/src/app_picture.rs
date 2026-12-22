@@ -21,6 +21,10 @@ pub const APP_PICTURES_PATH: &str = "teamsappdata";
 /// Teams' static CDN host, where older definitions' pictures lie ([`Service::StaticAppPictures`]).
 pub const STATIC_APP_PICTURES_HOST: &str = "statics.teams.cdn.office.net";
 
+/// The host a team's apps read gives for the placeholder of an outgoing webhook without a picture: the same files as
+/// [`STATIC_APP_PICTURES_HOST`], where they are read.
+const PLACEHOLDER_HOST: &str = "statics.teams.microsoft.com";
+
 /// The most path segments taken (the longest captured had 9 under the folder).
 const MAX_SEGMENTS: usize = 16;
 /// The longest segment taken.
@@ -41,7 +45,7 @@ pub struct AppPicture {
 impl AppPicture {
     /// The read of the picture a definition's `largeImageUrl` names: `https`, no port, user info or fragment, either
     /// `res.cdn.office.net/teamsappdata/…` or `statics.teams.cdn.office.net/app-assets/…` or
-    /// `…/evergreen-assets/apps/…`; each segment ASCII letters, digits, `-`, `_`, `.`, `+` and `=` (not `.` or `..`),
+    /// `…/evergreen-assets/apps/…` (the latter also on `statics.teams.microsoft.com`); each segment ASCII letters, digits, `-`, `_`, `.`, `+` and `=` (not `.` or `..`),
     /// the last a `.png`, `.jpg` or `.jpeg` (any case); no query, or `v=<version>` alone (letters, digits, `.`, `-`,
     /// `_`). `None` for anything else.
     #[must_use]
@@ -64,6 +68,7 @@ impl AppPicture {
             (STATIC_APP_PICTURES_HOST, path @ (["app-assets", ..] | ["evergreen-assets", "apps", ..])) => {
                 (Service::StaticAppPictures, path)
             }
+            (PLACEHOLDER_HOST, path @ ["evergreen-assets", "apps", ..]) => (Service::StaticAppPictures, path),
             _ => return None,
         };
         if !path.last().is_some_and(|file| is_picture_file(file)) {

@@ -52,6 +52,8 @@ fn fixture(name: &str) -> TestResult<Value> {
         .replace("<guid:b>", oid(LAB_B))
         .replace("<guid:c>", oid(LAB_C))
         .replace("<guid:x>", oid(OUTSIDER))
+        .replace("28:<guid:interceptor>", teams_proto::INTERCEPTOR_BOT)
+        .replace("<guid:webhook>", BUILD_HOOK)
         .replace("<group>", group_inner());
     Ok(serde_json::from_str(&text)?)
 }
@@ -332,7 +334,7 @@ fn a_mention_must_name_someone_and_be_named_once() {
         "28:bot-service",
         "8:orgid:",
         "8:orgid:not hex",
-        LAB_B.trim_start_matches("8:orgid:"),
+        LAB_B.trim_start_matches("8:orgid:0"),
     ] {
         assert_eq!(
             one(vec![mention("0", "B")], vec![("0", who)]),
@@ -606,7 +608,7 @@ fn recorded(request: &Value) -> TestResult<Sent> {
     })
 }
 
-/// A message body with its JSON-string properties (`mentions`, `links`, `qtdMsgs`) read, so their entries compare key
+/// A message body with its JSON-string properties (`mentions`, `onbehalfof`, `links`, `qtdMsgs`) read, so their entries compare key
 /// for key.
 fn read_listed(mut sent: Sent) -> TestResult<Sent> {
     if let Some(properties) = sent
@@ -615,8 +617,8 @@ fn read_listed(mut sent: Sent) -> TestResult<Sent> {
         .and_then(|body| body.get_mut("properties"))
         .and_then(Value::as_object_mut)
     {
-        for key in ["mentions", "links", "qtdMsgs"] {
-            if let Some(value) = properties.get_mut(key) {
+        for key in ["mentions", "onbehalfof", "links", "qtdMsgs"] {
+            if let Some(value) = properties.get_mut(key).filter(|value| !value.is_null()) {
                 *value = serde_json::from_str(value.as_str().ok_or("not a string")?)?;
             }
         }
@@ -890,6 +892,67 @@ fn a_bot_is_mentioned_only_with_its_app_and_keeps_it_when_stored() -> TestResult
         &apps(POLLS_APP),
     )?;
     assert!(person.bots().is_empty());
+    Ok(())
+}
+
+/// A made-up outgoing webhook, named by its bare id, and the made-up channel of `mention-webhook.json`.
+const BUILD_HOOK: &str = "00000000-0000-4000-8000-0000000b0001";
+const HOOK_CHANNEL: &str = "19:made-up-plans@thread.tacv2";
+
+#[tokio::test]
+async fn a_webhook_s_mention_is_sent_as_the_webhook_fixture() -> TestResult {
+    let text = MessageText::new(
+        rich(vec![Node::Paragraph(vec![
+            mention("h", "Build bot"),
+            run("a made-up command"),
+        ])]),
+        [("h".to_owned(), mri(BUILD_HOOK))],
+    )?;
+    let stored: MessageText = serde_json::from_value(serde_json::to_value(&text)?)?;
+    assert_eq!(stored, text);
+    let request = SendMessage::new(HOOK_CHANNEL, lab_a(), text)
+        .composed_at(NEW_YEAR_MS + 240_000)
+        .with_client_message_id("8888888888888888888");
+
+    let sent = read_listed(sent(ChatWrite::Send(request)).await?)?;
+
+    assert_eq!(
+        sent,
+        read_listed(recorded(&fixture("mention-webhook.json")?["request"])?)?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn webhooks_beside_a_person_keep_their_spans_numbers_and_the_interceptor_comes_after() -> TestResult {
+    let text = MessageText::new(
+        rich(vec![Node::Paragraph(vec![
+            mention("h", "Build bot"),
+            mention("p", "Lab B"),
+            mention("i", "Lunch"),
+        ])]),
+        [
+            ("h".to_owned(), mri(BUILD_HOOK)),
+            ("p".to_owned(), mri(LAB_B)),
+            ("i".to_owned(), mri("00000000-0000-4000-8000-0000000b0002")),
+        ],
+    )?;
+    let sent = read_listed(sent(ChatWrite::Send(SendMessage::new(HOOK_CHANNEL, lab_a(), text))).await?)?;
+    let body = sent.body.ok_or("no body")?;
+    let ids = |property: &str| -> Vec<(String, String)> {
+        let entries = body["properties"][property].as_array().cloned().unwrap_or_default();
+        let field = |entry: &Value, key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+        entries
+            .iter()
+            .map(|entry| (field(entry, "itemid"), field(entry, "mentionType")))
+            .collect()
+    };
+    let pair = |id: &str, kind: &str| (id.to_owned(), kind.to_owned());
+    assert_eq!(ids("onbehalfof"), [pair("0", "webhook"), pair("2", "webhook")]);
+    assert_eq!(
+        ids("mentions"),
+        [pair("1", "person"), pair("3", "webhook"), pair("4", "webhook")]
+    );
     Ok(())
 }
 
