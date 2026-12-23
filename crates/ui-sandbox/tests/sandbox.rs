@@ -119,6 +119,14 @@ fn large_outputs_start_with_both_shells() {
 
 #[test]
 fn the_compositors_render_on_mesa_unless_the_hosts_egl_is_asked_for() {
+    let mesa_installed = ["/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d"]
+        .iter()
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .any(|path| {
+            path.extension() == Some(OsStr::new("json")) && path.file_stem().unwrap().to_string_lossy().contains("mesa")
+        });
     for host_egl in [false, true] {
         let options = SandboxOptions {
             host_egl,
@@ -132,11 +140,8 @@ fn the_compositors_render_on_mesa_unless_the_hosts_egl_is_asked_for() {
             let vendor = environment
                 .split('\0')
                 .find_map(|line| line.strip_prefix("__EGL_VENDOR_LIBRARY_FILENAMES="));
-            if host_egl {
-                assert_eq!(vendor, None);
-            } else {
-                assert!(vendor.is_none_or(|vendor| vendor.contains("mesa")), "{vendor:?}");
-            }
+            assert_eq!(vendor.is_some(), mesa_installed && !host_egl, "{vendor:?}");
+            assert!(vendor.is_none_or(|vendor| vendor.contains("mesa")), "{vendor:?}");
         }
         let png = sandbox.screenshot("egl.png", false).unwrap();
         assert_eq!(image::open(png).unwrap().to_rgb8().dimensions(), (1280, 800));
