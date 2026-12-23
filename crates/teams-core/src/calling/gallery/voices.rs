@@ -3,10 +3,13 @@
 //! A name says that a client sends sound, not that its microphone hears any: a phone's client sends its silence too, and
 //! is named all the time. So a name marks someone only on proof:
 //!
-//! - **Its client is known to pause**: unmuted, it went unnamed for [`SPEAKING_HOLD`] while the mixer named another.
-//!   From then on each of its names is its speech, until it is named through a silence of [`SILENCE`].
-//! - **It is the only source**: the mix has been loud for [`NAMED_WITHIN`] and nobody else who isn't muted was heard in
-//!   it lately, in the roster or not, so the sound is its own.
+//! - **Its client is known to pause**: in a silence the mixer named it only now and then ([`Contributor::sparse`]), or
+//!   it was named for the first time since it came or unmuted long after it could send, while the mixer named another.
+//!   From then on each of its names is its speech, until it is named through a silence of [`SILENCE`]. A name that
+//!   only stops proves nothing: a client that mutes or loses its packets stops too.
+//! - **It is the only source**: the mix has been loud for [`NAMED_WITHIN`] and nobody else was heard in it lately, in
+//!   the roster or not, so the sound is its own. One the roster has muted counts for its first [`SENDS_WITHIN`]: the
+//!   roster tells a change late, but a client named on and on while muted sends its silence.
 //!
 //! In every other case nobody can tell whose sound it is, and an unproven source isn't marked. The dominant speakers
 //! don't help here: they name the one before for about two seconds after a change.
@@ -22,7 +25,7 @@ use super::SPEAKING_HOLD;
 const SILENCE: Duration = Duration::from_secs(1);
 /// How long after its first sound a source is named at the latest: the media judges it by four looks 50 ms apart.
 const NAMED_WITHIN: Duration = Duration::from_millis(250);
-/// How long a client that came or unmuted may take to send: only then does a missing name say that it pauses.
+/// How long a client that came or unmuted may take to send, and how late the roster may tell that it did.
 const SENDS_WITHIN: Duration = Duration::from_secs(2);
 
 /// A stretch without a gap of [`SPEAKING_HOLD`].
@@ -75,15 +78,14 @@ impl Source {
             .is_some_and(|spoke| now.saturating_duration_since(spoke) < within)
     }
 
-    /// Whether it went unnamed, though unmuted, for [`SPEAKING_HOLD`] of `other`'s run.
-    fn paused_during(&self, other: Run) -> bool {
-        let Some(open) = self.open else { return false };
-        let unnamed = self
-            .named
-            .map(|run| run.last)
-            .filter(|last| *last >= open)
-            .unwrap_or(open + SENDS_WITHIN);
-        other.last.saturating_duration_since(unnamed.max(other.since)) >= SPEAKING_HOLD
+    /// Whether a name at `at` is its first since it unmuted, though it could send for [`SPEAKING_HOLD`] of another's run
+    /// since `other`.
+    fn kept_silent(&self, other: Option<Instant>, at: Instant) -> bool {
+        let (Some(open), Some(other)) = (self.open, other) else {
+            return false;
+        };
+        self.named.is_none_or(|run| run.last < open)
+            && at.saturating_duration_since(other.max(open + SENDS_WITHIN)) >= SPEAKING_HOLD
     }
 }
 
@@ -134,11 +136,12 @@ impl Voices {
             source.open = (!participant.muted).then(|| source.open.unwrap_or(now));
         }
         for contributor in contributors {
+            let id = i64::from(contributor.source);
+            self.source(id).pauses |= contributor.sparse;
             if let Some(heard) = contributor.heard {
-                self.named(i64::from(contributor.source), heard);
+                self.named(id, heard);
             }
         }
-        self.learn_pauses();
     }
 
     fn source(&mut self, id: i64) -> &mut Source {
@@ -156,29 +159,26 @@ impl Voices {
     /// The mixer last named the source `id` at `at`.
     fn named(&mut self, id: i64, at: Instant) {
         let quiet_since = self.quiet_since;
+        let other = self
+            .sources
+            .iter()
+            .filter(|other| other.id != id)
+            .filter_map(|other| other.named)
+            .filter(|run| at.saturating_duration_since(run.last) < SPEAKING_HOLD)
+            .map(|run| run.since)
+            .min();
         let source = self.source(id);
         if source.named.is_some_and(|run| run.last == at) {
             return;
         }
+        source.pauses |= source.kept_silent(other, at);
         let run = Run::on(source.named, at);
         source.named = Some(run);
         match quiet_since {
+            None if source.muted && at.saturating_duration_since(run.since) >= SENDS_WITHIN => {}
             None => source.spoke = Some(at),
             Some(quiet) if at.saturating_duration_since(quiet.max(run.since)) >= SILENCE => source.pauses = false,
             Some(_) => {}
-        }
-    }
-
-    fn learn_pauses(&mut self) {
-        let runs: Vec<(i64, Run)> = self
-            .sources
-            .iter()
-            .filter_map(|source| Some((source.id, source.named?)))
-            .collect();
-        for source in self.sources.iter_mut().filter(|source| !source.pauses) {
-            source.pauses = runs
-                .iter()
-                .any(|(id, run)| *id != source.id && source.paused_during(*run));
         }
     }
 
@@ -199,6 +199,6 @@ impl Voices {
             && !self
                 .sources
                 .iter()
-                .any(|other| other.id != id && !other.muted && other.spoke_within(lately, now))
+                .any(|other| other.id != id && other.spoke_within(lately, now))
     }
 }

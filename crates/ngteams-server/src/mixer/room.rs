@@ -173,16 +173,16 @@ impl Room {
             let mut frame = [0.0; FRAME];
             leg.take(&mut frame);
             let level = audio::dbfs(&frame);
-            let active = self.activity.entry(id.clone()).or_default().hear(level);
+            let part = self.activity.entry(id.clone()).or_default().hear(level);
             self.speakers.hear(leg.sources.audio, level);
             heard.push(Heard {
                 source: leg.sources.audio,
                 frame,
-                active,
+                part,
             });
         }
         for (listener, leg) in self.legs.values_mut().enumerate() {
-            leg.send(audio::mix_for(listener, &heard).as_ref(), now);
+            leg.send(&audio::mix_for(listener, &heard), now);
         }
         self.tell_speakers(now);
     }

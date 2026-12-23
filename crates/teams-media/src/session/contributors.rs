@@ -3,7 +3,8 @@
 //! silence, as the web client and this one do, is named packet after packet only while its microphone hears something.
 //! It still sends a packet or two every 400 ms of a silence (Opus DTX), and once it has spoken in the call the mixer
 //! names it in the packets it mixes from those, so one naming alone tells nothing: a source is heard while most looks
-//! in a row find it named again ([`RUN`]). libwebrtc keeps each source with the time its last packet played: a source
+//! in a row find it named again ([`RUN`]), and a lone naming, time and again, tells that its client sends nothing in a
+//! silence ([`Contributor::sparse`]). libwebrtc keeps each source with the time its last packet played: a source
 //! whose time moved since the last look was named again.
 
 use std::time::{Duration, Instant};
@@ -15,22 +16,32 @@ const LOOK: Duration = Duration::from_millis(50);
 
 /// The looks a source is judged by, a bit each, and how many of them must find it named again for it to be heard: more
 /// than the packets of a silence reach, and one short of all, for a packet that came late.
-const LOOKS: u8 = 0b1111;
+const LOOKS: u16 = 0b1111;
 const RUN: u32 = 3;
+
+/// A lone naming: in one look or two, none in the four looks before and the three after.
+const LONE: u16 = 0b0_0000_1000;
+const AROUND: u16 = 0b1_1110_0111;
+/// How many lone namings tell a client's silence: one can be what a bad line let through.
+const SPARSE: u8 = 2;
 
 /// A source of the mix, by audio source id, and when it was last heard (`None`: only named in the packets of a silence).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Contributor {
     pub source: u32,
     pub heard: Option<Instant>,
+    /// Since then it was named only now and then: its client sends no sound in a silence.
+    pub sparse: bool,
 }
 
-/// What is known of a source: its last naming, the latest looks (the newest the lowest bit) and when it was last heard.
+/// What is known of a source: its last naming, the latest looks (the newest the lowest bit), when it was last heard and
+/// its lone namings since.
 #[derive(Clone, Copy)]
 struct Known {
     source: ContributingSource,
-    looks: u8,
+    looks: u16,
     heard: Option<Instant>,
+    lone: u8,
 }
 
 /// The contributing sources of the far end's audio, as last looked at.
@@ -67,12 +78,19 @@ impl Contributors {
                     .iter()
                     .find(|known| known.source.source_id == source.source_id);
                 let again = before.is_none_or(|before| before.source != *source);
-                let looks = before.map_or(0, |before| before.looks << 1) | u8::from(again);
+                let looks = before.map_or(0, |before| before.looks << 1) | u16::from(again);
                 let heard = again && (looks & LOOKS).count_ones() >= RUN;
+                let lone = if heard {
+                    0
+                } else {
+                    let before = before.map_or(0, |before| before.lone);
+                    before.saturating_add(u8::from(looks & (LONE | AROUND) == LONE))
+                };
                 Known {
                     source: *source,
                     looks,
                     heard: heard.then_some(now).or_else(|| before.and_then(|before| before.heard)),
+                    lone,
                 }
             })
             .collect();
@@ -81,6 +99,7 @@ impl Contributors {
             .map(|known| Contributor {
                 source: known.source.source_id,
                 heard: known.heard,
+                sparse: known.lone >= SPARSE,
             })
             .collect()
     }
@@ -138,6 +157,39 @@ mod tests {
         assert_eq!(told[0].heard, Some(start + LOOK * 4));
     }
 
+    /// Whether source 10 is told sparse after the looks `named`.
+    fn sparse_after(named: &[bool]) -> bool {
+        let mut contributors = Contributors::default();
+        let start = Instant::now();
+        heard_after(&mut contributors, start, named);
+        contributors.known[0].lone >= SPARSE
+    }
+
+    #[test]
+    fn a_source_named_only_now_and_then_after_its_speech_is_sparse_until_it_is_heard_again() {
+        let speech = [true; 10];
+        let gap = [false; 7];
+        for lone in [&[true][..], &[true, true]] {
+            let once = [&speech[..], &gap, lone, &gap].concat();
+            assert!(!sparse_after(&once), "one alone tells nothing");
+            let twice = [&once[..], lone, &gap].concat();
+            assert!(sparse_after(&twice));
+            assert!(!sparse_after(&[&twice[..], &[true; 3]].concat()), "heard again");
+        }
+    }
+
+    #[test]
+    fn a_source_whose_packets_stop_and_come_back_is_not_sparse() {
+        let speech = [true; 10];
+        let mut stops = speech.to_vec();
+        for gap in 1..20 {
+            stops.extend(vec![false; gap]);
+            stops.extend(speech);
+            assert!(!sparse_after(&stops), "{gap}");
+        }
+        assert!(!sparse_after(&[&speech[..], &[false; 40]].concat()));
+    }
+
     #[test]
     fn a_source_libwebrtc_forgot_is_not_told() {
         let mut contributors = Contributors::default();
@@ -148,7 +200,8 @@ mod tests {
             told,
             [Contributor {
                 source: 10,
-                heard: None
+                heard: None,
+                sparse: false,
             }]
         );
     }

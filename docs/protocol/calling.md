@@ -358,9 +358,11 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   three native clients it named a new speaker 2.1 to 2.3 s after the first sound, never named a remark of half a
   second, kept a speaker first for about 2 s of silence, muted or not, and then put a participant who had said nothing
   first. So the native client marks those the packets name while the mix is audible, each once a name is known to be
-  speech. That is so for a client that went unnamed for 400 ms, unmuted, while the mixer named another: it pauses, until
-  it is named through a second of silence. Any other source is marked only while nobody else who isn't muted is heard,
-  in the roster or not. Two clients that both send their silence are thus not marked while both are unmuted, nor is one
+  speech. That is so for a client the mixer names only now and then in a silence, and for one first named more than two seconds
+  after it came or unmuted, while the mixer named another: it pauses, until it is named through a second of silence. A
+  name that only stops shows no pause: a mute the roster tells later, or lost packets, stop it too. Any other source is
+  marked only while nobody else is heard, in the roster or not; one the roster has muted counts for the first two seconds
+  of its names, as the roster can tell an unmute late. Two clients that both send their silence are thus not marked while both are unmuted, nor is one
   of them while another speaks. `dsh` decides only where the mixer names no source (an older own server).
 - **Who is in a meeting.** Only the roster says who joined a meeting's call. The meeting chat's members (its
   `ThreadUpdate` lists each invitee, with `meetingInfo.rsvpStatus`) are who was invited: browser Teams lists those

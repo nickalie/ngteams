@@ -142,6 +142,8 @@ pub(crate) struct Leg {
     /// The RTP time of the next frame of the mix, and the number of its next packet.
     sent_time: u32,
     sent_packets: SeqNo,
+    /// The quiet sources to name in the next packet: most frames of a silence send none.
+    owed: Vec<u32>,
     pub health: Health,
     /// When the `Rtc` wants its next timeout.
     pub due: Instant,
@@ -239,6 +241,7 @@ impl Leg {
             decoded: false,
             sent_time: 0,
             sent_packets: SeqNo::from(0),
+            owed: Vec::new(),
             health: Health {
                 exchanged: None,
                 connected: false,
@@ -427,25 +430,32 @@ impl Leg {
         }
     }
 
-    /// This tick's mix for the leg's participant (`None`: silence), encoded and sent, its packet naming whom it holds.
-    pub(crate) fn send(&mut self, mix: Option<&Mix>, now: Instant) {
-        let mut frame = mix.map_or([0.0; FRAME], |mix| mix.frame);
+    /// This tick's mix for the leg's participant, encoded and sent, its packet naming whom it holds.
+    pub(crate) fn send(&mut self, mix: &Mix, now: Instant) {
+        let mut frame = mix.frame;
         self.clip.apply(&mut frame);
         let time = self.sent_time;
         self.sent_time = time.wrapping_add(FRAME_TIME);
         let Some(mid) = self.audio else { return };
-        let Some(packet) = self.encode(&frame) else { return };
+        let named = mix.named(&self.owed);
+        let Some(packet) = self.encode(&frame) else {
+            self.owed = named
+                .into_iter()
+                .filter(|source| !mix.sources.contains(source))
+                .collect();
+            return;
+        };
+        self.owed.clear();
         let Some(pt) = self.opus_pt(mid) else { return };
         if !self.rtc.media(mid).is_some_and(|media| media.direction().is_sending()) {
             return;
         }
-        let named = mix.map_or(&[][..], Mix::named);
         // only a direct write names contributing sources
         let mut direct = self.rtc.direct_api();
         let Some(stream) = direct.stream_tx_by_mid(mid, None) else {
             return;
         };
-        stream.write_rtp(RtpWrite::new(pt, self.sent_packets.inc(), time, now, packet).csrc(named));
+        stream.write_rtp(RtpWrite::new(pt, self.sent_packets.inc(), time, now, packet).csrc(&named));
     }
 
     /// `frame` in Opus; `None` for a DTX frame, which isn't sent.
