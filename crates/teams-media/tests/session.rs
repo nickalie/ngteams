@@ -571,6 +571,32 @@ fn a_muted_microphone_sends_silence_and_the_line_goes_on() {
 }
 
 #[test]
+fn a_muted_microphone_sends_almost_no_packets_to_a_far_end_that_takes_silence_as_none() {
+    let turn = TurnServer::start().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let a = start(&turn, &file_devices(A_TONE, &recording(dir.path(), "a")));
+    let b = start(&turn, &file_devices(B_TONE, &recording(dir.path(), "b")));
+    let answer = b.accept_offer(a.offer_audio().unwrap()).unwrap().to_sdp_string();
+    let answer = answer.replace("useinbandfec=1", "useinbandfec=1;usedtx=1");
+    a.accept_answer(SdpAnswer::from_sdp_string(&answer).unwrap()).unwrap();
+    wait_for(&a, &SessionEvent::Connected, CONNECT_WAIT);
+    std::thread::sleep(SETTLE);
+    let sent = || a.health().audio.sent.unwrap_or_default().packets;
+    let start = sent();
+    std::thread::sleep(Duration::from_secs(1));
+    let spoken = sent() - start;
+    a.set_muted(true);
+    std::thread::sleep(SETTLE);
+    let start = sent();
+    std::thread::sleep(Duration::from_secs(2));
+    let silent = sent() - start;
+    eprintln!("A sent {spoken} packets in 1 s of sound, {silent} in 2 s of silence");
+    assert!(spoken >= 40, "{spoken}");
+    assert!(silent <= 20, "{silent}");
+    let _ = (a.close(), b.close());
+}
+
+#[test]
 fn a_session_s_health_is_libwebrtc_s_own_statistics_with_rates_between_reads() {
     let turn = TurnServer::start().unwrap();
     let dir = tempfile::tempdir().unwrap();
