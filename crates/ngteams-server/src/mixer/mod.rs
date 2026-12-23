@@ -18,6 +18,7 @@ mod audio;
 mod client;
 pub mod config;
 mod control;
+mod encoder;
 mod leg;
 mod node;
 mod registry;

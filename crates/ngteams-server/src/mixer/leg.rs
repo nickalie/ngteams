@@ -28,6 +28,7 @@ use teams_sdp::{SdpAnswer, SdpOffer};
 
 use super::audio::{Buffer, FRAME, Mix, RATE, Took};
 use super::control::{Control, SourceRequest};
+use super::encoder::Encoder;
 use super::video::{Frame, LineKind, VideoLine, video_lines};
 use crate::calling::{Sdp, Sources};
 
@@ -43,16 +44,10 @@ const H264_PROFILE: u32 = 0x42_e0_1f;
 /// The most renegotiations a leg takes in [`RENEGOTIATION_WINDOW`].
 const RENEGOTIATIONS: usize = 20;
 const RENEGOTIATION_WINDOW: Duration = Duration::from_mins(1);
-/// The encoder's bit rate.
-const BITRATE: i32 = 32_000;
-/// The largest Opus packet written.
-const MAX_PACKET: usize = 1500;
 /// The most samples one Opus packet decodes to (120 ms).
 const MOST_DECODED: usize = 5760;
 /// One frame of the mix in RTP time.
 const FRAME_TIME: u32 = 960;
-/// An Opus packet this short is a DTX frame: nothing to send.
-const DTX_PACKET: usize = 2;
 
 /// Why a leg didn't do what it was asked.
 #[derive(Debug, thiserror::Error)]
@@ -132,8 +127,7 @@ pub(crate) struct Leg {
     channel: Option<ChannelId>,
     control: Control,
     decoder: opus::Decoder,
-    encoder: opus::Encoder,
-    clip: opus::SoftClip,
+    encoder: Encoder,
     buffer: Buffer,
     /// What a packet decodes into.
     pcm: Vec<f32>,
@@ -142,8 +136,6 @@ pub(crate) struct Leg {
     /// The RTP time of the next frame of the mix, and the number of its next packet.
     sent_time: u32,
     sent_packets: SeqNo,
-    /// The sources to name in the next packet too: most frames of a silence send none.
-    owed: Vec<u32>,
     pub health: Health,
     /// When the `Rtc` wants its next timeout.
     pub due: Instant,
@@ -213,10 +205,6 @@ impl Leg {
         dialect.set_stream_ids(stream_ids(sources));
         dialect.set_slot_stream_ids(sources.first_slot(), Sources::SLOTS);
         dialect.set_video(VIDEO);
-        let mut encoder = opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip)?;
-        encoder.set_bitrate(opus::Bitrate::Bits(BITRATE))?;
-        encoder.set_inband_fec(true)?;
-        encoder.set_dtx(true)?;
         let mut leg = Self {
             sources,
             rtc,
@@ -234,14 +222,12 @@ impl Leg {
             channel: None,
             control: Control::default(),
             decoder: opus::Decoder::new(RATE, opus::Channels::Mono)?,
-            encoder,
-            clip: opus::SoftClip::new(opus::Channels::Mono),
+            encoder: Encoder::new()?,
             buffer: Buffer::default(),
             pcm: vec![0.0; MOST_DECODED],
             decoded: false,
             sent_time: 0,
             sent_packets: SeqNo::from(0),
-            owed: Vec::new(),
             health: Health {
                 exchanged: None,
                 connected: false,
@@ -432,17 +418,10 @@ impl Leg {
 
     /// This tick's mix for the leg's participant, encoded and sent, its packet naming whom it holds.
     pub(crate) fn send(&mut self, mix: &Mix, now: Instant) {
-        let mut frame = mix.frame;
-        self.clip.apply(&mut frame);
         let time = self.sent_time;
         self.sent_time = time.wrapping_add(FRAME_TIME);
         let Some(mid) = self.audio else { return };
-        let named = mix.named(&self.owed);
-        let Some(packet) = self.encode(&frame) else {
-            self.owed = named;
-            return;
-        };
-        self.owed.clear();
+        let Some(packet) = self.encoder.packet(mix) else { return };
         let Some(pt) = self.opus_pt(mid) else { return };
         if !self.rtc.media(mid).is_some_and(|media| media.direction().is_sending()) {
             return;
@@ -452,23 +431,7 @@ impl Leg {
         let Some(stream) = direct.stream_tx_by_mid(mid, None) else {
             return;
         };
-        stream.write_rtp(RtpWrite::new(pt, self.sent_packets.inc(), time, now, packet).csrc(&named));
-    }
-
-    /// `frame` in Opus; `None` for a DTX frame, which isn't sent.
-    fn encode(&mut self, frame: &[f32; FRAME]) -> Option<Vec<u8>> {
-        let mut packet = vec![0_u8; MAX_PACKET];
-        match self.encoder.encode_float(frame, &mut packet) {
-            Ok(length) if length > DTX_PACKET => {
-                packet.truncate(length);
-                Some(packet)
-            }
-            Ok(_) => None,
-            Err(error) => {
-                tracing::debug!(%error, "a mix didn't encode");
-                None
-            }
-        }
+        stream.write_rtp(RtpWrite::new(pt, self.sent_packets.inc(), time, now, packet.opus).csrc(&packet.named));
     }
 
     fn opus_pt(&mut self, mid: Mid) -> Option<Pt> {
