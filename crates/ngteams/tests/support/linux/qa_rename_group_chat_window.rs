@@ -673,13 +673,12 @@ fn b_sees_and_renames(user: &mut User<'_>, mock: &Mock) -> SandboxResult {
 fn limit(user: &mut User<'_>) -> SandboxResult {
     user.open_popup(ABC_CHAT, "Named by b")?;
     user.type_text(&"x".repeat(251))?;
-    let state = user.until("the box holds 250 characters", |state| {
-        state["rename"]["value"]
-            .as_str()
-            .is_some_and(|value| value.chars().count() == 250)
-    })?;
-    ensure(state["rename"]["too_long"] == true, || {
-        format!("no limit's words: {}", state["rename"])
+    // the 251st key can come after the state with 250 characters, so one wait has both conditions
+    user.until("the box holds 250 characters and the limit's words", |state| {
+        state["rename"]["too_long"] == true
+            && state["rename"]["value"]
+                .as_str()
+                .is_some_and(|value| value.chars().count() == 250)
     })?;
     user.shot("8-limit")?;
     user.keys(&["escape"])?;
