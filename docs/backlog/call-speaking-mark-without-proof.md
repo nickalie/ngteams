@@ -16,3 +16,8 @@ of the roster. Both also occur when a client connects slowly, loses packets or m
 Fix: the captures show no level for each source, so first capture a call with a phone and see what its packets and the
 roster tell of it. Add a rule only for a sign that the mixer sends, never for one that is missing. Found by the revmux
 rounds of task 1594.
+
+One wrong mark is left: a client that is known to pause, whose microphone then picks up a steady noise loud enough to
+pass its own DTX (about -45 dBFS in Opus). It sends that noise as sound, so the person is marked while another speaks,
+until the mix is quiet for a second. The web client marks them too. It is also not known if Teams' mixer leaves out
+packets of a quiet mix (DTX): then a client that sends its silence would look like one that pauses.
