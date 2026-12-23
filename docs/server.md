@@ -1580,9 +1580,11 @@ room (`--role api` without Redis or a live node, or every node full) the start i
 
 **The media node** is str0m (ICE, DTLS, SRTP and the data channel, on one UDP socket, `mixer.udp_listen`)
 with libopus: each party's audio is decoded into a buffer of its own (played once 60 ms are in, concealed for three
-20 ms ticks when it runs dry, trimmed back past 200 ms), and every 20 ms each party gets the sum of every other
-active party (above −50 dBFS within 200 ms), soft-clipped and encoded (32 kb/s, in-band FEC, DTX). Each packet names
-the audio source ids mixed into it (CSRC, at most 15), as Teams' mixer does: the client marks who speaks by them. A party that spoke and is quiet is
+20 ms ticks when it runs dry, trimmed back past 200 ms; the lone packets a client sends in a silence never play), and
+every 20 ms each party gets the sum of every other active party (above −50 dBFS within 200 ms), soft-clipped and
+encoded (32 kb/s, in-band FEC, DTX while no other party is active). Each packet names the audio source ids mixed into
+it (CSRC, at most 15), as Teams' mixer does: the client marks who speaks by them. So an active party is named in a
+packet every 20 ms, however quiet it is. A party that spoke and is quiet is
 named every 400 ms, in the next packet that goes out, as Teams' mixer names one whose client sends nothing in a silence:
 the client takes this as the proof that its names mean speech. A party is never sent its own voice. The control plane on the data channel answers the client's `syn` with `ack` (it sends `dsh` and
 `sr_res`, takes `sr`) and tells the dominant speakers (`dsh`, the audio source ids, the newest speaker first, at most

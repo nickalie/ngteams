@@ -3,7 +3,8 @@
 //!
 //! The buffer is the one piece of media logic of our own (libwebrtc's `NetEq` has no maintained Rust equivalent): it
 //! holds samples, not packets, so any packet length works; it starts playing once [`TARGET`] is buffered, is concealed
-//! for a few ticks when it runs dry, and is trimmed back to [`TARGET`] when a sender's clock runs ahead of ours.
+//! for a few ticks when it runs dry, and is trimmed back to [`TARGET`] when a sender's clock runs ahead of ours. The
+//! lone packets of a client that sends nothing in a silence never fill it, and never play: they are no sound of its.
 
 use std::collections::VecDeque;
 
@@ -15,7 +16,7 @@ pub(crate) const FRAME: usize = 960;
 const TARGET: usize = 3 * FRAME;
 /// The most a buffer holds before it is trimmed: 200 ms.
 const MOST: usize = 10 * FRAME;
-/// How many ticks in a row a dry buffer is concealed before it falls silent.
+/// How many ticks in a row a dry buffer is concealed before it falls silent, and one that fills waits for more.
 const CONCEALED: u8 = 3;
 /// A source is active while its level was above this within [`ACTIVE_TICKS`].
 const ACTIVE_DBFS: f32 = -50.0;
@@ -51,6 +52,9 @@ impl Buffer {
     /// Decoded samples that came; above [`MOST`] the oldest go, down to [`TARGET`].
     pub(crate) fn push(&mut self, samples: &[f32]) {
         self.samples.extend(samples);
+        if !self.playing {
+            self.dry = 0;
+        }
         if self.samples.len() > MOST {
             let over = self.samples.len() - TARGET;
             self.samples.drain(..over);
@@ -63,6 +67,10 @@ impl Buffer {
             self.playing = true;
         }
         if !self.playing {
+            self.dry = self.dry.saturating_add(1);
+            if self.dry > CONCEALED {
+                self.samples.clear();
+            }
             frame.fill(0.0);
             return Took::Silent;
         }
@@ -130,6 +138,8 @@ pub(crate) struct Mix {
     pub frame: [f32; FRAME],
     /// The audio source ids to name with it: those mixed into it, and the quiet ones that are due.
     pub sources: Vec<u32>,
+    /// Nobody is mixed into it.
+    pub silent: bool,
 }
 
 impl Mix {
@@ -145,6 +155,7 @@ pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Mix {
     let mut mix = Mix {
         frame: [0.0; FRAME],
         sources: Vec::new(),
+        silent: true,
     };
     for (index, source) in heard.iter().enumerate() {
         if index == listener || source.part == Part::Absent {
@@ -152,6 +163,7 @@ pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Mix {
         }
         mix.sources.push(source.source);
         if source.part == Part::Mixed {
+            mix.silent = false;
             for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
                 *out += sample;
             }
@@ -352,6 +364,26 @@ mod tests {
         assert_eq!(fast.len(), TARGET);
         assert_eq!(fast.take(&mut frame), Took::Played);
         assert!((frame[0] - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_lone_packets_of_a_silence_never_play_and_speech_after_them_does() {
+        let mut buffer = Buffer::default();
+        let mut frame = [0.0; FRAME];
+        // Opus sends a packet or two every 400 ms of a silence
+        for _ in 0..5 {
+            buffer.push(&[0.1; 2 * FRAME]);
+            for _ in 0..QUIET_TICKS {
+                assert_eq!(buffer.take(&mut frame), Took::Silent);
+            }
+        }
+        for _ in 0..2 {
+            buffer.push(&[0.5; FRAME]);
+            assert_eq!(buffer.take(&mut frame), Took::Silent);
+        }
+        buffer.push(&[0.5; FRAME]);
+        assert_eq!(buffer.take(&mut frame), Took::Played);
+        assert!((frame[0] - 0.5).abs() < 1e-6);
     }
 
     #[test]
