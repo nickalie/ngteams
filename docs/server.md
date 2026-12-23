@@ -1581,12 +1581,13 @@ room (`--role api` without Redis or a live node, or every node full) the start i
 **The media node** is str0m (ICE, DTLS, SRTP and the data channel, on one UDP socket, `mixer.udp_listen`)
 with libopus: each party's audio is decoded into a buffer of its own (played once 60 ms are in, concealed for three
 20 ms ticks when it runs dry, trimmed back past 200 ms), and every 20 ms each party gets the sum of every other
-active party (above −50 dBFS within 200 ms), soft-clipped and encoded (32 kb/s, in-band FEC, DTX). A party is never
-sent its own voice. The control plane on the data channel answers the client's `syn` with `ack` (it sends `dsh` and
+active party (above −50 dBFS within 200 ms), soft-clipped and encoded (32 kb/s, in-band FEC, DTX). Each packet names
+the audio source ids mixed into it (CSRC, at most 15), as Teams' mixer does: the client marks who speaks by them. A
+party is never sent its own voice. The control plane on the data channel answers the client's `syn` with `ack` (it sends `dsh` and
 `sr_res`, takes `sr`) and tells the dominant speakers (`dsh`, the audio source ids, the newest speaker first, at most
 every 300 ms and to a party once its control plane is up). A party that stops speaking, or mutes, while another talks
-on gives the first place to the newest party still speaking: the client shows the first one as speaking while it
-hears anything. The node writes its SDP in Teams' dialect with its host
+on gives the first place to the newest party still speaking: a client from before the packets named their sources
+shows the first one as speaking while it hears anything. The node writes its SDP in Teams' dialect with its host
 candidates (`mixer.public_addrs`); the client is relay-only, so its media reaches the node from the TURN relay's
 address, and **coturn must be allowed to send to the node's address** (a `denied-peer-ip` covering it, or coturn's
 default refusal of loopback peers, leaves group calls without media: add `allowed-peer-ip=<node address>`).

@@ -1,5 +1,6 @@
 //! A call's room: its legs and its 20 ms tick, on the node's monotonic clock. Each tick takes a frame from every leg,
-//! mixes for each listener every active source but its own, and sends the mix; the dominant speakers are told when
+//! mixes for each listener every active source but its own, and sends the mix, its packets naming the sources mixed
+//! (CSRC), as Teams' mixer names them: the client marks who speaks by them; the dominant speakers are told when
 //! they change (at most every 300 ms) and to a leg once its control plane comes up. Video is forwarded as it comes:
 //! each frame of a camera or a screen goes onto every receiving line whose source request named it and whose largest
 //! picture its pictures fit, as its last keyframe tells their size ([`super::video`]).
@@ -174,7 +175,11 @@ impl Room {
             let level = audio::dbfs(&frame);
             let active = self.activity.entry(id.clone()).or_default().hear(level);
             self.speakers.hear(leg.sources.audio, level);
-            heard.push(Heard { frame, active });
+            heard.push(Heard {
+                source: leg.sources.audio,
+                frame,
+                active,
+            });
         }
         for (listener, leg) in self.legs.values_mut().enumerate() {
             leg.send(audio::mix_for(listener, &heard).as_ref(), now);
