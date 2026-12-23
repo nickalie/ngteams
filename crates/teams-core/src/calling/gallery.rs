@@ -17,7 +17,7 @@
 //!   line follows it while the old sharer's client stops its own.
 //! - **Who is speaking**: in a 1:1 call, the far end while what the speaker plays is louder than [`SPEAKING_LEVEL`];
 //!   in a group call, everyone the mixer names in the packets of its mix (by audio source id) while what the speaker
-//!   plays is, once the name is known to mean speech ([`voices`]); two who speak at once are both marked, and nobody is
+//!   plays is, on proof that the sound is its own ([`voices`]); two who speak at once are both marked, and nobody is
 //!   while it isn't known whose sound it is. The dominant speakers the mixer tells are not that: they follow a change
 //!   of speaker about two seconds late, leave a short remark out and keep the last one through a silence. They only
 //!   decide in a call whose mixer names nobody (an older own server's), where the dominant speaker is marked while the
@@ -354,8 +354,8 @@ impl Gallery {
     }
 
     /// Who is mixed into what the speaker plays, as the mixer names them (a group call's).
-    pub(super) fn contributors(&mut self, contributors: &[Contributor], now: Instant) {
-        self.voices.hear(&self.participants, contributors, now);
+    pub(super) fn contributors(&mut self, contributors: &[Contributor]) {
+        self.voices.hear(contributors);
     }
 
     /// Whether `participant` is one the mixer hears, while the mix is audible (a group call's).
@@ -560,20 +560,24 @@ mod tests {
             }
         }
 
-        /// Everyone spoke in turn before: their clients are known to pause.
-        fn after_a_round() -> Self {
+        /// Each of `sources` spoke in turn and paused: their clients are known to send nothing in a silence.
+        fn after(sources: &[u32]) -> Self {
             let mut talk = Self::new();
-            for source in [10, 20, 30, 10] {
+            for &source in sources {
                 talk.hear(LOUD, &[source], LONG);
+                talk.pause(source);
             }
-            talk.pause(10);
             talk.hear(0.0, &[], LONG);
             talk
         }
 
-        /// c's client sends its silence too, and has since before the account joined.
+        fn after_a_round() -> Self {
+            Self::after(&[10, 20, 30])
+        }
+
+        /// b and d spoke before, and c's client sends its silence too.
         fn with_a_phone() -> Self {
-            let mut talk = Self::new();
+            let mut talk = Self::after(&[10, 30]);
             talk.hear(0.0, &[20], LONG);
             talk
         }
@@ -592,7 +596,7 @@ mod tests {
             for known in self.named.iter_mut().filter(|known| known.source == source) {
                 known.sparse = true;
             }
-            self.gallery.contributors(&self.named, self.now);
+            self.gallery.contributors(&self.named);
         }
 
         fn people() -> Vec<Participant> {
@@ -616,7 +620,7 @@ mod tests {
                     sparse: false,
                 }));
                 self.gallery.levels(levels(0.0, far), heard);
-                self.gallery.contributors(&self.named, heard);
+                self.gallery.contributors(&self.named);
             }
             self.speaking()
         }
@@ -636,7 +640,7 @@ mod tests {
 
     #[test]
     fn who_the_mix_names_speaks_before_the_dominant_speaker_follows() {
-        let mut talk = Talk::new();
+        let mut talk = Talk::after_a_round();
         talk.gallery.speakers(&[10]);
         assert_eq!(talk.hear(LOUD, &[10], LONG), ["b"]);
         // b stops and c starts: the mixer's history still leads with b
@@ -767,41 +771,41 @@ mod tests {
     }
 
     #[test]
-    fn who_spoke_since_before_the_account_joined_stays_marked_while_another_puts_a_word_in() {
-        let mut talk = Talk::new();
-        talk.hear(LOUD, &[10], LONG);
-        talk.hear(0.0, &[], WORD);
-        talk.pause(10);
+    fn a_speaker_stays_marked_while_another_puts_a_first_word_in() {
+        let mut talk = Talk::after(&[10]);
         assert_eq!(talk.hear(LOUD, &[10], LONG), ["b"]);
+        // nothing tells yet that d's names are its speech
+        assert_eq!(talk.hear(LOUD, &[10, 30], WORD), ["b"]);
+        talk.hear(LOUD, &[10], WORD);
+        talk.pause(30);
         assert_eq!(talk.hear(LOUD, &[10, 30], WORD), ["b", "d"]);
-        assert_eq!(talk.hear(LOUD, &[10], WORD), ["b"]);
     }
 
     #[test]
-    fn a_client_whose_packets_stop_for_a_moment_is_not_taken_to_pause() {
-        for gap in [450, 2000] {
-            let mut talk = Talk::with_a_phone();
-            talk.hear(LOUD, &[10, 20], LONG);
+    fn a_name_that_is_missing_is_no_proof_of_a_pause() {
+        // c's phone loses its packets, mutes (told late or at once), or connects long after the roster listed it
+        for (named, gap, muted) in [
+            (&[10, 20][..], 450, &[][..]),
+            (&[10, 20], 2000, &[]),
+            (&[10, 20], 600, &[1]),
+            (&[10], 5000, &[]),
+        ] {
+            let mut talk = Talk::after(&[10]);
+            talk.hear(LOUD, named, LONG);
             talk.hear(LOUD, &[10], Duration::from_millis(gap));
-            assert_eq!(talk.hear(LOUD, &[10, 20], WORD), ["b"], "{gap} ms");
+            talk.mute(muted);
+            talk.hear(LOUD, &[10], WORD);
+            talk.mute(&[]);
+            assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"], "{named:?} {gap} {muted:?}");
         }
     }
 
     #[test]
-    fn a_mute_the_roster_tells_late_is_no_pause() {
-        let mut talk = Talk::with_a_phone();
-        talk.hear(LOUD, &[10, 20], LONG);
-        talk.hear(LOUD, &[10], Duration::from_millis(600));
-        talk.mute(&[1]);
-        talk.hear(LOUD, &[10], LONG);
-        talk.mute(&[]);
-        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
-    }
-
-    #[test]
-    fn a_client_known_to_pause_still_is_after_a_mute() {
+    fn a_client_known_to_pause_still_is_after_a_long_mute() {
         let mut talk = Talk::after_a_round();
         talk.mute(&[1]);
+        // libwebrtc forgets a source it didn't hear for ten seconds
+        talk.named.retain(|known| known.source != 20);
         talk.hear(LOUD, &[10], LONG);
         talk.mute(&[]);
         assert_eq!(talk.hear(LOUD, &[10, 20], WORD), ["b", "c"]);
@@ -829,28 +833,11 @@ mod tests {
     }
 
     #[test]
-    fn who_unmutes_while_another_speaks_is_not_marked_for_it() {
-        // c's phone sends nothing while muted: that is no pause of its own, whether it was named before or not
-        for mut talk in [Talk::new(), Talk::with_a_phone()] {
-            talk.mute(&[1]);
-            talk.hear(LOUD, &[10], LONG);
-            talk.pause(10);
-            assert_eq!(talk.hear(LOUD, &[10], LONG), ["b"]);
-            talk.mute(&[]);
-            assert_eq!(talk.hear(LOUD, &[10], Duration::from_millis(100)), ["b"]);
-            assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
-        }
-    }
-
-    #[test]
     fn two_who_send_their_silence_mark_nobody_while_neither_is_known_to_speak() {
         let mut talk = Talk::new();
         talk.hear(0.0, &[20, 30], LONG);
         talk.gallery.speakers(&[20]);
         assert_eq!(talk.hear(LOUD, &[20, 30], LONG), NOBODY);
-        // d mutes and its client sends on: the sound is c's
-        talk.mute(&[2]);
-        assert_eq!(talk.hear(LOUD, &[20, 30], Duration::from_secs(1)), ["c"]);
     }
 
     #[test]
@@ -866,20 +853,6 @@ mod tests {
         assert_eq!(talk.hear(LOUD, &[10, 20], WORD), ["b", "c"]);
         talk.hear(0.0, &[20], LONG);
         assert_eq!(talk.hear(LOUD, &[10, 20], WORD), ["b"]);
-    }
-
-    #[test]
-    fn a_break_of_the_whole_mix_is_no_pause_of_anyone_s() {
-        let mut talk = Talk::with_a_phone();
-        talk.hear(LOUD, &[10, 20], LONG);
-        talk.hear(0.0, &[], LONG);
-        talk.hear(LOUD, &[10], Duration::from_millis(50));
-        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
-        // nor is a mix that starts long after the roster came
-        let mut talk = Talk::new();
-        talk.hear(0.0, &[], LONG);
-        talk.hear(LOUD, &[10], Duration::from_millis(50));
-        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), NOBODY);
     }
 
     #[test]
