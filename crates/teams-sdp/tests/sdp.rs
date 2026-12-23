@@ -316,3 +316,53 @@ fn a_far_end_s_camera_off_keeps_its_stream_on_the_main_video_line() -> TestResul
     assert!(main_streams(fresh.read_offer(&written)?.as_str()).is_empty());
     Ok(())
 }
+
+/// The Opus parameters of the audio line of a standard SDP.
+fn opus_parameters(standard: &str) -> Vec<String> {
+    let parts = sections(standard);
+    let audio = parts.iter().find(|part| part[0].starts_with("m=audio"));
+    let lines: Vec<&str> = audio.into_iter().flatten().copied().collect();
+    let pt = lines
+        .iter()
+        .filter_map(|line| line.strip_prefix("a=rtpmap:")?.split_once(' '))
+        .find(|(_, codec)| codec.to_ascii_lowercase().starts_with("opus/"))
+        .map(|(pt, _)| format!("a=fmtp:{pt} "))
+        .unwrap_or_default();
+    lines
+        .iter()
+        .filter_map(|line| line.strip_prefix(pt.as_str()))
+        .flat_map(|parameters| parameters.split(';'))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_client_sends_no_silence_whatever_the_far_end_s_opus_line_asks() -> TestResult {
+    let without = |text: &str| {
+        text.split_inclusive("\r\n")
+            .filter(|line| !line.starts_with("a=fmtp:"))
+            .collect::<String>()
+    };
+    let named = captured_text("callee_answer")?.to_owned();
+    for (blob, wanted) in [
+        // the mixer names no parameters of its Opus
+        (without(&named), vec!["usedtx=1"]),
+        (named.clone(), vec!["minptime=10", "useinbandfec=1", "usedtx=1"]),
+        (
+            named.replace("minptime=10;useinbandfec=1", "minptime=10;usedtx=0;useinbandfec=1"),
+            vec!["minptime=10", "useinbandfec=1", "usedtx=1"],
+        ),
+    ] {
+        let mut offering = NgcSession::new();
+        offering.write_offer(&SdpOffer::new(relayed_standard("browser_offer")?))?;
+        let answer = offering.read_answer(&NgcSdp::new(SDP_NGC, &blob)?)?;
+        assert_eq!(opus_parameters(answer.as_str()), wanted);
+        let mut answering = NgcSession::new();
+        let offer = answering.read_offer(&NgcSdp::new(SDP_NGC, &blob)?)?;
+        assert_eq!(opus_parameters(offer.as_str()), wanted);
+        // a mixer takes what its client offers as it is
+        let taken = NgcSession::mixer().read_offer(&NgcSdp::new(SDP_NGC, &blob)?)?;
+        assert_ne!(opus_parameters(taken.as_str()), wanted);
+    }
+    Ok(())
+}

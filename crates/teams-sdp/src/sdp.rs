@@ -21,7 +21,9 @@
 //!   (`MTURNID`) dropped; an `a=ssrc` (with a cname) added from `a=x-ssrc-range` or `a=ssrc-group` where the line
 //!   names none, as the web client does; what a line leaves out (the mixer's lines name no `a=setup`) taken from the
 //!   bundle's first line; an offer that names no `a=setup` (the mixer's) is read as `actpass`, so that libwebrtc
-//!   answers `active`, the DTLS client, as the web client does (and keeps the call's role in a renegotiation).
+//!   answers `active`, the DTLS client, as the web client does (and keeps the call's role in a renegotiation). A
+//!   client's session reads every Opus as asking for no packets in a silence (`usedtx=1`), which the mixer never writes
+//!   and the web client adds: the mixer names who sends as heard, so a client that sends silence seems to speak.
 //! - **Mids**: libwebrtc names its m-lines with mids of its own; Teams' lines are numbered (`0`, `1`, … in our offers;
 //!   the mixer numbers its lines from `1` and out of line order). The session keeps the pairs for the whole call, so
 //!   a renegotiation offered by either side names the same lines, and keeps each line's label; a line new to the call
@@ -690,6 +692,17 @@ impl NgcSession {
         self.video
     }
 
+    /// `parsed` with every Opus asking for no packets in a silence (`usedtx=1`), whatever the far end wrote: the
+    /// client sends as the web client does. A mixer's session reads what its client wrote.
+    fn without_silence(&self, mut parsed: Parsed) -> Parsed {
+        if self.mixer.is_none() {
+            for section in parsed.media.iter_mut().filter(|section| section.kind == Kind::Audio) {
+                opus_without_silence(section);
+            }
+        }
+        parsed
+    }
+
     /// `parsed` (an offer to us) with the video lines the call doesn't take read as rejected (and left out of the
     /// bundle), and the main one it takes read as one the far end only sends on while a 1:1 call's camera is off; a
     /// group call's main line and receiving lines are taken as offered.
@@ -1076,7 +1089,7 @@ impl NgcSession {
     /// # Errors
     /// [`SdpError::Mismatch`] when no line of the answer is one of ours.
     pub fn read_answer(&mut self, answer: &NgcSdp) -> Result<SdpAnswer, SdpError> {
-        let parsed = Parsed::ngc(answer.as_str(), answer.dialect())?;
+        let parsed = self.without_silence(Parsed::ngc(answer.as_str(), answer.dialect())?);
         self.keep_stream_ids(&parsed);
         let mut ours = Vec::new();
         for (index, section) in parsed.media.iter().enumerate() {
@@ -1107,7 +1120,7 @@ impl NgcSession {
     /// # Errors
     /// [`SdpError::NotNgc`] when a line that isn't rejected names no mid, or one too long for libwebrtc.
     pub fn read_offer(&mut self, offer: &NgcSdp) -> Result<SdpOffer, SdpError> {
-        let parsed = Parsed::ngc(offer.as_str(), offer.dialect())?;
+        let parsed = self.without_silence(Parsed::ngc(offer.as_str(), offer.dialect())?);
         self.keep_stream_ids(&parsed);
         let parsed = self.with_video_lines(parsed);
         let mut kept = Vec::new();
@@ -1738,6 +1751,33 @@ fn read_section(
     }
     if section.kind != Kind::Data && !section.has("ssrc") {
         out.extend(synthesized_ssrcs(section));
+    }
+}
+
+/// Sets `usedtx=1` in the parameters of each Opus payload type of `section`.
+fn opus_without_silence(section: &mut Section) {
+    let opus: Vec<String> = section
+        .values("rtpmap")
+        .filter_map(|map| map.split_once(' '))
+        .filter(|(_, codec)| codec.to_ascii_lowercase().starts_with("opus/"))
+        .map(|(pt, _)| pt.to_owned())
+        .collect();
+    for pt in opus {
+        let prefix = format!("a=fmtp:{pt} ");
+        let named = section.lines.iter_mut().find(|line| line.starts_with(&prefix));
+        let mut parameters: Vec<&str> = named
+            .as_ref()
+            .and_then(|line| line.strip_prefix(&prefix))
+            .into_iter()
+            .flat_map(|parameters| parameters.split(';'))
+            .filter(|parameter| !parameter.trim_start().starts_with("usedtx="))
+            .collect();
+        parameters.push("usedtx=1");
+        let written = format!("{prefix}{}", parameters.join(";"));
+        match named {
+            Some(line) => *line = written,
+            None => section.lines.push(written),
+        }
     }
 }
 
