@@ -20,6 +20,8 @@ const CONCEALED: u8 = 3;
 /// A source is active while its level was above this within [`ACTIVE_TICKS`].
 const ACTIVE_DBFS: f32 = -50.0;
 const ACTIVE_TICKS: u32 = 10;
+/// How often a quiet source that spoke before is named: 400 ms, as often as Opus sends a packet of a silence.
+const QUIET_TICKS: u32 = 20;
 /// A source speaks while its level is above this in [`SPEAKING_OF`] of the last five ticks.
 const SPEAKING_DBFS: f32 = -45.0;
 const SPEAKING_OF: u32 = 3;
@@ -107,65 +109,92 @@ pub(crate) struct Heard {
     /// Its audio source id.
     pub source: u32,
     pub frame: [f32; FRAME],
-    /// Whether it is mixed at all ([`Activity`]).
-    pub active: bool,
+    pub part: Part,
+}
+
+/// A source's part in a tick's mix ([`Activity`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    Mixed,
+    /// Quiet, and named all the same.
+    Named,
+    Absent,
 }
 
 /// The most contributing sources an RTP packet names.
 const MOST_NAMED: usize = 15;
 
-/// What one listener hears in a tick.
+/// What one listener hears in a tick: silence when nobody else is active.
 #[derive(Clone, Debug)]
 pub(crate) struct Mix {
     pub frame: [f32; FRAME],
     /// The audio source ids mixed into it.
     pub sources: Vec<u32>,
+    /// Those of the quiet ones to name.
+    pub quiet: Vec<u32>,
 }
 
 impl Mix {
-    /// The sources its packet names: as many as one can.
-    pub(crate) fn named(&self) -> &[u32] {
-        self.sources.get(..MOST_NAMED).unwrap_or(&self.sources)
+    /// The sources its packet names, as many as one can: those it holds, then the quiet ones, `owed` since the last
+    /// packet too.
+    pub(crate) fn named(&self, owed: &[u32]) -> Vec<u32> {
+        let mut named = self.sources.clone();
+        for source in owed.iter().chain(&self.quiet) {
+            if !named.contains(source) {
+                named.push(*source);
+            }
+        }
+        named.truncate(MOST_NAMED);
+        named
     }
 }
 
-/// What `listener` hears of `heard`: the sum of every active frame but its own; `None` when nobody else is active (a
-/// silent frame).
-pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Option<Mix> {
-    let mut mixed: Option<Mix> = None;
+/// What `listener` hears of `heard`: the sum of every active frame but its own.
+pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Mix {
+    let mut mix = Mix {
+        frame: [0.0; FRAME],
+        sources: Vec::new(),
+        quiet: Vec::new(),
+    };
     for (index, source) in heard.iter().enumerate() {
-        if index == listener || !source.active {
+        if index == listener {
             continue;
         }
-        let mix = mixed.get_or_insert_with(|| Mix {
-            frame: [0.0; FRAME],
-            sources: Vec::new(),
-        });
-        for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
-            *out += sample;
+        match source.part {
+            Part::Mixed => {
+                for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
+                    *out += sample;
+                }
+                mix.sources.push(source.source);
+            }
+            Part::Named => mix.quiet.push(source.source),
+            Part::Absent => {}
         }
-        mix.sources.push(source.source);
     }
-    mixed
+    mix
 }
 
-/// Whether a leg's audio is mixed: it was above [`ACTIVE_DBFS`] within the last [`ACTIVE_TICKS`].
+/// A leg's part in the mix: it is mixed while it was above [`ACTIVE_DBFS`] within the last [`ACTIVE_TICKS`], and after
+/// that named now and then, as Teams' mixer names a client that sends nothing in a silence. The client takes the names
+/// of one so named as speech from then on.
 #[derive(Debug, Default)]
 pub(crate) struct Activity {
     since_loud: Option<u32>,
 }
 
 impl Activity {
-    /// One tick's level; whether the leg is active now.
-    pub(crate) fn hear(&mut self, dbfs: f32) -> bool {
+    /// One tick's level; the leg's part now.
+    pub(crate) fn hear(&mut self, dbfs: f32) -> Part {
         self.since_loud = if dbfs > ACTIVE_DBFS {
             Some(0)
         } else {
-            self.since_loud
-                .map(|ticks| ticks + 1)
-                .filter(|ticks| *ticks < ACTIVE_TICKS)
+            self.since_loud.map(|ticks| ticks.wrapping_add(1))
         };
-        self.since_loud.is_some()
+        match self.since_loud {
+            Some(ticks) if ticks < ACTIVE_TICKS => Part::Mixed,
+            Some(ticks) if ticks > ACTIVE_TICKS && ticks % QUIET_TICKS == ACTIVE_TICKS => Part::Named,
+            _ => Part::Absent,
+        }
     }
 }
 
@@ -261,43 +290,54 @@ mod tests {
         Heard {
             source,
             frame: [level; FRAME],
-            active: level != 0.0,
+            part: if level == 0.0 { Part::Absent } else { Part::Mixed },
         }
     }
 
     #[test]
     fn each_listener_hears_everyone_but_itself() {
         let room = [heard(1000, 0.1), heard(1010, 0.2), heard(1020, 0.4)];
-        let mixed: Vec<f32> = (0..3)
-            .map(|listener| mix_for(listener, &room).unwrap().frame[0])
-            .collect();
+        let mixed: Vec<f32> = (0..3).map(|listener| mix_for(listener, &room).frame[0]).collect();
         let expected = [0.6, 0.5, 0.3];
         for (got, want) in mixed.iter().zip(expected) {
             assert!((got - want).abs() < 1e-6, "{mixed:?}");
         }
         // an inactive source isn't mixed, and someone alone hears nothing
         let quiet = [heard(1000, 0.1), heard(1010, 0.0)];
-        assert!(mix_for(0, &quiet).is_none());
-        assert!((mix_for(1, &quiet).unwrap().frame[0] - 0.1).abs() < 1e-6);
-        assert!(mix_for(0, &[heard(1000, 0.3)]).is_none());
+        assert!(
+            mix_for(0, &quiet)
+                .frame
+                .iter()
+                .all(|sample| sample.abs() < f32::EPSILON)
+        );
+        assert!((mix_for(1, &quiet).frame[0] - 0.1).abs() < 1e-6);
+        assert!(mix_for(0, &[heard(1000, 0.3)]).sources.is_empty());
     }
 
     #[test]
     fn a_mix_names_whom_it_holds() {
         let room = [heard(1000, 0.1), heard(1010, 0.0), heard(1020, 0.4)];
-        let named: Vec<Vec<u32>> = (0..3)
-            .map(|listener| mix_for(listener, &room).unwrap().sources)
-            .collect();
+        let named: Vec<Vec<u32>> = (0..3).map(|listener| mix_for(listener, &room).sources).collect();
         assert_eq!(named, [vec![1020], vec![1000, 1020], vec![1000]]);
     }
 
     #[test]
     fn a_mix_of_more_than_a_packet_can_name_names_the_first_fifteen() {
         let room: Vec<Heard> = (0..20).map(|source| heard(source, 0.01)).collect();
-        let mix = mix_for(0, &room).unwrap();
+        let mix = mix_for(0, &room);
         assert_eq!(mix.sources.len(), 19);
-        assert_eq!(mix.named(), (1..16).collect::<Vec<u32>>());
-        assert_eq!(mix_for(0, &room[..3]).unwrap().named(), [1, 2]);
+        assert_eq!(mix.named(&[40]), (1..16).collect::<Vec<u32>>());
+        assert_eq!(mix_for(0, &room[..3]).named(&[]), [1, 2]);
+    }
+
+    #[test]
+    fn a_quiet_source_is_named_after_those_mixed_and_once() {
+        let mut quiet = heard(1010, 0.5);
+        quiet.part = Part::Named;
+        let mix = mix_for(0, &[heard(1000, 0.1), quiet, heard(1020, 0.4)]);
+        assert!((mix.frame[0] - 0.4).abs() < 1e-6, "its frame isn't mixed");
+        assert_eq!(mix.named(&[]), [1020, 1010]);
+        assert_eq!(mix.named(&[1010, 1020, 1030]), [1020, 1010, 1030]);
     }
 
     #[test]
@@ -338,14 +378,18 @@ mod tests {
     }
 
     #[test]
-    fn a_source_stays_active_for_200_ms_after_its_last_loud_frame() {
+    fn a_source_stays_active_for_200_ms_after_its_last_loud_frame_then_is_named_every_400_ms() {
         let mut activity = Activity::default();
-        assert!(!activity.hear(-90.0));
-        assert!(activity.hear(-20.0));
-        for _ in 0..9 {
-            assert!(activity.hear(-90.0));
+        for _ in 0..50 {
+            assert_eq!(activity.hear(-90.0), Part::Absent, "it never spoke");
         }
-        assert!(!activity.hear(-90.0));
+        assert_eq!(activity.hear(-20.0), Part::Mixed);
+        for _ in 0..9 {
+            assert_eq!(activity.hear(-90.0), Part::Mixed);
+        }
+        let named: Vec<usize> = (10..80).filter(|_| activity.hear(-90.0) == Part::Named).collect();
+        assert_eq!(named, [30, 50, 70]);
+        assert_eq!(activity.hear(-20.0), Part::Mixed);
     }
 
     #[test]
