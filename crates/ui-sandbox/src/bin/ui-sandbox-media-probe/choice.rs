@@ -4,15 +4,14 @@
 //! and the camera through the sandbox's camera portal.
 
 use std::sync::mpsc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceList};
 use teams_media::devices::pipewire::{PipeWireDevices, Reach};
-use teams_media::devices::{AudioFrame, AudioSink, AudioSource, DeviceError, Devices, FRAME_DURATION, FRAME_SAMPLES};
+use teams_media::devices::{AudioSource, DeviceError, Devices, FRAME_DURATION, FRAME_SAMPLES};
 use teams_media::tone::{Tone, ToneGenerator, amplitude_at};
 
-use super::{ProbeResult, SETTLE_FRAMES, WAIT, listen};
+use super::{ProbeResult, SETTLE_FRAMES, WAIT, listen, play};
 
 /// A 200 ms window of the microphone.
 const WINDOW_FRAMES: usize = 20;
@@ -200,34 +199,21 @@ pub fn pinned_mic(devices: &PipeWireDevices, chosen: (&str, f32), added: (&str, 
     Ok(())
 }
 
-/// Plays `tone` for `duration` at the device's pace, from `generator`; fails if the speaker says it closed.
-fn play_for(speaker: &mut dyn AudioSink, generator: &mut ToneGenerator, duration: Duration) -> ProbeResult {
-    let frames = u32::try_from(duration.as_millis() / FRAME_DURATION.as_millis())?;
-    let start = Instant::now();
-    let mut frame = AudioFrame::silence();
-    for index in 0..frames {
-        generator.fill(frame.samples_mut());
-        speaker.play(&frame)?;
-        let due = start + FRAME_DURATION * (index + 1);
-        thread::sleep(due.saturating_duration_since(Instant::now()));
-    }
-    Ok(())
-}
-
 /// The speaker moved by the user's choice while it plays `tone`: on the system's speaker for `each`, then (after
 /// `phase=chosen`) on `name` for `each`, then (after `phase=back`) on the system's again for `each`; the speaker
 /// never says it closed. The test reads both recordings at each phase.
 pub fn switch_speaker(devices: &PipeWireDevices, name: &str, tone: Tone, each: Duration) -> ProbeResult {
     let mut speaker = devices.speaker()?;
     let mut generator = ToneGenerator::new(tone);
+    let frames = usize::try_from(each.as_millis() / FRAME_DURATION.as_millis())?;
     println!("phase=system");
-    play_for(speaker.as_mut(), &mut generator, each)?;
+    play(speaker.as_mut(), &mut generator, frames)?;
     devices.choose(DeviceKind::Speaker, Some(name));
     println!("phase=chosen");
-    play_for(speaker.as_mut(), &mut generator, each)?;
+    play(speaker.as_mut(), &mut generator, frames)?;
     devices.choose(DeviceKind::Speaker, None);
     println!("phase=back");
-    play_for(speaker.as_mut(), &mut generator, each)?;
+    play(speaker.as_mut(), &mut generator, frames)?;
     println!("phase=done");
     Ok(())
 }
