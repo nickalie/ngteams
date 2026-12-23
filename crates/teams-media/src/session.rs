@@ -12,7 +12,8 @@
 //!   libwebrtc's own pace, and plays it; each frame it hands the speaker is the one it hands the audio processing as the
 //!   far end, so the echo canceller hears exactly what is played;
 //! - **the event thread** (`teams-media-net`) takes what libwebrtc tells (connected, lost, failed, a track the far end
-//!   sends on) and runs a group call's control plane ([`control`]) on the data channel;
+//!   sends on), runs a group call's control plane ([`control`]) on the data channel and reads every 50 ms whom the
+//!   packets of a group call's mix name ([`contributors`]);
 //! - **the decoding threads** (`teams-media-vid`, one per video track the far end sends on) show each decoded picture
 //!   on its video line's sink, once the session's video started ([`MediaSession::start_video`]);
 //! - **the camera thread** (`teams-media-cam`), while the camera is on ([`MediaSession::set_camera`]), hands the
@@ -39,8 +40,9 @@
 //!
 //! A group call's media also runs its control plane ([`MediaSession::start_control`], [`control`]): the source
 //! requests the caller wants ([`MediaSession::request_sources`]) go to the call's mixer over the data channel, and what
-//! the mixer tells comes back as events (the dominant speakers). The levels of what the microphone hears and of what
-//! the speaker plays are kept ([`MediaSession::levels`]): who speaks in a 1:1 call.
+//! the mixer tells comes back as events (the dominant speakers: who spoke last). The levels of what the microphone
+//! hears and of what the speaker plays are kept ([`MediaSession::levels`]): the far end's tells who speaks in a 1:1
+//! call, and with whom the mix names ([`MediaSession::contributors`]) in a group call.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

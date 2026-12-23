@@ -17,7 +17,8 @@
 //!   PipeWire on Linux (the caller selects the sandbox's or desktop's server), or WASAPI/Media Foundation and
 //!   Windows Graphics Capture on Windows. [`tone`] makes and measures the test tone.
 //! - [`mcp`]: a group call's media control plane, the messages the client and the call's mixer exchange over the
-//!   group call's data channel: whose video the mixer sends on each receiving video line, who speaks.
+//!   group call's data channel: whose video the mixer sends on each receiving video line, who spoke
+//!   last (who speaks now, the packets of the mix tell: [`session::MediaSession::contributors`]).
 //! - [`player`]: a video a message carries, played in its card by `GStreamer`'s `playbin`, its bytes from the engine
 //!   (an `appsrc`), its frames to the view and its sound to the device seam's speaker.
 //! - [`video_file`]: a short `WebM` video (a Telegram video sticker, VP9 with alpha) read as RGBA frames by

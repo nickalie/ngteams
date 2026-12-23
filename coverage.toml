@@ -173,7 +173,7 @@ sha256 = "da528f9fdb4529592852da6b819d1c29fff7437b572427441d1d2fbba75ad346"
 reason = "module declarations, re-exports and documentation only; no executable bodies"
 
 [unmapped_sources."crates/teams-media/src/lib.rs"]
-sha256 = "420b3401f026412d21bac6569e96c538dbc79faccbcbd5176a9cc0bc06070d27"
+sha256 = "7274e3ac063f731da13507e048361794ae2c0cb472414733f0c60c282c893360"
 reason = "module declarations and derived error type only; no authored executable bodies"
 
 [unmapped_sources."crates/teams-media/src/video.rs"]
@@ -719,7 +719,7 @@ context = { "crates/teams-auth/src/secrets.rs" = "d79f5f8d38379eeb6bf514ec2115d9
 [unmapped_sources."crates/teams-core/src/calling/off.rs"]
 sha256 = "fd221193af7809788b28a23d903fc4a5d3313bb891a00c8edb6928a774ec18d4"
 reason = "stand-ins of the build without the calls feature (uninhabited types, no reachable body); selected by cfg(not(feature = \"calls\")) in calling.rs, checked by the Android check workflow"
-context = { "crates/teams-core/src/calling.rs" = "47c1cbbdafa6ee3f689f43012f11c15515a1aafbab8151043862c23415faa688" }
+context = { "crates/teams-core/src/calling.rs" = "5fbaa0a0430fe79dadc57e31784b6324b66eb2c98898e4de9c6b72d96804b5a3" }
 
 [unmapped_sources."crates/teams-media/src/processing/no_model.rs"]
 sha256 = "9421580aad9b3249b44360490d7e4c700b518d380cbcc17f95c765b9f4b8c609"
