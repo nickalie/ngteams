@@ -350,15 +350,15 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   the sources, and everyone with a source heard since the last time gets the ring, a muted person none. Neither the
   mixer's SDP nor the packets give a level per source. The mixer names a source while its client sends sound, so a
   client must send nothing in a silence: the web client puts `usedtx=1` in the Opus parameters of every description
-  it reads, which the mixer never writes. A client that sends its silence too is named in every packet, muted or not,
-  and every other client shows it speaking (seen of native clients before they did the same: 50 packets a second in a
-  silence, against the web client's 4 to 6). Those few packets of a silence count too: the mixer names a source in what
-  it mixes from them once its participant has spoken in the call, a packet or two every 400 ms while another speaks, so
-  the native client takes a source as speaking only while packet after packet names it. `dsh` is no such sign. With three native clients it named a new speaker
-  2.1 to 2.3 s after the first sound, never named a remark of half a second, kept a speaker first for about 2 s of
-  silence, muted or not, and then put a participant who had said nothing first. The native client marks everyone the
-  packets name while the mix is audible; `dsh` decides only for a source named through silences, and where the mixer
-  names none (an older own server).
+  it reads, which the mixer never writes. A client that sends its silence too is named in every packet, muted or not
+  (seen of native clients before they did the same: 50 packets a second in a silence, against the web client's 4 to 6),
+  so a client that goes by the names takes it for a speaker. Those few packets of a silence count too: once a native
+  client's participant had spoken in the call, the mixer named it in a packet or two every 400 ms while another spoke,
+  so the native client takes a source as speaking only while packet after packet names it. `dsh` is no such sign: with
+  three native clients it named a new speaker 2.1 to 2.3 s after the first sound, never named a remark of half a
+  second, kept a speaker first for about 2 s of silence, muted or not, and then put a participant who had said nothing
+  first. The native client marks everyone the packets name while the mix is audible; `dsh` decides only for a source
+  named through silences, and where the mixer names none (an older own server).
 - **Who is in a meeting.** Only the roster says who joined a meeting's call. The meeting chat's members (its
   `ThreadUpdate` lists each invitee, with `meetingInfo.rsvpStatus`) are who was invited: browser Teams lists those
   not in the call under "Others invited (n)", each with its answer ("No response") and, on hover, Request to join;
