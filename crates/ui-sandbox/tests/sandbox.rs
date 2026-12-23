@@ -131,12 +131,11 @@ fn the_compositors_render_on_mesa_unless_the_hosts_egl_is_asked_for() {
             return;
         };
         for pid in sandbox.helper_pids() {
-            let environment = fs::read_to_string(format!("/proc/{pid}/environ")).unwrap();
-            let vendor = environment
-                .split('\0')
-                .find_map(|line| line.strip_prefix("__EGL_VENDOR_LIBRARY_FILENAMES="));
-            let on_mesa = vendor.is_some_and(|vendor| vendor.contains("mesa"));
-            assert_eq!(on_mesa, mesa_installed && !host_egl, "{vendor:?}");
+            let environment = environ(pid).unwrap();
+            let on_mesa = environment
+                .iter()
+                .any(|(name, value)| name == "__EGL_VENDOR_LIBRARY_FILENAMES" && value.contains("mesa"));
+            assert_eq!(on_mesa, mesa_installed && !host_egl, "helper {pid}: {environment:?}");
         }
         let png = sandbox.screenshot("egl.png", false).unwrap();
         assert_eq!(image::open(png).unwrap().to_rgb8().dimensions(), (1280, 800));
