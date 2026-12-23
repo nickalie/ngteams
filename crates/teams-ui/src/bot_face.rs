@@ -4,7 +4,9 @@
 //! its messages give and Teams' bot head. Nothing is asked while the account's cloud serves neither apps nor outgoing
 //! webhooks; without apps, only a webhook the engine read is found ([`Core::known_bot_app`]).
 
-use gpui::{Div, ParentElement as _, Styled as _, div, img, px, rgb};
+use gpui::{
+    Div, InteractiveElement as _, ObjectFit, ParentElement as _, Styled as _, StyledImage as _, div, img, px, rgb,
+};
 use teams_proto::StoreApp;
 
 use crate::bridge::Core;
@@ -114,8 +116,9 @@ pub async fn with_picture(core: &dyn Core, app: StoreApp) -> BotApp {
     BotApp { app, picture }
 }
 
-/// A bot's avatar, `side` across: its app's icon on a tile with a border; the app's initials on its colour while
-/// there is no icon; Teams' bot head on a quiet tile for a bot no app names.
+/// A bot's avatar, `side` across: an outgoing webhook's picture over the whole tile; its app's icon on a tile with a
+/// border; the app's initials on its colour while there is no icon; Teams' bot head on a quiet tile for a bot no app
+/// names.
 #[must_use]
 pub fn tile(app: Option<&BotApp>, side: f32, palette: Palette) -> Div {
     let face = div()
@@ -127,6 +130,16 @@ pub fn tile(app: Option<&BotApp>, side: f32, palette: Palette) -> Div {
         .rounded_md()
         .overflow_hidden();
     match app {
+        Some(BotApp {
+            app,
+            picture: Some(picture),
+        }) if app.definition.is_outgoing_webhook() => face.child(
+            img(std::sync::Arc::clone(picture.image()))
+                .debug_selector(move || format!("webhook-face-{side}"))
+                .size(px(side))
+                .rounded_md()
+                .object_fit(ObjectFit::Cover),
+        ),
         Some(BotApp {
             picture: Some(picture), ..
         }) => face

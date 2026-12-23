@@ -50,7 +50,7 @@ use teams_auth::secrets::{MemorySecretStore, Secret};
 use teams_core::CallFloor;
 use teams_proto::{Mri, NewTeam, TeamRole, TeamWrite};
 use teams_ui::chat_view::{Body, ChatView, MessageItem, NameMark};
-use teams_ui::manage_team::ManageTab;
+use teams_ui::manage_team::{ManageTab, RemoveDialog};
 use teams_ui::rich_text::Block;
 use teams_ui::shell::Shell;
 use teams_ui::tray::{MENU_PATH, MENU_QUIT};
@@ -1331,7 +1331,13 @@ fn act(
             let hook = webhook(shell, argument, cx)?;
             page(shell, cx)?.update(cx, |page, cx| page.ask_remove_webhook(hook, cx));
         }
-        "remove" => page(shell, cx)?.update(cx, teams_ui::manage_team::ManageTeam::remove_webhook),
+        "remove" => shell
+            .read(cx)
+            .team_dialog()
+            .cloned()
+            .and_then(|view| view.downcast::<RemoveDialog>().ok())
+            .ok_or("no remove question")?
+            .update(cx, RemoveDialog::confirm),
         "channel" => {
             shell.update(cx, Shell::close_team_dialog);
             let channel = places.channel.clone();

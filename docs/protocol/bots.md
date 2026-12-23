@@ -327,8 +327,8 @@ Name, Callback URL (HTTPS only, else "Not a valid URL") and Description, all thr
 (PNG only, at most 30 KB). Create stays off until the three fields are good. After a create, the token shows once,
 in a dialog of its own ("Congratulations! Your new webhook is nearly ready.") with "Copy to clipboard". The tab lists the
 team's webhooks among its apps, by name, each with "Outgoing webhook" under its name. For an owner, a click on the row
-opens "Edit an outgoing webhook" (Save), and the row's menu has Remove alone, which asks "Are you sure you want to remove
-<name>?" (captured). The mention picker of the team's standard channels offers the webhooks (not of its private or shared
+opens "Edit an outgoing webhook" (Save), whose fields show no check until they change (captured). The row's menu has
+Remove alone. It asks "Are you sure you want to remove <name>?" in a dialog in the middle of the window (captured). The mention picker of the team's standard channels offers the webhooks (not of its private or shared
 channels), each with its picture and its description. Teams' picker draws a common avatar in place of the picture. A
 create whose answer gives no id or token still closes the dialog, and the list read that follows shows the webhook.
 

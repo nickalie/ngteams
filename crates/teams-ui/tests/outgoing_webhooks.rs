@@ -447,6 +447,33 @@ fn a_webhooks_row_shows_its_picture_edit_sends_the_whole_form_and_remove_asks_fi
     assert!(bounds(cx, "manage-webhook-0").is_none());
 }
 
+// QA 1351: the picture fills the tile, and Edit opens with no check, as in Teams.
+#[test]
+fn a_webhooks_picture_fills_its_tile_and_edit_checks_only_a_changed_field() {
+    let rig = Rig::start();
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![hook("Build bot", true, true)]);
+    rig.core
+        .webhook_pictures
+        .lock()
+        .unwrap()
+        .insert(HOOK.to_owned(), PNG.to_vec());
+    let (_shell, cx) = window(&rig, true);
+    let face = bounds(cx, "webhook-face-36").expect("the picture on the row's tile");
+    assert_eq!(face.size, gpui::size(gpui::px(36.0), gpui::px(36.0)));
+
+    click(cx, "manage-webhook-edit-0");
+    assert!(bounds(cx, "webhook-name").is_some());
+    assert!(bounds(cx, "webhook-name-valid").is_none(), "no check before a change");
+    assert!(bounds(cx, "webhook-url-valid").is_none());
+    type_in(cx, "webhook-name", "s");
+    assert!(bounds(cx, "webhook-name-valid").is_some(), "the changed field's check");
+    assert!(bounds(cx, "webhook-url-valid").is_none(), "the other did not change");
+}
+
 /// The placeholder Teams names for a webhook without a picture.
 const PLACEHOLDER: &str = "https://statics.teams.microsoft.com/evergreen-assets/apps/placeholder_largeimage.png";
 
@@ -590,9 +617,9 @@ fn a_click_on_a_members_row_opens_no_edit() {
     }
 }
 
-// QA 1351: Cancel in the remove question keeps the webhook and sends nothing.
+// QA 1351: Cancel and Escape in the remove question keep the webhook and send nothing.
 #[test]
-fn cancel_in_the_remove_question_keeps_the_webhook() {
+fn cancel_and_escape_in_the_remove_question_keep_the_webhook() {
     let rig = Rig::start();
     rig.core
         .outgoing_webhooks
@@ -600,13 +627,70 @@ fn cancel_in_the_remove_question_keeps_the_webhook() {
         .unwrap()
         .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
     let (_shell, cx) = window(&rig, true);
-    click(cx, "manage-webhook-more-0");
-    click(cx, "manage-webhook-remove");
-    assert!(bounds(cx, "manage-webhook-remove-question").is_some());
-    click(cx, "manage-webhook-remove-cancel");
-    assert!(bounds(cx, "manage-webhook-remove-question").is_none());
-    assert!(bounds(cx, "manage-webhook-0").is_some());
-    assert!(writes(&rig).is_empty());
+    for escape in [false, true] {
+        click(cx, "manage-webhook-more-0");
+        click(cx, "manage-webhook-remove");
+        assert!(bounds(cx, "manage-webhook-remove-question").is_some());
+        if escape {
+            cx.simulate_keystrokes("escape");
+        } else {
+            click(cx, "manage-webhook-remove-cancel");
+        }
+        assert!(bounds(cx, "manage-webhook-remove-question").is_none());
+        assert!(bounds(cx, "manage-webhook-0").is_some());
+        assert!(writes(&rig).is_empty());
+    }
+}
+
+/// The Apps tab with 30 apps and a webhook after them, scrolled to its end.
+fn at_the_end_of_a_long_list(rig: &Rig) -> &'static mut VisualTestContext {
+    *rig.core.team_apps.lock().unwrap() = (0..30)
+        .map(|at| teams_proto::InstalledApp {
+            id: format!("made-up-{at}"),
+            name: format!("App {at:02}"),
+            developer: "Made-up maker".to_owned(),
+            description: String::new(),
+            accent: None,
+        })
+        .collect();
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![hook("Zeta bot", true, false)]);
+    let (_shell, cx) = window(rig, true);
+    let page = bounds(cx, "manage-apps").expect("the tab");
+    cx.simulate_mouse_move(page.center(), None, Modifiers::none());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: page.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.0), gpui::px(-5000.0))),
+        ..gpui::ScrollEvent::default()
+    });
+    cx
+}
+
+// QA 1351: the question is in the middle of the window, also from the last rows of a long list.
+#[test]
+fn the_remove_question_of_the_last_rows_is_in_sight() {
+    let rig = Rig::start();
+    let cx = at_the_end_of_a_long_list(&rig);
+    let page = bounds(cx, "manage-apps").expect("the tab");
+    let middle = cx.update(|window, _| gpui::Bounds::new(gpui::Point::default(), window.viewport_size()).center());
+    for (kind, last) in [("webhook", 0), ("app", 29)] {
+        let row = bounds(cx, &format!("manage-{kind}-{last}")).expect("a last row");
+        assert!(page.contains(&row.center()), "scrolled to it: {row:?} in {page:?}");
+        click(cx, &format!("manage-{kind}-more-{last}"));
+        click(cx, &format!("manage-{kind}-remove"));
+        let question = bounds(cx, &format!("manage-{kind}-remove-question")).expect("the question");
+        let off = question.center() - middle;
+        assert!(
+            off.x.abs() <= gpui::px(1.0) && off.y.abs() <= gpui::px(1.0),
+            "{kind}: {question:?} around {middle:?}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert!(bounds(cx, &format!("manage-{kind}-remove-question")).is_none());
+    }
+    assert!(writes(&rig).is_empty(), "Escape sends nothing");
 }
 
 // QA 1351: the token shows after the create only. The row of the new webhook, whose listing has no token, opens Edit,
@@ -843,6 +927,12 @@ fn a_threads_picker_offers_the_webhook_and_the_reply_mentions_it() {
         .expect("the thread");
     assert_eq!(offered_in(&compose, cx), ["Build bot"]);
     assert!(bounds(cx, "mention-bot").is_some(), "its row in the picker");
+    let face = bounds(cx, "webhook-face-28").expect("its picture on the picker's tile");
+    assert_eq!(
+        face.size,
+        gpui::size(gpui::px(28.0), gpui::px(28.0)),
+        "it fills the tile"
+    );
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");

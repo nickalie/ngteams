@@ -56,7 +56,7 @@ use teams_ui::apps_page::chat_apps::ChatAppsDialog;
 use teams_ui::apps_page::details::AppDetailsDialog;
 use teams_ui::apps_page::place::AddToPlaceDialog;
 use teams_ui::apps_page::{AppsPage, AppsView, StoreSection};
-use teams_ui::manage_team::ManageTab;
+use teams_ui::manage_team::{ManageTab, RemoveDialog};
 use teams_ui::shell::Shell;
 use teams_ui::view::Root;
 use teams_ui::window::KitRoot;
@@ -1420,10 +1420,7 @@ fn act(what: &str, arg: &str, shell: &Entity<Shell>, window: &mut Window, cx: &m
                 .ok_or_else(|| format!("{arg} is not on the team"))?;
             page.update(cx, |page, cx| page.ask_remove_app(app, cx));
         }
-        "team-remove" => {
-            let page = shell.read(cx).manage_team().cloned().ok_or("Manage team isn't open")?;
-            page.update(cx, teams_ui::manage_team::ManageTeam::remove_app);
-        }
+        "team-remove" => dialog_of::<RemoveDialog>(shell, cx)?.update(cx, RemoveDialog::confirm),
         _ => return act_on_opened(what, shell, window, cx),
     }
     Ok(())

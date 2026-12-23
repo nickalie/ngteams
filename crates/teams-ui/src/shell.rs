@@ -84,7 +84,7 @@ use crate::icons::{Glyph, icon_button, icon_button_with_key, selected_by};
 use crate::join_team::{JoinTeam, JoinTeamEvent};
 use crate::keyboard::{self, PopupFocus};
 use crate::l10n::{tr, tr_shared, trf};
-use crate::manage_team::{ManageTab, ManageTeam, ManageTeamEvent};
+use crate::manage_team::{ManageTab, ManageTeam, ManageTeamEvent, RemoveDialog};
 use crate::models::{Account, Models};
 use crate::own_presence::{self, OwnPresence};
 use crate::people;
@@ -2034,7 +2034,7 @@ impl Shell {
         let events = cx.subscribe_in(
             &page,
             window,
-            |this: &mut Self, _, event: &ManageTeamEvent, window, cx| match event {
+            |this: &mut Self, page, event: &ManageTeamEvent, window, cx| match event {
                 ManageTeamEvent::Chosen(team, choice) => this.team_chosen(team.clone(), *choice, window, cx),
                 ManageTeamEvent::EditDetails(team) => {
                     let core = Arc::clone(&this.core);
@@ -2054,6 +2054,11 @@ impl Shell {
                 ManageTeamEvent::AddApp(team) => this.open_add_app(team.clone(), window, cx),
                 ManageTeamEvent::Webhook(team, hook) => {
                     this.open_webhook(team.clone(), hook.as_deref().cloned(), window, cx);
+                }
+                ManageTeamEvent::Remove(removal) => {
+                    let (page, removal) = (page.clone(), removal.as_ref().clone());
+                    let dialog = cx.new(|cx| RemoveDialog::new(page, removal, window, cx));
+                    this.show_team_dialog(&dialog, window, cx);
                 }
             },
         );

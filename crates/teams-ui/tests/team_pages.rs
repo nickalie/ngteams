@@ -259,6 +259,12 @@ fn the_apps_tab_lists_the_teams_apps_and_remove_asks_first() {
     click(cx, "manage-app-remove");
     assert!(rig.core.team_writes.lock().unwrap().is_empty(), "it asks first");
     assert!(bounds(cx, "manage-app-remove-question").is_some());
+    click(cx, "manage-app-remove-cancel");
+    assert!(bounds(cx, "manage-app-remove-question").is_none());
+    assert!(bounds(cx, "manage-app-1").is_some(), "Cancel keeps it");
+    assert!(rig.core.team_writes.lock().unwrap().is_empty());
+    click(cx, "manage-app-more-1");
+    click(cx, "manage-app-remove");
     // what the tab reads again once the app is gone
     *rig.core.team_apps.lock().unwrap() = vec![installed("a1", "Made-up Planner")];
     click(cx, "manage-app-remove-confirm");

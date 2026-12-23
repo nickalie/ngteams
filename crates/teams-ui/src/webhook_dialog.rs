@@ -2,10 +2,11 @@
 //!
 //! - **Create an outgoing webhook**: the intro with "Click to learn more", then Name, Callback URL and Description (all
 //!   required) and "Profile picture (optional) - 30kb max, png only" with Choose File. A valid field shows a green
-//!   check; a URL that is not HTTPS says "Not a valid URL"; an empty field that was touched says "Required". Create
-//!   goes only when all three are filled. A dialog of its own then shows the security token once, with "Copy to
-//!   clipboard"; Close tells the page to read the list again.
-//! - **Edit an outgoing webhook**: the same form on a webhook; Save sends the whole form again.
+//!   check once it was typed in; a URL that is not HTTPS says "Not a valid URL"; an empty field that was touched says
+//!   "Required". Create goes only when all three are filled. A dialog of its own then shows the security token once,
+//!   with "Copy to clipboard"; Close tells the page to read the list again.
+//! - **Edit an outgoing webhook**: the same form on a webhook, with no check until a field changes; Save sends the
+//!   whole form again.
 //!
 //! Any failure says "Error submitting webhook!" and keeps the fields. A picture that is not a PNG of at most 30 KB is
 //! refused when it is chosen. Nothing is sent but through [`Core::team_write`], and only on Create or Save.
@@ -84,7 +85,7 @@ enum Step {
     Token { token: SecurityToken, copied: bool },
 }
 
-/// Which fields were typed in, so an empty one says "Required" only after that.
+/// Which fields were typed in: only those show a check, or "Required" when empty.
 #[derive(Clone, Copy, Default)]
 struct Touched {
     name: bool,
@@ -286,21 +287,17 @@ impl WebhookDialog {
     }
 
     fn text_check(value: &str, touched: bool) -> Check {
-        if !value.is_empty() {
-            Check::Valid
-        } else if touched {
-            Check::Problem(REQUIRED)
-        } else {
-            Check::Unknown
+        match (touched, value.is_empty()) {
+            (false, _) => Check::Unknown,
+            (true, false) => Check::Valid,
+            (true, true) => Check::Problem(REQUIRED),
         }
     }
 
     fn url_check(&self, cx: &Context<Self>) -> Check {
         let (_, url, _) = self.values(cx);
-        if url.is_empty() {
+        if url.is_empty() || valid_callback_url(&url) {
             Self::text_check(&url, self.touched.url)
-        } else if valid_callback_url(&url) {
-            Check::Valid
         } else {
             Check::Problem(NOT_A_VALID_URL)
         }

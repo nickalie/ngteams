@@ -50,10 +50,12 @@ use crate::theme::{self, Palette};
 use crate::trace::{TraceLine, ViewTrace};
 
 mod apps;
+mod remove_dialog;
 mod webhooks;
 
 pub(crate) use apps::app_tile;
 pub use apps::{GIPHY_RATINGS, giphy_rating, with_giphy_rating};
+pub use remove_dialog::{Removal, RemoveDialog};
 
 /// The page's tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,6 +128,8 @@ pub enum ManageTeamEvent {
     AddApp(Team),
     /// The Apps tab's "Create an outgoing webhook", or a webhook's Edit.
     Webhook(Team, Option<Box<teams_proto::OutgoingWebhook>>),
+    /// Remove on an app or an outgoing webhook, which asks first ([`RemoveDialog`]).
+    Remove(Box<Removal>),
 }
 
 impl EventEmitter<ManageTeamEvent> for ManageTeam {}
@@ -353,13 +357,11 @@ pub struct ManageTeam {
     app_find: Option<Entity<InputState>>,
     app_query: String,
     app_menu: Option<String>,
-    removing_app: Option<InstalledApp>,
     // The team's outgoing webhooks, each with its face
     webhooks: Option<Vec<webhooks::ShownWebhook>>,
     webhook_menu: Option<String>,
     /// "Upload an app"'s menu is open.
     upload_menu: bool,
-    removing_webhook: Option<teams_proto::OutgoingWebhook>,
     // Analytics of one channel
     analytics_channel: Option<(String, String)>,
     channel_menu_open: bool,
@@ -425,11 +427,9 @@ impl ManageTeam {
             app_find: None,
             app_query: String::new(),
             app_menu: None,
-            removing_app: None,
             webhooks: None,
             webhook_menu: None,
             upload_menu: false,
-            removing_webhook: None,
             analytics_channel: None,
             channel_menu_open: false,
             giphy_open: false,

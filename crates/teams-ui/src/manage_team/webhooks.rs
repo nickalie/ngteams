@@ -14,11 +14,11 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use teams_proto::{OUTGOING_WEBHOOK_MAKER, OutgoingWebhook, TeamWrite};
 use teams_store::Team;
 
-use super::{ManageTeam, ManageTeamEvent};
+use super::{ManageTeam, ManageTeamEvent, Removal};
 use crate::bot_face::{self, BotApp};
 use crate::icons::{Glyph, icon_button, selected_by};
 use crate::keyboard;
-use crate::l10n::{tr, trf};
+use crate::l10n::tr;
 use crate::shell::menu_row;
 use crate::teams_page::{popup_menu, with_popup};
 use crate::theme::Palette;
@@ -159,32 +159,23 @@ impl ManageTeam {
     /// A webhook's Remove: asks first.
     pub fn ask_remove_webhook(&mut self, hook: OutgoingWebhook, cx: &mut Context<Self>) {
         self.webhook_menu = None;
-        self.removing_webhook = Some(hook);
+        cx.emit(ManageTeamEvent::Remove(Box::new(Removal::Webhook(hook))));
         cx.notify();
     }
 
     /// The question's Remove: the webhook off the team, gone from the list at once.
-    pub fn remove_webhook(&mut self, cx: &mut Context<Self>) {
-        let Some(hook) = self.removing_webhook.take() else {
-            return;
-        };
+    pub(super) fn remove_webhook(&mut self, hook: &OutgoingWebhook, cx: &mut Context<Self>) {
         if let Some(listed) = &mut self.webhooks {
             listed.retain(|shown| shown.hook.id != hook.id);
         }
         self.write(
             TeamWrite::RemoveApp {
                 team: self.team.clone(),
-                app: hook.id,
+                app: hook.id.clone(),
             },
             "We couldn't remove the outgoing webhook. Please try again.",
             cx,
         );
-        cx.notify();
-    }
-
-    /// The question's Cancel.
-    pub fn keep_webhook(&mut self, cx: &mut Context<Self>) {
-        self.removing_webhook = None;
         cx.notify();
     }
 
@@ -329,54 +320,5 @@ impl ManageTeam {
                 (shown.hook.name.clone(), row)
             })
             .collect()
-    }
-
-    /// The question before a webhook goes.
-    pub(super) fn webhook_question(&self, palette: Palette, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let hook = self.removing_webhook.as_ref()?;
-        Some(
-            div()
-                .debug_selector(|| "manage-webhook-remove-question".to_owned())
-                .mx_6()
-                .my_2()
-                .p_4()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded_lg()
-                .border_1()
-                .border_color(rgb(palette.border))
-                .bg(rgb(palette.surface))
-                .child(
-                    div()
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .child(trf("Remove {0}", &[&hook.name])),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .child(trf("Are you sure you want to remove {0}?", &[&hook.name])),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap_2()
-                        .child(selected_by(
-                            "manage-webhook-remove-cancel",
-                            Button::new("manage-webhook-remove-cancel")
-                                .outline()
-                                .label(tr("Cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| this.keep_webhook(cx))),
-                        ))
-                        .child(selected_by(
-                            "manage-webhook-remove-confirm",
-                            Button::new("manage-webhook-remove-confirm")
-                                .primary()
-                                .label(tr("Remove"))
-                                .on_click(cx.listener(|this, _, _, cx| this.remove_webhook(cx))),
-                        )),
-                ),
-        )
     }
 }

@@ -1231,8 +1231,8 @@ const STEPS: [Step; 5 + 422 + 8 + 5 + 15 + 7 + 6 + 12 + 10 + 5 + 11 + 4 + 4 + 9]
         });
     }),
     ("add-app", |shell, window, cx| {
-        with_manage_team(shell, cx, teams_ui::manage_team::ManageTeam::keep_app);
         shell.update(cx, |shell, cx| {
+            shell.close_team_dialog(cx);
             let team = shell.teams().read(cx).teams().and_then(|teams| teams.first().cloned());
             if let Some(team) = team {
                 shell.open_add_app(team, window, cx);
