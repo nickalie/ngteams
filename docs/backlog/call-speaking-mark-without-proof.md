@@ -1,12 +1,12 @@
 # A speaker whose client is not known to pause has no mark while another source is heard
 
 In a group call, a name in the packets of the mix marks a person only on proof (`Voices`,
-`crates/teams-core/src/calling/gallery/voices.rs`): the mixer named their client only now and then in a silence, or no
-other source is heard. Without proof nobody is marked, because no mark is better than a mark on a wrong person. These
-speakers have no mark:
+`crates/teams-core/src/calling/gallery/voices.rs`): the mixer named their client only now and then in a silence, the mix
+stopped right after their speech twice, or no other source is heard. Without proof nobody is marked, because no mark is
+better than a mark on a wrong person. These speakers have no mark:
 
 - a person who says their first words while another person speaks, or less than 650 ms after. The mark comes when they
-  are the only source, or after their first pause of about one second;
+  are the only source, or after the mix stopped twice right after their speech (their second pause in a quiet call);
 - a person whose client sends its silence (a phone, an older ngteams), while another source is heard;
 - each person without proof, while a muted client that sends its silence is in the call (an older ngteams does this).
 
@@ -19,5 +19,9 @@ rounds of task 1594.
 
 One wrong mark is left: a client that is known to pause, whose microphone then picks up a steady noise loud enough to
 pass its own DTX (about -45 dBFS in Opus). It sends that noise as sound, so the person is marked while another speaks,
-until the mix is quiet for a second. The web client marks them too. It is also not known if Teams' mixer leaves out
-packets of a quiet mix (DTX): then a client that sends its silence would look like one that pauses.
+until the mix is quiet for a second. The web client marks them too.
+
+Teams' mixer sends nothing while nobody sends it sound, and goes on while a client sends its silence (seen with an
+ngteams client that did, not with a phone). A phone looks like a client that pauses only if its line stalls, or it
+mutes and stops to send, within 0.8 s after its speech, two times, with less than a second of its silence between them,
+and the roster doesn't tell the mute within two seconds. The proof goes once it is named through a quiet second.

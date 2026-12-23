@@ -342,7 +342,9 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   subscribes to the roster while it rings, and the service goes on delivering updates at that subscription's
   callback after the ring ended; a later join gets only the changes from then on, at both its own callback and the
   `attach`'s (the web joiner's captures), so the native joiner starts from the roster its invitation's `attach` was
-  told and takes the updates at both. The native
+  told and takes the updates at both. The `attach`'s answer gives who was in the call by then, the caller of a group
+  call at least, only in `additionalActionResponses[0].output.roster` (shaped as an update; seen 2026-12-23), and no
+  update repeats them until they change: a callee that skips it doesn't see its caller. The native
   client reads it only to show the call (who is in it, whose video is on which line, who speaks); it sends nothing
   for it; the call tracker does not impose a participant policy.
 - **Who speaks.** The mixer's audio packets name the audio `sourceId`s mixed into them as contributing sources (the
@@ -358,8 +360,14 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   three native clients it named a new speaker 2.1 to 2.3 s after the first sound, never named a remark of half a
   second, kept a speaker first for about 2 s of silence, muted or not, and then put a participant who had said nothing
   first. So the native client marks those the packets name while the mix is audible, each only on proof that the sound
-  is its own (`crates/teams-core/src/calling/gallery/voices.rs`): the mixer named it only now and then in a silence, or
-  nobody else is heard. `dsh` decides only where the mixer names no source (an older own server).
+  is its own (`crates/teams-core/src/calling/gallery/voices.rs`): the mixer named it only now and then in a silence,
+  the mix stopped right after its speech twice, or nobody else is heard. The stops (2026-12-23, a native group call of
+  three, about 160 of them): while nobody sends the mixer sound, it sends no packet at all, and none of the lone ones
+  above came. A client that pauses was still named for 250 to 780 ms after its last sound, then the packets stopped.
+  With one client in the call that sent its silence, muted or not, the packets went on and named it throughout, for up
+  to 44 s of quiet. They stopped only when its line stalled (0.7 and 1.0 s, no packet lost), seconds into its silence,
+  so a stop alone proves nothing. The roster told a mute 0.2 to 0.4 s late. `dsh` decides only where the mixer names
+  no source (an older own server).
 - **Who is in a meeting.** Only the roster says who joined a meeting's call. The meeting chat's members (its
   `ThreadUpdate` lists each invitee, with `meetingInfo.rsvpStatus`) are who was invited: browser Teams lists those
   not in the call under "Others invited (n)", each with its answer ("No response") and, on hover, Request to join;
