@@ -1252,6 +1252,97 @@ fn offered_call(now: Instant) -> (Calls, CallId) {
     (calls, call)
 }
 
+/// A roster entry in a group call, its main audio's source `audio`.
+fn in_group_call(version: u64, name: &str, audio: i64) -> Value {
+    json!({"version": version, "state": "active", "details": {"displayName": name}, "endpoints": {"e": {"call": {
+        "mediaStreams": [{"type": "audio", "label": "main-audio", "sourceId": audio, "direction": "sendrecv"}]}}}})
+}
+
+/// A group call from a in `CHAT` that rings at b, its attach's answer listing `answered`.
+fn rung_group_call(answered: &Value, now: Instant) -> (Calls, CallId) {
+    let mut calls = Calls::new(identity(B));
+    calls.set_push_url(PUSH).unwrap();
+    calls.on_delivery(
+        &delivery("/v4/f/SyntheticEndpoint00000/", &group_invitation(B, CHAT, 1)),
+        Observed::Offered,
+        now,
+    );
+    let [(attach, "attach")] = sent(&effects(&mut calls))[..] else {
+        panic!()
+    };
+    let attached = json!({
+        "callInvitation": {"links": {"progress": cc("incoming", "progress"),
+            "acceptance": cc("incoming", "accept"), "callLeg": cc("incoming", "reject")}},
+        "additionalActionResponses": [{"url": conv(""), "output": {
+            "roster": {"type": "Delta", "sequenceNumber": 3, "participants": answered},
+            "links": {"leave": conv("/leave"), "updateEndpointState": conv("/updateEndpointState")}}}],
+    });
+    calls.on_outcome(attach, &ok(&attached), now);
+    let ringing = effects(&mut calls);
+    let [CallEvent::Incoming(incoming)] = &events(&ringing)[..] else {
+        panic!("{ringing:#?}");
+    };
+    let call = incoming.call;
+    (calls, call)
+}
+
+fn roster_callback(calls: &Calls) -> String {
+    calls
+        .call
+        .as_ref()
+        .and_then(|call| call.path_of(Kind::Conversation, "rosterUpdate"))
+        .unwrap()
+        .to_owned()
+}
+
+/// Who the call's participants were last told to be, each with its audio source.
+fn told_participants(effects: &[Effect]) -> Option<Vec<(String, Option<i64>)>> {
+    events(effects).into_iter().rev().find_map(|event| match event {
+        CallEvent::Participants { participants, .. } => Some(
+            participants
+                .into_iter()
+                .map(|participant| (participant.name.unwrap_or_default(), participant.audio_source))
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+#[test]
+fn who_answers_a_group_call_is_told_its_caller_from_the_attach_s_answer() {
+    let now = Instant::now();
+    let (mut calls, call) = rung_group_call(&json!({A: in_group_call(3, "Lab A", 201)}), now);
+    calls.answer(call, media()).unwrap();
+    let caller = ("Lab A".to_owned(), Some(201));
+    assert_eq!(told_participants(&effects(&mut calls)), Some(vec![caller.clone()]));
+    // the updates after tell only who changed
+    let roster = roster_callback(&calls);
+    let c = "8:orgid:00000000-0000-4000-8000-00000000000c";
+    let update = json!({"participants": {c: in_group_call(4, "Lab C", 414)}});
+    calls.on_delivery(&delivery(&roster, &update), Observed::Nothing, now);
+    assert_eq!(
+        told_participants(&effects(&mut calls)),
+        Some(vec![caller, ("Lab C".to_owned(), Some(414))])
+    );
+}
+
+#[test]
+fn a_participant_told_while_it_rang_is_told_again_once_answered_and_an_older_entry_replaces_none() {
+    let now = Instant::now();
+    let (mut calls, call) = rung_group_call(&json!({A: in_group_call(3, "Lab A", 201)}), now);
+    let roster = roster_callback(&calls);
+    for (version, audio) in [(5, 205), (4, 204)] {
+        let update = json!({"participants": {A: in_group_call(version, "Lab A", audio)}});
+        calls.on_delivery(&delivery(&roster, &update), Observed::Nothing, now);
+    }
+    drop(effects(&mut calls));
+    calls.answer(call, media()).unwrap();
+    assert_eq!(
+        told_participants(&effects(&mut calls)),
+        Some(vec![("Lab A".to_owned(), Some(205))])
+    );
+}
+
 /// [`offered_call`], with its ring's `progress` write.
 fn rung_call(now: Instant) -> (Calls, CallId, WriteId) {
     let mut calls = Calls::new(identity(B));

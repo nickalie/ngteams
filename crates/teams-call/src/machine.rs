@@ -848,6 +848,11 @@ impl Calls {
         self.out.send_in_turn(current, writes);
         current.phase = Phase::Answering;
         self.out.state(current);
+        current.roster = current.roster.seeded();
+        if let Some(participants) = current.roster.apply(Vec::new(), &self.identity.mri) {
+            self.out.event(CallEvent::Participants { call, participants });
+        }
+        lobby_told(current, &mut self.out, &self.identity.mri);
         Ok(())
     }
 
@@ -2141,6 +2146,8 @@ impl Calls {
         let Some(call) = self.call.as_mut() else { return };
         call.conversation = leg.conversation.clone();
         let progress = leg.progress.clone();
+        // told once the account answers: nobody shows a ring's participants
+        call.roster.apply(leg.roster.clone(), &self.identity.mri);
         call.leg = Some(leg);
         call.phase = Phase::Offered;
         if let Ok(write) = build::ringing(call, &progress) {
