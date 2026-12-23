@@ -617,7 +617,41 @@ fn a_click_on_a_members_row_opens_no_edit() {
     }
 }
 
-// QA 1351: Cancel and Escape in the remove question keep the webhook and send nothing.
+/// Opens the remove question of the only webhook from the keyboard's stop on its "..."; gives that stop.
+fn ask_remove_from_the_keyboard(cx: &mut VisualTestContext) -> gpui::FocusHandle {
+    click(cx, "manage-app-find");
+    // past the row's Edit to its "..."
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        window.focus_next(cx);
+    });
+    let more = cx.update(|window, cx| window.focused(cx)).expect("a stop");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    click(cx, "manage-webhook-remove");
+    assert!(bounds(cx, "manage-webhook-remove-question").is_some());
+    assert!(
+        cx.update(|window, _| !more.is_focused(window)),
+        "the question takes the keyboard"
+    );
+    more
+}
+
+/// Ctrl+K opens the switcher and closes it again: the shell hears its keys.
+fn assert_the_shell_hears_its_keys(shell: &Entity<Shell>, cx: &mut VisualTestContext) {
+    for open in [true, false] {
+        cx.simulate_keystrokes("ctrl-k");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| shell.read(cx).switcher().is_some()), open);
+    }
+}
+
+// QA 1351: Cancel and Escape in the remove question keep the webhook, send nothing and give the keyboard back.
 #[test]
 fn cancel_and_escape_in_the_remove_question_keep_the_webhook() {
     let rig = Rig::start();
@@ -626,11 +660,9 @@ fn cancel_and_escape_in_the_remove_question_keep_the_webhook() {
         .lock()
         .unwrap()
         .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
-    let (_shell, cx) = window(&rig, true);
+    let (shell, cx) = window(&rig, true);
     for escape in [false, true] {
-        click(cx, "manage-webhook-more-0");
-        click(cx, "manage-webhook-remove");
-        assert!(bounds(cx, "manage-webhook-remove-question").is_some());
+        let more = ask_remove_from_the_keyboard(cx);
         if escape {
             cx.simulate_keystrokes("escape");
         } else {
@@ -639,7 +671,26 @@ fn cancel_and_escape_in_the_remove_question_keep_the_webhook() {
         assert!(bounds(cx, "manage-webhook-remove-question").is_none());
         assert!(bounds(cx, "manage-webhook-0").is_some());
         assert!(writes(&rig).is_empty());
+        assert!(cx.update(|window, _| more.is_focused(window)), "back on the \"...\"");
+        assert_the_shell_hears_its_keys(&shell, cx);
     }
+}
+
+#[test]
+fn a_confirmed_remove_leaves_the_keyboard_on_the_window() {
+    let rig = Rig::start();
+    rig.core
+        .outgoing_webhooks
+        .lock()
+        .unwrap()
+        .insert(TEAM.to_owned(), vec![hook("Build bot", true, false)]);
+    *rig.core.team_written.lock().unwrap() = Some(TeamWritten::default());
+    let (shell, cx) = window(&rig, true);
+    ask_remove_from_the_keyboard(cx);
+    rig.core.outgoing_webhooks.lock().unwrap().clear();
+    click(cx, "manage-webhook-remove-confirm");
+    assert!(bounds(cx, "manage-webhook-0").is_none());
+    assert_the_shell_hears_its_keys(&shell, cx);
 }
 
 /// The Apps tab with 30 apps and a webhook after them, scrolled to its end.
@@ -729,11 +780,11 @@ fn the_token_shows_one_time_and_an_edit_goes_without_it() {
     assert!(bounds(cx, "webhook-token").is_none());
     type_in(cx, "webhook-description", "!");
     click(cx, "webhook-send");
-    assert!(
-        matches!(writes(&rig).as_slice(), [TeamWrite::ChangeOutgoingWebhook { .. }]),
-        "{:?}",
-        writes(&rig)
-    );
+    let written = writes(&rig);
+    let [TeamWrite::ChangeOutgoingWebhook { webhook, .. }] = written.as_slice() else {
+        panic!("an edit: {written:?}");
+    };
+    assert!(webhook.token.is_none(), "the edit carries no token");
     assert!(dialog(&shell, cx).is_none(), "Save closes it and shows no token");
 }
 

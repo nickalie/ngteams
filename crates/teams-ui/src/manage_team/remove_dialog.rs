@@ -3,8 +3,8 @@
 //! Cancel and Escape close it.
 
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, Styled as _, Window, div, px,
+    App, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, Styled as _, Window, div, px,
 };
 use gpui_component::FocusTrapElement as _;
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -58,11 +58,18 @@ pub struct RemoveDialog {
 impl EventEmitter<TeamDialogEvent> for RemoveDialog {}
 
 impl RemoveDialog {
-    /// The question about `removal` on the team of `page`, the keyboard on it.
-    pub fn new(page: Entity<ManageTeam>, removal: Removal, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        focus.focus(window, cx);
-        Self { page, removal, focus }
+    /// The question about `removal` on the team of `page`. The keyboard goes to it with [`Self::focus`], after the shell
+    /// kept what opened it.
+    pub fn new(page: Entity<ManageTeam>, removal: Removal, cx: &mut Context<Self>) -> Self {
+        Self {
+            page,
+            removal,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
     }
 
     /// Remove: the page takes it off the team, and the dialog closes.
@@ -71,7 +78,7 @@ impl RemoveDialog {
             Removal::App(app) => page.remove_app(app, cx),
             Removal::Webhook(hook) => page.remove_webhook(hook, cx),
         });
-        cx.emit(TeamDialogEvent::Closed);
+        cx.emit(TeamDialogEvent::Removed);
     }
 }
 

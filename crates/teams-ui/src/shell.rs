@@ -2057,8 +2057,9 @@ impl Shell {
                 }
                 ManageTeamEvent::Remove(removal) => {
                     let (page, removal) = (page.clone(), removal.as_ref().clone());
-                    let dialog = cx.new(|cx| RemoveDialog::new(page, removal, window, cx));
+                    let dialog = cx.new(|cx| RemoveDialog::new(page, removal, cx));
                     this.show_team_dialog(&dialog, window, cx);
+                    dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
                 }
             },
         );
@@ -2315,11 +2316,11 @@ impl Shell {
             |this: &mut Self, _, event: &TeamDialogEvent, window, cx| {
                 this.team_dialog = None;
                 this.focus.focus(window, cx);
-                if !matches!(event, TeamDialogEvent::Created(_)) {
+                if !matches!(event, TeamDialogEvent::Created(_) | TeamDialogEvent::Removed) {
                     this.dialog_return.give_back(window, cx);
                 }
                 match event {
-                    TeamDialogEvent::Closed => {}
+                    TeamDialogEvent::Closed | TeamDialogEvent::Removed => {}
                     TeamDialogEvent::MoreOptions => this.open_create_team_more(window, cx),
                     TeamDialogEvent::NotificationSettings => {
                         this.open_settings_page(Page::Notifications, window, cx);

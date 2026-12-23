@@ -65,6 +65,8 @@ pub enum AddedTo {
 pub enum TeamDialogEvent {
     /// It closed with nothing more to do.
     Closed,
+    /// It closed, and the row that opened it is gone from its page: the keyboard goes to the window, not back to it.
+    Removed,
     /// A new team: its Add members step comes next.
     Created(Team),
     /// It closed, and something changed that a page showing the team reads again; `words` go in a toast.
