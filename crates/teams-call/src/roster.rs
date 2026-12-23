@@ -28,7 +28,7 @@ pub struct Participant {
     pub video_on: bool,
     /// The source id of its screen while it shares it in a group call: what a source request names to show it.
     pub sharing_source: Option<i64>,
-    /// Whether its microphone is muted, as its endpoint reports it.
+    /// Whether its microphone is muted: each of its endpoints in the call reports it so, or the organizer muted it.
     pub muted: bool,
     /// Whether its hand is raised.
     pub hand_raised: bool,
