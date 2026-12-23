@@ -267,15 +267,21 @@ answer() {
     retry 60 "$1" answer
 }
 
-# longer than the 123 s after which a client tries a failed registration again
+# all clients in one pass, for longer than the 123 s after which a client tries a failed registration again
 wait_for_calling() {
-    local log="$XDG_DATA_HOME/ngteams-lab/$1/logs/teams-app.log" last=
+    local alias last missing try
     for ((try = 0; try < 150; try++)); do
-        last="$(grep 'calling registration: ' "$log" 2>/dev/null | tail -n 1)" || true
-        [[ "$last" != *"calling registration: Registered" ]] || return 0
+        missing=
+        for alias in "${started[@]}"; do
+            # a registration counts only on the socket that made it: each new socket registers again
+            last="$(grep -E 'calling (registration: |socket (connected|down|stopped))' \
+                "$XDG_DATA_HOME/ngteams-lab/$alias/logs/teams-app.log" 2>/dev/null | tail -n 1)" || true
+            [[ "$last" == *"calling registration: Registered" ]] || missing+="; $alias: ${last:-nothing in its log}"
+        done
+        [[ -n "$missing" ]] || return 0
         sleep 1
     done
-    die "$1 didn't register for calls: ${last:-no registration in its log}"
+    die "not registered for calls: ${missing#; }"
 }
 
 make_call() {
@@ -287,9 +293,9 @@ make_call() {
         topic="Srv CAM2"
         topic_args=()
     fi
-    # the server rings only the calling endpoints that are registered when the call starts
-    for alias in "${started[@]}"; do wait_for_calling "$alias"; done
     once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || ctl_failed srv-cam1 "no chat"
+    # last before the call: the server rings only the calling endpoints that are connected and registered then
+    wait_for_calling
     # the new chat can be missing from the chat list for a moment
     once 60 "unknown_chat" srv-cam1 call "$topic" || ctl_failed srv-cam1 "srv-cam1 couldn't call"
     # together: the ring ends after 30 s
