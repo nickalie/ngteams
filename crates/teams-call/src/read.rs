@@ -422,7 +422,7 @@ pub(crate) struct RosterEntry {
     /// The source id of its screen while it shares it (its `applicationsharing-video` stream going out: `sendonly` or
     /// `sendrecv`, seen 2026-11-06 in a group call's roster): what a source request names to show it.
     pub(crate) sharing_source: Option<i64>,
-    /// The endpoint in the call says its microphone is muted (`endpointState.state.isMuted`, seen 2026-11-06: each
+    /// Each endpoint in the call says its microphone is muted (`endpointState.state.isMuted`, seen 2026-11-06: each
     /// participant's client reports it with `updateEndpointState` as it mutes and unmutes), or the organizer muted it
     /// (its main audio `serverMuted`, seen 2026-11-06 after Mute all: the muted clients reported nothing).
     pub(crate) muted: bool,
@@ -608,19 +608,20 @@ fn server_mute(audio: Option<&Value>, endpoints: Option<&serde_json::Map<String,
         })
 }
 
-/// Whether an endpoint of the entry in the call reports its microphone muted.
+/// Whether every endpoint of the entry in the call reports its microphone muted: one that doesn't can be heard.
 fn reports_muted(endpoints: Option<&serde_json::Map<String, Value>>) -> bool {
-    endpoints.is_some_and(|endpoints| {
-        endpoints
-            .values()
-            .filter(|endpoint| endpoint.get("call").is_some_and(Value::is_object))
-            .any(|endpoint| {
-                endpoint
-                    .pointer("/endpointState/state/isMuted")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-            })
-    })
+    let mut in_call = endpoints
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter(|endpoint| endpoint.get("call").is_some_and(Value::is_object))
+        .peekable();
+    in_call.peek().is_some()
+        && in_call.all(|endpoint| {
+            endpoint
+                .pointer("/endpointState/state/isMuted")
+                .and_then(Value::as_bool)
+                == Some(true)
+        })
 }
 
 /// A live reaction delivered at the conversation's `receiveMessage` callback (`{"from": {"id", "displayName"},
@@ -1105,6 +1106,25 @@ mod tests {
         assert_eq!(sharing("recvonly"), None);
         assert_eq!(sharing("sendonly"), Some(212));
         assert_eq!(sharing("sendrecv"), Some(212));
+    }
+
+    #[test]
+    fn a_party_is_muted_only_while_each_of_its_endpoints_in_the_call_is() {
+        let muted = |endpoints: &serde_json::Value| {
+            let body = json!({"participants": {CALLER: {"version": 2, "state": "active", "endpoints": endpoints}}});
+            roster(body.to_string().as_bytes()).unwrap()[0].muted
+        };
+        let device = |muted: bool| json!({"call": {}, "endpointState": {"state": {"isMuted": muted}}});
+        let out_of_call = json!({"endpointState": {"state": {"isMuted": true}}});
+        assert!(muted(&json!({"e1": device(true)})));
+        assert!(muted(&json!({"e1": device(true), "e2": device(true)})));
+        assert!(!muted(&json!({"e1": device(false), "e2": device(true)})));
+        assert!(
+            !muted(&json!({"e1": device(true), "e2": {"call": {}}})),
+            "one that reports nothing"
+        );
+        assert!(!muted(&json!({"e1": device(false), "e2": out_of_call})));
+        assert!(!muted(&json!({"e1": out_of_call})), "none in the call");
     }
 
     #[test]
