@@ -903,6 +903,20 @@ mod tests {
     }
 
     #[test]
+    fn who_stopped_loses_the_mark_soon_after_its_name_while_another_goes_on() {
+        let mut talk = Talk::of_two_who_pause();
+        talk.hear(LOUD, &[10, 30], LONG);
+        // b's last sound was 350 ms ago when its client stops sending
+        assert_eq!(talk.hear(LOUD, &[10, 30], TAIL), ["b", "d"]);
+        assert_eq!(talk.hear(LOUD, &[30], Duration::from_millis(150)), ["b", "d"]);
+        assert_eq!(talk.hear(LOUD, &[30], Duration::from_millis(50)), ["d"]);
+        // alone, a pause as long as the hold keeps the mark
+        talk.hear(LOUD, &[30], WORD);
+        assert_eq!(talk.hear(0.0, &[30], TAIL), ["d"]);
+        assert_eq!(talk.hear(LOUD, &[30], Duration::from_millis(50)), ["d"]);
+    }
+
+    #[test]
     fn one_stop_of_the_mix_is_no_proof() {
         let mut talk = Talk::new();
         for source in [10, 30] {
