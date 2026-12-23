@@ -355,6 +355,31 @@ fn the_speaker_view_s_strip_pages() {
 }
 
 #[test]
+fn the_one_shown_large_stays_while_they_speak_on_beside_another() {
+    let rig = super::calling();
+    let stage = large_call(&rig, 6);
+    resize(stage, (1280.0, 800.0));
+    click(stage, "call-view");
+    click(stage, "call-view-speaker");
+    let large = |stage: &mut VisualTestContext| {
+        draw(stage);
+        let main = bounds(stage, "call-speaker-main").expect("the large tile");
+        (0..6)
+            .filter(|index| bounds(stage, &format!("call-participant-{index}")).is_some_and(|tile| within(tile, main)))
+            .collect::<Vec<_>>()
+    };
+    tell(&rig, 6, None, &[3]);
+    assert_eq!(large(stage), [3]);
+    // 1 comes before 3 in the roster and speaks too: 3 stays, until it stops
+    tell(&rig, 6, None, &[1, 3]);
+    assert_eq!(large(stage), [3]);
+    tell(&rig, 6, None, &[1]);
+    assert_eq!(large(stage), [1]);
+    tell(&rig, 6, None, &[]);
+    assert_eq!(large(stage), [1], "who spoke last stays");
+}
+
+#[test]
 fn the_captions_and_the_stage_stay_in_the_smallest_window_while_reconnecting() {
     let rig = super::calling();
     let stage = large_call(&rig, 25);

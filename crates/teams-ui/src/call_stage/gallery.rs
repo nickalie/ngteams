@@ -472,11 +472,8 @@ impl CallStage {
         if self.layout != Layout::Speaker {
             return None;
         }
-        tiles
-            .iter()
-            .position(|tile| tile.speaking)
-            .or_else(|| at(&self.last_speaker))
-            .or(Some(0))
+        // `tiles_of` keeps it to the one who speaks
+        at(&self.last_speaker).or(Some(0))
     }
 
     /// The stage's tiles: the roster's participants once it told who is in the call (the grid, traced when it
@@ -503,7 +500,9 @@ impl CallStage {
                     video: participant.line.map(Tile::Line),
                 })
                 .collect();
-            if let Some(speaking) = tiles.iter().find(|tile| tile.speaking) {
+            // of several who speak at once, the one shown large stays
+            let speaks_on = tiles.iter().any(|tile| tile.speaking && tile.mri == self.last_speaker);
+            if !speaks_on && let Some(speaking) = tiles.iter().find(|tile| tile.speaking) {
                 self.last_speaker.clone_from(&speaking.mri);
             }
             let presenter = active.presenter();

@@ -34,7 +34,6 @@ class RtpReceiver;
 namespace livekit_ffi {
 
 // TODO(theomonnom): Implement RtpReceiverObserverInterface?
-// TODO(theomonnom): RtpSource
 // TODO(theomonnom): FrameTransformer & FrameDecryptor interface
 class RtpReceiver {
  public:
@@ -61,6 +60,8 @@ class RtpReceiver {
 
   void set_jitter_buffer_minimum_delay(bool is_some,
                                        double delay_seconds) const;
+
+  rust::Vec<ContributingSource> contributing_sources() const;
 
   webrtc::scoped_refptr<webrtc::RtpReceiverInterface> rtc_receiver() const {
     return receiver_;

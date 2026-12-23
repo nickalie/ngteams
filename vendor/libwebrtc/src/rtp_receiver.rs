@@ -19,6 +19,13 @@ use crate::{
     rtp_parameters::RtpParameters, stats::RtcStats, RtcError,
 };
 
+/// A source mixed into the received audio (`RTCRtpContributingSource`), and when a packet that names it last played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ContributingSource {
+    pub source_id: u32,
+    pub timestamp_us: i64,
+}
+
 #[derive(Clone)]
 pub struct RtpReceiver {
     pub(crate) handle: imp_rr::RtpReceiver,
@@ -43,6 +50,11 @@ impl RtpReceiver {
 
     pub fn parameters(&self) -> RtpParameters {
         self.handle.parameters()
+    }
+
+    /// The contributing sources (CSRC) of the packets played in the last 10 seconds.
+    pub fn contributing_sources(&self) -> Vec<ContributingSource> {
+        self.handle.contributing_sources()
     }
 }
 

@@ -321,7 +321,7 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   frame per second; the web client asks up to 1920 by 1080, `max-fs` 8160, the native client 1280 by 720 for a
   camera and 1920 by 1080 at 15 frames a second for a screen, as below in "The size of a share"); the
   mixer answers each `sr_res` `ok`. The mixer tells who spoke last as `dsh` (the dominant speakers' audio source
-  ids); the web client also trades `heartbeat`s with it every second, gets its estimate of the bandwidth (`bwe`)
+  ids, the account's own among them; not who speaks now, see "Who speaks" below); the web client also trades `heartbeat`s with it every second, gets its estimate of the bandwidth (`bwe`)
   and the sending constraints for its own video (`vdclc`, its `fmtParamsList`, e.g. `max-fs=2040`, `max-br=482`),
   and tells the bandwidth it takes per line (`ssbwe`); the native client does none of these and runs calls of
   minutes without them. A request goes only when what a line should show changes, and names a participant's source only while its
@@ -337,7 +337,7 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   goes through no mixer; both ends of a 1:1 call get the same updates, the first listing both once the callee
   accepted), the
   `main-video` stream's `sourceId` is what a source request names and its direction says whether its camera is on,
-  the `main-audio` stream's `sourceId` is what `dsh` names; a newer `version` replaces an older one. An update
+  the `main-audio` stream's `sourceId` is what `dsh` and the contributing sources of the mix name; a newer `version` replaces an older one. An update
   lists only who changed, so a client knows the others only from what it was told before: a callee's `attach`
   subscribes to the roster while it rings, and the service goes on delivering updates at that subscription's
   callback after the ring ended; a later join gets only the changes from then on, at both its own callback and the
@@ -345,6 +345,20 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   told and takes the updates at both. The native
   client reads it only to show the call (who is in it, whose video is on which line, who speaks); it sends nothing
   for it; the call tracker does not impose a participant policy.
+- **Who speaks.** The mixer's audio packets name the audio `sourceId`s mixed into them as contributing sources (the
+  RTP header's CSRC list), and the web client marks who speaks by them alone: once a second it asks its receiver for
+  the sources, and everyone with a source heard since the last time gets the ring, a muted person none. Neither the
+  mixer's SDP nor the packets give a level per source. The mixer names a source while its client sends sound, so a
+  client must send nothing in a silence: the web client puts `usedtx=1` in the Opus parameters of every description
+  it reads, which the mixer never writes. A client that sends its silence too is named in every packet, muted or not,
+  and every other client shows it speaking (seen of native clients before they did the same: 50 packets a second in a
+  silence, against the web client's 4 to 6). Those few packets of a silence count too: the mixer names a source in what
+  it mixes from them once its participant has spoken in the call, a packet or two every 400 ms while another speaks, so
+  the native client takes a source as speaking only while packet after packet names it. `dsh` is no such sign. With three native clients it named a new speaker
+  2.1 to 2.3 s after the first sound, never named a remark of half a second, kept a speaker first for about 2 s of
+  silence, muted or not, and then put a participant who had said nothing first. The native client marks everyone the
+  packets name while the mix is audible; `dsh` decides only for a source named through silences, and where the mixer
+  names none (an older own server).
 - **Who is in a meeting.** Only the roster says who joined a meeting's call. The meeting chat's members (its
   `ThreadUpdate` lists each invitee, with `meetingInfo.rsvpStatus`) are who was invited: browser Teams lists those
   not in the call under "Others invited (n)", each with its answer ("No response") and, on hover, Request to join;
@@ -1500,8 +1514,9 @@ Three things the native lab calls (M3 Task 16) showed live, each now the native 
   Without them in the answer libwebrtc sends none. Our answers keep the offer's: they answer the offer's own mids.
 
 **Opus as the lines ask for it**: every captured Opus line carries `a=ptime:20` and `a=fmtp:111
-minptime=10;useinbandfec=1` (the media controller's answer adds `usedtx=1`). libwebrtc encodes and decodes Opus as
-the lines negotiate it (in-band FEC, DTX when the far end's line asks for it) and plays what arrives through its own
+minptime=10;useinbandfec=1` (the media controller's answer adds `usedtx=1`; the mixer names no parameters). libwebrtc
+encodes and decodes Opus as the lines negotiate it: in-band FEC, and no packets in a silence but a few a second (DTX),
+which the client asks of itself in every description it reads, as the web client does ("Who speaks" above). It plays what arrives through its own
 jitter buffer (NetEq), which recovers or conceals what was lost.
 
 ## Seen beside the call

@@ -1,0 +1,62 @@
+RtpReceiver::contributing_sources: the CSRC entries of libwebrtc's RtpReceiverInterface::GetSources bound for Rust. The
+Teams mixer lists the audio source ids of the people it mixes in each packet, and ngteams marks who speaks from that
+list (crates/teams-media/src/session/contributors.rs).
+
+--- a/include/livekit/rtp_receiver.h
++++ b/include/livekit/rtp_receiver.h
+@@ -34,7 +34,6 @@ class RtpReceiver;
+ namespace livekit_ffi {
+ 
+ // TODO(theomonnom): Implement RtpReceiverObserverInterface?
+-// TODO(theomonnom): RtpSource
+ // TODO(theomonnom): FrameTransformer & FrameDecryptor interface
+ class RtpReceiver {
+  public:
+@@ -62,6 +61,8 @@ class RtpReceiver {
+   void set_jitter_buffer_minimum_delay(bool is_some,
+                                        double delay_seconds) const;
+ 
++  rust::Vec<ContributingSource> contributing_sources() const;
++
+   webrtc::scoped_refptr<webrtc::RtpReceiverInterface> rtc_receiver() const {
+     return receiver_;
+   }
+--- a/src/rtp_receiver.cpp
++++ b/src/rtp_receiver.cpp
+@@ -78,4 +78,14 @@ void RtpReceiver::set_jitter_buffer_minimum_delay(bool is_some,
+       is_some ? absl::make_optional(delay_seconds) : absl::nullopt);
+ }
+ 
++rust::Vec<ContributingSource> RtpReceiver::contributing_sources() const {
++  rust::Vec<ContributingSource> rust;
++  for (const webrtc::RtpSource& source : receiver_->GetSources()) {
++    if (source.source_type() == webrtc::RtpSourceType::CSRC)
++      rust.push_back(
++          ContributingSource{source.source_id(), source.timestamp().us()});
++  }
++  return rust;
++}
++
+ }  // namespace livekit_ffi
+--- a/src/rtp_receiver.rs
++++ b/src/rtp_receiver.rs
+@@ -19,6 +19,11 @@ use crate::impl_thread_safety;
+ #[cxx::bridge(namespace = "livekit_ffi")]
+ pub mod ffi {
+ 
++    pub struct ContributingSource {
++        pub source_id: u32,
++        pub timestamp_us: i64,
++    }
++
+     extern "C++" {
+         include!("livekit/webrtc.h");
+         include!("livekit/rtp_parameters.h");
+@@ -49,6 +54,7 @@ pub mod ffi {
+         fn id(self: &RtpReceiver) -> String;
+         fn get_parameters(self: &RtpReceiver) -> RtpParameters;
+         fn set_jitter_buffer_minimum_delay(self: &RtpReceiver, is_some: bool, delay_seconds: f64);
++        fn contributing_sources(self: &RtpReceiver) -> Vec<ContributingSource>;
+ 
+         fn _shared_rtp_receiver() -> SharedPtr<RtpReceiver>;
+     }
