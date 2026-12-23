@@ -247,12 +247,12 @@ once() {
     return 1
 }
 
-# a client's ctl command again until it answers, for at most `tries` tries
+# a command of a client (its first argument) again until it succeeds, for at most `tries` tries
 retry() {
     local tries="$1"
     shift
     for ((try = 0; try < tries; try++)); do
-        lab_ctl "$@" >>"$work/ctl-$1.log" 2>&1 && return 0
+        "$@" >>"$work/ctl-$2.log" 2>&1 && return 0
         sleep 1
     done
     return 1
@@ -264,24 +264,16 @@ ctl_failed() { die "$2: $(tail -n 5 "$work/ctl-$1.log")"; }
 # in a subshell of its own, which stops its ctl child on a TERM from cleanup
 answer() {
     trap 'stop_child; exit 143' TERM
-    retry 60 "$1" answer
+    retry 60 lab_ctl "$1" answer
 }
 
-# all clients in one pass, for longer than the 123 s after which a client tries a failed registration again
-wait_for_calling() {
-    local alias last missing try
-    for ((try = 0; try < 150; try++)); do
-        missing=
-        for alias in "${started[@]}"; do
-            # a registration counts only on the socket that made it: each new socket registers again
-            last="$(grep -E 'calling (registration: |socket (connected|down|stopped))' \
-                "$XDG_DATA_HOME/ngteams-lab/$alias/logs/teams-app.log" 2>/dev/null | tail -n 1)" || true
-            [[ "$last" == *"calling registration: Registered" ]] || missing+="; $alias: ${last:-nothing in its log}"
-        done
-        [[ -n "$missing" ]] || return 0
-        sleep 1
-    done
-    die "not registered for calls: ${missing#; }"
+# the last word of a client's calling socket: each new socket registers again
+registered() {
+    local last
+    last="$(grep -E 'calling (registration: |socket (connected|down|stopped))' \
+        "$XDG_DATA_HOME/ngteams-lab/$1/logs/teams-app.log" | tail -n 1)" || true
+    echo "$last"
+    [[ "$last" == *"calling registration: Registered" ]]
 }
 
 make_call() {
@@ -294,8 +286,10 @@ make_call() {
         topic_args=()
     fi
     once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || ctl_failed srv-cam1 "no chat"
-    # last before the call: the server rings only the calling endpoints that are connected and registered then
-    wait_for_calling
+    # the server rings only the registered calling endpoints; a failed registration is tried again after 123 s
+    for alias in "${started[@]}"; do
+        retry 150 registered "$alias" || ctl_failed "$alias" "$alias isn't registered for calls"
+    done
     # the new chat can be missing from the chat list for a moment
     once 60 "unknown_chat" srv-cam1 call "$topic" || ctl_failed srv-cam1 "srv-cam1 couldn't call"
     # together: the ring ends after 30 s
@@ -309,7 +303,7 @@ make_call() {
         unset "answers[index]"
     done
     for alias in "${started[@]}"; do
-        retry 30 "$alias" camera on || ctl_failed "$alias" "$alias's camera didn't go on"
+        retry 30 lab_ctl "$alias" camera on || ctl_failed "$alias" "$alias's camera didn't go on"
     done
     say "in the call: ${started[*]}, every camera on"
 }
