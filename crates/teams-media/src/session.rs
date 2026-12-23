@@ -64,6 +64,8 @@ pub use crate::rtc::{SHARING_LINE, SdpAnswer, SdpOffer};
 use crate::video::codec::SendLimits;
 #[cfg(feature = "test-support")]
 pub(crate) use crate::video::convert::to_buffer as to_rtc_buffer;
+pub use contributors::Contributor;
+use contributors::Contributors;
 use control::Control;
 pub use control::SourceRequest;
 pub use keyframes::START_KEYFRAMES_FOR;
@@ -73,6 +75,7 @@ use video::{CameraLoop, ScreenLoop, VideoShared};
 pub use video::{RemoteSinks, SCREEN_IDLE_REPEAT, SCREEN_SETTLE, VideoParts, VideoStats};
 
 mod camera;
+mod contributors;
 mod control;
 mod keyframes;
 mod video;
@@ -205,6 +208,8 @@ struct Shared {
     video: VideoShared,
     /// The far end's audio track, once it came.
     far_audio: Mutex<Option<RtcAudioTrack>>,
+    /// Who is mixed into a group call's audio, as last looked at.
+    contributors: Mutex<Vec<Contributor>>,
     /// [`AudioLevels`], each an `f32`'s bits.
     near_level: AtomicU32,
     far_level: AtomicU32,
@@ -222,6 +227,7 @@ impl Shared {
             events,
             video: VideoShared::default(),
             far_audio: Mutex::new(None),
+            contributors: Mutex::new(Vec::new()),
             near_level: AtomicU32::new(0),
             far_level: AtomicU32::new(0),
             captured_level: AtomicU32::new(0),
@@ -282,6 +288,10 @@ impl Shared {
 
     fn far_audio(&self) -> MutexGuard<'_, Option<RtcAudioTrack>> {
         self.far_audio.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn contributors(&self) -> MutexGuard<'_, Vec<Contributor>> {
+        self.contributors.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -361,6 +371,7 @@ impl MediaSession {
             peer: Arc::clone(&peer),
             inputs: input_rx,
             control: None,
+            contributors: Contributors::default(),
             captions: crate::captions::Receiver::default(),
             decoding: HashMap::new(),
         };
@@ -551,6 +562,13 @@ impl MediaSession {
     #[must_use]
     pub fn levels(&self) -> AudioLevels {
         self.shared.levels()
+    }
+
+    /// Who is mixed into a group call's audio, by audio source id, each with when it was last heard speak (kept for
+    /// some seconds after); empty while the mixer names nobody, and in a 1:1 call.
+    #[must_use]
+    pub fn contributors(&self) -> Vec<Contributor> {
+        self.shared.contributors().clone()
     }
 
     /// Starts the session's video: the far end's video shown on `parts.remote`'s sinks, the camera sent as
@@ -893,6 +911,7 @@ struct Network {
     peer: Arc<Peer>,
     inputs: Receiver<Input>,
     control: Option<Control>,
+    contributors: Contributors,
     captions: crate::captions::Receiver,
     /// Each video line's decoder stop flag; a replacement track retires its previous decoder.
     decoding: HashMap<String, Arc<AtomicBool>>,
@@ -906,8 +925,12 @@ impl Network {
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
+            let now = Instant::now();
             if let Some(control) = self.control.as_mut() {
-                control.turn(Instant::now(), &self.peer, &self.shared);
+                control.turn(now, &self.peer, &self.shared);
+            }
+            if let Some(contributors) = self.contributors.look(now) {
+                *self.shared.contributors() = contributors;
             }
         }
     }
@@ -934,7 +957,8 @@ impl Network {
             PeerEvent::Disconnected => self.shared.report(SessionEvent::Disconnected),
             PeerEvent::Failed(why) => self.shared.fail(why),
             PeerEvent::Closed => self.shared.report(SessionEvent::Closed),
-            PeerEvent::Audio(track) => {
+            PeerEvent::Audio(track, receiver) => {
+                self.contributors.listen(receiver);
                 let mut far = self.shared.far_audio();
                 if far.is_none() {
                     *far = Some(track);

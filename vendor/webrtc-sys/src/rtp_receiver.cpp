@@ -78,4 +78,14 @@ void RtpReceiver::set_jitter_buffer_minimum_delay(bool is_some,
       is_some ? absl::make_optional(delay_seconds) : absl::nullopt);
 }
 
+rust::Vec<ContributingSource> RtpReceiver::contributing_sources() const {
+  rust::Vec<ContributingSource> rust;
+  for (const webrtc::RtpSource& source : receiver_->GetSources()) {
+    if (source.source_type() == webrtc::RtpSourceType::CSRC)
+      rust.push_back(
+          ContributingSource{source.source_id(), source.timestamp().us()});
+  }
+  return rust;
+}
+
 }  // namespace livekit_ffi

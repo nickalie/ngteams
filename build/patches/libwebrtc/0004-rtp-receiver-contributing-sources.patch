@@ -1,0 +1,54 @@
+RtpReceiver::contributing_sources: the binding of build/patches/webrtc-sys/0002 exposed on the safe API, as
+RTCRtpReceiver.getContributingSources (crates/teams-media/src/session/contributors.rs).
+
+--- a/src/native/rtp_receiver.rs
++++ b/src/native/rtp_receiver.rs
+@@ -21,6 +21,7 @@ use crate::{
+     media_stream::MediaStream,
+     media_stream_track::MediaStreamTrack,
+     rtp_parameters::RtpParameters,
++    rtp_receiver::ContributingSource,
+     stats::RtcStats,
+     RtcError, RtcErrorType,
+ };
+@@ -78,4 +79,12 @@ impl RtpReceiver {
+     pub fn parameters(&self) -> RtpParameters {
+         self.sys_handle.get_parameters().into()
+     }
++
++    pub fn contributing_sources(&self) -> Vec<ContributingSource> {
++        self.sys_handle
++            .contributing_sources()
++            .into_iter()
++            .map(|s| ContributingSource { source_id: s.source_id, timestamp_us: s.timestamp_us })
++            .collect()
++    }
+ }
+--- a/src/rtp_receiver.rs
++++ b/src/rtp_receiver.rs
+@@ -19,6 +19,13 @@ use crate::{
+     rtp_parameters::RtpParameters, stats::RtcStats, RtcError,
+ };
+ 
++/// A source mixed into the received audio (`RTCRtpContributingSource`), and when a packet that names it last played.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ContributingSource {
++    pub source_id: u32,
++    pub timestamp_us: i64,
++}
++
+ #[derive(Clone)]
+ pub struct RtpReceiver {
+     pub(crate) handle: imp_rr::RtpReceiver,
+@@ -44,6 +51,11 @@ impl RtpReceiver {
+     pub fn parameters(&self) -> RtpParameters {
+         self.handle.parameters()
+     }
++
++    /// The contributing sources (CSRC) of the packets played in the last 10 seconds.
++    pub fn contributing_sources(&self) -> Vec<ContributingSource> {
++        self.handle.contributing_sources()
++    }
+ }
+ 
+ impl Debug for RtpReceiver {

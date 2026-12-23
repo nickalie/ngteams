@@ -21,6 +21,7 @@ use crate::{
     media_stream::MediaStream,
     media_stream_track::MediaStreamTrack,
     rtp_parameters::RtpParameters,
+    rtp_receiver::ContributingSource,
     stats::RtcStats,
     RtcError, RtcErrorType,
 };
@@ -77,5 +78,13 @@ impl RtpReceiver {
 
     pub fn parameters(&self) -> RtpParameters {
         self.sys_handle.get_parameters().into()
+    }
+
+    pub fn contributing_sources(&self) -> Vec<ContributingSource> {
+        self.sys_handle
+            .contributing_sources()
+            .into_iter()
+            .map(|s| ContributingSource { source_id: s.source_id, timestamp_us: s.timestamp_us })
+            .collect()
     }
 }

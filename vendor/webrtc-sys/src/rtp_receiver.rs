@@ -19,6 +19,11 @@ use crate::impl_thread_safety;
 #[cxx::bridge(namespace = "livekit_ffi")]
 pub mod ffi {
 
+    pub struct ContributingSource {
+        pub source_id: u32,
+        pub timestamp_us: i64,
+    }
+
     extern "C++" {
         include!("livekit/webrtc.h");
         include!("livekit/rtp_parameters.h");
@@ -49,6 +54,7 @@ pub mod ffi {
         fn id(self: &RtpReceiver) -> String;
         fn get_parameters(self: &RtpReceiver) -> RtpParameters;
         fn set_jitter_buffer_minimum_delay(self: &RtpReceiver, is_some: bool, delay_seconds: f64);
+        fn contributing_sources(self: &RtpReceiver) -> Vec<ContributingSource>;
 
         fn _shared_rtp_receiver() -> SharedPtr<RtpReceiver>;
     }

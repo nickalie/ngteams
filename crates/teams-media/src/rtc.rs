@@ -49,6 +49,7 @@ use libwebrtc::peer_connection_factory::{
     ContinualGatheringPolicy, IceServer, IceTransportsType, PeerConnectionFactory, RtcConfiguration,
 };
 use libwebrtc::rtp_parameters::{DegradationPreference, RtpCodecCapability};
+use libwebrtc::rtp_receiver::RtpReceiver;
 use libwebrtc::rtp_sender::{RtpSender, VideoEncoderBackend};
 use libwebrtc::rtp_transceiver::{RtpTransceiver, RtpTransceiverDirection, RtpTransceiverInit};
 use libwebrtc::session_description::{SdpType, SessionDescription};
@@ -262,8 +263,8 @@ pub(crate) enum PeerEvent {
     Failed(String),
     /// The far end went away once the media was up. Final.
     Closed,
-    /// The far end's audio track: what the speaker plays.
-    Audio(RtcAudioTrack),
+    /// The far end's audio track, what the speaker plays, and the receiver it comes on.
+    Audio(RtcAudioTrack, RtpReceiver),
     /// A video track the far end sends on, by the transceiver it came on.
     Video(RtcVideoTrack, RtpTransceiver),
     /// The data channel opened.
@@ -524,7 +525,7 @@ impl Peer {
         let events = self.events.clone();
         self.pc
             .on_track(Some(Box::new(move |event: TrackEvent| match event.track {
-                MediaStreamTrack::Audio(track) => report(&events, PeerEvent::Audio(track)),
+                MediaStreamTrack::Audio(track) => report(&events, PeerEvent::Audio(track, event.receiver)),
                 MediaStreamTrack::Video(track) => report(&events, PeerEvent::Video(track, event.transceiver)),
             })));
         // a channel the far end opens is taken only when it is the client's (a tests' mixer takes the client's in

@@ -16,11 +16,15 @@
 //!   screen's size (1080p), as the mixer forwards a share unscaled. As in Teams, a new share takes over: the sharing
 //!   line follows it while the old sharer's client stops its own.
 //! - **Who is speaking**: in a 1:1 call, the far end while what the speaker plays is louder than [`SPEAKING_LEVEL`];
-//!   in a group call, the newest dominant speaker the mixer told (by audio source id) while what the speaker plays is
-//!   (the mixer's word alone would keep the last one speaking through a silence), and nobody in a group call without
-//!   a control plane (the mixed playout says nothing of who in it speaks). The account itself is speaking while what
-//!   its microphone hears is. A level that falls quiet keeps its speaker for [`SPEAKING_HOLD`], so a pause between
-//!   words doesn't flicker.
+//!   in a group call, everyone the mixer names in the packets of its mix one after the other (by audio source id) while what the speaker
+//!   plays is, so two who speak at once are both marked. The dominant speakers it tells are not that: they follow a
+//!   change of speaker about two seconds late, leave a short remark out and keep the last one through a silence. They
+//!   only decide where the mix can't: for a source named through a silence too (its client sends silence as well, a
+//!   phone's), marked while it is the dominant one and nobody else is heard, and in a call whose mixer names nobody
+//!   (an older own server's), where the dominant speaker is marked while the mix is audible. A muted participant is
+//!   never marked, nor anyone for a source the roster doesn't know. The account itself is speaking while what its
+//!   microphone hears is. A level or a source that falls quiet keeps its speaker for [`SPEAKING_HOLD`], so a pause
+//!   between words doesn't flicker.
 //! - **Whether the microphone hears anything** (before its processing, muted or not; held as speaking is): what the
 //!   speaking mark can't tell when the processing takes everything out, as it does an echo it cancels.
 
@@ -30,7 +34,7 @@ use std::time::Duration;
 use {
     std::time::Instant,
     teams_call::Participant,
-    teams_media::session::{AudioLevels, SourceRequest},
+    teams_media::session::{AudioLevels, Contributor, SourceRequest},
 };
 
 /// The RMS level (0 to 1) above which a side is speaking: about -34 dBFS, above a quiet room's noise.
@@ -40,6 +44,9 @@ pub const SPEAKING_LEVEL: f32 = 0.02;
 pub const HEARING_LEVEL: f32 = 1e-4;
 /// How long a side stays speaking after its level fell below [`SPEAKING_LEVEL`].
 pub const SPEAKING_HOLD: Duration = Duration::from_millis(400);
+/// How long a source is named in a mix that is quiet until its client counts as one that sends silence.
+#[cfg(feature = "calls")]
+const STEADY_AFTER: Duration = Duration::from_secs(1);
 
 /// One participant as the account is shown it ([`crate::Event::CallParticipants`]).
 #[expect(
@@ -80,6 +87,43 @@ pub struct CallView {
     pub hearing: bool,
 }
 
+/// A source the mixer names in the packets of its mix.
+#[derive(Clone, Debug)]
+#[cfg(feature = "calls")]
+struct Voice {
+    source: i64,
+    /// Since when, and until when, packets named it with no gap of [`SPEAKING_HOLD`].
+    since: Instant,
+    heard: Instant,
+    /// When it was last named while the mix was audible: its last packets, already silent, must not pass for speech
+    /// once another one starts.
+    spoke: Option<Instant>,
+    /// It was named through a silence of [`STEADY_AFTER`]: being named says nothing of its speaking until a gap.
+    steady: bool,
+}
+
+#[cfg(feature = "calls")]
+impl Voice {
+    /// `source`, last named at `heard`: a run that goes on from `before`, or a new one.
+    fn heard(before: Option<&Self>, source: i64, heard: Instant, quiet_since: Option<Instant>) -> Self {
+        let run = before.filter(|before| heard.saturating_duration_since(before.heard) < SPEAKING_HOLD);
+        let since = run.map_or(heard, |run| run.since);
+        let through_silence =
+            quiet_since.is_some_and(|quiet| heard.saturating_duration_since(quiet.max(since)) >= STEADY_AFTER);
+        Self {
+            source,
+            since,
+            heard,
+            spoke: if quiet_since.is_none() && run.is_none_or(|run| run.heard != heard) {
+                Some(heard)
+            } else {
+                run.and_then(|run| run.spoke)
+            },
+            steady: through_silence || run.is_some_and(|run| run.steady),
+        }
+    }
+}
+
 /// A running call's participants and lines (see the module docs).
 #[derive(Debug, Default)]
 #[cfg(feature = "calls")]
@@ -103,7 +147,13 @@ pub(super) struct Gallery {
     spoke: Vec<String>,
     /// The mixer's latest speaker history, by audio source id: named again once the roster knows a source.
     history: Vec<i64>,
-    /// Until when the far end (a 1:1 call's) and the account are speaking.
+    /// The sources of the mix, as its packets last named them.
+    voices: Vec<Voice>,
+    /// The mixer names who it mixes: an own server's of an older version doesn't.
+    mix_named: bool,
+    /// Since when what the speaker plays is quiet.
+    quiet_since: Option<Instant>,
+    /// Until when the far end (what the speaker plays) and the account are speaking.
     far_until: Option<Instant>,
     near_until: Option<Instant>,
     /// Until when the microphone hears something.
@@ -333,6 +383,9 @@ impl Gallery {
     pub(super) fn levels(&mut self, levels: AudioLevels, now: Instant) {
         if levels.far > SPEAKING_LEVEL {
             self.far_until = Some(now + SPEAKING_HOLD);
+            self.quiet_since = None;
+        } else {
+            self.quiet_since.get_or_insert(now);
         }
         if levels.near > SPEAKING_LEVEL {
             self.near_until = Some(now + SPEAKING_HOLD);
@@ -340,6 +393,52 @@ impl Gallery {
         if levels.captured > HEARING_LEVEL {
             self.captured_until = Some(now + SPEAKING_HOLD);
         }
+    }
+
+    /// Who is mixed into what the speaker plays, as the mixer names them (a group call's).
+    pub(super) fn contributors(&mut self, contributors: &[Contributor]) {
+        self.mix_named |= !contributors.is_empty();
+        let voices = contributors
+            .iter()
+            .filter_map(|contributor| {
+                let source = i64::from(contributor.source);
+                let before = self.voices.iter().find(|voice| voice.source == source);
+                Some(Voice::heard(before, source, contributor.heard?, self.quiet_since))
+            })
+            .collect();
+        self.voices = voices;
+    }
+
+    /// Whether `participant` is one the mixer hears, while the mix is audible (a group call's).
+    fn heard_in_the_mix(&self, participant: &Participant, now: Instant) -> bool {
+        let dominant = participant.audio_source.is_some() && participant.audio_source == self.dominant;
+        if !self.mix_named {
+            return dominant;
+        }
+        match self.voice(participant, now) {
+            Some(voice) if voice.steady => {
+                dominant
+                    && !self
+                        .participants
+                        .iter()
+                        .any(|other| !other.muted && self.voice(other, now).is_some_and(|voice| !voice.steady))
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The voice of `participant` in the mix, when it was heard speak within [`SPEAKING_HOLD`].
+    fn voice(&self, participant: &Participant, now: Instant) -> Option<&Voice> {
+        let source = participant.audio_source?;
+        let spoke_lately = |voice: &Voice| {
+            voice
+                .spoke
+                .is_some_and(|spoke| now.saturating_duration_since(spoke) < SPEAKING_HOLD)
+        };
+        self.voices
+            .iter()
+            .find(|voice| voice.source == source && spoke_lately(voice))
     }
 
     /// The view at `now`, when it changed since last told.
@@ -369,8 +468,8 @@ impl Gallery {
                 } else {
                     Some(0)
                 };
-                let speaking = far_speaking
-                    && (!self.group || (self.dominant.is_some() && participant.audio_source == self.dominant));
+                let speaking =
+                    far_speaking && !participant.muted && (!self.group || self.heard_in_the_mix(participant, now));
                 CallParticipant {
                     mri,
                     name: participant.name.clone(),
@@ -512,6 +611,187 @@ mod tests {
         let view = gallery.changed(now).unwrap();
         assert_eq!(speaking(&view), (false, vec![false, false]));
         assert!(view.participants.iter().all(|p| p.line.is_none()), "{view:?}");
+    }
+
+    /// A group call of b (10), c (20) and d (30), told step by step: who the mix names and whether it is audible.
+    struct Talk {
+        gallery: Gallery,
+        now: Instant,
+        /// Kept after they fell silent, as the media keeps them.
+        named: Vec<Contributor>,
+    }
+
+    impl Talk {
+        fn new() -> Self {
+            let mut gallery = Gallery::new(true, true);
+            gallery.set_participants(Self::people());
+            Self {
+                gallery,
+                now: Instant::now(),
+                named: Vec::new(),
+            }
+        }
+
+        fn people() -> Vec<Participant> {
+            vec![
+                participant("8:orgid:b", 10),
+                participant("8:orgid:c", 20),
+                participant("8:orgid:d", 30),
+            ]
+        }
+
+        /// For `lasting`, every 50 ms: the mix at `far`, its packets naming `sources`; who speaks at the end.
+        fn hear(&mut self, far: f32, sources: &[u32], lasting: Duration) -> Vec<&'static str> {
+            let end = self.now + lasting;
+            while self.now < end {
+                self.now += Duration::from_millis(50);
+                let heard = self.now;
+                self.named.retain(|known| !sources.contains(&known.source));
+                self.named.extend(sources.iter().map(|&source| Contributor {
+                    source,
+                    heard: Some(heard),
+                }));
+                self.gallery.levels(levels(0.0, far), heard);
+                self.gallery.contributors(&self.named);
+            }
+            self.speaking()
+        }
+
+        fn speaking(&self) -> Vec<&'static str> {
+            let view = self.gallery.view(self.now);
+            ["b", "c", "d"]
+                .into_iter()
+                .zip(&view.participants)
+                .filter_map(|(name, participant)| participant.speaking.then_some(name))
+                .collect()
+        }
+    }
+
+    const WORD: Duration = Duration::from_millis(500);
+    const LONG: Duration = Duration::from_secs(3);
+
+    #[test]
+    fn who_the_mix_names_speaks_before_the_dominant_speaker_follows() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[10]);
+        assert_eq!(talk.hear(LOUD, &[10], LONG), ["b"]);
+        // b stops and c starts: the mixer's history still leads with b
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+        talk.gallery.speakers(&[20, 10]);
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+    }
+
+    #[test]
+    fn someone_named_only_in_the_packets_of_a_silence_is_not_marked() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[10]);
+        talk.named.push(Contributor {
+            source: 10,
+            heard: None,
+        });
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+        assert_eq!(talk.hear(LOUD, &[], LONG), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_word_too_short_for_the_history_marks_who_said_it() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[10]);
+        talk.hear(LOUD, &[10], LONG);
+        assert_eq!(talk.hear(0.0, &[], LONG), Vec::<&str>::new());
+        assert_eq!(talk.hear(LOUD, &[30], WORD), ["d"]);
+        assert_eq!(talk.hear(0.0, &[], LONG), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn who_stopped_is_not_marked_again_for_the_next_one_s_speech() {
+        let mut talk = Talk::new();
+        talk.hear(LOUD, &[10], WORD);
+        // b's client sends on for a moment, silent, then c starts
+        talk.hear(0.0, &[10], SPEAKING_HOLD);
+        assert_eq!(talk.hear(LOUD, &[20], Duration::from_millis(50)), ["c"]);
+    }
+
+    #[test]
+    fn two_who_speak_at_once_are_both_marked() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[10]);
+        assert_eq!(talk.hear(LOUD, &[10, 30], WORD), ["b", "d"]);
+        assert_eq!(talk.hear(LOUD, &[30], LONG), ["d"]);
+    }
+
+    #[test]
+    fn a_pause_between_words_keeps_the_mark_and_a_longer_one_takes_it() {
+        let mut talk = Talk::new();
+        talk.hear(LOUD, &[20], WORD);
+        assert_eq!(talk.hear(0.0, &[], SPEAKING_HOLD / 2), ["c"]);
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+        assert_eq!(talk.hear(0.0, &[], SPEAKING_HOLD), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn nobody_is_marked_for_a_source_the_roster_does_not_know_or_no_longer_knows() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[20]);
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+        // someone the roster doesn't name yet speaks
+        assert_eq!(talk.hear(LOUD, &[40], WORD), Vec::<&str>::new());
+        // c comes back with another source: the old one marks nobody
+        let mut people = Talk::people();
+        people[1].audio_source = Some(50);
+        talk.gallery.set_participants(people);
+        assert_eq!(talk.hear(LOUD, &[20], WORD), Vec::<&str>::new());
+        assert_eq!(talk.hear(LOUD, &[50], WORD), ["c"]);
+    }
+
+    #[test]
+    fn a_muted_participant_never_speaks() {
+        let mut talk = Talk::new();
+        talk.gallery.speakers(&[20]);
+        talk.hear(LOUD, &[20], WORD);
+        let mut people = Talk::people();
+        people[1].muted = true;
+        talk.gallery.set_participants(people);
+        assert_eq!(talk.speaking(), Vec::<&str>::new());
+        // nor where the mixer names nobody, nor in a 1:1 call
+        for group in [true, false] {
+            let mut gallery = Gallery::new(group, group);
+            let mut muted = participant("8:orgid:far", 10);
+            muted.muted = true;
+            gallery.set_participants(vec![muted]);
+            gallery.speakers(&[10]);
+            let now = Instant::now();
+            gallery.levels(levels(0.0, LOUD), now);
+            assert_eq!(speaking(&gallery.view(now)), (false, vec![false]));
+        }
+    }
+
+    #[test]
+    fn who_sends_through_every_silence_is_marked_only_as_the_dominant_speaker_and_alone() {
+        let mut talk = Talk::new();
+        // c's client sends without a pause (a phone, a client without discontinuous transmission)
+        assert_eq!(talk.hear(0.0, &[20], LONG), Vec::<&str>::new());
+        assert_eq!(talk.hear(LOUD, &[20, 10], WORD), ["b"]);
+        talk.gallery.speakers(&[10]);
+        assert_eq!(talk.hear(LOUD, &[20], LONG), Vec::<&str>::new());
+        talk.gallery.speakers(&[20, 10]);
+        assert_eq!(talk.hear(LOUD, &[20], WORD), ["c"]);
+        // b speaks again: the history still leads with c
+        assert_eq!(talk.hear(LOUD, &[20, 10], WORD), ["b"]);
+        // once it paused, its packets tell again
+        talk.hear(LOUD, &[10], WORD);
+        talk.gallery.speakers(&[10, 20]);
+        assert_eq!(talk.hear(LOUD, &[20, 10], WORD), ["b", "c"]);
+    }
+
+    #[test]
+    fn someone_who_speaks_after_a_long_silence_is_marked_at_once() {
+        let mut talk = Talk::new();
+        talk.hear(LOUD, &[10], WORD);
+        talk.hear(0.0, &[], LONG);
+        // the first packets are still quiet
+        talk.hear(0.0, &[20], Duration::from_millis(100));
+        assert_eq!(talk.hear(LOUD, &[20], Duration::from_millis(50)), ["c"]);
     }
 
     fn shown(gallery: &Gallery) -> Vec<Option<String>> {

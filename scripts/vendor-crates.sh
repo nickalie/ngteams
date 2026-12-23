@@ -34,11 +34,13 @@
 #                  binds it (0001): a group call's screen goes out on the mixer's sharing line, turned to send before
 #                  the answer (crates/teams-media/src/rtc.rs); preserve optional candidate-pair RTT (0002), so
 #                  absent values remain unknown and a measured zero is retained; `RtpSender::generate_key_frame` on
-#                  the safe API (0003). Keep these patches until upstream supports them (0.4.0 still leaves out
-#                  set_direction).
+#                  the safe API (0003); `RtpReceiver::contributing_sources` (0004), who is mixed into a group call's
+#                  audio (crates/teams-media/src/session/contributors.rs). Keep these patches until upstream supports
+#                  them (0.4.0 still leaves out set_direction).
 #   webrtc-sys     our own: libwebrtc's `RtpSenderInterface::GenerateKeyFrame` bound (0001), so a shared screen can
 #                  answer the Teams mixer's repeated keyframe request that libwebrtc ignores
-#                  (crates/teams-media/src/session/keyframes.rs). Its prebuilt libwebrtc stays the one it downloads.
+#                  (crates/teams-media/src/session/keyframes.rs); the contributing sources of
+#                  `RtpReceiverInterface::GetSources` bound (0002). Its prebuilt libwebrtc stays the one it downloads.
 #   image-webp    bound cumulative Huffman group, tree and lookup-table allocations to 16 MiB per lossless decoder,
 #                  including compressed alpha, and check VP8 dimensions before allocating frame buffers;
 #                  the image wrapper does not forward its allocation limit.
