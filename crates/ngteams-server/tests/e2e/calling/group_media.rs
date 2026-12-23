@@ -331,6 +331,8 @@ async fn one_who_mutes_while_another_talks_on_is_not_the_speaker_any_more() {
         let calls = connect_all(&chat, &mut [&mut a, &mut b, &mut c]).await;
         mixed.connected(&mixed.open_call().await, 3).await;
         let (ada, bert) = (a.mri.clone(), b.mri.clone());
+        // both speak at once: the mix names both
+        c.view(calls[2], |view| speaks(view, &ada) && speaks(view, &bert)).await;
         b.call(CallAction::Mute {
             call: calls[1],
             muted: true,

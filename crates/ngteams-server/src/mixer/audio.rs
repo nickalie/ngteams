@@ -104,23 +104,37 @@ pub(crate) fn dbfs(frame: &[f32]) -> f32 {
 /// One leg's frame of a tick, as the mix takes it.
 #[derive(Clone, Debug)]
 pub(crate) struct Heard {
+    /// Its audio source id.
+    pub source: u32,
     pub frame: [f32; FRAME],
     /// Whether it is mixed at all ([`Activity`]).
     pub active: bool,
 }
 
+/// What one listener hears in a tick.
+#[derive(Clone, Debug)]
+pub(crate) struct Mix {
+    pub frame: [f32; FRAME],
+    /// The audio source ids mixed into it.
+    pub sources: Vec<u32>,
+}
+
 /// What `listener` hears of `heard`: the sum of every active frame but its own; `None` when nobody else is active (a
 /// silent frame).
-pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Option<[f32; FRAME]> {
-    let mut mixed: Option<[f32; FRAME]> = None;
+pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Option<Mix> {
+    let mut mixed: Option<Mix> = None;
     for (index, source) in heard.iter().enumerate() {
         if index == listener || !source.active {
             continue;
         }
-        let sum = mixed.get_or_insert([0.0; FRAME]);
-        for (out, sample) in sum.iter_mut().zip(source.frame.iter()) {
+        let mix = mixed.get_or_insert_with(|| Mix {
+            frame: [0.0; FRAME],
+            sources: Vec::new(),
+        });
+        for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
             *out += sample;
         }
+        mix.sources.push(source.source);
     }
     mixed
 }
@@ -205,8 +219,8 @@ impl Speakers {
         self.history.insert(0, source);
     }
 
-    /// A leader that doesn't speak gives way to the newest one who does: the client marks the history's first as the
-    /// one speaking while it hears anything.
+    /// A leader that doesn't speak gives way to the newest one who does: a client from before the mix named its sources
+    /// marks the history's first as the one speaking while it hears anything.
     fn give_way(&mut self) {
         let speaks = |source: &u32| self.voices.iter().any(|(id, _, speaking)| id == source && *speaking);
         if self.history.first().is_none_or(speaks) {
@@ -233,8 +247,9 @@ mod tests {
         frame
     }
 
-    fn heard(level: f32) -> Heard {
+    fn heard(source: u32, level: f32) -> Heard {
         Heard {
+            source,
             frame: [level; FRAME],
             active: level != 0.0,
         }
@@ -242,17 +257,28 @@ mod tests {
 
     #[test]
     fn each_listener_hears_everyone_but_itself() {
-        let room = [heard(0.1), heard(0.2), heard(0.4)];
-        let mixed: Vec<f32> = (0..3).map(|listener| mix_for(listener, &room).unwrap()[0]).collect();
+        let room = [heard(1000, 0.1), heard(1010, 0.2), heard(1020, 0.4)];
+        let mixed: Vec<f32> = (0..3)
+            .map(|listener| mix_for(listener, &room).unwrap().frame[0])
+            .collect();
         let expected = [0.6, 0.5, 0.3];
         for (got, want) in mixed.iter().zip(expected) {
             assert!((got - want).abs() < 1e-6, "{mixed:?}");
         }
         // an inactive source isn't mixed, and someone alone hears nothing
-        let quiet = [heard(0.1), heard(0.0)];
+        let quiet = [heard(1000, 0.1), heard(1010, 0.0)];
         assert!(mix_for(0, &quiet).is_none());
-        assert!((mix_for(1, &quiet).unwrap()[0] - 0.1).abs() < 1e-6);
-        assert!(mix_for(0, &[heard(0.3)]).is_none());
+        assert!((mix_for(1, &quiet).unwrap().frame[0] - 0.1).abs() < 1e-6);
+        assert!(mix_for(0, &[heard(1000, 0.3)]).is_none());
+    }
+
+    #[test]
+    fn a_mix_names_whom_it_holds() {
+        let room = [heard(1000, 0.1), heard(1010, 0.0), heard(1020, 0.4)];
+        let named: Vec<Vec<u32>> = (0..3)
+            .map(|listener| mix_for(listener, &room).unwrap().sources)
+            .collect();
+        assert_eq!(named, [vec![1020], vec![1000, 1020], vec![1000]]);
     }
 
     #[test]
