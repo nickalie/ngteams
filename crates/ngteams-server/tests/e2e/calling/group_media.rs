@@ -374,6 +374,41 @@ async fn one_who_mutes_while_another_talks_on_is_not_the_speaker_and_both_are_on
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_who_leaves_while_they_talk_is_the_speaker_again_once_they_join_again() {
+    for backend in backends() {
+        let mixed = Mixed::start(backend).await;
+        let mut a = mixed.engine("Ada", SILENT).await;
+        let mut b = mixed.engine("Bert", SILENT).await;
+        let mut c = mixed.engine("Cora", C_TONE).await;
+        let chat = group_chat(&a, &[&b, &c], &[]).await;
+        let mut calls = connect_all(&chat, &mut [&mut a, &mut b, &mut c]).await;
+        let id = mixed.open_call().await;
+        mixed.connected(&id, 3).await;
+        let cora = c.mri.clone();
+        a.view(calls[0], |view| speaks(view, &cora)).await;
+        b.view(calls[1], |view| speaks(view, &cora)).await;
+        c.call(CallAction::HangUp { call: calls[2] }).await;
+        c.ended(calls[2]).await;
+        for (engine, call) in [(&mut a, calls[0]), (&mut b, calls[1])] {
+            let left = engine
+                .view(call, |view| view.participants.iter().all(|party| party.mri != cora))
+                .await;
+            assert!(left.participants.iter().all(|party| !party.speaking), "{left:?}");
+        }
+        assert!(c.handle.sync().await.unwrap().failed.is_empty());
+        calls[2] = c.call(CallAction::Join { chat: chat.clone() }).await;
+        c.status(calls[2], &CallStatus::Connected).await;
+        a.view(calls[0], |view| speaks(view, &cora)).await;
+        b.view(calls[1], |view| speaks(view, &cora)).await;
+        hang_up_all(&mut [&mut a, &mut b, &mut c], &calls).await;
+        for engine in [a, b, c] {
+            engine.shut_down().await;
+        }
+        mixed.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_late_joiner_hears_the_call_and_is_heard() {
     for backend in backends() {
         let mixed = Mixed::start(backend).await;
