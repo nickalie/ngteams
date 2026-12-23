@@ -75,18 +75,21 @@ fn refused<T>(name: &str, open: impl FnOnce() -> Result<T, DeviceError>) -> Prob
     Ok(())
 }
 
-/// Plays [`PLAYED`] until the speaker closes, which `closed` then tells.
+/// Plays [`PLAYED`] at the device's pace until the speaker closes, which `closed` then tells.
 fn play_on(mut speaker: Box<dyn AudioSink>, closed: Arc<AtomicBool>) {
     thread::spawn(move || {
         let mut generator = ToneGenerator::new(PLAYED);
         let mut frame = AudioFrame::silence();
+        let mut due = Instant::now();
         loop {
             generator.fill(frame.samples_mut());
             if speaker.play(&frame).is_err() {
                 closed.store(true, Ordering::Relaxed);
                 return;
             }
-            thread::sleep(FRAME_DURATION);
+            // a fixed sleep per frame falls behind the speaker, whose gaps then break the tone's phase
+            due += FRAME_DURATION;
+            thread::sleep(due.saturating_duration_since(Instant::now()));
         }
     });
 }
