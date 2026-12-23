@@ -1584,7 +1584,7 @@ with libopus: each party's audio is decoded into a buffer of its own (played onc
 active party (above −50 dBFS within 200 ms), soft-clipped and encoded (32 kb/s, in-band FEC, DTX). Each packet names
 the audio source ids mixed into it (CSRC, at most 15), as Teams' mixer does: the client marks who speaks by them. A party that spoke and is quiet is
 named every 400 ms, in the next packet that goes out, as Teams' mixer names one whose client sends nothing in a silence:
-the client knows by that that its names mean speech. A party is never sent its own voice. The control plane on the data channel answers the client's `syn` with `ack` (it sends `dsh` and
+the client takes this as the proof that its names mean speech. A party is never sent its own voice. The control plane on the data channel answers the client's `syn` with `ack` (it sends `dsh` and
 `sr_res`, takes `sr`) and tells the dominant speakers (`dsh`, the audio source ids, the newest speaker first, at most
 every 300 ms and to a party once its control plane is up). A party that stops speaking, or mutes, while another talks
 on gives the first place to the newest party still speaking: a client from before the packets named their sources

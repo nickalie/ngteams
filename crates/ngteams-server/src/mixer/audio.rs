@@ -128,24 +128,15 @@ const MOST_NAMED: usize = 15;
 #[derive(Clone, Debug)]
 pub(crate) struct Mix {
     pub frame: [f32; FRAME],
-    /// The audio source ids mixed into it.
+    /// The audio source ids to name with it: those mixed into it, and the quiet ones that are due.
     pub sources: Vec<u32>,
-    /// Those of the quiet ones to name.
-    pub quiet: Vec<u32>,
 }
 
 impl Mix {
-    /// The sources its packet names, as many as one can: those it holds, then the quiet ones, `owed` since the last
-    /// packet too.
+    /// The sources its packet names, as many as one can: its own, then those `owed` since the last packet.
     pub(crate) fn named(&self, owed: &[u32]) -> Vec<u32> {
-        let mut named = self.sources.clone();
-        for source in owed.iter().chain(&self.quiet) {
-            if !named.contains(source) {
-                named.push(*source);
-            }
-        }
-        named.truncate(MOST_NAMED);
-        named
+        let owed = owed.iter().filter(|source| !self.sources.contains(source));
+        self.sources.iter().chain(owed).copied().take(MOST_NAMED).collect()
     }
 }
 
@@ -154,21 +145,16 @@ pub(crate) fn mix_for(listener: usize, heard: &[Heard]) -> Mix {
     let mut mix = Mix {
         frame: [0.0; FRAME],
         sources: Vec::new(),
-        quiet: Vec::new(),
     };
     for (index, source) in heard.iter().enumerate() {
-        if index == listener {
+        if index == listener || source.part == Part::Absent {
             continue;
         }
-        match source.part {
-            Part::Mixed => {
-                for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
-                    *out += sample;
-                }
-                mix.sources.push(source.source);
+        mix.sources.push(source.source);
+        if source.part == Part::Mixed {
+            for (out, sample) in mix.frame.iter_mut().zip(source.frame.iter()) {
+                *out += sample;
             }
-            Part::Named => mix.quiet.push(source.source),
-            Part::Absent => {}
         }
     }
     mix
@@ -331,13 +317,12 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_source_is_named_after_those_mixed_and_once() {
+    fn a_quiet_source_is_named_and_not_mixed_and_nobody_is_named_twice() {
         let mut quiet = heard(1010, 0.5);
         quiet.part = Part::Named;
         let mix = mix_for(0, &[heard(1000, 0.1), quiet, heard(1020, 0.4)]);
-        assert!((mix.frame[0] - 0.4).abs() < 1e-6, "its frame isn't mixed");
-        assert_eq!(mix.named(&[]), [1020, 1010]);
-        assert_eq!(mix.named(&[1010, 1020, 1030]), [1020, 1010, 1030]);
+        assert!((mix.frame[0] - 0.4).abs() < 1e-6);
+        assert_eq!(mix.named(&[1010, 1020, 1030]), [1010, 1020, 1030]);
     }
 
     #[test]
