@@ -34,7 +34,8 @@ const NAMED_WITHIN: Duration = Duration::from_millis(250);
 const TAIL: RangeInclusive<Duration> = Duration::from_millis(150)..=Duration::from_millis(800);
 /// How many stops of the mix right after its speech tell that a client pauses: one can be a line that stalled.
 const STOPS: u8 = 2;
-/// How long after its last name a client that pauses is still marked: more than a late packet leaves between two names.
+/// How long after its last name a client that pauses is still marked while another is heard: more than one look without
+/// its packets leaves between two names (100 ms), less than two in a row do (250 ms).
 /// Its names go on past its last sound ([`TAIL`]), so they bridge a pause between words themselves.
 const NAME_HOLD: Duration = Duration::from_millis(200);
 /// How late the roster tells a mute at the latest (0.2 to 0.4 s in live calls).

@@ -22,8 +22,9 @@
 //!   of speaker about two seconds late, leave a short remark out and keep the last one through a silence. They only
 //!   decide in a call whose mixer names nobody (an older own server's), where the dominant speaker is marked while the
 //!   mix is audible. A muted participant is never marked, nor anyone for a source the roster doesn't know. The
-//!   account itself is speaking while what its microphone hears is. A level or a source that falls quiet keeps its
-//!   speaker for [`SPEAKING_HOLD`], so a pause between words doesn't flicker.
+//!   account itself is speaking while what its microphone hears is. A level, or a source heard alone, keeps its speaker
+//!   for [`SPEAKING_HOLD`], so a pause between words doesn't flicker. While another source is heard, one whose client
+//!   is known to pause loses the mark sooner, 200 ms after its last name ([`voices`]).
 //! - **Whether the microphone hears anything** (before its processing, muted or not; held as speaking is): what the
 //!   speaking mark can't tell when the processing takes everything out, as it does an echo it cancels.
 
@@ -927,18 +928,16 @@ mod tests {
 
     #[test]
     fn who_sends_its_silence_is_not_marked_for_another_s_speech_after_its_packets_stalled() {
-        let mut talk = Talk::of_two_who_pause();
-        for _ in 0..4 {
-            talk.hear(LOUD, &[20], WORD);
-            // named on and on through its silence, then its line stalls
-            talk.hear(0.0, &[20], LONG);
-            talk.hear(0.0, &[], LONG);
-            talk.hear(0.0, &[20], WORD);
-            // its line stalls amid its speech
-            talk.hear(LOUD, &[20], WORD);
-            talk.hear(0.0, &[], LONG);
+        // amid its speech, too long into its silence for a pause, and after a silence that takes any proof back
+        for silence in [Duration::ZERO, Duration::from_millis(950), LONG] {
+            let mut talk = Talk::of_two_who_pause();
+            for _ in 0..4 {
+                talk.hear(LOUD, &[20], WORD);
+                talk.hear(0.0, &[20], silence);
+                talk.hear(0.0, &[], WORD);
+            }
+            assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"], "{silence:?}");
         }
-        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
     }
 
     #[test]

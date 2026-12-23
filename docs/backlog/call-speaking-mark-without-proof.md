@@ -25,3 +25,8 @@ Teams' mixer sends nothing while nobody sends it sound, and goes on while a clie
 ngteams client that did, not with a phone). A phone looks like a client that pauses only if its line stalls, or it
 mutes and stops to send, within 0.8 s after its speech, two times, with less than a second of its silence between them,
 and the roster doesn't tell the mute within two seconds. The proof goes once it is named through a quiet second.
+
+A mark can also go off for 50 to 100 ms while its person speaks on. This occurs if another source is heard and two looks
+in a row (50 ms apart) find no new packet of the person. Then 250 ms pass between two names, and `NAME_HOLD` is 200 ms.
+No live call was measured for this. A hold of 300 ms covers it, but it also keeps the mark 100 ms longer on a person who
+stopped. Measure in a live call how often it occurs before you change the hold.

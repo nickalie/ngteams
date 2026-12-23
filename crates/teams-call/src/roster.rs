@@ -110,7 +110,8 @@ impl Roster {
         &self.told_waiting
     }
 
-    /// This roster for another call: its entries kept, nobody told yet (the next [`Roster::apply`] tells them all).
+    /// This roster with its entries kept and nobody told yet: the next [`Roster::apply`] tells them all, to a call that
+    /// joins or when the account answers a ring.
     pub(crate) fn seeded(&self) -> Self {
         Self {
             entries: self.entries.clone(),
