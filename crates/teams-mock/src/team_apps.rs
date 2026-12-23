@@ -1,8 +1,8 @@
 //! What "More create team options" and the Apps page read (`docs/protocol/teams.md`), made
 //! up: the store's apps and their definitions, Teams' templates and one template's channels
 //! and apps, and no Microsoft 365 group to make a team of; and the tile Made-up Updates' definition names, on the CDN's
-//! path (Activity draws it for the app's items; Made-up Helper names the same one, the other apps none), which
-//! stands for Teams' placeholder of an outgoing webhook too. Requests not implemented by these fixtures remain
+//! path (Activity draws it for the app's items; Made-up Helper names the same one, the other apps none); and
+//! one that stands for Teams' placeholder of an outgoing webhook. Requests not implemented by these fixtures remain
 //! unmatched.
 
 use serde_json::{Value, json};
@@ -25,25 +25,24 @@ pub(crate) fn serve(method: &str, segments: &[&str]) -> Option<ResponseTemplate>
                 "apps",
                 "made-up-updates_largeImage.png",
             ],
-        )
-        | ("GET", ["evergreen-assets", "apps", "placeholder_largeimage.png"]) => Some(tile()),
+        ) => Some(tile(36, 28)),
+        ("GET", ["evergreen-assets", "apps", "placeholder_largeimage.png"]) => Some(tile(0, 0)),
         _ => None,
     }
 }
 
-/// Made-up Updates' tile as the CDN answers one: a 192×192 PNG, its picture (a blue-to-violet rounded square) inside
-/// a transparent margin, typed `application/octet-stream`.
-fn tile() -> ResponseTemplate {
+/// An app's tile as the CDN answers one: a 192×192 PNG, its picture (a blue-to-violet square with corners of `corner`)
+/// inside a transparent margin of `margin`, typed `application/octet-stream`. Teams' placeholder of an outgoing
+/// webhook has no margin.
+fn tile(margin: u32, corner: u32) -> ResponseTemplate {
     const SIDE: u32 = 192;
-    const MARGIN: u32 = 36;
-    const CORNER: u32 = 28;
     let inside = |x: u32, y: u32| {
-        let (left, right) = (MARGIN, SIDE - MARGIN - 1);
+        let (left, right) = (margin, SIDE - margin - 1);
         let near = |v: u32, low: u32, high: u32| {
-            if v < low + CORNER {
-                Some(low + CORNER - v)
-            } else if v > high - CORNER {
-                Some(v - (high - CORNER))
+            if v < low + corner {
+                Some(low + corner - v)
+            } else if v > high - corner {
+                Some(v - (high - corner))
             } else {
                 None
             }
@@ -51,7 +50,7 @@ fn tile() -> ResponseTemplate {
         (left..=right).contains(&x)
             && (left..=right).contains(&y)
             && match (near(x, left, right), near(y, left, right)) {
-                (Some(dx), Some(dy)) => dx * dx + dy * dy <= CORNER * CORNER,
+                (Some(dx), Some(dy)) => dx * dx + dy * dy <= corner * corner,
                 _ => true,
             }
     };
