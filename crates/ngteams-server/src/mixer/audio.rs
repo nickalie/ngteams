@@ -111,12 +111,22 @@ pub(crate) struct Heard {
     pub active: bool,
 }
 
+/// The most contributing sources an RTP packet names.
+const MOST_NAMED: usize = 15;
+
 /// What one listener hears in a tick.
 #[derive(Clone, Debug)]
 pub(crate) struct Mix {
     pub frame: [f32; FRAME],
     /// The audio source ids mixed into it.
     pub sources: Vec<u32>,
+}
+
+impl Mix {
+    /// The sources its packet names: as many as one can.
+    pub(crate) fn named(&self) -> &[u32] {
+        self.sources.get(..MOST_NAMED).unwrap_or(&self.sources)
+    }
 }
 
 /// What `listener` hears of `heard`: the sum of every active frame but its own; `None` when nobody else is active (a
@@ -279,6 +289,15 @@ mod tests {
             .map(|listener| mix_for(listener, &room).unwrap().sources)
             .collect();
         assert_eq!(named, [vec![1020], vec![1000, 1020], vec![1000]]);
+    }
+
+    #[test]
+    fn a_mix_of_more_than_a_packet_can_name_names_the_first_fifteen() {
+        let room: Vec<Heard> = (0..20).map(|source| heard(source, 0.01)).collect();
+        let mix = mix_for(0, &room).unwrap();
+        assert_eq!(mix.sources.len(), 19);
+        assert_eq!(mix.named(), (1..16).collect::<Vec<u32>>());
+        assert_eq!(mix_for(0, &room[..3]).unwrap().named(), [1, 2]);
     }
 
     #[test]

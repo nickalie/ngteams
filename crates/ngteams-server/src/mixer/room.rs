@@ -203,11 +203,18 @@ impl Room {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
     use std::sync::Arc;
+
+    use str0m::change::SdpAnswer;
+    use str0m::net::{Protocol, Receive};
+    use str0m::{Event, Input, Output, Rtc};
+    use teams_sdp::mcp::{CLIENT_CAPABILITIES, ControlPlane, McpEvent};
+    use teams_sdp::sdp::NgcSdp;
 
     use super::*;
     use crate::calling::Sources;
-    use crate::mixer::leg::tests::{SOURCES, group_client, making};
+    use crate::mixer::leg::tests::{SOURCES, client, group_client, making};
 
     const B: Sources = Sources {
         audio: 1020,
@@ -239,6 +246,138 @@ mod tests {
 
     fn shows(room: &Room, leg: &str, stream: u32) -> Option<u32> {
         room.slots.get(&(leg.to_owned(), stream)).and_then(Slot::source)
+    }
+
+    const NODE: ([u8; 4], u16) = ([192, 0, 2, 10], 3480);
+    const CLIENT: ([u8; 4], u16) = ([192, 0, 2, 20], 50_000);
+
+    fn datagram(from: ([u8; 4], u16), to: ([u8; 4], u16), contents: &[u8]) -> Receive<'_> {
+        Receive {
+            proto: Protocol::Udp,
+            source: SocketAddr::from(from),
+            destination: SocketAddr::from(to),
+            contents: contents.try_into().unwrap(),
+        }
+    }
+
+    /// A client joined to the leg a of a room of its own, over datagrams handed across in memory.
+    struct Joined {
+        room: Room,
+        now: Instant,
+        rtc: Rtc,
+        control: ControlPlane,
+        /// The dominant speakers it was told, in order.
+        told: Vec<Vec<i64>>,
+    }
+
+    impl Joined {
+        fn new() -> Self {
+            let now = Instant::now();
+            let making = making();
+            let (mut rtc, mut dialect, offer, pending) = client();
+            let leg = Leg::new(&making, SOURCES, Some(&offer), now).unwrap();
+            let answer = NgcSdp::new(&leg.first.content_type, &leg.first.blob).unwrap();
+            let answer = dialect.read_answer(&answer).unwrap().to_sdp_string();
+            let answer = SdpAnswer::from_sdp_string(&answer).unwrap();
+            rtc.sdp_api().accept_answer(pending, answer).unwrap();
+            let mut room = Room::new(now);
+            room.legs.insert("a".to_owned(), leg);
+            Self {
+                room,
+                now,
+                rtc,
+                control: ControlPlane::new(Some(SOURCES.data), &CLIENT_CAPABILITIES),
+                told: Vec::new(),
+            }
+        }
+
+        /// 10 ms go by: each side gets what the other sent.
+        fn step(&mut self) {
+            self.now += Duration::from_millis(10);
+            self.room.run_ticks(self.now);
+            let now = self.now;
+            self.leg().tick(now);
+            for contents in self.drive_leg() {
+                let input = Input::Receive(self.now, datagram(NODE, CLIENT, &contents));
+                self.rtc.handle_input(input).unwrap();
+                self.drive_client();
+            }
+            self.rtc.handle_input(Input::Timeout(self.now)).unwrap();
+            self.drive_client();
+        }
+
+        fn leg(&mut self) -> &mut Leg {
+            self.room.legs.get_mut("a").unwrap()
+        }
+
+        /// What the leg sends, what it was told handed to the room.
+        fn drive_leg(&mut self) -> Vec<Vec<u8>> {
+            let (now, mut sent) = (self.now, Vec::new());
+            let driven = self.leg().drive(now, &mut |_, contents| sent.push(contents.to_vec()));
+            self.room.driven("a", driven, now);
+            sent
+        }
+
+        fn drive_client(&mut self) {
+            loop {
+                match self.rtc.poll_output().unwrap() {
+                    Output::Timeout(_) => return,
+                    Output::Transmit(transmit) => {
+                        let now = self.now;
+                        self.leg().receive(now, datagram(CLIENT, NODE, &transmit.contents));
+                    }
+                    Output::Event(event) => self.event(event),
+                }
+            }
+        }
+
+        fn event(&mut self, event: Event) {
+            match event {
+                Event::ChannelOpen(id, _) => {
+                    let syn = self.control.start(self.now);
+                    self.rtc.channel(id).unwrap().write(true, &syn).unwrap();
+                }
+                Event::ChannelData(data) => {
+                    self.told.extend(
+                        self.control
+                            .receive(&data.data)
+                            .into_iter()
+                            .filter_map(|event| match event {
+                                McpEvent::DominantSpeakers(speakers) => Some(speakers),
+                                _ => None,
+                            }),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        /// The source `source` speaks for a moment.
+        fn speaks(&mut self, source: u32) {
+            for _ in 0..5 {
+                self.room.speakers.hear(source, -20.0);
+            }
+        }
+
+        fn until_told(&mut self, speakers: &[i64]) {
+            for _ in 0..1000 {
+                if self.told.last().is_some_and(|told| told == speakers) {
+                    return;
+                }
+                self.step();
+            }
+            panic!("{speakers:?} wasn't told: {:?}", self.told);
+        }
+    }
+
+    #[test]
+    fn a_client_is_told_who_spoke_before_its_control_plane_came_up_and_each_change_after() {
+        let mut joined = Joined::new();
+        joined.speaks(B.audio);
+        joined.until_told(&[1020]);
+        assert_eq!(joined.told, [[1020]]);
+        joined.speaks(1040);
+        joined.until_told(&[1040, 1020]);
     }
 
     #[test]

@@ -51,8 +51,6 @@ const MAX_PACKET: usize = 1500;
 const MOST_DECODED: usize = 5760;
 /// One frame of the mix in RTP time.
 const FRAME_TIME: u32 = 960;
-/// The most contributing sources an RTP packet names.
-const MOST_NAMED: usize = 15;
 /// An Opus packet this short is a DTX frame: nothing to send.
 const DTX_PACKET: usize = 2;
 
@@ -441,8 +439,7 @@ impl Leg {
         if !self.rtc.media(mid).is_some_and(|media| media.direction().is_sending()) {
             return;
         }
-        let sources = mix.map_or(&[][..], |mix| &mix.sources);
-        let named = &sources[..sources.len().min(MOST_NAMED)];
+        let named = mix.map_or(&[][..], Mix::named);
         // only a direct write names contributing sources
         let mut direct = self.rtc.direct_api();
         let Some(stream) = direct.stream_tx_by_mid(mid, None) else {
@@ -625,7 +622,7 @@ pub(super) mod tests {
     }
 
     /// A client's side in str0m: its offer of audio and its control plane's channel, in the dialect.
-    fn client() -> (Rtc, NgcSession, Sdp, SdpPendingOffer) {
+    pub(in crate::mixer) fn client() -> (Rtc, NgcSession, Sdp, SdpPendingOffer) {
         let mut rtc = RtcConfig::new().build(Instant::now());
         rtc.add_local_candidate(Candidate::host(SocketAddr::from(([192, 0, 2, 20], 50_000)), "udp").unwrap());
         let mut change = rtc.sdp_api();
