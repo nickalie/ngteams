@@ -5711,11 +5711,7 @@ fn with_compose(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mut Co
 
 /// Makes `change` to the box of the open channel's open thread.
 fn with_thread_box(shell: &Entity<Shell>, cx: &mut App, change: impl FnOnce(&mut Compose, &mut Context<Compose>)) {
-    let thread = shell
-        .read(cx)
-        .channel()
-        .and_then(|channel| channel.read(cx).thread().map(|(_, view)| view.clone()));
-    if let Some(thread) = thread {
+    if let Some(thread) = tour_thread(shell, cx) {
         let compose = thread.read(cx).compose().clone();
         compose.update(cx, change);
     }
