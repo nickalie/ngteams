@@ -178,13 +178,15 @@ pub(crate) fn conversation_in(cloud: &teams_proto::Cloud, body: &[u8]) -> Option
 }
 
 /// What an `attach`'s answer hands out: the call leg's `progress`, `acceptance` and `callLeg` (the decline's) links,
-/// and the links of the conversation its `join` subscribed to.
+/// and the links of the conversation its `join` subscribed to, with its roster.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Attached {
     pub(crate) progress: CallLink,
     pub(crate) acceptance: CallLink,
     pub(crate) call_leg: CallLink,
     pub(crate) conversation: Conversation,
+    /// Who is in the conversation already: its later updates don't repeat them.
+    pub(crate) roster: Vec<RosterEntry>,
 }
 
 /// The `attach` answer `body`, its `join` the subscription to `conversation`; `None` unless the leg's three links read.
@@ -196,12 +198,14 @@ fn attached(body: &[u8], conversation: &CallLink) -> Option<Attached> {
 pub(crate) fn attached_in(cloud: &teams_proto::Cloud, body: &[u8], conversation: &CallLink) -> Option<Attached> {
     let body: Value = serde_json::from_slice(body).ok()?;
     let links = body.pointer("/callInvitation/links")?;
-    let subscription = body
+    let output = body
         .get("additionalActionResponses")?
         .as_array()?
         .iter()
         .find(|response| response.get("url").and_then(Value::as_str) == Some(conversation.as_str()))
-        .and_then(|response| response.pointer("/output/links"))
+        .and_then(|response| response.get("output"));
+    let subscription = output
+        .and_then(|output| output.get("links"))
         .map(|links| Conversation {
             controller: Some(conversation.clone()),
             ..Conversation::of(cloud, links)
@@ -212,6 +216,7 @@ pub(crate) fn attached_in(cloud: &teams_proto::Cloud, body: &[u8], conversation:
         acceptance: link(cloud, links, "/acceptance")?,
         call_leg: link(cloud, links, "/callLeg")?,
         conversation: subscription,
+        roster: output.and_then(roster_in).unwrap_or_default(),
     })
 }
 
@@ -458,8 +463,12 @@ pub(crate) fn roster(body: &[u8]) -> Option<Vec<RosterEntry>> {
 /// The roster a start's answer gives (its `roster`, as an update's): who is in a meeting's call already, which its later
 /// updates don't repeat; `None` without one.
 pub(crate) fn answered_roster(body: &[u8]) -> Option<Vec<RosterEntry>> {
-    let body: Value = serde_json::from_slice(body).ok()?;
-    let participants = body.pointer("/roster/participants")?.as_object()?;
+    roster_in(&serde_json::from_slice(body).ok()?)
+}
+
+/// The `roster` of a conversation as an answer gives it.
+fn roster_in(conversation: &Value) -> Option<Vec<RosterEntry>> {
+    let participants = conversation.pointer("/roster/participants")?.as_object()?;
     Some(
         participants
             .iter()
