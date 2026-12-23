@@ -34,6 +34,9 @@ const NAMED_WITHIN: Duration = Duration::from_millis(250);
 const TAIL: RangeInclusive<Duration> = Duration::from_millis(150)..=Duration::from_millis(800);
 /// How many stops of the mix right after its speech tell that a client pauses: one can be a line that stalled.
 const STOPS: u8 = 2;
+/// How long after its last name a client that pauses is still marked: more than a late packet leaves between two names.
+/// Its names go on past its last sound ([`TAIL`]), so they bridge a pause between words themselves.
+const NAME_HOLD: Duration = Duration::from_millis(200);
 /// How late the roster tells a mute at the latest (0.2 to 0.4 s in live calls).
 const MUTE_TOLD: Duration = Duration::from_secs(2);
 
@@ -75,6 +78,14 @@ impl Source {
     /// Whether its client is known to send nothing in a silence.
     fn pauses(&self) -> bool {
         self.sparse || self.stops >= STOPS
+    }
+
+    /// Whether its names at `now` are its speech.
+    fn named_for_speech(&self, now: Instant) -> bool {
+        self.pauses()
+            && self
+                .named
+                .is_some_and(|run| now.saturating_duration_since(run.last) < NAME_HOLD)
     }
 
     fn spoke_within(&self, within: Duration, now: Instant) -> bool {
@@ -176,9 +187,9 @@ impl Voices {
 
     /// Whether the source `id` speaks at `now`.
     pub(super) fn speaks(&self, id: i64, now: Instant) -> bool {
-        self.sources
-            .get(&id)
-            .is_some_and(|source| source.spoke_within(SPEAKING_HOLD, now) && (source.pauses() || self.alone(id, now)))
+        self.sources.get(&id).is_some_and(|source| {
+            source.spoke_within(SPEAKING_HOLD, now) && (source.named_for_speech(now) || self.alone(id, now))
+        })
     }
 
     /// Whether what the mix plays can only be the source `id`'s.
