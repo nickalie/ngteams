@@ -92,9 +92,9 @@ sha256 = "9481210a14b206434adafd6b5f7aeca5ebc98850483886e1df8ba9cc9e6d40c3"
 reason = "module declarations, re-exports and documentation only; no executable items"
 
 [unmapped_sources."crates/teams-call/src/machine/tests.rs"]
-sha256 = "f8fd901b6e7073f0ddc3c6e18e3da9a1e70e44595f0e685a014739ddc1053e34"
+sha256 = "d484930c340fbc01b3688840d0dffb8ebd33e413bb40110f79305e7ac5bb741c"
 reason = "unit-test module included only by machine.rs cfg(test); omitted by cargo-llvm-cov's test-file filter"
-context = { "crates/teams-call/src/machine.rs" = "1f5c4eb04175c35f3af33e355cbc0ef17019a7b925f3598110595cb22e7066a4" }
+context = { "crates/teams-call/src/machine.rs" = "a0a3749954a97215087274a47572f611f8e271cd532cfcdb79dd4692a599fe1d" }
 
 [unmapped_sources."crates/teams-call/src/track/tests.rs"]
 sha256 = "20d59a09fbc9faac1dc2fec458941d1256cbb47a7e1249285ac8b81c67d0e69f"
