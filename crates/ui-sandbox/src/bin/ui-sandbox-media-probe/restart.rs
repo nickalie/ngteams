@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use teams_media::devices::catalog::{DeviceDirectory, DeviceKind, DeviceList, DeviceStatus};
 use teams_media::devices::deferred::DeferredDevices;
 use teams_media::devices::pipewire::{PipeWireDevices, Reach};
-use teams_media::devices::{AudioFrame, AudioSink, AudioSource, DeviceError, Devices, FRAME_DURATION, FRAME_SAMPLES};
+use teams_media::devices::{AudioSink, AudioSource, DeviceError, Devices, FRAME_DURATION, FRAME_SAMPLES};
 use teams_media::relay::{Credentials, RelayConfig, RelayServer};
 use teams_media::session::{MediaSession, SessionConfig, SessionEvent};
 use teams_media::tone::{Tone, ToneGenerator, amplitude_at};
 
-use super::{ProbeResult, WAIT};
+use super::{ProbeResult, WAIT, play};
 
 /// How long each step may take.
 const STEP: Duration = Duration::from_secs(30);
@@ -78,19 +78,9 @@ fn refused<T>(name: &str, open: impl FnOnce() -> Result<T, DeviceError>) -> Prob
 /// Plays [`PLAYED`] at the device's pace until the speaker closes, which `closed` then tells.
 fn play_on(mut speaker: Box<dyn AudioSink>, closed: Arc<AtomicBool>) {
     thread::spawn(move || {
-        let mut generator = ToneGenerator::new(PLAYED);
-        let mut frame = AudioFrame::silence();
-        let mut due = Instant::now();
-        loop {
-            generator.fill(frame.samples_mut());
-            if speaker.play(&frame).is_err() {
-                closed.store(true, Ordering::Relaxed);
-                return;
-            }
-            // a fixed sleep per frame falls behind the speaker, whose gaps then break the tone's phase
-            due += FRAME_DURATION;
-            thread::sleep(due.saturating_duration_since(Instant::now()));
-        }
+        // it ends only when the speaker fails
+        let _ = play(speaker.as_mut(), &mut ToneGenerator::new(PLAYED), usize::MAX);
+        closed.store(true, Ordering::Relaxed);
     });
 }
 

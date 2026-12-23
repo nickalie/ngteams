@@ -28,7 +28,7 @@ use std::thread;
 use std::time::Duration;
 
 use teams_media::devices::wav;
-use teams_media::tone::{Tone, amplitude_at};
+use teams_media::tone::{Tone, level_at};
 use tempfile::TempDir;
 use ui_sandbox::pipewire::nodes::{AddedNode, NodeSpec};
 use ui_sandbox::pipewire::{
@@ -158,7 +158,8 @@ fn spec(name: &str, description: &str, priority: u32) -> NodeSpec {
     }
 }
 
-/// The level at `hz` over the last [`TAIL`] of the recording at `path`.
+/// The level at `hz` over the last [`TAIL`] of the recording at `path`, also when a full queue that drops samples
+/// moves the tone's phase.
 fn tail_level(path: &Path, hz: f32) -> f32 {
     let samples = wav::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     let wanted = usize::try_from(TAIL.as_millis()).unwrap() * 48;
@@ -168,7 +169,7 @@ fn tail_level(path: &Path, hz: f32) -> f32 {
         path.display(),
         samples.len()
     );
-    amplitude_at(&samples[samples.len() - wanted..], hz)
+    level_at(&samples[samples.len() - wanted..], hz)
 }
 
 fn added_recording(node: &AddedNode) -> &Path {
