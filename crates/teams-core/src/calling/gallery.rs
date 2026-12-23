@@ -341,6 +341,11 @@ impl Gallery {
     /// What the media hears now (a 1:1 call's far end, and the account).
     pub(super) fn levels(&mut self, levels: AudioLevels, now: Instant) {
         let audible = levels.far > SPEAKING_LEVEL;
+        for participant in &self.participants {
+            if let Some(source) = participant.audio_source {
+                self.voices.muted(source, participant.muted, now);
+            }
+        }
         self.voices.mix(audible, now);
         if audible {
             self.far_until = Some(now + SPEAKING_HOLD);
@@ -864,6 +869,110 @@ mod tests {
         // the first packets are still quiet
         talk.hear(0.0, &[20], Duration::from_millis(100));
         assert_eq!(talk.hear(LOUD, &[20], Duration::from_millis(50)), ["c"]);
+    }
+
+    impl Talk {
+        /// `source` speaks and falls silent as a client that pauses does on real Teams: it is named for a moment of
+        /// the silence, and then the mixer sends nothing.
+        fn turn(&mut self, source: u32) {
+            self.hear(LOUD, &[source], WORD);
+            self.hear(0.0, &[source], TAIL);
+            self.hear(0.0, &[], WORD);
+        }
+
+        /// b and d each spoke twice, the mix stopping after each time.
+        fn of_two_who_pause() -> Self {
+            let mut talk = Self::new();
+            for source in [10, 30, 10, 30] {
+                talk.turn(source);
+            }
+            talk
+        }
+    }
+
+    const TAIL: Duration = Duration::from_millis(350);
+
+    #[test]
+    fn two_whose_packets_stopped_after_their_speech_are_both_marked_when_they_speak_at_once() {
+        let mut talk = Talk::of_two_who_pause();
+        assert_eq!(talk.hear(LOUD, &[10, 30], WORD), ["b", "d"]);
+        // and the next one who starts without a gap, at once
+        assert_eq!(talk.hear(LOUD, &[10], LONG), ["b"]);
+        assert_eq!(talk.hear(LOUD, &[30], Duration::from_millis(50)), ["b", "d"]);
+        assert_eq!(talk.hear(LOUD, &[30], WORD), ["d"]);
+    }
+
+    #[test]
+    fn one_stop_of_the_mix_is_no_proof() {
+        let mut talk = Talk::new();
+        for source in [10, 30] {
+            talk.turn(source);
+        }
+        assert_eq!(talk.hear(LOUD, &[10, 30], LONG), NOBODY);
+    }
+
+    #[test]
+    fn who_sends_its_silence_is_not_marked_for_another_s_speech_after_its_packets_stalled() {
+        let mut talk = Talk::of_two_who_pause();
+        for _ in 0..4 {
+            talk.hear(LOUD, &[20], WORD);
+            // named on and on through its silence, then its line stalls
+            talk.hear(0.0, &[20], LONG);
+            talk.hear(0.0, &[], LONG);
+            talk.hear(0.0, &[20], WORD);
+            // its line stalls amid its speech
+            talk.hear(LOUD, &[20], WORD);
+            talk.hear(0.0, &[], LONG);
+        }
+        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
+    }
+
+    #[test]
+    fn a_stall_right_after_a_word_is_forgotten_once_the_silence_is_sent_again() {
+        let mut talk = Talk::of_two_who_pause();
+        for _ in 0..4 {
+            talk.turn(20);
+            talk.hear(0.0, &[20], LONG);
+        }
+        assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"]);
+    }
+
+    #[test]
+    fn who_mutes_right_after_each_word_gives_no_proof_of_a_pause() {
+        for told in [Duration::from_millis(200), Duration::from_secs(1)] {
+            let mut talk = Talk::of_two_who_pause();
+            for _ in 0..4 {
+                talk.hear(LOUD, &[20], WORD);
+                talk.hear(0.0, &[20], TAIL);
+                // the roster tells the mute late
+                talk.hear(0.0, &[], told);
+                talk.mute(&[1]);
+                talk.hear(0.0, &[], LONG);
+                talk.mute(&[]);
+            }
+            assert_eq!(talk.hear(LOUD, &[10, 20], LONG), ["b"], "{told:?}");
+        }
+    }
+
+    #[test]
+    fn a_mute_long_after_the_pauses_leaves_their_proof() {
+        let mut talk = Talk::of_two_who_pause();
+        talk.hear(0.0, &[], LONG);
+        talk.mute(&[0]);
+        talk.hear(0.0, &[], LONG);
+        talk.mute(&[]);
+        assert_eq!(talk.hear(LOUD, &[10, 30], WORD), ["b", "d"]);
+    }
+
+    #[test]
+    fn a_stop_after_two_were_named_proves_neither_of_them() {
+        let mut talk = Talk::new();
+        for _ in 0..4 {
+            talk.hear(LOUD, &[10, 30], WORD);
+            talk.hear(0.0, &[10, 30], TAIL);
+            talk.hear(0.0, &[], WORD);
+        }
+        assert_eq!(talk.hear(LOUD, &[10, 30], LONG), NOBODY);
     }
 
     fn shown(gallery: &Gallery) -> Vec<Option<String>> {
