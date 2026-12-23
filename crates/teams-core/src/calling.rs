@@ -1795,7 +1795,7 @@ where
         }
         let levels = live.session.levels();
         live.gallery.levels(levels, now);
-        live.gallery.contributors(&live.session.contributors());
+        live.gallery.contributors(&live.session.contributors(), now);
         for change in live.poll(now) {
             match change {
                 MediaChange::Connected if self.up == Some(call) => self.emit_status(call, CallStatus::Connected),

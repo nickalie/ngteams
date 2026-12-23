@@ -294,7 +294,7 @@ fn speaks(view: &CallView, mri: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_speaker_is_told_as_the_dominant_one() {
+async fn the_mix_names_the_speaker_to_the_others() {
     for backend in backends() {
         let mixed = Mixed::start(backend).await;
         let mut a = mixed.engine("Ada", A_TONE).await;
@@ -331,8 +331,7 @@ async fn one_who_mutes_while_another_talks_on_is_not_the_speaker_any_more() {
         let calls = connect_all(&chat, &mut [&mut a, &mut b, &mut c]).await;
         mixed.connected(&mixed.open_call().await, 3).await;
         let (ada, bert) = (a.mri.clone(), b.mri.clone());
-        // both speak at once: the mix names both
-        c.view(calls[2], |view| speaks(view, &ada) && speaks(view, &bert)).await;
+        // both tones go on without a pause, so nobody can tell whose names are speech: one alone is the speaker
         b.call(CallAction::Mute {
             call: calls[1],
             muted: true,
@@ -340,19 +339,18 @@ async fn one_who_mutes_while_another_talks_on_is_not_the_speaker_any_more() {
         .await;
         c.view(calls[2], |view| speaks(view, &ada) && muted_and_quiet(view, &bert))
             .await;
-        // b speaks again and takes the head; then b mutes while a talks on without a pause
+        // the other way round
         b.call(CallAction::Mute {
             call: calls[1],
             muted: false,
         })
         .await;
-        c.view(calls[2], |view| speaks(view, &bert)).await;
-        b.call(CallAction::Mute {
-            call: calls[1],
+        a.call(CallAction::Mute {
+            call: calls[0],
             muted: true,
         })
         .await;
-        c.view(calls[2], |view| speaks(view, &ada) && muted_and_quiet(view, &bert))
+        c.view(calls[2], |view| speaks(view, &bert) && muted_and_quiet(view, &ada))
             .await;
         hang_up_all(&mut [&mut a, &mut b, &mut c], &calls).await;
         for engine in [a, b, c] {

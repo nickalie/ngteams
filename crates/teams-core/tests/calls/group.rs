@@ -12,7 +12,8 @@
 //!   speaker is told; c leaves and the others see it gone, its line's source taken back.
 //! - c's ring runs out, and c joins the running call late (its join describing its lines and seeding the bandwidth):
 //!   it sees a and b, and they see it.
-//! - a calls without video: it shows b and c on no line, and nobody speaking while it hears the mix.
+//! - a calls without video: it shows b and c on no line, and nobody speaking while it hears the mix (the mock's mixer
+//!   names no source in its packets).
 
 use std::time::Duration;
 
@@ -332,8 +333,8 @@ async fn a_group_call_without_video_shows_nobody_on_a_line_and_nobody_speaking()
     let shown = |view: &CallView| view.participants.len() == 2 && view.participants.iter().all(|p| p.line.is_none());
     a.view(call_a, shown).await;
 
-    // the mix plays (a hears its mixer's tone throughout), and still nobody in it is marked speaking: the mix says
-    // nothing of who in it speaks, and without video no control plane tells
+    // the mix plays (a hears its mixer's tone throughout), and still nobody in it is marked speaking: the mock's
+    // mixer names no source in its packets, and without video no control plane tells the dominant speaker
     let views: Vec<CallView> = a
         .events_within(TALK)
         .await

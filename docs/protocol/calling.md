@@ -357,8 +357,11 @@ that made it work, and `abc-call-mixed`'s captures, where the lab browser's data
   so the native client takes a source as speaking only while packet after packet names it. `dsh` is no such sign: with
   three native clients it named a new speaker 2.1 to 2.3 s after the first sound, never named a remark of half a
   second, kept a speaker first for about 2 s of silence, muted or not, and then put a participant who had said nothing
-  first. The native client marks everyone the packets name while the mix is audible; `dsh` decides only for a source
-  named through silences, and where the mixer names none (an older own server).
+  first. So the native client marks those the packets name while the mix is audible, each once a name is known to be
+  speech. That is so for a client that went unnamed for 400 ms, unmuted, while the mixer named another: it pauses, until
+  it is named through a second of silence. Any other source is marked only while nobody else who isn't muted is heard,
+  in the roster or not. Two clients that both send their silence are thus not marked while both are unmuted, nor is one
+  of them while another speaks. `dsh` decides only where the mixer names no source (an older own server).
 - **Who is in a meeting.** Only the roster says who joined a meeting's call. The meeting chat's members (its
   `ThreadUpdate` lists each invitee, with `meetingInfo.rsvpStatus`) are who was invited: browser Teams lists those
   not in the call under "Others invited (n)", each with its answer ("No response") and, on hover, Request to join;
@@ -809,7 +812,8 @@ conversation while it runs, and how the others learn it:
   with that `endpointState` (seen in a 1:1 call's roster too: `"endpointState": {"endpointStateSequenceNumber": 1,
   "state": {"isMuted": false}}` beside `"call": {"serverMuteVersion": 0}`). Teams shows it as a muted microphone on
   the participant's tile and in its People pane. The native client sends the same on each mute once the call is up,
-  and on connecting when it was muted before (a meeting joined muted); it reads `isMuted` of each endpoint in the call.
+  and on connecting when it was muted before (a meeting joined muted); it reads `isMuted` of each endpoint in the call
+  and takes a participant on two devices as muted only while both are.
   A callee's state is kept by the participant id its invitation gave it (`callNotification.to.participantId`, the one
   the web callee names itself by in its progress, its answer and its states): a native callee that named itself by
   an id of its own had its mute answered `200` and never shown (native a ↔ b, 2026-11-06); naming itself by the
