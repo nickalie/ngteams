@@ -699,7 +699,9 @@ scripts/run-lab.sh srv-b --stop    # the last srv alias: the server stops too
 ```
 
 `--camera <width>x<height>@<fps>[/mjpeg]` gives the sandbox's camera another size and rate, or the still colour
-chart as MJPEG, as a USB 2 camera sends 720p (it also turns `--pipewire` on). `NGTEAMS_LAB_SERVER_TURN` (a
+chart as MJPEG, as a USB 2 camera sends 720p (it also turns `--pipewire` on). `--host-egl` renders the sandbox's
+compositors on the EGL that the host prefers, not on Mesa's. Beside an NVIDIA GPU, Mesa renders on the CPU. `niri`
+then reads each frame of the app from the memory of the GPU, and uses more than four cores in a video call. `NGTEAMS_LAB_SERVER_TURN` (a
 coturn's `host:port`) with `NGTEAMS_LAB_SERVER_TURN_SECRET` gives the runner's own server that relay, for calls.
 `NGTEAMS_LAB_SERVER_PORT` gives that server its loopback port when its state has none yet. `NGTEAMS_LAB_RELEASE=1` builds
 and runs the optimized build in `target/lab/release`; set it the same for each command of a run.
@@ -721,7 +723,8 @@ pass the 30-minute build limit of `scripts/run-lab.sh`: then run the script agai
 that it built. Then it starts coturn in podman and the clients
 through `scripts/run-lab.sh`, in temporary XDG homes. `srv-cam1` is the measured client: a 1280x720 MJPEG camera at
 30 frames a second and `video_effect = "blur"`. The others have the sandbox's default camera (I420, 640x360, 15
-frames a second). `srv-cam1` makes a group chat of all and calls it, the others answer, and each camera goes on.
+frames a second). Each sandbox gets `--host-egl`, because the compositors must not take the CPUs of the measured
+client. `srv-cam1` makes a group chat of all and calls it, the others answer together, and each camera goes on.
 After the warm-up, the script samples `/proc/<pid>/task/*/stat` of `srv-cam1`'s app over the window. At the end, or on
 a failure or the `--timeout`, it stops each client, the server and coturn. A client starts only while `MemAvailable`
 stays above `--min-free-mib` (1500 by default), so a host with little memory gets a smaller call. The table says how

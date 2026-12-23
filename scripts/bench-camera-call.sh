@@ -83,6 +83,7 @@ teams="$root/target/lab/release/ngteams"
 result="$work/result.txt"
 coturn="ngcam-coturn-$$"
 started=()
+answers=()
 coturn_up=no
 child=
 
@@ -106,6 +107,10 @@ cleanup() {
     local status=$? alias pid stops=()
     trap - EXIT INT TERM
     stop_child
+    if ((${#answers[@]})); then
+        kill -TERM "${answers[@]}" 2>/dev/null || true
+        wait "${answers[@]}" 2>/dev/null || true
+    fi
     # coturn and the clients together, so the KILL after --timeout finds little left to stop
     if [[ "$coturn_up" == yes ]]; then
         timeout 60 "${podman[@]}" stop -t 5 "$coturn" >/dev/null 2>&1 &
@@ -208,8 +213,8 @@ start_clients() {
             say "MemAvailable is $free MiB (< $min_free): no more clients, the call has $((index - 1))"
             break
         fi
-        args=(--pipewire --timeout "$deadline")
-        [[ "$index" != 1 ]] || args=(--camera 1280x720@30/mjpeg --timeout "$deadline")
+        args=(--pipewire --host-egl --timeout "$deadline")
+        [[ "$index" != 1 ]] || args=(--camera 1280x720@30/mjpeg --host-egl --timeout "$deadline")
         started+=("$alias")
         waited timeout 2400 "$lab" "$alias" "${args[@]}" >"$work/start-$alias.log" 2>&1 ||
             die "$alias didn't start: $(tail -5 "$work/start-$alias.log")"
@@ -253,8 +258,18 @@ retry() {
     return 1
 }
 
+# in a subshell of its own, which stops its ctl child on a TERM from cleanup
+answer() {
+    trap 'stop_child; exit 143' TERM
+    retry 60 lab_ctl "$1" answer
+}
+
+connected() {
+    lab_ctl "$1" --json status >"$work/status.out" 2>&1 && grep -q '"state":"connected"' "$work/status.out"
+}
+
 make_call() {
-    local people=() alias
+    local people=() alias index
     for alias in "${started[@]:1}"; do people+=("$alias@srv.lab.test"); done
     # a 1:1 chat takes no topic: its title is the other user's name, as scripts/run-lab.sh gives it
     local topic="Camera bench" topic_args=(--topic "Camera bench")
@@ -262,11 +277,21 @@ make_call() {
         topic="Srv CAM2"
         topic_args=()
     fi
+    # the server rings only the clients that are connected when the call starts
+    for alias in "${started[@]}"; do
+        retry 60 connected "$alias" || die "$alias didn't connect: $work/status.out"
+    done
     once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || die "no chat: $work/ctl.log"
     # the new chat can be missing from the chat list for a moment
     once 60 "unknown_chat" srv-cam1 call "$topic" || die "srv-cam1 couldn't call: $work/ctl.log"
+    # together: the ring ends after 30 s
     for alias in "${started[@]:1}"; do
-        retry 60 lab_ctl "$alias" answer || die "$alias didn't answer: $work/ctl.log"
+        answer "$alias" &
+        answers+=($!)
+    done
+    for index in "${!answers[@]}"; do
+        wait "${answers[index]}" || die "${started[index + 1]} didn't answer: $work/ctl.log"
+        unset "answers[index]"
     done
     for alias in "${started[@]}"; do
         retry 30 lab_ctl "$alias" camera on || die "$alias's camera didn't go on: $work/ctl.log"
