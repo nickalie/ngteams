@@ -358,7 +358,8 @@ impl Gallery {
         self.voices.hear(contributors);
     }
 
-    /// Whether `participant` is one the mixer hears, while the mix is audible (a group call's).
+    /// Whether what the mix plays is known to be `participant`'s speech (a group call's): by the mixer's names
+    /// ([`Voices`]), or as the dominant speaker's where it names nobody.
     fn heard_in_the_mix(&self, participant: &Participant, now: Instant) -> bool {
         participant.audio_source.is_some_and(|source| {
             if self.voices.told() {
@@ -675,10 +676,12 @@ mod tests {
     #[test]
     fn who_stopped_is_not_marked_again_for_the_next_one_s_speech() {
         let mut talk = Talk::after_a_round();
-        talk.hear(LOUD, &[10], WORD);
+        talk.hear(LOUD, &[10], LONG);
         // b's client sends on for a moment, silent, then c starts
         talk.hear(0.0, &[10], SPEAKING_HOLD);
         assert_eq!(talk.hear(LOUD, &[20], Duration::from_millis(50)), ["c"]);
+        // so short a silence is no sign that b's client sends its silence
+        assert_eq!(talk.hear(LOUD, &[10, 20], WORD), ["b", "c"]);
     }
 
     #[test]
