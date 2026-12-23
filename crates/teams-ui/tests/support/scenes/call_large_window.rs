@@ -4,8 +4,9 @@
 //! initials, two with a hand up; in the gallery (also in Teams Dark), in the speaker view (alone and beside the People pane) and with someone's screen shared;
 //! on a small, a laptop's and a full HD screen. On a laptop's screen also: a share of 14 whose presenter and speaker
 //! come from the strip's second page to its top (also in Teams Dark), live reactions on their senders' tiles, live
-//! reactions floating over Focus on content, and the Chat's unread dot with a chat bubble (also in Teams Dark). The
-//! test runs itself again inside the sandbox per scene; the parent screenshots each window into
+//! reactions floating over Focus on content, the Chat's unread dot with a chat bubble (also in Teams Dark), and one
+//! person and two at once speaking in a call of four, beside the People pane (also in Teams Dark), each speaker's tile
+//! and nobody else's ringed in the brand colour. The test runs itself again inside the sandbox per scene; the parent screenshots each window into
 //! `target/ui-shots/call-large-<scene>.png`.
 //!
 //! Without weston 15, niri or `dbus-daemon` it says so and passes, unless `GPUI_SMOKE_REQUIRE=1`.
@@ -78,13 +79,17 @@ const SCENES: [&str; 10] = [
 ];
 
 /// The scenes shot on a laptop's screen alone.
-const LAPTOP_SCENES: [&str; 6] = [
+const LAPTOP_SCENES: [&str; 10] = [
     "share+order-14",
     "share+order+dark-14",
     "gallery+react-10",
     "focus+float-25",
     "gallery+bubble-10",
     "gallery+bubble+dark-10",
+    "gallery+one+people-3",
+    "gallery+one+people+dark-3",
+    "gallery+two+people-3",
+    "gallery+two+people+dark-3",
 ];
 
 pub(super) fn main() -> ExitCode {
@@ -136,11 +141,18 @@ fn parent() -> SandboxResult {
 fn shot(sandbox: &Sandbox, scene: &str, screen: &str) -> SandboxResult {
     let child = sandbox.spawn(&std::env::current_exe()?, &[], &[(CHILD_ENV, scene)])?;
     let mut running = Running::new(child)?;
-    running
-        .line_where(STARTUP, |line| line == "ready")
+    let ready = running
+        .line_where(STARTUP, |line| line.starts_with("ready "))
         .map_err(|error| running.fail(&format!("no ready line: {error:?}")))?;
     let file = format!("call-large-{scene}-{screen}.png");
     let png = sandbox.screenshot(&file, true)?;
+    if let Some(speakers) = speakers(scene) {
+        let brand = u32::from_str_radix(ready.trim_start_matches("ready "), 16)?;
+        let ringed = ringed(&image::open(&png)?.to_rgb8(), brand);
+        if ringed != speakers {
+            return Err(format!("{scene}: {ringed} tiles ringed, {speakers} speak").into());
+        }
+    }
     let kept = shots_dir()?.join(&file);
     fs::copy(&png, &kept)?;
     say(&format!("shot {}", kept.display()));
@@ -150,6 +162,30 @@ fn shot(sandbox: &Sandbox, scene: &str, screen: &str) -> SandboxResult {
         return Err(format!("the child exited {status}: {stderr}").into());
     }
     Ok(())
+}
+
+/// How many speak in the scenes that look at it.
+fn speakers(scene: &str) -> Option<usize> {
+    if scene.contains("+one") {
+        Some(1)
+    } else {
+        scene.contains("+two").then_some(2)
+    }
+}
+
+/// How many tiles of `shot` have a border of the colour `brand`: each draws two rows of it at its top and at its bottom.
+fn ringed(shot: &image::RgbImage, brand: u32) -> usize {
+    let [_, r, g, b] = brand.to_be_bytes();
+    let rows: usize = shot
+        .rows()
+        .map(|row| {
+            let same: Vec<bool> = row.map(|pixel| pixel.0 == [r, g, b]).collect();
+            same.chunk_by(|a, b| a == b)
+                .filter(|run| run[0] && run.len() > 100)
+                .count()
+        })
+        .sum();
+    rows / 4
 }
 
 // --- the child: the call window over the fake engine ---
@@ -334,6 +370,16 @@ fn open(scene: &str, cx: &mut App) {
     .detach();
 }
 
+/// `view` with the first ones speaking, as many as `layout` says, if it does.
+fn spoken(mut view: CallView, layout: &str) -> CallView {
+    if let Some(speakers) = speakers(layout) {
+        for (index, participant) in view.participants.iter_mut().enumerate() {
+            participant.speaking = index < speakers;
+        }
+    }
+    view
+}
+
 /// Tells the scene's call as `layout` has it (`count` others, someone `sharing`): its roster and share, and the
 /// scene's speaker, reactions or chat messages.
 async fn tell(
@@ -348,7 +394,7 @@ async fn tell(
     let speaker = order.then_some(0);
     let _ = send.send(Event::CallParticipants {
         call,
-        view: roster(count, (presenter, speaker)),
+        view: spoken(roster(count, (presenter, speaker)), layout),
     });
     if sharing {
         let _ = send.send(Event::CallRemoteShare { call, on: true });
@@ -443,7 +489,7 @@ fn ready(windows: &gpui::Entity<CallWindows>, layout: &str, cx: &mut App) {
     };
     let speaker = layout.starts_with("speaker");
     let focus = layout.starts_with("focus");
-    let people = layout.ends_with("+people");
+    let people = layout.contains("+people");
     let _ = window.update(cx, move |kit: &mut KitRoot, window, cx| {
         if let Ok(stage) = kit.view().clone().downcast::<CallStage>() {
             stage.update(cx, |stage, cx| {
@@ -457,6 +503,8 @@ fn ready(windows: &gpui::Entity<CallWindows>, layout: &str, cx: &mut App) {
             });
         }
         window.refresh();
-        after_frames(window, READY_FRAMES, |_, _| say("ready"));
+        after_frames(window, READY_FRAMES, |_, cx| {
+            say(&format!("ready {:06x}", teams_ui::theme::current(cx).brand));
+        });
     });
 }
