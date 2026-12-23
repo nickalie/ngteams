@@ -120,6 +120,9 @@ pub struct SandboxOptions {
     /// Whether niri fills weston's output (weston's kiosk shell) rather than opening at its own size: a screen other
     /// than the default's 1280×800.
     pub fill_output: bool,
+    /// Whether weston and niri render on the EGL the host prefers rather than Mesa's. Beside an NVIDIA GPU, Mesa is
+    /// llvmpipe, which reads each frame a client drew on that GPU out of the GPU's memory: cores of CPU per sandbox.
+    pub host_egl: bool,
 }
 
 impl Default for SandboxOptions {
@@ -131,6 +134,7 @@ impl Default for SandboxOptions {
             niri_extra: "",
             pipewire: None,
             fill_output: false,
+            host_egl: false,
         }
     }
 }
@@ -166,7 +170,8 @@ fn file_name_matches(path: &Path, wanted: impl Fn(&str) -> bool) -> bool {
     path.file_name().is_some_and(|name| wanted(&name.to_string_lossy()))
 }
 
-/// Mesa's EGL vendor file, so weston and niri render through Mesa rather than another vendor's EGL.
+/// Mesa's EGL vendor file, so weston and niri render through Mesa rather than another vendor's EGL, unless
+/// [`SandboxOptions::host_egl`] asks for the host's.
 fn mesa_egl_vendor() -> Option<PathBuf> {
     ["/usr/share/glvnd/egl_vendor.d", "/etc/glvnd/egl_vendor.d"]
         .iter()
@@ -515,8 +520,10 @@ impl Sandbox {
         clipboard::read(&self.wayland)
     }
 
-    fn with_mesa_egl(command: &mut Command) {
-        if let Some(vendor) = mesa_egl_vendor() {
+    fn choose_egl(&self, command: &mut Command) {
+        if !self.options.host_egl
+            && let Some(vendor) = mesa_egl_vendor()
+        {
             command.env("__EGL_VENDOR_LIBRARY_FILENAMES", vendor);
         }
     }
@@ -543,7 +550,7 @@ impl Sandbox {
             .env("XDG_RUNTIME_DIR", &run)
             .stdout(Stdio::null())
             .stderr(fs::File::create(self.path("weston.stderr"))?);
-        Self::with_mesa_egl(&mut command);
+        self.choose_egl(&mut command);
         spawn::pass_only(&mut command, &[]);
         self.helpers.push(command.spawn()?);
         let socket = wait_for_entry(&run, |name| name == "wayland-0");
@@ -569,7 +576,7 @@ impl Sandbox {
             .env("NIRI_DISABLE_SYSTEM_MANAGER_NOTIFY", "1")
             .stdout(Stdio::null())
             .stderr(fs::File::create(self.path("niri.log"))?);
-        Self::with_mesa_egl(&mut command);
+        self.choose_egl(&mut command);
         spawn::pass_only(&mut command, &[]);
         self.helpers.push(command.spawn()?);
         let wayland = wait_for_entry(&self.niri_run, |name| {

@@ -359,6 +359,15 @@ class Launcher(unittest.TestCase):
         self.assertEqual(args[args.index("--camera") + 1], "1280x720@30/mjpeg")
         self.invoke("a", "--stop")
 
+    def test_host_egl_reaches_only_the_sandbox_that_asks_for_it(self):
+        self.start("a", "--host-egl")
+        self.start("b")
+        for alias in ["a", "b"]:
+            args = json.loads((self.run_dir(alias) / "serve.json").read_text())
+            self.assertEqual("--host-egl" in args, alias == "a")
+            self.assertNotIn("--pipewire", args)
+            self.invoke(alias, "--stop")
+
     def test_the_release_build_is_built_and_run_from_its_own_directory(self):
         release = self.root / "target/lab/release"
         release.mkdir(parents=True)

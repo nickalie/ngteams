@@ -4,7 +4,8 @@
 //! - `ui-sandbox-run serve --dir <run> --broker <program> [--broker-arg A]... --app <program> [--app-arg A]...`:
 //!   starts a sandbox (no PipeWire; `--pipewire` gives it its private one, with its tone, recorded speaker and test
 //!   pattern camera, for a lab app's calls; `--camera <width>x<height>@<fps>[/mjpeg]` gives that camera another size,
-//!   rate or MJPEG, and the private PipeWire too), a socket pair, the broker **outside** the sandbox (this process's environment,
+//!   rate or MJPEG, and the private PipeWire too; `--host-egl` renders its compositors on the host's EGL,
+//!   `SandboxOptions::host_egl`), a socket pair, the broker **outside** the sandbox (this process's environment,
 //!   the user's bus included, so it reaches the Secret Service) with one end, and the app **inside** it
 //!   (`ui_sandbox::clean_command`: the sandbox's compositor and bus only) with the other end and a view trace file
 //!   (`<run>/trace.jsonl`). In the arguments, `{broker-fd}`, `{secrets-fd}` and `{trace-fd}` are replaced by those
@@ -38,7 +39,7 @@ use ui_sandbox::pipewire::chart::Chroma;
 use ui_sandbox::pipewire::{CameraForm, PipeWireOptions};
 use ui_sandbox::{NIRI_FULL_WINDOW, Sandbox, SandboxOptions, SandboxResult, Tools, clean_command, spawn};
 
-const USAGE: &str = "usage: ui-sandbox-run serve --dir <run> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] --broker <program> [--broker-arg A]... --app \
+const USAGE: &str = "usage: ui-sandbox-run serve --dir <run> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] [--host-egl] --broker <program> [--broker-arg A]... --app \
                      <program> [--app-arg A]...\n       ui-sandbox-run shot|screen <name> | key <spec> | type <text> | click \
                      <x> <y> | scroll <x> <y> <notches> | clipboard <mime> <path> [<mime> <path>]... | windows | \
                      stop  --dir <run>";
@@ -87,6 +88,8 @@ struct Serve {
     pipewire: bool,
     /// Its camera's size, rate and form, when not the default.
     camera: Option<(PatternCamera, CameraForm)>,
+    /// [`SandboxOptions::host_egl`].
+    host_egl: bool,
 }
 
 impl Serve {
@@ -96,6 +99,10 @@ impl Serve {
         while let Some(flag) = args.next() {
             if flag == "--pipewire" {
                 serve.pipewire = true;
+                continue;
+            }
+            if flag == "--host-egl" {
+                serve.host_egl = true;
                 continue;
             }
             let value = args
@@ -156,6 +163,7 @@ impl Serve {
             &SandboxOptions {
                 niri_extra: NIRI_FULL_WINDOW,
                 pipewire: self.pipewire.then(|| self.pipewire_options()),
+                host_egl: self.host_egl,
                 ..SandboxOptions::default()
             },
         )?;
@@ -451,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_turns_the_private_pipewire_on() {
+    fn a_camera_turns_the_private_pipewire_on_and_host_egl_does_not() {
         let args: Vec<String> = [
             "--dir",
             "/r",
@@ -472,7 +480,9 @@ mod tests {
             (1280, CameraForm::Mjpeg(Chroma::Half422))
         );
         let plain = Serve::parse(&args[..6]).unwrap();
-        assert!(!plain.pipewire);
+        assert!(!plain.pipewire && !plain.host_egl);
+        let host_egl = Serve::parse(&[&["--host-egl".to_owned()], &args[..6]].concat()).unwrap();
+        assert!(host_egl.host_egl && !host_egl.pipewire);
         assert_eq!(plain.pipewire_options(), PipeWireOptions::default());
     }
 }

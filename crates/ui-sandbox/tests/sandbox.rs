@@ -117,6 +117,32 @@ fn large_outputs_start_with_both_shells() {
     }
 }
 
+#[test]
+fn the_compositors_render_on_mesa_unless_the_hosts_egl_is_asked_for() {
+    for host_egl in [false, true] {
+        let options = SandboxOptions {
+            host_egl,
+            ..SandboxOptions::default()
+        };
+        let Some(sandbox) = ui_sandbox::sandbox_or_skip("the_compositors_render_on_mesa", &options).unwrap() else {
+            return;
+        };
+        for pid in sandbox.helper_pids() {
+            let environment = fs::read_to_string(format!("/proc/{pid}/environ")).unwrap();
+            let vendor = environment
+                .split('\0')
+                .find_map(|line| line.strip_prefix("__EGL_VENDOR_LIBRARY_FILENAMES="));
+            if host_egl {
+                assert_eq!(vendor, None);
+            } else {
+                assert!(vendor.is_none_or(|vendor| vendor.contains("mesa")), "{vendor:?}");
+            }
+        }
+        let png = sandbox.screenshot("egl.png", false).unwrap();
+        assert_eq!(image::open(png).unwrap().to_rgb8().dimensions(), (1280, 800));
+    }
+}
+
 /// The subprocess supplies its own environment, avoiding changes to this test process's shared environment.
 #[test]
 fn clean_commands_keep_only_the_profile_path_and_the_allowed_environment() {

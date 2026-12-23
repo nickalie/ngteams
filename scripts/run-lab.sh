@@ -4,9 +4,11 @@
 # Usage:
 #   scripts/run-lab.sh --build-only [--server]  normal lab build only (--server: ngteams-server and ngteamsctl too,
 #                                               as for a srv alias); no account, broker or window is opened
-#   scripts/run-lab.sh <alias> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] [--timeout <seconds>]
+#   scripts/run-lab.sh <alias> [--pipewire] [--camera <w>x<h>@<fps>[/mjpeg]] [--host-egl] [--timeout <seconds>]
 #                                               start (default shutdown deadline: 1800 s); --camera gives the
-#                                               sandbox's camera that size, rate or MJPEG (and --pipewire)
+#                                               sandbox's camera that size, rate or MJPEG (and --pipewire);
+#                                               --host-egl renders the sandbox's compositors on the host's EGL,
+#                                               not Mesa's: far less CPU beside an NVIDIA GPU
 #   scripts/run-lab.sh <alias> --shot <name>    window screenshot (--screen captures the output)
 #   scripts/run-lab.sh <alias> --key <spec>     key, e.g. ctrl+k, Down, Enter
 #   scripts/run-lab.sh <alias> --type <text>    type text (never a password)
@@ -363,7 +365,7 @@ stop() {
 }
 
 start() {
-    local pipewire="$1" seconds="$2" camera="$3" pid launched
+    local pipewire="$1" seconds="$2" camera="$3" host_egl="$4" pid launched
     install -d -m 0700 "$state" "$state/.locks"
     exec 8>"$state/.locks/$alias.lock"
     flock -xn 8 || die "already running or starting: $alias"
@@ -378,6 +380,7 @@ start() {
     local media=()
     [[ "$pipewire" != yes ]] || media+=(--pipewire)
     [[ -z "$camera" ]] || media+=(--camera "$camera")
+    [[ "$host_egl" != yes ]] || media+=(--host-egl)
     ! srv_alias "$alias" || srv_prepare
     # timeout signals only serve, whose pass_only boundary closes lock FDs in broker/app; cleanup retains locks.
     # The sandbox clears the app's environment, so it is told where its control socket is: the run dir, where
@@ -438,13 +441,15 @@ run="$state/$alias"
 srv_dir="$(srv_home)"
 shift
 case "${1:-}" in
-"" | --pipewire | --camera | --timeout)
+"" | --pipewire | --camera | --host-egl | --timeout)
     pipewire=no
     seconds=1800
     camera=
+    host_egl=no
     while (($#)); do
         case "$1" in
         --pipewire) pipewire=yes; shift ;;
+        --host-egl) host_egl=yes; shift ;;
         --camera)
             [[ $# -ge 2 && "$2" =~ ^[1-9][0-9]*x[1-9][0-9]*@[1-9][0-9]*(/mjpeg)?$ ]] ||
                 die "--camera needs <width>x<height>@<fps>[/mjpeg]"
@@ -459,7 +464,7 @@ case "${1:-}" in
         *) die "unknown start option $1 (see --help)" ;;
         esac
     done
-    start "$pipewire" "$seconds" "$camera"
+    start "$pipewire" "$seconds" "$camera" "$host_egl"
     ;;
 --status)
     [[ $# == 1 ]] || die "--status takes no arguments"
