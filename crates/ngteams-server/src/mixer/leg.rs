@@ -142,7 +142,7 @@ pub(crate) struct Leg {
     /// The RTP time of the next frame of the mix, and the number of its next packet.
     sent_time: u32,
     sent_packets: SeqNo,
-    /// The quiet sources to name in the next packet: most frames of a silence send none.
+    /// The sources to name in the next packet too: most frames of a silence send none.
     owed: Vec<u32>,
     pub health: Health,
     /// When the `Rtc` wants its next timeout.
@@ -439,10 +439,7 @@ impl Leg {
         let Some(mid) = self.audio else { return };
         let named = mix.named(&self.owed);
         let Some(packet) = self.encode(&frame) else {
-            self.owed = named
-                .into_iter()
-                .filter(|source| !mix.sources.contains(source))
-                .collect();
+            self.owed = named;
             return;
         };
         self.owed.clear();
