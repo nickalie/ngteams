@@ -259,6 +259,28 @@ impl Stream {
         Err(error)
     }
 
+    /// One read step after a peek; `None` means that the pipe was silent and the caller peeks again.
+    fn read_peeked(
+        &self,
+        available: Option<u32>,
+        deadline: Option<Instant>,
+        buf: &mut [u8],
+    ) -> io::Result<Option<usize>> {
+        match available {
+            None => Ok(Some(0)),
+            Some(0) => match self.wait(deadline) {
+                Ok(()) => Ok(None),
+                // Our own shutdown came after the peek: EOF for a reader, an error only for a writer.
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(Some(0)),
+                Err(error) => Err(error),
+            },
+            Some(_) => match lock(&self.pipe).as_ref() {
+                Some(pipe) => (&*pipe).read(buf).map(Some),
+                None => Ok(Some(0)),
+            },
+        }
+    }
+
     fn wait(&self, deadline: Option<Instant>) -> io::Result<()> {
         if self.state.closed.load(Ordering::Acquire) {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -314,15 +336,9 @@ impl Read for &Stream {
             if buf.is_empty() || self.state.closed.load(Ordering::Acquire) {
                 return Ok(0);
             }
-            match self.available()? {
-                None => return Ok(0),
-                Some(0) => self.wait(deadline)?,
-                Some(_) => {
-                    return match lock(&self.pipe).as_ref() {
-                        Some(pipe) => (&*pipe).read(buf),
-                        None => Ok(0),
-                    };
-                }
+            let available = self.available()?;
+            if let Some(count) = self.read_peeked(available, deadline, buf)? {
+                return Ok(count);
             }
         }
     }
@@ -428,6 +444,68 @@ mod tests {
         // SAFETY: descriptor was allocated by the parse and is no longer used.
         unsafe { LocalFree(descriptor) };
         text
+    }
+
+    fn pair() -> (tempfile::TempDir, Listener, Stream, Stream) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ctl.sock");
+        let listener = Listener::bind(&path).unwrap();
+        let client = connect(&path, Duration::from_secs(1)).unwrap();
+        let server = listener.accept().unwrap();
+        (dir, listener, client, server)
+    }
+
+    #[test]
+    fn a_shutdown_between_the_peek_and_the_wait_ends_the_read_but_fails_a_write_and_a_drain() {
+        for server_reads in [true, false] {
+            let (_dir, _listener, client, server) = pair();
+            let (mut stream, _peer) = if server_reads {
+                (server, client)
+            } else {
+                (client, server)
+            };
+            let silent = stream.available().unwrap();
+            assert_eq!(silent, Some(0));
+            let expired = Some(Instant::now());
+            assert_eq!(
+                stream.read_peeked(silent, expired, &mut [0]).unwrap_err().kind(),
+                io::ErrorKind::TimedOut
+            );
+            stream.shutdown(Shutdown::Both).unwrap();
+            assert_eq!(stream.read_peeked(silent, None, &mut [0]).unwrap(), Some(0));
+            assert_eq!(stream.read_peeked(silent, expired, &mut [0]).unwrap(), Some(0));
+            assert_eq!(stream.wait(None).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(stream.write(b"no").unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(
+                stream.drain(Instant::now()).unwrap_err().kind(),
+                io::ErrorKind::BrokenPipe
+            );
+        }
+    }
+
+    #[test]
+    fn a_close_between_the_peek_and_the_read_ends_the_read() {
+        for own_side in [true, false] {
+            for server_reads in [true, false] {
+                let (_dir, _listener, client, server) = pair();
+                let (reader, mut writer) = if server_reads {
+                    (server, client)
+                } else {
+                    (client, server)
+                };
+                writer.write_all(b"x").unwrap();
+                let ready = reader.available().unwrap();
+                assert_eq!(ready, Some(1));
+                let closing = if own_side { &reader } else { &writer };
+                closing.shutdown(Shutdown::Both).unwrap();
+                let mut buffer = [0];
+                // Windows keeps the bytes that a closed client end wrote; a server's disconnect discards its own.
+                let kept = usize::from(!own_side && server_reads);
+                assert_eq!(reader.read_peeked(ready, None, &mut buffer).unwrap(), Some(kept));
+                assert_eq!(&buffer[..kept], &b"x"[..kept]);
+                assert_eq!((&reader).read(&mut buffer).unwrap(), 0);
+            }
+        }
     }
 
     #[test]
