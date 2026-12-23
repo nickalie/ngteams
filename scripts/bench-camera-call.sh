@@ -239,7 +239,7 @@ once() {
         # to a file, not $(...): ctl stays a `waited` child of this shell, so a TERM is taken at once
         lab_ctl "$@" >"$work/once.out" 2>&1 || status=$?
         out="$(<"$work/once.out")"
-        cat "$work/once.out" >>"$work/ctl.log"
+        cat "$work/once.out" >>"$work/ctl-$1.log"
         ((status != 0)) || return 0
         ((status == 2)) || [[ -n "$again" && "$out" == *"$again"* ]] || return 1
         sleep 1
@@ -247,25 +247,35 @@ once() {
     return 1
 }
 
-# a ctl command again until it answers, for at most `tries` tries
+# a client's ctl command again until it answers, for at most `tries` tries
 retry() {
     local tries="$1"
     shift
     for ((try = 0; try < tries; try++)); do
-        "$@" >>"$work/ctl.log" 2>&1 && return 0
+        lab_ctl "$@" >>"$work/ctl-$1.log" 2>&1 && return 0
         sleep 1
     done
     return 1
 }
 
+# in the message itself: without --keep, cleanup deletes the log
+ctl_failed() { die "$2: $(tail -n 5 "$work/ctl-$1.log")"; }
+
 # in a subshell of its own, which stops its ctl child on a TERM from cleanup
 answer() {
     trap 'stop_child; exit 143' TERM
-    retry 60 lab_ctl "$1" answer
+    retry 60 "$1" answer
 }
 
-connected() {
-    lab_ctl "$1" --json status >"$work/status.out" 2>&1 && grep -q '"state":"connected"' "$work/status.out"
+# longer than the 123 s after which a client tries a failed registration again
+wait_for_calling() {
+    local log="$XDG_DATA_HOME/ngteams-lab/$1/logs/teams-app.log" last=
+    for ((try = 0; try < 150; try++)); do
+        last="$(grep 'calling registration: ' "$log" 2>/dev/null | tail -n 1)" || true
+        [[ "$last" != *"calling registration: Registered" ]] || return 0
+        sleep 1
+    done
+    die "$1 didn't register for calls: ${last:-no registration in its log}"
 }
 
 make_call() {
@@ -277,24 +287,23 @@ make_call() {
         topic="Srv CAM2"
         topic_args=()
     fi
-    # the server rings only the clients that are connected when the call starts
-    for alias in "${started[@]}"; do
-        retry 60 connected "$alias" || die "$alias didn't connect: $work/status.out"
-    done
-    once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || die "no chat: $work/ctl.log"
+    # the server rings only the calling endpoints that are registered when the call starts
+    for alias in "${started[@]}"; do wait_for_calling "$alias"; done
+    once 120 "" srv-cam1 new-chat "${people[@]}" "${topic_args[@]}" --wait || ctl_failed srv-cam1 "no chat"
     # the new chat can be missing from the chat list for a moment
-    once 60 "unknown_chat" srv-cam1 call "$topic" || die "srv-cam1 couldn't call: $work/ctl.log"
+    once 60 "unknown_chat" srv-cam1 call "$topic" || ctl_failed srv-cam1 "srv-cam1 couldn't call"
     # together: the ring ends after 30 s
     for alias in "${started[@]:1}"; do
         answer "$alias" &
         answers+=($!)
     done
     for index in "${!answers[@]}"; do
-        wait "${answers[index]}" || die "${started[index + 1]} didn't answer: $work/ctl.log"
+        alias="${started[index + 1]}"
+        wait "${answers[index]}" || ctl_failed "$alias" "$alias didn't answer"
         unset "answers[index]"
     done
     for alias in "${started[@]}"; do
-        retry 30 lab_ctl "$alias" camera on || die "$alias's camera didn't go on: $work/ctl.log"
+        retry 30 "$alias" camera on || ctl_failed "$alias" "$alias's camera didn't go on"
     done
     say "in the call: ${started[*]}, every camera on"
 }
